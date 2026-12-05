@@ -80,6 +80,17 @@
  *     rows and malformed records never count, and
  *     `diff_lines_mean`/`diff_files_mean` are means over that
  *     denominator (null when it is empty), never guessed zeros.
+ *   - Area labels stay honest the same way. `foldCommunityAreas`
+ *     folds the journaled `areas` lists — the directory-surface
+ *     labels the sync's bounded per-PR files read derives through
+ *     pr-areas.ts — into per-area kept/reverted/unknown/closed
+ *     tallies over the identical window and supersede cohort. A
+ *     multi-area submission counts once per label (cells are
+ *     "touching" counts, not a partition); `areas === null` tallies
+ *     `unknown` (evidence never captured) while the recorded `[]`
+ *     tallies `empty` (gh's read succeeded and named no directory
+ *     surface) — the same missing-vs-empty split every other field
+ *     keeps.
  *   - Windowed on the event stamp. mergedAt is when the outside PR
  *     landed and closedAt when it closed unmerged — the same evidence
  *     clocks the improve folds apply; rows whose stamp does not parse
@@ -122,6 +133,8 @@ const COMMUNITY_SEATS_FUTURE_SKEW_MS = 60_000;
 const COMMUNITY_SEATS_MAX_SEATS = 32;
 /** Repo names quoted per coverage note; the scan lists at most MAX_REPOS upstream. */
 const COMMUNITY_SEATS_MAX_DEGRADED_REPOS = 8;
+/** Most area cells one fold returns; distinct recorded labels stay far below this in practice. */
+export const COMMUNITY_SEATS_MAX_AREA_CELLS = 24;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -263,6 +276,65 @@ export interface CommunitySeatOutcome {
   diff_files_mean: number | null;
 }
 
+/**
+ * One recorded area label's in-window community tallies — the
+ * directory-surface evidence the sync's bounded per-PR `gh pr view`
+ * files read derives through pr-areas.ts (the same label vocabulary the
+ * fleet channel's batch `area` and telemetry's `PrRef.areas` share).
+ * Area cells aggregate across every attributed seat: the question they
+ * answer is where outside submissions land and whether those merges
+ * hold, not which agent sent them (the seat rows carry that).
+ */
+export interface CommunityAreaOutcome {
+  /** The recorded area label, e.g. 'src/core' or 'docs/guide'. */
+  area: string;
+  /**
+   * Distinct agent buckets whose in-window submissions touched the
+   * area — the seat fold's `agent` key, where null is the
+   * unattributed bucket counted once like any other seat.
+   */
+  agents: number;
+  /**
+   * In-window merges touching the area. A merge whose journaled
+   * `areas` lists several labels counts once per label — these cells
+   * are "submissions touching the area", not a partition, so `prs`
+   * across cells can sum past the seats' merge total.
+   */
+  prs: number;
+  /** Merges touching the area carrying a standing 'no' revert verdict. */
+  kept: number;
+  /** Merges touching the area carrying a standing 'yes' revert verdict. */
+  reverted: number;
+  /** Merges touching the area whose revert verdict stayed 'unknown' — tallied, never toward kept or reverted. */
+  unknown: number;
+  /**
+   * Non-superseded in-window closures touching the area — the same
+   * close→reopen→merge supersede rule the seat fold applies, so a
+   * closure a later in-window merge postdates never counts.
+   */
+  closed: number;
+}
+
+/**
+ * The area-evidence split over the same in-window submission cohort
+ * the seat tallies count (in-window merges plus non-superseded
+ * closures). `cells` covers submissions whose journaled `areas`
+ * listed labels; `unknown` counts submissions whose `areas` was null —
+ * pre-fields rows, a failed or capped evidence read, the honest
+ * missing-evidence bucket; `empty` counts submissions whose `areas`
+ * was the recorded `[]` — gh's files read succeeded and named no
+ * directory surface, a real answer distinct from unknown. The three
+ * never overlap and together cover every counted submission.
+ */
+export interface CommunityAreaTally {
+  /** Per-area cells, most submissions (prs + closed) first; empty when no submission carried labels. */
+  cells: CommunityAreaOutcome[];
+  /** Counted submissions with `areas === null`; null unless the journal read state is 'read'. */
+  unknown: number | null;
+  /** Counted submissions with `areas === []`; null unless the journal read state is 'read'. */
+  empty: number | null;
+}
+
 /** Coverage context from the journal's newest scan receipt; null when none parsed. */
 export interface CommunitySeatsCoverage {
   /** The scan's gh source state; 'missing'/'degraded' means coverage may be partial. */
@@ -286,6 +358,16 @@ export interface OutsidePrCommunitySeatsRead {
   since: string;
   /** Per attributed-agent tallies, most recorded submissions (merges plus non-superseded closures) first; empty unless state==='read'. */
   seats: CommunitySeatOutcome[];
+  /**
+   * Per-area tallies across the same in-window submission cohort — the
+   * journaled `areas` labels the sync's bounded per-PR evidence read
+   * derived, folded under the identical window and closure-supersede
+   * rules the seat tallies use. Advisory context like `seats`: outside
+   * PRs carry no lane/work_class, so area cells never enter a proposal
+   * group. On non-'read' states the tally reports empty cells with
+   * null counts — unmeasured, never a guessed zero.
+   */
+  areas: CommunityAreaTally;
   /** Newest scan receipt's coverage fields; null when no scan row parsed or state!=='read'. */
   coverage: CommunitySeatsCoverage | null;
 }
@@ -483,6 +565,97 @@ export function foldCommunitySeats(
     .slice(0, COMMUNITY_SEATS_MAX_SEATS);
 }
 
+/**
+ * Pure: fold the same in-window merge and closure cohort
+ * `foldCommunitySeats` counts into per-area tallies over the journaled
+ * `areas` labels. The window bounds, the future-skew tolerance and the
+ * closure supersede rule are the seat fold's own — an area cell can
+ * never see evidence the seat rows did not. A submission's `areas`
+ * list is already parser-validated (PR_AREA_PATTERN, PR_AREAS_MAX);
+ * duplicate labels inside one row dedupe so a PR counts once per
+ * distinct area. Rows with `areas === null` tally `unknown`, rows with
+ * the recorded `[]` tally `empty` — the same honest missing-vs-empty
+ * split every other evidence field in this module keeps. Cells sort
+ * by submissions (prs + closed) descending then label ascending and
+ * cap at COMMUNITY_SEATS_MAX_AREA_CELLS.
+ */
+export function foldCommunityAreas(
+  rows: readonly OutsidePrOutcomeJournalRow[],
+  closures: readonly OutsidePrClosedJournalRow[],
+  opts: { nowMs: number; windowDays: number },
+): CommunityAreaTally {
+  const sinceMs = opts.nowMs - opts.windowDays * DAY_MS;
+  const untilMs = opts.nowMs + COMMUNITY_SEATS_FUTURE_SKEW_MS;
+  const byArea = new Map<string, {
+    agents: Set<string | null>;
+    prs: number; kept: number; reverted: number; unknown: number; closed: number;
+  }>();
+  const cellFor = (area: string) => {
+    const cell = byArea.get(area) ?? {
+      agents: new Set<string | null>(),
+      prs: 0, kept: 0, reverted: 0, unknown: 0, closed: 0,
+    };
+    byArea.set(area, cell);
+    return cell;
+  };
+  // In-window merge stamps per PR key — the supersede evidence a
+  // closure is checked against, built under the same bounds the seat
+  // fold applies so an out-of-window or corrupt merge stamp can never
+  // hide a real closure here either.
+  const mergedAtByKey = new Map<string, number>();
+  let unknown = 0;
+  let empty = 0;
+  const noteSubmission = (areas: string[] | null, hit: (labels: readonly string[]) => void): void => {
+    if (areas === null) { unknown += 1; return; }
+    if (areas.length === 0) { empty += 1; return; }
+    hit([...new Set(areas)]);
+  };
+  for (const row of rows) {
+    const mergedAtMs = mergedMs(row);
+    if (!Number.isFinite(mergedAtMs) || mergedAtMs < sinceMs || mergedAtMs > untilMs) continue;
+    mergedAtByKey.set(outsidePrJournalKey(row.repo, row.number), mergedAtMs);
+    noteSubmission(row.areas, (labels) => {
+      for (const area of labels) {
+        const cell = cellFor(area);
+        cell.agents.add(row.agent);
+        cell.prs += 1;
+        if (row.reverted === 'yes') cell.reverted += 1;
+        else if (row.reverted === 'unknown') cell.unknown += 1;
+        else cell.kept += 1;
+      }
+    });
+  }
+  for (const row of closures) {
+    const closedAtMs = closedMs(row);
+    if (!Number.isFinite(closedAtMs) || closedAtMs < sinceMs || closedAtMs > untilMs) continue;
+    const mergedAtMs = mergedAtByKey.get(outsidePrJournalKey(row.repo, row.number));
+    if (mergedAtMs !== undefined && mergedAtMs >= closedAtMs) continue;
+    noteSubmission(row.areas, (labels) => {
+      for (const area of labels) {
+        const cell = cellFor(area);
+        cell.agents.add(row.agent);
+        cell.closed += 1;
+      }
+    });
+  }
+  return {
+    cells: [...byArea.entries()]
+      .map(([area, c]) => ({
+        area,
+        agents: c.agents.size,
+        prs: c.prs,
+        kept: c.kept,
+        reverted: c.reverted,
+        unknown: c.unknown,
+        closed: c.closed,
+      }))
+      .sort((a, b) => (b.prs + b.closed) - (a.prs + a.closed) || a.area.localeCompare(b.area))
+      .slice(0, COMMUNITY_SEATS_MAX_AREA_CELLS),
+    unknown,
+    empty,
+  };
+}
+
 /** The newest scan receipt's coverage fields, bounded for the report. */
 function coverageFromScan(scan: OutsidePrScanJournalRow | null): CommunitySeatsCoverage | null {
   if (scan === null) return null;
@@ -522,7 +695,9 @@ export async function readOutsidePrCommunitySeats(opts: {
   if (read.state !== 'read') {
     return {
       state: read.state, path, truncated: false, ignored_rows: null,
-      window_days: windowDays, since, seats: [], coverage: null,
+      window_days: windowDays, since, seats: [],
+      areas: { cells: [], unknown: null, empty: null },
+      coverage: null,
     };
   }
   const parsed = parseOutsidePrOutcomeJournal(read.text, nowMs);
@@ -534,6 +709,7 @@ export async function readOutsidePrCommunitySeats(opts: {
     window_days: windowDays,
     since,
     seats: foldCommunitySeats(parsed.outcomes, parsed.closures, { nowMs, windowDays }),
+    areas: foldCommunityAreas(parsed.outcomes, parsed.closures, { nowMs, windowDays }),
     coverage: coverageFromScan(parsed.scan),
   };
 }

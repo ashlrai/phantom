@@ -228,7 +228,8 @@ async function runEvalReport(
     now: new Date(untilMs),
   }).catch((): OutsidePrCommunitySeatsRead => ({
     state: 'unreadable', path: '', truncated: false, ignored_rows: null,
-    window_days: parsed.days, since: '', seats: [], coverage: null,
+    window_days: parsed.days, since: '', seats: [],
+    areas: { cells: [], unknown: null, empty: null }, coverage: null,
   }));
   const report: FleetEvalReport = buildFleetEvalReport({
     jobsText,

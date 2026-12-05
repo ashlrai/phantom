@@ -47,6 +47,7 @@ import { ONE_ASK_REWARD_WINDOW_MS } from './one-ask-reward.js';
 // Type-only: the caller supplies the already-folded read, so this leaf pulls
 // in no router/outcomes runtime closure for every eval-report importer.
 import type {
+  CommunityAreaTally,
   CommunitySeatOutcome,
   CommunitySeatsCoverage,
   CommunitySeatsState,
@@ -239,6 +240,16 @@ export interface FleetEvalReport {
     windowDays: number;
     since: string;
     seats: CommunitySeatOutcome[];
+    /**
+     * Per-area tallies over the same in-window submission cohort — the
+     * journaled `areas` labels' kept/reverted/unknown merge verdicts and
+     * non-superseded closure counts across every seat, with `unknown`/
+     * `empty` counting the cohort's submissions whose `areas` was null
+     * versus the recorded `[]`. Present whenever the section is — the
+     * whole `communitySeats` object is null unless the read state is
+     * 'read', so the tally's own counts are always measured here.
+     */
+    areas: CommunityAreaTally;
     coverage: CommunitySeatsCoverage | null;
   } | null;
 }
@@ -1054,6 +1065,7 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
           windowDays: seatsRead.window_days,
           since: seatsRead.since,
           seats: seatsRead.seats,
+          areas: seatsRead.areas,
           coverage: seatsRead.coverage,
         }
       : null,
@@ -1116,6 +1128,18 @@ export function formatFleetEvalReport(report: FleetEvalReport): string {
         const durability = `durability ${pct(s.durability.rate)} (${s.durability.resolved} resolved)`;
         lines.push(`  ${s.agent ?? 'unattributed'}${s.model !== null ? `/${s.model}` : ''}: ${s.prs} merged (${s.kept} kept/${s.reverted} reverted/${s.unknown} unknown), ` +
           `${durability}, ${s.closed} closed-unmerged${closure}, ${s.repos} repos, ttm ${ttm}, reviews ${reviews}, ci ${seatCi}, diff ${diff}`);
+      }
+      const areas = seats.areas;
+      if (areas.cells.length > 0) {
+        lines.push('  community areas (journaled file-path labels; a submission touching several areas counts once per label):');
+        for (const a of areas.cells) {
+          lines.push(`    ${a.area}: ${a.prs} merged (${a.kept} kept/${a.reverted} reverted/${a.unknown} unknown), ${a.closed} closed-unmerged, ${a.agents} agent${a.agents === 1 ? '' : 's'}`);
+        }
+      }
+      const areaUnknown = areas.unknown ?? 0;
+      const areaEmpty = areas.empty ?? 0;
+      if (areas.cells.length > 0 || areaUnknown > 0 || areaEmpty > 0) {
+        lines.push(`  area coverage: ${areaUnknown} submission(s) carried no area evidence, ${areaEmpty} recorded no directory surface`);
       }
     }
     const seatSrc = report.sources.communitySeats;

@@ -50,6 +50,10 @@ const seatsRead = (over: Partial<OutsidePrCommunitySeatsRead> = {}): OutsidePrCo
   window_days: 7,
   since: '2026-10-31T12:00:00.000Z',
   seats: [SEAT],
+  areas: {
+    cells: [{ area: 'src/core', agents: 1, prs: 2, kept: 1, reverted: 1, unknown: 0, closed: 1 }],
+    unknown: 1, empty: 0,
+  },
   coverage: { source_state: 'healthy', revert_ledger: 'read', degraded_repos: [] },
   ...over,
 });
@@ -400,7 +404,7 @@ describe('buildFleetEvalReport', () => {
     const report = await build({ communitySeats: seats });
     expect(report.sources.communitySeats).toEqual({ state: 'read', truncated: true, ignored: 2 });
     expect(report.communitySeats).toEqual({
-      windowDays: 7, since: seats.since, seats: seats.seats, coverage: seats.coverage,
+      windowDays: 7, since: seats.since, seats: seats.seats, areas: seats.areas, coverage: seats.coverage,
     });
     // Outside merges never enter the merged cohort, groups or rankings.
     expect(report.merges.total).toBe(8);
@@ -461,12 +465,19 @@ describe('formatFleetEvalReport', () => {
     expect(text).toContain("revert ledger read as 'unreadable'");
     expect(text).toContain('partial repo reads: ashlrai/other');
     expect(text).toContain('community-seats read (truncated)');
+    expect(text).toContain('community areas (journaled file-path labels');
+    expect(text).toContain('src/core: 2 merged (1 kept/1 reverted/0 unknown), 1 closed-unmerged, 1 agent');
+    expect(text).toContain('area coverage: 1 submission(s) carried no area evidence, 0 recorded no directory surface');
   });
 
   it('renders an honest empty community-seat section', async () => {
-    const text = formatFleetEvalReport(await build({ communitySeats: seatsRead({ seats: [] }) }));
+    const text = formatFleetEvalReport(await build({
+      communitySeats: seatsRead({ seats: [], areas: { cells: [], unknown: 0, empty: 0 } }),
+    }));
     expect(text).toContain('Community seats');
     expect(text).toContain('no outside merges or closures journaled inside the window');
+    expect(text).not.toContain('community areas');
+    expect(text).not.toContain('area coverage');
   });
 });
 

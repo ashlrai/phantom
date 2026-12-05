@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import type {
+  CommunityAreaTally,
   CommunitySeatOutcome,
   CommunitySeatsCoverage,
   CommunitySeatsState,
@@ -1716,6 +1717,21 @@ export interface RouterWeightProposalReport {
    */
   community_seats: CommunitySeatOutcome[] | null;
   /**
+   * Per-area community outcome tallies over the same in-window
+   * submission cohort — the journaled `areas` labels the sync's
+   * bounded per-PR files read derived, folded by
+   * `foldCommunityAreas` (community-seats.ts). `cells` lists each
+   * recorded label's kept/reverted/unknown merge verdicts and
+   * non-superseded closure count across every seat (a multi-area
+   * submission counts once per label); `unknown`/`empty` count the
+   * cohort's submissions whose `areas` was null (evidence never
+   * captured) versus the recorded `[]` (no directory surface). Null
+   * unless community_seats_state==='read'; advisory context only —
+   * outside PRs carry no lane or work_class, so area cells never
+   * enter a proposal group.
+   */
+  community_seats_areas: CommunityAreaTally | null;
+  /**
    * Newest scan receipt's coverage fields — gh source state, revert-ledger
    * state and degraded/partial repo reads. Null when no scan row parsed or
    * the journal was not read; the tallies then carry no coverage context.
@@ -1753,6 +1769,7 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
     community_seats_ignored: seats?.state === 'read' ? seats.ignored_rows : null,
     community_seats_window_days: seats?.state === 'read' ? seats.window_days : null,
     community_seats: seats?.state === 'read' ? seats.seats : null,
+    community_seats_areas: seats?.state === 'read' ? seats.areas : null,
     community_seats_coverage: seats?.state === 'read' ? seats.coverage : null,
     bounds };
   if (read.state !== 'read') {
