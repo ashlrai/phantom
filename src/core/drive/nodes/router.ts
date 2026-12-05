@@ -379,14 +379,19 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
       if (why) { reasons.set(why.split(':')[0]!, 1); if (why === 'auth') authStates.add(node.auth); continue; }
       if (node.slots !== undefined && claims.get(node.nodeId)! >= node.slots) {
         reasons.set('capacity', 1);
-        // A zero bound a fresh measured hold produced is a hold, not an
-        // exhausted count; a positive bound with live claims — or a zero bound
-        // still holding claims — is genuinely full. A zero bound with no
-        // claims at all is neither: the advertised admission bound itself is
-        // zero (a declared --slots 0, or a hold the sample cannot express),
-        // so no running work will free a slot.
-        const held = node.slots === 0 && node.capacity !== undefined &&
-          fresh(node.capacity.sampledAtMs, now, NODE_HEARTBEAT_MS) ? node.capacity.held : undefined;
+        // A zero bound a measured hold produced is a hold, not an exhausted
+        // count or a declared bound. capacity.held is the node's last measured
+        // verdict — every beat re-measures it, so it stands for the live
+        // session's whole evidence window — the same reading the beat reply,
+        // an empty pull and `phm nodes` already give it; gating it on the
+        // pool's two-heartbeat freshness window would mislabel a standalone
+        // watch's hold as a declared bound for most of every beat interval.
+        // A positive bound with live claims — or a zero bound still holding
+        // claims — is genuinely full. A zero bound with no claims at all and
+        // no measured hold is the advertised admission bound itself (a
+        // declared --slots 0, or a hold the sample cannot express), so no
+        // running work will free a slot.
+        const held = node.slots === 0 ? node.capacity?.held ?? undefined : undefined;
         if (held) { capacityBlocks.add('held'); heldWhys.add(held); }
         else if (claims.get(node.nodeId) === 0) capacityBlocks.add('zero');
         else capacityBlocks.add('full');

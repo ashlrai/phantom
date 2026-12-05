@@ -534,7 +534,9 @@ installed but signed out or was never probed, and installing the GitHub CLI
 first when the probe reported that gh is missing. The caps rejoin prefers a
 node that would not still refuse on `gh` auth after the rejoin. A capacity block names what actually refuses the job: a
 measured-full host says it has no free job slots; a measured hold names the
-hold (memory or disk pressure, unmeasured); a node whose advertised bound is
+hold the node's last capacity sample reported (memory or disk pressure,
+unmeasured) — the same last-measured verdict its beat replies, an empty
+pull and `phm nodes` carry, which a watch re-measures every pass; a node whose advertised bound is
 zero while nothing runs on it says it advertises zero job slots and points at
 raising the bound (`--slots` on join or beat) or a fresh capacity measurement
 reporting free slots again —
