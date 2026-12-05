@@ -12,8 +12,9 @@ import { createInterface } from 'node:readline';
 import { localTimestamp } from './runs-parked-queue.js';
 
 export interface RouteMove { at: string; id: string; from: string; to: string; tier: string; refused: boolean }
+export const FLEET_ROUTE_MOVES_SCHEMA = 'fleet.route-moves.v1';
 export interface RouteMovesReport {
-  schema: 'fleet.route-moves.v1'; hours: number; windowStart: string; windowEnd: string;
+  schema: typeof FLEET_ROUTE_MOVES_SCHEMA; hours: number; windowStart: string; windowEnd: string;
   moves: number; refused: number;
   pairs: Array<{ from: string; to: string; moves: number; refused: number }>;
   tiers: Array<{ tier: string; moves: number; refused: number }>;
@@ -50,7 +51,7 @@ export function routeMoveTally(hours: number, now: number): RouteMoveTally {
     },
     report() {
       const moves = events.filter(event => !event.refused);
-      return { schema: 'fleet.route-moves.v1', hours, windowStart: new Date(since).toISOString(), windowEnd: new Date(now).toISOString(),
+      return { schema: FLEET_ROUTE_MOVES_SCHEMA, hours, windowStart: new Date(since).toISOString(), windowEnd: new Date(now).toISOString(),
         moves: moves.length, refused: events.length - moves.length,
         pairs: [...pairs.values()].sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to)),
         tiers: [...tiers.values()].sort((a, b) => a.tier.localeCompare(b.tier)),

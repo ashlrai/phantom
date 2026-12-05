@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -62,8 +62,32 @@ describe('fleet route moves', () => {
       expect(await cmdFleetRouteMoves(['--hours', '0'])).toBe(2);
       expect(await cmdFleetRouteMoves(['--json', '--json'])).toBe(2);
       await rm(join(root, 'dispatch-events.log'));
-      expect(await cmdFleetRouteMoves([])).toBe(1);
-      expect(error).toHaveBeenCalled();
+      const stderrBefore = error.mock.calls.length;
+      expect(await cmdFleetRouteMoves([])).toBe(2);
+      // The report-unavailable verdict is report output: stdout, never stderr.
+      expect(error.mock.calls.length).toBe(stderrBefore);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+  it('reports an unreadable journal as a schema\'d error, never empty --json stdout', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'route-moves-unreadable-'));
+    try {
+      vi.stubEnv('ASHLR_RUNS_DIR', root);
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      // Missing journal: the no-fleet verdict names the probed path and the fix.
+      expect(await cmdFleetRouteMoves(['--json'])).toBe(2);
+      const missing = JSON.parse(String(log.mock.calls[0]![0]));
+      expect(missing).toMatchObject({ schema: 'fleet.route-moves.v1', readOnly: true });
+      expect(missing.error).toContain(join(root, 'dispatch-events.log'));
+      expect(missing.error).toContain('ASHLR_RUNS_DIR');
+      // Text mode prints the same verdict line on stdout, like the sibling reports.
+      expect(await cmdFleetRouteMoves([])).toBe(2);
+      expect(String(log.mock.calls[1]![0])).toBe(missing.error);
+      // A non-file at the journal path is unreadable, not missing.
+      await mkdir(join(root, 'dispatch-events.log'));
+      expect(await cmdFleetRouteMoves(['--json'])).toBe(2);
+      const unreadable = JSON.parse(String(log.mock.calls[2]![0]));
+      expect(unreadable).toMatchObject({ schema: 'fleet.route-moves.v1', readOnly: true });
+      expect(unreadable.error).toContain('cannot be read');
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 });
