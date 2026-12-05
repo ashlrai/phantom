@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -10,6 +11,7 @@ import { announceWork, readAgentInbox, sendDirectMessage, sendHandoff, sendWakeR
 import { busWorkMineAnnouncedAnnotation, busWorkMineJobAnnotation, formatBusWorkMine, readBusWorkMine,
   type BusWorkMineOptions } from '../src/core/agents/bus-work-mine.js';
 import { busWorkMineSeatsFromPlan, readBusWorkMineSeats, readBusWorkMineWithSeats } from '../src/core/agents/bus-work-mine-seats.js';
+import { readBusWorkMinePeers } from '../src/core/agents/bus-work-mine-peers.js';
 import { planSeatHandoffs, type SeatHandoffsPlan, type SeatOptions } from '../src/core/bots/seats.js';
 import { emptyState } from '../src/core/drive/nodes/state.js';
 import { DriveNodes, type NodesStore } from '../src/core/drive/nodes/index.js';
@@ -6856,5 +6858,161 @@ describe('seats section', () => {
     expect(result).toMatchObject({ status: 'ok', matched: 25, truncated: true });
     if (result.status !== 'ok') throw new Error('unreachable');
     expect(result.seats).toHaveLength(20);
+  });
+});
+
+describe('bus work mine peers section', () => {
+  const PEER_AT = 1_800_000_000_000;
+  const agentnetDir = () => join(realHome()!, '.ashlr', 'agentnet');
+  const peerId = (n: number) => `peer-00000000-0000-0000-0000-${String(n).padStart(12, '0')}`;
+
+  afterEach(() => { rmSync(agentnetDir(), { recursive: true, force: true }); });
+
+  function writeBindings(peers: Array<Record<string, unknown>>): void {
+    mkdirSync(agentnetDir(), { recursive: true, mode: 0o700 });
+    writeFileSync(join(agentnetDir(), 'bindings.json'), JSON.stringify({ version: 1, peers }), { mode: 0o600 });
+  }
+
+  const liveBinding = (over: Record<string, unknown> = {}) => ({
+    callsign: 'agent1', lane: 'atlas', sessionId: 'session-1',
+    sessionHash: 'a'.repeat(64), expiresAt: PEER_AT + 86_400_000,
+    teamId: 'TTEAM', userId: 'UAGENT1', botId: 'BAGENT1', topic: 'mesh', ...over });
+
+  /** The same two writes `sendPeerMessage` commits — the coordination
+   * ledger admission row, then the bus-inbox envelope — both stamped at
+   * `at` so the receipt time and the ledger `at` agree exactly. `admit:
+   * false` posts the envelope with no ledger proof. */
+  function postPeerMail(options: BusWorkMineOptions, input: {
+    id: string; from?: string; to?: string; text?: string; at?: number;
+    admit?: boolean; body?: BusEnvelope['body'];
+  }): void {
+    const at = input.at ?? PEER_AT;
+    const from = input.from ?? 'agent0', to = input.to ?? 'agent1';
+    const envelope: BusEnvelope = { id: input.id, from, to, priority: 'P2', ttl: 86_400_000,
+      body: input.body ?? { kind: 'peer.message', peer: { fromAgent: from, toAgent: to,
+        kind: 'task', text: input.text ?? 'peer mail', refs: [], threadId: input.id,
+        origin: input.id, hopCount: 1 } } };
+    if (input.admit !== false) {
+      const digest = createHash('sha256').update(JSON.stringify(envelope)).digest('hex');
+      const directory = join(options.root!, 'agentnet');
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
+      const file = join(directory, 'coordination.json');
+      const rows = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as unknown[] : [];
+      rows.push({ id: input.id, fromAgent: from, target: to, origin: input.id, hopCount: 1,
+        threadId: input.id, at, digest });
+      writeFileSync(file, JSON.stringify(rows), { mode: 0o600 });
+    }
+    expect(appendBusInbox(envelope, { root: options.root, now: () => at }).status).toBe('posted');
+  }
+
+  it('lists peer mail admitted for the callsigns the agent’s bindings name', async () => {
+    const options = setup(PEER_AT);
+    register(options, 'atlas');
+    writeBindings([liveBinding()]);
+    postPeerMail(options, { id: peerId(1), text: 'please review the parser' });
+    // Admitted for a callsign this agent does not denote: never listed.
+    postPeerMail(options, { id: peerId(2), to: 'agent2', text: 'for another peer' });
+    // On the bus and addressed to agent1 but carrying no admission proof.
+    postPeerMail(options, { id: peerId(3), text: 'unproven mail', admit: false });
+
+    const peers = readBusWorkMinePeers('atlas', options);
+    expect(peers.status).toBe('ok');
+    if (peers.status !== 'ok') throw new Error('unreachable');
+    expect(peers.matched).toBe(1);
+    expect(peers.truncated).toBe(false);
+    expect(peers.items).toHaveLength(1);
+    expect(peers.items[0]).toMatchObject({ id: peerId(1), from: 'agent0', to: 'agent1',
+      priority: 'P2', receivedAt: PEER_AT, admittedFor: ['agent1'] });
+    expect(peers.items[0]!.summary).toContain('review the parser');
+    expect(peers.items[0]!.expiresAt).toBe(PEER_AT + 86_400_000);
+    expect(peers.items[0]!.jobIds).toEqual([]);
+
+    // An agent no binding denotes gets a verified-empty section, and the
+    // async digest read carries the same section into the human format.
+    expect(readBusWorkMinePeers('nova', options)).toEqual(
+      { status: 'ok', matched: 0, items: [], truncated: false, skipped: 0 });
+    const digest = await readBusWorkMineWithSeats('atlas', { ...options, includeSeats: false });
+    expect(digest.status).toBe('ok');
+    if (digest.status !== 'ok') throw new Error('unreachable');
+    expect(digest.peers).toMatchObject({ status: 'ok', matched: 1 });
+    const text = formatBusWorkMine(digest).join('\n');
+    expect(text).toContain('peers=1 shown=1');
+    expect(text).toContain(`peer id=${peerId(1)}`);
+    expect(text).toContain('admitted=agent1');
+  });
+
+  it('admits nothing while the binding is expired, then drops feed-owned bodies', () => {
+    const options = setup(PEER_AT);
+    register(options, 'atlas');
+    writeBindings([liveBinding({ expiresAt: PEER_AT })]);
+    postPeerMail(options, { id: peerId(4), text: 'expired binding mail' });
+    expect(readBusWorkMinePeers('atlas', options)).toEqual(
+      { status: 'ok', matched: 0, items: [], truncated: false, skipped: 0 });
+
+    // The same envelope admits once the binding is live again — expiry is
+    // the read's verdict, not a property stamped on the mail.
+    writeBindings([liveBinding()]);
+    const live = readBusWorkMinePeers('atlas', options);
+    expect(live).toMatchObject({ status: 'ok', matched: 1 });
+    if (live.status !== 'ok') throw new Error('unreachable');
+    expect(live.items.map(item => item.id)).toEqual([peerId(4)]);
+
+    // A work.post body is feed-owned: jobs/announced own it, so the peers
+    // section drops it exactly like the unified inbox's peer-inbox source.
+    postPeerMail(options, { id: peerId(5), text: 'feed work',
+      body: { kind: 'work.post', jobId: 'RQ-PEER-9', title: 'Peer job', repo: 'a/b',
+        claimKeys: [], provider: 'codex-cmp' } });
+    const after = readBusWorkMinePeers('atlas', options);
+    expect(after).toMatchObject({ status: 'ok', matched: 1 });
+    if (after.status !== 'ok') throw new Error('unreachable');
+    expect(after.items.map(item => item.id)).toEqual([peerId(4)]);
+  });
+
+  it('reports unavailable when the bindings store cannot be read', () => {
+    const options = setup(PEER_AT);
+    register(options, 'atlas');
+    mkdirSync(agentnetDir(), { recursive: true, mode: 0o700 });
+    writeFileSync(join(agentnetDir(), 'bindings.json'), '{not json', { mode: 0o600 });
+    expect(readBusWorkMinePeers('atlas', options)).toEqual(
+      { status: 'unavailable', reason: 'peer-bindings-unavailable' });
+  });
+
+  it('applies the shared contains, since, before, id and job filters', () => {
+    const options = setup(PEER_AT);
+    register(options, 'atlas');
+    writeBindings([liveBinding()]);
+    postPeerMail(options, { id: peerId(6), text: 'review the parser' });
+    postPeerMail(options, { id: peerId(7), text: 'update the lexer', at: PEER_AT - 1_000 });
+
+    const all = readBusWorkMinePeers('atlas', options);
+    expect(all).toMatchObject({ status: 'ok', matched: 2 });
+    if (all.status !== 'ok') throw new Error('unreachable');
+    // Newest receipt first.
+    expect(all.items.map(item => item.id)).toEqual([peerId(6), peerId(7)]);
+
+    const needle = readBusWorkMinePeers('atlas', { ...options, contains: 'lexer' });
+    expect(needle).toMatchObject({ status: 'ok', matched: 1 });
+    if (needle.status !== 'ok') throw new Error('unreachable');
+    expect(needle.items.map(item => item.id)).toEqual([peerId(7)]);
+
+    const since = readBusWorkMinePeers('atlas', { ...options, since: PEER_AT - 500 });
+    expect(since).toMatchObject({ status: 'ok', matched: 1 });
+    if (since.status !== 'ok') throw new Error('unreachable');
+    expect(since.items.map(item => item.id)).toEqual([peerId(6)]);
+
+    const window = readBusWorkMinePeers('atlas', { ...options, since: PEER_AT - 2_000, before: PEER_AT - 500 });
+    expect(window).toMatchObject({ status: 'ok', matched: 1 });
+    if (window.status !== 'ok') throw new Error('unreachable');
+    expect(window.items.map(item => item.id)).toEqual([peerId(7)]);
+
+    const byId = readBusWorkMinePeers('atlas', { ...options, id: peerId(7) });
+    expect(byId).toMatchObject({ status: 'ok', matched: 1 });
+    if (byId.status !== 'ok') throw new Error('unreachable');
+    expect(byId.items.map(item => item.id)).toEqual([peerId(7)]);
+
+    // peer.message bodies carry no job citation, so --job is an honest
+    // empty match, never a widened one.
+    expect(readBusWorkMinePeers('atlas', { ...options, job: 'RQ-ANY' }))
+      .toEqual({ status: 'ok', matched: 0, items: [], truncated: false, skipped: 0 });
   });
 });

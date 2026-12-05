@@ -4258,7 +4258,7 @@ no execution authority; the token returns only to its acquirer.
 `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--no-seats]`. `readBusWorkMine(agent, options?)`
 (`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `includeSeats?`, `coordination?`, `forum?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `now?: () => number` frozen once
 across all reads) returns `BusWorkMineResult`: `{status:'ok', agent,
-asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, claimDrift, jobs, announced, next, handoffs, deadLetters, contextReplies, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, sendGate, seats?, forum?}` or `{status:'invalid',
+asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, claimDrift, jobs, announced, next, handoffs, deadLetters, contextReplies, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, sendGate, seats?, forum?, peers?}` or `{status:'invalid',
 reason}` for a
 ref outside the printable-label rule, a `job` outside the same rule
 (`invalid-job`), a `contains` outside the shared bounded free-text
@@ -5005,6 +5005,54 @@ mention — `phm forum
 commitments --done`, the proposal flow and a thread reply own those.
 Exit 0 on a completed read, 2 on an invalid agent, job, contains, since,
 before, priority or channel.
+
+`peers` is the digest's window into admitted peer mail, present only
+on the async `readBusWorkMineWithSeats` read alongside `seats`/`forum` —
+the synchronous `readBusWorkMine` leaves it absent the same way, and it
+is not gated by `includeSeats: false` (a synchronous store read, not
+the seat plan's quota evidence). It joins the host-enrolled peer
+bindings (`readPeerBindings` over `agentnetPaths().bindings` — the real
+home, never relocated by `options.root`) whose `lane` or `callsign` is
+one of the labels the agent denotes — every label of the resolved
+identity plus the literal ref, an unresolvable ref or unreadable
+registry keeping exact-label matching, never a widened join — keeps
+only live bindings (`peerInboxLiveCallsigns`, `expiresAt` past the
+digest's frozen `now`), then admits bus-inbox envelopes for those
+callsigns through the same `buildPeerInboxAdmission`/
+`peerInboxAdmittedCallsigns` proofs `phm agentnet peers read`,
+`agents bus status`'s `peerInbox` section and the unified inbox's
+`peer-inbox` source share — the coordination ledger
+(`readPeerLedgerRows`) and work-dispatch journal
+(`readWorkDispatchJournal`) proving under `busRoot =
+options.root ?? agentnetPaths().busRoot`, the same `<root>/agentnet/`
+layout the peer verbs read, over the tolerant `scanBusInbox` snapshot
+whose `skipped` count rides the ok result. Feed-owned body kinds
+(`work.post`/`work.status`/`work.claim`/`work.release`/`wake`),
+claimable work and worker-handoff assignments drop out — each lists
+under its own section, so one pending thing never lists twice. A
+`BusWorkMinePeerItem` carries the envelope's `id`, raw `from`/`to`
+peer labels (callsigns and mapped topics — routing data, never
+registry agent identities), `priority`, `receivedAt`, `expiresAt`
+(receipt plus TTL, `null` when the sum leaves the safe Date range —
+unknown, never an invalid timestamp), a scrubbed clipped `summary`,
+`admittedFor` — the agent's own callsigns the admission proofs accept
+the envelope for, sorted — and `jobIds`, every job id the body cites
+under `busBodyJobIds`, sorted. The section keeps the first 20 newest
+(`matched` the true total, `truncated` definitive, newest receipt
+first) and filters on `job` (`busBodyJobMatch`), `id` (the envelope's
+own wire id), `inReplyTo` (`busBodyInReplyToMatch`), `bodyKind`
+(`busBodyKind`), `result` (`busBodyResultOutcome`), `contains` (the
+scrubbed summary's substring), `since`/`before` (the receipt's
+`receivedAt` on the shared `[since, before)` window) and `priority`
+(the envelope's own band); it stays whole under `channel`, `topic`,
+`from`, `excludeFrom`, `with` and `thread` — peer `to`/`from` are
+callsigns, never registry agent identities an exchange endpoint pair
+or sender match could prove, and `peer.message` bodies carry no v2
+thread label. A missing bindings file is a verified-empty peer plane;
+an unreadable bindings store, ledger, dispatch journal or bus store
+reports `{status:'unavailable'}` with its own reason, never an
+invented empty backlog. The read never sends, admits or claims peer
+mail — `phm agentnet peers send|read` and the dispatch verbs own those.
 
 `options.job` narrows the whole digest to one job id under the same
 `busBodyJobMatch` citation rule the inbox/channel `job` filters apply —
