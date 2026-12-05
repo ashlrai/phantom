@@ -697,6 +697,33 @@ anyway. Cells sort by jobs descending then `reason` and cap at
 32; the block covers the whole retained window, not just the
 `--limit` page, and stays empty when no retained outcome carried
 a recorded launch failure.
+The report's `areas` block is the same rollup for the batch
+claim's recorded source-area label: `foldBatchAreaOutcomes`
+(`src/core/router/batch-area-outcomes.ts`) tallies every
+retained-window outcome per recorded `area` — an outcome joins a
+cell when `area` is non-null — reporting jobs, resolved, held and
+reverted merges, the held-merge rate, CI first-pass rate, mean
+`cost_usd` and mean `wall_s` figures, the recorded empty-finish
+verdict, and the member `task_outcome` word tallies (`done`,
+`skipped`, `failed`, `deferred`, `unreported` over its own known
+count) — the session-end verdict the merge tallies cannot see.
+`area` is the batcher's own grouping of the fleet's dispatched
+work: `contrib/mac/dispatchd.py`'s `batch_claim` receipt stamps the
+shared batch's `batcher.area_of` label — `src/<a>/<b>`,
+`<top>/<a>`, `test/<a>` or the `family:<PFX>` job-id fallback — on
+every member's claim, and the outcome fold keeps the newest
+claim's usable label, so only batched member jobs carry it and
+unbatched work joins no cell. This is the axis no other tally
+covers: two repos' jobs can share `src/core/improve`, and a repo's
+jobs spread across every area its prompts name, so "which source
+areas' batched jobs produce held merges and diffs — and which keep
+finishing empty or coming back reverted" is answerable here as
+recorded evidence. The same fold feeds the batch-area improvement
+backlog's adverse-signal items (recurring no-diff finishes,
+recurring reverted merges). Cells sort by jobs descending then
+`area` and cap at 64; the block covers the whole retained window,
+not just the `--limit` page, and stays empty when no retained
+outcome carried a recorded area.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
