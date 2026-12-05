@@ -357,6 +357,86 @@ export type ContributorNpmVerdict = 'ok' | 'missing' | 'unknown';
  *  vocabulary git reports. */
 export type ContributorGitIdentityVerdict = 'ok' | 'missing' | 'unknown';
 
+/** status's git-signing verdict — whether this machine's git can complete
+ *  a signed commit when `commit.gpgsign` requires one, the second
+ *  first-commit prerequisite gitIdentity's author check does not cover:
+ *  clone, branch, install and every presence probe pass on a machine whose
+ *  effective `commit.gpgsign=true` points at a signing program or key that
+ *  is not there, and the first `git commit` dies inside gpg or ssh-keygen
+ *  after the whole documented flow otherwise looks ready — the same defect
+ *  class this repository's own SAFE_GIT wrappers disable `commit.gpgsign`
+ *  against. 'ok' means signing is not required — `commit.gpgsign` unset or
+ *  false — or the required signing setup was proven to work (the program
+ *  resolved and the key material read back); 'missing' means signing is
+ *  required and a needed piece is provably absent — the configured program
+ *  binary does not resolve, the keyring holds no usable secret key, ssh
+ *  signing has neither `user.signingkey` nor `gpg.ssh.defaultKeyCommand`,
+ *  or the signingkey path does not exist; 'unknown' means the check itself
+ *  could not complete or cannot prove either way — an x509-format program
+ *  that ran but whose gpgsm keyring was not probed, a `key::` ssh spec
+ *  whose agent-held private key cannot be listed, a spawn that failed —
+ *  never a verdict either way. The same ok/missing/unknown vocabulary
+ *  gitIdentity reports. */
+export type ContributorGitSigningVerdict = 'ok' | 'missing' | 'unknown';
+
+/** What status's git-signing probe established, one leg per check — the
+ *  structured read contributorGitSigningVerdict classifies. Every leg
+ *  reports what its own check proved; 'unchecked' means the leg never ran
+ *  (an earlier state already decided the answer, or the format does not
+ *  use that leg), never a pass or a failure. */
+export interface ContributorGitSigningRead {
+  /** `git config --bool --get commit.gpgsign`: 'true' signatures are
+   *  required, 'false'/'unset' they are not, 'unknown' the read could not
+   *  complete. */
+  required: 'true' | 'false' | 'unset' | 'unknown';
+  /** The gpg.format leg, normalized to the spellings git accepts —
+   *  'openpgp' is also the unset default; 'unknown' is an unrecognized
+   *  value or a read that could not complete. */
+  format: 'openpgp' | 'x509' | 'ssh' | 'unknown';
+  /** The signing-program leg: for the gpg-backed formats 'present' means
+   *  its `--version` ran clean, 'missing' the binary provably does not
+   *  resolve (ENOENT on PATH and the allowlisted install paths), 'unknown'
+   *  the check could not complete; for ssh the same spawn that proves the
+   *  key file (`ssh-keygen -l -f`) proves the tool, so the leg reports
+   *  what that spawn established; 'unchecked' means no program check ran —
+   *  signing not required, an unreadable format leg, a custom
+   *  `gpg.ssh.program`, or a key state decided before any spawn. */
+  program: 'present' | 'missing' | 'unknown' | 'unchecked';
+  /** The key-material leg: 'present' proven usable (a `sec` line in the
+   *  secret-key listing for the configured pattern, an ssh key file
+   *  ssh-keygen reads), 'absent' proven missing (an empty or unmatched
+   *  keyring read, ssh signing with neither `user.signingkey` nor
+   *  `gpg.ssh.defaultKeyCommand`, a signingkey path that does not exist),
+   *  'unknown' unproven, 'unchecked' not probed. */
+  key: 'present' | 'absent' | 'unknown' | 'unchecked';
+}
+
+/** Project the git-signing probe's structured read to status's verdict.
+ *  Pure — the CLI supplies the probe's per-leg outcomes. Only a completed
+ *  'true' on commit.gpgsign reaches the format legs: 'false'/'unset' need
+ *  no signature at all and 'unknown' cannot prove one is needed. A
+ *  required signature then needs the format's own evidence — ssh proves
+ *  program and key in the one `ssh-keygen -l -f` spawn, openpgp needs
+ *  program 'present' AND key 'present' for 'ok' (an absent program or an
+ *  absent/unmatched secret key is the provable 'missing'), and x509 never
+ *  reaches 'ok' — its gpgsm keyring is not probed, so a running program
+ *  stays 'unknown' rather than a guessed pass. */
+export function contributorGitSigningVerdict(read: ContributorGitSigningRead): ContributorGitSigningVerdict {
+  if (read.required === 'unknown') return 'unknown';
+  if (read.required !== 'true') return 'ok';
+  if (read.format === 'unknown') return 'unknown';
+  if (read.format === 'ssh') {
+    if (read.program === 'missing' || read.key === 'absent') return 'missing';
+    return read.program === 'present' && read.key === 'present' ? 'ok' : 'unknown';
+  }
+  if (read.program === 'missing') return 'missing';
+  if (read.program !== 'present') return 'unknown';
+  if (read.format === 'openpgp' && read.key !== 'unchecked') {
+    return read.key === 'present' ? 'ok' : read.key === 'absent' ? 'missing' : 'unknown';
+  }
+  return 'unknown';
+}
+
 /** status's per-provider sign-in verdict — the join reply's `providerSignIn`
  *  vocabulary plus the two states its problem-only list omits: 'ok' (the CLI
  *  signed in, so a bare `phm node join` advertises its lane) and 'absent' (no
@@ -1075,6 +1155,11 @@ export interface ContributorReadiness {
    *  never blocks nextStep the way a missing prerequisite does. */
   gitVersion?: ContributorGitVersion;
   gitIdentity?: ContributorGitIdentityVerdict;
+  /** The commit-signing verdict — emitted on every status like
+   *  gitIdentity, since `commit.gpgsign` lives in the same effective
+   *  config the identity read already walks: an absent field means the
+   *  check never ran, never a verdict. */
+  gitSigning?: ContributorGitSigningVerdict;
   npm?: ContributorNpmVerdict;
   /** The gh verdict's four states: 'ok' signed in, 'missing' installed but no
    *  login, 'absent' no gh binary resolved, 'unknown' the check could not
@@ -1144,7 +1229,8 @@ export interface ContributorReadiness {
  *  `git switch` need, the registry route is the same install step's network
  *  half — `npm ci` cannot fetch a single tarball without it — its deps are
  *  what `npm test`/`npm run dev` need, git identity is what the first
- *  commit needs, the api.github.com route is the host gh's own
+ *  commit needs, commit signing is the signature half of that same
+ *  commit when `commit.gpgsign` demands one, the api.github.com route is the host gh's own
  *  verification, every `gh api` read, `gh pr create` and the supply
  *  scan's anonymous issue/PR reads share — named before the gh
  *  credential verdicts because an unreachable route reads ghAuth
@@ -1210,6 +1296,13 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   }
   if (v.gitIdentity === 'missing') {
     return 'Set the git author identity once — `git config --global user.name` and `git config --global user.email` — so the first `git commit` attributes to your account instead of failing or authoring an unattributed ident.';
+  }
+  // Signing is the same first commit's second prerequisite: identity
+  // proves who authors it, this proves git can produce the signature
+  // `commit.gpgsign` demands — a proven-absent program or key dies inside
+  // gpg/ssh-keygen after every presence probe passed.
+  if (v.gitSigning === 'missing') {
+    return 'Git is configured to sign commits (`commit.gpgsign`) but the signing setup cannot work — the signing program or key is missing, so the first `git commit` dies at signing; fix `user.signingkey`/`gpg.format` or the key itself, or run `git config --global commit.gpgsign false` — Phantom pull requests do not require signed commits.';
   }
   // api.github.com is the route the gh stage's own reads share — ghAuth's
   // verification, ghFork's `gh api` pair, `gh pr create` and the supply

@@ -1,10 +1,10 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, git presence and author-identity verdict, npm verdict, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the gh credential's repo-scope verdict, the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether its `origin` remote fetches the canonical repository, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, and free disk space on the home filesystem. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, git presence, author-identity and commit-signing verdicts, npm verdict, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the gh credential's repo-scope verdict, the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether its `origin` remote fetches the canonical repository, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, and free disk space on the home filesystem. */
 import { spawnSync } from 'node:child_process';
-import { statfsSync } from 'node:fs';
+import { statfsSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitVersion, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { isAbsolute, join } from 'node:path';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
@@ -27,9 +27,9 @@ deployed yet, so the surface is a plan, not a service:
                 and its drift against the checkout — or, when no checkout
                 version exists to compare, against the latest published
                 release — local-registry nodes,
-                installed agent CLIs, git presence and author-identity
-                verdict, npm verdict, npm-registry route verdict,
-                github.com git-route verdict and
+                installed agent CLIs, git presence, author-identity and
+                commit-signing verdicts, npm verdict, npm-registry route
+                verdict, github.com git-route verdict and
                 api.github.com route verdict, gh
                 sign-in verdict, the gh credential's repo-scope verdict,
                 the signed-in account's fork verdict, provider
@@ -163,6 +163,16 @@ export interface ContributorDeps {
    *  probeGitIdentity over cliBinaryDeps, with a probe that cannot run
    *  degrading to 'unknown'. Status-only: join and leave never spawn it. */
   gitIdentity?: () => ContributorGitIdentityVerdict;
+  /** Test seam for status's git-signing probe — the `commit.gpgsign`
+   *  verdict the first `git commit` needs when signing is configured:
+   *  gitIdentity proves the author keys, but a global `commit.gpgsign=true`
+   *  still routes the commit through gpg or ssh-keygen, and a machine
+   *  whose signing program or key is absent dies there after every
+   *  presence probe passed. Default: probeGitSigning over cliBinaryDeps
+   *  projected through contributorGitSigningVerdict, with a probe that
+   *  cannot run degrading to 'unknown'. Status-only: join and leave never
+   *  spawn it. */
+  gitSigning?: () => ContributorGitSigningVerdict;
   /** Test seam for status's npm probe — the `npm --version` verdict every
    *  post-clone step needs (`npm ci`, `npm run dev`, `npx tsx`, the test
    *  suites), the package-manager half of the runtime verdict's floor.
@@ -559,6 +569,172 @@ function probeGitIdentity(deps: ProviderBinaryDeps): ContributorGitIdentityVerdi
     if (name === undefined || email === undefined) return 'unknown';
     return name && email ? 'ok' : 'missing';
   } catch { return 'unknown'; }
+}
+
+/** status's git-signing probe: `git --version` and the identity reads prove
+ *  the binary and author config, but a machine can still carry a
+ *  `commit.gpgsign=true` in its effective config — common on
+ *  security-conscious setups — pointing at a signing program or key that
+ *  is not there, and the first `git commit` dies inside gpg or
+ *  ssh-keygen after clone, branch, install and every presence probe
+ *  already passed. The read is three legs `git config` walks first:
+ *  `--bool --get commit.gpgsign` gates everything (unset or false needs
+ *  no signature at all); when true, `gpg.format` picks the signing stack
+ *  — openpgp (the unset default) resolves `gpg.openpgp.program` then the
+ *  `gpg.program` legacy synonym then 'gpg', x509 resolves
+ *  `gpg.x509.program` then 'gpgsm', and each proves its program with
+ *  `--version` before the key leg runs (openpgp lists secret keys with
+ *  `--batch --with-colons --list-secret-keys [user.signingkey]` — a `sec`
+ *  line proves a usable secret key and gpg's exit 2 proves the configured
+ *  pattern matched none; x509's gpgsm keyring stays unprobed, so a running
+ *  program reports 'unknown' rather than a guessed pass); ssh resolves
+ *  `gpg.ssh.program` (a custom program leaves the leg 'unknown'), then
+ *  `user.signingkey` — a `key::`/raw spec or an unset key with
+ *  `gpg.ssh.defaultKeyCommand` set stays 'unknown' since the agent-held
+ *  or command-produced key cannot be listed, unset with neither is the
+ *  provable 'absent', and a path value is proven by `ssh-keygen -l -f` —
+ *  the same spawn proves the tool and reads the key, so program and key
+ *  report together. Program spawns fall back to the allowlisted install
+ *  paths on ENOENT exactly like the git reads, since a PATH-stripped
+ *  agent session does not mean the program is absent; the signingkey
+ *  value itself is only ever a spawn argument — it never reaches the
+ *  report, the same discipline probeGitIdentity keeps for the identity
+ *  values. 'missing' is always a completed read that proves a needed
+ *  piece absent; 'unknown' is a check that could not complete or cannot
+ *  prove either way. Status-only: join and leave never spawn it.
+ *  Exported for the suite's fake-run checks. */
+export function probeGitSigning(run: typeof spawnSync = spawnSync, deps: ProviderBinaryDeps = {}): ContributorGitSigningRead {
+  const unread = (): ContributorGitSigningRead => ({ required: 'unknown', format: 'unknown', program: 'unchecked', key: 'unchecked' });
+  const done = (required: ContributorGitSigningRead['required'], format: ContributorGitSigningRead['format'],
+    program: ContributorGitSigningRead['program'], key: ContributorGitSigningRead['key']): ContributorGitSigningRead =>
+    ({ required, format, program, key });
+  try {
+    const executable = deps.executable ?? executableFile;
+    let bin = 'git';
+    const gitConfig = (key: string, bool = false): { status: number | null; stdout: string } | undefined => {
+      for (;;) {
+        const r = run(bin, ['config', ...(bool ? ['--bool'] : []), '--get', key],
+          { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 });
+        if (r.error === undefined) return { status: r.status, stdout: r.stdout ?? '' };
+        if ((r.error as NodeJS.ErrnoException).code !== 'ENOENT' || bin !== 'git') return undefined;
+        const resolved = binaryCandidates('git', deps).find(executable);
+        if (resolved === undefined) return undefined;
+        bin = resolved;
+      }
+    };
+    const configValue = (key: string): string | null | undefined => {
+      const r = gitConfig(key);
+      if (r === undefined || r.status === null) return undefined;
+      if (r.status === 1) return null;
+      return r.status === 0 ? r.stdout : undefined;
+    };
+    const gpgsign = gitConfig('commit.gpgsign', true);
+    if (gpgsign === undefined || gpgsign.status === null || gpgsign.status > 1) return unread();
+    if (gpgsign.status === 1) return done('unset', 'unknown', 'unchecked', 'unchecked');
+    const on = gpgsign.stdout.trim();
+    if (on === 'false') return done('false', 'unknown', 'unchecked', 'unchecked');
+    if (on !== 'true') return unread();
+    const formatRaw = configValue('gpg.format');
+    if (formatRaw === undefined) return done('true', 'unknown', 'unchecked', 'unchecked');
+    const normalized = formatRaw === null ? 'openpgp' : formatRaw.trim().toLowerCase();
+    const format: ContributorGitSigningRead['format'] =
+      normalized === 'openpgp' || normalized === 'x509' || normalized === 'ssh' ? normalized : 'unknown';
+    if (format === 'unknown') return done('true', format, 'unchecked', 'unchecked');
+    // Program spawns share the git reads' ENOENT allowlist fallback: a
+    // PATH-stripped session does not mean gpg/ssh-keygen is absent, so the
+    // resolved install path is tried before the leg reports 'missing'.
+    const spawnProg = (prog: string, args: readonly string[], timeout = 5_000) => {
+      let name = prog;
+      let fellBack = false;
+      for (;;) {
+        const r = run(name, [...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout });
+        if (r.error === undefined) return { r, enoent: false };
+        if ((r.error as NodeJS.ErrnoException).code !== 'ENOENT') return { r, enoent: false };
+        // ENOENT on the bare name earns one allowlisted-path retry — a
+        // PATH-stripped session does not mean the program is absent — and
+        // ENOENT on that resolved path (or none resolving at all) is the
+        // provable 'missing' the leg reports.
+        if (fellBack) return { r, enoent: true };
+        const alt = binaryCandidates(prog, deps).find(executable);
+        if (alt === undefined) return { r, enoent: true };
+        name = alt;
+        fellBack = true;
+      }
+    };
+    if (format === 'ssh') {
+      const sshProgram = configValue('gpg.ssh.program');
+      if (sshProgram === undefined) return done('true', format, 'unknown', 'unknown');
+      // A custom ssh signing program has semantics the probe cannot
+      // reproduce — 'unknown', never a guessed pass or fail.
+      if (sshProgram !== null && sshProgram.trim() !== '' && sshProgram.trim() !== 'ssh-keygen') {
+        return done('true', format, 'unknown', 'unknown');
+      }
+      const signingKey = configValue('user.signingkey');
+      if (signingKey === undefined) return done('true', format, 'unknown', 'unknown');
+      if (signingKey === null || signingKey.trim() === '') {
+        const dkc = configValue('gpg.ssh.defaultKeyCommand');
+        if (dkc === undefined) return done('true', format, 'unknown', 'unknown');
+        return done('true', format, 'unchecked', dkc === null || dkc.trim() === '' ? 'absent' : 'unknown');
+      }
+      const key = signingKey.trim();
+      // `key::` specs and the deprecated raw `ssh-*`/`ecdsa-*`/`sk-*` blobs
+      // name public keys whose private half lives in ssh-agent — the probe
+      // cannot list the agent, so the leg stays 'unknown'.
+      if (key.startsWith('key::') || /^(ssh-|ecdsa-|sk-)/.test(key)) {
+        return done('true', format, 'unchecked', 'unknown');
+      }
+      // Anything else is a key file path: only an absolute path can be
+      // proven — git's tilde and relative resolution is not something the
+      // probe reproduces safely.
+      if (!isAbsolute(key)) return done('true', format, 'unchecked', 'unknown');
+      try {
+        if (!statSync(key).isFile()) return done('true', format, 'unchecked', 'absent');
+      } catch (e) {
+        return done('true', format, 'unchecked', (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'absent' : 'unknown');
+      }
+      const lf = spawnProg('ssh-keygen', ['-l', '-f', key]);
+      if (lf.enoent) return done('true', format, 'missing', 'unchecked');
+      if (lf.r.error !== undefined || lf.r.status === null) return done('true', format, 'unknown', 'unknown');
+      if (lf.r.status === 0) return done('true', format, 'present', 'present');
+      return done('true', format, 'present', 'unknown');
+    }
+    // gpg-backed formats resolve gpg.<format>.program — with gpg.program
+    // the openpgp legacy synonym — then prove the program with --version.
+    let program = configValue(format === 'x509' ? 'gpg.x509.program' : 'gpg.openpgp.program');
+    if (program === undefined) return done('true', format, 'unknown', 'unchecked');
+    if (program === null || program.trim() === '') {
+      program = format === 'openpgp' ? configValue('gpg.program') : null;
+      if (program === undefined) return done('true', format, 'unknown', 'unchecked');
+    }
+    const programName = program === null || program.trim() === '' ? (format === 'x509' ? 'gpgsm' : 'gpg') : program.trim();
+    const pv = spawnProg(programName, ['--version']);
+    if (pv.enoent) return done('true', format, 'missing', 'unchecked');
+    if (pv.r.error !== undefined || pv.r.status === null || pv.r.status !== 0) {
+      return done('true', format, 'unknown', 'unchecked');
+    }
+    if (format === 'x509') {
+      // gpgsm's secret-key listing has no colon format the classifier can
+      // trust across versions — a running program stays 'unknown' rather
+      // than a guessed pass.
+      return done('true', format, 'present', 'unchecked');
+    }
+    // openpgp: list secret keys scoped to user.signingkey when set — the
+    // same pattern gpg's --local-user receives. The value is only ever a
+    // spawn argument; it never reaches the report.
+    const signingKey = configValue('user.signingkey');
+    if (signingKey === undefined) return done('true', format, 'present', 'unknown');
+    const args = ['--batch', '--with-colons', '--list-secret-keys'];
+    if (signingKey !== null && signingKey.trim() !== '') args.push(signingKey.trim());
+    const kl = spawnProg(programName, args, 10_000);
+    if (kl.enoent) return done('true', format, 'missing', 'unknown');
+    if (kl.r.error !== undefined || kl.r.status === null) return done('true', format, 'present', 'unknown');
+    if (kl.r.status === 0) {
+      return done('true', format, 'present', /^sec/m.test(kl.r.stdout ?? '') ? 'present' : 'absent');
+    }
+    // gpg exits 2 when the pattern matches no secret key — a completed
+    // read proving the configured key (or an empty keyring) is absent.
+    return done('true', format, 'present', kl.r.status === 2 ? 'absent' : 'unknown');
+  } catch { return unread(); }
 }
 
 /** status's checkout repo-access probe: `git --version` proves the binary
@@ -1338,6 +1514,20 @@ function gitIdentityLine(gitIdentity: ContributorGitIdentityVerdict): string {
   return ' Git author identity could not be checked — if `git commit` fails with "Author identity unknown", set `git config --global user.name` and `git config --global user.email`.';
 }
 
+/** status's git-signing clause: the author identity is not the only thing
+ *  the first `git commit` needs — a `commit.gpgsign` anywhere in the
+ *  effective config routes it through gpg or ssh-keygen, and a machine
+ *  whose signing program or key is absent dies there after clone, branch,
+ *  install and every presence probe passed. 'missing' names both fixes —
+ *  repair the signing setup or disable signing, since Phantom pull
+ *  requests do not require signed commits; 'unknown' is a check that could
+ *  not complete or prove either way, never a verdict either way. */
+function gitSigningLine(gitSigning: ContributorGitSigningVerdict): string {
+  if (gitSigning === 'ok') return ' Git commit signing is ready — `git commit` will not fail for want of a signature or signing key.';
+  if (gitSigning === 'missing') return ' Git is configured to sign commits (`commit.gpgsign`) but the signing setup cannot work — the signing program or key is missing, so the first `git commit` dies at signing; fix `user.signingkey`/`gpg.format` or the key itself, or run `git config --global commit.gpgsign false` — Phantom pull requests do not require signed commits.';
+  return ' Git commit signing could not be fully checked — if `git commit` fails with a gpg/ssh signing error, check `commit.gpgsign`, `gpg.format` and `user.signingkey`, or disable signing with `git config --global commit.gpgsign false`.';
+}
+
 /** status's npm clause: the package manager is the half of the toolchain the
  *  runtime verdict cannot see — `runtime.supported` proves the Node.js floor
  *  but a Node install without npm (a distro `nodejs` package, a stripped
@@ -1690,7 +1880,9 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // rides beside the sign-in probes that can all pass on a machine with no
   // git; gitIdentity is the author-identity half of that readiness — the
   // `user.name`/`user.email` the first `git commit` needs, which presence
-  // alone never proves; npm is the package-manager half of the runtime
+  // alone never proves; gitSigning is the signature half of that same
+  // commit — the `commit.gpgsign` → gpg/ssh-keygen chain a configured
+  // signer still needs to work; npm is the package-manager half of the runtime
   // verdict — `runtime` proves the Node.js floor but a Node install without
   // npm still passes it, and every post-clone step needs `npm ci`, `npm run
   // dev` or `npx tsx`. providerSignIn is the codex/claude verdict map a bare join
@@ -1754,6 +1946,17 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // leave never spawn it.
   const gitIdentity = v === 'status'
     ? (deps.gitIdentity ?? (() => probeGitIdentity(deps.cliBinaryDeps ?? {})))()
+    : undefined;
+  // status alone also pays the git-signing probe: the author identity is
+  // not the only thing the first `git commit` needs — a `commit.gpgsign`
+  // anywhere in the effective config routes it through gpg or ssh-keygen,
+  // and a machine whose signing program or key is absent dies there after
+  // clone, branch, install and every presence probe passed. The probe's
+  // structured read projects through contributorGitSigningVerdict; a
+  // probe that cannot run degrades to 'unknown', never a crash: status
+  // reports, it does not gate. join and leave never spawn it.
+  const gitSigning = v === 'status'
+    ? (deps.gitSigning ?? (() => { try { return contributorGitSigningVerdict(probeGitSigning(spawnSync, deps.cliBinaryDeps ?? {})); } catch { return 'unknown' as ContributorGitSigningVerdict; } }))()
     : undefined;
   // status alone also pays the npm probe: the runtime verdict proves the
   // Node.js floor but not the package manager — a Node install without npm
@@ -1998,6 +2201,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
         ...(runtime === undefined ? {} : { runtime }),
         ...(git === undefined ? {} : { git }),
         ...(gitIdentity === undefined ? {} : { gitIdentity }),
+        ...(gitSigning === undefined ? {} : { gitSigning }),
         ...(npm === undefined ? {} : { npm }),
         ...(npmRegistry === undefined ? {} : { npmRegistry }),
         ...(githubGit === undefined ? {} : { githubGit }),
@@ -2020,6 +2224,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(git === undefined ? {} : { git }),
     ...(gitVersion === undefined ? {} : { gitVersion }),
     ...(gitIdentity === undefined ? {} : { gitIdentity }),
+    ...(gitSigning === undefined ? {} : { gitSigning }),
     ...(npm === undefined ? {} : { npm }),
     ...(npmRegistry === undefined ? {} : { npmRegistry }),
     ...(githubGit === undefined ? {} : { githubGit }),
@@ -2037,7 +2242,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(pushAuth === undefined ? {} : { pushAuth }),
     ...(disk === undefined ? {} : { disk }),
     ...(nextStep === undefined ? {} : { nextStep }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown', gitVersion)}${gitIdentityLine(gitIdentity ?? 'unknown')}${npmLine(npm)}${npmRegistryLine(npmRegistry)}${githubGitLine(githubGit)}${githubApiLine(githubApi)}${ghAuthLine(ghAuth ?? 'unknown')}${ghScopesLine(ghScopes)}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${upstreamRemoteLine(upstreamRemote)}${forkRemoteLine(forkRemote)}${pushAuthLine(pushAuth)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown', gitVersion)}${gitIdentityLine(gitIdentity ?? 'unknown')}${gitSigningLine(gitSigning ?? 'unknown')}${npmLine(npm)}${npmRegistryLine(npmRegistry)}${githubGitLine(githubGit)}${githubApiLine(githubApi)}${ghAuthLine(ghAuth ?? 'unknown')}${ghScopesLine(ghScopes)}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${upstreamRemoteLine(upstreamRemote)}${forkRemoteLine(forkRemote)}${pushAuthLine(pushAuth)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }
