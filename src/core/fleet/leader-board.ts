@@ -37,7 +37,15 @@ import { getLaneQueueCounts } from './queue-counts.js';
 import { readNeedsMason, type NeedsMasonItem } from './needs-mason-resolve.js';
 import { sanitizePublicJson } from '../util/public-json.js';
 import { readFleetResourcePlan } from '../usage/resource-live/fleet-plan.js';
-import type { FleetBoardV1 } from './leader-journal.js';
+import {
+  outsidePrJournalKey,
+  outsidePrOutcomeJournalPath,
+  parseOutsidePrOutcomeJournal,
+  type OutsidePrClosedJournalRow,
+  type OutsidePrOutcomeJournalRow,
+} from './outside-pr-outcome-ledger.js';
+import { readLedgerTail } from '../router/outcomes.js';
+import type { FleetBoardOutside, FleetBoardV1 } from './leader-journal.js';
 
 export const LEADER_BOARD_SCHEMA = 'fleet.leader-board.v1' as const;
 const LEADER_BOARD_FILE = 'leader-board.json';
@@ -51,6 +59,17 @@ const MAX_NEEDS_ITEMS = 10;
 const LEGACY_DEPTH_TIERS = new Set(['low']);
 /** RQ-REBASE-<REPO>-<pr number>-<head sha7> from queuegen (queuegen.rebaseId). <REPO> takes the job-id charset: letters, digits, '.', '_' and '-'. */
 const REBASE_JOB_RE = /^RQ-REBASE-(?!BATCH-)([A-Za-z0-9][A-Za-z0-9._-]*)-(\d{1,7})-(?:[0-9a-f]{7,40}|u[0-9a-f]{6})$/i;
+/**
+ * Bound on the outside-PR outcome journal tail — the same 8 MiB the
+ * community-seats fold applies. It is a cap, not a fixed read: the board
+ * counts only the trailing hour, but the dedup parse needs the whole
+ * retained tail so each PR's newest row stands.
+ */
+const OUTSIDE_PR_JOURNAL_MAX_BYTES = 8 * 1024 * 1024;
+/** Trailing window for the board's outside merge/close counts — the same hour mergesLastHour covers. */
+const OUTSIDE_PR_WINDOW_MS = 3_600_000;
+/** Future-skew tolerance on journaled event stamps — matches the community-seat fold. */
+const OUTSIDE_PR_FUTURE_SKEW_MS = 60_000;
 /**
  * Batch members share a repo and end with a six-character hash. The repo
  * anchor is greedy over the full job-id charset and members require at least
@@ -106,6 +125,13 @@ export interface LeaderBoardV1 {
     count: number;
     items: NeedsMasonItem[];
   };
+  /**
+   * Outside community PRs the improve sync journaled — the contribution
+   * channel fleet lanes never see, so mergesLastHour alone undercounts
+   * what actually landed. Counts cover the same trailing hour; absent on
+   * boards recorded before the field existed.
+   */
+  outside?: FleetBoardOutside;
   sources: {
     readyTsv: 'healthy' | 'missing' | 'degraded';
     queueCounts: 'ok' | 'unavailable';
@@ -214,6 +240,58 @@ export function conflictingPrIds(readyTsvText: string): Set<string> {
   return prs;
 }
 
+/**
+ * Count the journal's deduped outcome and closure rows inside the trailing
+ * hour. An outcome row is itself a recorded merge, so in-window rows count
+ * distinct merged PRs; a closure superseded by a same-key in-window merge
+ * (mergedAt at or after closedAt — a close→reopen→merge lifecycle) never
+ * counts, the same rule the community-seat and improve folds apply. Stamps
+ * that do not parse or sit past the skew cannot prove they are in-window
+ * and are skipped.
+ */
+export function outsidePrHourlyCounts(
+  outcomes: readonly OutsidePrOutcomeJournalRow[],
+  closures: readonly OutsidePrClosedJournalRow[],
+  nowMs: number,
+): { merges: number; closed: number } {
+  const sinceMs = nowMs - OUTSIDE_PR_WINDOW_MS;
+  const untilMs = nowMs + OUTSIDE_PR_FUTURE_SKEW_MS;
+  const inWindow = (ms: number) => Number.isFinite(ms) && ms >= sinceMs && ms <= untilMs;
+  const mergedAtByKey = new Map<string, number>();
+  let merges = 0;
+  for (const row of outcomes) {
+    const ms = Date.parse(row.mergedAt);
+    if (!inWindow(ms)) continue;
+    merges += 1;
+    mergedAtByKey.set(outsidePrJournalKey(row.repo, row.number), ms);
+  }
+  let closed = 0;
+  for (const row of closures) {
+    const ms = Date.parse(row.closedAt);
+    if (!inWindow(ms)) continue;
+    const mergeMs = mergedAtByKey.get(outsidePrJournalKey(row.repo, row.number));
+    if (mergeMs !== undefined && mergeMs >= ms) continue;
+    closed += 1;
+  }
+  return { merges, closed };
+}
+
+/**
+ * Read the outside-PR outcome journal's bounded tail and count the trailing
+ * hour's community merges and unmerged closures. Never throws: a missing or
+ * unreadable journal is a state, not an exception — and an unmeasured one
+ * reports null counts, never a guessed zero.
+ */
+async function readOutsidePrBoard(runsDir: string, nowMs: number): Promise<FleetBoardOutside> {
+  const unmeasured = { mergesLastHour: null, closedLastHour: null, truncated: false };
+  const read = await readLedgerTail(outsidePrOutcomeJournalPath(runsDir), OUTSIDE_PR_JOURNAL_MAX_BYTES);
+  if (read.state === 'missing') return { state: 'missing', ...unmeasured };
+  if (read.state !== 'read') return { state: 'unavailable', ...unmeasured };
+  const parsed = parseOutsidePrOutcomeJournal(read.text, nowMs);
+  const { merges, closed } = outsidePrHourlyCounts(parsed.outcomes, parsed.closures, nowMs);
+  return { state: 'ok', mergesLastHour: merges, closedLastHour: closed, truncated: read.truncated };
+}
+
 function conflictTrend(history: readonly LeaderBoardConflictSample[]): { delta: number | null; trend: LeaderBoardConflictTrend } {
   const samples = history.filter((s) => Number.isSafeInteger(s.count));
   const latest = samples.at(-1);
@@ -284,7 +362,7 @@ function previousHistory(board: LeaderBoardV1 | null, nowMs: number): LeaderBoar
 async function buildLeaderBoard(runsDir: string, nowMs: number, previous: LeaderBoardConflictSample[],
   capacity: ReturnType<typeof readFleetResourcePlan>): Promise<LeaderBoardV1> {
   const at = new Date(nowMs);
-  const [readySource, routerQueue, counts, needs, plan] = await Promise.all([
+  const [readySource, routerQueue, counts, needs, plan, outside] = await Promise.all([
     readSource(join(runsDir, 'queue', 'ready.tsv'), MAX_READY_BYTES, false),
     readSource(join(runsDir, 'queue', 'router-queue.md'), ROUTER_QUEUE_MAX_BYTES, false),
     getLaneQueueCounts({ runsDir, now: () => at }).then(
@@ -295,6 +373,7 @@ async function buildLeaderBoard(runsDir: string, nowMs: number, previous: Leader
       try { return readNeedsMason({ runsDir }); } catch { return { status: 'unavailable' as const, items: [] }; }
     }),
     capacity.catch(() => null),
+    readOutsidePrBoard(runsDir, nowMs).catch(() => ({ state: 'unavailable' as const, mergesLastHour: null, closedLastHour: null, truncated: false })),
   ]);
 
   const depthRows = readySource.state === 'healthy' && routerQueue.state !== 'degraded'
@@ -340,6 +419,7 @@ async function buildLeaderBoard(runsDir: string, nowMs: number, previous: Leader
     mergesLastHour: counts.report?.totals.merges ?? null,
     conflictingPrs: { count: conflictCount, delta, trend, history },
     needsMason: { status: needs.status, count: needs.items.length, items: needs.items.slice(0, MAX_NEEDS_ITEMS) },
+    outside,
     sources: {
       readyTsv: readySource.state,
       queueCounts: counts.state,
