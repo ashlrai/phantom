@@ -70,7 +70,12 @@
  * per-job `model` label up per (lane, model) pair the same way — the
  * model-level merge/CI/cost/wall verdict the lane-pooled weight and
  * seat evidence cannot show, folded by foldModelOutcomes over the
- * whole retained window.
+ * whole retained window. The report's `tiers` block rolls the
+ * recorded queue `tier` label up per tier — jobs, resolved, held and
+ * reverted merges, the held-merge rate, CI first-pass rate, mean
+ * cost, mean wall and the recorded empty-finish rate — the
+ * scope-budget verdict the per-job `tier=` label alone could not
+ * answer, folded by foldTierOutcomes over the whole retained window.
  * RQ-BATCH-* session rows are infrastructure evidence counted in
  * session_rows, never outcomes. Never writes; a missing ledger reports
  * `missing`, an unreadable or non-file one exits 1. Each read retains the
@@ -99,10 +104,14 @@ import {
   foldModelOutcomes,
   type ModelOutcomeTally,
 } from '../core/router/model-outcomes.js';
+import {
+  foldTierOutcomes,
+  type TierOutcomeTally,
+} from '../core/router/tier-outcomes.js';
 
 export const ROUTER_OUTCOMES_USAGE =
   'Usage: ashlr router outcomes [--json] [--runs-dir <dir>] [--lane <lane>] [--limit <1..1000>]\n' +
-  'Reads the newest bounded tail of <runs-dir>/metrics/jobs.jsonl (default ASHLR_RUNS_DIR, then ~/.ashlr-runs) joined with metrics/api-spend.jsonl for cost_usd, metrics/merge-events.jsonl for merge_queue, metrics/launch-cost.jsonl for the recorded launch resource probe, plus <ashlr>/metrics/reward-signals.jsonl fills unresolved merged/ttm_s/ci_wall_s/cost_usd/repo and supplies pool_pct_used, <ashlr>/fleet/cross-review.jsonl supplies the standing PR\'s newest cross-model review verdict (cross_review), <ashlr>/devin/review-signals.jsonl supplies the standing PR\'s newest Devin review-gate observation (review_load); one router.outcome.v1 row per job in the retained window, newest first, truncated=true when older rows were not read. passk is advisory eval evidence, null when unknown. The arms block tallies the recorded ab/arm experiment labels per pair over the retained window; the models block tallies the recorded per-job model per (lane, model) pair the same way. Exit 0 report (a missing ledger reports state=missing, not an error), 1 unreadable/non-file ledger, 2 usage.';
+  'Reads the newest bounded tail of <runs-dir>/metrics/jobs.jsonl (default ASHLR_RUNS_DIR, then ~/.ashlr-runs) joined with metrics/api-spend.jsonl for cost_usd, metrics/merge-events.jsonl for merge_queue, metrics/launch-cost.jsonl for the recorded launch resource probe, plus <ashlr>/metrics/reward-signals.jsonl fills unresolved merged/ttm_s/ci_wall_s/cost_usd/repo and supplies pool_pct_used, <ashlr>/fleet/cross-review.jsonl supplies the standing PR\'s newest cross-model review verdict (cross_review), <ashlr>/devin/review-signals.jsonl supplies the standing PR\'s newest Devin review-gate observation (review_load); one router.outcome.v1 row per job in the retained window, newest first, truncated=true when older rows were not read. passk is advisory eval evidence, null when unknown. The arms block tallies the recorded ab/arm experiment labels per pair over the retained window; the models block tallies the recorded per-job model per (lane, model) pair the same way; the tiers block tallies the recorded queue tier per tier — jobs, resolved, held and reverted merges, the held-merge rate, CI first-pass rate, mean cost, mean wall and the recorded empty-finish rate — the scope-budget verdict the per-job tier= label alone could not answer. Exit 0 report (a missing ledger reports state=missing, not an error), 1 unreadable/non-file ledger, 2 usage.';
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 1000;
@@ -218,6 +227,18 @@ export interface RouterOutcomesReport {
    * retained outcome carried a recorded model.
    */
   models: ModelOutcomeTally[];
+  /**
+   * Per-tier execution tallies folded from every outcome in the
+   * retained window — not just the returned page — by
+   * foldTierOutcomes (src/core/router/tier-outcomes.ts): the recorded
+   * queue tier aggregated into the held-merge rate, CI first-pass
+   * rate, mean cost, mean wall and recorded empty-finish rate each
+   * tier cell recorded — the scope-budget verdict (docs/QUEUE.md's
+   * tier-scaled session budgets) the per-job `tier=` label and the
+   * tier-as-secondary-key consumers cannot show. Empty when no
+   * retained outcome carried a recorded tier.
+   */
+  tiers: TierOutcomeTally[];
 }
 
 /** Wraps the core fold in the command's report shape; the page is the newest `limit` rows. */
@@ -257,6 +278,7 @@ export function buildRouterOutcomesReport(read: RouterOutcomeRead, limit: number
     outcomes: page,
     arms: foldExperimentArms(read.outcomes),
     models: foldModelOutcomes(read.outcomes),
+    tiers: foldTierOutcomes(read.outcomes),
   };
 }
 
@@ -281,6 +303,18 @@ function modelLine(m: ModelOutcomeTally): string {
     `ci_first_pass=${m.ci_first_pass_rate === null ? 'unknown' : `${m.ci_first_pass_rate} (${m.ci_first_pass_known} known)`}`,
     `cost_usd_mean=${text(m.cost_usd_mean)}`,
     `wall_s_mean=${text(m.wall_s_mean)}`,
+  ].join(' ');
+}
+
+function tierLine(t: TierOutcomeTally): string {
+  return [
+    `tier=${text(t.tier)}`,
+    `jobs=${t.jobs}`, `resolved=${t.resolved}`, `held=${t.held}`, `reverted=${t.reverted}`,
+    `merge_rate=${text(t.merge_rate)}`,
+    `ci_first_pass=${t.ci_first_pass_rate === null ? 'unknown' : `${t.ci_first_pass_rate} (${t.ci_first_pass_known} known)`}`,
+    `cost_usd_mean=${text(t.cost_usd_mean)}`,
+    `wall_s_mean=${text(t.wall_s_mean)}`,
+    `empty=${t.empty_rate === null ? 'unknown' : `${t.empty_rate} (${t.empty_known} known)`}`,
   ].join(' ');
 }
 
@@ -345,6 +379,7 @@ export function routerOutcomeLines(report: RouterOutcomesReport): string[] {
     ...(report.review_signal_truncated ? ['review-signal coverage: retained tail only; review_load joins cover the newest bytes'] : []),
     ...report.arms.map(armLine),
     ...report.models.map(modelLine),
+    ...report.tiers.map(tierLine),
     ...report.outcomes.map(outcomeLine),
   ];
 }

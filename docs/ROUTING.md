@@ -486,6 +486,25 @@ per-resource pool both blend every model a lane ran into one figure.
 Cells sort by jobs descending then lane/model and cap at 200; the
 block covers the whole retained window, not just the `--limit` page,
 and stays empty when no retained outcome carried a recorded model.
+The report's `tiers` block is the same rollup for the recorded queue
+tier: `foldTierOutcomes` (`src/core/router/tier-outcomes.ts`) tallies
+every retained-window outcome per recorded `tier` — an outcome joins a
+cell when `tier` is non-null — reporting the same jobs, resolved, held,
+reverted, held-merge rate, CI first-pass rate, mean `cost_usd` and
+mean `wall_s` figures, plus the recorded empty-finish verdict
+(`empty_known`/`empty`/`empty_rate` over the finish row's `empty`
+field — the waste signal a merge-rate-only view cannot see, since a
+job that finishes with no diff never reaches a merge verdict). The
+tier is the queue's scope-budget axis — `frontier`/`work`/`mid`/`fast`
+map to the tier-scaled session budgets in [docs/QUEUE.md](QUEUE.md) —
+so this is the per-tier verdict the per-job `tier=` label and the
+tier-as-secondary-key consumers (the lane-auto score index, the
+`byModelTier` cost hints, the admission ranker's cohort prior) cannot
+show: whether each budget actually produces held merges and diffs at
+the rate the budget implies. Cells sort by jobs descending then tier
+and cap at 64; the block covers the whole retained window, not just
+the `--limit` page, and stays empty when no retained outcome carried
+a recorded tier.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
