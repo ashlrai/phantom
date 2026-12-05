@@ -1587,6 +1587,7 @@
 /test/router-lint.test.ts @masonwyatt23
 /test/router-model-outcomes.test.ts @masonwyatt23
 /test/router-outcomes-cli.test.ts @masonwyatt23
+/test/router-publish-outcomes.test.ts @masonwyatt23
 /test/router-queue-conflict-owner-297s.test.ts @masonwyatt23
 /test/router-queue-conflict-preservation-211s.test.ts @masonwyatt23
 /test/router-queue-conflict-recovery-198s.test.ts @masonwyatt23
