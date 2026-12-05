@@ -2828,6 +2828,74 @@ describe('bare beat self-measurement', () => {
       expect(node().slots).toBe(4);
     } finally { vi.restoreAllMocks(); }
   });
+
+  it('a bare beat self-reports --usage as live claims over the measured slot budget', async () => {
+    // The pool worker's formula: activeClaims / capacity.slots in permille.
+    // cap.slots is 4, so 3 claims report 750 — planRoutes' load ranking sees
+    // this standalone node's real utilization instead of usage=unknown.
+    const claims = vi.fn(() => 3);
+    const { deps, session, node, quiet } = rig({ claims });
+    quiet();
+    try {
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
+      expect(node().usage).toBe(750);
+      expect(claims).toHaveBeenCalledWith('box', Number(session), 1_000);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('caps the derived --usage at 1000 and omits it when claims read null', async () => {
+    const { deps, session, node, quiet } = rig({ claims: () => 40 });
+    quiet();
+    try {
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
+      expect(node().usage).toBe(1000);
+    } finally { vi.restoreAllMocks(); }
+
+    const second = rig({ claims: () => null });
+    second.quiet();
+    try {
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', second.session, '--json'], second.deps)).toBe(0);
+      expect(second.node().usage).toBeUndefined();
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('an explicit --usage wins and a pinned --capacity derives nothing', async () => {
+    const claims = vi.fn(() => 3);
+    const { deps, session, node, quiet } = rig({ claims });
+    quiet();
+    try {
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session,
+        '--usage', '500', '--json'], deps)).toBe(0);
+      expect(claims).not.toHaveBeenCalled();
+      expect(node().usage).toBe(500);
+
+      // A pinned --capacity skips this beat's measurement, so there is no
+      // fresh slot budget to divide by — the flag stays off rather than
+      // guessing against a caller-supplied bound.
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session,
+        '--capacity', JSON.stringify({ ...sample, slots: 2, hostId: 'pinned' }), '--json'], deps)).toBe(0);
+      expect(claims).not.toHaveBeenCalled();
+      // The earlier explicit report persists — heartbeat keeps the last
+      // reported usage when a beat omits the flag, the store's contract.
+      expect(node().usage).toBe(500);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('a failed measurement or a held node derives no --usage', async () => {
+    for (const measure of [
+      () => { throw new Error('denied'); },
+      () => ({ ramBytes: 16 * GIB, slots: 0, held: 'cpu-pressure' as const }),
+    ]) {
+      const claims = vi.fn(() => 3);
+      const { deps, session, node, quiet } = rig({ measure, claims });
+      quiet();
+      try {
+        expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
+        expect(claims).not.toHaveBeenCalled();
+        expect(node().usage).toBeUndefined();
+      } finally { vi.restoreAllMocks(); }
+    }
+  });
 });
 
 describe('join --slots bound persistence', () => {

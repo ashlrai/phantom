@@ -251,8 +251,12 @@ phm node beat --node <nodeId> --session 1 --probe-auth --watch
 `--watch` repeats the ordinary beat every 10 seconds (or `--every <seconds>`,
 between 1 and 25) and re-measures capacity and host stats on this computer each pass,
 so do not also pass `--capacity` or `--host-stats` — an explicit flag wins and
-would freeze a stale sample. Keep any other flags (`--probe-auth`, `--usage`,
-`--json`) on the same command; they apply to every beat. Press Ctrl-C to stop;
+would freeze a stale sample. Each pass also self-reports `--usage` as this
+session's live claims over the measured slot budget (the pool worker's
+formula), so routing sees this computer's real load; pass `--usage` yourself to
+pin a different self-report, and a pass that cannot measure or read claims
+omits the flag rather than guessing. Keep any other flags (`--probe-auth`,
+`--usage`, `--json`) on the same command; they apply to every beat. Press Ctrl-C to stop;
 the session then expires on its own within 30 seconds. If the session lapses —
 laptop sleep is the usual cause — the watch rejoins it automatically: it adopts
 the live session when one exists, or re-joins under this node's last advertised
