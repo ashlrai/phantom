@@ -380,7 +380,10 @@ async function mapWithConcurrency<T, R>(
 }
 
 /**
- * Build the goal string for a WorkItem — mirrors what the daemon uses.
+ * Minimal goal fallback for callers that do not supply `opts.goal` — the
+ * daemon always passes its guided producer prompt (buildItemGoal plus
+ * playbook/knowledge/skill guidance), so this bare title+detail form only
+ * serves direct API/CLI callers.
  */
 function goalFor(item: WorkItem): string {
   return item.detail?.trim() ? `${item.title}\n\n${item.detail}` : item.title;
