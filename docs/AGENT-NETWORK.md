@@ -67,10 +67,16 @@ that advertised a `phm-<version>` build differing from this machine's running
 build also earns a `phm <version> <behind|ahead>` tag — the same drift verdict
 `phm node status` annotates and `phm node self-update` plans a rejoin for — and
 `--json` carries `phmVersion`/`drift` on the row; a matching, unreported or
-unmeasurable build adds nothing.
+unmeasurable build adds nothing. A computer whose host has completed node jobs
+in the trailing 24 hours also carries `latency` — the sample count, median
+milliseconds and window — the same measurement the placement ranking uses; a
+host with no measured completion omits it, never a fabricated zero.
 `--can-take <lane>` lists only the computers that can take a job for that lane
-now and recommends one: ready remote computers first, most free slots first,
-then name to break ties. A queue lane name such as `codex-personal` resolves
+now and recommends one: ready remote computers first, ranked by the same
+measured-throughput score the node router applies — free slots per median
+completed-job millisecond, unmeasured computers priced at the ready set's
+mean — then free slots, then name. When no computer has a measurement the
+order is the old one: most free slots first, then name. A queue lane name such as `codex-personal` resolves
 to the provider caps its jobs need, the same mapping `phm nodes plan` and the
 claim bridge use; lanes that only run on this host or on an API key keep the
 direct advertised-cap match. If none qualifies, it falls back to this computer only

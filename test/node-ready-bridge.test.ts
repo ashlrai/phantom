@@ -80,6 +80,35 @@ describe('ready.tsv -> node router bridge', () => {
       pack: 'codex-file', secrets: [] })]);
   });
 
+  it('ranks a row toward the faster measured host when the router reports latency', async () => {
+    // Two hosts, one row: slow-host has twice the free slots but an order of
+    // magnitude slower measured completions. Before any completion the plan
+    // ranks by free host slots and slow-box wins; once each host has a
+    // measured sample the same planRoutes score the pool router applies —
+    // free slots per median execution ms — sends the row to fast-box.
+    const f = fixture([row('RQ-REVIEW-LAT')], [
+      { id: 'slow-box', caps: [...READ, 'seed-slow'], slots: 4 },
+      { id: 'fast-box', caps: [...READ, 'seed-fast'], slots: 4 },
+    ]);
+    const cap = (hostId: string, slots: number) => ({ hostId, ramBytes: 8 * 1024 ** 3, slots, held: null, sampledAtMs: 1_000_000 });
+    f.nodes.heartbeat(f.sessions.get('slow-box')!, { capacity: cap('slow-host', 4) });
+    f.nodes.heartbeat(f.sessions.get('fast-box')!, { capacity: cap('fast-host', 2) });
+    expect((await f.pass(false)).rows[0]).toMatchObject({ offload: true, nodeId: 'slow-box' });
+    const seed = (capName: string, sessionKey: string, ms: number) => {
+      f.nodes.enqueue(`seed-${capName}`, { owner: 'ashlr', requires: [capName] });
+      const pulled = f.nodes.pull(f.sessions.get(sessionKey)!)!;
+      f.advance(ms);
+      expect(f.nodes.complete(pulled.claim, 'done')).toBe(true);
+    };
+    seed('seed-slow', 'slow-box', 900);
+    seed('seed-fast', 'fast-box', 100);
+    expect(f.router.view('ashlr').hostLatency).toMatchObject({
+      'slow-host': { samples: 1, medianMs: 900 }, 'fast-host': { samples: 1, medianMs: 100 } });
+    const report = await f.pass(false);
+    expect(report.rows[0]).toMatchObject({ offload: true, nodeId: 'fast-box' });
+    expect((await f.pass()).claimed).toEqual(['RQ-REVIEW-LAT']);
+  });
+
   it('keeps work local when the worker lease outlives heartbeat freshness', async () => {
     const job = 'RQ-REVIEW-STALE';
     const f = fixture([row(job)], [{ id: 'air', caps: READ, slots: 1 }]);

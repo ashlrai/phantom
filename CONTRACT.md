@@ -3441,6 +3441,20 @@ even while the session lease is valid, and treats an absent field as `live`.
 scopes, including a shared host. The bridge subtracts those counts once.
 Older views that omit them use scoped claims and routes, or capability-based
 reservation estimates when routes are absent.
+The `BridgeRouter.view(owner)` result may also carry `hostLatency`, a map from
+physical host id to that host's trailing-24-hour completed-job latency —
+`samples`, `medianMs` (null until a completion measures the host, never a
+fabricated 0) and `windowMs` — the same `nodeCapacityView` fold `planRoutes`
+scores pool placement with. `DriveNodes.view(owners)` is the producer and
+filters the map to hosts the scoped read already shows as nodes, so another
+owner's host ids and execution stats stay out exactly like its jobs and node
+records; the latency values remain the host-level aggregate, the same
+cross-owner counting `routerSlots.hostRunning` already reports for a shared
+host. `planNodeBridge` ranks each row's candidate hosts by free slots per
+median execution millisecond — an unmeasured host scores at the mean of the
+measured medians across that row's eligible hosts that had room at plan
+start — and falls back to free host slots alone, the pre-latency order, when
+the field is absent.
 Bridge manifests bind `owner` and
 optional `routerScope`; reconciliation holds owner mismatches as
 `hold-owner-mismatch` and missing or changed scopes as `hold-router-mismatch`,

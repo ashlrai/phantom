@@ -459,10 +459,31 @@ export class DriveNodes implements QueueV1 {
    * owner scopes, so jobs, packs, secret names and peer nodes of another owner never appear.
    * Session and fencing tokens are not exposed.
    */
-  view(owners: string[]): { owners: string[]; nodes: NodeView[]; jobs: JobView[]; routes: RouteAssignment[]; asOf: number } {
+  view(owners: string[]): { owners: string[]; nodes: NodeView[]; jobs: JobView[]; routes: RouteAssignment[];
+    /** Trailing-24h completed-job latency per physical host id — the same
+     * evidence planRoutes scores pool placement with (nodeCapacityView's
+     * fold: startedAt→completedAt, producer withdrawals excluded,
+     * executionHostId-attributed). `medianMs` stays null until a completed
+     * job measures the host — unmeasured is never a fabricated 0 ms. A host
+     * property, not a job's: it aggregates every owner's completions on that
+     * host the same way `routerSlots.hostRunning` already aggregates their
+     * claims. The ready bridge ranks row placement by it when present;
+     * routers built before the field omit it and rank by free slots alone. */
+    hostLatency: Record<string, { samples: number; medianMs: number | null; windowMs: number }>; asOf: number } {
     const scope = new Set(names(owners, validId, 'owner scope'));
     return this.transaction((state, now) => {
       const routes = planRoutes(state, now);
+      const scopedRecords = state.nodes.filter(n => n.owners?.some(o => scope.has(o)));
+      // hostLatency names only hosts this view already shows as nodes —
+      // another owner's host id and execution stats stay out of the scoped
+      // read exactly like its jobs, packs and node records do. The latency
+      // values themselves stay the host-level aggregate nodeCapacityView
+      // computes (the same cross-owner counting routerSlots.hostRunning
+      // already reports for a shared host).
+      const scopedHosts = new Set(scopedRecords.map(n => isNodeCapacity(n.capacity) ? n.capacity.hostId : n.nodeId));
+      const hostLatency = Object.fromEntries(nodeCapacityView(state, now)
+        .filter(host => scopedHosts.has(host.hostId))
+        .map(host => [host.hostId, host.latency]));
       const hosts = new Map(state.nodes.map(n => [n.nodeId, n.capacity?.hostId ?? n.nodeId]));
       const heartbeatAge = (node: NodesState['nodes'][number]) => node.heartbeatAt > 0 && node.heartbeatAt <= now
         ? now - node.heartbeatAt : Infinity;
@@ -485,8 +506,8 @@ export class DriveNodes implements QueueV1 {
         increment(reservedByHost, hosts.get(route.nodeId) ?? route.nodeId);
       }
       return {
-        owners: [...scope], asOf: now,
-        nodes: state.nodes.filter(n => n.owners?.some(o => scope.has(o)))
+        owners: [...scope], asOf: now, hostLatency,
+        nodes: scopedRecords
           .map(n => {
             const host = hosts.get(n.nodeId)!;
             return { nodeId: n.nodeId, live: n.expiresAt > now, routingLive: nodeCanAcceptWork(n, now),

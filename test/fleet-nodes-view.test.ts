@@ -409,6 +409,34 @@ describe('chooseNodeForLane', () => {
       explanation: 'Ready remote computer; most free slots first, then name.' });
   });
 
+  it('reports each machine\'s measured execution latency and ranks placement by it', () => {
+    // node-b holds one free slot but its completed jobs measure 1 s; node-c
+    // holds five but measures 60 s. The same score planRoutes applies to pool
+    // jobs — free slots per median execution ms — picks node-b, exactly as
+    // the claim bridge now does when the router reports hostLatency.
+    const completed = (id: string, host: string, startedAt: number, completedAt: number) => ({
+      id, state: 'completed' as const,
+      claim: { jobId: id, nodeId: host, session: 1, token: 2, leaderToken: 1, expiresAt: NOW + 5_000 },
+      executionHostId: host, startedAt, completedAt,
+    });
+    const jobs = [
+      completed('fast-1', 'node-b', NOW - 3_700_000, NOW - 3_699_000), completed('fast-2', 'node-b', NOW - 3_600_000, NOW - 3_599_000),
+      completed('slow-1', 'node-c', NOW - 7_300_000, NOW - 7_240_000), completed('slow-2', 'node-c', NOW - 7_200_000, NOW - 7_140_000),
+    ];
+    const peers = tailnet([peer('node-b', true), peer('node-c', true)]);
+    const machines = [node('node-a'), node('node-b', { slots: 1 }), node('node-c', { slots: 5 })];
+    const view = readNodesView(deps(peers, registry(machines, jobs)));
+    expect(view.nodes.find(row => row.name === 'node-b')?.latency).toEqual({ samples: 2, medianMs: 1000, windowMs: 86_400_000 });
+    expect(view.nodes.find(row => row.name === 'node-c')?.latency).toEqual({ samples: 2, medianMs: 60_000, windowMs: 86_400_000 });
+    expect(view.nodes.find(row => row.name === 'node-a')).not.toHaveProperty('latency');
+    expect(chooseNodeForLane(view, 'codex')).toMatchObject({ node: 'node-b', target: 'remote', reason: 'remote-ready',
+      explanation: 'Ready remote computer; best measured speed first (free slots per median job ms), then free slots, then name.' });
+    // The same computers with no measured completions keep the free-slots order.
+    const unmeasured = readNodesView(deps(peers, registry(machines)));
+    expect(chooseNodeForLane(unmeasured, 'codex')).toMatchObject({ node: 'node-c', target: 'remote', reason: 'remote-ready',
+      explanation: 'Ready remote computer; most free slots first, then name.' });
+  });
+
   it.each([
     ['offline', false, {}], ['expired heartbeat', true, { expiresAt: NOW }],
     ['full', true, { slots: 0 }], ['unmeasured slots', true, { slots: undefined }],

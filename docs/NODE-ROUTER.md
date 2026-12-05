@@ -730,6 +730,18 @@ a recorded host contributes latency only while the registry still has the
 claiming node's original session. A rejoin under the same node ID with a new
 session cannot attach that duration to the replacement host.
 
+The ready queue bridge ranks a row's candidate hosts by the same score —
+free host slots per median execution millisecond, an unmeasured host priced
+at the mean of the measured medians across that row's eligible hosts that
+had room at plan start — reading the per-host medians the scoped status
+view reports as `hostLatency`. A router view without the field keeps the
+pre-latency order: most free host slots, then node id. `phm nodes
+--can-take`, `phm nodes plan` and `phm nodes offload` apply the same
+measured-throughput ranking to their computer picks from each machine's
+`latency`, the same fold attributed to the machine whose records carry the
+host id; with no measured median anywhere they keep ranking by free slots,
+then name.
+
 `phm node status --json` exposes scoped capacity samples. `phm fleet status-api
 --json` and the existing Fleet compute API add lane occupancy, targets, floors
 and queued counts from dispatcher status. Lane `available` counts slots against

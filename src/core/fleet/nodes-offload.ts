@@ -43,7 +43,7 @@ import { remoteLaneCap } from './unfed-market.js';
 import { readNodesDoctor, type DoctorNode, type NodesDoctor, type NodesDoctorDeps } from './nodes-doctor.js';
 import { PLAN_JOB_LIMIT } from './nodes-plan.js';
 import { UNKNOWN } from './runtime-identity.js';
-import { capServesLane, readNodesView, type NodeRow, type NodesView } from './nodes-view.js';
+import { capServesLane, placementNeutralMs, placementScore, readNodesView, type NodeRow, type NodesView } from './nodes-view.js';
 
 export const NODES_OFFLOAD_SCHEMA = 'phantom.nodes-offload.v1';
 export const NODES_OFFLOAD_EVENT_SCHEMA = 'phantom.nodes-offload-event.v1';
@@ -202,8 +202,16 @@ export function planOffload(input: OffloadInputs): { moves: OffloadMove[]; stays
     if (pack.writes && !NODE_BRIDGE_WORKTREE_PACK_ENABLED) { stay(`the ${job.lane} lane cannot run code-writing jobs on another computer — the ${pack.pack} pack is not shipped yet; waiting here`); continue; }
     const packCap = `pack:${pack.pack}`;
     const laneReady = pool.filter(c => c.slots > 0 && c.lanes.has(remoteCap));
-    const open = laneReady.filter(c => c.row.lanes !== UNKNOWN && c.row.lanes.includes(packCap))
-      .sort((a, b) => b.slots - a.slots || (a.row.name < b.row.name ? -1 : 1))[0];
+    const eligible = laneReady.filter(c => c.row.lanes !== UNKNOWN && c.row.lanes.includes(packCap));
+    // The same measured-throughput ranking `phm nodes --can-take`, `nodes
+    // plan` and planRoutes apply — remaining slots per median job ms,
+    // unmeasured computers at this job's eligible-set mean — so the recorded
+    // offload names the computer the other planners would pick. With no
+    // measured median the score is remaining slots: the previous order.
+    const neutral = placementNeutralMs(eligible.map(c => c.row));
+    const open = eligible.sort((a, b) => placementScore(b.slots, b.row.latency?.medianMs, neutral)
+      - placementScore(a.slots, a.row.latency?.medianMs, neutral)
+      || b.slots - a.slots || (a.row.name < b.row.name ? -1 : 1))[0];
     if (!open) {
       stay(laneReady.length === 0 ? `no ready computer has a free ${job.lane} slot; waiting here`
         : `no ready computer advertises ${packCap}; waiting here`);
