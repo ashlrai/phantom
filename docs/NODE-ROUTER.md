@@ -1418,10 +1418,18 @@ No public broker is deployed, so the command is a plan, not a service:
   completes. `installed` means a recognized install marker sits inside the
   checkout's `node_modules` — npm's `.package-lock.json`, pnpm's
   `.modules.yaml` or yarn's `.yarn-integrity`, the markers `npm ci` and
-  `npm run install:worktree` leave — `missing` means no `node_modules`
+  `npm run install:worktree` leave — and the package manager's lockfile at
+  the checkout root (`package-lock.json`, `pnpm-lock.yaml` or
+  `yarn.lock`) is not newer than that marker, `stale` means the lockfile
+  postdates the marker — a `git pull` or rebase onto `origin/master` moved
+  the manifest past what `node_modules` holds, the state where every other
+  probe stays green and `npm test` still dies on packages the lockfile
+  moved past — `missing` means no `node_modules`
   exists at the checkout root at all, and `unknown` means `node_modules`
   exists but no recognized marker proves an install finished — a partial
   or foreign install the check cannot vouch for, never a guessed verdict.
+  An absent or unreadable lockfile cannot prove staleness, so it degrades
+  to `installed`, never a guessed `stale`.
   `deps` is absent on an absent checkout (nothing to install into) and
   when the producing probe never computed it. The whole field is `null`
   when the probe cannot report — unknown stays unknown — and join and

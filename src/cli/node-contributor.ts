@@ -425,6 +425,12 @@ async function readProviderSignIn(binaryDeps: ProviderBinaryDeps): Promise<Recor
   }
 }
 
+const DEPS_MARKERS: ReadonlyArray<readonly [marker: string, lockfile: string]> = [
+  ['.package-lock.json', 'package-lock.json'],
+  ['.modules.yaml', 'pnpm-lock.yaml'],
+  ['.yarn-integrity', 'yarn.lock'],
+];
+
 /** status's checkout dependency probe: whether the resolved phantom
  *  checkout's dependencies are installed — the last prerequisite the
  *  documented flow needs before `npm test`, `npm run dev`, `npx tsx` and
@@ -439,17 +445,29 @@ async function readProviderSignIn(binaryDeps: ProviderBinaryDeps): Promise<Recor
  *  installed. 'missing' is the positive no-node_modules answer — no
  *  install has completed there — and any stat failure that is not ENOENT
  *  stays 'unknown': the check could not complete, never a verdict either
- *  way. Exported for the suite's temp-dir checks; status-only: join and
- *  leave never call it. */
+ *  way. A proven marker also answers freshness: each package manager
+ *  writes its lockfile before the install marker (npm and pnpm both order
+ *  it that way), so a lockfile whose mtime postdates the marker means a
+ *  `git pull` or rebase moved the manifest past what node_modules holds
+ *  — 'stale', the state where every other probe stays green and `npm test`
+ *  still dies on packages the lockfile moved past. A lockfile that is
+ *  absent or unreadable cannot prove staleness and degrades to
+ *  'installed', never a guessed 'stale'. Exported for the suite's
+ *  temp-dir checks; status-only: join and leave never call it. */
 export async function checkoutDepsState(root: string): Promise<ContributorDepsVerdict> {
   const nm = join(root, 'node_modules');
   let isDir = false;
   try { isDir = (await stat(nm)).isDirectory(); }
   catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unknown'; }
   if (!isDir) return 'unknown';
-  for (const marker of ['.package-lock.json', '.modules.yaml', '.yarn-integrity']) {
-    try { await stat(join(nm, marker)); return 'installed'; }
-    catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return 'unknown'; }
+  for (const [marker, lockfile] of DEPS_MARKERS) {
+    let markerStat: Awaited<ReturnType<typeof stat>>;
+    try { markerStat = await stat(join(nm, marker)); }
+    catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return 'unknown'; continue; }
+    try {
+      if ((await stat(join(root, lockfile))).mtimeMs > markerStat.mtimeMs) return 'stale';
+    } catch { /* absent or unreadable lockfile cannot prove staleness */ }
+    return 'installed';
   }
   return 'unknown';
 }
@@ -1842,13 +1860,16 @@ function providerSignInLine(signIn: Record<string, ContributorProviderVerdict> |
  *  reported one: 'installed' closes the readiness read, 'missing' names the
  *  `npm ci` fix outright since every mutating step after the clone —
  *  `npm test`, `npm run dev`, `npx tsx`, `node scripts/verify-changed.mjs` —
- *  dead-ends without it even when every other probe is green, and
- *  'unknown' is a node_modules the check cannot vouch for, never a guessed
- *  verdict. 'absent' is the walk's positive "no phantom checkout at or
- *  above this directory" and names the clone command outright, since every
- *  other green verdict still dead-ends at the first mutating step without
- *  it. null means the probe could not report — the clause stays silent
- *  rather than claiming a verdict it cannot prove. */
+ *  dead-ends without it even when every other probe is green, 'stale'
+ *  names the re-install since the lockfile moved past the last install —
+ *  the `git pull`/rebase case where the same steps die on packages
+ *  node_modules no longer matches — and 'unknown' is a node_modules the
+ *  check cannot vouch for, never a guessed verdict. 'absent' is the walk's
+ *  positive "no phantom checkout at or above this directory" and names the
+ *  clone command outright, since every other green verdict still
+ *  dead-ends at the first mutating step without it. null means the probe
+ *  could not report — the clause stays silent rather than claiming a
+ *  verdict it cannot prove. */
 function checkoutLine(checkout: ContributorCheckout | null | undefined): string {
   if (checkout === undefined || checkout === null) return '';
   if (checkout.present) {
@@ -1856,9 +1877,11 @@ function checkoutLine(checkout: ContributorCheckout | null | undefined): string 
       ? ' Dependencies are installed — `npm test`, `npm run dev` and `npx tsx` can run.'
       : checkout.deps === 'missing'
         ? ' Dependencies are not installed — run `npm ci` before `npm test`, `npm run dev` or `npx tsx`.'
-        : checkout.deps === 'unknown'
-          ? ' The checkout\'s dependency state could not be verified — if `npm test` cannot resolve packages, run `npm ci`.'
-          : '';
+        : checkout.deps === 'stale'
+          ? ' The dependency lockfile changed after the last install — re-run `npm ci` (or `npm run install:worktree` for a pnpm worktree install) before `npm test`, `npm run dev` or `npx tsx`.'
+          : checkout.deps === 'unknown'
+            ? ' The checkout\'s dependency state could not be verified — if `npm test` cannot resolve packages, run `npm ci`.'
+            : '';
     return ` The working directory is inside a phantom checkout at ${checkout.root} — \`phm fleet supply --contributor\`'s checkout-local sources (ROADMAP.md, TODO comments) resolve from here.${deps}`;
   }
   const elsewhere = checkout.foundElsewhere;
