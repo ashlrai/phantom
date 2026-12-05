@@ -651,7 +651,7 @@ describe('default sources', () => {
     expect(await defaultResourceLiveSources({ runsDir })['claude-api'][0]!.read(NOW)).toBeNull();
   });
 
-  it('keeps separate, timestamped owner-pool observations and holds a credit past expiry', async () => {
+  it('rejects unbound Antigravity observations, keeps Workspace separate, and holds a credit past expiry', async () => {
     const runsDir = tmp();
     mkdirSync(join(runsDir, 'state'));
     const pct = { used: 35, limit: 100, observed_at: iso(NOW), reset_at: iso(NOW + 5 * HOUR) };
@@ -667,7 +667,7 @@ describe('default sources', () => {
       'openai-api': defaults['openai-api'], cursor: defaults.cursor, 'grok-bot': defaults['grok-bot'],
       'lm-studio': defaults['lm-studio'], ollama: defaults.ollama });
     const { sidecar } = await runResourceLiveTick({ runsDir, sources, nowMs: NOW });
-    expect(byId(sidecar, 'antigravity')).toMatchObject({ lane: 'agy', used: 35, source_tier: 'operator-entry', window_start: iso(NOW) });
+    expect(byId(sidecar, 'antigravity')).toMatchObject({ lane: 'agy', used: null, verified: false });
     expect(byId(sidecar, 'google-workspace')).toMatchObject({ lane: null, used: 70 });
     expect(byId(sidecar, 'openai-api')).toMatchObject({ remaining: 160, expires_at: credit.expires_at, reset_at: null });
     expect(byId(sidecar, 'cursor')).toMatchObject({ used: null, verified: false });
@@ -675,7 +675,7 @@ describe('default sources', () => {
     expect(byId(sidecar, 'lm-studio')).toMatchObject({ used: null, limit: 0, unit: 'models' });
     expect(byId(sidecar, 'ollama')).toMatchObject({ used: null, limit: 1, unit: 'models' });
     expect(fetchImpl.mock.calls.map(([url]) => url).sort()).toEqual(['http://127.0.0.1:11434/api/tags', 'http://127.0.0.1:1234/v1/models']);
-    expect(sidecar.burn_down.allowances.slice(0, 2).map(r => r.id)).toEqual(['openai-api', 'antigravity']);
+    expect(sidecar.burn_down.allowances[0]?.id).toBe('openai-api');
     const expired = planBurnDown([byId(sidecar, 'openai-api')], {}, NOW + HOUR).allowances[0];
     expect(expired).toMatchObject({ action: 'hold', remaining: null });
   });
