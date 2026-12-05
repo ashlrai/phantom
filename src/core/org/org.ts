@@ -371,6 +371,34 @@ export function joinDeliveryDestination(org: Org): string {
   return `the leader's joins directory on ${where}`;
 }
 
+/**
+ * The follow-up a join reply names for making the opt-in count. A member's
+ * record counts only where `phm org show`/`plan` reads it — the joins
+ * directory on the machine running them, which for org planning is a
+ * leader-declared computer, so a member's record must be copied there. When
+ * the joiner IS the leader on one of the leader's declared machines the
+ * record already sits in a leader joins directory: joinOrg verified the
+ * machine id (and a declared host pins it to this computer), so it counts
+ * for show/plan run here — the member path's copy step would name this
+ * machine's own directory as the destination. Only a sibling leader machine
+ * that plans elsewhere still needs the file, so the note names the siblings
+ * rather than claiming a delivery that already happened.
+ */
+export function joinDeliveryNote(org: Org, record: JoinRecord, recordFile: string): string {
+  if (record.member !== org.leader) {
+    return `Copy ${recordFile} into ${joinDeliveryDestination(org)} to count this machine.`;
+  }
+  const machines = org.members.find((m) => m.id === org.leader)?.machines ?? [];
+  if (machines.length === 1 && machines[0]!.id === record.machine) {
+    return `Already counted: ${recordFile} sits in this computer's joins directory — this machine is the leader's only declared computer, so \`phm org show\` lists the opt-in and \`phm org plan --json\` plans with it.`;
+  }
+  const siblings = machines.filter((x) => x.id !== record.machine)
+    .map((x) => (x.host === undefined ? x.id : `${x.id} (${x.host})`));
+  const elsewhere = siblings.length === 0 ? '' :
+    ` If the leader runs \`phm org show\`/\`phm org plan\` on a different declared machine, copy ${recordFile} into that machine's joins directory (${siblings.join(', ')}).`;
+  return `Already counted on this machine: ${recordFile} sits in this computer's joins directory — \`phm org show\` and \`phm org plan\` run here see the opt-in.${elsewhere}`;
+}
+
 export interface QueueJob { id: string; title?: string; priority?: number; lane?: string; costPct?: number }
 /** `phm org plan --queue <file>`: the jobs file the leader hands the planner.
  * A file that cannot be read stays an operational failure, not an org-model

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'smol-toml';
-import { droppedJoinLanes, initOrg, joinDeliveryDestination, joinOrg, loadOrg, parseQueue, planOrg, readJoins, validateOrg, type JoinRecord } from '../src/core/org/org.js';
+import { droppedJoinLanes, initOrg, joinDeliveryDestination, joinDeliveryNote, joinOrg, loadOrg, parseQueue, planOrg, readJoins, validateOrg, type JoinRecord } from '../src/core/org/org.js';
 import { cmdOrg } from '../src/cli/org.js';
 import { buildResourceView } from '../src/core/fabric/resource-view.js';
 
@@ -243,6 +243,40 @@ describe('join', () => {
     const bare = validateOrg({ version: 1, leader: 'ada',
       members: [{ id: 'ada', name: 'Ada', role: 'founder' }] });
     expect(joinDeliveryDestination(bare)).toBe("the leader's joins directory");
+  });
+  it('tells a leader self-join the opt-in already counts instead of naming its own directory', () => {
+    const org = () => validateOrg(example());
+    const recordFile = '/home/member/.ashlr/org/joins/mason-wyatt.mason-mac.json';
+    // A member's record must reach a leader joins directory, so the copy step
+    // stands — mason-mac is the example leader's only declared machine.
+    expect(joinDeliveryNote(org(), joined('evan-deloria', [['claude', 20]], 'evan-mac'), recordFile))
+      .toBe(`Copy ${recordFile} into the leader's joins directory on mason-mac to count this machine.`);
+    // The leader joining on their only declared machine writes the record
+    // into that machine's own joins directory — it already counts for
+    // `phm org show`/`plan` run here, so the reply must not send them
+    // copying the file into the directory it already sits in.
+    const leaderOnly = joinDeliveryNote(org(), joined('mason-wyatt', [['claude', 100]], 'mason-mac'), recordFile);
+    expect(leaderOnly).toContain('Already counted');
+    expect(leaderOnly).toContain(recordFile);
+    expect(leaderOnly).toContain('only declared computer');
+    expect(leaderOnly).not.toContain('Copy ');
+    // A leader with several declared machines still counts the record here —
+    // this machine is one of them — but a sibling that runs `phm org
+    // show`/`plan` needs the file, so the note names the siblings rather than
+    // claiming every leader machine already has it.
+    const multi = example() as any;
+    multi.members[0].machines.push({ id: 'mason-laptop', host: 'mason-laptop.local' });
+    const leaderMulti = joinDeliveryNote(validateOrg(multi), joined('mason-wyatt', [['claude', 100]], 'mason-mac'), recordFile);
+    expect(leaderMulti).toContain('Already counted on this machine');
+    expect(leaderMulti).toContain('mason-laptop (mason-laptop.local)');
+    expect(leaderMulti).not.toContain('Copy ' + recordFile + ' into the leader');
+    // Joining on the sibling names the other machine as the copy target —
+    // symmetric, never self-referential.
+    const laptopFile = '/home/member/.ashlr/org/joins/mason-wyatt.mason-laptop.json';
+    const leaderOther = joinDeliveryNote(validateOrg(multi), joined('mason-wyatt', [['claude', 100]], 'mason-laptop'), laptopFile);
+    expect(leaderOther).toContain('Already counted on this machine');
+    expect(leaderOther).toContain('mason-mac');
+    expect(leaderOther).not.toContain('mason-laptop (mason-laptop.local)');
   });
 });
 
@@ -660,6 +694,32 @@ describe('cmdOrg', () => {
     expect(await cmdOrg(base)).toBe(0);
     const text = logs.pop()!;
     expect(text.trimEnd().endsWith(reply.next)).toBe(true);
+    vi.unstubAllEnvs();
+  });
+
+  it('a leader self-join reports the opt-in already counted rather than a self-copy', async () => {
+    const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s) => { logs.push(String(s)); });
+    const file = 'docs/examples/org.toml';
+    // mason-wyatt is the example's leader and mason-mac its only declared
+    // machine: the record joinOrg writes already sits in that machine's joins
+    // directory, so `phm org show`/`plan` run here count it — the reply must
+    // say so instead of telling the leader to copy the file into the very
+    // directory it was written to.
+    const base = ['join', '--file', file, '--member', 'mason-wyatt', '--machine', 'mason-mac', '--lane', 'claude'];
+    expect(await cmdOrg([...base, '--json'])).toBe(0);
+    const reply = JSON.parse(logs.pop()!);
+    expect(reply.schema).toBe('org.join.v1');
+    expect(reply.next).toContain('Already counted');
+    expect(reply.next).toContain(reply.recordFile);
+    expect(reply.next).not.toContain('Copy ');
+    expect(await cmdOrg(base)).toBe(0);
+    expect(logs.pop()!.trimEnd().endsWith(reply.next)).toBe(true);
+    // The opt-in the reply claims already counts is the one `phm org show`
+    // reports on this machine.
+    expect(await cmdOrg(['show', '--file', file])).toBe(0);
+    expect(logs.pop()!).toContain('opted in on mason-mac');
     vi.unstubAllEnvs();
   });
 

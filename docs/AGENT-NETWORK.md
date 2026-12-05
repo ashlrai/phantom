@@ -434,7 +434,11 @@ are refused. Spending stays with each member; nothing here changes billing.
   record file's path and the leader's declared machine(s) — resolved from org.toml,
   host included when declared — so a `--json` consumer gets the delivery instruction,
   destination computer included, without re-running in text mode or looking the
-  leader's machine ids up in the file. A record that does not match the join schema is ignored — it opts nothing in.
+  leader's machine ids up in the file. When the leader joins on one of their own
+  declared machines the record already sits in a leader joins directory, so `next`
+  says the opt-in already counts there instead — naming the sibling machines only
+  when the leader might run `phm org show`/`plan` on a different one. A record that
+  does not match the join schema is ignored — it opts nothing in.
   Re-running join replaces the machine's whole record, so a lane you stop naming drops
   to zero — the output lists each dropped lane (`droppedLanes` under `--json`) and how
   to restore it, so a share tweak never silently starves a lane. The reply also lists
