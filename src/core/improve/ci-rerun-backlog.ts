@@ -6,7 +6,7 @@
  * probable-flake rerun to <ashlrHome>/ci-reruns/journal.jsonl: an `attempt`
  * row before each `gh run rerun --failed` call, an `ok`/`failed` row for the
  * call's result, and a `verdict` row (pass/fail/inconclusive) once the
- * rerun's workflow run resolves. Three evidence kinds in that journal never
+ * rerun's workflow run resolves. Four evidence kinds in that journal never
  * became work:
  *
  *  - A test whose reruns keep concluding `fail`: the CI baseline analyzer
@@ -33,8 +33,20 @@
  *    pass/fail/inconclusive evidence every flake decision stands on — is
  *    dark while attempts keep accumulating, and this feed's own
  *    fail-verdict items can never fire for those runs.
+ *  - Attempts orphaned from their call receipts: the pass appends
+ *    `attempt` before the `gh run rerun` await and `ok`/`failed`
+ *    synchronously after it, so an abort, pass deadline or kill inside
+ *    that await leaves the attempt permanently receipt-less.
+ *    recordedRuns rebuilds from every journal row's runId, so the
+ *    orphaned run is skipped as a duplicate on every later pass and
+ *    never re-attempted, and pendingVerdicts polls only `ok` call rows,
+ *    so a rerun that did fire server-side never gets its verdict —
+ *    each orphan permanently burns one probable-flake run's rerun and
+ *    verdict evidence while still counting in the recurrence tallies.
+ *    Recurring orphans mean passes keep dying mid-call or journal
+ *    writes keep failing.
  *
- * Until now all three only ever reached `phm ci reruns --json`, a report
+ * Until now all four only ever reached `phm ci reruns --json`, a report
  * someone had to run and read, and ci-reruns/status.json inside
  * `phm daemon status`. ciRerunBacklogItems carries the same journal into
  * discoverBacklog, so `phm improve discover` and the scheduler's
@@ -124,6 +136,21 @@ export const CI_RERUN_CALLFAIL_RECURRING = 3;
  */
 export const CI_RERUN_UNRESOLVED_RECURRING = 3;
 /**
+ * Orphaned attempts one repo needs inside the window before the
+ * receipt-less rerun attempts count as recurring machinery loss — each
+ * one permanently suppresses its run's retry and verdict polling, so a
+ * lone orphan stays quiet but a pattern of them is work.
+ */
+export const CI_RERUN_ORPHAN_RECURRING = 3;
+/**
+ * Grace mirroring the ci-rerun pass's own bounds: an attempt's ok/failed
+ * receipt is appended synchronously after the `gh run rerun` call returns,
+ * and that call is bounded by defaultCiGh's 30s timeout inside the pass's
+ * TICK_PHASE_CI_RERUN_MS (5 minute) deadline. An attempt older than this
+ * with no receipt cannot still be in flight — its pass is dead.
+ */
+const CI_RERUN_ORPHAN_GRACE_MS = 5 * 60_000;
+/**
  * Verdict polling expiry mirrored from VERDICT_MAX_AGE_MS in
  * ci-rerun.ts: pendingVerdicts polls each fired run for at most 24
  * hours, then drops it permanently — an 'ok' call older than this with
@@ -138,6 +165,8 @@ const MAX_TITLE_CHARS = 200;
 const TITLE_TEST_MAX = 120;
 /** Heads named inside one item prompt before the count is summarized. */
 const PROMPT_HEADS_MAX = 5;
+/** Distinct test ids named inside one orphan prompt before the remainder is summarized. */
+const ORPHAN_PROMPT_TESTS_MAX = 5;
 /** Repo path of the rerun journal inside the Phantom state dir (ci-rerun.ts appends it). */
 const CI_RERUN_JOURNAL_RELATIVE = join('ci-reruns', 'journal.jsonl');
 
@@ -262,10 +291,46 @@ function unresolvedItem(unresolved: number, resolved: number, repo: string): Clo
   };
 }
 
+function orphanPrompt(orphaned: number, inFlight: number, tests: readonly string[], repo: string): string {
+  const shown = tests.slice(0, ORPHAN_PROMPT_TESTS_MAX);
+  const testList = shown.map((test) => `'${fieldText(test, JOURNAL_TEST_MAX)}'`).join(', ')
+    + (tests.length > shown.length ? `, and ${tests.length - shown.length} more` : '');
+  const testNote = tests.length > 0
+    ? ` The orphaned attempts name ${tests.length} distinct test(s): ${testList}.`
+    : ' The orphaned attempts carry no usable test attribution.';
+  const pendingNote = inFlight > 0
+    ? ` ${inFlight} further unreceipted attempt(s) sit inside the ${Math.round(CI_RERUN_ORPHAN_GRACE_MS / 60_000)}-minute grace window and may still be in flight — they are not counted.`
+    : '';
+  return [
+    `Phantom's CI rerun journal shows probable-flake rerun attempts on ${repo} that never received their call receipts — the pass journaled the attempt, then died or was aborted before recording whether \`gh run rerun --failed\` fired.`,
+    '',
+    `${orphaned} attempt(s) inside the ${Math.round(CI_RERUN_WINDOW_MS / 86_400_000)}-day journal window are older than the grace window with no ok/failed receipt for their workflow run.${testNote}${pendingNote} Whether the rerun actually fired is unrecorded — the receipt row is the only record.`,
+    '',
+    `Each orphan is permanent evidence loss, not a retryable skip: runCiRerunMaintenance rebuilds recordedRuns from every journal row, so the orphaned runId is skipped as a duplicate on every later pass and never re-attempted; and pendingVerdicts polls only 'ok' call rows, so if the rerun did fire server-side its verdict is never collected — the probable-flake group loses that run's pass/fail evidence forever while the orphan attempt still counts in the recurrence tallies. Whether a receipt-less attempt should keep deduplicating its runId is a judgment call in src/core/fleet/ci-rerun.ts — that file is repo-owned machinery, not pinned ops code.`,
+    '',
+    EVIDENCE,
+    '',
+    `Find why passes die between the attempt append and the call receipt: the ci-rerun off-tick job's deadline (TICK_PHASE_CI_RERUN_MS in src/core/daemon), daemon stops or host kills (the daemon-activity and tick-health feeds fold the same journals), gh calls hanging up to the 30s defaultCiGh timeout, or journal write failures. ci-reruns/status.json (shown by \`phm daemon status --json\` as .ciReruns) carries the last pass's per-repo attempted/skippedDuplicate/errors tallies; \`phm ci reruns --json\` shows the journal counts. If the orphans were a one-off host event that no longer reproduces — recent attempts all carry receipts — report no-change and name the evidence. ${NO_CHANGE}`,
+  ].join('\n');
+}
+
+function orphanItem(orphaned: number, inFlight: number, tests: readonly string[], repo: string): CloudBacklogItem {
+  const id = `ci-rerun-orphan-${createHash('sha256').update(`ci-orphan:${repo.toLowerCase()}`).digest('hex').slice(0, 16)}`;
+  return {
+    id,
+    title: `CI rerun attempts keep losing their call receipts on ${repo}`.slice(0, MAX_TITLE_CHARS),
+    prompt: orphanPrompt(orphaned, inFlight, tests, repo),
+    area: 'ci-rerun',
+    priority: 3,
+    ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+  };
+}
+
 /**
  * Backlog items for the CI rerun journal's recurring fail verdicts,
- * call failures and verdict starvation on `repo`. Total: any read or
- * fold failure yields no items rather than throwing into discovery.
+ * call failures, verdict starvation and receipt-less attempts on
+ * `repo`. Total: any read or fold failure yields no items rather than
+ * throwing into discovery.
  */
 export async function ciRerunBacklogItems(opts: CiRerunItemsOptions): Promise<CloudBacklogItem[]> {
   try {
@@ -333,11 +398,36 @@ export async function ciRerunBacklogItems(opts: CiRerunItemsOptions): Promise<Cl
       }
     }
 
+    // Orphan attempts: 'attempt' is journaled before the gh call and its
+    // ok/failed receipt synchronously after, so an abort or kill inside
+    // that await leaves the attempt permanently receipt-less. Any
+    // ok/failed row for the run — even one observedCallResults would
+    // withhold as conflicting — proves a receipt landed, so the receipt
+    // set reads raw entries. Attempts inside the grace window may still
+    // be in flight and are counted separately, never as orphans.
+    const receiptedRuns = new Set(
+      repoEntries.filter((entry) => entry.outcome === 'ok' || entry.outcome === 'failed')
+        .map((entry) => entry.runId),
+    );
+    let orphaned = 0;
+    let inFlight = 0;
+    const orphanTests = new Set<string>();
+    for (const entry of observed) {
+      if (receiptedRuns.has(entry.runId) || !inWindow(entry, nowMs, windowMs)) continue;
+      if (Date.parse(entry.at) > nowMs - CI_RERUN_ORPHAN_GRACE_MS) { inFlight += 1; continue; }
+      orphaned += 1;
+      const tests = Array.isArray(entry.tests) ? entry.tests : [entry.test];
+      for (const test of new Set(tests)) {
+        if (typeof test === 'string' && test && test.length <= JOURNAL_TEST_MAX) orphanTests.add(test);
+      }
+    }
+
     const candidates: CloudBacklogItem[] = [];
     // The call tally gates the whole loop, so its item survives limit truncation first;
-    // the starvation cell is the verdict half of the same loop and queues next.
+    // the starvation and orphan cells are the same loop's evidence pipeline and queue next.
     if (callFailed >= CI_RERUN_CALLFAIL_RECURRING && callFailed > callOk) candidates.push(callItem(callFailed, callOk, repo));
     if (unresolvedExpired >= CI_RERUN_UNRESOLVED_RECURRING && unresolvedExpired > resolvedExpired) candidates.push(unresolvedItem(unresolvedExpired, resolvedExpired, repo));
+    if (orphaned >= CI_RERUN_ORPHAN_RECURRING) candidates.push(orphanItem(orphaned, inFlight, [...orphanTests].sort(), repo));
     const recurring = [...verdicts.values()]
       .filter((group) => group.fails >= CI_RERUN_FAIL_RECURRING && group.failHeads.size >= 2)
       .sort((a, b) => b.fails - a.fails || a.test.localeCompare(b.test));

@@ -23,6 +23,7 @@ afterEach(() => {
 const NOW = new Date('2026-11-23T12:00:00Z');
 const NOW_MS = NOW.getTime();
 const daysAgo = (days: number): string => new Date(NOW_MS - days * 86_400_000).toISOString();
+const minutesAgo = (minutes: number): string => new Date(NOW_MS - minutes * 60_000).toISOString();
 const sha = (n: number): string => n.toString(16).padStart(40, '0');
 
 const REPO = 'ashlrai/phantom';
@@ -80,6 +81,13 @@ const firedRerun = (repo: string, head: string, runId: number, pr: number, days:
     { at, repo, head, runId, pr, outcome: 'ok' },
   ];
 };
+
+/** A rerun attempt whose pass died or was aborted before the ok/failed call receipt was journaled. */
+const orphanAttempt = (repo: string, head: string, runId: number, pr: number, at: string, test?: string, tests?: string[]): Row => ({
+  at, repo, head, runId, pr, outcome: 'attempt',
+  ...(test !== undefined ? { test } : {}),
+  ...(tests !== undefined ? { tests } : {}),
+});
 
 const writeJournal = (rows: Row[] | string): string => {
   const file = path.join(home, 'journal.jsonl');
@@ -518,6 +526,134 @@ describe('ciRerunBacklogItems', () => {
     expect(items[0]!.id).toMatch(/^ci-rerun-verdict-/);
   });
 
+  it('turns recurring receipt-less attempts into an orphan item', async () => {
+    const rows: Row[] = [
+      orphanAttempt(REPO, sha(201), 201, 201, daysAgo(1), TEST_A),
+      orphanAttempt(REPO, sha(202), 202, 202, daysAgo(2), undefined, [TEST_A, TEST_B]),
+      orphanAttempt(REPO, sha(203), 203, 203, daysAgo(3)),
+      // Other repositories' orphans never land here.
+      orphanAttempt('ashlrai/lexicon', sha(204), 204, 204, daysAgo(1), TEST_A),
+      orphanAttempt('ashlrai/lexicon', sha(205), 205, 205, daysAgo(2), TEST_A),
+      orphanAttempt('ashlrai/lexicon', sha(206), 206, 206, daysAgo(3), TEST_A),
+    ];
+    const items = await ciRerunBacklogItems({ repo: REPO, journalPath: writeJournal(rows), now: NOW });
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(item.id).toMatch(/^ci-rerun-orphan-[0-9a-f]{16}$/);
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item).toMatchObject({ priority: 3, repo: REPO, area: 'ci-rerun' });
+    expect(item.title).toContain('call receipts');
+    expect(item.prompt).toContain('3 attempt(s) inside the 7-day journal window');
+    expect(item.prompt).toContain('2 distinct test(s)');
+    expect(item.prompt).toContain(TEST_A);
+    expect(item.prompt).toContain(TEST_B);
+    expect(item.prompt).toContain('recordedRuns');
+    expect(item.prompt).toContain('pendingVerdicts');
+    expect(item.prompt).toContain('src/core/fleet/ci-rerun.ts');
+    expect(item.prompt).toContain('ci-reruns/journal.jsonl');
+    expect(item.prompt).toContain('phm ci reruns');
+    expect(item.prompt).toContain('phm daemon status');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('keeps receipt-less attempts quiet below the bar, inside grace, receipted, or outside the window', async () => {
+    const discover = (rows: Row[]) => ciRerunBacklogItems({ repo: REPO, journalPath: writeJournal(rows), now: NOW });
+    // Two orphans never reach the recurring bar.
+    expect(await discover([
+      orphanAttempt(REPO, sha(211), 211, 211, daysAgo(1), TEST_A),
+      orphanAttempt(REPO, sha(212), 212, 212, daysAgo(2), TEST_A),
+    ])).toEqual([]);
+    // Attempts still inside the 5-minute grace window may be in flight — never orphans.
+    expect(await discover([
+      orphanAttempt(REPO, sha(213), 213, 213, minutesAgo(1), TEST_A),
+      orphanAttempt(REPO, sha(214), 214, 214, minutesAgo(4), TEST_A),
+      orphanAttempt(REPO, sha(215), 215, 215, minutesAgo(4.5), TEST_A),
+    ])).toEqual([]);
+    // Any ok/failed receipt — even a conflicting pair the observed fold withholds —
+    // proves the call result was journaled, so none of these runs orphan.
+    expect(await discover([
+      ...rerun(REPO, TEST_A, sha(216), 216, 'pass', 1),
+      orphanAttempt(REPO, sha(217), 217, 217, daysAgo(1), TEST_A),
+      { at: daysAgo(1), repo: REPO, head: sha(217), runId: 217, pr: 217, outcome: 'ok' },
+      { at: daysAgo(1), repo: REPO, head: sha(217), runId: 217, pr: 217, outcome: 'failed' },
+      orphanAttempt(REPO, sha(218), 218, 218, daysAgo(1), TEST_A),
+      { at: daysAgo(1), repo: REPO, head: sha(218), runId: 218, pr: 218, outcome: 'failed' },
+    ])).toEqual([]);
+    // Orphans older than the recurrence window never reach the fold.
+    expect(await discover([
+      orphanAttempt(REPO, sha(219), 219, 219, daysAgo(8), TEST_A),
+      orphanAttempt(REPO, sha(220), 220, 220, daysAgo(9), TEST_A),
+      orphanAttempt(REPO, sha(221), 221, 221, daysAgo(10), TEST_A),
+    ])).toEqual([]);
+  });
+
+  it('still counts an attempt as orphaned when only a verdict row landed', async () => {
+    // A verdict never receipts the call: attempt+verdict with no ok/failed is receipt-less.
+    const rows: Row[] = [
+      orphanAttempt(REPO, sha(222), 222, 222, daysAgo(1), TEST_A),
+      { at: daysAgo(1), repo: REPO, head: sha(222), runId: 222, pr: 222, outcome: 'verdict', verdict: 'fail', test: TEST_A },
+      orphanAttempt(REPO, sha(223), 223, 223, daysAgo(2), TEST_A),
+      orphanAttempt(REPO, sha(224), 224, 224, daysAgo(3), TEST_A),
+    ];
+    const items = await ciRerunBacklogItems({ repo: REPO, journalPath: writeJournal(rows), now: NOW });
+    expect(items.map((i) => i.id.slice(0, -17))).toEqual(['ci-rerun-orphan']);
+  });
+
+  it('counts each orphaned run once and reports unreceipted attempts still inside the grace window', async () => {
+    const rows: Row[] = [
+      // Two runs, each with a replayed attempt row — three orphans, not five.
+      orphanAttempt(REPO, sha(231), 231, 231, daysAgo(1), TEST_A),
+      orphanAttempt(REPO, sha(231), 231, 231, daysAgo(1), TEST_A),
+      orphanAttempt(REPO, sha(232), 232, 232, daysAgo(2), TEST_B),
+      orphanAttempt(REPO, sha(232), 232, 232, daysAgo(2), TEST_B),
+      orphanAttempt(REPO, sha(233), 233, 233, daysAgo(3), TEST_A),
+      // Two more unreceipted attempts inside the grace window — pending, not orphans.
+      orphanAttempt(REPO, sha(234), 234, 234, minutesAgo(2), TEST_C),
+      orphanAttempt(REPO, sha(235), 235, 235, minutesAgo(3), TEST_C),
+    ];
+    const items = await ciRerunBacklogItems({ repo: REPO, journalPath: writeJournal(rows), now: NOW });
+    expect(items).toHaveLength(1);
+    expect(items[0]!.prompt).toContain('3 attempt(s)');
+    expect(items[0]!.prompt).toContain('2 further unreceipted attempt(s)');
+    expect(items[0]!.prompt).toContain('5-minute grace window');
+  });
+
+  it('queues the orphan item between the starvation cell and per-test verdict items', async () => {
+    const rows: Row[] = [
+      // Three expired-unresolved fired reruns — the verdict half is dark.
+      ...firedRerun(REPO, sha(241), 241, 241, 2),
+      ...firedRerun(REPO, sha(242), 242, 242, 3),
+      ...firedRerun(REPO, sha(243), 243, 243, 4),
+      // Three receipt-less attempts past the grace window.
+      orphanAttempt(REPO, sha(244), 244, 244, daysAgo(1), TEST_A),
+      orphanAttempt(REPO, sha(245), 245, 245, daysAgo(2), TEST_A),
+      orphanAttempt(REPO, sha(246), 246, 246, daysAgo(3), TEST_A),
+      // A recurring fail-verdict group whose ok calls all sit inside the polling window.
+      ...rerun(REPO, TEST_A, sha(247), 247, 'fail', 0.5),
+      ...rerun(REPO, TEST_A, sha(248), 248, 'fail', 0.5),
+      ...rerun(REPO, TEST_A, sha(249), 249, 'fail', 0.5),
+    ];
+    const items = await ciRerunBacklogItems({ repo: REPO, journalPath: writeJournal(rows), now: NOW });
+    expect(items.map((i) => i.id.slice(0, -17))).toEqual(['ci-rerun-unresolved', 'ci-rerun-orphan', 'ci-rerun-verdict']);
+  });
+
+  it('derives a stable orphan id and scrubs recorded test ids out of the prompt', async () => {
+    const token = `ghp_${'b'.repeat(36)}`;
+    const file = writeJournal([
+      orphanAttempt(REPO, sha(251), 251, 251, daysAgo(1), `test/${token}.test.ts > case`),
+      orphanAttempt(REPO, sha(252), 252, 252, daysAgo(2), TEST_A),
+      orphanAttempt(REPO, sha(253), 253, 253, daysAgo(3), TEST_A),
+    ]);
+    const first = await ciRerunBacklogItems({ repo: REPO, journalPath: file, now: NOW });
+    const second = await ciRerunBacklogItems({ repo: REPO, journalPath: file, now: NOW });
+    expect(first).toHaveLength(1);
+    expect(first[0]!.id).toMatch(/^ci-rerun-orphan-[0-9a-f]{16}$/);
+    expect(second.map((i) => i.id)).toEqual(first.map((i) => i.id));
+    expect(first[0]!.prompt).not.toContain(token);
+    expect(first[0]!.prompt).toContain('[REDACTED]');
+    expect(first[0]!.title).not.toContain(token);
+  });
+
   it('appends ci-rerun items through discovery and dedupes on refresh', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(NOW);
@@ -541,6 +677,37 @@ describe('ciRerunBacklogItems', () => {
       const second = await discoverBacklog(REPO, { gh: greenGh });
       expect(appendUserBacklogItems(second.items.filter((i) => i.id.startsWith('ci-rerun-')))).toBe(0);
       expect(readUserBacklogItems().filter((i) => i.id.startsWith('ci-rerun-'))).toHaveLength(rerun.length);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('appends orphan items through discovery and dedupes on refresh', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    try {
+      process.env.ASHLR_HOME = path.join(home, '.ashlr-e2e-orphan');
+      process.env.ASHLR_RUNS_DIR = path.join(home, 'runs-orphan');
+      const dir = path.join(home, '.ashlr-e2e-orphan', 'ci-reruns');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'journal.jsonl'), journal([
+        orphanAttempt(REPO, sha(261), 261, 261, daysAgo(1), TEST_A),
+        orphanAttempt(REPO, sha(262), 262, 262, daysAgo(2), TEST_A),
+        orphanAttempt(REPO, sha(263), 263, 263, daysAgo(3), TEST_A),
+      ]));
+      const greenGh = async (args: string[]) => {
+        const p = args[4] ?? '';
+        if (p === 'repos/ashlrai/phantom') return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n{"default_branch":"master"}', stderr: '' };
+        return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n[]', stderr: '' };
+      };
+      const first = await discoverBacklog(REPO, { gh: greenGh });
+      const rerun = first.items.filter((i) => i.id.startsWith('ci-rerun-orphan-'));
+      expect(rerun).toHaveLength(1);
+      expect(first.items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+      expect(appendUserBacklogItems(rerun)).toBe(rerun.length);
+      const second = await discoverBacklog(REPO, { gh: greenGh });
+      expect(appendUserBacklogItems(second.items.filter((i) => i.id.startsWith('ci-rerun-orphan-')))).toBe(0);
+      expect(readUserBacklogItems().filter((i) => i.id.startsWith('ci-rerun-orphan-'))).toHaveLength(rerun.length);
     } finally {
       vi.useRealTimers();
     }
