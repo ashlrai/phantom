@@ -301,6 +301,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_comms_leader_thread",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_comms_send_owner",
       "safety": "append",
     },
@@ -2749,6 +2753,50 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_comms_mason_thread",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "channel": {
+          "description": "<description>",
+          "pattern": "^[a-z0-9._-]{1,32}$",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string",
+        },
+        "from": {
+          "description": "<description>",
+          "enum": [
+            "mason",
+            "leader",
+            "teammate",
+            "unknown",
+          ],
+          "type": "string",
+        },
+        "limit": {
+          "description": "<description>",
+          "maximum": 9999,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "ashlr_comms_leader_thread",
   },
   {
     "inputSchema": {

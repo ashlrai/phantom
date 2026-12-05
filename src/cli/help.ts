@@ -1058,6 +1058,10 @@ export function agentDocsText(): string {
   lines.push('cross-channel owner thread (`phm mason thread`/`fleet_mason_thread`)');
   lines.push('over MCP; read-only, since/before/channel/direction/contains only,');
   lines.push('server-owned roots, named gaps and unknown stays unknown.');
+  lines.push('Comms leader thread: ashlr_comms_leader_thread — the merged');
+  lines.push('Leader conversation (`phm leader thread`/`fleet_leader_thread`)');
+  lines.push('over MCP; read-only, since/before/limit/from/channel/contains only,');
+  lines.push('server-owned roots, named sources and unknown stays unknown.');
   lines.push('Comms diagnose: ashlr_comms_diagnose — the comms-wide health rollup');
   lines.push('(`phm comms diagnose`/`fleet_comms_diagnose`) over MCP; read-only,');
   lines.push('no arguments, fixed-code checks only.');

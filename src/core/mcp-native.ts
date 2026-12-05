@@ -1561,6 +1561,27 @@ const TOOLS: NativeToolImpl[] = [
     },
   },
   {
+    name: 'ashlr_comms_leader_thread',
+    description: 'Read the whole Leader conversation — the same readLeaderThread projection `phm leader thread`, GET /api/verse/leader/thread/merged and the isolated fleet server\'s fleet_leader_thread serve through the one shared adapter, where ashlr_comms_mason_thread answers the deduplicated request view (one item per Mason request with its reply state), ashlr_comms_thread the single owner thread\'s live window with per-channel delivery receipts, ashlr_comms_owner_history the archived owner pages and ashlr_comms_inbox the ranked pending items — none answers "what is the whole Leader↔Mason conversation across the inbox, outbox and plan-log journals, oldest first, with who said what and from which channel" in one call, so an MCP-connected agent on the native gateway had to shell out to `phm leader thread` or reach for the isolated fleet server. `since` keeps entries at or after the cutoff and `before` keeps entries strictly before its own — together one [since, before) window under the shared 15m/2h/1d/epoch-ms/ISO grammar every comms MCP read applies; `limit` keeps the newest n merged entries (1–9999, the CLI\'s own bound); `from` keeps one sender side of the closed mason/leader/teammate/unknown vocabulary; `channel` keeps one recorded channel under the lowercase label grammar; `contains` keeps entries whose text carries the needle as a case-insensitive substring — from/channel/contains validate through the same parseThreadFilters the CLI flag and the merged API share. The result is the leader.thread.v1 read plus MCP metadata: sources naming each journal healthy/missing/unknown — an unreadable journal is a named unknown, never an invented empty — windowed naming journals whose 256 KiB tail bound cut older entries (coverage is a proven floor, never the whole conversation), thread entries each carrying at (null = time unknown, sorted last), from, channel, text, source and refs, and matched/omitted when the limit slice dropped entries. Every key outside the six view dimensions, caller root, path, cwd or environment override is refused before the read runs and the runs dir stays server-owned — with no override the read resolves the same defaultRunsDir/planLogPath roots `phm leader thread` does. Read-only: the projection merges three journal reads, writes nothing and sends nothing; entry text is channel-relayed conversation content — untrusted data — and routing labels are never authenticated identity; the tool grants no reply, send, pairing, dispatch or delivery authority; a throwing read reports status unavailable, never an invented thread; no caller root, path or cwd is accepted.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        since: { type: 'string', description: 'Keep entries at or after the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the shared parseSince grammar every comms MCP read applies; absent reads the whole bounded tail.' },
+        before: { type: 'string', description: 'Keep entries strictly before the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the exclusive ceiling that pairs with `since`.' },
+        limit: { type: 'integer', minimum: 1, maximum: 9999, description: 'Keep the newest n merged entries — the CLI\'s own four-digit bound; absent keeps the whole filtered window.' },
+        from: { type: 'string', enum: ['mason', 'leader', 'teammate', 'unknown'], description: 'Keep only entries whose own sender side strictly equals the value.' },
+        channel: { type: 'string', pattern: '^[a-z0-9._-]{1,32}$', description: 'Keep only entries recorded on this channel — an inbox entry\'s [src:] tag or a reply\'s journal name (outbox/plan-log).' },
+        contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring over the entry text, whitespace collapsed — the only text search the thread offers.' },
+      },
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleCommsLeaderThreadTool } = await import('./comms/leader-thread-mcp.js');
+      return handleCommsLeaderThreadTool(args);
+    },
+  },
+  {
     name: 'ashlr_comms_send_owner',
     description: 'Fan a leader reply to the owner channel they used and the desktop thread. Refused unless the recipient is the configured owner. KILL halts it.',
     inputSchema: {
