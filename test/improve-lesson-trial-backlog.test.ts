@@ -298,6 +298,16 @@ describe('failureLessonBacklogItems', () => {
     expect(viaTrial.map((i) => i.id)).toEqual([items[0]!.id]);
   });
 
+  it('still emits the rider when the trial itself is withheld — the best-of-N ledger is independent evidence', async () => {
+    const records = [bon('t1', 'Lint failed'), bon('t2', 'Lint failed')];
+    const items = await lessonTrialBacklogItems({ repo: REPO, trial: null, bestOfNRecords: records });
+    expect(items).toHaveLength(1);
+    expect(items[0]!.id).toMatch(/^lesson-failure-[0-9a-f]{16}$/);
+    expect(items[0]!.prompt).toContain('unserved until owner review');
+    // A withheld trial with no recorded pairs stays quiet — never a guessed proposal.
+    expect(await lessonTrialBacklogItems({ repo: REPO, trial: null, bestOfNRecords: [] })).toEqual([]);
+  });
+
   it('stays quiet when either failing or verified-success artifact is missing', () => {
     expect(failureLessonBacklogItems({ repo: REPO, records: [bon('t1', 'Lint failed', false), bon('t2', 'Lint failed', false)] })).toEqual([]);
     expect(failureLessonBacklogItems({ repo: REPO, records: [bon('t1', undefined, true), bon('t2', undefined, true)] })).toEqual([]);

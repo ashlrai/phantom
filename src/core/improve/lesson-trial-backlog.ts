@@ -28,9 +28,11 @@
  *    same store the Lessons view folds. Nothing is written and no network is
  *    touched.
  *  - Withheld evidence stays quiet. lessonTrialState's contract applies: a
- *    task-store or ledger read failure yields a null trial and no items —
- *    never a guessed verdict. Below MIN_ARM_TASKS per arm the trial itself
- *    reports 'unknown', which emits nothing.
+ *    task-store or ledger read failure yields a null trial and no trial
+ *    items — never a guessed verdict. The failure-pair rider is the one
+ *    exception: it reads the best-of-N ledger, not the trial's sources,
+ *    so a withheld trial silences the verdict cells but never those
+ *    proposals (see lessonTrialBacklogItems).
  *  - Only the adverse verdict emits. 'helps' needs no work, and
  *    'no-difference' is the trial's expected null — the 95% interval
  *    containing zero is not evidence of harm. 'hurts' means the interval
@@ -224,18 +226,26 @@ interface Candidate {
 }
 
 /**
- * Backlog items for lesson-trial scopes whose holdout verdict is 'hurts'.
- * Total: a withheld trial, another repository, a failed note read for the
- * per-note rows, or any unexpected failure yields fewer/no items rather
- * than throwing into discovery.
+ * Backlog items for lesson-trial scopes whose holdout verdict is 'hurts',
+ * plus — in whatever slots the verdicts leave, or alone when the trial is
+ * withheld — the proposal-only repeated-failure lesson rider. Total: a
+ * withheld trial yields only the independent failure-pair items, another
+ * repository, a failed note read for the per-note rows, or any unexpected
+ * failure yields fewer/no items rather than throwing into discovery.
  */
 export async function lessonTrialBacklogItems(opts: LessonTrialItemsOptions): Promise<CloudBacklogItem[]> {
   try {
     const repo = opts.repo.trim();
     if (repo === '' || fleetRepoName(repo) !== FLEET_REPO_NAME) return [];
     const trial = opts.trial !== undefined ? opts.trial : readTrial();
-    // Withheld evidence (store/ledger read failure) stays quiet.
-    if (trial === null) return [];
+    // Withheld trial evidence (store/ledger read failure) silences the
+    // trial's own verdict cells — never the failure-pair rider, whose
+    // best-of-N ledger is an independent source: a cloud-task or
+    // revert-ledger outage must not hold those proposals hostage, so
+    // they still get their one slot under the configured holdout.
+    if (trial === null) {
+      return failureLessonBacklogItems({ repo, records: opts.bestOfNRecords, holdout: lessonHoldoutFraction() });
+    }
 
     const candidates: Candidate[] = [];
     if (trial.overall.verdict === 'hurts') candidates.push({ effect: trial.overall });
