@@ -19,6 +19,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { TOP_LEVEL_COMMANDS, cmdCompletions } from '../src/cli/completions.js';
+import { contributorPlan } from '../src/core/drive/nodes/contributor.js';
 
 const ROOT = join(__dirname, '..');
 
@@ -49,6 +50,11 @@ const DOCS = [
   'docs/SUBAGENTS.md',
   // The first-pull-request guide README.md and AGENTS.md send contributors to.
   'docs/CONTRIBUTE-WITH-AN-AGENT.md',
+  // The community feedback doc the contributor plan's today paths and the
+  // contributor guide both name: its `phm fleet supply` marks (triageHold,
+  // notWorkable, locked, in flight, mergedRefs) churned as the supply report
+  // grew, so its commands stay provable like every other contributor surface.
+  'docs/COMMUNITY.md',
   // Community and policy pages the contributor path links to: where to get
   // help and report bugs, how to report vulnerabilities, and the authority
   // agents work under, plus the FAQ and glossary newcomers read first.
@@ -460,6 +466,19 @@ describe('agent docs name only real CLI commands, verbs and flags', () => {
 
   it('finds invocations to check', () => {
     expect(all.length).toBeGreaterThan(50);
+  });
+
+  it('every contributor today path under docs/ is held to the CLI facts', () => {
+    // contributorPlan().today names the "works today" paths a first-time
+    // contributor lands on; a docs/ page among them that doc-facts does not
+    // scan can drift its `phm` commands silently — docs/COMMUNITY.md did
+    // exactly that until it joined DOCS. Paths outside docs/ stay out: the
+    // first-verified-change sample carries its own suite
+    // (test/first-verified-change-sample.test.ts).
+    const uncovered = contributorPlan().today
+      .map(entry => entry.path)
+      .filter(path => path.startsWith('docs/') && !DOCS.includes(path));
+    expect(uncovered, 'contributor today paths missing from DOCS; add them or exempt them here').toEqual([]);
   });
 
   it('finds node script references to check', () => {
