@@ -852,6 +852,43 @@ Cells sort by jobs descending then reason and cap at 32; the block
 covers the whole retained window, not just the `--limit` page, and
 stays empty when no retained outcome's standing verdict is a
 recorded keep-queued hold.
+The report's `usage_gaps` block is the same rollup for the finish
+row's recorded usage-capture gap: `foldUsageGapOutcomes`
+(`src/core/router/usage-gap-outcomes.ts`) tallies every
+retained-window outcome per recorded `usage_missing` label — an
+outcome joins a cell when `usage_missing` is non-null — reporting
+jobs, `usage_known` (the count still carrying recorded usage
+evidence beside the standing label — `tokens_total` or `acus`
+non-null, which a recovered capture or a lane billing ACUs without
+token totals both produce), resolved, held and reverted merges, the
+held-merge rate, CI first-pass rate, mean `cost_usd` and mean
+`wall_s` figures and the recorded empty-finish verdict, each rate
+over its own stated denominator. The label is dispatchd's
+`job_usage()` vocabulary verbatim — `devin-session-db-missing`,
+`devin-session-db-unreadable`, `devin-no-session-for-worktree`,
+`devin-usage-incomplete`, `devin-usage-not-reported`,
+`claude-usage-incomplete`, `claude-result-not-in-log`,
+`tokens-line-not-in-log` — kept in the same bounded identifier-label
+shape `failure_class` keeps, so a producer's own bounded drift joins
+as its own visible cell rather than being dropped. The fold's
+newest-recognized-label rule keeps a standing gap even when a later
+finish captured usage (the explicit null never overwrites), so the
+cell key marks a gap episode, not the job's final capture state —
+`merge_rate` and the other figures carry that gap-episode cohort's
+realized outcome. This is the capture-gap calibration verdict no
+other surface shows: the per-job `usage_missing` field is JSON-only
+(the text line never printed it), the weight fold tallies usage
+coverage as counts inside its weight evidence, and the usage-gap
+improvement backlog turns recurring labels into queue items over a
+7-day window with lane/repo attribution but no outcome join — so
+which recorded capture gaps precede held merges and first-pass CI
+at what cost and wall, which precede work that never resolves or
+still finishes empty, and whether a gap marks a pure metrics blind
+spot (the work itself healthy) or a symptom of runs that were
+already failing were unanswerable until now. Cells sort by jobs
+descending then reason and cap at 32; the block covers the whole
+retained window, not just the `--limit` page, and stays empty when
+no retained outcome carried a recorded `usage_missing` label.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
