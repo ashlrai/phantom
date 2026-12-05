@@ -85,6 +85,26 @@ describe('buildNodesSnapshot (phantom.nodes.v1)', () => {
     expect(byId.alpha).toMatchObject({ status: 'ready', liveJobs: ['RQ-7'] });
   });
 
+  it('surfaces the advertised slot bound, capacity hold and self-reported load, null when unreported', () => {
+    write(inventory({
+      nodes: [
+        { nodeId: 'alpha', session: 2, heartbeatAt: NOW - 30_000, expiresAt: NOW + 60_000, owners: ['mason'], caps: ['gh'], auth: 'ok',
+          slots: 4, usage: 250,
+          capacity: { hostId: 'alpha', ramBytes: 16 * 1024 ** 3, sampledAtMs: NOW - 30_000, slots: 0, held: 'memory-pressure' } },
+        { nodeId: 'beta', session: 3, heartbeatAt: NOW - 30_000, expiresAt: NOW + 60_000 },
+      ],
+      leader: null,
+      jobs: [],
+    }));
+    const snap = buildNodesSnapshot({ dir, nowMs: NOW });
+    const byId = Object.fromEntries(snap.nodes.map(n => [n.id, n]));
+    expect(byId.alpha).toMatchObject({ slots: 4, held: 'memory-pressure', usage: 250 });
+    // A record that never advertised a bound, measured capacity or load keeps
+    // every signal null — unbounded is not a fabricated zero, and an absent
+    // hold is not proof of headroom.
+    expect(byId.beta).toMatchObject({ slots: null, held: null, usage: null });
+  });
+
   it('drops the whole snapshot to an error when any field holds a secret-shaped value', () => {
     write(inventory({ nodes: [{ nodeId: 'leak', session: 1, heartbeatAt: NOW - 1_000, expiresAt: NOW + 1_000, owners: [`ghp_${'a'.repeat(20)}`] }] }));
     const snap = buildNodesSnapshot({ dir, nowMs: NOW });

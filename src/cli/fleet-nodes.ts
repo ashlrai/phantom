@@ -1,7 +1,7 @@
 /**
  * The phantom.nodes.v1 node inventory: registered nodes with heartbeat
- * freshness, live jobs, caps and gh-auth. The same document GET /api/nodes
- * serves; read-only.
+ * freshness, live jobs, advertised slots, capacity holds, self-reported load,
+ * caps and gh-auth. The same document GET /api/nodes serves; read-only.
  */
 import { formatAge } from '../core/nodes/age.js';
 import { buildNodesSnapshot } from '../core/nodes/view.js';
@@ -30,7 +30,7 @@ export async function cmdFleetNodes(args: string[]): Promise<number> {
   if (json) console.log(JSON.stringify(snap));
   else {
     console.log(`Nodes (${snap.nodes.length}) · leader: ${snap.leaderId ?? 'none (no live lease)'} · source: ${snap.sourcePath} · observed: ${snap.observedAt ?? 'unknown'}`);
-    for (const n of snap.nodes) console.log(`${n.leader ? '★' : ' '} ${n.id}  ${n.role}  ${n.status}  heartbeat ${formatAge(n.heartbeatAgeMs)}  jobs ${n.liveJobs.length}  gh-auth ${n.ghAuth}  caps ${n.caps.join(',') || '-'}`);
+    for (const n of snap.nodes) console.log(`${n.leader ? '★' : ' '} ${n.id}  ${n.role}  ${n.status}  heartbeat ${formatAge(n.heartbeatAgeMs)}  jobs ${n.liveJobs.length}  slots ${n.slots ?? 'unbounded'}${n.held ? `  held=${n.held}` : ''}${n.usage != null ? `  load=${Math.round(n.usage / 10)}%` : ''}  gh-auth ${n.ghAuth}  caps ${n.caps.join(',') || '-'}`);
     if (snap.error) console.log(`! ${snap.error}`);
   }
   return snap.error ? 1 : 0;

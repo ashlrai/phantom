@@ -15,6 +15,15 @@ export const nodesQuery: QueryDef<NodesSnapshot> = {
 // Node health includes down, which the shared run-status palette does not map.
 const NODE_TONE: Record<string, Tone> = { ready: 'success', stale: 'warning', down: 'danger', unknown: 'unknown', offline: 'danger' };
 
+/** The node's advertised capacity signals — slot bound, last reported hold and
+ * self-reported load — joined for the roster's second line, or null when the
+ * record carries none of them (a never-joined profile host, for example). */
+function nodeCapacityNote(n: NodesSnapshot['nodes'][number]): string | null {
+  const parts = [n.slots != null ? `${n.slots} slots` : null, n.held != null ? n.held : null,
+    n.usage != null ? `${Math.round(n.usage / 10)}% load` : null].filter((s): s is string => s !== null);
+  return parts.length ? parts.join(' · ') : null;
+}
+
 /** Nodes that joined this fleet. Same projection as `phm fleet nodes --json`; no credentials are ever in it. */
 export function NodesPanel() {
   const query = useQuery(nodesQuery);
@@ -52,7 +61,8 @@ export function NodesPanel() {
                     <tr key={n.id}>
                       <th scope="row">{n.id}{n.leader ? <span className={styles.leader} title="Holds the fleet lease"> ★ leader</span> : null}
                         {n.owners.length ? <small>{n.owners.join(', ')}</small> : null}
-                        {n.profile ? <small>{n.profile.label}: max {n.profile.maxCliAgents} agents{n.profile.localModels ? '' : ', no local models'}</small> : null}</th>
+                        {n.profile ? <small>{n.profile.label}: max {n.profile.maxCliAgents} agents{n.profile.localModels ? '' : ', no local models'}</small> : null}
+                        {nodeCapacityNote(n) ? <small>{nodeCapacityNote(n)}</small> : null}</th>
                       <td>{n.role}</td>
                       <td><StatusBadge status={n.status} tone={NODE_TONE[n.status]} /></td>
                       <td>{n.heartbeatAgeMs === null ? 'no heartbeat' : `${formatAge(n.heartbeatAgeMs)} ago`}</td>
