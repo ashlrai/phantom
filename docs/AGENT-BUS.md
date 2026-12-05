@@ -1926,7 +1926,29 @@ no sender or no identity resolves), the original transport `kind`,
 letter's own `priority`/`ts`/`expiresAt`, `payloadDropped`, and a scrubbed
 one-line `summary` (`dead letter <reason>: <from> → <to> · N attempts ·
 kind <k> · original <id> · payload dropped`) — never the letter's body —
-the conversation
+the pending context-reply spool records whose reply `to` is the agent:
+replies a worker prepared whose bus publication failed and which
+`context-drain`/`context-deliver --retry` has not yet republished, read
+from the separate private spool `listContextReplySpool` scans under
+`defaultContextReplySpoolDir(root)` — a store the retained-scan sections
+never cover, so a stuck reply would otherwise be invisible here. Only
+records still inside their reply TTL list (the drain's own deliverable
+set; expired and corrupt records are counted in `corrupt`, never listed),
+matched under the same addressed-to rule `next` applies and shown in the
+same claim order capped at 20 with `matched` the true total and
+`truncated` definitive; each item carries the reply's wire `id`,
+`priority`, `to`/`from` with resolved `fromAgent`, `preparedAt` as `ts`
+and `preparedAt + ttl` as `expiresAt` (the reply was never received, so
+the spool stamp is its only honest timestamp), the worker's
+`workerExitCode`, and the same scrubbed one-line `summary`. Every option
+filter applies on the reply envelope's own fields exactly as it does for
+`next`/`handoffs` — job citation, contains text, priority band, room and
+topic prefixes, sender matchers, wire id and the
+`inReplyTo`/`bodyKind`/`result`/`thread` discriminators — except the time
+filters, which bound `preparedAt` where those sections bound
+`receivedAt`. A verified-absent spool is an `ok` `source:'missing'`
+section with real zeros; an unsafe or unreadable one reports
+`unavailable`, never an invented empty backlog — the conversation
 threads waiting on its answer: the same `waiting` threads
 `agents conversations --waiting` computes, narrowed to waits the agent
 owes under any of its labels or a `group:<channel>:<topic>` address of a
