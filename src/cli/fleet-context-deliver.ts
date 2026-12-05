@@ -1,14 +1,16 @@
 import { isAbsolute } from 'node:path';
-import { deliverSpooledContextReply, runContextReplyDelivery } from '../core/fleet/context-reply-spool.js';
+import { defaultContextReplySpoolDir, deliverSpooledContextReply, runContextReplyDelivery } from '../core/fleet/context-reply-spool.js';
 import type { ContextWorkerIO } from '../core/fleet/context-worker-run.js';
 import type { BusInboxOptions } from '../core/fleet/bus-inbox.js';
 
-const usage = 'Usage: ashlr fleet context-deliver --snapshot <absolute-json> --prompt <absolute-text> --request-file <absolute-envelope-json> --reply-id <id> --spool-dir <absolute-directory> -- <program> [args...]\n'
+const usage = 'Usage: ashlr fleet context-deliver --snapshot <absolute-json> --prompt <absolute-text> --request-file <absolute-envelope-json> --reply-id <id> [--spool-dir <absolute-directory>] -- <program> [args...]\n'
   + '       ashlr fleet context-deliver --retry <absolute-spool-record>';
 export async function cmdFleetContextDeliver(args: string[], io: ContextWorkerIO = {}, bus: BusInboxOptions = {}): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
     (io.stdout ?? process.stdout).write(`${usage}\nRun mode executes the worker once and durably spools the reply when publication fails; `
-      + `retry mode only republishes one explicit record. Outcomes are reported separately and grant no merge or completion authority.\n`);
+      + `retry mode only republishes one explicit record. --spool-dir defaults to the shared private `
+      + `context-replies directory under the bus root that agents bus status, context-drain and `
+      + `context-watch read. Outcomes are reported separately and grant no merge or completion authority.\n`);
     return 0;
   }
   const invalid = (): number => { (io.stderr ?? process.stderr).write(`${usage}\n`); return 2; };
@@ -29,8 +31,12 @@ export async function cmdFleetContextDeliver(args: string[], io: ContextWorkerIO
     flags.set(key, value);
   }
   const snapshot = flags.get('--snapshot'), prompt = flags.get('--prompt'), requestFile = flags.get('--request-file');
-  const replyId = flags.get('--reply-id'), spoolDir = flags.get('--spool-dir');
-  if (!snapshot || !prompt || !requestFile || !replyId || !spoolDir || ![snapshot, prompt, requestFile, spoolDir].every(isAbsolute)) return invalid();
+  const replyId = flags.get('--reply-id');
+  // --spool-dir is optional: omitted, the reply lands in the shared private
+  // context-replies directory under the bus root that agents bus status and
+  // the drain/watch verbs read, so a failed publication is fleet-visible.
+  const spoolDir = flags.get('--spool-dir') ?? defaultContextReplySpoolDir(bus.root);
+  if (!snapshot || !prompt || !requestFile || !replyId || ![snapshot, prompt, requestFile, spoolDir].every(isAbsolute)) return invalid();
   const result = await runContextReplyDelivery(
     { snapshot, prompt, requestFile, replyId, spoolDir, argv: args.slice(split + 1) }, io, bus);
   // Static statuses and numeric codes only: no routing IDs or child/context data.

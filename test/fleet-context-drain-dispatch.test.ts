@@ -46,7 +46,7 @@ describe('fleet context-drain dispatch', () => {
     expect(stderr).toBe('');
     // The handler's own usage line proves dispatch; the generic fallback help
     // would still exit 0 but never names --spool-dir.
-    expect(stdout).toContain('fleet context-drain --spool-dir');
+    expect(stdout).toContain('fleet context-drain [--spool-dir');
     expect(childProcess.spawn).not.toHaveBeenCalled();
     expect(childProcess.execFile).not.toHaveBeenCalled();
     expect(childProcess.exec).not.toHaveBeenCalled();

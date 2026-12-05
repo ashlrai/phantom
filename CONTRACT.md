@@ -6377,7 +6377,7 @@ row per entry. With `--json`, `framed` accompanies the full
 log. The flag is available only on inbox reads.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
-read-only probe over the twenty-one dependencies the unified verbs touch — the
+read-only probe over the twenty-two dependencies the unified verbs touch — the
 message store (the tolerant `inspectBusInbox` read every sibling probe
 shares — one damaged retained row is skipped and counted in `skipped`
 rather than failing the whole section `unavailable` while `deadLetters`,
@@ -6482,7 +6482,23 @@ to `pending` — a `skipped` count of damaged retained rows and a
 `truncated` flag marking the tally a floor when coverage was partial; 0
 on a
 verified-missing or verified-empty store, null when unreadable, never
-envelope ids, original parties or bodies), the
+envelope ids, original parties or bodies), the shared context-reply spool
+(`readContextReplySpool` over `<root>/context-replies` — the conventional
+private directory `defaultContextReplySpoolDir` resolves under the same bus
+root `options.root` selects (default `$ASHLR_HOME/fleet`) that
+`fleet context-deliver`, `fleet handoff-reply`, `fleet context-drain` and
+`fleet context-watch` share when `--spool-dir` is omitted, the durable
+holding pen for reply envelopes whose bus publication failed; the same
+bounded census those verbs' shared reads run — the private owner-only
+directory gate, the record-name filter, the strict record parse and the
+deterministic-name binding `deliverSpooledContextReply` applies, capped at
+2048 scanned entries; `source` plus `pending` records still inside their
+reply TTL, `expired` records the drain refuses, `corrupt` record files that
+fail the parse or name binding and a `truncated` flag for a partial scan;
+0 counts on a verified-missing spool, null when unsafe or unreadable, never
+reply bodies, raw reply ids, record names or filesystem paths — an explicit
+`--spool-dir` outside this conventional location stays invisible to the
+probe by design), the
 session-handoff journal store (`listSessionHandoffs` over
 `<runsRoot>/handoffs` under the same runs root the wake probe resolves —
 `options.runsRoot`, else `ASHLR_RUNS_DIR` or `~/.ashlr-runs` — the read

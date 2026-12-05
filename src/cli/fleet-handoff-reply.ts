@@ -1,10 +1,11 @@
 import { isAbsolute } from 'node:path';
 import type { BusInboxOptions } from '../core/fleet/bus-inbox.js';
 import type { ContextWorkerIO } from '../core/fleet/context-worker-run.js';
+import { defaultContextReplySpoolDir } from '../core/fleet/context-reply-spool.js';
 import { replyHandoffBus } from '../core/fleet/handoff-bus-reply.js';
 
 const usage = 'Usage: ashlr fleet handoff-reply --id <message-id> --to <recipient> '
-  + '--snapshot <absolute-json> --reply-id <distinct-id> --spool-dir <absolute-private-dir> '
+  + '--snapshot <absolute-json> --reply-id <distinct-id> [--spool-dir <absolute-private-dir>] '
   + '--timeout-ms <1..3600000> [--cwd <absolute-directory>] -- <program> [args...]';
 const example = 'Example: ashlr fleet handoff-reply --id handoff-7 --to WORKER-9 '
   + '--snapshot /home/worker/context.json --reply-id handoff-7-exit '
@@ -24,7 +25,8 @@ export async function cmdFleetHandoffReply(args: string[],
       + 'agent: address, bare handle, stable id or any alias matches; a ref naming no registered identity\n'
       + 'keeps exact-label matching. The reply routes the handoff recipient back to its sender.\n'
       + 'A failed publication is durably spooled for context-deliver/context-drain retry without\n'
-      + 'rerunning the worker.\n');
+      + 'rerunning the worker. --spool-dir defaults to the shared private context-replies directory\n'
+      + 'under the bus root that agents bus status, context-drain and context-watch read.\n');
     return 0;
   }
   const invalid = (): number => { (io.stderr ?? process.stderr).write(`${usage}\n`); return 2; };
@@ -38,11 +40,15 @@ export async function cmdFleetHandoffReply(args: string[],
     flags.set(key, value);
   }
   const id = flags.get('--id'), to = flags.get('--to'), snapshot = flags.get('--snapshot');
-  const replyId = flags.get('--reply-id'), spoolDir = flags.get('--spool-dir'), timeout = flags.get('--timeout-ms');
+  const replyId = flags.get('--reply-id'), timeout = flags.get('--timeout-ms');
   const cwd = flags.get('--cwd');
+  // --spool-dir is optional: omitted, the reply lands in the shared private
+  // context-replies directory under the bus root that agents bus status and
+  // the drain/watch verbs read, so a failed publication is fleet-visible.
+  const spoolDir = flags.get('--spool-dir') ?? defaultContextReplySpoolDir(options.root);
   const timeoutMs = timeout !== undefined && /^\d+(?![\s\S])/.test(timeout) ? Number(timeout) : NaN;
   if (!id || !token(id) || !to || !token(to) || !replyId || !token(replyId) ||
-      !snapshot || !isAbsolute(snapshot) || !spoolDir || !isAbsolute(spoolDir) ||
+      !snapshot || !isAbsolute(snapshot) || !isAbsolute(spoolDir) ||
       (cwd !== undefined && !isAbsolute(cwd)) ||
       !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 3600000) return invalid();
   const result = await replyHandoffBus(

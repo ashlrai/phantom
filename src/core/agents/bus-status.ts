@@ -52,6 +52,7 @@ import { readBusWakes } from '../fleet/bus-wake-queue.js';
 import { BUS_HOPLOG_TAIL_MAX_ROWS, readBusHoplogTail } from '../fleet/bus-hoplog.js';
 import { readAgentRegistry } from './bus-identity.js';
 import { BUS_DEAD_LETTER_ADDRESS, busDeadLetterReason, busDeadLetterReport } from './bus-dead-letter.js';
+import { defaultContextReplySpoolDir, readContextReplySpool } from '../fleet/context-reply-spool.js';
 import { inspectSeatStore } from '../bots/seats.js';
 import { readBusWorkFeed, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { ownerChatRoot, ownerReceiptDir, readOwnerChatReceipts } from './chat-owner-receipts.js';
@@ -412,6 +413,38 @@ export interface UnifiedBusStatus {
     /** The bounded scan did not cover every retained receipt — a skipped
      * damaged row — so `pending` and `reasons` are a floor; null when
      * the store state is unknown. */
+    truncated: boolean | null;
+  };
+  /** Context-reply spool (`<fleet root>/context-replies`, the directory
+   * `fleet context-deliver`/`handoff-reply` share when `--spool-dir` is
+   * omitted) behind `fleet context-drain`/`context-watch` and the
+   * `context-deliver --retry` republish path — the durable holding pen for
+   * reply envelopes whose bus publication failed, the same "owed but
+   * undelivered" class `deadLetters` reports for the sink. Until a drain
+   * sweep runs, those replies are invisible to every other bus read, so an
+   * agent checking bus health can see the backlog without knowing which
+   * `--spool-dir` a worker chose. The probe runs `readContextReplySpool`,
+   * the same bounded census those verbs' shared directory resolves under
+   * the probe's own `root` (default `$ASHLR_HOME/fleet`), so a corrupt,
+   * public-mode or otherwise unreadable spool is named here instead of
+   * leaving status green while replies sit undelivered. Counts only —
+   * pending, expired and corrupt record totals, never reply bodies, raw
+   * reply ids, record names or filesystem paths. An explicit `--spool-dir`
+   * outside this conventional location stays invisible to the probe by
+   * design: only the shared default is fleet-visible. */
+  contextReplies: {
+    source: 'missing' | 'available' | 'unavailable';
+    /** Strictly parsed records still inside their reply TTL — deliverable
+     * pending replies; 0 on a verified-missing spool, null when unreadable. */
+    pending: number | null;
+    /** Parsed records whose reply TTL already elapsed — the drain refuses
+     * them 'expired' and they stay on disk; same null rule. */
+    expired: number | null;
+    /** Record-pattern files that failed the strict record parse or the
+     * deterministic-name binding; same null rule. */
+    corrupt: number | null;
+    /** The bounded scan did not cover every directory entry, so the counts
+     * are a floor; null when the spool state is unknown. */
     truncated: boolean | null;
   };
   /** Session-handoff journal store (`<runsRoot>/handffs/*.jsonl`) behind
@@ -921,6 +954,27 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
     deadLetters = { source: 'unavailable', pending: null, reasons: null, skipped: null, truncated: null };
   }
 
+  // The context-reply spool shares the fleet root `options.root` resolves —
+  // `defaultContextReplySpoolDir` is the same derivation the verbs apply when
+  // `--spool-dir` is omitted, so the probe reads exactly the directory a
+  // default-configured worker spools into. `readContextReplySpool` keeps its
+  // own private-storage and bounded-scan gates; a verified-absent directory
+  // reports real zeros while an unsafe or unreadable one reports unavailable
+  // with null counts — never an invented empty backlog. Counts only, never
+  // bodies, reply ids, record names or paths.
+  let contextReplies: UnifiedBusStatus['contextReplies'];
+  try {
+    const spool = readContextReplySpool(defaultContextReplySpoolDir(options.root), { now });
+    contextReplies = spool.status === 'ok'
+      ? { source: 'available', pending: spool.pending, expired: spool.expired,
+          corrupt: spool.corrupt, truncated: spool.truncated }
+      : spool.status === 'missing'
+        ? { source: 'missing', pending: 0, expired: 0, corrupt: 0, truncated: false }
+        : { source: 'unavailable', pending: null, expired: null, corrupt: null, truncated: null };
+  } catch {
+    contextReplies = { source: 'unavailable', pending: null, expired: null, corrupt: null, truncated: null };
+  }
+
   // `phm checkpoint handoff list|show` and `fleet_session_handoffs` both
   // serve `listSessionHandoffs` over `<runsRoot>/handffs` — the same
   // bounded scan under the same runs root the wake probe resolves
@@ -1041,5 +1095,5 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   // fail-closed rule the send path itself applies.
   const sendGate = probeLocalWriteGate();
 
-  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, sessionHandoffs, fleetCoordination, orgOutbox, channels, sendGate };
+  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, contextReplies, sessionHandoffs, fleetCoordination, orgOutbox, channels, sendGate };
 }

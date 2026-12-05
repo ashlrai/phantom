@@ -83,6 +83,9 @@ describe('readUnifiedBusStatus', () => {
     // A verifiably absent bus store retains no dead letters: real zeros.
     expect(status.deadLetters).toEqual({ source: 'missing', pending: 0,
       reasons: { exhausted: 0, expired: 0, noRoute: 0, other: 0 }, skipped: 0, truncated: false });
+    // A verifiably absent context-reply spool holds no pending replies.
+    expect(status.contextReplies).toEqual({ source: 'missing', pending: 0,
+      expired: 0, corrupt: 0, truncated: false });
     // A verifiably absent handoff store holds no journals: 0 is the real count.
     expect(status.sessionHandoffs).toEqual({ source: 'missing', journals: 0, open: 0,
       awaitingFailover: 0, unreadable: 0, truncated: false });
@@ -1493,6 +1496,8 @@ describe('phm agents bus status', () => {
     expect(json.peerInbox).toEqual({ source: 'missing', pending: 0, skipped: 0, truncated: false });
     expect(json.deadLetters).toEqual({ source: 'missing', pending: 0,
       reasons: { exhausted: 0, expired: 0, noRoute: 0, other: 0 }, skipped: 0, truncated: false });
+    expect(json.contextReplies).toEqual({ source: 'missing', pending: 0,
+      expired: 0, corrupt: 0, truncated: false });
     expect(json.sessionHandoffs).toEqual({ source: 'missing', journals: 0, open: 0,
       awaitingFailover: 0, unreadable: 0, truncated: false });
     // The CLI forwards only --root, so the ledger resolves its own locator
@@ -1529,6 +1534,7 @@ describe('phm agents bus status', () => {
     expect(lines.join('\n')).toContain('peerDispatchPolicy missing peers=0 repositories=0');
     expect(lines.join('\n')).toContain('peerInbox missing pending=0 skipped=0 truncated=false');
     expect(lines.join('\n')).toContain('deadLetters missing pending=0 exhausted=0 expired=0 noRoute=0 other=0 skipped=0 truncated=false');
+    expect(lines.join('\n')).toContain('contextReplies missing pending=0 expired=0 corrupt=0 truncated=false');
     expect(lines.join('\n')).toContain('sessionHandoffs missing journals=0 open=0 awaitingFailover=0 unreadable=0 truncated=false');
     expect(lines.join('\n')).toContain('fleetCoordination missing messages=0 proposals=0 returns=0');
     expect(lines.join('\n')).toContain('orgOutbox missing pending=0');
