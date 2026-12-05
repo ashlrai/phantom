@@ -96,6 +96,7 @@ describe('native MCP tool surface lock', () => {
       'ashlr_agent_bus_claims:read',
       'ashlr_agent_bus_conversations:read',
       'ashlr_agent_bus_dead_letters:read',
+      'ashlr_agent_bus_edges:read',
       'ashlr_agent_bus_follow:read',
       'ashlr_agent_bus_group:read',
       'ashlr_agent_bus_hops:read',

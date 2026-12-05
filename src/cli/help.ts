@@ -1025,6 +1025,9 @@ export function agentDocsText(): string {
   lines.push('Agent bus hops: ashlr_agent_bus_hops — the `phm fleet bus-hops`/');
   lines.push('`fleet_bus_hops` recorded-send-attempt audit over MCP; read-only,');
   lines.push('the shared bus filter set, matched=returnedHops+omitted stays honest.');
+  lines.push('Agent bus edges: ashlr_agent_bus_edges — the `phm fleet edges`/');
+  lines.push('`fleet_agent_edges` agent-to-agent link projection over MCP;');
+  lines.push('read-only, the shared filter set, missing-vs-unavailable stays honest.');
   lines.push('Comms owner history: ashlr_comms_owner_history — the archived');
   lines.push('owner-thread read (`phm fleet owner-history`/`fleet_owner_history`)');
   lines.push('over MCP; read-only, the same view slice ashlr_comms_thread applies.');

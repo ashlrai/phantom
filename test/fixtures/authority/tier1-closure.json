@@ -584,6 +584,7 @@
     "src/core/agents/bus-dead-letter.ts",
     "src/core/agents/bus-dead-letters-mcp.ts",
     "src/core/agents/bus-dead-letters.ts",
+    "src/core/agents/bus-edges-mcp.ts",
     "src/core/agents/bus-follow-mcp.ts",
     "src/core/agents/bus-follow.ts",
     "src/core/agents/bus-group-mcp.ts",
