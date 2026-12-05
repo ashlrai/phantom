@@ -79,6 +79,25 @@ describe('examples/first-verified-change', () => {
     expect(evidence).not.toContain('no git diff available');
   });
 
+  it('records an untracked src/ file in the evidence diff and leaves it untracked', () => {
+    const cwd = copySample();
+    gitInitRepo(cwd);
+    writeFileSync(join(cwd, 'src', 'slugify.js'), FIX);
+    // A fix that adds a helper module: `git diff` alone never lists it, so
+    // without intent-to-add the evidence would silently omit part of the change.
+    writeFileSync(join(cwd, 'src', 'helper.js'), 'export const separator = \'-\';\n');
+    const result = verify(cwd);
+    expect(result.status, result.stderr).toBe(0);
+    const evidence = readFileSync(join(cwd, 'EVIDENCE.md'), 'utf8');
+    expect(evidence).toContain('helper.js');
+    expect(evidence).toContain('new file mode');
+    expect(evidence).not.toContain('no git diff available');
+    // The intent-to-add is rolled back: the contributor's index is untouched.
+    const status = spawnSync('git', ['status', '--porcelain'], { cwd, encoding: 'utf8' });
+    expect(status.stdout).toContain('?? src/helper.js');
+    expect(status.stdout).not.toContain('A src/helper.js');
+  });
+
   it('rejects a change to the test file', () => {
     const cwd = copySample();
     writeFileSync(join(cwd, 'src', 'slugify.js'), FIX);

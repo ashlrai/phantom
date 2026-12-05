@@ -38,7 +38,19 @@ const base = ['origin/HEAD', 'origin/master', 'origin/main']
   .map((ref) => run('git', ['merge-base', 'HEAD', ref]))
   .find((r) => r.status === 0 && r.stdout.trim());
 const baseRef = base ? base.stdout.trim() : 'HEAD';
+// `git diff` never lists untracked files, so a fix that ADDS a src/ file —
+// a helper module, a second export — would record an incomplete diff while
+// still passing. Intent-to-add marks exactly the untracked src/ paths
+// (gitignore still applies, as it would to a real commit) so the same diff
+// shows them as new-file hunks; the index entries are reset right after so
+// the contributor's `git status` is left as it was found.
+const untracked = run('git', ['ls-files', '--others', '--exclude-standard', '-z', '--', 'src']);
+const untrackedPaths = untracked.status === 0
+  ? untracked.stdout.split('\0').filter((p) => p.length > 0)
+  : [];
+if (untrackedPaths.length > 0) run('git', ['add', '-N', '--', ...untrackedPaths]);
 const diff = run('git', ['diff', '--no-color', baseRef, '--', 'src']);
+if (untrackedPaths.length > 0) run('git', ['reset', '-q', '--', ...untrackedPaths]);
 const diffText = diff.status === 0 && diff.stdout.trim()
   ? diff.stdout
   : '(no git diff available; attach your changed src/ files instead)\n';
