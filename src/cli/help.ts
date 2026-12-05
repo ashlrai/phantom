@@ -1063,6 +1063,10 @@ export function agentDocsText(): string {
   lines.push('read (`phm work state`/`phm channels reply-state`/`fleet_work_state`)');
   lines.push('over MCP; read-only, required id, thread dedup and per-store');
   lines.push('coverage stay honest.');
+  lines.push('Comms work board: ashlr_comms_work_board — the classified');
+  lines.push('work-board read (`ashlr fleet work-board`/`phm fleet work-board`/');
+  lines.push('`fleet_work_board`) over MCP; read-only, the shared filter set,');
+  lines.push('server-owned fleet root, honest coverage and matched totals.');
   lines.push('Comms status: ashlr_comms_status — the owner comms status read');
   lines.push('(`phm comms status`/`fleet_comms_status`) over MCP; read-only,');
   lines.push('no arguments, unknown stays unknown.');
