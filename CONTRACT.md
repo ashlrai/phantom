@@ -110,6 +110,13 @@ missing file does not.
 `readyTsvHeader(cells)` returns the canonical column map for a recognized
 queue TSV header, or `null` for a data row. `conflictingPrIds(readyTsvText)`
 reads rebase identifiers from the job ID field, including parked rows.
+`outsidePrHourlyCounts(outcomes, closures, nowMs)`
+(`src/core/fleet/leader-board.ts`) counts the outside-PR journal's deduped
+rows inside the trailing hour — in-window outcome rows are merges, and a
+closure superseded by a same-key in-window merge never counts; stamps that
+do not parse or sit past the skew are skipped. The board's `outside` field
+carries the read state and the two counts, null unless the journal read
+succeeded.
 
 `findStarvedLanes(statusJson, readyTsv, routerQueue?, now?, market?, diskGuarded?)`
 (`src/core/fleet/lane-starve.ts`) accepts `null` for a missing ready snapshot

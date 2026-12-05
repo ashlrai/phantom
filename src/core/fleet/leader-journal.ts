@@ -205,6 +205,24 @@ export interface FleetBoardNeedsMasonItem {
 
 export type FleetBoardNeedsMasonStatus = 'available' | 'missing' | 'unavailable';
 export type FleetBoardSourceState = 'healthy' | 'missing' | 'degraded';
+export type FleetBoardOutsideState = 'ok' | 'missing' | 'unavailable';
+
+/**
+ * Outside community PRs the improve sync journaled — merges and unmerged
+ * closures in the board's trailing hour, the contribution channel fleet
+ * lanes never see. `state` is the journal read's health: 'ok' the tail
+ * parsed (counts are measured, `truncated` marks them a recorded floor),
+ * 'missing' no sync has journaled yet, 'unavailable' the file could not be
+ * read as a regular file. Count fields stay null unless state is 'ok' —
+ * an unmeasured journal never reads as zero. Absent on boards recorded
+ * before the field existed.
+ */
+export interface FleetBoardOutside {
+  state: FleetBoardOutsideState;
+  mergesLastHour: number | null;
+  closedLastHour: number | null;
+  truncated: boolean;
+}
 
 export interface FleetBoardV1 {
   schema: typeof FLEET_BOARD_SCHEMA;
@@ -227,6 +245,7 @@ export interface FleetBoardV1 {
     count: number;
     items: FleetBoardNeedsMasonItem[];
   };
+  outside?: FleetBoardOutside;
   sources: {
     readyTsv: FleetBoardSourceState;
     queueCounts: 'ok' | 'unavailable';
@@ -273,6 +292,7 @@ const countOrNull = (v: unknown): number | null =>
 const TRENDS: ReadonlySet<string> = new Set(['rising', 'falling', 'flat', 'unknown']);
 const NEEDS_STATUSES: ReadonlySet<string> = new Set(['available', 'missing', 'unavailable']);
 const SOURCE_STATES: ReadonlySet<string> = new Set(['healthy', 'missing', 'degraded']);
+const OUTSIDE_STATES: ReadonlySet<string> = new Set(['ok', 'missing', 'unavailable']);
 
 const rec = (v: unknown): Record<string, unknown> | null =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
@@ -373,6 +393,20 @@ function parseNeedsMason(raw: unknown): FleetBoardV1['needsMason'] {
   };
 }
 
+function parseOutside(raw: unknown): FleetBoardOutside {
+  const fallback: FleetBoardOutside = { state: 'unavailable', mergesLastHour: null, closedLastHour: null, truncated: false };
+  const obj = rec(raw);
+  if (!obj) return fallback;
+  const state = obj['state'];
+  const ok = state === 'ok';
+  return {
+    state: typeof state === 'string' && OUTSIDE_STATES.has(state) ? (state as FleetBoardOutsideState) : 'unavailable',
+    mergesLastHour: ok ? countOrNull(obj['mergesLastHour']) : null,
+    closedLastHour: ok ? countOrNull(obj['closedLastHour']) : null,
+    truncated: obj['truncated'] === true,
+  };
+}
+
 function parseSources(raw: unknown): FleetBoardV1['sources'] {
   const obj = rec(raw);
   const readyTsv = obj?.['readyTsv'];
@@ -413,6 +447,7 @@ export function parseFleetBoard(text: string): FleetBoardV1 | null {
     mergesLastHour: countOrNull(obj['mergesLastHour']),
     conflictingPrs: parseConflicts(obj['conflictingPrs']),
     needsMason: parseNeedsMason(obj['needsMason']),
+    ...(obj['outside'] === undefined ? {} : { outside: parseOutside(obj['outside']) }),
     sources: parseSources(obj['sources']),
   };
 }

@@ -43,6 +43,15 @@ function plainLines(board: LeaderBoardV1, owner: string): string[] {
   lines.push(tiers === null
     ? 'queue depth by tier: unknown'
     : `queue depth by tier: ${Object.entries(tiers).sort(([a], [b]) => a.localeCompare(b)).map(([tier, n]) => `${tier} ${n}`).join(', ') || 'none'}`);
+  // Outside community PRs ride beside fleet merges so the board's merge
+  // count is not read as the whole contribution picture. Boards recorded
+  // before the field existed carry no `outside` — report that honestly.
+  const outside = board.outside;
+  lines.push(outside === undefined
+    ? 'outside PRs last hour: not recorded'
+    : outside.state !== 'ok'
+      ? `outside PRs last hour: ${outside.state}`
+      : `outside PRs last hour: ${cell(outside.mergesLastHour)} merged, ${cell(outside.closedLastHour)} closed${outside.truncated ? ' (floor — journal tail truncated)' : ''}`);
   if (board.lanes.length === 0) lines.push('lanes: none observed');
   for (const lane of board.lanes) {
     lines.push(`lane ${lane.lane}  ready ${cell(lane.ready)}  parked ${cell(lane.parked)}  running ${cell(lane.running)} / target ${cell(board.resourcePlan?.lanes.find(row => row.lane === lane.lane)?.target_concurrency)}  merges/h ${cell(lane.mergesLastHour)}`);
