@@ -23,7 +23,7 @@
  * one cover the OLDER self-modification track (learn/harness-* —
  * config-only envelopes A/B-tested on held-out tasks, journaled to
  * the authority ledger); this feed covers the NEW runtime-policy
- * track, whose evidence never reaches that ledger at all. Three
+ * track, whose evidence never reaches that ledger at all. Four
  * recorded conditions of the new track were invisible to
  * `phm improve discover`:
  *
@@ -45,6 +45,21 @@
  *    registration nobody advanced. 'expanded' is the deployed goal
  *    state — a policy staying live is not a stall — and 'contained'
  *    already surfaced through its event cell, so neither counts.
+ *
+ *  - Live exposure nothing allocates. A latest record sitting in
+ *    canary or expanded authorizes allocation.candidatePermille of
+ *    eligible work for the candidate policy — and a verified
+ *    active-policy pointer publishes the expanded experiment's
+ *    candidate digest as the live policy — yet no dispatch, daemon,
+ *    routing or fleet path
+ *    reads the authorization: authorizedCandidatePermille, the
+ *    pointer and the record's exposure fields reach only the
+ *    writers' own verification, the read-only status view and this
+ *    feed. The strategy's allocator (a stable task-ID assignment of
+ *    the declared permille) was never built, so granted exposure is
+ *    recorded, never allocated: a canary cohort can never gather
+ *    real completedPerArm evidence and an activated policy changes
+ *    nothing live.
  *
  *  - Store health. A journal readExperimentJournal cannot verify —
  *    corrupt chain, unreadable, not a file, over the 8 MiB cap — means
@@ -76,10 +91,11 @@
  *    cell emits only at EXPERIMENT_MIN_ROWS adverse rows across
  *    EXPERIMENT_MIN_DAYS distinct UTC days inside the 7-day window —
  *    one failed eval proves nothing (a crashed verifier legitimately
- *    loses one). Stalled and health cells are current-state evidence
- *    like the harness-queue feed's: they emit on the recorded state
- *    itself, no recurrence bar, because a stall or a broken store is
- *    already the adverse condition.
+ *    loses one). Stalled, unallocated-exposure and health cells are
+ *    current-state evidence like the harness-queue feed's: they emit
+ *    on the recorded state itself, no recurrence bar, because a stall,
+ *    an authorization nobody consumes or a broken store is already the
+ *    adverse condition.
  *  - Fleet machinery only: the journal describes this install's
  *    improve plane and carries no repository column, so items emit
  *    only when the backlog target's repository name is 'phantom' —
@@ -101,9 +117,11 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   EXPERIMENT_ID_RE,
   activePolicyPath,
+  authorizedCandidatePermille,
   experimentJournalPath,
   readActivePolicy,
   readExperimentJournal,
+  type ActivePolicyPointer,
   type ExperimentJournalRead,
   type ExperimentJournalRow,
   type ExperimentKind,
@@ -347,6 +365,56 @@ export function foldStalledExperiments(
   return out;
 }
 
+/** One experiment whose latest journaled record still holds live candidate exposure. */
+export interface ExperimentLiveExposure {
+  id: string;
+  /** 'canary' or 'expanded' — the only states that may hold candidatePermille > 0. */
+  state: 'canary' | 'expanded';
+  kind: ExperimentKind;
+  /** authorizedCandidatePermille — the live candidate share the record grants. */
+  permille: number;
+  /** Last journal transition time in ms; NaN when the row's stamp does not parse. */
+  lastMs: number;
+}
+
+/**
+ * Pure: fold the journal's latest row per id into live-exposure cells —
+ * records still sitting in canary or expanded, the states whose
+ * allocation.candidatePermille authorizes a share of eligible work.
+ * These are exactly the experiments the stall fold deliberately skips
+ * ('expanded' is the deployed goal state, and a fresh canary has not
+ * yet had its week), so without this fold a granted exposure that
+ * nothing allocates produces no signal at all: the state machine
+ * recorded the share as live, but no dispatch, daemon, routing or
+ * fleet path reads authorizedCandidatePermille or the active-policy
+ * pointer — the strategy's task-ID allocator was never built, so a
+ * canary cohort can never gather real completedPerArm evidence and an
+ * activated policy changes nothing. Expanded sorts before canary,
+ * then higher permille, then id — deterministic across refreshes.
+ */
+export function foldLiveExposureExperiments(
+  rows: readonly ExperimentJournalRow[],
+): ExperimentLiveExposure[] {
+  const lastById = new Map<string, ExperimentJournalRow>();
+  for (const row of rows) lastById.set(row.id, row);
+  const out: ExperimentLiveExposure[] = [];
+  for (const row of lastById.values()) {
+    if (!LIVE_STATES.has(row.to)) continue;
+    out.push({
+      id: row.id,
+      state: row.to as 'canary' | 'expanded',
+      kind: row.record.kind,
+      permille: authorizedCandidatePermille(row.record),
+      lastMs: Date.parse(row.at),
+    });
+  }
+  out.sort((a, b) =>
+    (a.state === b.state ? 0 : a.state === 'expanded' ? -1 : 1) ||
+    b.permille - a.permille ||
+    a.id.localeCompare(b.id));
+  return out;
+}
+
 const WINDOW_DAYS = Math.round(EXPERIMENT_WINDOW_MS / 86_400_000);
 const STALLED_DAYS = Math.round(EXPERIMENT_STALLED_MS / 86_400_000);
 const daySpan = (first: number, last: number): number =>
@@ -502,6 +570,35 @@ function policyPrompt(detail: string): string {
   ].join('\n');
 }
 
+function liveExposurePrompt(
+  live: readonly ExperimentLiveExposure[],
+  pointer: ActivePolicyPointer | null,
+): string {
+  const listed = live.slice(0, 8).map((e) => {
+    const id = EXPERIMENT_ID_RE.test(e.id) ? fieldText(e.id, 64) : '<unprintable id>';
+    const permille = `${e.permille}‰ (${(e.permille / 10).toFixed(1)}% of eligible work)`;
+    const since = Number.isFinite(e.lastMs)
+      ? `, live since ${new Date(e.lastMs).toISOString()}`
+      : '';
+    return `${id} (${kindText(e.kind)}, ${e.state}, ${permille}${since})`;
+  });
+  const rest = live.length - Math.min(8, live.length);
+  const pointerNote = pointer !== null
+    ? ` The verified active-policy pointer names ${EXPERIMENT_ID_RE.test(pointer.experimentId) ? fieldText(pointer.experimentId, 64) : '<unprintable id>'} — activated ${pointer.activatedAt} by ${fieldText(pointer.activatedBy, 64)}, authorizing policyDigest ${pointer.policyDigest.slice(0, 12)}…`
+    : '';
+  return [
+    `Phantom's improve.experiment.v1 runtime-policy track holds ${live.length} experiment(s) in live exposure — canary or expanded records whose allocation.candidatePermille authorizes a share of eligible work for the candidate policy — but no allocation path consumes the authorization.`,
+    '',
+    `Live exposure: ${listed.join('; ')}${rest > 0 ? `; and ${rest} more` : ''}.${pointerNote}`,
+    '',
+    EVIDENCE,
+    '',
+    `The journal and pointer verified — this is granted exposure, not corrupt evidence. The gap is the consumer: authorizedCandidatePermille and readActivePolicy (src/core/improve/experiments.ts) have no reader outside the writers' own verification, the read-only status view (readExperimentStatus, 'phm improve experiment status') and this feed — nothing in dispatch, the daemon, routing or fleet assigns work by them. The strategy's step 4 — 'assign a stable randomized canary of eligible public tasks by task ID' (docs/strategy/RECURSIVE-SELF-IMPROVEMENT-AND-OPEN-FLEET-2026-11.md, "Shadow, canary, expand") — and the proposed activation.ts were never built, so a canary cohort can never gather real completedPerArm evidence (expand refuses 'underpowered-canary' without it) and an expanded, activated policy changes nothing live.`,
+    '',
+    `Verify the claim still holds before changing anything: search src/ for readers of readActivePolicy, activePolicyPath, authorizedCandidatePermille, candidatePermille and 'active-policy' outside src/core/improve/ and src/cli/improve.ts — if a dispatch or daemon path now consumes the pointer or the journal's exposure fields, the authorization is allocated and this item is stale; report no-change and name the consumer. Otherwise the work is the allocator the strategy specifies: a deterministic assignment of the declared permille by stable task id, the unchanged policy as control, and the per-assignment records the expand event's completedPerArm counts must be measured from — or, if the exposure was granted ahead of that machinery, contain or close the experiment through the guarded transitions so authorized work stops pretending to be allocated. ${NO_CHANGE}`,
+  ].join('\n');
+}
+
 const fixedItemId = (cell: string, repo: string): string => {
   const hash = createHash('sha256').update(`experiment:${cell}:${repo.toLowerCase()}`).digest('hex').slice(0, 16);
   return `improve-exp-${cell}-${hash}`;
@@ -590,6 +687,24 @@ export async function experimentBacklogItems(opts: ExperimentBacklogItemsOptions
     }
     for (const cell of candidates) items.push(makeCellItem(cell, repo, false));
 
+    // Live exposure nothing allocates: a latest record in canary or
+    // expanded — or a verified pointer on top — authorizes a share of
+    // eligible work, yet no consumer assigns it. Current-state
+    // evidence like the pointer-health cell: it leads the item list
+    // (priority 2) so a full event-cell slate can never crowd it out.
+    const liveItems: CloudBacklogItem[] = [];
+    const live = foldLiveExposureExperiments(rows);
+    if (live.length > 0) {
+      liveItems.push({
+        id: fixedItemId('unallocated', repo),
+        title: `Runtime-policy live exposure is authorized but never allocated (${live.length} experiment(s))`.slice(0, MAX_TITLE_CHARS),
+        prompt: liveExposurePrompt(live, pointer.state === 'read' ? pointer.pointer : null),
+        area: 'improve-experiment',
+        priority: 2,
+        ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+      });
+    }
+
     // Stalled non-terminal experiments: current-state evidence, no
     // recurrence bar — a stall is already the adverse condition.
     const stalled = foldStalledExperiments(rows, nowMs);
@@ -605,7 +720,7 @@ export async function experimentBacklogItems(opts: ExperimentBacklogItemsOptions
     }
 
     const limit = Math.max(1, Math.min(opts.limit ?? EXPERIMENT_BACKLOG_MAX_ITEMS, EXPERIMENT_ITEM_HARD_MAX));
-    return [...pointerItems, ...items].slice(0, limit);
+    return [...pointerItems, ...liveItems, ...items].slice(0, limit);
   } catch {
     return [];
   }

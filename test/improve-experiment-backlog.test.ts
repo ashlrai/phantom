@@ -16,6 +16,7 @@ import {
   classifyExperimentTransition,
   experimentBacklogItems,
   foldExperimentRows,
+  foldLiveExposureExperiments,
   foldStalledExperiments,
 } from '../src/core/improve/experiment-backlog.js';
 import {
@@ -354,7 +355,7 @@ describe('experimentBacklogItems', () => {
     expect(policy[0]!.prompt).toContain('the journal is absent');
   });
 
-  it('stays quiet for a healthy verified pointer', async () => {
+  it('emits only the unallocated-exposure item for a healthy verified pointer', async () => {
     const j = journal();
     // Walk one experiment to expanded, then activate it as a different actor.
     drive(j, 'exp-good', 'routing', daysAgo(3), [
@@ -363,9 +364,65 @@ describe('experimentBacklogItems', () => {
     const w = writeActivePolicy(j.pointerPath, j.journalPath, 'exp-good', 'activation-writer', { now: () => daysAgo(1) });
     expect(w.ok).toBe(true);
     const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, now: NOW });
+    // The pointer verifies, so no pointer-health item; expanded is the
+    // deployed goal state, so no stall item either — but the granted
+    // live exposure has no consumer, which is exactly the new cell.
     expect(items.filter((i) => i.id.startsWith('improve-exp-policy-'))).toHaveLength(0);
-    // The expanded experiment is the deployed goal state — no stall item either.
     expect(items.filter((i) => i.id.startsWith('improve-exp-stalled-'))).toHaveLength(0);
+    const unallocated = items.filter((i) => i.id.startsWith('improve-exp-unallocated-'));
+    expect(unallocated).toHaveLength(1);
+    expect(unallocated[0]!.priority).toBe(2);
+    expect(unallocated[0]!.prompt).toContain('exp-good');
+    expect(unallocated[0]!.prompt).toContain('900‰');
+    expect(unallocated[0]!.prompt).toContain('active-policy pointer names exp-good');
+    expect(unallocated[0]!.prompt).toContain('no allocation path consumes');
+  });
+
+  it('emits the unallocated-exposure item for a canary with no pointer', async () => {
+    const j = journal();
+    drive(j, 'exp-canary-live', 'prompt', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ]);
+    // A pre-live experiment grants nothing and stays quiet.
+    drive(j, 'exp-shadow', 'skill', daysAgo(1), [bindEval(daysAgo(1)), recordEval(daysAgo(1, 1))]);
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, now: NOW });
+    const unallocated = items.filter((i) => i.id.startsWith('improve-exp-unallocated-'));
+    expect(unallocated).toHaveLength(1);
+    expect(unallocated[0]!.prompt).toContain('exp-canary-live');
+    expect(unallocated[0]!.prompt).toContain('prompt policy');
+    expect(unallocated[0]!.prompt).toContain('50‰');
+    expect(unallocated[0]!.prompt).toContain('canary');
+    expect(unallocated[0]!.prompt).not.toContain('exp-shadow');
+    expect(unallocated[0]!.prompt).not.toContain('active-policy pointer names');
+  });
+
+  it('folds live exposure from latest records only — withdrawn or closed experiments drop out', async () => {
+    const j = journal();
+    // canary → contained: exposure ended, nothing live remains.
+    drive(j, 'exp-canary-out', 'routing', daysAgo(3), [
+      bindEval(daysAgo(3)), recordEval(daysAgo(3, 1)), openCanary(daysAgo(3, 2)), contain(daysAgo(3, 3)),
+    ]);
+    // expanded → closed: same.
+    drive(j, 'exp-expanded-out', 'loop', daysAgo(4), [
+      bindEval(daysAgo(4)), recordEval(daysAgo(4, 1)), openCanary(daysAgo(4, 2)), expand(daysAgo(4, 3)), close(daysAgo(2)),
+    ]);
+    // A still-live canary alongside them keeps the cell lit.
+    drive(j, 'exp-canary-in', 'skill', daysAgo(1), [
+      bindEval(daysAgo(1)), recordEval(daysAgo(1, 1)), openCanary(daysAgo(1, 2)),
+    ]);
+    const read = readExperimentJournal(j.journalPath);
+    expect(read.state).toBe('read');
+    if (read.state !== 'read') return;
+    const live = foldLiveExposureExperiments(read.rows);
+    expect(live.map((e) => e.id)).toEqual(['exp-canary-in']);
+    expect(live[0]!.state).toBe('canary');
+    expect(live[0]!.permille).toBe(50);
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, now: NOW });
+    const unallocated = items.filter((i) => i.id.startsWith('improve-exp-unallocated-'));
+    expect(unallocated).toHaveLength(1);
+    expect(unallocated[0]!.prompt).toContain('exp-canary-in');
+    expect(unallocated[0]!.prompt).not.toContain('exp-canary-out');
+    expect(unallocated[0]!.prompt).not.toContain('exp-expanded-out');
   });
 
   it('emits nothing for a missing journal and only for the fleet repository', async () => {
