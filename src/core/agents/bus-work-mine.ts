@@ -169,7 +169,8 @@ export interface BusWorkMineOptions {
    * section comes back honestly empty under it the same way; `forum`
    * keeps only pending posts whose commitment payload `jobId` or
    * `reassignedJobId` citation equals it — proposals and review-requests
-   * carry no job citation and never match; every
+   * carry no job citation and never match; `peers` keeps admitted
+   * envelopes whose body the `busBodyJobMatch` rule accepts; every
    * section's count stays
    * the filtered total, never the unfiltered one. */
   job?: string;
@@ -185,9 +186,9 @@ export interface BusWorkMineOptions {
    * commitment deadline text
    * and work-board
    * request
-   * state/channel/missing-evidence/dependency facts and dead-letter
+   * state/channel/missing-evidence/dependency facts, dead-letter
    * report
-   * facts) and never over ids,
+   * facts and peer-mail summaries) and never over ids,
    * claim keys as keys, statuses or routing labels, which keep their own
    * filters. `channels` is registry context and `sendGate` the outbound
    * gate verdict — neither is pending work — and both stay unfiltered
@@ -255,7 +256,7 @@ export interface BusWorkMineOptions {
    * `--priority` match every other bus read applies — on the sections whose
    * items carry a wire band: `next` and `handoffs` keep envelopes of that
    * priority, `deadLetters` keeps letters of that band (the letter carries
-   * the original's), `inbox` and `mailbox` keep mail of that band, `wakes` keeps
+   * the original's), `inbox`, `mailbox` and `peers` keep mail of that band, `wakes` keeps
    * hints whose resolved referent reports that band (the wakes read's own
    * rule: `unresolved`/`unknown` referents never match), and `claims` keep
    * only message claims whose resolved leased envelope reports that band —
@@ -290,7 +291,7 @@ export interface BusWorkMineOptions {
    * `wakes` and `inbox` pass the
    * name to their own reads' channel filters (the wakes read's raw `to`
    * prefix and the inbox read's member-channel rule), and `board`,
-   * `channels`, `sendGate`, `sessions`, `seats`, `forum` and
+   * `channels`, `sendGate`, `sessions`, `seats`, `forum`, `peers` and
    * `coordination` carry no per-item
    * room in their
    * projections and
@@ -320,7 +321,7 @@ export interface BusWorkMineOptions {
    * requests whose `to` parses to it — a board item naming no provable
    * `to` never lists, the same "unknown stays out" rule `channel`
    * applies. `board`, `channels`, `sendGate`, `sessions`, `seats`,
-   * `forum` and
+   * `forum`, `peers` and
    * `coordination` carry no per-item topic in their projections and stay
    * unfiltered, like they do under `channel`. `wakes` and `inbox`
    * delegate to reads that carry the same group-topic filter, so the
@@ -365,7 +366,9 @@ export interface BusWorkMineOptions {
    * fields and return `agent` labels, proposals carrying no sender never
    * matching — the same exact-label rule `phm fleet coordination inbox
    * --from` applies, never resolved through the bus registry. `seats`
-   * handoff records, `forum` posts, `sessions`, `channels` and `sendGate`
+   * handoff records, `forum` posts, `peers` mail — whose `from`/`to` are
+   * peer callsigns and mapped topics, never registry agent identities —
+   * `sessions`, `channels` and `sendGate`
    * carry no per-record sender in their projections and stay unfiltered,
    * like they do under `priority`/`channel`. The value takes the same
    * printable-label bound every bus `--from` read validates; an
@@ -402,7 +405,7 @@ export interface BusWorkMineOptions {
    * recorded sender label equals the excluded value — message `from`
    * fields and return `agent` labels, proposals carrying no sender stay
    * listed — the same exact-label twin of its `from` rule.
-   * `sendGate`, `seats`, `forum`, `sessions` and `channels` stay
+   * `sendGate`, `seats`, `forum`, `peers`, `sessions` and `channels` stay
    * unfiltered like
    * they do under `from`. The value composes with `from` under the same
    * include-then-exclude order every bus read applies — a sender both
@@ -428,7 +431,8 @@ export interface BusWorkMineOptions {
    * the item envelope `id` belongs to, the wakes read the hint id — the
    * triggering envelope's wire id on a bus.send hint), `workBoard` keeps
    * requests whose envelope id equals the value — the same exact match
-   * `agents bus show <id>` resolves — while `board`
+   * `agents bus show <id>` resolves — `peers` keep admitted envelopes
+   * whose own wire `id` equals it, while `board`
    * reports the shared `phm bus board pending` digest whole — that
    * projection's own filter grammar (job, contains, since, before,
    * sender) takes no envelope citation, so the section stays unfiltered,
@@ -458,7 +462,9 @@ export interface BusWorkMineOptions {
    * honestly empty — the dead-lettered mail is a transport envelope
    * whose protocol-v1 bus body carries no `inReplyTo` field, and every
    * board item is a request envelope that by definition cites no
-   * in-reply-to — while feed jobs, announced jobs, `board` rows,
+   * in-reply-to — `peers` keep admitted envelopes whose body the
+   * `busBodyInReplyToMatch` rule accepts — while feed jobs, announced
+   * jobs, `board` rows,
    * `channels`, `sendGate`, `sessions`, `seats`, `forum` and `coordination` carry no retained
    * body citation in
    * their
@@ -501,7 +507,8 @@ export interface BusWorkMineOptions {
    * keeps jobs a result receipt cites, and any other kind is an honest
    * empty match — `workBoard` keeps requests whose body the
    * `busBodyKind` rule accepts — the same own-field match the board
-   * read's `--body-kind` applies inside its bounded scan — and `board`,
+   * read's `--body-kind` applies inside its bounded scan — `peers`
+   * keeps admitted envelopes whose body reports that kind — and `board`,
    * `channels`, `sendGate`, `sessions`,
    * `seats`, `forum` and
    * `coordination` carry no
@@ -545,7 +552,9 @@ export interface BusWorkMineOptions {
    * own-field match the board read's `--result` applies inside its
    * bounded scan, decided on the request envelope's body (the item's
    * own `result` field stays the classifier's verified-proof or
-   * blocked-dependency evidence, never a wire outcome citation) — while
+   * blocked-dependency evidence, never a wire outcome citation) —
+   * `peers` keeps admitted envelopes whose body is a `work.result`
+   * reporting it — while
    * `board`, `channels`, `sendGate`, `sessions`,
    * `seats`, `forum` and `coordination`
    * carry no per-item
@@ -590,10 +599,11 @@ export interface BusWorkMineOptions {
    * bodies are `{threadId, text}` records whose `threadId` is the shared
    * board's own thread namespace, never a bus thread label — forum
    * thread ids are the board's own namespace the same way — and
-   * `channels`/`workBoard`/`sendGate`/`sessions`/`seats`/`forum`/`coordination` carry no
+   * `channels`/`workBoard`/`sendGate`/`sessions`/`seats`/`forum`/`peers`/`coordination` carry no
    * per-item thread
    * either — work-board request bodies keep no thread label the board
-   * projection exposes — so
+   * projection exposes and peer-mail bodies keep no v2 thread label the
+   * digest could prove — so
    * those
    * sections stay unfiltered, the same rule `priority`/`channel` apply
    * to sections with no per-item band or room. The value takes the same
@@ -645,7 +655,8 @@ export interface BusWorkMineOptions {
    * while the section's tasks and thread rollups record no endpoints and
    * drop under the positive filter exactly like they do under `from`.
    * `sessions` checkpoints, `channels` memberships, `sendGate`'s gate
-   * verdict, `forum` posts and
+   * verdict, `forum` posts, `peers` mail — whose `from`/`to` are peer
+   * callsigns and mapped topics, never registry agent identities — and
    * `seats` handoff
    * records carry no exchange endpoint pair the digest could prove — a
    * seat record names held work, never a peer, and a forum post's
@@ -1632,7 +1643,12 @@ export type BusWorkMineResult =
       /** Fleet-forum pending-work digest — present only on the async
        * `readBusWorkMineWithSeats` read alongside `seats`; the synchronous
        * `readBusWorkMine` leaves it absent the same way. */
-      forum?: BusWorkMineForum }
+      forum?: BusWorkMineForum;
+      /** Peer-mail digest — admitted envelopes this agent's enrolled peer
+       * callsigns provably receive, present only on the async
+       * `readBusWorkMineWithSeats` read; the synchronous `readBusWorkMine`
+       * leaves it absent the same way. */
+      peers?: import('./bus-work-mine-peers.js').BusWorkMinePeers }
   | { status: 'invalid'; reason: string };
 
 /** Newest open jobs, newest wake hints and next inbox page a digest shows; totals stay honest via `open`/`matched`/`truncated`. */
@@ -4342,6 +4358,23 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
         const jobs = item.jobIds.length === 0 ? '' : ` jobs=${mineField(item.jobIds.join(','), 200)}`;
         lines.push(`  [${item.kind} id=${item.postId} thread=${item.threadId} channel=${item.channelId}] ` +
           `"${item.text}" ${facts} author=${item.authorId}${jobs} created=${item.createdAt}`);
+      }
+    }
+  }
+
+  const peers = result.peers;
+  if (peers !== undefined) {
+    if (peers.status !== 'ok') {
+      lines.push(`peers=unknown ${peers.status}` +
+        `${peers.status === 'unavailable' ? `:${peers.reason}` : ''}`);
+    } else {
+      lines.push(`peers=${peers.matched} shown=${peers.items.length}${peers.truncated ? '+truncated' : ''}` +
+        mineSkipped(peers.skipped));
+      for (const item of peers.items) {
+        const jobs = item.jobIds.length === 0 ? '' : ` jobs=${mineField(item.jobIds.join(','), 200)}`;
+        lines.push(`  [${item.priority} peer id=${item.id} from ${item.from} to ${item.to}] ` +
+          `${item.summary} admitted=${item.admittedFor.join(',')} received=${item.receivedAt}` +
+          `${item.expiresAt === null ? ' expires=unknown' : ` expires=${item.expiresAt}`}${jobs}`);
       }
     }
   }

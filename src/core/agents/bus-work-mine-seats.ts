@@ -24,6 +24,7 @@
  */
 import { agentLabels, readAgentRegistry, resolveAgent } from './bus-identity.js';
 import { readBusWorkMineForum } from './bus-work-mine-forum.js';
+import { readBusWorkMinePeers } from './bus-work-mine-peers.js';
 import { planSeatHandoffs, seatHandoffFeedCitation, seatHandoffRecordMatch, type SeatHandoffsPlan, type SeatOptions } from '../bots/seats.js';
 import { readBusWorkMine, type BusWorkMineOptions, type BusWorkMineResult, type BusWorkMineSeat, type BusWorkMineSeats } from './bus-work-mine.js';
 
@@ -125,7 +126,8 @@ export async function readBusWorkMineWithSeats(agent: string, options: BusWorkMi
   const base = readBusWorkMine(agent, options);
   if (base.status !== 'ok') return base;
   const forum = await readBusWorkMineForum(agent, options);
-  if (options.includeSeats === false) return { ...base, forum };
+  const peers = readBusWorkMinePeers(agent, options);
+  if (options.includeSeats === false) return { ...base, forum, peers };
   const seats = await readBusWorkMineSeats(agent, options);
-  return { ...base, seats, forum };
+  return { ...base, seats, forum, peers };
 }
