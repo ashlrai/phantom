@@ -852,6 +852,49 @@ Cells sort by jobs descending then reason and cap at 32; the block
 covers the whole retained window, not just the `--limit` page, and
 stays empty when no retained outcome's standing verdict is a
 recorded keep-queued hold.
+The report's `failure_classes` block is the same rollup for the
+recorded failure classification: `foldFailureClassOutcomes`
+(`src/core/router/failure-class-outcomes.ts`) tallies every
+retained-window outcome per recorded `failure_class` — an outcome
+joins a cell when `failure_class` is non-null — reporting jobs,
+resolved, held and reverted merges, the held-merge rate, CI
+first-pass rate, mean `cost_usd` and mean `wall_s` figures and the
+recorded empty-finish verdict, each rate over its own stated
+denominator. The class is the job's newest recorded failure
+classification — attempt evidence, not a terminal verdict: a finish
+row's `failure_class`, then `failure_reason`, then `pool_error`
+(snake_case before camelCase within each — dispatchd writes
+`failure_class` only for the devin pool, so the fallbacks carry
+every other lane's classified cause: `launch_timeout`,
+`provider_*`, `agent_exit_nonzero`, `exit_status_missing` and the
+pool error vocabulary like `rate_limit`), or a `launch_failed` row
+whose `action` is `give_up` supplying the launch side's fixed
+`reason` label — the same precedence the skill-nudge ledger reader
+shares, in the bounded ledger-label shape with the newest
+recognized row winning like `cost_usd`/`wall_s`. This is the
+failure-cause verdict no other surface shows: the per-job
+`failure_class=` label answers one job at a time, the weight fold's
+`unknown_failure_classes` tallies classes only inside each
+(work_class, lane) proposal group's merged===null cohort —
+unresolved jobs by class, never joined to realized outcomes and
+blind to every resolved job — and the `launch_failures` block
+tallies the launch receipt's own quad (reason/class/action/
+attempt), the churn evidence around a give_up rather than the
+resolved classification the job stands under. So which recorded
+failure causes precede held merges and first-pass CI — work that
+recovered or was retried into a merge — which precede work that
+never resolves or still finishes empty, and whether the launch-side
+give_up causes read differently from the finish-side
+classifications were unanswerable until now. The class describes a
+recorded failure episode, not the job's final state: the fold never
+clears it on a clean finish, so a job classified on a failed
+attempt that later merged still tallies and `merge_rate` is the
+classified cohort's realized yield, correlation never a causal
+claim. Cells sort by jobs descending then class and cap at 32 — the
+producer vocabulary is an open bounded-label set, so the cap bounds
+only a pathological ledger; the block covers the whole retained
+window, not just the `--limit` page, and stays empty when no
+retained outcome carried a recorded classification.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
