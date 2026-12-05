@@ -2012,12 +2012,16 @@ A `sources` entry that reports `ok` can still carry `partial: true`: the
 two GitHub search scans (`issues`, `prs`) pass through the tracker's own
 `incomplete_results` flag — set when a query timed out or the search
 backend could not cover the matching set — while `timelines` reads the
-core API and never carries it. The returned rows are real — the scan did
-read — but the matching set is larger than what came back, so the count
-and every item, mark or in-flight exclusion derived from it are a lower
-bound, never proof of coverage. Text mode prints `(partial)` on the
-source line and a caveat naming which verdict to doubt; a retry can
-return the full set.
+core API per issue and carries `partial` for a different reason: when
+some of those per-issue reads did not complete (the read failed, or the
+walk hit its page bound), the `mergedRefs`/`landedRefs` marks derived
+from it are a lower bound on the references that exist —
+`mergedRefsUnknown` still names which issues had no complete check. The
+returned rows are real — the scan did read — but the matching set is
+larger than what came back, so the count and every item, mark or
+in-flight exclusion derived from it are a lower bound, never proof of
+coverage. Text mode prints `(partial)` on the source line and a caveat
+naming which verdict to doubt; a retry can return the full set.
 A `sources` entry can also carry `total`: each GitHub search scan reports
 the tracker's own `total_count` for its query — `issues` counts every open
 issue the client-side supply filter narrowed `count` down from, and `prs`

@@ -765,7 +765,10 @@ describe('fleet supply work', () => {
       // reference set.
       expect(report.mergedRefs).toEqual([{ issue: 8585, prs: [12099], truncated: true }]);
       expect(report.mergedRefsUnknown).toEqual([8585]);
-      expect(report.sources.timelines).toEqual({ status: 'ok', count: 2 });
+      // The truncated walk still returned, so the source reports ok with the
+      // real read count — and partial, since the marks derived from it are a
+      // lower bound on the references that exist.
+      expect(report.sources.timelines).toEqual({ status: 'ok', count: 2, partial: true });
       const landedAt = report.lines.findIndex(l => l.includes('Truncated landed work'));
       const cleanAt = report.lines.findIndex(l => l.includes('Clean work'));
       expect(landedAt).toBeGreaterThan(cleanAt);
@@ -826,6 +829,10 @@ describe('fleet supply work', () => {
       // absent mark there is an unrun check, not verified-clean.
       expect(text.match(/merged-reference check did not complete/g)).toHaveLength(1);
       expect(text).toContain('neither confirmed nor ruled out');
+      // The source line and its caveat carry the same partial reading: one
+      // timeline read returned, so the marks are a lower bound, not a miss.
+      expect(text).toContain('timelines: 1 (partial)');
+      expect(text).toContain('landed-work marks and demotions are a lower bound');
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
@@ -2323,6 +2330,11 @@ describe('fleet supply work', () => {
         const caveats = text.split('\n').filter(l => l.includes('merged-refs unknown'));
         expect(caveats).toHaveLength(1);
         expect(caveats[0]).toContain('check master before starting');
+        // The one completed read still reports ok — flagged partial, since
+        // the mergedRefs marks it produced are a lower bound on the
+        // references that exist — and the source block names the doubt.
+        expect(text).toContain('timelines: 1 (partial)');
+        expect(text).toContain('merged PR marks are a lower bound');
         const item8585 = text.indexOf('GitHub issue #8585');
         const item8582 = text.indexOf('GitHub issue #8582');
         const caveatAt = text.indexOf('merged-refs unknown');
@@ -2366,8 +2378,9 @@ describe('fleet supply work', () => {
         // mergedRefsUnknown, since an absent mergedRefs entry for it is an
         // unrun check, not a verified-clean one; 8582's succeeded and
         // carries its merged reference. The count reports completed reads,
-        // not success-per-issue.
-        expect(report.sources.timelines).toEqual({ status: 'ok', count: 1 });
+        // not success-per-issue — and partial marks the coverage gap, since
+        // the mergedRefs set is a lower bound on the references that exist.
+        expect(report.sources.timelines).toEqual({ status: 'ok', count: 1, partial: true });
         expect(report.mergedRefs).toEqual([{ issue: 8582, prs: [777] }]);
         expect(report.mergedRefsUnknown).toEqual([8585]);
       } finally { rmSync(root, { recursive: true, force: true }); }
@@ -2387,10 +2400,11 @@ describe('fleet supply work', () => {
         // marks — flagged truncated — but pages past the bound were never
         // read, so the issue joins mergedRefsUnknown like an unreadable one:
         // the found set is a lower bound, never the whole reference set.
-        // The read still returned, so the source count stays honest.
+        // The read still returned, so the source count stays honest — and
+        // partial marks that the marks derived from it are lower bounds.
         expect(report.mergedRefs).toEqual([{ issue: 8585, prs: [12099], truncated: true }]);
         expect(report.mergedRefsUnknown).toEqual([8585]);
-        expect(report.sources.timelines).toEqual({ status: 'ok', count: 2 });
+        expect(report.sources.timelines).toEqual({ status: 'ok', count: 2, partial: true });
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
@@ -2429,6 +2443,10 @@ describe('fleet supply work', () => {
         expect(text).toContain('references this issue (partial — the timeline check hit its page bound)');
         expect(text.match(/merged-refs unknown/g)).toHaveLength(1);
         expect(text).toContain('check master before starting');
+        // Both reads returned so the source reports ok — flagged partial,
+        // since the found references are a lower bound on what exists.
+        expect(text).toContain('timelines: 2 (partial)');
+        expect(text).toContain('merged PR marks are a lower bound');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 

@@ -132,11 +132,15 @@ export type SupplySource = {
   /** Present only when status is 'unknown': what would let the scan read —
    *  a bare "unknown" leaves a fresh machine guessing broken-versus-empty. */
   fix?: string;
-  /** Present only when status is 'ok': the tracker flagged the scan's
-   *  results incomplete (GitHub's `incomplete_results`), so the count — and
-   *  every item, mark or exclusion derived from it — is a lower bound on the
-   *  matching set, never proof of coverage. The scan still returned real
-   *  rows; it just cannot vouch that it saw all of them. */
+  /** Present only when status is 'ok': the scan's coverage is incomplete,
+   *  so the count — and every item, mark or exclusion derived from it — is
+   *  a lower bound on the matching set, never proof of coverage. The scan
+   *  still returned real rows; it just cannot vouch that it saw all of
+   *  them. Two causes set it: the tracker flagged a GitHub search scan's
+   *  results incomplete (`incomplete_results`), and the per-issue timeline
+   *  reads named issues under `mergedRefsUnknown` — unreadable or cut off
+   *  at the page bound — so the landed-work marks derived from them are a
+   *  lower bound on the references that exist. */
   partial?: true;
   /** Present only on a GitHub-search source whose response carried a usable
    *  `total_count`: the tracker's own reported total for the scanned query —

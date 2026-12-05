@@ -320,9 +320,14 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // partial read still reports ok with the real count of reads that
     // returned — mergedRefsUnknown names the issues whose check did not
     // complete (unreadable, or cut off at the page bound), so a missing
-    // mergedRefs entry is never mistaken for a verified-clean one.
+    // mergedRefs entry is never mistaken for a verified-clean one. That same
+    // non-empty unknown set marks the source partial: the mergedRefs marks
+    // derived from it are a lower bound on the references that exist, the
+    // same lower-bound reading a partial issues or prs scan carries — the
+    // per-issue names stay on mergedRefsUnknown, the flag is the aggregate.
     sources.timelines = issueNumbers.length === 0 || timelinesRead > 0
-      ? { status: 'ok', count: timelinesRead }
+      ? { status: 'ok', count: timelinesRead,
+          ...(mergedUnknown.length > 0 ? { partial: true as const } : {}) }
       : { status: 'unknown', count: null };
     applySourceFixes(sources, checkout, checkoutElsewhere, deps);
     const mergedRefs = issueNumbers.flatMap(issue => {
@@ -532,6 +537,13 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     if (sources.issues?.partial === true) {
       console.log('The issue scan reported incomplete results — the item list and available count are a lower bound on open supply; a retry may return the full set.');
     }
+    // The timeline scan's partial mark is the same lower-bound reading: the
+    // mergedRefs entries it did return are a lower bound on the merged
+    // references that exist, and mergedRefsUnknown names the issues whose
+    // check did not finish — an absent mark there is unverified, not clean.
+    if (sources.timelines?.partial === true) {
+      console.log('The merged-reference check completed for only some issues — merged PR marks are a lower bound on possibly-landed work, and an issue with no mark may still have landed work; the per-item caveats name which checks did not finish.');
+    }
     // An empty page is the moment a first-time contributor decides whether
     // the project has pickable work at all, so a verified-empty tracker scan
     // names the path that creates supply instead of leaving "found 0 of 0"
@@ -676,9 +688,14 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   // partial read still reports ok with the real count of reads that
   // returned — mergedRefsUnknown names the issues whose check did not
   // complete, so a missing mergedRefs entry is never mistaken for a
-  // verified-clean one.
+  // verified-clean one. That same non-empty unknown set marks the source
+  // partial: the landedRefs demotion and mergedRefs marks derived from it
+  // are lower bounds on the references that exist — the same lower-bound
+  // reading a partial issues or prs scan carries, with the per-issue names
+  // staying on mergedRefsUnknown.
   sources.timelines = issueNumbers.length === 0 || timelinesRead > 0
-    ? { status: 'ok', count: timelinesRead }
+    ? { status: 'ok', count: timelinesRead,
+        ...(mergedUnknown.length > 0 ? { partial: true as const } : {}) }
     : { status: 'unknown', count: null };
   const supply = open.map(candidate => {
     const issue = supplyIssueNumber(candidate.source);
@@ -767,6 +784,12 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     }
     if (sources.issues?.partial === true) {
       console.log('The issue scan reported incomplete results — the candidate pool may be larger than reported; a retry may return the full set.');
+    }
+    // The same partial coverage the mergedRefsUnknown count above names:
+    // the landed-work demotion and merged PR marks are lower bounds when
+    // some timelines could not be fully read.
+    if (sources.timelines?.partial === true) {
+      console.log('The merged-reference check completed for only some issues — landed-work marks and demotions are a lower bound; a candidate with no mark may still carry landed work.');
     }
     console.log(`Suggestions only — nothing was written. Paste READY lines into ${queuePath} to queue them.`);
   }
