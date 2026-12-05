@@ -41,6 +41,8 @@ import {
   KNOWN_MODELS,
   pickModel,
   claude5ExcludeIds,
+  claudeCapFallback,
+  claudeCappedEntryIds,
   CLAUDE5_CATALOG_IDS,
   GEMINI_API_DEFAULT_MODEL,
   MODEL_DEFAULTS_BY_TIER,
@@ -49,6 +51,7 @@ import {
   type ModelCapability,
   type ModelRoutingTier,
 } from './model-catalog.js';
+import { liveCappedModelNames } from '../fleet/model-caps.js';
 import { withinLimit } from '../fleet/quota.js';
 import { subscriptionAllows } from '../fleet/subscription-usage.js';
 import type { EngineId } from '../types.js';
@@ -466,6 +469,23 @@ function learnedEntryForEngine(
   return selectCostAwareModel(candidates, scores, { minShipRate });
 }
 
+const NO_CAPPED_MODELS: ReadonlySet<string> = new Set();
+
+/** Apply observed model caps to a resolved claude model; the reason suffix stays empty when nothing was capped. */
+function applyObservedModelCaps(
+  engine: EngineId,
+  model: string | null,
+  cappedModels: ReadonlySet<string>,
+): { model: string | null; note: string } {
+  if (engine !== 'claude' || model === null || cappedModels.size === 0) return { model, note: '' };
+  const fallback = claudeCapFallback(model, cappedModels);
+  if (fallback.skippedFamilies.length === 0) return { model, note: '' };
+  const note = fallback.model === model
+    ? ` Observed model cap on ${fallback.skippedFamilies.join(', ')}; no lighter uncapped claude model.`
+    : ` Observed model cap on ${fallback.skippedFamilies.join(', ')}; using ${fallback.model}.`;
+  return { model: fallback.model, note };
+}
+
 /** Enrich only the chosen backend; default identity is not a quality or funding claim. */
 export function modelForSelectedEngine(item: WorkItem, engine: EngineId, cfg: AshlrConfig): TaskRouteDecision {
   // Preserve the prior enrichment's quota/subscription metadata refusal.
@@ -478,6 +498,12 @@ export function modelForSelectedEngine(item: WorkItem, engine: EngineId, cfg: As
     catalogEntry: KNOWN_MODELS.find(entry => entry.engine === engine &&
       (entry.id === `${engine}:${configured}` || entry.apiModelId === configured)) ?? null,
     reason: 'Explicit configured model for the selected engine.' };
+  // Fleet dispatch enrichment has no RoutingContext, so it reads the caps
+  // ledger itself: <runs>/metrics/model-caps.json marks models whose worker
+  // logs recorded a usage cap (fleet/model-caps.ts). An explicit pin above
+  // still wins; an absent or unreadable ledger is the empty set — unknown
+  // caps never block a route.
+  const cappedModels = engine === 'claude' ? liveCappedModelNames('claude') : NO_CAPPED_MODELS;
   try {
     const learnedConfig = cfg.foundry?.modelGranularRouting;
     if (learnedConfig?.enabled === true) {
@@ -486,8 +512,11 @@ export function modelForSelectedEngine(item: WorkItem, engine: EngineId, cfg: As
       const effort = typeof item.effort === 'number' ? item.effort : 3;
       const effortCap = cfg.foundry?.routingPolicy === 'quality' && isSubstantiveItem(item) &&
         (engine === 'claude' || engine === 'codex') ? 5 : effort;
+      const excludes = new Set<string>(claude5ExcludeIds(cfg, [...cappedModels]));
+      for (const id of claudeCappedEntryIds(cappedModels)) excludes.add(id);
       const entry = learnedEntryForEngine(engine, capabilityForSource(item.source), effortCap,
-        claude5ExcludeIds(cfg), operationalProducerScoresForRouting(item.source),
+        excludes,
+        operationalProducerScoresForRouting(item.source),
         typeof learnedConfig.minShipRate === 'number' ? learnedConfig.minShipRate : 0.6,
         modelTierForTask(item));
       if (entry) return { engine, model: decisionModelFor(entry), catalogEntry: entry,
@@ -496,14 +525,19 @@ export function modelForSelectedEngine(item: WorkItem, engine: EngineId, cfg: As
     if (engine === 'codex') return codexDefaultForTask(item, cfg);
     if (engine === 'claude' && !cfg.foundry?.engines?.claude) {
       const tier = modelTierForTask(item);
-      const model = MODEL_DEFAULTS_BY_TIER.claude[tier === 'computer' ? 'work' : tier];
-      return { engine, model, catalogEntry: KNOWN_MODELS.find(entry => entry.id === `claude:${model}`) ?? null,
-        reason: `Claude ${tier} model default.` };
+      const resolved = MODEL_DEFAULTS_BY_TIER.claude[tier === 'computer' ? 'work' : tier];
+      const adjusted = applyObservedModelCaps(engine, resolved, cappedModels);
+      return { engine, model: adjusted.model,
+        catalogEntry: KNOWN_MODELS.find(entry => entry.id === `claude:${adjusted.model}`) ?? null,
+        reason: `Claude ${tier} model default.${adjusted.note}` };
     }
-    const model = resolveSelectedEngineModel({ engine, spec: resolveEngineSpec(engine, cfg) });
-    return { engine, model, catalogEntry: model ? KNOWN_MODELS.find(entry => entry.engine === engine &&
-      (entry.id === `${engine}:${model}` || entry.apiModelId === model)) ?? null : null,
-      reason: model ? 'Concrete default for the selected engine.' : 'Selected engine has no concrete model default.' };
+    const resolvedSpec = resolveSelectedEngineModel({ engine, spec: resolveEngineSpec(engine, cfg) });
+    const adjusted = applyObservedModelCaps(engine, resolvedSpec, cappedModels);
+    return { engine, model: adjusted.model, catalogEntry: adjusted.model ? KNOWN_MODELS.find(entry => entry.engine === engine &&
+      (entry.id === `${engine}:${adjusted.model}` || entry.apiModelId === adjusted.model)) ?? null : null,
+      reason: adjusted.model
+        ? `Concrete default for the selected engine.${adjusted.note}`
+        : 'Selected engine has no concrete model default.' };
   } catch {
     return { engine, model: null, catalogEntry: null, reason: 'Selected engine model metadata is unavailable.' };
   }
