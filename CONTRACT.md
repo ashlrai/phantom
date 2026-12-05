@@ -6581,7 +6581,7 @@ row per entry. With `--json`, `framed` accompanies the full
 log. The flag is available only on inbox reads.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
-read-only probe over the twenty-two dependencies the unified verbs touch — the
+read-only probe over the twenty-three dependencies the unified verbs touch — the
 message store (the tolerant `inspectBusInbox` read every sibling probe
 shares — one damaged retained row is skipped and counted in `skipped`
 rather than failing the whole section `unavailable` while `deadLetters`,
@@ -6686,7 +6686,29 @@ to `pending` — a `skipped` count of damaged retained rows and a
 `truncated` flag marking the tally a floor when coverage was partial; 0
 on a
 verified-missing or verified-empty store, null when unreadable, never
-envelope ids, original parties or bodies), the shared context-reply spool
+envelope ids, original parties or bodies), the fleet-wide worker-handoff
+assignment backlog (`probeWorkerHandoffs` — the same tolerant
+`scanBusInbox` live-receipt scan of the bus store `options.root` selects,
+tallying live envelopes whose body is the receivable `worker-handoff`
+shape `isWorkerHandoffBody` accepts — the shared contract
+`handoff-receive` enforces — across every addressee, the per-agent slice
+`work mine`'s `handoffs` section and the per-message items the unified
+inbox's bus and conversation sources serve; `pending` counts live
+assignments no live reply has answered and `answered` those a live reply
+already closed, split by the shared `workerHandoffAnswered` rule — a
+live reply routed addressee -> assigner citing the handoff id through
+`inReplyTo`/`replyTo`, the same evidence the conversation projection
+credits — with reply labels resolved through `handoffAnswerScope` over
+the same registry read the `registry` section reports so a reply under
+another label of either identity, or by a member of a
+`group:<channel>:<topic>` addressed room, still counts; an unreadable
+registry keeps literal-label matching, so unknown identity state narrows
+the check rather than widening it and `pending` may over-count there,
+never under-count; plus a `skipped` count of damaged retained rows and a
+`truncated` flag marking both counts a floor when coverage was partial; 0
+counts on a verified-missing or verified-empty store, null when
+unreadable, never envelope ids, task ids, parties or bodies), the shared
+context-reply spool
 (`readContextReplySpool` over `<root>/context-replies` — the conventional
 private directory `defaultContextReplySpoolDir` resolves under the same bus
 root `options.root` selects (default `$ASHLR_HOME/fleet`) that

@@ -8,7 +8,7 @@ import { realHome } from '../src/core/real-home.js';
 import { readUnifiedBusStatus, type UnifiedBusStatusOptions } from '../src/core/agents/bus-status.js';
 import { busDeadLetterReason, busDeadLetterReport } from '../src/core/agents/bus-dead-letter.js';
 import { readBusDeadLetters } from '../src/core/agents/bus-dead-letters.js';
-import { announceWork, sendDirectMessage, sendWakeRequest, type UnifiedBusOptions } from '../src/core/agents/bus-unified.js';
+import { announceWork, sendDirectMessage, sendHandoff, sendWakeRequest, type UnifiedBusOptions } from '../src/core/agents/bus-unified.js';
 import { writeOwnerChatReceipts, type OwnerChatReceipt } from '../src/core/agents/chat-owner-receipts.js';
 import { acquireCoordination, releaseLiveClaimByOwner } from '../src/core/agents/claim-store.js';
 import { appendBusInbox, inspectBusInbox, listBusInboxAfter, BUS_INBOX_MAX_MESSAGES } from '../src/core/fleet/bus-inbox.js';
@@ -83,6 +83,9 @@ describe('readUnifiedBusStatus', () => {
     // A verifiably absent bus store retains no dead letters: real zeros.
     expect(status.deadLetters).toEqual({ source: 'missing', pending: 0,
       reasons: { exhausted: 0, expired: 0, noRoute: 0, other: 0 }, skipped: 0, truncated: false });
+    // A verifiably absent bus store holds no worker-handoff assignments.
+    expect(status.workerHandoffs).toEqual({ source: 'missing', pending: 0, answered: 0,
+      skipped: 0, truncated: false });
     // A verifiably absent context-reply spool holds no pending replies.
     expect(status.contextReplies).toEqual({ source: 'missing', pending: 0,
       expired: 0, corrupt: 0, truncated: false });
@@ -1062,6 +1065,89 @@ describe('deadLetters section', () => {
   });
 });
 
+describe('workerHandoffs section', () => {
+  const NOW = 1_800_000_000_000;
+  const register = (options: UnifiedBusStatusOptions, ...handles: string[]) => {
+    for (const handle of handles) {
+      expect(registerAgentIdentity({ handle }, options).status).toBe('created');
+    }
+  };
+  const bus = (options: UnifiedBusStatusOptions): UnifiedBusOptions => options;
+
+  it('counts pending and answered worker-handoff envelopes fleet-wide', async () => {
+    const options = setup(NOW);
+    register(options, 'atlas', 'nova', 'bystander');
+    // Two live assignments to different addressees, plus one already answered
+    // by the routed recipient -> assigner reply the handoff verbs publish.
+    expect(await sendHandoff({ from: 'nova', to: 'atlas', taskId: 'RQ-WH-1',
+      prompt: 'take the first task', id: 'wh-1' }, bus(options))).toMatchObject({ status: 'posted' });
+    expect(await sendHandoff({ from: 'atlas', to: 'nova', taskId: 'RQ-WH-2',
+      prompt: 'take the second task', id: 'wh-2' }, bus(options))).toMatchObject({ status: 'posted' });
+    expect(await sendHandoff({ from: 'nova', to: 'atlas', taskId: 'RQ-WH-3',
+      prompt: 'take the answered task', id: 'wh-3' }, bus(options))).toMatchObject({ status: 'posted' });
+    expect(await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'done, see the PR',
+      replyTo: 'wh-3', id: 'wh-3-reply' }, bus(options))).toMatchObject({ status: 'posted' });
+    // A bystander's citation is not the assignee's answer, and a handoff-
+    // shaped body the verbs would refuse never counts as an assignment.
+    expect(appendBusInbox({ id: 'wh-bye', from: 'agent:bystander', to: 'leaders', priority: 'P2',
+      ttl: 120_000, body: { kind: 'note', inReplyTo: 'wh-1', text: 'fyi' } },
+      { root: options.root, now: options.now }).status).toBe('posted');
+    expect(appendBusInbox({ id: 'wh-bad', from: 'agent:nova', to: 'agent:atlas', priority: 'P2',
+      ttl: 120_000, body: { kind: 'worker-handoff', taskId: 'not a job id!', prompt: 'x' } },
+      { root: options.root, now: options.now }).status).toBe('posted');
+
+    expect(readUnifiedBusStatus(options).workerHandoffs).toEqual({
+      source: 'available', pending: 2, answered: 1, skipped: 0, truncated: false });
+  });
+
+  it('counts a channel-addressed worker-handoff until a room member answers', async () => {
+    const options = setup(NOW);
+    register(options, 'atlas', 'nova');
+    // The raw envelope shape `fleet handoff-send` posts on a legacy bus
+    // envelope: a worker-handoff body addressed to a room, receivable by any
+    // member — the fleet-wide read counts it like every other assignment.
+    expect(appendBusInbox({ id: 'wh-room', from: 'agent:nova', to: 'group:ops:general',
+      priority: 'P1', ttl: 120_000,
+      body: { kind: 'worker-handoff', taskId: 'RQ-WH-9', prompt: 'room task' } },
+      { root: options.root, now: options.now }).status).toBe('posted');
+    expect(readUnifiedBusStatus(options).workerHandoffs)
+      .toEqual({ source: 'available', pending: 1, answered: 0, skipped: 0, truncated: false });
+  });
+
+  it('reports a verified-empty live store and degrades only its own section', () => {
+    const options = setup(NOW);
+    expect(appendBusInbox({ id: 'dm-1', from: 'agent:nova', to: 'agent:atlas', priority: 'P2',
+      ttl: 60_000, body: { kind: 'note', text: 'hi' } },
+      { root: options.root, now: options.now }).status).toBe('posted');
+    expect(readUnifiedBusStatus(options).workerHandoffs)
+      .toEqual({ source: 'available', pending: 0, answered: 0, skipped: 0, truncated: false });
+
+    writeFileSync(join(options.root!, 'bus-inbox', 'messages.json'), '{not json', { mode: 0o600 });
+    const status = readUnifiedBusStatus(options);
+    expect(status.workerHandoffs)
+      .toEqual({ source: 'unavailable', pending: null, answered: null, skipped: null, truncated: null });
+    expect(status.store.source).toBe('unavailable');
+  });
+
+  it('skips a damaged retained row and counts it instead of failing the tally', async () => {
+    const options = setup(NOW);
+    register(options, 'nova', 'atlas');
+    expect(await sendHandoff({ from: 'nova', to: 'atlas', taskId: 'RQ-WH-4',
+      prompt: 'take the task', id: 'wh-4' }, bus(options))).toMatchObject({ status: 'posted' });
+    expect(appendBusInbox({ id: 'wh-note', from: 'agent:nova', to: 'agent:atlas', priority: 'P2',
+      ttl: 60_000, body: { kind: 'note', text: 'fyi' } },
+      { root: options.root, now: options.now }).status).toBe('posted');
+    const file = join(options.root!, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows[snapshot.rows.length - 1].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+    // The damaged row could have been an assignment or its answer, so both
+    // counts stay a verified floor — the same coverage deadLetters reports.
+    expect(readUnifiedBusStatus(options).workerHandoffs)
+      .toEqual({ source: 'available', pending: 1, answered: 0, skipped: 1, truncated: true });
+  });
+});
+
 describe('channels section', () => {
   it('reports every channel id on a fresh root — bus and handoff registered and healthy, the rest honestly adapter-less', () => {
     const status = readUnifiedBusStatus(setup());
@@ -1496,6 +1582,8 @@ describe('phm agents bus status', () => {
     expect(json.peerInbox).toEqual({ source: 'missing', pending: 0, skipped: 0, truncated: false });
     expect(json.deadLetters).toEqual({ source: 'missing', pending: 0,
       reasons: { exhausted: 0, expired: 0, noRoute: 0, other: 0 }, skipped: 0, truncated: false });
+    expect(json.workerHandoffs).toEqual({ source: 'missing', pending: 0, answered: 0,
+      skipped: 0, truncated: false });
     expect(json.contextReplies).toEqual({ source: 'missing', pending: 0,
       expired: 0, corrupt: 0, truncated: false });
     expect(json.sessionHandoffs).toEqual({ source: 'missing', journals: 0, open: 0,
@@ -1534,6 +1622,7 @@ describe('phm agents bus status', () => {
     expect(lines.join('\n')).toContain('peerDispatchPolicy missing peers=0 repositories=0');
     expect(lines.join('\n')).toContain('peerInbox missing pending=0 skipped=0 truncated=false');
     expect(lines.join('\n')).toContain('deadLetters missing pending=0 exhausted=0 expired=0 noRoute=0 other=0 skipped=0 truncated=false');
+    expect(lines.join('\n')).toContain('workerHandoffs missing pending=0 answered=0 skipped=0 truncated=false');
     expect(lines.join('\n')).toContain('contextReplies missing pending=0 expired=0 corrupt=0 truncated=false');
     expect(lines.join('\n')).toContain('sessionHandoffs missing journals=0 open=0 awaitingFailover=0 unreadable=0 truncated=false');
     expect(lines.join('\n')).toContain('fleetCoordination missing messages=0 proposals=0 returns=0');

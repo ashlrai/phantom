@@ -50,8 +50,9 @@ import { listChannelRegistry, type ChannelHealth } from './channel-registry.js';
 import type { ChannelId } from './channel-policy.js';
 import { readBusWakes } from '../fleet/bus-wake-queue.js';
 import { BUS_HOPLOG_TAIL_MAX_ROWS, readBusHoplogTail } from '../fleet/bus-hoplog.js';
-import { readAgentRegistry } from './bus-identity.js';
+import { readAgentRegistry, type AgentRegistry } from './bus-identity.js';
 import { BUS_DEAD_LETTER_ADDRESS, busDeadLetterReason, busDeadLetterReport } from './bus-dead-letter.js';
+import { busReplyCitations, handoffAnswerScope, isWorkerHandoffBody, workerHandoffAnswered, type BusReplyCitation } from '../fleet/handoff-body.js';
 import { defaultContextReplySpoolDir, readContextReplySpool } from '../fleet/context-reply-spool.js';
 import { inspectSeatStore } from '../bots/seats.js';
 import { readBusWorkFeed, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
@@ -415,6 +416,44 @@ export interface UnifiedBusStatus {
      * the store state is unknown. */
     truncated: boolean | null;
   };
+  /** Live `worker-handoff` bus bodies across every addressee — the
+   * fleet-wide pending-assignment backlog `work mine`'s per-agent
+   * `handoffs` section slices to one agent and the unified inbox's bus
+   * and conversation sources itemize message-by-message, so an agent
+   * checking bus health can see whether handoffs are backing up without
+   * holding a session or scanning every agent's digest. The probe runs
+   * the same tolerant `scanBusInbox` live-receipt scan `deadLetters`
+   * and `peerInbox` count and applies the shared answered rule every
+   * pending-work surface shares: a handoff is answered when a live
+   * reply routed addressee -> assigner cites its id through
+   * `inReplyTo`/`replyTo` (`workerHandoffAnswered` — the same evidence
+   * the conversation projection credits), with reply labels resolved
+   * through the identity registry (`handoffAnswerScope`) so a reply
+   * under another label of either identity, or by a member of a
+   * `group:<channel>:<topic>` addressed room, still counts; an
+   * unreadable registry keeps literal-label matching, so unknown
+   * identity state narrows the check rather than widening it and
+   * `pending` may over-count there, never under-count. Only bodies the
+   * handoff verbs themselves accept (`isWorkerHandoffBody`, the shared
+   * contract `handoff-receive` enforces) count as assignments. Counts
+   * only — never envelope ids, task ids, parties or bodies. */
+  workerHandoffs: {
+    source: 'missing' | 'available' | 'unavailable';
+    /** Live worker-handoff envelopes no live routed reply has answered —
+     * assignments still owed fleet-wide; 0 on a verified-missing store,
+     * null when unreadable. */
+    pending: number | null;
+    /** Live worker-handoff envelopes a live reply already answered —
+     * the same null rule as `pending`. */
+    answered: number | null;
+    /** Damaged retained rows the tolerant scan skipped while counting —
+     * `pending` and `answered` are a floor when nonzero; 0 on a clean
+     * or verified-missing store, null when the store state is unknown. */
+    skipped: number | null;
+    /** The bounded scan did not cover every retained receipt — `pending`
+     * and `answered` are a floor; null when the store state is unknown. */
+    truncated: boolean | null;
+  };
   /** Context-reply spool (`<fleet root>/context-replies`, the directory
    * `fleet context-deliver`/`handoff-reply` share when `--spool-dir` is
    * omitted) behind `fleet context-drain`/`context-watch` and the
@@ -705,6 +744,58 @@ function probeDeadLetters(input: { root: string | undefined; now: () => number }
   return { source: 'available', pending, reasons, skipped: scan.skipped, truncated: scan.skipped > 0 };
 }
 
+/** The fleet-wide worker-handoff backlog: the same tolerant `scanBusInbox`
+ * live-receipt scan `probeDeadLetters` runs, tallying live envelopes whose
+ * body is the receivable `worker-handoff` shape and splitting them by the
+ * shared `workerHandoffAnswered` rule — a live reply routed addressee ->
+ * assigner citing the handoff id through `inReplyTo`/`replyTo`. Reply
+ * labels resolve through `handoffAnswerScope` over the same registry read
+ * the `registry` section reports; an unreadable registry keeps
+ * literal-label matching so unknown identity state never widens which
+ * replies count as the assignee's answer — `pending` may over-count
+ * there, never under-count. Citations are collected across every live
+ * envelope before the answered split, matching the work-mine handoffs
+ * walk's own scan window. Counts only, never envelope ids, task ids,
+ * parties or bodies. */
+function probeWorkerHandoffs(input: { root: string | undefined; now: () => number }): UnifiedBusStatus['workerHandoffs'] {
+  const unavailable: UnifiedBusStatus['workerHandoffs'] =
+    { source: 'unavailable', pending: null, answered: null, skipped: null, truncated: null };
+  const scan = scanBusInbox({ root: input.root, now: input.now });
+  if (scan.source === 'missing') {
+    return { source: 'missing', pending: 0, answered: 0, skipped: 0, truncated: false };
+  }
+  if (scan.source !== 'available') return unavailable;
+  // The registry read degrades to literal-label matching on any failure —
+  // the same `registry === undefined` scope `work mine` binds when its own
+  // registry read cannot produce one — so a sick registry narrows the
+  // answered check rather than failing the section.
+  let registry: AgentRegistry | undefined;
+  try {
+    const registryRead = readAgentRegistry({ root: input.root, now: input.now });
+    registry = registryRead.status === 'ok' ? registryRead.registry : undefined;
+  } catch {
+    registry = undefined;
+  }
+  const answerScope = handoffAnswerScope(registry);
+  const replyCites: BusReplyCitation[] = [];
+  const assignments: { id: string; from: string; to: string }[] = [];
+  for (const row of scan.rows) {
+    replyCites.push(...busReplyCitations(row.envelope));
+    // Only bodies the handoff verbs themselves accept count as pending
+    // assignments — the shared contract, never a looser local shape.
+    if (isWorkerHandoffBody(row.envelope.body)) {
+      assignments.push({ id: row.envelope.id, from: row.envelope.from, to: row.envelope.to });
+    }
+  }
+  let pending = 0;
+  let answered = 0;
+  for (const assignment of assignments) {
+    if (workerHandoffAnswered(assignment, replyCites, answerScope)) answered += 1;
+    else pending += 1;
+  }
+  return { source: 'available', pending, answered, skipped: scan.skipped, truncated: scan.skipped > 0 };
+}
+
 /** Compose the dependency reads. Each probe is isolated: one failing
  * store degrades only its own section. */
 export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): UnifiedBusStatus {
@@ -954,6 +1045,18 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
     deadLetters = { source: 'unavailable', pending: null, reasons: null, skipped: null, truncated: null };
   }
 
+  // The fleet-wide worker-handoff backlog shares the bus store `store`
+  // already inspected, so the probe reuses that same root — `options.root`,
+  // never the agentnet override the peer sections resolve — and keeps its
+  // own try so a throwing scan cannot hide the dead-letter verdict or
+  // vice versa.
+  let workerHandoffs: UnifiedBusStatus['workerHandoffs'];
+  try {
+    workerHandoffs = probeWorkerHandoffs({ root: options.root, now });
+  } catch {
+    workerHandoffs = { source: 'unavailable', pending: null, answered: null, skipped: null, truncated: null };
+  }
+
   // The context-reply spool shares the fleet root `options.root` resolves —
   // `defaultContextReplySpoolDir` is the same derivation the verbs apply when
   // `--spool-dir` is omitted, so the probe reads exactly the directory a
@@ -1095,5 +1198,5 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   // fail-closed rule the send path itself applies.
   const sendGate = probeLocalWriteGate();
 
-  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, contextReplies, sessionHandoffs, fleetCoordination, orgOutbox, channels, sendGate };
+  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, workerHandoffs, contextReplies, sessionHandoffs, fleetCoordination, orgOutbox, channels, sendGate };
 }

@@ -18,7 +18,8 @@
  * store, identity registry, wake queue, coordination table, claim journal
  * and drift verdict, work feed, mailbox, owner-chat receipts, task board,
  * seat store, peer dispatch/ledger/bindings/policy/inbox, dead letters,
- * context-reply spool, session handoffs, fleet coordination, org outbox,
+ * the fleet-wide worker-handoff assignment backlog, context-reply spool,
+ * session handoffs, fleet coordination, org outbox,
  * channel adapters and the outbound send gate — had to shell out to
  * `phm agents bus status` or reach for the isolated fleet server.
  *
