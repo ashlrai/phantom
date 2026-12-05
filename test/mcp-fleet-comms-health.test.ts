@@ -91,10 +91,12 @@ describe('fleet_comms_health reader', () => {
       cfg: () => { const c = cfg(); seen.push(c); return c; },
       health: c => { expect(c).toBe(seen[0]); return health; },
     });
+    const { error, ...report } = health;
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
-      ...health,
+      ...report, pollError: error,
     });
+    expect(result).not.toHaveProperty('error');
     expect(result.generatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
@@ -114,9 +116,10 @@ describe('fleet_comms_health reader', () => {
     const result = await readFleetCommsHealth({ cfg: () => cfg() });
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
-      lastPoll: now, lastSuccess: now, error: null,
+      lastPoll: now, lastSuccess: now, pollError: null,
       pollerAlive: true, lastUpdateId: 41, tokenPresent: true, leaderTick: 'completed',
     });
+    expect(result).not.toHaveProperty('error');
   });
 
   it('reports never-polled honestly: null timestamps, dead poller, no invented health', async () => {
@@ -124,10 +127,10 @@ describe('fleet_comms_health reader', () => {
     delete process.env['TELEGRAM_BOT_TOKEN'];
     const result = await readFleetCommsHealth({ cfg: () => ({ comms: {} }) as AshlrConfig });
     expect(result).toMatchObject({
-      lastPoll: null, lastSuccess: null, error: expect.any(String),
+      lastPoll: null, lastSuccess: null, pollError: expect.any(String),
       pollerAlive: false, lastUpdateId: null, tokenPresent: false, leaderTick: 'never',
     });
-    expect((result as { error: string }).error).toContain('operator input disabled');
+    expect((result as { pollError: string }).pollError).toContain('operator input disabled');
   });
 
   it('fails closed on reader failures without returning raw exceptions', async () => {
@@ -152,11 +155,14 @@ describe('fleet_comms_health over MCP', () => {
     const tools = (await client.listTools()).tools;
     const tool = tools.find(entry => entry.name === TOOL);
     expect(tool?.inputSchema).toMatchObject({ properties: {}, additionalProperties: false });
-    const { parsed } = await call(client, {});
+    const { result, parsed } = await call(client, {});
+    expect(result.isError).not.toBe(true);
     expect(parsed.schemaVersion).toBe(1);
     expect(parsed.snapshotKind).toBe('local-persisted');
     expect(parsed.authority).toBe('none');
-    expect(parsed).toMatchObject(health);
+    const { error, ...report } = health;
+    expect(parsed).toMatchObject({ ...report, pollError: error });
+    expect(parsed).not.toHaveProperty('error');
     expect(typeof parsed.generatedAt).toBe('string');
     await expect(call(client, { runsDir: '/tmp/x' })).rejects.toThrow();
   });

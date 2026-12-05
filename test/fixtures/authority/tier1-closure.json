@@ -733,6 +733,7 @@
     "src/core/comms/change-digest.ts",
     "src/core/comms/channel-health-mcp.ts",
     "src/core/comms/channels-overview-mcp.ts",
+    "src/core/comms/comms-health-mcp.ts",
     "src/core/comms/comms-status-mcp.ts",
     "src/core/comms/diagnose-mcp.ts",
     "src/core/comms/diagnose.ts",
