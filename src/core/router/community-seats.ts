@@ -68,6 +68,12 @@
  *     `closed_ttc_known`/`closed_ttc_minutes_mean` carry the
  *     open→close latency over closures whose `createdAt` parses at or
  *     before `closedAt`, the same honest-denominator rule `ttm` follows.
+ *     The closure rows' journaled `reviews`/`ci`/`diff` evidence folds
+ *     under the `closed_reviews_*`/`closed_ci_*`/`closed_diff_*` fields
+ *     with the same denominators the merge side uses — a seat whose
+ *     PRs keep closing unmerged on failing checks or standing
+ *     changes-requested reviews reads as exactly that, while
+ *     pre-fields closures stay honest unknowns, never guessed zeros.
  *   - Diff size stays honest the same way. `diff_known` counts only
  *     rows carrying a journaled `diff` triple — gh's recorded
  *     additions/deletions/changedFiles, frozen at merge; pre-fields
@@ -174,6 +180,42 @@ export interface CommunitySeatOutcome {
   closed_ttc_known: number;
   /** Mean open→close minutes over closed_ttc_known, one decimal; null when closed_ttc_known is 0. */
   closed_ttc_minutes_mean: number | null;
+  /** Closures counted toward `closed` carrying a journaled reviews object — the closure-side review-evidence denominator. */
+  closed_reviews_known: number;
+  /** closed_reviews_known closures with at least one recorded reviewer (latestReviews non-empty). */
+  closed_reviewed: number;
+  /** closed_reviews_known closures gh returned with zero reviews — a real unreviewed signal, not missing evidence. */
+  closed_unreviewed: number;
+  /** closed_reviews_known closures whose reviewDecision is APPROVED. */
+  closed_approved: number;
+  /** closed_reviews_known closures whose reviewDecision is CHANGES_REQUESTED. */
+  closed_changes_requested: number;
+  /** closed_reviews_known closures whose reviewDecision is REVIEW_REQUIRED. */
+  closed_review_required: number;
+  /**
+   * Closures counted toward `closed` carrying a journaled `ci` verdict —
+   * the closure-side CI-evidence denominator. A null `ci` never counts,
+   * matching the merge-side rule.
+   */
+  closed_ci_known: number;
+  /** closed_ci_known closures whose head checks all passed ('success'). */
+  closed_ci_passed: number;
+  /** closed_ci_known closures with at least one failed head check ('failure'). */
+  closed_ci_failed: number;
+  /** closed_ci_known closures whose head checks were still incomplete ('pending'). */
+  closed_ci_pending: number;
+  /** closed_ci_known closures gh returned an empty rollup for — a real no-CI signal ('none'). */
+  closed_ci_none: number;
+  /**
+   * Closures counted toward `closed` carrying a journaled `diff` triple —
+   * the closure-side diff-size denominator. A null or malformed `diff`
+   * never counts, matching the merge-side rule.
+   */
+  closed_diff_known: number;
+  /** Mean additions+deletions lines over closed_diff_known, one decimal; null when closed_diff_known is 0. */
+  closed_diff_lines_mean: number | null;
+  /** Mean changedFiles over closed_diff_known, one decimal; null when closed_diff_known is 0. */
+  closed_diff_files_mean: number | null;
   /**
    * Merges whose journaled createdAt parses at or before mergedAt — the
    * open→merge latency denominator. Rows lacking a usable createdAt
@@ -276,6 +318,10 @@ export function foldCommunitySeats(
   const byAgent = new Map<string | null, {
     prs: number; reverted: number; kept: number; unknown: number; closed: number;
     closedTtcKnown: number; closedTtcMinutes: number; repos: Set<string>;
+    closedReviewsKnown: number; closedReviewed: number; closedUnreviewed: number;
+    closedApproved: number; closedChangesRequested: number; closedReviewRequired: number;
+    closedCiKnown: number; closedCiPassed: number; closedCiFailed: number; closedCiPending: number; closedCiNone: number;
+    closedDiffKnown: number; closedDiffLines: number; closedDiffFiles: number;
     ttmKnown: number; ttmMinutes: number;
     reviewsKnown: number; reviewed: number; unreviewed: number;
     approved: number; changesRequested: number; reviewRequired: number;
@@ -287,6 +333,10 @@ export function foldCommunitySeats(
     const cell = byAgent.get(agent) ?? {
       prs: 0, reverted: 0, kept: 0, unknown: 0, closed: 0,
       closedTtcKnown: 0, closedTtcMinutes: 0, repos: new Set<string>(),
+      closedReviewsKnown: 0, closedReviewed: 0, closedUnreviewed: 0,
+      closedApproved: 0, closedChangesRequested: 0, closedReviewRequired: 0,
+      closedCiKnown: 0, closedCiPassed: 0, closedCiFailed: 0, closedCiPending: 0, closedCiNone: 0,
+      closedDiffKnown: 0, closedDiffLines: 0, closedDiffFiles: 0,
       ttmKnown: 0, ttmMinutes: 0,
       reviewsKnown: 0, reviewed: 0, unreviewed: 0,
       approved: 0, changesRequested: 0, reviewRequired: 0,
@@ -357,6 +407,26 @@ export function foldCommunitySeats(
       cell.closedTtcKnown += 1;
       cell.closedTtcMinutes += (closedAtMs - openedMs) / 60_000;
     }
+    if (row.reviews !== null) {
+      cell.closedReviewsKnown += 1;
+      if (row.reviews.latest > 0) cell.closedReviewed += 1;
+      else cell.closedUnreviewed += 1;
+      if (row.reviews.decision === 'APPROVED') cell.closedApproved += 1;
+      else if (row.reviews.decision === 'CHANGES_REQUESTED') cell.closedChangesRequested += 1;
+      else if (row.reviews.decision === 'REVIEW_REQUIRED') cell.closedReviewRequired += 1;
+    }
+    if (row.ci !== null) {
+      cell.closedCiKnown += 1;
+      if (row.ci === 'success') cell.closedCiPassed += 1;
+      else if (row.ci === 'failure') cell.closedCiFailed += 1;
+      else if (row.ci === 'pending') cell.closedCiPending += 1;
+      else if (row.ci === 'none') cell.closedCiNone += 1;
+    }
+    if (row.diff !== null) {
+      cell.closedDiffKnown += 1;
+      cell.closedDiffLines += row.diff.additions + row.diff.deletions;
+      cell.closedDiffFiles += row.diff.changedFiles;
+    }
   }
   return [...byAgent.entries()]
     .map(([agent, c]) => {
@@ -377,6 +447,20 @@ export function foldCommunitySeats(
         closed: c.closed,
         closed_ttc_known: c.closedTtcKnown,
         closed_ttc_minutes_mean: c.closedTtcKnown === 0 ? null : Math.round((c.closedTtcMinutes / c.closedTtcKnown) * 10) / 10,
+        closed_reviews_known: c.closedReviewsKnown,
+        closed_reviewed: c.closedReviewed,
+        closed_unreviewed: c.closedUnreviewed,
+        closed_approved: c.closedApproved,
+        closed_changes_requested: c.closedChangesRequested,
+        closed_review_required: c.closedReviewRequired,
+        closed_ci_known: c.closedCiKnown,
+        closed_ci_passed: c.closedCiPassed,
+        closed_ci_failed: c.closedCiFailed,
+        closed_ci_pending: c.closedCiPending,
+        closed_ci_none: c.closedCiNone,
+        closed_diff_known: c.closedDiffKnown,
+        closed_diff_lines_mean: c.closedDiffKnown === 0 ? null : Math.round((c.closedDiffLines / c.closedDiffKnown) * 10) / 10,
+        closed_diff_files_mean: c.closedDiffKnown === 0 ? null : Math.round((c.closedDiffFiles / c.closedDiffKnown) * 10) / 10,
         ttm_known: c.ttmKnown,
         ttm_minutes_mean: c.ttmKnown === 0 ? null : Math.round((c.ttmMinutes / c.ttmKnown) * 10) / 10,
         reviews_known: c.reviewsKnown,

@@ -165,12 +165,22 @@ function qualityReceiptLine(r: ControllerQualityReceipt): string {
  * read as zero reviews, zero CI, zero minutes, empty diffs or zero
  * open→close latency. `closed` counts in-window outside PRs closed
  * without merging (superseded close→reopen→merge closures excluded);
- * cttc prints only when the seat recorded closures.
+ * cttc and the closure review/CI/diff tallies print only when the seat
+ * recorded closures, each 'unknown' when no closure carried the field.
  */
 function seatLine(s: CommunitySeatOutcome): string {
   const ttm = s.ttm_known === 0 ? 'unknown' : `${s.ttm_minutes_mean}m mean over ${s.ttm_known} merges`;
   const cttc = s.closed === 0 ? ''
     : ` cttc=${s.closed_ttc_known === 0 ? 'unknown' : `${s.closed_ttc_minutes_mean}m mean over ${s.closed_ttc_known} closures`}`;
+  const creviews = s.closed === 0 ? ''
+    : ` creviews=${s.closed_reviews_known === 0 ? 'unknown'
+      : `${s.closed_reviewed} reviewed/${s.closed_unreviewed} unreviewed/${s.closed_approved} approved/${s.closed_changes_requested} changes-requested/${s.closed_review_required} review-required over ${s.closed_reviews_known} closures`}`;
+  const cci = s.closed === 0 ? ''
+    : ` cci=${s.closed_ci_known === 0 ? 'unknown'
+      : `${s.closed_ci_passed} green/${s.closed_ci_failed} red/${s.closed_ci_pending} pending/${s.closed_ci_none} no-checks over ${s.closed_ci_known} closures`}`;
+  const cdiff = s.closed === 0 ? ''
+    : ` cdiff=${s.closed_diff_known === 0 ? 'unknown'
+      : `${s.closed_diff_lines_mean} lines/${s.closed_diff_files_mean} files mean over ${s.closed_diff_known} closures`}`;
   const reviews = s.reviews_known === 0 ? 'unknown'
     : `${s.reviewed} reviewed/${s.unreviewed} unreviewed/${s.approved} approved/${s.changes_requested} changes-requested/${s.review_required} review-required over ${s.reviews_known} merges`;
   const ci = s.ci_known === 0 ? 'unknown'
@@ -178,7 +188,7 @@ function seatLine(s: CommunitySeatOutcome): string {
   const diff = s.diff_known === 0 ? 'unknown'
     : `${s.diff_lines_mean} lines/${s.diff_files_mean} files mean over ${s.diff_known} merges`;
   const durability = s.durability.rate === null ? 'unknown' : `${(s.durability.rate * 100).toFixed(1)}% over ${s.durability.resolved} resolved`;
-  return `  ${s.agent ?? 'unattributed'}${s.model !== null ? `/${s.model}` : ''}: prs=${s.prs} reverted=${s.reverted} kept=${s.kept} unknown=${s.unknown} durability=${durability} closed=${s.closed}${cttc} repos=${s.repos} ttm=${ttm} reviews=${reviews} ci=${ci} diff=${diff}`;
+  return `  ${s.agent ?? 'unattributed'}${s.model !== null ? `/${s.model}` : ''}: prs=${s.prs} reverted=${s.reverted} kept=${s.kept} unknown=${s.unknown} durability=${durability} closed=${s.closed}${cttc}${creviews}${cci}${cdiff} repos=${s.repos} ttm=${ttm} reviews=${reviews} ci=${ci} diff=${diff}`;
 }
 
 /**

@@ -1105,11 +1105,17 @@ export function formatFleetEvalReport(report: FleetEvalReport): string {
           : `${s.ci_passed} green/${s.ci_failed} red/${s.ci_pending} pending/${s.ci_none} no-checks over ${s.ci_known}`;
         const diff = s.diff_known === 0 ? 'unknown'
           : `${s.diff_lines_mean} lines/${s.diff_files_mean} files mean over ${s.diff_known}`;
-        const ttc = s.closed === 0 ? ''
-          : `, closed-ttc ${s.closed_ttc_known === 0 ? 'unknown' : `${s.closed_ttc_minutes_mean}m mean over ${s.closed_ttc_known}`}`;
+        const closure = s.closed === 0 ? ''
+          : `, closed-ttc ${s.closed_ttc_known === 0 ? 'unknown' : `${s.closed_ttc_minutes_mean}m mean over ${s.closed_ttc_known}`}` +
+            `, closed-reviews ${s.closed_reviews_known === 0 ? 'unknown'
+              : `${s.closed_reviewed} reviewed/${s.closed_unreviewed} unreviewed/${s.closed_approved} approved/${s.closed_changes_requested} changes-requested/${s.closed_review_required} review-required over ${s.closed_reviews_known}`}` +
+            `, closed-ci ${s.closed_ci_known === 0 ? 'unknown'
+              : `${s.closed_ci_passed} green/${s.closed_ci_failed} red/${s.closed_ci_pending} pending/${s.closed_ci_none} no-checks over ${s.closed_ci_known}`}` +
+            `, closed-diff ${s.closed_diff_known === 0 ? 'unknown'
+              : `${s.closed_diff_lines_mean} lines/${s.closed_diff_files_mean} files mean over ${s.closed_diff_known}`}`;
         const durability = `durability ${pct(s.durability.rate)} (${s.durability.resolved} resolved)`;
         lines.push(`  ${s.agent ?? 'unattributed'}${s.model !== null ? `/${s.model}` : ''}: ${s.prs} merged (${s.kept} kept/${s.reverted} reverted/${s.unknown} unknown), ` +
-          `${durability}, ${s.closed} closed-unmerged${ttc}, ${s.repos} repos, ttm ${ttm}, reviews ${reviews}, ci ${seatCi}, diff ${diff}`);
+          `${durability}, ${s.closed} closed-unmerged${closure}, ${s.repos} repos, ttm ${ttm}, reviews ${reviews}, ci ${seatCi}, diff ${diff}`);
       }
     }
     const seatSrc = report.sources.communitySeats;

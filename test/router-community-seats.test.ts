@@ -127,6 +127,10 @@ const closedRow = (
 /** The evidence tallies every seat reports when its journaled rows carry no createdAt/reviews/ci/diff and no closures. */
 const NO_EVIDENCE = {
   closed: 0, closed_ttc_known: 0, closed_ttc_minutes_mean: null,
+  closed_reviews_known: 0, closed_reviewed: 0, closed_unreviewed: 0,
+  closed_approved: 0, closed_changes_requested: 0, closed_review_required: 0,
+  closed_ci_known: 0, closed_ci_passed: 0, closed_ci_failed: 0, closed_ci_pending: 0, closed_ci_none: 0,
+  closed_diff_known: 0, closed_diff_lines_mean: null, closed_diff_files_mean: null,
   ttm_known: 0, ttm_minutes_mean: null,
   reviews_known: 0, reviewed: 0, unreviewed: 0,
   approved: 0, changes_requested: 0, review_required: 0,
@@ -219,6 +223,10 @@ describe('foldCommunitySeats', () => {
         ci_known: 0, ci_passed: 0, ci_failed: 0, ci_pending: 0, ci_none: 0,
         diff_known: 0, diff_lines_mean: null, diff_files_mean: null,
         closed: 0, closed_ttc_known: 0, closed_ttc_minutes_mean: null,
+        closed_reviews_known: 0, closed_reviewed: 0, closed_unreviewed: 0,
+        closed_approved: 0, closed_changes_requested: 0, closed_review_required: 0,
+        closed_ci_known: 0, closed_ci_passed: 0, closed_ci_failed: 0, closed_ci_pending: 0, closed_ci_none: 0,
+        closed_diff_known: 0, closed_diff_lines_mean: null, closed_diff_files_mean: null,
       },
       {
         agent: 'cursor', model: null, repos: 1, prs: 1, reverted: 1, kept: 0, unknown: 0,
@@ -228,6 +236,10 @@ describe('foldCommunitySeats', () => {
         ci_known: 0, ci_passed: 0, ci_failed: 0, ci_pending: 0, ci_none: 0,
         diff_known: 0, diff_lines_mean: null, diff_files_mean: null,
         closed: 0, closed_ttc_known: 0, closed_ttc_minutes_mean: null,
+        closed_reviews_known: 0, closed_reviewed: 0, closed_unreviewed: 0,
+        closed_approved: 0, closed_changes_requested: 0, closed_review_required: 0,
+        closed_ci_known: 0, closed_ci_passed: 0, closed_ci_failed: 0, closed_ci_pending: 0, closed_ci_none: 0,
+        closed_diff_known: 0, closed_diff_lines_mean: null, closed_diff_files_mean: null,
       },
     ]);
   });
@@ -422,6 +434,55 @@ describe('foldCommunitySeats', () => {
       },
     ]);
   });
+
+  it('tallies journaled review, CI and diff evidence on counted closures per seat', () => {
+    const seats = foldCommunitySeats([
+      // devin #4's same-key in-window merge supersedes its closure below.
+      row('acme/widgets', 4, 'no', 'devin', daysAgo(1)),
+    ], [
+      // devin #1: two reviewers, CHANGES_REQUESTED stands; CI failed; 40+10 lines over 4 files.
+      closedRow('acme/widgets', 1, 'devin', daysAgo(2), {
+        reviews: { decision: 'CHANGES_REQUESTED', latest: 2 },
+        ci: 'failure',
+        diff: { additions: 40, deletions: 10, changedFiles: 4 },
+      }),
+      // devin #2: gh returned zero reviewers — a real unreviewed signal; CI none; 20+0 lines over 2 files.
+      closedRow('acme/widgets', 2, 'devin', daysAgo(4), {
+        reviews: { decision: null, latest: 0 },
+        ci: 'none',
+        diff: { additions: 20, deletions: 0, changedFiles: 2 },
+      }),
+      // devin #3: pre-fields row — counts toward closed but no evidence denominator.
+      closedRow('acme/widgets', 3, 'devin', daysAgo(6)),
+      // devin #4: superseded by the same-key in-window merge above — its
+      // journaled evidence is stale and must not reach the seat.
+      closedRow('acme/widgets', 4, 'devin', daysAgo(3), {
+        reviews: { decision: 'APPROVED', latest: 1 },
+        ci: 'success',
+        diff: { additions: 999, deletions: 999, changedFiles: 99 },
+      }),
+      // cursor: only null-field closures — every closure denominator stays empty.
+      closedRow('acme/widgets', 5, 'cursor', daysAgo(5)),
+      closedRow('acme/widgets', 6, 'cursor', daysAgo(7), { ci: null }),
+    ], opts);
+    expect(seats.map(seatCore)).toEqual([
+      {
+        agent: 'devin', model: null, repos: 1, prs: 1, reverted: 0, kept: 1, unknown: 0,
+        ...NO_EVIDENCE,
+        // #4's closure is superseded by its later merge: closed=3 (#1,#2,#3),
+        // and only the counted closures' evidence tallies.
+        closed: 3,
+        closed_reviews_known: 2, closed_reviewed: 1, closed_unreviewed: 1,
+        closed_approved: 0, closed_changes_requested: 1, closed_review_required: 0,
+        closed_ci_known: 2, closed_ci_passed: 0, closed_ci_failed: 1, closed_ci_pending: 0, closed_ci_none: 1,
+        closed_diff_known: 2, closed_diff_lines_mean: 35, closed_diff_files_mean: 3,
+      },
+      {
+        agent: 'cursor', model: null, repos: 1, prs: 0, reverted: 0, kept: 0, unknown: 0,
+        ...NO_EVIDENCE, closed: 2,
+      },
+    ]);
+  });
 });
 
 describe('readOutsidePrCommunitySeats', () => {
@@ -606,10 +667,14 @@ describe('phm fleet router-weights', () => {
       }),
       outcomeLine('acme/widgets', 12, 'no', 'devin', 4),
       outcomeLine('acme/widgets', 13, 'unknown', null, 6),
-      // devin #15 closed unmerged 3d ago after 45 open minutes — the
-      // closure evidence a merges-only fold could never show.
+      // devin #15 closed unmerged 3d ago after 45 open minutes on a
+      // failed check rollup with a standing changes-requested review —
+      // the closure evidence a merges-only fold could never show.
       closedLine('acme/widgets', 15, 'devin', 3, {
         createdAt: new Date(NOW - 3 * DAY - 45 * MIN).toISOString(),
+        reviews: { decision: 'CHANGES_REQUESTED', latest: 1 },
+        ci: 'failure',
+        diff: { additions: 30, deletions: 10, changedFiles: 3 },
       }),
       scanLine(),
     ]);
@@ -622,6 +687,10 @@ describe('phm fleet router-weights', () => {
       {
         agent: 'devin', model: null, repos: 1, prs: 2, reverted: 1, kept: 1, unknown: 0,
         closed: 1, closed_ttc_known: 1, closed_ttc_minutes_mean: 45,
+        closed_reviews_known: 1, closed_reviewed: 1, closed_unreviewed: 0,
+        closed_approved: 0, closed_changes_requested: 1, closed_review_required: 0,
+        closed_ci_known: 1, closed_ci_passed: 0, closed_ci_failed: 1, closed_ci_pending: 0, closed_ci_none: 0,
+        closed_diff_known: 1, closed_diff_lines_mean: 40, closed_diff_files_mean: 3,
         ttm_known: 1, ttm_minutes_mean: 90,
         reviews_known: 1, reviewed: 1, unreviewed: 0,
         approved: 1, changes_requested: 0, review_required: 0,
@@ -637,7 +706,7 @@ describe('phm fleet router-weights', () => {
     const out = logged.join('\n');
     expect(out).toContain('community_seats=read');
     expect(out).toContain('community seats (outside-pr-outcomes.jsonl');
-    expect(out).toContain('devin: prs=2 reverted=1 kept=1 unknown=0 durability=50.0% over 2 resolved closed=1 cttc=45m mean over 1 closures repos=1 ttm=90m mean over 1 merges reviews=1 reviewed/0 unreviewed/1 approved/0 changes-requested/0 review-required over 1 merges ci=1 green/0 red/0 pending/0 no-checks over 1 merges diff=50 lines/4 files mean over 1 merges');
+    expect(out).toContain('devin: prs=2 reverted=1 kept=1 unknown=0 durability=50.0% over 2 resolved closed=1 cttc=45m mean over 1 closures creviews=1 reviewed/0 unreviewed/0 approved/1 changes-requested/0 review-required over 1 closures cci=0 green/1 red/0 pending/0 no-checks over 1 closures cdiff=40 lines/3 files mean over 1 closures repos=1 ttm=90m mean over 1 merges reviews=1 reviewed/0 unreviewed/1 approved/0 changes-requested/0 review-required over 1 merges ci=1 green/0 red/0 pending/0 no-checks over 1 merges diff=50 lines/4 files mean over 1 merges');
     expect(out).toContain('unattributed: prs=1 reverted=0 kept=0 unknown=1 durability=unknown closed=0 repos=1 ttm=unknown reviews=unknown ci=unknown diff=unknown');
     expect(out).toContain('model/<label> is the seat\'s single declared model aside');
   });

@@ -1819,7 +1819,17 @@ merge unknown or none recorded), an honest unknown rather than 0.
 whose `createdAt` parses at or before `closedAt` and
 `closed_ttc_minutes_mean` is the mean open→close minutes over them
 (`null` when none qualify) — the same honest-denominator rule `ttm`
-follows, extended to the closure rows.
+follows, extended to the closure rows. The counted closures' journaled
+`reviews`/`ci`/`diff` evidence folds under `closed_reviews_known`/
+`closed_reviewed`/`closed_unreviewed`/`closed_approved`/
+`closed_changes_requested`/`closed_review_required`,
+`closed_ci_known`/`closed_ci_passed`/`closed_ci_failed`/
+`closed_ci_pending`/`closed_ci_none` and
+`closed_diff_known`/`closed_diff_lines_mean`/`closed_diff_files_mean`
+with the same denominators and honest-unknown rules the merge-side
+fields follow — a seat whose PRs keep closing unmerged on failing
+checks or standing changes-requested reviews reads as exactly that,
+while pre-fields closures stay unknowns, never guessed zeros.
 `coverage` carries the
 newest scan row's `source_state`, `revert_ledger` and bounded
 `degraded_repos`; `truncated`/`ignored_rows` mark a cut tail and
