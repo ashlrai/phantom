@@ -1143,6 +1143,25 @@
  *     days, designed posture reasons never emit, truncated tails are
  *     stated as lower bounds, and items emit only for the fleet's own
  *     repository since the market view describes this install's lanes;
+ *   - the work market's route_decision ranking inputs: the per-job
+ *     route_decision rows dispatchd's market_metric appends to
+ *     metrics/work-market.jsonl each carry a ranking_inputs snapshot —
+ *     every lane's recorded yield_rate, empty_rate and latency_s, the
+ *     sort-key evidence choose() ranks eligible lanes on
+ *     (marketRankingBacklogItems below). Until now the journal's
+ *     ranking_inputs had exactly one reader — `phm route explain`'s
+ *     newest-row lookup, a point-in-time report someone had to run —
+ *     so a lane the market systematically ranked down on recorded
+ *     yield, empty or latency evidence never became work. Rows of one
+ *     tick share its timestamp and lane_view runs once per tick, so a
+ *     cell emits only at the recurring bars of adverse instants across
+ *     distinct UTC days and at least half of the lane's known samples
+ *     for that field — yield below the market's own 0.5 neutral,
+ *     empty_rate at the fleet's 0.8 low-yield bar, latency at twice
+ *     the cross-lane median with an absolute floor — truncated tails
+ *     are stated as lower bounds, and items emit only for the fleet's
+ *     own repository since the market view describes this install's
+ *     lanes;
  *   - the live fleet-config audit journal's recurring per-key churn and
  *     off-contract rows: the {v, at, op, key, from, to, by, reason}
  *     fleet.config.audit.v1 rows `phm fleet config set|unset` appends to
@@ -4099,6 +4118,7 @@ import { playbookOutcomeBacklogItems } from './playbook-outcome-backlog.js';
 import { landedCloseBacklogItems } from './landed-close-backlog.js';
 import { supersededCloseBacklogItems } from './superseded-close-backlog.js';
 import { marketPostureBacklogItems } from './market-posture-backlog.js';
+import { marketRankingBacklogItems } from './market-ranking-backlog.js';
 import { liveConfigBacklogItems } from './live-config-backlog.js';
 import { leaderRepliesBacklogItems } from './leader-replies-backlog.js';
 import { agentDiagnosticsBacklogItems } from './agent-diagnostics-backlog.js';
@@ -5077,6 +5097,28 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository inherits the items since the market
   // view describes this install's dispatcher and lanes.
   await feed('marketPostureBacklogItems', () => marketPostureBacklogItems({ repo }));
+
+  // Work-market route_decision ranking inputs: the same journal's
+  // per-job route_decision rows each carry a ranking_inputs snapshot —
+  // every lane's recorded yield_rate, empty_rate and latency_s, the
+  // market's own sort-key evidence — folded per (lane, kind) cell for
+  // the three quality inputs that are not eligibility rejects (those
+  // already reach the unfed feed's reject cells). Rows of one tick
+  // share its timestamp and lane_view runs once per tick, so the fold
+  // counts one market snapshot per (tick, lane); a cell emits only at
+  // the recurring bars of adverse instants across distinct UTC days
+  // AND at least half of the lane's known samples for that field —
+  // yield below the market's own 0.5 neutral, empty_rate at the
+  // fleet's 0.8 low-yield bar, latency at twice the cross-lane median
+  // with an absolute floor. Until now ranking_inputs' only reader was
+  // `phm route explain`'s newest-row lookup, a point-in-time report
+  // someone had to run, so a lane the market systematically ranked
+  // down on recorded yield, empty or latency evidence never became
+  // work. Same bounded tail read; truncated tails are stated as lower
+  // bounds, and only the fleet's own repository inherits the items
+  // since the market view describes this install's dispatcher and
+  // lanes.
+  await feed('marketRankingBacklogItems', () => marketRankingBacklogItems({ repo }));
 
   // Pre-launch dupcheck gate precision: the queue.dupcheck-event.v1
   // ledger's recurring missed duplicates — let-through jobs that still
