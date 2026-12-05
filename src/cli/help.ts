@@ -1072,6 +1072,10 @@ export function agentDocsText(): string {
   lines.push('iMessage bridge health read (`phm fleet channel-health`/');
   lines.push('`fleet_channel_health`) over MCP; read-only, no arguments,');
   lines.push('proof blocks intact and unknown stays unknown.');
+  lines.push('Comms health: ashlr_comms_health — the comms transport');
+  lines.push('health read (`phm comms health`/`fleet_comms_health`) over');
+  lines.push('MCP; read-only, no arguments, token presence stays a boolean');
+  lines.push('and never-polled stays an honest fact, not an error.');
   lines.push('Comms iMessage evidence: ashlr_comms_imessage_path and');
   lines.push('ashlr_comms_imessage_acks — the `phm fleet imessage-path`/');
   lines.push('`imessage-acks` fixed-code path states and bounded ack tail');
@@ -1107,6 +1111,13 @@ export function agentDocsText(): string {
   lines.push('census (`phm fleet email-outbox --metadata-only`/`fleet_email_outbox`)');
   lines.push('over MCP; read-only, only limit, server-owned runs root, honest');
   lines.push('sourceState and no recipients, subjects, bodies or paths.');
+  lines.push('Comms email outbox await: ashlr_comms_email_outbox_await and');
+  lines.push('ashlr_comms_email_outbox_batch_await — the bounded waits on');
+  lines.push('named reply artifacts leaving queued (`phm fleet');
+  lines.push('email-outbox-await`/`fleet_email_outbox_await` and the batch');
+  lines.push('twin) over MCP; read-only, name(s) plus timeoutMs/pollMs only,');
+  lines.push('server-owned runs root, terminal states are observation');
+  lines.push('evidence, never permission to send.');
   lines.push('Comms drafts: ashlr_comms_drafts — the cos drafts-store read');
   lines.push('(`phm drafts list|show`/`fleet_drafts`) over MCP; read-only, only');
   lines.push('status and id, server-owned runs root, metadata-only rows (never');

@@ -136,6 +136,7 @@ describe('native MCP tool surface lock', () => {
       'ashlr_comms_email_outbox_batch_await:read',
       'ashlr_comms_gmail_archive_plan_latest:read',
       'ashlr_comms_gmail_triage_latest:read',
+      'ashlr_comms_health:read',
       'ashlr_comms_imessage_acks:read',
       'ashlr_comms_imessage_path:read',
       'ashlr_comms_imessage_tasks:read',
