@@ -437,6 +437,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_comms_teammate_latency",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_comms_slack_evidence",
       "safety": "read",
     },
@@ -3548,6 +3552,29 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_comms_imessage_tasks",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "targetMinutes": {
+          "default": 5,
+          "description": "<description>",
+          "maximum": 120,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "windowHours": {
+          "default": 24,
+          "description": "<description>",
+          "maximum": 168,
+          "minimum": 1,
+          "type": "integer",
+        },
+      },
+      "type": "object",
+    },
+    "name": "ashlr_comms_teammate_latency",
   },
   {
     "inputSchema": {
