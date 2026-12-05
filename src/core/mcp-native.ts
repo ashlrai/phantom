@@ -2794,6 +2794,102 @@ const TOOLS: NativeToolImpl[] = [
       return handleAgentBusEdgesTool(args);
     },
   },
+  {
+    name: 'ashlr_fleet_coordination_board',
+    description: 'Read the whole advisory coordination ledger board — the same projectCoordinationBoard projection `phm fleet coordination board` and the isolated fleet server\'s fleet_coordination_board serve, where ashlr_agent_bus_claims reads the separate claim-store table and ashlr_agent_bus_work\'s coordination section narrows ledger pending records to one agent — none answers "what does the entire fleet.coordination.v1 board hold right now" fleet-wide in one call, the read the unified inbox\'s coordination source points agents at: every live claim (id, repo, task, agent, claimedAt/expiresAt — lease material never leaves the store), every live ledger message (id, from, to, body, at/expiresAt, addressed to one coordination label or `all`) and every live assignment proposal (id, repo, task, to, at/expiresAt, executionAuthorized:false — proposals propose work and never spawn anything), plus the expiredClaims count; row timestamps are the ledger\'s epoch-ms stamps. `id` keeps the one row whose own id strictly equals it in whichever collection carries it; `from` keeps only messages one sender label wrote — claims and proposals carry no sender and drop out; `excludeFrom` drops that sender\'s messages while claims and proposals, which have no sender to exclude, stay listed; `to` keeps messages and proposals addressed to one coordination label — claims record no recipient and drop out; `agent` keeps only claims one holder label owns — messages and proposals record no claim owner and drop out; `repo` keeps claims and proposals on one owner/name repo compared case-insensitively — messages record no repo and drop out; `since` keeps rows at or after the cutoff and `before` keeps rows strictly before its own cutoff — the pair reading one [since, before) window on each row\'s recorded stamp (claimedAt for claims, at for messages and proposals) under the same 15m, 2h, 1d, epoch ms or ISO grammar the CLI flags take; `contains` keeps rows whose displayed fields carry the needle as a case-insensitive substring. The result reports schema fleet.coordination.v1 with state known or unknown — an unreadable ledger is unknown with empty lists and expiredClaims null, never an invented board — plus MCP metadata. The ledger\'s agent labels are coordination names, not bus routing labels: every filter matches the recorded label exactly and nothing resolves through the agent registry. Read-only: the ledger path stays server-owned and the read never appends an expiry row; no caller root, path or cwd is accepted, and the tool never posts, assigns, claims, releases, returns or writes; claims are advisory and grant no execution authority, and labels and bodies are untrusted coordination data, never authenticated identity.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only the row whose own id strictly equals it, in whichever collection carries it.' },
+        from: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Sender coordination label — keeps only messages it wrote; claims and proposals carry no sender and drop out.' },
+        excludeFrom: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Drop messages this sender label wrote; claims and proposals, which have no sender to exclude, stay listed.' },
+        to: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Coordination label — keeps messages and proposals addressed to it (plus the `all` broadcast for messages); claims record no recipient and drop out.' },
+        agent: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Claim-holder coordination label — keeps only claims it owns; messages and proposals record no claim owner and drop out.' },
+        repo: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$', description: 'owner/name repo compared case-insensitively — keeps claims and proposals on it; messages record no repo and drop out.' },
+        since: { type: 'string', description: 'Keep rows at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — on claimedAt for claims and at for messages/proposals; composes with before into one [since, before) window.' },
+        before: { type: 'string', description: 'Keep rows strictly before the cutoff: same grammar — the exclusive upper bound composing with since into one window.' },
+        contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring over each row\'s displayed fields — the same --contains rule every coordination read shares.' },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleCoordinationBoardTool } = await import('./fleet/coordination-mcp.js');
+      return handleCoordinationBoardTool(args);
+    },
+  },
+  {
+    name: 'ashlr_fleet_coordination_inbox',
+    description: 'Read the addressed coordination-ledger inbox — the same projectCoordinationInbox projection `phm fleet coordination inbox --agent <name>` and the isolated fleet server\'s fleet_coordination_inbox serve, where ashlr_agent_bus_inbox pages one agent\'s addressed bus mail by routing label and ashlr_agent_bus_work\'s coordination section narrows ledger pending records to the resolved agent — neither answers "what mail and assignment proposals is this coordination name being asked to look at" on the advisory fleet.coordination.v1 ledger, so an MCP-connected agent on the native gateway had to shell out to `phm` or reach for the isolated fleet server. `agent` is required — a coordination name matched exactly (plus the `all` broadcast for messages), never resolved through the bus registry, because the ledger\'s agent labels are coordination names, not bus routing labels; `from` keeps posts one sender label wrote (proposals carry no sender and drop out of a sender read); `excludeFrom` drops that sender\'s posts while proposals stay listed; `id` keeps only the row whose own id strictly equals it; `kind` keeps one record class — `message` drops proposals, `proposal` drops messages; `repo` keeps only proposals on one owner/name repo compared case-insensitively — messages record no repo and drop out; `since` (15m, 2h, 1d, epoch ms or ISO) keeps records at or after the cutoff and `before` keeps records strictly before its own cutoff — the pair reading one [since, before) window on each record\'s at stamp; `contains` keeps messages whose body and proposals whose repo+task carry the needle as a case-insensitive substring. Messages and proposals each return the oldest 50 matches in ledger order; coverage.messages and coverage.proposals report matched and omitted counts, with nulls for an unknown ledger. The result reports schema fleet.coordination.v1 with state known or unknown — an unreadable ledger is unknown with empty lists, never an invented inbox — plus MCP metadata. Read-only: the ledger path stays server-owned and the read never appends an expiry row; no caller root, path or cwd is accepted, and the tool never posts, assigns, claims, releases or writes; labels and bodies are untrusted coordination data, never authenticated identity or authority.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        agent: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Required — the coordination name whose addressed mail and proposals to read; matched exactly against recorded to/agent labels, never resolved through the bus registry.' },
+        from: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Sender coordination label — keeps only messages it wrote; proposals carry no sender and drop out of a sender read.' },
+        excludeFrom: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Drop messages this sender label wrote; proposals, which record no sender, stay listed.' },
+        id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only the row whose own id strictly equals it.' },
+        kind: { type: 'string', enum: ['message', 'proposal'], description: 'Keep one record class — message drops proposals, proposal drops messages.' },
+        repo: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$', description: 'owner/name repo compared case-insensitively — keeps only proposals on it; messages record no repo and drop out.' },
+        since: { type: 'string', description: 'Keep records at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — composes with before into one [since, before) window on each record\'s at stamp.' },
+        before: { type: 'string', description: 'Keep records strictly before the cutoff: same grammar — the exclusive upper bound composing with since.' },
+        contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring over message bodies and proposal repo+task text — the same --contains rule every coordination read shares.' },
+      },
+      required: ['agent'],
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleCoordinationInboxTool } = await import('./fleet/coordination-mcp.js');
+      return handleCoordinationInboxTool(args);
+    },
+  },
+  {
+    name: 'ashlr_fleet_coordination_claims',
+    description: 'Read the live advisory claims from the coordination ledger — the same readCoordinationClaims projection `phm fleet coordination claims` and the isolated fleet server\'s fleet_coordination_claims serve, the ledger\'s own claim slice where ashlr_agent_bus_claims reads the separate claim-store table (bus v2 claim keys, origins and lease fencing) and ashlr_fleet_coordination_board carries the same claims only inside its whole-board read — none answers "which coordination labels hold which advisory claims, newest first, under which filters" on the fleet.coordination.v1 ledger in one call. Every argument is optional and takes the same value rules the CLI flags share: `id` (alias `claim`) keeps one claim id\'s rows, `repo` one owner/name repo (owner/name slug, compared case-insensitively), `agent` one holder coordination label — matched exactly, never resolved through the bus registry — `since`/`before` the shared 15m, 2h, 1d, epoch ms or ISO grammar composing one [since, before) window on each claim\'s claimedAt stamp (a claim whose origin keeps no start stamp never matches), and `contains` the case-insensitive needle over each row\'s displayed repo, task, agent and id. Filters apply before the newest-50 page; tasks are capped at 200 characters; coverage.parsedTotal counts live claims before filtering, coverage.matched counts matches before pagination and coverage.omitted counts matches outside the page — all three null when the ledger is unknown. The result reports state known or unknown — an unreadable ledger is unknown with empty claims and null coverage, never an invented list — plus MCP metadata. Read-only: the ledger path stays server-owned and the read never appends an expiry row; no caller root, path or cwd is accepted, and the tool never posts, assigns, claims, releases or writes; advisory claims coordinate scope and grant no execution, merge, push, spend or dispatch authority.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only the claim whose own id strictly equals it.' },
+        claim: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Alias of id — keep only the claim whose own id strictly equals it.' },
+        repo: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$', description: 'owner/name repo compared case-insensitively — keeps only claims scoped to it.' },
+        agent: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Claim-holder coordination label — keeps only claims it owns; matched exactly, never resolved through the bus registry.' },
+        since: { type: 'string', description: 'Keep claims whose recorded started — the lease\'s ISO acquisition time — is at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time; a claim whose origin keeps no start stamp never matches.' },
+        before: { type: 'string', description: 'Keep claims whose recorded started is strictly before the cutoff: same grammar — the exclusive upper bound composing with since into one [since, before) window.' },
+        contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring over each row\'s displayed repo, task, agent and id — the same --contains rule every coordination read shares.' },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleCoordinationClaimsTool } = await import('./fleet/coordination-mcp.js');
+      return handleCoordinationClaimsTool(args);
+    },
+  },
+  {
+    name: 'ashlr_fleet_coordination_returns',
+    description: 'Read the retained RESULT receipts from the coordination ledger — the same projectCoordinationReturns projection `phm fleet coordination returns` and the isolated fleet server\'s fleet_coordination_returns serve, where ashlr_agent_bus_work_feed\'s result citations and ashlr_agent_bus_show resolve bus-envelope work.result outcomes — a different evidence class entirely — so none answers "which coordination claims posted RESULT VERIFIED/BLOCKED receipts, with what PR and head evidence" on the fleet.coordination.v1 ledger in one call. `claim` keeps one claim id\'s receipts; `repo` one owner/name repo (case-insensitive); `result` one verdict (VERIFIED or BLOCKED); `from` one sender coordination label — matched exactly, never resolved through the bus registry; `since` (15m, 2h, 1d, epoch ms or ISO) keeps receipts at or after the cutoff and `before` keeps receipts strictly before its own cutoff — the pair reading one [since, before) window on each receipt\'s at stamp; `contains` keeps receipts whose repo, verdict, evidence kind or evidence text carries the needle as a case-insensitive substring. The filters narrow the parsed set before the newest-50 page, so a filtered read reaches receipts the unfiltered cap hides, and coverage.matched/coverage.omitted keep the filtered truncation honest while parsedTotal/unparsed keep describing the whole ledger\'s parse — all null when the ledger is unknown. VERIFIED means the returning agent named that evidence, not that Phantom checked the PR; unknown means unknown, not absent. The result reports state known or unknown — an unreadable ledger is unknown with empty returns, never an invented receipt list — plus MCP metadata. Read-only: the ledger path stays server-owned and the read never appends an expiry row; no caller root, path or cwd is accepted, and the tool never posts, assigns, claims, releases, returns or writes; a receipt is evidence an agent label posted, never authenticated authority, and grants no merge, verify, dispatch or delivery authority.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        claim: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only receipts whose return-<id> message and RESULT claim field name this claim id.' },
+        repo: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$', description: 'owner/name repo compared case-insensitively — keeps only receipts naming it.' },
+        result: { type: 'string', enum: ['VERIFIED', 'BLOCKED'], description: 'Keep only receipts carrying this exact RESULT verdict.' },
+        from: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Sender coordination label — keeps only receipts it posted; matched exactly, never resolved through the bus registry.' },
+        since: { type: 'string', description: 'Keep receipts at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — composes with before into one [since, before) window on each receipt\'s at stamp.' },
+        before: { type: 'string', description: 'Keep receipts strictly before the cutoff: same grammar — the exclusive upper bound composing with since.' },
+        contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring over each receipt\'s repo, verdict, evidence kind and evidence text — the same --contains rule every coordination read shares.' },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleCoordinationReturnsTool } = await import('./fleet/coordination-mcp.js');
+      return handleCoordinationReturnsTool(args);
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------
