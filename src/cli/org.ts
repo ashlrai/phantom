@@ -4,6 +4,7 @@ import {
   droppedJoinLanes,
   formatOrgJoinCommand,
   initOrg,
+  joinDeliveryDestination,
   joinOrg,
   joinRecordPath,
   joinsDir,
@@ -341,9 +342,12 @@ export async function cmdOrg(argv: string[]): Promise<number> {
       // The step that makes the opt-in count is delivering the record file to
       // the leader's joins directory — a path on another machine this command
       // cannot know, so the instruction names the step rather than a runnable
-      // command. `next` is the same follow-up slot org.init uses; JSON
-      // consumers get it instead of having to re-run in text mode.
-      const next = `Copy ${recordFile} into the leader's joins directory to count this machine.`;
+      // command, with the leader's declared machine(s) resolved from org.toml
+      // so "the leader's joins directory" lands on a named computer instead of
+      // an id the member has to look up. `next` is the same follow-up slot
+      // org.init uses; JSON consumers get it instead of having to re-run in
+      // text mode.
+      const next = `Copy ${recordFile} into ${joinDeliveryDestination(org)} to count this machine.`;
       return print({ schema: 'org.join.v1', record: r, dir: joinsDir(), recordFile, droppedLanes: dropped, availableLanes: open, next }, `${r.member} joined on ${r.machine} with ${r.lanes.length ? r.lanes.map((l) => `${l.lane} ${l.share}%`).join(', ') : 'no lanes (nothing contributed)'}.\n${droppedNote}${openNote}Record: ${recordFile}\nSign in to your own provider CLIs on this machine; nothing was sent and no auth was read. ${next}`);
     }
     const queue = queueFile ? loadQueue(queueFile) : [];

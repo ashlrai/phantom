@@ -350,6 +350,27 @@ export function openJoinLanes(org: Org, record: JoinRecord): { lane: string; sha
   return member.contributions.filter((c) => !opted.has(c.lane)).map((c) => ({ lane: c.lane, share: c.share }));
 }
 
+/**
+ * Where a member's join record must land for its opt-ins to count: the joins
+ * directory on the leader's declared computer(s). org.toml already names each
+ * machine's id and optional host — the same fields joinOrg's host pin reads —
+ * so the delivery instruction can resolve "the leader's joins directory" to a
+ * concrete destination instead of leaving a first-run member to look the
+ * leader's machine ids up in the file themselves. A leader declaring several
+ * machines names them all: the record must reach whichever computer runs
+ * `phm org show`/`plan`, and org.toml does not say which that is, so the
+ * instruction stays honest rather than guessing one. A leader declaring no
+ * machines — or no leader member at all — falls back to the bare phrase:
+ * never a guessed computer.
+ */
+export function joinDeliveryDestination(org: Org): string {
+  const machines = org.members.find((m) => m.id === org.leader)?.machines ?? [];
+  if (machines.length === 0) return "the leader's joins directory";
+  const named = machines.map((m) => (m.host === undefined ? m.id : `${m.id} (${m.host})`));
+  const where = named.length === 1 ? named[0]! : `one of the leader's machines (${named.join(', ')})`;
+  return `the leader's joins directory on ${where}`;
+}
+
 export interface QueueJob { id: string; title?: string; priority?: number; lane?: string; costPct?: number }
 /** `phm org plan --queue <file>`: the jobs file the leader hands the planner.
  * A file that cannot be read stays an operational failure, not an org-model

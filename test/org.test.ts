@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'smol-toml';
-import { droppedJoinLanes, initOrg, joinOrg, loadOrg, parseQueue, planOrg, readJoins, validateOrg, type JoinRecord } from '../src/core/org/org.js';
+import { droppedJoinLanes, initOrg, joinDeliveryDestination, joinOrg, loadOrg, parseQueue, planOrg, readJoins, validateOrg, type JoinRecord } from '../src/core/org/org.js';
 import { cmdOrg } from '../src/cli/org.js';
 import { buildResourceView } from '../src/core/fabric/resource-view.js';
 
@@ -216,6 +216,33 @@ describe('join', () => {
     const third = joinOrg(o, { member: 'mason-wyatt', machine: 'mason-mac', optIn: [{ lane: 'claude' }, { lane: 'codex-personal' }] }, { dir });
     expect(droppedJoinLanes(second, third)).toEqual([]);
     expect(droppedJoinLanes(third, third)).toEqual([]);
+  });
+  it('names the leader\'s declared machine(s) as the delivery destination', () => {
+    const org = () => validateOrg(example());
+    // The shipped example's leader declares one machine: the instruction names
+    // it, so a first-run member knows which computer's joins directory the
+    // record belongs in without looking the id up in org.toml.
+    expect(joinDeliveryDestination(org())).toBe("the leader's joins directory on mason-mac");
+    // A declared host rides beside the machine id — the same host org.toml
+    // pins joins to — so the destination names a computer, not only an id.
+    const hosted = example() as any;
+    hosted.members[0].machines[0].host = 'mason-macbook.local';
+    expect(joinDeliveryDestination(validateOrg(hosted)))
+      .toBe('the leader\'s joins directory on mason-mac (mason-macbook.local)');
+    // Several leader machines are all named: the record must reach whichever
+    // computer runs org show/plan, and org.toml does not say which that is —
+    // the instruction stays honest rather than guessing one.
+    const multi = example() as any;
+    multi.members[0].machines.push({ id: 'mason-laptop', host: 'mason-laptop.local' });
+    expect(joinDeliveryDestination(validateOrg(multi)))
+      .toBe("the leader's joins directory on one of the leader's machines (mason-mac, mason-laptop (mason-laptop.local))");
+    // A leader declaring no machines has no computer to name: the bare phrase
+    // stands rather than a guessed destination. (A minimal org — the shipped
+    // example's leader has agents pinned to mason-mac, so emptying its machines
+    // would fail validation before the read.)
+    const bare = validateOrg({ version: 1, leader: 'ada',
+      members: [{ id: 'ada', name: 'Ada', role: 'founder' }] });
+    expect(joinDeliveryDestination(bare)).toBe("the leader's joins directory");
   });
 });
 
@@ -625,7 +652,10 @@ describe('cmdOrg', () => {
     expect(await cmdOrg([...base, '--json'])).toBe(0);
     const reply = JSON.parse(logs.pop()!);
     expect(reply.schema).toBe('org.join.v1');
-    expect(reply.next).toBe(`Copy ${reply.recordFile} into the leader's joins directory to count this machine.`);
+    // The example's leader declares one machine (mason-mac), so the delivery
+    // step names it — the member need not look the leader's machine up in
+    // org.toml to know which computer's joins directory the record belongs in.
+    expect(reply.next).toBe(`Copy ${reply.recordFile} into the leader's joins directory on mason-mac to count this machine.`);
     expect(reply.next).toContain(reply.recordFile);
     expect(await cmdOrg(base)).toBe(0);
     const text = logs.pop()!;
