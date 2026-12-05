@@ -2007,7 +2007,13 @@ footer notice counting every unchecked candidate. A walk that found
 references inside the bound before truncating still marks, but its
 `mergedRefs` entry carries `truncated: true` — the found set is a lower
 bound on what referenced the issue, never the whole set — and text mode
-prints the mark as partial. Each `sources` entry that reports `unknown` also
+prints the mark as partial. The same evidence also rides each emitted
+item in `--json` — `inFlightPrs` (with `claimActivity`) for an open-PR
+claim, `landedRefs` for merged references and `mergedRefsUnknown` when
+the issue's timeline check did not complete — so a consumer need not
+join the report arrays by parsing each item's `ref`; the arrays still
+cover every checked candidate, including issues the page bound kept off
+the list. Each `sources` entry that reports `unknown` also
 carries `fix`, naming what would let that scan read — the GitHub scans
 (`issues`, `prs`, `timelines`) need the anonymous REST read or `gh api`
 under `gh auth login`, while the checkout-local scans (`roadmap`, `todos`)

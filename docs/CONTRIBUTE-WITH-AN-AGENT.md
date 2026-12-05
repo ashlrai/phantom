@@ -142,7 +142,14 @@ hit its scan's page bound — is named under `mergedRefsUnknown` instead:
 for those, no mark means unverified, not clean, and a `mergedRefs` entry
 flagged `truncated` (printed `partial` in text mode) is a lower bound on
 the references found, not the whole set — check `master` yourself before
-starting. A source that cannot be read reports `unknown` — never zero —
+starting. In `--json` each emitted issue item carries these vetting marks
+itself — `inFlightPrs` (with `claimActivity`) for an open-PR claim,
+`landedRefs` for merged references, `mergedRefsUnknown` when the
+landed-work check did not complete — so a consumer need not join the
+report's `inFlight`, `mergedRefs` and `mergedRefsUnknown` arrays by
+parsing each item's `ref`; those arrays still cover every checked
+candidate, including issues the page bound kept off the list. A source
+that cannot be read reports `unknown` — never zero —
 with a `fix` naming what would let it read; for the GitHub scans that is
 `gh auth login`, naming an install of gh first when this machine has none
 (or a retry once an anonymous rate limit resets), and for the

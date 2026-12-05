@@ -1621,7 +1621,7 @@ describe('fleet supply work', () => {
         checkoutElsewhere?: string; checkoutRemotes?: string[]; checkoutRemoteFix?: string;
         requested: number; emitted: number; available: number; gap: number;
         sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
-        items: { kind: string; ref: string; title: string; url?: string; excerpt?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; triageHold?: string[]; notWorkable?: string[]; authorAssociation?: string; reactionCount?: number }[];
+        items: { kind: string; ref: string; title: string; url?: string; excerpt?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; triageHold?: string[]; notWorkable?: string[]; authorAssociation?: string; reactionCount?: number; inFlightPrs?: number[]; claimActivity?: string; landedRefs?: number[]; mergedRefsUnknown?: boolean }[];
         inFlight: { issue: number; prs: number[]; claimActivity?: string }[];
         mergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
         mergedRefsUnknown: number[];
@@ -2575,6 +2575,86 @@ describe('fleet supply work', () => {
         // since the found references are a lower bound on what exists.
         expect(text).toContain('timelines: 2 (partial)');
         expect(text).toContain('merged PR marks are a lower bound');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('repeats the in-flight claim marks on the emitted items themselves', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readPrRefs: async () => ({ scanned: 2, refs: new Map<number, readonly number[]>([[8585, [12002, 12001]]]),
+            claimActivity: new Map<number, string>([[8585, '2026-11-20T10:00:00Z']]) }),
+        });
+        expect(code).toBe(0);
+        // The claim evidence the report's inFlight entry carries keyed by
+        // issue number now rides the item itself: a --json consumer picking
+        // work straight off `items` need not parse `ref` back into a number
+        // and join the report array to learn the issue is claimed — the
+        // same marks text mode prints inline. The PR numbers arrive sorted
+        // exactly like the report entry's `prs`.
+        const claimed = report.items.find(i => i.ref === 'GitHub issue #8585');
+        expect(claimed).toMatchObject({ inFlightPrs: [12001, 12002], claimActivity: '2026-11-20T10:00:00Z' });
+        // The unclaimed issue and the checkout-local items carry no claim
+        // marks — absent stays absent, never an empty list.
+        for (const item of report.items.filter(i => i !== claimed)) {
+          expect(item).not.toHaveProperty('inFlightPrs');
+          expect(item).not.toHaveProperty('claimActivity');
+        }
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('repeats the landed-work and check-unknown marks on the emitted items', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readMergedRefs: async (issue: number) => {
+            if (issue === 8585) return { refs: [12099], truncated: true };
+            if (issue === 8582) return null;
+            return { refs: [], truncated: false };
+          },
+        });
+        expect(code).toBe(0);
+        // 8585's walk found a merged reference inside its bound but hit the
+        // page bound, so the item carries the lower-bound refs AND the
+        // unknown mark — an absent landedRefs beside mergedRefsUnknown is
+        // an unrun check, never verified-clean. 8582's timeline could not
+        // be read at all, so it carries only the unknown mark. The clean
+        // reads found no references, so 8585's sibling and every
+        // checkout-local item carry neither field.
+        const byRef = new Map(report.items.map(i => [i.ref, i]));
+        expect(byRef.get('GitHub issue #8585')).toMatchObject({ landedRefs: [12099], mergedRefsUnknown: true });
+        expect(byRef.get('GitHub issue #8582')).toMatchObject({ mergedRefsUnknown: true });
+        expect(byRef.get('GitHub issue #8582')).not.toHaveProperty('landedRefs');
+        for (const ref of ['ROADMAP.md:4', 'src/core/x.ts:9']) {
+          expect(byRef.get(ref)).not.toHaveProperty('landedRefs');
+          expect(byRef.get(ref)).not.toHaveProperty('mergedRefsUnknown');
+        }
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('leaves clean items unmarked and keeps report arrays as the off-page coverage', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
+          readMergedRefs: async () => ({ refs: [], truncated: false }),
+        });
+        expect(code).toBe(0);
+        // Every check completed clean: no item carries a vetting mark it
+        // cannot prove, and the report-level arrays stay the canonical
+        // evidence — empty here because nothing was found.
+        for (const item of report.items) {
+          expect(item).not.toHaveProperty('inFlightPrs');
+          expect(item).not.toHaveProperty('claimActivity');
+          expect(item).not.toHaveProperty('landedRefs');
+          expect(item).not.toHaveProperty('mergedRefsUnknown');
+        }
+        expect(report.inFlight).toEqual([]);
+        expect(report.mergedRefs).toEqual([]);
+        expect(report.mergedRefsUnknown).toEqual([]);
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
