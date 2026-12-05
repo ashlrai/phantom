@@ -461,6 +461,14 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_comms_notify_rules",
+      "safety": "read",
+    },
+    {
+      "name": "ashlr_comms_notify_route",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_forum",
       "safety": "read",
     },
@@ -3613,6 +3621,105 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_comms_readiness",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object",
+    },
+    "name": "ashlr_comms_notify_rules",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "availability": {
+          "additionalProperties": false,
+          "description": "<description>",
+          "properties": {
+            "desktop": {
+              "description": "<description>",
+              "enum": [
+                "available",
+                "unavailable",
+                "unknown",
+              ],
+              "type": "string",
+            },
+            "email": {
+              "description": "<description>",
+              "enum": [
+                "available",
+                "unavailable",
+                "unknown",
+              ],
+              "type": "string",
+            },
+            "imessage": {
+              "description": "<description>",
+              "enum": [
+                "available",
+                "unavailable",
+                "unknown",
+              ],
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+        "update": {
+          "additionalProperties": false,
+          "description": "<description>",
+          "properties": {
+            "id": {
+              "description": "<description>",
+              "type": "string",
+            },
+            "source": {
+              "description": "<description>",
+              "type": "string",
+            },
+            "status": {
+              "description": "<description>",
+              "type": "string",
+            },
+            "text": {
+              "description": "<description>",
+              "type": "string",
+            },
+            "to": {
+              "additionalProperties": false,
+              "properties": {
+                "channel": {
+                  "description": "<description>",
+                  "type": "string",
+                },
+                "id": {
+                  "description": "<description>",
+                  "type": "string",
+                },
+              },
+              "required": [
+                "channel",
+                "id",
+              ],
+              "type": "object",
+            },
+            "type": {
+              "description": "<description>",
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "required": [
+        "update",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_comms_notify_route",
   },
   {
     "inputSchema": {
