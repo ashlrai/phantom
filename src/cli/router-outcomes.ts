@@ -145,7 +145,14 @@
  * per-job `deferred=`/`defer_reason=`/`defer_repeat_of=` labels, the
  * precheck-park and ready-skip backlogs' unjoined recurrence items
  * and the weight fold's unknown-cohort diagnostic cannot show,
- * folded by foldDeferOutcomes over the whole retained window.
+ * folded by foldDeferOutcomes over the whole retained window. The
+ * report's `sublanes` block rolls the dispatch-stamped sublane word
+ * up per recorded sublane — jobs, resolved, held and reverted
+ * merges, the held-merge rate, CI first-pass rate, mean cost, mean
+ * wall and the recorded empty-finish rate — the broker-share yield
+ * verdict the per-job `sublane=` label and lane-auto-score's
+ * deliberate sublane exclusion cannot show, folded by
+ * foldSublaneOutcomes over the whole retained window.
  * RQ-BATCH-* session rows are infrastructure evidence counted in
  * session_rows, never outcomes. Never writes; a missing ledger reports
  * `missing`, an unreadable or non-file one exits 1. Each read retains the
@@ -214,10 +221,14 @@ import {
   foldDeferOutcomes,
   type DeferOutcomeTally,
 } from '../core/router/defer-outcomes.js';
+import {
+  foldSublaneOutcomes,
+  type SublaneOutcomeTally,
+} from '../core/router/sublane-outcomes.js';
 
 export const ROUTER_OUTCOMES_USAGE =
   'Usage: ashlr router outcomes [--json] [--runs-dir <dir>] [--lane <lane>] [--limit <1..1000>]\n' +
-  'Reads the newest bounded tail of <runs-dir>/metrics/jobs.jsonl (default ASHLR_RUNS_DIR, then ~/.ashlr-runs) joined with metrics/api-spend.jsonl for cost_usd, metrics/merge-events.jsonl for merge_queue, metrics/launch-cost.jsonl for the recorded launch resource probe, plus <ashlr>/metrics/reward-signals.jsonl fills unresolved merged/ttm_s/ci_wall_s/cost_usd/repo and supplies pool_pct_used, <ashlr>/fleet/cross-review.jsonl supplies the standing PR\'s newest cross-model review verdict (cross_review), <ashlr>/devin/review-signals.jsonl supplies the standing PR\'s newest Devin review-gate observation (review_load); one router.outcome.v1 row per job in the retained window, newest first, truncated=true when older rows were not read. passk is advisory eval evidence, null when unknown. The arms block tallies the recorded ab/arm experiment labels per pair over the retained window; the models block tallies the recorded per-job model per (lane, model) pair the same way; the tiers block tallies the recorded queue tier per tier — jobs, resolved, held and reverted merges, the held-merge rate, CI first-pass rate, mean cost, mean wall and the recorded empty-finish rate — the scope-budget verdict the per-job tier= label alone could not answer; the repos block tallies the recorded repo cell per repo — the same figures — the per-repo outcome verdict the market\'s repo_share attention allocation cannot show; the classes block tallies the recorded work_class label per class — the same figures — the per-class outcome verdict the weight fold\'s (work_class, lane) pairs cannot show; the publishes block tallies the publish station\'s recorded class verdict per class — the same figures plus the count the reaper inferred rather than measured — the publish-yield verdict the per-job publish_class label and the finish-to-publish wait cannot show; the batch_sizes block tallies the batch session\'s recorded member count per size — the same figures — the dose-response verdict the per-job batch_size label and the batched/solo cohort tallies cannot show; the launch_failures block tallies the launch_failed receipt\'s recorded reason per reason — jobs, the gave_up/retried action counts, the permanent/retryable class counts, the mean recorded attempt, resolved, held and reverted merges, the held-merge rate, CI first-pass rate, mean cost, mean wall and the recorded empty-finish rate — the launch-churn verdict the per-job launch_fail_* labels and failure_class\'s give_up-only reason cannot show; the areas block tallies the batch claim\'s recorded area label per source area — jobs, resolved, held and reverted merges, the held-merge rate, CI first-pass rate, mean cost, mean wall, the recorded empty-finish rate and the member task_outcome word tallies — the per-area outcome verdict the batcher\'s area_of grouping and the per-job area label cannot show; the empty_tags block tallies the fleet\'s recorded empty-job WHY tag per tag — jobs, resolved, held and reverted merges, the held-merge rate, CI first-pass rate, mean cost, mean wall and the recorded empty-finish rate — the classifier-calibration verdict the per-job empty_tag label, the weight fold\'s unknown-cohort diagnostic and the recurring-tag backlog\'s unjoined counts cannot show; the provider_walls block tallies the fleet\'s recorded provider-wall lane holds per recorded (trigger, pattern) pair — jobs, resolved, held and reverted merges, the held-merge rate, CI first-pass rate, mean cost, mean wall, the recorded empty-finish rate and the count of holds whose recorded lane joined — the per-wall outcome verdict the per-job provider_wall_* labels, the weight fold\'s per-group trigger tallies, the unknown-cohort wall counts and the backoff backlogs\' recurrence items cannot show, folded by foldProviderWallOutcomes over the whole retained window; the defers block tallies the fleet\'s recorded keep-queued launch verdict per recorded reason — jobs, the count whose row recorded a covering job, resolved, held and reverted merges, the held-merge rate, CI first-pass rate, mean cost, mean wall and the recorded empty-finish rate — the hold-precision verdict the per-job deferred/defer_reason/defer_repeat_of labels, the precheck-park and ready-skip backlogs\' unjoined counts and the weight fold\'s unknown-cohort diagnostic cannot show, folded by foldDeferOutcomes over the whole retained window. Exit 0 report (a missing ledger reports state=missing, not an error), 1 unreadable/non-file ledger, 2 usage.';
+  'Reads the newest bounded tail of <runs-dir>/metrics/jobs.jsonl (default ASHLR_RUNS_DIR, then ~/.ashlr-runs) joined with metrics/api-spend.jsonl for cost_usd, metrics/merge-events.jsonl for merge_queue, metrics/launch-cost.jsonl for the recorded launch resource probe, plus <ashlr>/metrics/reward-signals.jsonl fills unresolved merged/ttm_s/ci_wall_s/cost_usd/repo and supplies pool_pct_used, <ashlr>/fleet/cross-review.jsonl supplies the standing PR\'s newest cross-model review verdict (cross_review), <ashlr>/devin/review-signals.jsonl supplies the standing PR\'s newest Devin review-gate observation (review_load); one router.outcome.v1 row per job in the retained window, newest first, truncated=true when older rows were not read. passk is advisory eval evidence, null when unknown. The arms block tallies the recorded ab/arm experiment labels per pair over the retained window; the models block tallies the recorded per-job model per (lane, model) pair the same way; the tiers block tallies the recorded queue tier per tier — jobs, resolved, held and reverted merges, the held-merge rate, CI first-pass rate, mean cost, mean wall and the recorded empty-finish rate — the scope-budget verdict the per-job tier= label alone could not answer; the repos block tallies the recorded repo cell per repo — the same figures — the per-repo outcome verdict the market\'s repo_share attention allocation cannot show; the classes block tallies the recorded work_class label per class — the same figures — the per-class outcome verdict the weight fold\'s (work_class, lane) pairs cannot show; the publishes block tallies the publish station\'s recorded class verdict per class — the same figures plus the count the reaper inferred rather than measured — the publish-yield verdict the per-job publish_class label and the finish-to-publish wait cannot show; the batch_sizes block tallies the batch session\'s recorded member count per size — the same figures — the dose-response verdict the per-job batch_size label and the batched/solo cohort tallies cannot show; the launch_failures block tallies the launch_failed receipt\'s recorded reason per reason — jobs, the gave_up/retried action counts, the permanent/retryable class counts, the mean recorded attempt, resolved, held and reverted merges, the held-merge rate, CI first-pass rate, mean cost, mean wall and the recorded empty-finish rate — the launch-churn verdict the per-job launch_fail_* labels and failure_class\'s give_up-only reason cannot show; the areas block tallies the batch claim\'s recorded area label per source area — jobs, resolved, held and reverted merges, the held-merge rate, CI first-pass rate, mean cost, mean wall, the recorded empty-finish rate and the member task_outcome word tallies — the per-area outcome verdict the batcher\'s area_of grouping and the per-job area label cannot show; the empty_tags block tallies the fleet\'s recorded empty-job WHY tag per tag — jobs, resolved, held and reverted merges, the held-merge rate, CI first-pass rate, mean cost, mean wall and the recorded empty-finish rate — the classifier-calibration verdict the per-job empty_tag label, the weight fold\'s unknown-cohort diagnostic and the recurring-tag backlog\'s unjoined counts cannot show; the provider_walls block tallies the fleet\'s recorded provider-wall lane holds per recorded (trigger, pattern) pair — jobs, resolved, held and reverted merges, the held-merge rate, CI first-pass rate, mean cost, mean wall, the recorded empty-finish rate and the count of holds whose recorded lane joined — the per-wall outcome verdict the per-job provider_wall_* labels, the weight fold\'s per-group trigger tallies, the unknown-cohort wall counts and the backoff backlogs\' recurrence items cannot show, folded by foldProviderWallOutcomes over the whole retained window; the defers block tallies the fleet\'s recorded keep-queued launch verdict per recorded reason — jobs, the count whose row recorded a covering job, resolved, held and reverted merges, the held-merge rate, CI first-pass rate, mean cost, mean wall and the recorded empty-finish rate — the hold-precision verdict the per-job deferred/defer_reason/defer_repeat_of labels, the precheck-park and ready-skip backlogs\' unjoined counts and the weight fold\'s unknown-cohort diagnostic cannot show, folded by foldDeferOutcomes over the whole retained window; the sublanes block tallies the dispatch-stamped sublane word per recorded sublane — jobs, resolved, held and reverted merges, the held-merge rate, CI first-pass rate, mean cost, mean wall and the recorded empty-finish rate — the broker-share yield verdict the per-job sublane= label and lane-auto-score\'s deliberate sublane exclusion cannot show, folded by foldSublaneOutcomes over the whole retained window. Exit 0 report (a missing ledger reports state=missing, not an error), 1 unreadable/non-file ledger, 2 usage.';
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 1000;
@@ -516,6 +527,27 @@ export interface RouterOutcomesReport {
    * hold.
    */
   defers: DeferOutcomeTally[];
+  /**
+   * Per-sublane tallies folded from every outcome in the retained
+   * window — not just the returned page — by
+   * foldSublaneOutcomes (src/core/router/sublane-outcomes.ts): the
+   * dispatch-stamped sublane word (dispatchd's `metric()` stamp —
+   * `fable` when the job's `.base.meta` declares
+   * `SUBLANE claude:fable`, the claude pool's recorded fable share)
+   * aggregated into jobs, resolved, held and reverted merges, the
+   * held-merge rate, CI first-pass rate, mean cost, mean wall and
+   * the recorded empty-finish rate — the broker-share yield verdict
+   * the per-job `sublane=` label cannot show and lane-auto-score's
+   * deliberate sublane exclusion keeps out of every model cell: a
+   * sublane pick's `model` is the lane's configured launch label,
+   * not the model that ran, so its realized outcomes were previously
+   * invisible to scoring. The untallied remainder is the
+   * lane-default cohort, never guessed onto a sublane. Cells sort by
+   * jobs descending then sublane, capped at
+   * SUBLANE_OUTCOMES_MAX_CELLS. Empty when no retained outcome
+   * carried a recorded sublane.
+   */
+  sublanes: SublaneOutcomeTally[];
 }
 
 /** Wraps the core fold in the command's report shape; the page is the newest `limit` rows. */
@@ -565,6 +597,7 @@ export function buildRouterOutcomesReport(read: RouterOutcomeRead, limit: number
     empty_tags: foldEmptyTagOutcomes(read.outcomes),
     provider_walls: foldProviderWallOutcomes(read.outcomes),
     defers: foldDeferOutcomes(read.outcomes),
+    sublanes: foldSublaneOutcomes(read.outcomes),
   };
 }
 
@@ -719,6 +752,18 @@ function deferLine(d: DeferOutcomeTally): string {
   ].join(' ');
 }
 
+function sublaneLine(s: SublaneOutcomeTally): string {
+  return [
+    `sublane=${text(s.sublane)}`,
+    `jobs=${s.jobs}`, `resolved=${s.resolved}`, `held=${s.held}`, `reverted=${s.reverted}`,
+    `merge_rate=${text(s.merge_rate)}`,
+    `ci_first_pass=${s.ci_first_pass_rate === null ? 'unknown' : `${s.ci_first_pass_rate} (${s.ci_first_pass_known} known)`}`,
+    `cost_usd_mean=${text(s.cost_usd_mean)}`,
+    `wall_s_mean=${text(s.wall_s_mean)}`,
+    `empty=${s.empty_rate === null ? 'unknown' : `${s.empty_rate} (${s.empty_known} known)`}`,
+  ].join(' ');
+}
+
 function outcomeLine(o: RouterOutcome): string {
   const mq = o.merge_queue;
   const mergeQueue = mq === null ? 'unknown'
@@ -792,6 +837,7 @@ export function routerOutcomeLines(report: RouterOutcomesReport): string[] {
     ...report.empty_tags.map(emptyTagLine),
     ...report.provider_walls.map(providerWallLine),
     ...report.defers.map(deferLine),
+    ...report.sublanes.map(sublaneLine),
     ...report.outcomes.map(outcomeLine),
   ];
 }

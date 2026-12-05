@@ -852,6 +852,34 @@ Cells sort by jobs descending then reason and cap at 32; the block
 covers the whole retained window, not just the `--limit` page, and
 stays empty when no retained outcome's standing verdict is a
 recorded keep-queued hold.
+The report's `sublanes` block is the same rollup for the
+dispatch-stamped sublane word: `foldSublaneOutcomes`
+(`src/core/router/sublane-outcomes.ts`) tallies every retained-window
+outcome per recorded `sublane` — an outcome joins a cell when
+`sublane` is non-null — reporting jobs, resolved, held and reverted
+merges, the held-merge rate, CI first-pass rate, mean `cost_usd` and
+mean `wall_s` figures and the recorded empty-finish verdict, each
+rate over its own stated denominator. The stamp is dispatchd's
+`metric()` job tag: today the literal `fable` when the job's
+`.base.meta` declares `SUBLANE claude:fable` — the claude pool's
+recorded fable share, a broker-share pick whose `model` cell names
+the lane's configured launch label rather than the model that ran.
+The word joins in the bounded mixed-case job-tag shape the
+`ab`/`arm` experiment labels share, newest recognized value winning
+like `model`/`tier`. This is the broker-share yield verdict no
+other surface shows: the per-job `sublane=` label answers one job
+at a time, and lane-auto-score deliberately skips every outcome
+carrying a recorded sublane — the model label is the lane default,
+not a catalog-model sample — so the share's realized outcomes never
+moved a model cell, while the weight fold counts jobs without
+splitting the share out. Which recorded sublanes precede held
+merges and first-pass CI, which precede work that never resolves or
+still finishes empty, and whether the share performs differently
+from the lane-default cohort the untallied remainder holds were
+unanswerable until now. Cells sort by jobs descending then sublane
+and cap at 32; the block covers the whole retained window, not just
+the `--limit` page, and stays empty when no retained outcome
+carried a recorded sublane.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
