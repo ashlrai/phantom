@@ -8616,12 +8616,13 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // $ASHLR_HOME/metrics/events.jsonl journal): recordEvent's closed kind
   // vocabulary was designed for auto-ingest — session lifecycle, usage,
   // tool.called and the pr.* lifecycle/rating kinds. Producers have
-  // since landed for most of it — the daemon's session-telemetry-sync,
-  // pr-telemetry-sync and outside-pr-telemetry-sync off-tick jobs fold
-  // jobs.jsonl and the outside-PR outcomes journal into session.*,
-  // usage and pr.merged/pr.reverted, and `phm decide` writes decision
-  // rows — while tool.called remains manual-only, gradeBatch has no
-  // caller for pr.rated, and pr.opened has no producer. A designed
+  // since landed for every kind but pr.rated — the daemon's
+  // session-telemetry-sync, tool-telemetry-sync, pr-telemetry-sync and
+  // outside-pr-telemetry-sync off-tick jobs fold jobs.jsonl, the
+  // outside-PR outcomes journal and the Verse session event logs into
+  // session.*, usage, tool.called and pr.opened/pr.merged/pr.reverted,
+  // and `phm decide` writes decision rows — while gradeBatch has no
+  // caller for pr.rated. A designed
   // family at zero rows is indistinguishable in the journal whether
   // its auto-ingest was never wired or a wired producer stopped
   // producing, and telemetryQualityBacklogItems folds only the pr.*
