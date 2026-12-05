@@ -8311,7 +8311,10 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // or weight consumer exists for a proposal to reach. A cell emits
   // only at status 'proposed' with |shift| at the feed's materiality
   // bar; refused groups, merged:null unknowns and unclassified
-  // outcomes never produce items; truncated tails are stated as lower
+  // outcomes never produce items; each prompt quotes the fold's
+  // recorded per-group evidence and the unknown-cohort resolution —
+  // side-ledger tallies only when that ledger read, degraded ledgers
+  // named as unread; truncated tails are stated as lower
   // bounds; items emit only for the fleet's own repository since the
   // ledgers describe this install's routing machinery.
   await feed('routerWeightBacklogItems', () => routerWeightBacklogItems({ repo }));
