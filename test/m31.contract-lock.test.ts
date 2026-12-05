@@ -138,6 +138,7 @@ describe('native MCP tool surface lock', () => {
       'ashlr_comms_imessage_path:read',
       'ashlr_comms_imessage_tasks:read',
       'ashlr_comms_inbox:read',
+      'ashlr_comms_leader_thread:read',
       'ashlr_comms_mason_thread:read',
       'ashlr_comms_notify_route:read',
       'ashlr_comms_notify_rules:read',

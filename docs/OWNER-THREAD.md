@@ -43,12 +43,19 @@ view slice, off the one shared adapter `fleet_owner_history` re-exports),
 channel with each item's reply state — narrowed by `since`/`before`/
 `channel`/`direction`/`contains`, off the one shared adapter
 `fleet_mason_thread` re-exports),
+`ashlr_comms_leader_thread` (read; the merged Leader↔Mason conversation
+`phm leader thread` prints — inbox, outbox and plan-log journals joined
+oldest-first with each entry's sender side, channel and source —
+narrowed by `since`/`before`/`limit`/`from`/`channel`/`contains`,
+off the one shared adapter `fleet_leader_thread` re-exports),
 `fleet_comms_thread` on the isolated fleet
 server (the same read with `limit` plus the same eight filters),
 `fleet_owner_history` there too (the archived pages `fleet_comms_thread`
-cannot see, with `before`/`limit` plus the same view slice) and
+cannot see, with `before`/`limit` plus the same view slice),
 `fleet_mason_thread` (the same merged cross-channel read
-`ashlr_comms_mason_thread` runs). `ashlr_comms`
+`ashlr_comms_mason_thread` runs) and
+`fleet_leader_thread` (the same merged Leader conversation
+`ashlr_comms_leader_thread` runs). `ashlr_comms`
 includes the same adapter rollup as `phm comms status --json`, and
 `fleet_comms_status` (the identical status read `ashlr_comms_status`
 runs)/`fleet_comms_inbox` serve the status and pending-item
