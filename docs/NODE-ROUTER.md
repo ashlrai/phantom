@@ -1138,7 +1138,17 @@ No public broker is deployed, so the command is a plan, not a service:
   the provider's own login (`codex login`, `claude auth login`), not a
   re-join — and the field is absent when every provider lane's sign-in
   reads `ok`, `unknown` or was never probed: a check that could not
-  complete is never a verdict. `recovery` names
+  complete is never a verdict. `phmVersion` carries the `phm-<version>`
+  build the node advertised at join — the cap `lanes` filters out as
+  observation metadata — and `drift` reads that frozen cap against the
+  running build the `phm` verdict reports: present only for a confirmed
+  different build (`behind`/`ahead`), the same join-time drift `phm node
+  status` annotates `phm=<status>` and `phm node self-update` plans a
+  rejoin for, which the `phm` verdict's own `drift` cannot see because
+  that compares the running build to the checkout or published release,
+  never the join-time cap. A node with no version cap or no comparable
+  running target attaches neither field — absence of data is not drift.
+  `recovery` names
   the command that restores a node's routing when its record needs one — the
   profile-restoring `join --watch` rejoin for an expired session, the
   keep-alive `beat --watch` for a live session whose heartbeat went stale —

@@ -1,6 +1,6 @@
 import { nodeRuntimeSupported } from '../../util/node-runtime.js';
 import { assessHostHeadroom, type HostHeadroom } from '../../run/host-headroom.js';
-import { compareReleaseVersions, isVersionCap, type DriftStatus } from './phm-version.js';
+import { compareReleaseVersions, isVersionCap, versionFromCaps, type DriftStatus } from './phm-version.js';
 import { joinHintCommand } from './commands.js';
 import { NODE_PROVIDERS, signedOutProviderCaps, type NodeProvider } from './provider-binary.js';
 import { actionableClaim, nodeCanAcceptWork, openJobsForNode } from './router.js';
@@ -281,6 +281,24 @@ export interface ContributorLocalNode {
    *  re-join: the advertised cap serves again the moment the CLI signs
    *  back in. */
   signedOutLanes?: string[];
+  /** The `phm-<version>` build the node advertised at join — observation
+   *  metadata `lanes` filters out, surfaced here because the advertised cap
+   *  is frozen at join and beats never re-stamp it: it is the drift read's
+   *  input, not a lane a job can require. Present only when the record
+   *  carries a parseable version cap; absent means the node joined before
+   *  version reporting or never stamped one. */
+  phmVersion?: string;
+  /** This node's advertised build against the running phm — the same drift
+   *  verdict `phm node status` annotates `phm=<status>` and `phm node
+   *  self-update` plans a rejoin for. `phm.drift` cannot see it: that verdict
+   *  compares the RUNNING build to the checkout or published release, while
+   *  this compares each node's JOIN-TIME cap to the running build, so a node
+   *  that joined under an older build keeps claiming it after this install
+   *  moved on. Set by the caller's drift read (contributorNodeDrift), never
+   *  by the pure projection: present only for a CONFIRMED different build —
+   *  'behind' or 'ahead' — so an absent field reads "not confirmed drift"
+   *  (current, unreported or unmeasurable), never a fabricated verdict. */
+  drift?: DriftStatus;
   /** The command that restores this node's routing, present only when the
    *  record needs one: an expired session names the profile-restoring rejoin
    *  (`join --watch`, the same hint `phm node status` prints), and a live
@@ -322,6 +340,11 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
       ? joinHintCommand(n.nodeId, { owners: n.owners, caps: n.caps,
           ...(slots === undefined ? {} : { slots }) }, { watch: true })
       : !routingLive ? `phm node beat --node ${n.nodeId} --session ${n.session} --watch` : undefined;
+    // The advertised build marker stays observation metadata — `lanes`
+    // filters it out — but the version itself is real data the drift read
+    // (contributorNodeDrift) and a --json consumer need, read off the raw
+    // caps before that filter drops it.
+    const phmVersion = versionFromCaps(n.caps ?? []);
     return {
       nodeId: n.nodeId,
       owners: [...(n.owners ?? [])],
@@ -331,6 +354,7 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
       routingLive,
       openJobs: openJobsForNode(state, n),
       running: runningByNode.get(n.nodeId) ?? 0,
+      ...(phmVersion === null ? {} : { phmVersion }),
       ...(n.slots === undefined ? {} : { slots: n.slots }),
       ...(n.auth === undefined ? {} : { auth: n.auth }),
       ...(n.capacity === undefined ? {} : { held: n.capacity.held }),
@@ -372,6 +396,37 @@ export function contributorSignedOutLanes(
   return nodes.map(n => {
     const signedOutLanes = signedOutProviderCaps(n.lanes, signedOut);
     return signedOutLanes.length === 0 ? n : { ...n, signedOutLanes };
+  });
+}
+
+/** status's per-node build-drift read: a node advertises its `phm-<version>`
+ *  cap at join and beats never re-stamp it, so a node that joined under an
+ *  older build keeps claiming that build after this install moved on — the
+ *  same stale advertisement `phm node status` annotates `phm=<status>` and
+ *  `phm node self-update` plans a rejoin for, and one `phm.drift` cannot see
+ *  because that verdict compares the RUNNING build to the checkout or
+ *  published release, never the join-time cap each node froze. `target` is
+ *  the running version (the phm verdict's `running` leg). Only a CONFIRMED
+ *  different build marks — 'behind' or 'ahead' attach `drift` — because the
+ *  other DriftStatus verdicts are absence-of-data, not drift: 'unreported'
+ *  (no version cap — the node predates version reporting) and 'unknown' (no
+ *  comparable running target, since compareReleaseVersions' null gate is the
+ *  same one planNodeSelfUpdate applies) cannot prove the node claims a
+ *  different build, and 'current' is the unremarkable match. An absent
+ *  `drift` field therefore reads "not confirmed drift" — never a fabricated
+ *  verdict either way. Pure: rows in, rows out — the CLI supplies the
+ *  already-projected rows and the running target, so an injected localNodes
+ *  seam gets the same enrichment the real read does. */
+export function contributorNodeDrift(
+  nodes: readonly ContributorLocalNode[],
+  target: string | null,
+): ContributorLocalNode[] {
+  return nodes.map(n => {
+    const version = n.phmVersion ?? null;
+    if (version === null || target === null) return n;
+    const order = compareReleaseVersions(version, target);
+    if (order === null || order === 0) return n;
+    return { ...n, drift: order < 0 ? 'behind' : 'ahead' };
   });
 }
 

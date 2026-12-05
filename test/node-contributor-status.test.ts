@@ -146,6 +146,10 @@ describe('phm node contributor status reads the local registry', () => {
     expect(out).toMatchObject({ enrolled: false, localNodes: [{
       nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build', 'gh'],
       session: session!.session, sessionLive: true, routingLive: true, openJobs: 0, running: 0,
+      // The advertised phm-3.30.42 cap stays out of lanes but surfaces as
+      // phmVersion, and against this checkout's running build it reads
+      // 'behind' — the join-time drift phm.drift cannot see.
+      phmVersion: '3.30.42', drift: 'behind',
     }] });
   });
 
@@ -327,6 +331,53 @@ describe('phm node contributor status reads the local registry', () => {
     expect(body).toContain('owner mason');
     expect(body).toContain('session');
     expect(body).toContain('live');
+  });
+
+  it('reports each local node\'s advertised build and its drift against the running phm', async () => {
+    // The join-time phm-<version> cap is frozen on the record and beats never
+    // re-stamp it, so a node that joined under another build keeps claiming
+    // it after this install moved on — phm.drift compares running-vs-checkout
+    // and cannot see that. contributorNodeDrift reads each advertised cap
+    // against the same running version the phm verdict reports (here pinned
+    // to 2.0.0 through the phmVersion seam) and marks only a confirmed
+    // different build.
+    const nodes = new DriveNodes(new LocalNodesStore(nodesDir()));
+    nodes.join('old-box', { owners: ['mason'], caps: ['build', 'phm-1.0.0'] });
+    nodes.join('new-box', { owners: ['mason'], caps: ['build', 'phm-3.0.0'] });
+    nodes.join('same-box', { owners: ['mason'], caps: ['build', 'phm-2.0.0'] });
+    nodes.join('legacy-box', { owners: ['mason'], caps: ['build'] });
+    const { out } = await statusJson({ phmVersion: () => '2.0.0' });
+    const byId = Object.fromEntries(
+      (out['localNodes'] as Record<string, unknown>[]).map(n => [n['nodeId'] as string, n]));
+    expect(byId['old-box']).toMatchObject({ phmVersion: '1.0.0', drift: 'behind' });
+    expect(byId['new-box']).toMatchObject({ phmVersion: '3.0.0', drift: 'ahead' });
+    // A matching build is not confirmed drift — the drift field stays absent
+    // rather than printing a no-op verdict, while phmVersion still names the
+    // advertised build.
+    expect(byId['same-box']).toMatchObject({ phmVersion: '2.0.0' });
+    expect(byId['same-box']).not.toHaveProperty('drift');
+    // No version cap means the node predates version reporting — absence of
+    // data, not a confirmed different build, so neither field marks it.
+    expect(byId['legacy-box']).not.toHaveProperty('drift');
+    expect(byId['legacy-box']).not.toHaveProperty('phmVersion');
+  });
+
+  it('prints the per-node phm drift clause and the self-update pointer in text mode', async () => {
+    const nodes = new DriveNodes(new LocalNodesStore(nodesDir()));
+    nodes.join('old-box', { owners: ['mason'], caps: ['build', 'phm-1.0.0'] });
+    nodes.join('new-box', { owners: ['mason'], caps: ['build', 'phm-3.0.0'] });
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { phmVersion: () => '2.0.0', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const body = lines.join('\n');
+    // Each drifted node names its advertised build and verdict; only the
+    // behind node is self-update's rejoin case, so the footer fires on it —
+    // 'ahead' is newer, not stale — under the shared owner scope.
+    expect(body).toContain('phm 1.0.0 behind');
+    expect(body).toContain('phm 3.0.0 ahead');
+    expect(body).toContain('phm node self-update --owner mason');
   });
 
   it('reports installedClis — the community CLIs --caps could advertise — on status', async () => {
