@@ -16,11 +16,16 @@
  *    culprit/fix/fixed fields; `minutes_to_fix` is the writer's own
  *    detection→fix span in minutes.
  *
- * Until now neither journal had a reader anywhere in src/: the only
- * references were the row writers and their test — the bisect planners
- * themselves are probe-injected and the pipeline that appends these
- * rows lives ops-side. So two kinds of recorded evidence never became
- * work:
+ * Until now neither journal had a reader anywhere in src/ — the only
+ * references were the row writers and their tests — and neither had a
+ * producer: the bisect planners are probe-injected and the pipeline that
+ * appends these rows lives ops-side. This feed is the reader for both;
+ * syncGateTimes (src/core/drive/gate-times.ts) is the gate-times producer,
+ * folding each merge-queue-loop cycle's merge-events ledger — the
+ * once-per-PR queued → checks_passed boundaries, the merge queue's
+ * required-check gate — into gateTimeRow lines for hub-repo PRs not
+ * already recorded, while red-master rows still wait on the ops-side
+ * pipeline. Two kinds of recorded evidence:
  *
  *  - Red-master incidents. A default branch that keeps going red is the
  *    factory's most expensive failure mode: every red window blocks or

@@ -22,6 +22,15 @@
 //     --apply, --no-events skips the sweep because the ledger dedupe is
 //     what makes the retry bound honest, and a sweep failure reports
 //     mergeRetry.ok=false without failing the cycle.
+//     The same ledger then feeds the gate-times fold (syncGateTimes in
+//     src/core/drive/gate-times.ts): each hub-repo PR's once-per-PR
+//     queued → checks_passed span — the merge queue's required-check gate —
+//     becomes one gateTimeRow in <events dir>/gate-times.jsonl, the journal
+//     the merge-bisect backlog's slow-gate and latency-regression items
+//     read. PRs already recorded are skipped, so the fold is idempotent; a
+//     dry run reports wouldAppend without writing, --no-events skips it,
+//     and a fold failure reports gateTimes.ok=false without failing the
+//     cycle.
 //
 //   node scripts/merge-queue-loop.mjs metrics --repo OWNER/NAME=CLONE_DIR ...
 //        [--ref REF] [--day YYYY-MM-DD] [--out PATH]
@@ -339,6 +348,21 @@ async function cycle(args) {
     });
     summary.mergeRetry = retry;
     console.error(`MERGEQ_RETRY ok=${retry.ok ? 1 : 0} known=${retry.known ? 1 : 0} dryRun=${retry.dryRun ? 1 : 0}`);
+    // The same ledger also carries each PR's once-per-PR queued →
+    // checks_passed boundaries — the merge queue's required-check gate the
+    // merge-bisect backlog's gate-times.jsonl journal measures. The fold
+    // (src/core/drive/gate-times.ts) appends one gateTimeRow per hub-repo PR
+    // not already recorded; a dry run reports wouldAppend without writing,
+    // and a fold failure reports ok:false without failing the cycle.
+    try {
+      const { syncGateTimes } = await import('../dist/core/drive/gate-times.js');
+      const gateTimes = await syncGateTimes({ eventsPath, apply: flags['--dry-run'] !== true });
+      summary.gateTimes = gateTimes;
+      console.error(`MERGEQ_GATE_TIMES ok=${gateTimes.ok ? 1 : 0} appended=${gateTimes.appended} wouldAppend=${gateTimes.wouldAppend}`);
+    } catch {
+      summary.gateTimes = { ok: false };
+      console.error('MERGEQ_GATE_TIMES ok=0');
+    }
   }
   console.log(JSON.stringify(summary));
   return summary.repoErrors > 0 || summary.failed > 0 ? 1 : 0;

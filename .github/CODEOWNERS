@@ -533,6 +533,7 @@
 /test/fleet/merge-confidence.test.ts @masonwyatt23
 /test/friction-planner.test.ts @masonwyatt23
 /test/ft-promotion-policy.test.ts @masonwyatt23
+/test/gate-times.test.ts @masonwyatt23
 /test/gate.test.ts @masonwyatt23
 /test/gateway-anthropic-client.test.ts @masonwyatt23
 /test/gateway-audit-marker.test.ts @masonwyatt23
