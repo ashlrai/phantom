@@ -1,6 +1,6 @@
 import { isAbsolute, join } from 'node:path';
 import { enumerateRouteCandidates, rankRouteCandidates, type RouteSources } from '../routing/decision-candidates.js';
-import { routeIdSchema, routeWorkClassSchema, type RouteCandidate, type RouteReport, type RouteRequest } from '../routing/decision-schema.js';
+import { routeIdSchema, routeRequestSchema, routeWorkClassSchema, type RouteCandidate, type RouteReport, type RouteRequest } from '../routing/decision-schema.js';
 import { type ControllerQualityReceipt } from './controller-quality.js';
 import {
   appendLedgerLine, isLedgerRecord, parseJsonObjectLine, readLedgerTail, readRouterOutcomes,
@@ -316,4 +316,85 @@ export async function buildShadowPolicyReport(opts: { runsDir?: string; policy?:
     by_task_class: byTaskClass,
     promotion_gate: gate,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Recorded dispatch requests → deferred shadow evaluation
+// ---------------------------------------------------------------------------
+
+/**
+ * `phm route decide` is the verb dispatchd's per-tick observe_typed_route
+ * samples on the first ready queue row, so it is the one place a REAL
+ * production RouteRequest and its live pick are both visible to TypeScript.
+ * The request journal below captures that pair cheaply (one append); the
+ * expensive half — outcome and quality reads plus the policy evaluation —
+ * runs later on the self-improvement cadence in shadow-request-sync.ts,
+ * because readRouterOutcomes folds nine ledger tails and cannot ride inside
+ * dispatchd's ~0.9 s subprocess budget.
+ *
+ * Rows are as-captured: machine_state/quota_state are the dispatcher's own
+ * point-in-time admission reads, replayed verbatim so the eligible-lane set
+ * the shadow policy ranks is the one the request actually carried. Outcome
+ * and quality evidence is evaluation-time, which is the point — the shadow
+ * comparison asks what the policy would pick on accumulated evidence.
+ */
+export const SHADOW_REQUEST_SCHEMA = 'route.shadow-request.v1' as const;
+export const SHADOW_REQUESTS_LEDGER_RELATIVE = join('metrics', 'route.shadow-requests.jsonl');
+
+export interface ShadowRouteRequestLive {
+  lane: string | null;
+  model: string | null;
+  reason_codes: string[];
+}
+
+export interface ShadowRouteRequestRow {
+  schema: typeof SHADOW_REQUEST_SCHEMA;
+  at: string;
+  request: RouteRequest;
+  /** The live pick as production returned it; null when the decision carried no lane field. */
+  live: ShadowRouteRequestLive | null;
+}
+
+/** Build one request row from an already schema-valid RouteRequest and the decideRoute report. */
+export function buildShadowRouteRequestRow(
+  request: RouteRequest, decision: unknown, nowMs = Date.now(),
+): ShadowRouteRequestRow {
+  const d = isLedgerRecord(decision) ? decision : {};
+  const lane = typeof d['lane'] === 'string' ? d['lane'] : null;
+  const model = typeof d['model'] === 'string' ? d['model'] : null;
+  const reasonCodes = Array.isArray(d['reason_codes'])
+    ? d['reason_codes'].filter((c): c is string => typeof c === 'string').slice(0, 16)
+    : [];
+  return {
+    schema: SHADOW_REQUEST_SCHEMA, at: new Date(nowMs).toISOString(),
+    request,
+    live: 'lane' in d ? { lane, model, reason_codes: reasonCodes } : null,
+  };
+}
+
+/** Validate one journal line back into a row; anything less is malformed, never partially trusted. */
+export function parseShadowRouteRequestRow(raw: unknown): ShadowRouteRequestRow | null {
+  if (!isLedgerRecord(raw)) return null;
+  if (raw['schema'] !== SHADOW_REQUEST_SCHEMA || typeof raw['at'] !== 'string' || raw['at'] === '') return null;
+  const request = routeRequestSchema.safeParse(raw['request']);
+  if (!request.success) return null;
+  const liveRaw = raw['live'];
+  let live: ShadowRouteRequestLive | null = null;
+  if (liveRaw !== null && liveRaw !== undefined) {
+    if (!isLedgerRecord(liveRaw)) return null;
+    const lane = liveRaw['lane'], model = liveRaw['model'], codes = liveRaw['reason_codes'];
+    if ((lane !== null && typeof lane !== 'string') || (model !== null && typeof model !== 'string')) return null;
+    if (codes !== undefined && (!Array.isArray(codes) || !codes.every(c => typeof c === 'string'))) return null;
+    live = { lane: lane ?? null, model: model ?? null, reason_codes: Array.isArray(codes) ? codes : [] };
+  }
+  return { schema: SHADOW_REQUEST_SCHEMA, at: raw['at'], request: request.data, live };
+}
+
+/** Append one captured request row to `<root>/metrics/route.shadow-requests.jsonl`. Advisory only. */
+export async function recordShadowRouteRequest(root: string, row: ShadowRouteRequestRow): Promise<string> {
+  if (!isAbsolute(root)) throw new RangeError('root must be an absolute path');
+  routeRequestSchema.parse(row.request);
+  const path = join(root, SHADOW_REQUESTS_LEDGER_RELATIVE);
+  await appendLedgerLine(path, JSON.stringify(row), 'Invalid shadow request ledger');
+  return path;
 }
