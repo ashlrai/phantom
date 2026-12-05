@@ -31,6 +31,8 @@ export the following snapshots. Each UTF-8 JSONL record describes one job:
 | `pr` | Required for merged jobs: `owner/repository#number`, positive number without leading zeros. Case-insensitive identity. No URL is fetched. |
 | `reverted` | Optional boolean, a recorded observation. Absence means revert status is unknown. |
 | `impact` | Optional finite nonnegative number, at most `Number.MAX_SAFE_INTEGER`. A producer-supplied score in a common unit across lanes and tiers. No impact score is invented from lines changed. |
+| `retries`, `recuts` | Optional nonnegative safe integers: recorded launch retries and consumed recut admissions for this job, cumulative across attempts like `tokens`. |
+| `failureClass` | Optional bounded identifier (`[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}`): the job's recorded failure classification. |
 
 `mergedAt`, `reverted` and `impact` require a merged outcome in the combined
 snapshot. Each job ID occurs once in the JSONL snapshot. Each merged PR occurs
@@ -115,6 +117,9 @@ are excluded from every completed-job metric.
 | `timeToMergeMs` | Mean of merged time minus job start, in milliseconds. |
 | `revertRate` | Reverted PRs / merged PRs. Reverted merges still count as merges. |
 | `mergedImpactPerToken` | Retained merged impact / all completed-job tokens. Reverted PRs contribute zero retained impact. |
+| `retrySamples`, `knownRetries` | Completed jobs recording `retries`, and the sum of those counts — launch attempts beyond the first. `knownRetries` is a lower bound unless `retrySamples` covers every completed job. |
+| `recutSamples`, `knownRecuts` | The same recorded-evidence pair for `recuts` — recut admissions the job consumed. |
+| `failureClassSamples`, `failureClasses` | Completed jobs recording `failureClass`, and the ASCII-sorted tally of the recorded classes. `failureClasses` is `null` when no completed job recorded one. |
 
 An empty denominator returns `null`. Zero known tokens returns `null` for
 impact per token, never infinity. If any completed job lacks tokens, both
@@ -125,9 +130,11 @@ impact score for efficiency to be known. A reverted merge's retained impact
 is known zero even without a score. With positive known cost and no merges,
 efficiency is known zero.
 
-Counts expose coverage: `tokenSamples`, `timeToMergeSamples`, `revertSamples`
-and `impactSamples`. `knownTokens` is only the known subtotal and must not be
-treated as a complete cost when `tokenSamples < completedJobs`. Rates are
+Counts expose coverage: `tokenSamples`, `timeToMergeSamples`, `revertSamples`,
+`impactSamples`, `retrySamples`, `recutSamples` and `failureClassSamples`.
+`knownTokens`, `knownRetries` and `knownRecuts` are only the known subtotals
+and must not be treated as complete measurements when their sample counts
+trail `completedJobs`. Rates are
 fractions, not percentages. No pseudo-counts, confidence interval or
 statistical significance claim is added.
 
