@@ -94,6 +94,23 @@ describe('lane supply verdicts', () => {
     expect(report.idle).toEqual([local]);
   });
 
+  it.each(['codex-local', 'omlx'])('keeps the idle alarm for %s when lane-open supply is unknown', local => {
+    // Open rows can never reach a local executor, so an unreadable open_rows
+    // total must not mask its idle-with-usage-left verdict the way it does
+    // for lanes that accept open work.
+    const report = buildLaneSupply(snapshot([lane(local, { credit: credit(68) })], null), null, NOW);
+    expect(report.lanes[0]).toMatchObject({ verdict: 'idle-with-usage-left', leftPct: 68 });
+    expect(report.idle).toEqual([local]);
+    expect(report.alarm).toBe(`${local} idle: 4 free slots, 68% left`);
+  });
+
+  it.each(['codex-local', 'omlx'])('reports %s idle with unknown usage rather than blaming lane-open supply', local => {
+    const report = buildLaneSupply(snapshot([lane(local, { credit: credit(null, null) })], null), null, NOW);
+    expect(report.lanes[0]).toMatchObject({ verdict: 'idle-usage-unknown', detail: null });
+    expect(report.lanes[0]!.text).toBe(`${local} idle: 4 free slots, usage unknown`);
+    expect(report.alarm).toBeNull();
+  });
+
   it('withholds the idle alarm when lane-open supply is unknown despite a known empty lane queue', () => {
     const report = buildLaneSupply(snapshot([lane('claude', { liveJobs: 2, slotTarget: 8, credit: credit(68) })], null), null, NOW);
     expect(report.lanes[0]).toMatchObject({ verdict: 'unknown', queued: 0, freeSlots: 6, leftPct: 68, detail: 'lane-open supply unknown' });
