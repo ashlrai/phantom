@@ -1700,7 +1700,9 @@ export interface RouterWeightProposalReport {
    * Per attributed-agent outside-PR tallies — prs/reverted/kept/unknown
    * merge verdicts plus closed/closed_ttc tallies for outside PRs closed
    * without merging (superseded close→reopen→merge closures excluded)
-   * inside the window, plus the journaled open→merge latency
+   * inside the window, the counted closures' own journaled review/CI/diff
+   * evidence under the `closed_reviews_*`/`closed_ci_*`/`closed_diff_*`
+   * fields, plus the journaled open→merge latency
    * (`ttm_known`/`ttm_minutes_mean`), review-evidence
    * (`reviews_known`/`reviewed`/`unreviewed`/`approved`/
    * `changes_requested`/`review_required`), check-rollup CI-verdict

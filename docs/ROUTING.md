@@ -1344,8 +1344,8 @@ future-skew bound the outcomes fold uses), `community_seats` lists the
 per-agent tallies — each recorded `agent` attribution (branch/login
 convention first, else the body's declared "Agent used:" line; `null`
 rendered as
-`unattributed`, `model` always `null` because the journal never
-records one) with its PR count, `reverted`/`kept`/`unknown` revert
+`unattributed`, `model` the seat's single declared model aside when
+every in-window row recorded the same one, else `null`) with its PR count, `reverted`/`kept`/`unknown` revert
 verdict counts, its `closed` count of outside PRs closed without
 merging (a close→reopen→merge lifecycle's stale closure never counts —
 a same-key in-window merge stamped at or after the close supersedes
@@ -1356,6 +1356,16 @@ repo count across merges and closures, and the journaled evidence:
 rows whose `createdAt` stamp parses at or before `mergedAt`),
 `closed_ttc_known`/`closed_ttc_minutes_mean` (open→close latency over
 the closures whose `createdAt` parses at or before `closedAt`),
+the closure rows' own journaled evidence under
+`closed_reviews_known`/`closed_reviewed`/`closed_unreviewed`/
+`closed_approved`/`closed_changes_requested`/`closed_review_required`,
+`closed_ci_known`/`closed_ci_passed`/`closed_ci_failed`/
+`closed_ci_pending`/`closed_ci_none` and
+`closed_diff_known`/`closed_diff_lines_mean`/`closed_diff_files_mean`
+(the same review/CI/diff tallies the merge side reports, scoped to
+the counted closures — a seat whose PRs keep closing unmerged on
+failing checks or standing changes-requested reviews reads as
+exactly that),
 `reviews_known`/`reviewed`/`unreviewed`/`approved`/
 `changes_requested`/`review_required` (gh's recorded review evidence)
 and `ci_known`/`ci_passed`/`ci_failed`/`ci_pending`/`ci_none` (the
