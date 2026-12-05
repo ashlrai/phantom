@@ -40,13 +40,19 @@
  * checkout's fork-remote verdict
  * (`git -C <root> remote -v` classified for the github.com/<owner>/phantom
  * push shape) through the forkRemote seam — emitted only beside a present
- * checkout root whose gitRepo read 'ok' — `disk`, the
+ * checkout root whose gitRepo read 'ok' — `originSync`, the checkout's
+ * origin-sync verdict (`git rev-parse`'s local `refs/remotes/origin/master`
+ * sha against the head `git ls-remote origin refs/heads/master` advertises
+ * — the freshness every remote verdict can pass stale) through the
+ * originSync seam — emitted only beside a present checkout root whose
+ * gitRepo read 'ok' — `disk`, the
  * home filesystem's free-space verdict through the disk seam, and
  * `memory`, the platform memory-headroom verdict through the memory seam —
  * the probes
  * are injected everywhere they run so no
  * test spawns a real `git --version`, `git config --get`, `git -C <root>
- * rev-parse`, `git -C <root> remote -v`, `npm --version`,
+ * rev-parse`, `git -C <root> remote -v`, `git -C <root> ls-remote`,
+ * `npm --version`,
  * `npm ping`, `gh auth status`,
  * `codex login status`
  * or `claude auth status`, no test fetches the real registry.npmjs.org
@@ -57,9 +63,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeForkRemote, probeGhFork, probeGitRepo, probeGitSigning, probeGithubApi, probeGithubGit, probeNpm, probeNpmRegistry, probePushAuth, probeUpstreamRemote, type ContributorDeps } from '../src/cli/node-contributor.js';
+import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeForkRemote, probeGhFork, probeGitRepo, probeGitSigning, probeGithubApi, probeGithubGit, probeNpm, probeNpmRegistry, probeOriginSync, probePushAuth, probeUpstreamRemote, type ContributorDeps } from '../src/cli/node-contributor.js';
 import { checkoutElsewhereCandidates, probeCheckoutElsewhere } from '../src/core/fleet/supply.js';
-import { contributorCheckout, contributorForkPushUrl, contributorForkRemote, contributorGitSigningVerdict, contributorGitVersion, contributorPushTransport, contributorUpstreamRemote, type ContributorGitSigningRead } from '../src/core/drive/nodes/contributor.js';
+import { contributorCheckout, contributorForkPushUrl, contributorForkRemote, contributorGitSigningVerdict, contributorGitVersion, contributorOriginSync, contributorPushTransport, contributorUpstreamRemote, type ContributorGitSigningRead } from '../src/core/drive/nodes/contributor.js';
 import { DriveNodes, LocalNodesStore } from '../src/core/drive/nodes/index.js';
 import { canonicalPath, privateDirectory } from '../src/core/universe/artifacts.js';
 
@@ -84,7 +90,10 @@ const statusJson = async (deps: ContributorDeps = {}) => {
     // present checkout with a working repo would otherwise spawn a real
     // `git -C <root> remote -v`; pushAuth defaults to 'ok' for the same
     // reason — a present checkout with a fork remote would otherwise spawn
-    // a real `git credential fill`/`ssh -T`; disk defaults to a fixed
+    // a real `git credential fill`/`ssh -T`; originSync defaults to
+    // 'current' for the same reason — a present checkout with a working
+    // repo would otherwise spawn a real `git rev-parse`/`git ls-remote`;
+    // disk defaults to a fixed
     // above-floor reading so no status call statfs's the real home
     // filesystem; memory defaults to a fixed normal-pressure reading so no
     // status call reads the real host's memory telemetry; a test
@@ -95,7 +104,7 @@ const statusJson = async (deps: ContributorDeps = {}) => {
     // so no status call fetches the real registry.npmjs.org /latest
     // packument; a test exercising the published drift leg passes its own.
     const code = await cmdNodeContributor(['status', '--json'],
-      { git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', disk: () => 80_000_000_000, memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), ...deps });
+      { git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000, memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), ...deps });
     return { code, out: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
   } finally { vi.restoreAllMocks(); }
 };
@@ -1005,7 +1014,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok',
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current',
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -1056,7 +1065,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok',
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current',
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -1096,7 +1105,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok',
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current',
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -1149,7 +1158,7 @@ describe('phm node contributor status reads the local registry', () => {
       try {
         expect(await cmdNodeContributor(['status'], {
           git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}),
-          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => gitRepo, upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', disk: () => 80_000_000_000,
+          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => gitRepo, upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -1227,7 +1236,7 @@ describe('phm node contributor status reads the local registry', () => {
       try {
         expect(await cmdNodeContributor(['status'], {
           git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}),
-          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => forkRemote, pushAuth: () => 'ok', disk: () => 80_000_000_000,
+          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => forkRemote, pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -1308,7 +1317,7 @@ describe('phm node contributor status reads the local registry', () => {
       try {
         expect(await cmdNodeContributor(['status'], {
           git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
-          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => upstreamRemote, forkRemote: () => 'ok', pushAuth: () => 'ok', disk: () => 80_000_000_000,
+          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => upstreamRemote, forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -2699,7 +2708,7 @@ describe('phm node contributor status pushAuth', () => {
       try {
         expect(await cmdNodeContributor(['status'], {
           git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}),
-          checkout, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => pushAuth, disk: () => 80_000_000_000,
+          checkout, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => pushAuth, originSync: () => 'current', disk: () => 80_000_000_000,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -2742,6 +2751,238 @@ describe('phm node contributor status pushAuth', () => {
     try {
       expect(await cmdNodeContributor(['join', '--json'], { pushAuth: boom })).toBe(1);
       expect(await cmdNodeContributor(['leave', '--json'], { pushAuth: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+});
+
+describe('contributorOriginSync classifies the local tracking sha against the remote head', () => {
+  it('answers current only on exact sha equality', () => {
+    // The two reads must name the same commit — 'current' is the only
+    // verdict that proves `git fetch origin` would write nothing new.
+    const sha = 'a'.repeat(40);
+    expect(contributorOriginSync(sha, sha)).toBe('current');
+    expect(contributorOriginSync('b'.repeat(40), 'a'.repeat(40))).toBe('stale');
+    // A sha256-length object id compares the same way — equality, not
+    // shape.
+    expect(contributorOriginSync('a'.repeat(64), 'a'.repeat(64))).toBe('current');
+  });
+
+  it('answers stale on an absent local ref or a proven mismatch', () => {
+    // An absent `refs/remotes/origin/master` — a clone that never fetched
+    // master — and a tracking ref naming a different commit are both
+    // states `git fetch origin` rewrites, so both are the positive
+    // 'stale', never 'unknown'.
+    expect(contributorOriginSync(null, 'a'.repeat(40))).toBe('stale');
+    expect(contributorOriginSync('b'.repeat(40), 'a'.repeat(40))).toBe('stale');
+  });
+
+  it('answers unknown when the remote head cannot be vouched for', () => {
+    // The remote read is the unverifiable half: no advertised master head
+    // means the sync state was never proven, whatever the local ref
+    // says — 'unknown', never a guessed 'current' or 'stale'.
+    expect(contributorOriginSync('a'.repeat(40), null)).toBe('unknown');
+    expect(contributorOriginSync(null, null)).toBe('unknown');
+  });
+});
+
+describe('probeOriginSync reads the checkout origin-sync verdict through git rev-parse and ls-remote', () => {
+  const noBinary = { executable: () => false };
+  const LOCAL = 'a'.repeat(40);
+  const REMOTE = 'b'.repeat(40);
+  const OTHER = 'c'.repeat(40);
+  const lsRemoteOut = `${REMOTE}\trefs/heads/master\n${OTHER}\trefs/heads/feature\n${OTHER}\trefs/tags/v1.0.0\n`;
+  /** A fake spawn answering the rev-parse read with `local` and the
+   *  ls-remote read with `remote`: records every call for assertions. */
+  const runFor = (local: { status: number | null; stdout?: string; stderr?: string; error?: unknown },
+    remote: { status: number | null; stdout?: string; stderr?: string; error?: unknown }) => {
+    const calls: { bin: string; args: string[]; opts: Record<string, unknown> }[] = [];
+    const run = ((bin: string, args: string[], opts: Record<string, unknown> = {}) => {
+      calls.push({ bin, args, opts });
+      if (args.includes('rev-parse')) return { stderr: '', ...local };
+      return { stderr: '', ...remote };
+    }) as never;
+    return { run, calls };
+  };
+  const okLocal = { status: 0, stdout: `${LOCAL}\n` };
+  const absentLocal = { status: 1, stdout: '' };
+  const okRemote = { status: 0, stdout: lsRemoteOut };
+
+  it('spawns `git rev-parse` for the local ref then `git ls-remote` for the remote head', () => {
+    // rev-parse --verify --quiet reads refs/remotes/origin/master
+    // locally — exit 1 with --quiet is the absent ref, never an error
+    // print. ls-remote asks the `origin` remote itself for
+    // refs/heads/master — the same remote `git fetch origin` reads, so
+    // url.insteadOf rewrites, ssh remotes and credential helpers resolve
+    // exactly as the real fetch would — with terminal prompts disabled
+    // so a credential prompt cannot hang status.
+    const { run, calls } = runFor(okLocal, okRemote);
+    expect(probeOriginSync('/work/phantom', run, noBinary)).toBe('stale');
+    expect(calls.map(c => [c.bin, c.args.join(' ')])).toEqual([
+      ['git', '-C /work/phantom rev-parse --verify --quiet refs/remotes/origin/master'],
+      ['git', '-C /work/phantom ls-remote origin refs/heads/master'],
+    ]);
+    expect(calls[0]!.opts?.['timeout']).toBe(5_000);
+    const ls = calls[1]!;
+    expect(ls.opts?.['timeout']).toBe(15_000);
+    expect((ls.opts?.['env'] as Record<string, string>)['GIT_TERMINAL_PROMPT']).toBe('0');
+  });
+
+  it('answers current or stale per the two shas the reads returned', () => {
+    // 'current' needs both reads to name the same commit; a mismatch and
+    // an absent local ref (rev-parse's quiet exit 1) are both 'stale'.
+    const same = runFor({ status: 0, stdout: `${REMOTE}\n` }, okRemote);
+    expect(probeOriginSync('/work/phantom', same.run, noBinary)).toBe('current');
+    expect(probeOriginSync('/work/phantom', runFor(okLocal, okRemote).run, noBinary)).toBe('stale');
+    expect(probeOriginSync('/work/phantom', runFor(absentLocal, okRemote).run, noBinary)).toBe('stale');
+  });
+
+  it('answers unknown when either read cannot complete — never a verdict', () => {
+    // A killed or timed-out probe reports null status with no error; any
+    // nonzero rev-parse exit other than the quiet absent-ref 1 means git
+    // ran and refused; a malformed local sha, an ls-remote that failed,
+    // was killed, or advertised no refs/heads/master line, and spawn
+    // failures are all checks that could not complete.
+    expect(probeOriginSync('/work/phantom', runFor({ status: null }, okRemote).run, noBinary)).toBe('unknown');
+    expect(probeOriginSync('/work/phantom', runFor({ status: 128, stderr: 'fatal: detected dubious ownership' }, okRemote).run, noBinary)).toBe('unknown');
+    expect(probeOriginSync('/work/phantom', runFor({ status: 0, stdout: 'not-a-sha\n' }, okRemote).run, noBinary)).toBe('unknown');
+    expect(probeOriginSync('/work/phantom', runFor(okLocal, { status: 128, stderr: 'fatal: unable to access' }).run, noBinary)).toBe('unknown');
+    expect(probeOriginSync('/work/phantom', runFor(okLocal, { status: null }).run, noBinary)).toBe('unknown');
+    expect(probeOriginSync('/work/phantom', runFor(okLocal, { status: 0, stdout: '' }).run, noBinary)).toBe('unknown');
+    // A remote that advertises master only under a peeled or sibling ref
+    // spelling never vouches for refs/heads/master.
+    expect(probeOriginSync('/work/phantom', runFor(okLocal, { status: 0, stdout: `${REMOTE}\trefs/heads/master^{}\n` }).run, noBinary)).toBe('unknown');
+    const errRun = (code: string) => ((bin: string, args: string[]) =>
+      args.includes('rev-parse')
+        ? { status: null, stdout: '', stderr: '', error: Object.assign(new Error(`spawn ${bin} ${code}`), { code }) }
+        : okRemote) as never;
+    expect(probeOriginSync('/work/phantom', errRun('EACCES'), noBinary)).toBe('unknown');
+    expect(probeOriginSync('/work/phantom', errRun('ENOENT'), noBinary)).toBe('unknown');
+  });
+
+  it('falls back to an allowlisted git when PATH found none', () => {
+    // The rev-parse ENOENT re-spawns against the allowlisted install
+    // path and the resolved binary serves both reads — the same
+    // fallback probeUpstreamRemote gives git.
+    const deps = { executable: (path: string) => path === '/opt/homebrew/bin/git' };
+    const calls: string[] = [];
+    const run = ((bin: string, args: string[]) => {
+      calls.push(`${bin} ${args.join(' ')}`);
+      if (bin === 'git') return { error: Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' }) };
+      if (args.includes('rev-parse')) return { status: 0, stdout: `${LOCAL}\n`, stderr: '', error: undefined };
+      return { status: 0, stdout: lsRemoteOut, stderr: '', error: undefined };
+    }) as never;
+    expect(probeOriginSync('/work/phantom', run, deps)).toBe('stale');
+    expect(calls).toEqual([
+      'git -C /work/phantom rev-parse --verify --quiet refs/remotes/origin/master',
+      '/opt/homebrew/bin/git -C /work/phantom rev-parse --verify --quiet refs/remotes/origin/master',
+      '/opt/homebrew/bin/git -C /work/phantom ls-remote origin refs/heads/master',
+    ]);
+  });
+});
+
+describe('phm node contributor status originSync', () => {
+  const checkout = async () => ({ present: true, root: '/work/phantom' });
+
+  it('reports originSync on status --json only beside a working checkout repo', async () => {
+    // The seam owns the verdict verbatim; the field exists only when the
+    // checkout resolved a present root AND gitRepo read 'ok' — every
+    // other state has no repository the tracking-ref reads can run in,
+    // so originSync stays off the reply rather than claiming a check
+    // that never ran.
+    for (const originSync of ['current', 'stale', 'unknown'] as const) {
+      const { out } = await statusJson({ checkout, originSync: () => originSync });
+      expect(out).toMatchObject({ originSync });
+    }
+    // A gitRepo verdict other than 'ok' means git cannot be trusted to
+    // answer inside the checkout, so the reads never run and the field
+    // stays absent even when the seam would report one.
+    for (const gitRepo of ['unsafe', 'no-repo', 'blocked', 'unknown'] as const) {
+      const { out } = await statusJson({ checkout, gitRepo: () => gitRepo, originSync: () => 'current' });
+      expect(out).not.toHaveProperty('originSync');
+    }
+    const absent = await statusJson({
+      checkout: async () => ({ present: false, root: null }), originSync: () => 'current',
+    });
+    expect(absent.out).not.toHaveProperty('originSync');
+    const unreported = await statusJson({ checkout: async () => null, phmPublished: () => null, originSync: () => 'current' });
+    expect(unreported.out).not.toHaveProperty('originSync');
+    // The seam never fires without a resolved root or a working repo: a
+    // throwing dep proves the gated paths never reach the probe.
+    const boom = () => { throw new Error('originSync must not run without a working checkout repo'); };
+    for (const deps of [
+      { checkout: async () => ({ present: false as const, root: null }), gitRepo: () => 'ok' as const },
+      { checkout: async () => ({ present: true as const, root: null }), gitRepo: () => 'ok' as const },
+      { checkout: async () => ({ present: true as const, root: '/co' }), gitRepo: () => 'unsafe' as const },
+    ]) {
+      const { code, out } = await statusJson({ ...deps, originSync: boom });
+      expect(code).toBe(0);
+      expect(out).not.toHaveProperty('originSync');
+    }
+  });
+
+  it('prints the originSync clause per verdict in text mode', async () => {
+    const run = async (originSync: 'current' | 'stale' | 'unknown',
+      checkout: { present: boolean; root: string | null } | null = { present: true, root: '/work/phantom' }) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], {
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}),
+          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => originSync, disk: () => 80_000_000_000,
+        })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const current = await run('current');
+    expect(current).toContain('`origin/master` ref matches the master head');
+    const stale = await run('stale');
+    expect(stale).toContain('`origin/master` ref is absent or behind');
+    expect(stale).toContain('git fetch origin');
+    expect(stale).toContain('verify-changed.mjs');
+    const unknown = await run('unknown');
+    expect(unknown).toContain('freshness could not be checked');
+    // The clause stays silent when the field is absent — no checkout or no
+    // working repo means no tracking ref to read, so nothing prints even
+    // if a verdict arrived.
+    const absent = await run('stale', { present: false, root: null });
+    expect(absent).not.toContain('`origin/master` ref');
+    expect(absent).not.toContain('git fetch origin');
+  });
+
+  it('names the fetch fix in nextStep only on a proven stale tracking ref', async () => {
+    // originSync slots after the push-auth fix — push auth is configured
+    // at the doc's clone step while freshness bites at verify time — and
+    // before the memory/disk environmental tier.
+    expect((await statusJson({ checkout, originSync: () => 'stale' })).out['nextStep'])
+      .toContain('git fetch origin');
+    expect((await statusJson({ checkout, originSync: () => 'stale' })).out['nextStep'])
+      .toContain('Fetch upstream');
+    // 'current' and 'unknown' name no blocker — the ref is proven fresh or
+    // the check could not complete, and an unreported field never
+    // invents one.
+    expect((await statusJson({ checkout, originSync: () => 'current' })).out['nextStep']).toBeNull();
+    expect((await statusJson({ checkout, originSync: () => 'unknown' })).out['nextStep']).toBeNull();
+    // The credential fix still leads: push auth is configured before
+    // verify-changed ever runs, so `gh auth setup-git` outranks the
+    // freshness fetch when both are missing.
+    expect((await statusJson({ checkout, pushAuth: () => 'missing', originSync: () => 'stale' })).out['nextStep'])
+      .toContain('push authentication');
+    // And the freshness fix leads the environmental tier: `git fetch
+    // origin` is a seconds-scale unblock while memory pressure and low
+    // disk are the slower machine fixes.
+    expect((await statusJson({ checkout, originSync: () => 'stale', memory: () => ({ freePercent: 3, swapGb: 18, pressureLevel: 4 }) })).out['nextStep'])
+      .toContain('git fetch origin');
+  });
+
+  it('does not run the originSync probe on join or leave', async () => {
+    // originSync is a status-only read: the public-session verbs never
+    // spawn `git rev-parse` or `git ls-remote`, so a throwing seam would
+    // surface if either reached.
+    const boom = () => { throw new Error('originSync must not run on join/leave'); };
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { originSync: boom })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { originSync: boom })).toBe(0);
     } finally { vi.restoreAllMocks(); }
   });
 });
@@ -3559,7 +3800,7 @@ describe('phm node contributor status --json verdict coverage in the contributor
       'checkout', 'disk', 'forkRemote', 'ghAuth', 'ghFork', 'ghScopes',
       'git', 'gitIdentity', 'gitRepo', 'gitSigning', 'gitVersion', 'githubApi', 'githubGit',
       'installedClis', 'localNodes', 'memory', 'nextStep', 'npm', 'npmRegistry',
-      'phm', 'providerSignIn', 'pushAuth', 'runtime', 'upstreamRemote',
+      'originSync', 'phm', 'providerSignIn', 'pushAuth', 'runtime', 'upstreamRemote',
     ]);
     for (const doc of ['add-a-computer.md', 'CONTRIBUTE-WITH-AN-AGENT.md']) {
       const text = readFileSync(new URL(`../docs/${doc}`, import.meta.url), 'utf8');

@@ -121,7 +121,7 @@ export const CONTRIBUTOR_WORK_COMMAND = 'phm fleet supply --contributor --json';
  *  for the planned enrollment, but it also emits the runtime, phm-drift,
  *  local-node, installed-CLI, git, git-identity, npm, registry-route,
  *  github-route, gh, fork, provider sign-in, checkout, repo-access,
- *  fork-remote, push-auth, disk and memory verdicts plus `nextStep`, the
+ *  fork-remote, push-auth, origin-sync, disk and memory verdicts plus `nextStep`, the
  *  single
  *  highest-priority missing prerequisite. The plan carries it as
  *  `readiness` — the bare plan is the first surface a contributor lands on,
@@ -804,6 +804,46 @@ export function contributorUpstreamRemote(remoteV: string): ContributorUpstreamR
   return 'missing';
 }
 
+/** status's origin-sync verdict — whether the checkout's local
+ *  `refs/remotes/origin/master` tracking ref matches the master head the
+ *  `origin` remote currently serves. Every remote verdict upstreamRemote,
+ *  forkRemote and pushAuth report is config or access evidence, and all
+ *  of them can pass on a clone nobody has fetched since it was made —
+ *  `node scripts/verify-changed.mjs` then anchors its merge-base diff,
+ *  its authority-drift "current master" rerun and its
+ *  `git archive origin/master` materialization on whatever `origin/master`
+ *  pointed at when the clone ran, and the doc's "rebase onto
+ *  origin/master" advice rebases onto that same stale ref while every
+ *  probe stays green. 'current' means the two shas match — the tracking
+ *  ref is exactly what `git fetch origin` would write; 'stale' means the
+ *  local ref is absent — a single-branch or topic-branch clone that
+ *  never fetched master — or names a different commit than the remote
+ *  head, so `git fetch origin` is the fix; 'unknown' means the remote
+ *  head could not be read — the ls-remote did not complete or the remote
+ *  advertised no `refs/heads/master` — never a verdict either way. The
+ *  comparison is sha equality only: a behind-count needs objects a
+ *  status read does not fetch, and an ahead-of-remote local ref (a
+ *  manually moved tracking ref) reads 'stale' too since `git fetch
+ *  origin` rewrites it either way. Reported only beside a present
+ *  checkout whose gitRepo verdict read 'ok': every other state has no
+ *  repository the reads can run in, so the field stays absent. */
+export type ContributorOriginSyncVerdict = 'current' | 'stale' | 'unknown';
+
+/** Project the two sha reads to status's origin-sync verdict. `local` is
+ *  the checkout's `refs/remotes/origin/master` sha — null when the ref is
+ *  absent (a clone that never fetched master) — and `remote` is the
+ *  master head `git ls-remote origin refs/heads/master` advertised —
+ *  null when the remote answered without that ref or the read did not
+ *  complete. Only sha equality proves 'current': a proven mismatch or
+ *  an absent local ref is 'stale', and a remote head that cannot be
+ *  vouched for is 'unknown', never a guessed sync state. Pure — the
+ *  CLI's probe supplies both shas. */
+export function contributorOriginSync(local: string | null, remote: string | null): ContributorOriginSyncVerdict {
+  if (remote === null) return 'unknown';
+  if (local === null) return 'stale';
+  return local === remote ? 'current' : 'stale';
+}
+
 /** The transport a fork push url speaks, for the push-auth probe's choice
  *  of check: 'https' covers `https?://` spellings (the documented
  *  `git remote add fork https://github.com/<you>/phantom.git` path, whose
@@ -1273,6 +1313,11 @@ export interface ContributorReadiness {
    *  field means "no fork push target, or the check never ran", never a
    *  verdict. */
   pushAuth?: ContributorPushAuthVerdict;
+  /** The origin tracking-ref freshness verdict — emitted only when the
+   *  checkout resolved a present root AND gitRepo read 'ok', so an absent
+   *  field means "no repository git will operate in, or the check never
+   *  ran", never a verdict. */
+  originSync?: ContributorOriginSyncVerdict;
   checkout?: ContributorCheckout | null;
   /** The checkout repo-access verdict — emitted only when the checkout
    *  resolved a present root, so an absent field means "no checkout to
@@ -1338,7 +1383,10 @@ export interface ContributorReadiness {
  *  not a fork — the fork remote is the local half of
  *  that push — the remote
  *  `git push fork` names — push auth is the credential half of the same
- *  push, memory is the headroom `npm ci` and the test suites need on the
+ *  push, origin sync is the freshness half of the fetch side — the
+ *  tracking ref verify-changed's merge-base diff and the doc's rebase
+ *  advice anchor on, which every remote verdict can pass stale — memory
+ *  is the headroom `npm ci` and the test suites need on the
  *  same machine — transient pressure a joined node would hold
  *  memory-pressure under the same floor, and the quicker of the two
  *  environmental fixes since closing an app beats reclaiming gigabytes —
@@ -1346,7 +1394,8 @@ export interface ContributorReadiness {
  *  against the checkout's declared version, or the latest published
  *  release when no checkout target exists — is the freshness check that
  *  catches a stale CLI last. Only a positive 'missing',
- *  'absent', 'low', 'unreachable', 'pressure' or 'behind' verdict blocks —
+ *  'absent', 'low', 'unreachable', 'pressure', 'behind' or 'stale'
+ *  verdict blocks —
  *  'unknown' and unreported fields never do, because a check that could
  *  not run is not a
  *  defect to fix. Pure: verdicts in, one fix string or null out; the caller
@@ -1444,6 +1493,13 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   // paths since the verdict does not say which transport the remote
   // speaks.
   if (v.pushAuth === 'missing') return 'Configure git push authentication for the fork remote — `gh auth setup-git` after `gh auth login` for an https remote, or an ssh-agent/deploy key for an ssh remote — `git push fork` cannot authenticate without it (docs/CONTRIBUTE-WITH-AN-AGENT.md).';
+  // The freshness half of the same fetch side: every remote verdict can
+  // pass on a clone nobody has fetched since it was made, and a stale
+  // `origin/master` silently corrupts verify-changed's merge-base diff,
+  // its authority-drift "current master" rerun and the doc's rebase
+  // advice — one `git fetch origin` fixes it, so it leads the
+  // environmental tier.
+  if (v.originSync === 'stale') return 'Fetch upstream — this checkout\'s `origin/master` ref is absent or behind the master head `git fetch origin` would write, so `verify-changed.mjs`\'s merge-base diff, its authority-drift "current master" rerun and the doc\'s "rebase onto origin/master" advice all read stale history; inside the checkout run `git fetch origin` (docs/CONTRIBUTE-WITH-AN-AGENT.md).';
   // Memory pressure is transient — closing an app relieves it in seconds —
   // so it leads the disk fix: both are the machine-headroom tier `npm ci`
   // and the test suites consume, and the quicker unblock names first. The
