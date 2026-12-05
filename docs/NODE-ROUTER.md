@@ -618,7 +618,15 @@ operational failure about the registry. A verb missing its required `--owner` na
 the store already knows — the scopes present, or the `phm node join --owner
 <scope>` that creates the first on an empty store (with `--watch` on the
 standalone registry, so that first join keeps the session live) — instead of
-a bare "add --owner" dead end.
+a bare "add --owner" dead end. The read verbs (`status`, `list`, `result`)
+resolve an absent `--owner` to the store's one known scope instead of
+refusing: a store that knows exactly one owner scope has no ambiguity to
+guard, so the single-machine contributor's every status, list and result
+reads that scope without re-typing what join printed — the scoped view
+filters to it exactly as an explicit flag would. Several known scopes stay
+ambiguous and keep the refusal, and the write verbs (`join`, `enqueue`,
+`withdraw`) always require the flag — a defaulted scope could file work
+under the wrong owner's queue.
 
 ## Version drift
 

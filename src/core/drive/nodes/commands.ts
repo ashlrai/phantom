@@ -328,13 +328,33 @@ function missingOwnerFix(verb: string, scopes: string[] | null, pooled: boolean)
 }
 
 /** --owner stays required on the scoped verbs; only an absent flag gets the
- * store-aware fix. Each call site keeps its own check order, so `enqueue`
- * still names --job before --owner. */
+ * store-aware fix. The read verbs resolve an absent flag through
+ * defaultOwnerScopes first, so this runs for them only when the store cannot
+ * prove exactly one scope. Each call site keeps its own check order, so
+ * `enqueue` still names --job before --owner. */
 function requireOwnerFlag(flags: Map<string, string>, nodes: DriveNodes, verb: string): void {
   if (!flags.has('--owner')) {
     const { scopes, pooled } = ownerScopeContext(nodes);
     throw new UsageError('missing-flag', '--owner is required.', missingOwnerFix(verb, scopes, pooled));
   }
+}
+
+/** The owner scopes an absent --owner resolves to on the read verbs (status,
+ * list, result): exactly one known scope, or requireOwnerFlag's store-aware
+ * refusal. Callers check flags.has('--owner') first so an explicit value keeps
+ * its own validation — needIdList's comma list for the view verbs, needId's
+ * single id for result. A store that knows exactly one owner scope has no
+ * ambiguity to guard: the single-machine contributor's every status, list
+ * and result would otherwise re-type the scope join printed, and the scoped
+ * view filters to that same scope either way — nothing another owner holds
+ * can appear. Every other absent-flag shape keeps the refusal: several known
+ * scopes are ambiguous, an empty store means join-first, and an unreadable
+ * store never invents a scope. Writes (join, enqueue, withdraw) never reach
+ * this — a defaulted scope could file work under the wrong owner's queue. */
+function defaultOwnerScopes(nodes: DriveNodes, verb: string): string[] {
+  const { scopes, pooled } = ownerScopeContext(nodes);
+  if (scopes !== null && scopes.length === 1) return scopes;
+  throw new UsageError('missing-flag', '--owner is required.', missingOwnerFix(verb, scopes, pooled));
 }
 
 /** Node ids this store holds — the same single snapshot read knownOwnerScopes
@@ -812,8 +832,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // Read-only: the owner reads back what a completed job answered, or the
       // live state while it is still pending or running. Never a fence.
       const jobId = needId(flags, '--job');
-      requireOwnerFlag(flags, nodes, 'result');
-      const owner = needId(flags, '--owner');
+      const owner = flags.has('--owner') ? needId(flags, '--owner') : defaultOwnerScopes(nodes, 'result')[0]!;
       const outcome = nodes.jobOutcome(jobId, owner);
       // A pending job — or a running one whose claim lapsed — is still
       // routable, so the plan already knows whether a live node can take it.
@@ -834,8 +853,8 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
     }
     case 'list':
     case 'status': {
-      requireOwnerFlag(flags, nodes, verb);
-      const view = nodes.view(needIdList(flags, '--owner'));
+      const owners = flags.has('--owner') ? needIdList(flags, '--owner') : defaultOwnerScopes(nodes, verb);
+      const view = nodes.view(owners);
       return { ...view, routes: routesWithJoinWatch(view.routes, opts.rejoinWatch === true) };
     }
     default: {
