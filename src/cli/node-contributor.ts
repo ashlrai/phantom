@@ -4,7 +4,7 @@ import { statfsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitVerdict, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitVersion, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
@@ -121,6 +121,18 @@ function planText(): string {
   ].join('\n');
 }
 
+/** What status's git probe reports: the presence verdict plus, when the
+ *  `git --version` spawn completed and its output parsed a release, the
+ *  version read that carries the documented `git switch` floor verdict.
+ *  `version` stays null on every leg that cannot name a release — a
+ *  missing/unknown verdict, the ENOENT allowlist fallback that proves the
+ *  binary exists without running it, or a `--version` output the parser
+ *  rejects — never a guessed version. */
+export interface ContributorGitProbe {
+  verdict: ContributorGitVerdict;
+  version: ContributorGitVersion | null;
+}
+
 export interface ContributorDeps {
   /** Test seam for status's local-registry read: this machine's standalone
    *  node records, or null when the registry does not report them — a
@@ -137,10 +149,14 @@ export interface ContributorDeps {
    *  advertise. Default: installedAgentClis over cliBinaryDeps. */
   installedClis?: () => string[];
   /** Test seam for status's git probe — the `git --version` verdict every
-   *  contribution path needs (`git clone`, branch, commit, push). Default:
-   *  probeGit over cliBinaryDeps, with a probe that cannot run degrading to
-   *  'unknown'. Status-only: join and leave never spawn it. */
-  git?: () => ContributorGitVerdict;
+   *  contribution path needs (`git clone`, branch, commit, push), widened
+   *  with the version read the real probe also returns so a stub can name
+   *  a `git switch` floor result; a bare verdict string reports presence
+   *  only and leaves gitVersion unreported, exactly like a probe whose
+   *  `--version` output did not parse. Default: probeGit over
+   *  cliBinaryDeps, with a probe that cannot run degrading to 'unknown'.
+   *  Status-only: join and leave never spawn it. */
+  git?: () => ContributorGitVerdict | ContributorGitProbe;
   /** Test seam for status's git-identity probe — the `git config --get
    *  user.name`/`user.email` verdict the first `git commit` needs, the one
    *  prerequisite clone, branch and push never check. Default:
@@ -479,16 +495,24 @@ async function probePublishedPhmVersion(): Promise<string | null> {
  *  the allowlisted install paths before 'missing', so a PATH-stripped agent
  *  session does not misreport an installed git as absent. A non-zero exit,
  *  a killed probe or any other spawn failure stays 'unknown' — the check
- *  could not complete, never a verdict either way. Status-only: join and
+ *  could not complete, never a verdict either way. The same spawn's stdout
+ *  feeds contributorGitVersion, so a completed `git --version` also carries
+ *  the release the documented `git switch` floor (2.23) is checked against —
+ *  the version read the `gitVersion` field reports beside the 'ok' verdict,
+ *  null on every leg that cannot name a release. Status-only: join and
  *  leave never spawn it. */
-function probeGit(deps: ProviderBinaryDeps): ContributorGitVerdict {
+function probeGit(deps: ProviderBinaryDeps): ContributorGitProbe {
+  const bare = (verdict: ContributorGitVerdict): ContributorGitProbe => ({ verdict, version: null });
   try {
-    const r = spawnSync('git', ['--version'], { stdio: 'ignore', timeout: 5_000 });
-    if (r.error === undefined) return r.status === 0 ? 'ok' : 'unknown';
-    if ((r.error as NodeJS.ErrnoException).code !== 'ENOENT') return 'unknown';
+    const r = spawnSync('git', ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 });
+    if (r.error === undefined) {
+      if (r.status !== 0) return bare('unknown');
+      return { verdict: 'ok', version: contributorGitVersion(r.stdout ?? '') };
+    }
+    if ((r.error as NodeJS.ErrnoException).code !== 'ENOENT') return bare('unknown');
     const executable = deps.executable ?? executableFile;
-    return binaryCandidates('git', deps).some(executable) ? 'ok' : 'missing';
-  } catch { return 'unknown'; }
+    return bare(binaryCandidates('git', deps).some(executable) ? 'ok' : 'missing');
+  } catch { return bare('unknown'); }
 }
 
 /** status's git-identity probe: `git --version` proves the binary runs, but
@@ -1283,9 +1307,18 @@ function installedClisLine(installedClis: readonly string[] | undefined): string
  *  branch, commit and push — yet the other status probes (gh sign-in,
  *  provider sign-ins, installed CLIs) can all pass on a machine with no git.
  *  'missing' names the install fix outright; 'unknown' is a check that could
- *  not complete, never a verdict either way. */
-function gitLine(git: ContributorGitVerdict): string {
-  if (git === 'ok') return ' Git is installed on this machine — clone, branch and push are ready for every contribution path.';
+ *  not complete, never a verdict either way. A reported gitVersion names the
+ *  `git --version` release beside the 'ok' verdict, and `supportsSwitch:false`
+ *  — below the documented 2.23 floor `git switch` needs — appends the
+ *  `git checkout -b` spelling the doc already gives, so the branch step never
+ *  dead-ends on a spelling this install lacks. */
+function gitLine(git: ContributorGitVerdict, gitVersion?: ContributorGitVersion): string {
+  if (git === 'ok') {
+    const version = gitVersion === undefined ? '' : ` ${gitVersion.version}`;
+    const switchNote = gitVersion !== undefined && !gitVersion.supportsSwitch
+      ? ' `git switch` needs git 2.23+, which this install is below — use `git checkout -b` for the branch step (the doc\'s named equivalent).' : '';
+    return ` Git${version} is installed on this machine — clone, branch and push are ready for every contribution path.${switchNote}`;
+  }
   if (git === 'missing') return ' Git is not installed on this machine — every contribution path starts with `git clone`; install git, then re-run status.';
   return ' Git could not be checked — install it if it is missing; every contribution path needs `git clone`, branch and push.';
 }
@@ -1699,10 +1732,18 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // proof every contribution path's first step — clone — can run, and the
   // only tool the sign-in and CLI probes do not already imply. A probe that
   // cannot run degrades to 'unknown', never a crash: status reports, it does
-  // not gate. join and leave never spawn it.
-  const git = v === 'status'
+  // not gate. join and leave never spawn it. The probe's object form also
+  // carries the `git --version` release — the documented `git switch` floor
+  // (2.23) check the `gitVersion` field reports — while a stubbed bare
+  // verdict string reports presence only and leaves it unreported, the same
+  // absent-on-unparsed rule a `--version` output the parser rejects follows.
+  const gitProbe = v === 'status'
     ? (deps.git ?? (() => probeGit(deps.cliBinaryDeps ?? {})))()
     : undefined;
+  const git = gitProbe === undefined ? undefined
+    : typeof gitProbe === 'string' ? gitProbe
+    : gitProbe.verdict;
+  const gitVersion = gitProbe !== undefined && typeof gitProbe === 'object' ? (gitProbe.version ?? undefined) : undefined;
   // status alone also pays the git-identity probe: presence is not
   // readiness — `git config --get user.name`/`user.email` is the identity
   // the first `git commit` needs, the one prerequisite clone, branch and
@@ -1977,6 +2018,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(localNodes === undefined ? {} : { localNodes: localNodes === null ? null : [...localNodes] }),
     ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }),
     ...(git === undefined ? {} : { git }),
+    ...(gitVersion === undefined ? {} : { gitVersion }),
     ...(gitIdentity === undefined ? {} : { gitIdentity }),
     ...(npm === undefined ? {} : { npm }),
     ...(npmRegistry === undefined ? {} : { npmRegistry }),
@@ -1995,7 +2037,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(pushAuth === undefined ? {} : { pushAuth }),
     ...(disk === undefined ? {} : { disk }),
     ...(nextStep === undefined ? {} : { nextStep }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${npmLine(npm)}${npmRegistryLine(npmRegistry)}${githubGitLine(githubGit)}${githubApiLine(githubApi)}${ghAuthLine(ghAuth ?? 'unknown')}${ghScopesLine(ghScopes)}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${upstreamRemoteLine(upstreamRemote)}${forkRemoteLine(forkRemote)}${pushAuthLine(pushAuth)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown', gitVersion)}${gitIdentityLine(gitIdentity ?? 'unknown')}${npmLine(npm)}${npmRegistryLine(npmRegistry)}${githubGitLine(githubGit)}${githubApiLine(githubApi)}${ghAuthLine(ghAuth ?? 'unknown')}${ghScopesLine(ghScopes)}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${upstreamRemoteLine(upstreamRemote)}${forkRemoteLine(forkRemote)}${pushAuthLine(pushAuth)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }
