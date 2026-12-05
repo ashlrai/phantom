@@ -57,7 +57,7 @@ describe('status/list unverified advertised caps', () => {
         { store, phmVersion: version, cliBinaryDeps: binaries('codex'), providerStates: () => [] })).toBe(0);
       lines.length = 0;
       expect(await cmdNodeFleet('status', ['--owner', 'acme'],
-        { store, phmVersion: version, cliBinaryDeps: binaries('codex') })).toBe(0);
+        { store, phmVersion: version, cliBinaryDeps: binaries('codex'), providerStates: () => [] })).toBe(0);
       const text = lines.at(-1)!;
       expect(nodeLine(text, 'a')).toContain('caps=aider,build,phm-3.30.89 unverified-caps=aider');
       expect(nodeLine(text, 'b')).toContain('caps=codex,custom-lane,phm-3.30.89');

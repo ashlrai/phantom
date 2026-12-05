@@ -98,7 +98,19 @@ is installed, so install it or rejoin without the cap. `phm node status` and
 `phm node list` re-run the same file-presence check on every read and tag the
 node's line `unverified-caps=<cap>` for any advertised agent CLI still missing
 a binary — a cap installed (or removed) after the join reads correctly, and
-the `--json` view stays the plain caps list. `phm nodes` applies the same
+the `--json` view stays the plain caps list. The same two verbs re-run each
+advertised provider lane's sign-in check on every read — the exit-code-only
+status command the join's `providerSignIn` probe runs, paid only for the
+providers the advertised caps name — and tag the node's line
+`signed-out-caps=<cap>` for any cap whose provider CLI now reports signed
+out, naming that provider's login command (`codex login`, `claude auth
+login`): caps are frozen at join and no beat re-probes them, so a codex or
+claude lane advertised while signed in would otherwise keep reading ready
+while its jobs fail at run time. The fix is the provider's own login on this
+machine — the advertised caps serve again the moment it signs in, no
+re-join — and a check that could not complete (`unknown`) or found no binary
+(`absent`, the `unverified-caps=` case) never marks; the `--json` view stays
+the plain caps list there too. `phm nodes` applies the same
 check to this computer's row (`unverified caps <cap>`), including under
 `--can-take`; a peer's caps are checked on that computer by `phm nodes doctor`,
 never against this machine's filesystem.

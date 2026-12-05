@@ -212,6 +212,22 @@ export function providerLaneCap(cap: string): NodeProvider | null {
   return isNodeProvider(cap) ? cap : packCapProvider(cap);
 }
 
+/** The advertised caps a dead provider sign-in strands — each cap naming (via
+ * `providerLaneCap`, so a provider-suffixed pack cap counts exactly like the
+ * lane it runs) a provider in `signedOut`, the set whose own sign-in check
+ * read the CLI's refusal. Caps naming no provider binary never mark;
+ * sorted, deduped. contributor status's `signedOutLanes` and the standalone
+ * node status's `signed-out-caps=` annotation share this one rule so both
+ * surfaces name the same stranded caps for the same verdicts. */
+export function signedOutProviderCaps(caps: readonly string[], signedOut: ReadonlySet<NodeProvider>): string[] {
+  const out = new Set<string>();
+  for (const cap of caps) {
+    const provider = providerLaneCap(cap);
+    if (provider !== null && signedOut.has(provider)) out.add(cap);
+  }
+  return [...out].sort();
+}
+
 /**
  * Advertised caps that name a known agent CLI with no executable binary at
  * the allowlisted install locations — the explicit `--caps` honesty check.

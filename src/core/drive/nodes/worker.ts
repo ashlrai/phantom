@@ -36,10 +36,16 @@ export interface ProviderProbe {
  * commands, same timeout and env, but keeps every provider's verdict instead of
  * dropping each non-ok lane. The join reply uses it to name a CLI that is
  * installed but not signed in (the most common first-run gap) instead of letting
- * "no sign-ins detected" read as "nothing installed". */
-export function probeProviderStates(run: typeof spawnSync = spawnSync, binaryDeps: ProviderBinaryDeps = {}): ProviderProbe[] {
+ * "no sign-ins detected" read as "nothing installed". `providers` narrows the
+ * probe to the providers a caller actually needs verdicts for — the node
+ * status's advertised-cap check pays only for the providers its caps name. */
+export function probeProviderStates(
+  run: typeof spawnSync = spawnSync,
+  binaryDeps: ProviderBinaryDeps = {},
+  providers: readonly NodeProvider[] = NODE_PROVIDERS,
+): ProviderProbe[] {
   const statusArgs: Record<NodeProvider, string[]> = { codex: ['login', 'status'], claude: ['auth', 'status', '--json'] };
-  return NODE_PROVIDERS.map(provider => {
+  return providers.map(provider => {
     const binary = resolveProviderBinary(provider, binaryDeps);
     if (binary === null) return { provider, binary: null, signIn: 'absent' as const };
     const result = run(binary, statusArgs[provider], { timeout: 5000, stdio: 'ignore', shell: false,

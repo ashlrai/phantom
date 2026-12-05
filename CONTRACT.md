@@ -3055,16 +3055,24 @@ runner-declared and unchecked. `providerLaneCap(cap) => NodeProvider | null`
 maps a cap to the provider CLI it executes — the lane itself or a provider
 pack — or null; the standalone `phm node join --caps` pays the per-provider
 sign-in probe (`providerSignIn` in the reply) only when an advertised cap
-maps to one. The allowlist covers macOS and
+maps to one. `signedOutProviderCaps(caps, signedOut) => string[]` names the
+advertised caps whose provider — through the same `providerLaneCap` mapping —
+is in the `signedOut` provider set, sorted and deduped; contributor status's
+`signedOutLanes` and `phm node status`/`list`'s `signed-out-caps=` annotation
+share it so both surfaces strand the same caps for the same verdicts. The
+allowlist covers macOS and
 user-level locations first, then version-manager shims and Linux system
 locations (`/usr/bin`, `/bin`, `/snap/bin`); appended locations only resolve
 when nothing earlier exists. `provider-binary.ts` also exports
 `PROVIDER_LOGIN_COMMANDS`, the login command each sign-in-probed provider's
 own CLI documents. `worker.ts` adds
 `probeProviderBinaries(run?, deps?) => ProviderBinaries`,
-`probeProviderStates(run?, deps?) => ProviderProbe[]` — the same exit-code-only
+`probeProviderStates(run?, deps?, providers?) => ProviderProbe[]` — the same
+exit-code-only
 sign-in probe kept per provider (`signIn` `ok`/`failed`/`unknown`/`absent`,
-`binary` the resolved path or null) so the bare `phm node join` reply can name
+`binary` the resolved path or null), narrowed to `providers` when given so a
+caller pays only for the providers it needs verdicts for, so the bare
+`phm node join` reply can name
 an installed CLI whose sign-in check did not pass —
 `classifyRunnerReply(code, fenced, stdout)`, `PACK_FAILURE_LIMIT` (2), and an
 optional third `binaryDeps` argument to `probeNodeLanes`. `NodeRunnerRequest` gains

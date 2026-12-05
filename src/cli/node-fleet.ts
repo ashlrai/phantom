@@ -2,7 +2,7 @@
 import { statfsSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import type { NodesStore, RouteAssignment } from '../core/drive/nodes/index.js';
-import { PROVIDER_LOGIN_COMMANDS, providerLaneCap, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
+import { PROVIDER_LOGIN_COMMANDS, providerLaneCap, signedOutProviderCaps, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import type { ProviderProbe } from '../core/drive/nodes/worker.js';
 import { UsageError, joinHintCommand, knownOwnerScopes, nodeFleetListItems, ownerScopesFromState, parseNodeFleetFlags, runNodeFleet } from '../core/drive/nodes/commands.js';
 import { nodeSampleHostId } from '../core/drive/nodes/capacity-sample.js';
@@ -11,7 +11,7 @@ import { validId, type NodeAuth, type NodesState } from '../core/drive/nodes/sta
 import type { GhAuthVerdict } from '../core/drive/nodes/auth-probe.js';
 import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtime.js';
 import { isVersionCap, type SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
-import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND, contributorDisk, contributorMemory, type ContributorDisk, type ContributorMemory } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND, contributorDisk, contributorMemory, contributorProviderSignIn, type ContributorDisk, type ContributorMemory } from '../core/drive/nodes/contributor.js';
 import { readPlatformHostHeadroom, type HostHeadroom } from '../core/run/host-headroom.js';
 import type { LocalLaneJoinReport, LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
@@ -60,13 +60,14 @@ export interface NodeFleetDeps {
    * naming a provider lane pays the per-provider sign-in check providerStates
    * details. */
   providerLanes?: () => string[];
-  /** Test seam for the join's per-provider sign-in detail — the verdicts
-   * behind the lane probe that name an installed CLI whose sign-in check did
-   * not pass; defaults to this machine's real probe. Consulted on a bare
-   * join and on an explicit --caps that names a provider lane (codex, claude
-   * or a provider pack cap); an injected providerLanes without this seam
-   * reports no detail, the same "machine probe stubbed" boundary
-   * installedClis follows. */
+  /** Test seam for the per-provider sign-in probe — the verdicts behind the
+   * lane probe that name an installed CLI whose sign-in check did not pass;
+   * defaults to this machine's real probe. Consulted on a bare join, on an
+   * explicit --caps that names a provider lane (codex, claude or a provider
+   * pack cap), and on status/list when an advertised cap names one — the
+   * signed-out-caps annotation re-runs the same live check; an injected
+   * providerLanes without this seam reports no detail, the same "machine
+   * probe stubbed" boundary installedClis follows. */
   providerStates?: () => ProviderProbe[];
   /** Test seam for the bare join's installed-agent-CLI probe (file presence at
    * allowlisted paths only — no execution, no sign-in check, no credential
@@ -338,6 +339,57 @@ function statusUnverifiedCaps(
   return out.size > 0 ? out : undefined;
 }
 
+/** nodeId -> advertised caps whose provider sign-in reads 'failed' on this
+ * machine — the live half of the honesty check `unverifiedCaps` runs for a
+ * missing binary. Caps are frozen at join and no beat re-probes them, so a
+ * node that joined (or re-joined) while codex/claude was signed in keeps the
+ * lane advertised after the provider signs out or its token dies: jobs
+ * requiring the cap still route to it and the provider CLI refuses at run
+ * time — the same dishonest-capacity class `unverified-caps=` names. Status
+ * re-runs the join's own exit-code-only probe (allowlisted binaries, status
+ * commands, no credential reads), projected through contributorProviderSignIn
+ * so this surface and contributor status's `signedOutLanes` spell the same
+ * verdicts. One probe covers every node's caps and only providers an
+ * advertised cap names are ever spawned — build/gh/pack/custom caps cost
+ * nothing, and a scope with no provider caps never pays the probe at all.
+ * 'ok' serves, 'unknown' is a check that could not complete and 'absent' is
+ * the missing-binary case `unverifiedCaps` already names, so none of them
+ * mark — unknown stays unknown, never a guessed stale lane. A standalone
+ * registry only ever holds this machine's nodes, so the verdict is exact.
+ * Returns undefined when nothing is signed out so callers can omit the
+ * annotation entirely. */
+async function statusSignedOutCaps(
+  nodes: readonly { nodeId?: unknown; caps?: unknown }[],
+  states: (() => ProviderProbe[]) | undefined,
+): Promise<Map<string, string[]> | undefined> {
+  const capsByNode = new Map<string, string[]>();
+  const needed = new Set<NodeProvider>();
+  for (const n of nodes) {
+    if (typeof n.nodeId !== 'string' || !Array.isArray(n.caps)) continue;
+    const caps = n.caps.filter((c): c is string => typeof c === 'string');
+    capsByNode.set(n.nodeId, caps);
+    for (const cap of caps) {
+      const provider = providerLaneCap(cap);
+      if (provider !== null) needed.add(provider);
+    }
+  }
+  if (needed.size === 0) return undefined;
+  const probes = states !== undefined ? states()
+    : (await import('../core/drive/nodes/worker.js')).probeProviderStates(undefined, undefined, [...needed]);
+  const signIn = contributorProviderSignIn(probes);
+  const signedOut = new Set<NodeProvider>();
+  for (const provider of needed) {
+    if (signIn[provider] === 'signed-out') signedOut.add(provider);
+  }
+  if (signedOut.size === 0) return undefined;
+  const out = new Map<string, string[]>();
+  for (const [nodeId, caps] of capsByNode) {
+    const marked = signedOutProviderCaps(caps, signedOut);
+    if (marked.length > 0) out.set(nodeId, marked);
+  }
+  return out.size > 0 ? out : undefined;
+}
+
 function text(verb: string, out: Record<string, unknown>, notes?: {
   rejoin?: ReadonlyMap<string, string>;
   drift?: SelfUpdatePlan;
@@ -345,6 +397,10 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   planEmpty?: string;
   /** nodeId -> advertised agent-CLI caps with no binary on this machine, live-checked. */
   unverifiedCaps?: ReadonlyMap<string, readonly string[]>;
+  /** nodeId -> advertised caps whose provider sign-in reads 'failed' on this
+   * machine, live-probed — the sign-in half of the unverifiedCaps honesty
+   * check. */
+  signedOutCaps?: ReadonlyMap<string, readonly string[]>;
   /** nodeId -> the beat --watch command restoring routing for a session-live
    * node whose heartbeat went stale; absent entries still mark heartbeat-stale
    * on the node line, only the command is omitted. */
@@ -684,6 +740,24 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       const caps = notes?.unverifiedCaps?.get(nodeId);
       return caps !== undefined && caps.length > 0 ? ` unverified-caps=${caps.join(',')}` : '';
     };
+    // The join's providerSignIn warning is the same one-shot class: caps are
+    // frozen at join and no beat re-probes a provider's sign-in, so a node
+    // that joined while codex/claude was signed in keeps advertising the lane
+    // after the CLI signs out — jobs requiring it route here and fail at run
+    // time. Status re-runs the provider's own status command live and names
+    // the stranded caps plus each dead sign-in's login fix. Unlike the gh
+    // auth clause there is no beat to re-report: the fix is the provider's
+    // own login on this machine, and the advertised caps serve again the
+    // moment it signs in — no re-join. Text only like the other notes.
+    const signedOutFor = (nodeId: string): string => {
+      const caps = notes?.signedOutCaps?.get(nodeId);
+      if (caps === undefined || caps.length === 0) return '';
+      const providers = [...new Set(
+        caps.map(cap => providerLaneCap(cap)).filter((p): p is NodeProvider => p !== null),
+      )].sort();
+      const fixes = providers.map(p => `${p} is not signed in — run \`${PROVIDER_LOGIN_COMMANDS[p]}\` here`).join('; ');
+      return ` signed-out-caps=${caps.join(',')} — ${fixes}; jobs requiring those caps fail until the provider signs in (the caps serve again without re-joining)`;
+    };
     // A session-live node whose heartbeat aged past the router's freshness
     // window (claim renewals keep expiresAt fresh without beating) reads
     // `live (heartbeat stale)` — the same verdict an empty pull names — and
@@ -709,7 +783,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         : ` — gh auth unverified: gh jobs route only while ${cmd} reports ok; install gh and run \`gh auth login\` if needed`;
     };
     const lines = [`Owner scope: ${scope}`,
-      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${n.usage ?? 'unknown'} auth=${n.auth} slots=${n.slots ?? 'unbounded'}${n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${unverifiedFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}`),
+      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${n.usage ?? 'unknown'} auth=${n.auth} slots=${n.slots ?? 'unbounded'}${n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${unverifiedFor(n.nodeId)}${signedOutFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}`),
       ...jobs.map(j => {
         // A secrets job awaiting a taker — pending, or running on a claim no
         // live session can act on — completes only through a manual pull, so
@@ -1718,6 +1792,17 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const unverifiedCaps = !json && (verb === 'status' || verb === 'list') && Array.isArray(out['nodes'])
       ? statusUnverifiedCaps(out['nodes'] as { nodeId?: unknown; caps?: unknown }[], deps.cliBinaryDeps ?? {}, unverifiedCliCaps)
       : undefined;
+    // status/list re-check advertised provider lanes against this machine's
+    // sign-in probes, live — caps are frozen at join and no beat re-probes
+    // them, so a provider that signed out (or whose token died) after the
+    // join would keep reading ready while its jobs fail at run time. The
+    // same exit-code-only probe the join's providerSignIn and contributor
+    // status's signedOutLanes run, narrowed to the providers the advertised
+    // caps actually name. Text only, like unverifiedCaps: --json consumers
+    // already get caps per node.
+    const signedOutCaps = !json && (verb === 'status' || verb === 'list') && Array.isArray(out['nodes'])
+      ? await statusSignedOutCaps(out['nodes'] as { nodeId?: unknown; caps?: unknown }[], deps.providerStates)
+      : undefined;
     // status/list mark a session-live node whose heartbeat aged past the
     // router's freshness window — `renew --watch` alone keeps expiresAt fresh
     // without beating, so the node reads live while the router offers it
@@ -1737,7 +1822,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const secretsJobs = !json && verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length > 0
       ? secretsJobNames(diagSnapshot)
       : undefined;
-    console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, staleBeats, authBeats, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
+    console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, signedOutCaps, staleBeats, authBeats, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
     if (joinWatch !== null) {
       // The join printed its session; now hold it live exactly like
       // `phm node beat --watch` — same loop, same fresh capacity/host-stats
