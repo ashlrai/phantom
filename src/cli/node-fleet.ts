@@ -1,5 +1,6 @@
 /** `phm node join|beat|enqueue|plan|pull|renew|complete|status|leave`: thin handlers over DriveNodes. */
-import { hostname } from 'node:os';
+import { statfsSync } from 'node:fs';
+import { homedir, hostname } from 'node:os';
 import type { NodesStore, RouteAssignment } from '../core/drive/nodes/index.js';
 import { PROVIDER_LOGIN_COMMANDS, providerLaneCap, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import type { ProviderProbe } from '../core/drive/nodes/worker.js';
@@ -10,7 +11,7 @@ import { validId, type NodeAuth, type NodesState } from '../core/drive/nodes/sta
 import type { GhAuthVerdict } from '../core/drive/nodes/auth-probe.js';
 import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtime.js';
 import { isVersionCap, type SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
-import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND, contributorDisk, type ContributorDisk } from '../core/drive/nodes/contributor.js';
 import type { LocalLaneJoinReport, LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
@@ -78,6 +79,15 @@ export interface NodeFleetDeps {
    * explicit --caps pays it — a bare join's lanes came from sign-in probes
    * that already required each binary. */
   cliBinaryDeps?: ProviderBinaryDeps;
+  /** Test seam for the standalone join reply's disk verdict — free bytes on
+   * the filesystem holding this machine's home directory, where the clone,
+   * node_modules, npm's cache and test artifacts land; defaults to a statfs
+   * of home (the same reader `phm node contributor status` and `phm nodes
+   * doctor` pay). Projected through contributorDisk, so a null or unusable
+   * reading reports verdict 'unknown', never a guessed number. Only the
+   * standalone join consults it — this machine is the node; a pool join
+   * delegates to cmdNodePool before this path runs. */
+  diskFree?: () => number | null;
 }
 
 
@@ -541,6 +551,17 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     const known = out['knownScopes'] as string[] | undefined;
     if (known !== undefined && known.length > 0) {
       lines.push(`This store also knows owner scopes: ${known.join(', ')} — jobs under them will not route to this node.`);
+    }
+    // A nearly-full home filesystem is the machine condition every other
+    // join verdict can pass without: the node joins and advertises fine,
+    // then holds 'disk-pressure' on its next capacity sample. 'low' names
+    // the fix while it is still cheap; 'ok' needs no line and 'unknown' is
+    // a measurement that could not run — the --json reply carries the
+    // verdict either way.
+    const disk = out['disk'] as ContributorDisk | undefined;
+    if (disk?.verdict === 'low') {
+      const gb = disk.freeBytes === null ? null : Math.round(disk.freeBytes / 1e8) / 10;
+      lines.push(`Free disk on this machine's home filesystem is only about ${gb} GB — below the ${CONTRIBUTOR_MIN_FREE_DISK_BYTES / 1e9} GB floor the node pool holds jobs under; free space before jobs fill it (the node would hold disk-pressure on its next capacity sample).`);
     }
     // A join that advertises no work lanes — caps carrying only the
     // phm-<version> build stamp, or none at all — produces a node no
@@ -1130,6 +1151,20 @@ export async function localLaneNodeReports(plan: Pick<OmlxLanePlan, 'caps' | 'ba
   } catch { return { nodes: [], joins: [] }; }
 }
 
+/** The standalone join reply's disk reading: statfs of the home directory —
+ *  the filesystem the clone, node_modules, npm's cache and test artifacts
+ *  land on — the same probe `phm node contributor status` runs. A statfs
+ *  that cannot run (an unresolvable home, a filesystem that refuses the
+ *  call) or a reading that is not a usable byte count degrades to null,
+ *  the measurement's unknown state, never a guessed verdict. */
+function probeJoinDiskFree(): number | null {
+  try {
+    const disk = statfsSync(homedir());
+    const free = disk.bavail * disk.bsize;
+    return Number.isFinite(free) && free >= 0 ? free : null;
+  } catch { return null; }
+}
+
 export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleetDeps = {}): Promise<number> {
   // `--json` is a boolean flag and a standalone `--json` token can never be a
   // flag value (values starting with `--` are refused), so argv alone proves
@@ -1544,6 +1579,15 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       const joinedOwners = out['owners'] as string[];
       const otherScopes = (knownOwnerScopes(drive) ?? []).filter(s => !joinedOwners.includes(s));
       if (otherScopes.length > 0) out['knownScopes'] = otherScopes;
+      // Disk is the one machine-readiness signal the join reply used to omit:
+      // ghAuth, providerSignIn, unverifiedCaps and the lane reports each name
+      // a condition that keeps advertised caps from serving jobs, and free
+      // space is the same class — below the pool's floor the node would hold
+      // 'disk-pressure' on its next capacity sample. Reported in the same
+      // {freeBytes, verdict} shape `phm node contributor status` emits so
+      // --json consumers read one contract; statfs is paid once at join and
+      // never refuses it — an unreadable filesystem reports 'unknown'.
+      out['disk'] = contributorDisk((deps.diskFree ?? probeJoinDiskFree)());
     }
     // complete closes the manual claim loop pull opened; name the pull that
     // asks for the next job on the still-live session, the same way join

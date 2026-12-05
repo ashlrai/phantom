@@ -133,6 +133,12 @@ The reply also reports `lanes` in `--json` — the advertised caps minus the
 `phm-<version>` build stamp, the same lane list `phm node status` shows — so
 `lanes: []` means the node took no work lanes at all and only jobs with no
 `--requires` can route to it; text mode says so as the reply's last line.
+The reply also reports `disk` in `--json` — this machine's home filesystem
+free-space verdict (`freeBytes`, `verdict` `ok`, `low` or `unknown`), the
+same statfs `phm node contributor status` and `phm nodes doctor` run: below
+the 20 GB floor a joined node would hold `disk-pressure` on its next
+capacity sample, so a `low` verdict names the free-space fix in text mode
+instead of letting the first held beat discover it.
 
 A computer serving a local model through oMLX needs no `--caps` entry: opt in
 with `local-lanes.json` in the Phantom home — `~/.ashlr/local-lanes.json`, or
