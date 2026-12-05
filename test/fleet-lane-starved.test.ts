@@ -88,6 +88,20 @@ describe('readStarved', () => {
     expect(readStarved([input({ ready: 1 }), drained], {}, NOW).waiting_elsewhere).toBe(0);
   });
 
+  it('keeps an unknown held-or-drained total null even when no lane is starved', () => {
+    // ready:null means the queue read could not count the lane's READY rows —
+    // the held/drained total is unknown, not zero, and the starvation gate
+    // suppresses only a known count. Every lane unready also means nothing
+    // can prove starvation, so this is exactly the degraded-queue snapshot.
+    const held = input({ lane: 'devin', held: true, ready: null, target: null, running: null });
+    const read = readStarved([input({ ready: null }), held], {}, NOW);
+    expect(Object.values(read.lanes).some(row => row.starved)).toBe(false);
+    expect(read.lanes.devin).toMatchObject({ ready_rows: null, starved: false });
+    expect(read.waiting_elsewhere).toBeNull();
+    // A known held-lane count still gates to zero with nothing starved.
+    expect(readStarved([input({ ready: 1 }), input({ lane: 'devin', held: true, ready: 3 })], {}, NOW).waiting_elsewhere).toBe(0);
+  });
+
   it('does not call a lane starved while lane-open rows wait as open supply', () => {
     // The market may place unhinted READY rows on any lane, so a positive
     // open-row count means no lane is out of work — matching fleet unfed,
@@ -256,6 +270,33 @@ describe('lanes read: starved object', () => {
     });
     expect(snap.starved.lanes.claude).toMatchObject({ free_slots: 8, ready_rows: ready, starved: ready === 0 });
     expect(snap.starved.open_rows).toBe(ready === null ? null : 0);
+  });
+
+  it('reports an unknown held-or-drained READY total as null, not zero, when the queue read is degraded', async () => {
+    const root = await scratch();
+    const queueDir = join(root, 'queue');
+    await mkdir(queueDir);
+    // No ready.tsv: the queue read cannot count READY rows, so every lane's
+    // ready_rows is null, nothing can prove starvation, and the held lane's
+    // share of the waiting total is unknown — null, never a fabricated 0.
+    await writeFile(join(queueDir, 'slots.json'), JSON.stringify({
+      claude: { target: 8, floor: 0, ceiling: 12, held: false },
+      devin: { target: 4, floor: 0, ceiling: 4, held: true, held_reason: 'rate limit' },
+    }), { mode: 0o600 });
+    await writeFile(join(queueDir, 'status.json'), JSON.stringify({
+      last_tick: new Date(NOW).toISOString(),
+      lanes: {
+        claude: { running: 0, target: 8, queued: 0, held: false },
+        devin: { running: 0, target: 4, queued: 0, held: false },
+      },
+    }));
+    const snap = await getFleetLaneSnapshot({
+      queueDir, budgetsDir: join(root, 'budgets'), usageLogPaths: [], now: () => new Date(NOW), starvedStateDir: root,
+    });
+    expect(snap.starved.lanes.claude).toMatchObject({ ready_rows: null, starved: false });
+    expect(snap.starved.lanes.devin).toMatchObject({ ready_rows: null, starved: false });
+    expect(snap.starved.open_rows).toBeNull();
+    expect(snap.starved.waiting_elsewhere).toBeNull();
   });
 
   it.each([
