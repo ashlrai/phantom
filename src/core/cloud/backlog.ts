@@ -4,7 +4,11 @@
  * "claimed" by its newest task; it becomes available again 3 days after
  * that task ends closed/failed/expired — doubling per consecutive unmerged
  * ending up to CLOUD_BACKLOG_RETRY_MAX_MS — never after merged or a
- * "no-change" report. Ordering is priority, then measured metric leverage
+ * "no-change" report unless the producer has since re-asserted the item
+ * (evidence newer than the prompt the task investigated). A merged end
+ * releases on that stamp alone; a no-change end also waits out the first
+ * retry window, so a misfiring feed cannot spend a session every pass.
+ * Ordering is priority, then measured metric leverage
  * per area kind, then —
  * for kinds the metric ledger never measured — merge/revert outcomes folded
  * from the tasks' own post-merge evidence (improve/area-outcomes.ts), then
@@ -189,11 +193,28 @@ function claimOf(item: CloudBacklogItem, tasks: readonly BacklogClaimTask[], now
   // A Devin session waiting for Mason is still in progress.
   const state: CloudTaskState = task.state === 'blocked' ? 'running' : task.state;
   // A session that reported "no-change" found the work already done; closing
-  // its empty PR must not put the item back in rotation every few days.
+  // its empty PR must not put the item back in rotation every few days — it
+  // takes the dedicated branch below instead of this backoff ladder.
   if (RETRYABLE.includes(state) && task.report?.status !== 'no-change') {
     // updatedAt is when the task last changed — for a terminal task, when it ended.
     const endedAt = Date.parse(task.updatedAt);
     const released = Number.isFinite(endedAt) && nowMs - endedAt >= retryDelayMs(retryStreak(tasks));
+    return { claimedBy: released ? null : task.id, lastState: state };
+  }
+  // A "no-change" report investigated the evidence as it stood when the
+  // prompt was minted, so — like a merged end — an assertion newer than
+  // that mint is evidence the verdict cannot cover. Unlike a merge, the
+  // verdict is also the fleet's cheapest sign the item may be a false
+  // positive, so the release waits out the first retry window instead of
+  // firing on the next discovery pass. An item never re-asserted (built-in,
+  // hand-written, or a producer whose condition cleared) keeps done-for-good
+  // semantics, and a no-change ending still breaks the retry streak above.
+  if (RETRYABLE.includes(state) && task.report?.status === 'no-change') {
+    const endedAt = Date.parse(task.updatedAt);
+    const asserted = Date.parse(item.assertedAt ?? '');
+    const minted = Date.parse(task.createdAt);
+    const released = Number.isFinite(endedAt) && nowMs - endedAt >= CLOUD_BACKLOG_RETRY_MS
+      && Number.isFinite(asserted) && Number.isFinite(minted) && asserted > minted;
     return { claimedBy: released ? null : task.id, lastState: state };
   }
   // A merged end retires an item only until a producer asserts it again.
