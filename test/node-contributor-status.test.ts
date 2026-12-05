@@ -366,6 +366,39 @@ describe('phm node contributor status reads the local registry', () => {
     expect(lines.join('\n')).not.toContain('could advertise');
   });
 
+  it('prints one readiness clause per line in text mode', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'missing', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const out = lines.join('\n');
+    // The report is a scannable list, not one paragraph: the enrollment
+    // sentence closes its own line, a verdict clause stands alone, nextStep
+    // leads with 'Next:' on its own line, and each pointer of the
+    // works-today footer gets a line of its own — the plan's layout.
+    expect(out).toContain('(enrolled:false).\n');
+    expect(out).toContain('\nGit has no author identity configured');
+    expect(out).toContain('\nNext: Set the git author identity once');
+    expect(out).toContain('\nContribute code via a fork pull request');
+    expect(out).toContain('\nPickable work: `phm fleet supply --contributor --json`');
+    expect(out).toContain('\nMachine readiness: `phm node contributor status --json`');
+    expect(out.trimEnd().endsWith('The full plan: phm node contributor --json')).toBe(true);
+    expect(out.split('\n').filter(l => l.trim().length > 0).length).toBeGreaterThan(8);
+  });
+
+  it('prints the leave answer one sentence per line in text mode', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['leave'], {})).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const out = lines.join('\n');
+    expect(out).toContain('Nothing to revoke: no contributor session exists and the public broker is not deployed.\n');
+    expect(out).toContain('\nPickable work:');
+    expect(out.trimEnd().endsWith('The full plan: phm node contributor --json')).toBe(true);
+  });
+
   it('does not run the installed-CLI probe on join or leave', async () => {
     // installedClis is a status-only read: the public-session verbs never
     // touch this machine's CLI presence, so a throwing seam would surface if
@@ -744,15 +777,15 @@ describe('phm node contributor status reads the local registry', () => {
       return lines.join('\n');
     };
     const ok = await run('ok');
-    expect(ok).toContain(' The configured npm registry answered `npm ping`');
+    expect(ok).toContain('\nThe configured npm registry answered `npm ping`');
     expect(ok).toContain('npm registry answered `npm ping`');
     expect(ok).toContain('npm ci');
     const unreachable = await run('unreachable');
-    expect(unreachable).toContain(' The configured npm registry is unreachable');
+    expect(unreachable).toContain('\nThe configured npm registry is unreachable');
     expect(unreachable).toContain('npm registry is unreachable');
     expect(unreachable).toContain('npm_config_registry');
     const unknown = await run('unknown');
-    expect(unknown).toContain(' The npm registry route could not be checked');
+    expect(unknown).toContain('\nThe npm registry route could not be checked');
     expect(unknown).toContain('npm registry route could not be checked');
     expect(unknown).toContain('npm_config_registry');
   });
@@ -794,15 +827,15 @@ describe('phm node contributor status reads the local registry', () => {
       return lines.join('\n');
     };
     const ok = await run('ok');
-    expect(ok).toContain(' The route to api.github.com answered');
+    expect(ok).toContain('\nThe route to api.github.com answered');
     expect(ok).toContain('api.github.com answered');
     expect(ok).toContain('gh pr create');
     const unreachable = await run('unreachable');
-    expect(unreachable).toContain(' The route to api.github.com is unreachable');
+    expect(unreachable).toContain('\nThe route to api.github.com is unreachable');
     expect(unreachable).toContain('api.github.com is unreachable');
     expect(unreachable).toContain('SSL-inspection');
     const unknown = await run('unknown');
-    expect(unknown).toContain(' The api.github.com route could not be checked');
+    expect(unknown).toContain('\nThe api.github.com route could not be checked');
     expect(unknown).toContain('api.github.com route could not be checked');
     expect(unknown).toContain('GitHub sources unknown');
   });
@@ -846,16 +879,16 @@ describe('phm node contributor status reads the local registry', () => {
       return lines.join('\n');
     };
     const ok = await run('ok');
-    expect(ok).toContain(' The route to github.com answered git\'s smart-HTTP protocol');
+    expect(ok).toContain('\nThe route to github.com answered git\'s smart-HTTP protocol');
     expect(ok).toContain('github.com answered git\'s smart-HTTP protocol');
     expect(ok).toContain('git clone');
     const unreachable = await run('unreachable');
-    expect(unreachable).toContain(' The route to github.com is unreachable');
+    expect(unreachable).toContain('\nThe route to github.com is unreachable');
     expect(unreachable).toContain('github.com is unreachable');
     expect(unreachable).toContain('SSL-inspection');
     expect(unreachable).toContain('github.com:22');
     const unknown = await run('unknown');
-    expect(unknown).toContain(' The github.com git route could not be checked');
+    expect(unknown).toContain('\nThe github.com git route could not be checked');
     expect(unknown).toContain('github.com git route could not be checked');
   });
 

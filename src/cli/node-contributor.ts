@@ -89,7 +89,10 @@ const WORK_POINTER = `Pickable work: \`${CONTRIBUTOR_WORK_COMMAND}\` lists the o
 // "enrolled:false" without ever learning the readiness verdicts exist.
 const READINESS_POINTER = `Machine readiness: \`${CONTRIBUTOR_READINESS_COMMAND}\` reports this machine's contributor-readiness verdicts and nextStep — the "can this machine contribute" check that runs today (docs/CONTRIBUTE-WITH-AN-AGENT.md).`;
 const PLAN_POINTER = `The full plan: ${CONTRIBUTOR_PLAN_COMMAND}`;
-const JOIN_FIX = `${TODAY_PATHS} ${WORK_POINTER} ${READINESS_POINTER} ${PLAN_POINTER}`;
+// The pointer sentences JOIN_FIX joins for the one-line error fixes; text
+// reports print them one per line instead, the same footer planText lays out.
+const JOIN_POINTERS = [TODAY_PATHS, WORK_POINTER, READINESS_POINTER, PLAN_POINTER];
+const JOIN_FIX = JOIN_POINTERS.join(' ');
 
 function planText(): string {
   const plan = contributorPlan();
@@ -2642,7 +2645,20 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(memory === undefined ? {} : { memory }),
     ...(disk === undefined ? {} : { disk }),
     ...(nextStep === undefined ? {} : { nextStep }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodesOut ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown', gitVersion)}${gitIdentityLine(gitIdentity ?? 'unknown')}${gitSigningLine(gitSigning ?? 'unknown')}${npmLine(npm)}${pnpmLine(pnpm)}${npmRegistryLine(npmRegistry)}${githubGitLine(githubGit)}${githubApiLine(githubApi)}${ghAuthLine(ghAuth ?? 'unknown')}${ghScopesLine(ghScopes)}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${upstreamRemoteLine(upstreamRemote)}${forkRemoteLine(forkRemote)}${pushAuthLine(pushAuth)}${originSyncLine(originSync)}${memoryLine(memory)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
-  else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
+  // Status text prints one verdict clause per line — the plan's own layout —
+  // so a first-run reader scans the readiness report instead of parsing one
+  // paragraph; empty clauses drop out and the pointer footer closes it.
+  else if (v === 'status') console.log([
+    'No contributor enrollment: the public broker is not deployed (enrolled:false).',
+    runtimeLine(runtime), phmLine(phm), localNodesLine(localNodesOut ?? null), installedClisLine(installedClis),
+    gitLine(git ?? 'unknown', gitVersion), gitIdentityLine(gitIdentity ?? 'unknown'), gitSigningLine(gitSigning ?? 'unknown'),
+    npmLine(npm), pnpmLine(pnpm), npmRegistryLine(npmRegistry),
+    githubGitLine(githubGit), githubApiLine(githubApi), ghAuthLine(ghAuth ?? 'unknown'), ghScopesLine(ghScopes),
+    forkLine(fork), providerSignInLine(providerSignIn),
+    checkoutLine(checkout), gitRepoLine(gitRepo, checkout), upstreamRemoteLine(upstreamRemote),
+    forkRemoteLine(forkRemote), pushAuthLine(pushAuth), originSyncLine(originSync),
+    memoryLine(memory), diskLine(disk), nextStepLine(nextStep),
+  ].map(clause => clause.trim()).filter(clause => clause.length > 0).concat(JOIN_POINTERS).join('\n'));
+  else console.log(['Nothing to revoke: no contributor session exists and the public broker is not deployed.', ...JOIN_POINTERS].join('\n'));
   return 0;
 }
