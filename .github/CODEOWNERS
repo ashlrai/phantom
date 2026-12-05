@@ -710,6 +710,7 @@
 /test/improve-empty-tag-backlog.test.ts @masonwyatt23
 /test/improve-eval-gate-backlog.test.ts @masonwyatt23
 /test/improve-eval-passk-backlog.test.ts @masonwyatt23
+/test/improve-experiment-activation.test.ts @masonwyatt23
 /test/improve-experiment-backlog.test.ts @masonwyatt23
 /test/improve-experiment-cli.test.ts @masonwyatt23
 /test/improve-experiments.test.ts @masonwyatt23
