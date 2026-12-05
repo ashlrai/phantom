@@ -21,7 +21,9 @@
  * through the ghAuth seam, `ghScopes`, the gh credential's repo-scope
  * verdict (`gh auth status --json hosts`'s active entry) through the
  * ghScopes seam — emitted only beside a ghAuth 'ok', the same gate
- * ghFork follows —
+ * ghFork follows — or, when neither per-verdict seam is stubbed, both
+ * verdicts through the one combined `ghAuthScopes` read that pays gh's
+ * API-validating `auth status` call once instead of twice —
  * `providerSignIn`, the codex/claude sign-in verdicts through the
  * providerSignIn seam, `runtime`, the Node.js engines-floor verdict
  * through the nodeVersion seam, `phm`, this build's version and its drift
@@ -929,6 +931,60 @@ describe('phm node contributor status reads the local registry', () => {
     try {
       expect(await cmdNodeContributor(['join', '--json'], { ghAuth: () => 'ok', ghScopes: boom })).toBe(1);
       expect(await cmdNodeContributor(['leave', '--json'], { ghAuth: () => 'ok', ghScopes: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('reports ghAuth and ghScopes from the one combined gh read when neither per-verdict seam is stubbed', async () => {
+    // `gh auth status` validates the credential against GitHub's API on
+    // every call, so the default status path pays it ONCE: the
+    // ghAuthScopes seam owns both verdicts — the sign-in state ghAuth
+    // reports and the credential's repo-scope verdict ghScopes reports —
+    // exactly as the two per-verdict probes classified the same body.
+    const ghAuthScopes = vi.fn(() => ({ auth: 'ok' as const, scopes: 'missing' as const }));
+    const { code, out } = await statusJson({ ghAuthScopes, ghAuth: undefined, ghScopes: undefined });
+    expect(code).toBe(0);
+    expect(out).toMatchObject({ verb: 'status', ghAuth: 'ok', ghScopes: 'missing' });
+    expect(ghAuthScopes).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the ghScopes emission gate on the combined read — a non-ok auth verdict suppresses the field', async () => {
+    // The combined report always carries a scopes half (the same body
+    // classifies both), but ghScopes still emits only beside a ghAuth
+    // 'ok': every other sign-in verdict means gh cannot answer what its
+    // credential may do, so the field stays absent exactly as the
+    // per-verdict gate left it.
+    for (const auth of ['missing', 'unknown', 'absent'] as const) {
+      const { out } = await statusJson({ ghAuthScopes: () => ({ auth, scopes: 'ok' as const }), ghAuth: undefined, ghScopes: undefined });
+      expect(out).toMatchObject({ ghAuth: auth });
+      expect(out).not.toHaveProperty('ghScopes');
+    }
+  });
+
+  it('ignores the combined seam when either per-verdict seam is stubbed', async () => {
+    // The per-verdict deps stay authoritative: a stubbed ghAuth or
+    // ghScopes keeps that seam's answer and its own probe for the
+    // unstubbed sibling — the combined read is consulted only when BOTH
+    // are absent. A ghAuth stub alone disables it (the unstubbed ghScopes
+    // side stays gated off under a non-ok auth, so nothing real spawns);
+    // a ghScopes stub alone does the same under an 'ok' ghAuth.
+    const ghAuthScopes = vi.fn(() => ({ auth: 'absent' as const, scopes: 'ok' as const }));
+    const { out: authStubbed } = await statusJson({ ghAuthScopes, ghAuth: () => 'missing', ghScopes: undefined });
+    expect(authStubbed).toMatchObject({ ghAuth: 'missing' });
+    expect(authStubbed).not.toHaveProperty('ghScopes');
+    const { out: scopesStubbed } = await statusJson({ ghAuthScopes, ghScopes: () => 'missing' });
+    expect(scopesStubbed).toMatchObject({ ghAuth: 'ok', ghScopes: 'missing' });
+    expect(ghAuthScopes).not.toHaveBeenCalled();
+  });
+
+  it('does not run the combined gh read on join or leave', async () => {
+    // The combined read is a status-only probe like the per-verdict ones:
+    // the public-session verbs never spawn `gh auth status`, so a throwing
+    // seam would surface if either reached.
+    const boom = () => { throw new Error('ghAuthScopes must not run on join/leave'); };
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { ghAuthScopes: boom })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { ghAuthScopes: boom })).toBe(0);
     } finally { vi.restoreAllMocks(); }
   });
 
@@ -3724,9 +3780,14 @@ describe('phm node contributor status nextStep', () => {
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
+        // gitSigning and memory stub like statusJson's fixture: unstubbed
+        // they read the real host — a gpgsign config or a memory-pressure
+        // reading would fire Next: on a machine the fixture never meant
+        // to measure, making the ready-case assertion environment-bound.
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown',
-          providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, disk: () => 80_000_000_000, ...deps,
+          git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown',
+          providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, disk: () => 80_000_000_000,
+          memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), ...deps,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
