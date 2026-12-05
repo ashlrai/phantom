@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { Writable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  defaultContextReplySpoolDir, readContextReplySpool, savePendingContextReply,
-} from '../src/core/fleet/context-reply-spool.js';
+  defaultContextReplySpoolDir, listContextReplySpool, readContextReplySpool,
+} from '../src/core/fleet/context-reply-spool-read.js';
+import { savePendingContextReply } from '../src/core/fleet/context-reply-spool.js';
 import { cmdFleetContextDrain } from '../src/cli/fleet-context-drain.js';
 import { readUnifiedBusStatus } from '../src/core/agents/bus-status.js';
 import { validateBusEnvelope, type BusEnvelope } from '../src/core/fleet/bus-envelope.js';
@@ -95,6 +96,54 @@ describe('readContextReplySpool', () => {
     const read = readContextReplySpool(spoolDir);
     expect(read).toMatchObject({ status: 'ok', truncated: true });
     expect(read.scanned).toBe(2048);
+  });
+});
+
+describe('listContextReplySpool', () => {
+  it('reports a verified-missing directory with real zeros and no entries', async () => {
+    expect(listContextReplySpool(spoolDir)).toEqual({
+      status: 'missing', scanned: 0, pending: 0, expired: 0, corrupt: 0, truncated: false, entries: [] });
+  });
+
+  it('reports unsafe for a non-private or relative path', async () => {
+    await mkdir(spoolDir, { mode: 0o755 });
+    const read = listContextReplySpool(spoolDir);
+    expect(read.status).toBe('unsafe');
+    expect(read).toMatchObject({ pending: null, expired: null, corrupt: null, truncated: null, entries: [] });
+    await rm(spoolDir, { recursive: true });
+    expect(listContextReplySpool('relative/spool').status).toBe('unsafe');
+  });
+
+  it('lists only deliverable pending records with their parsed payloads', async () => {
+    await mkdir(spoolDir, { mode: 0o700 });
+    const preparedAt = Date.now() - 5_000;
+    expect(spool(reply('live-a'), preparedAt)).toBe('saved');
+    expect(spool(reply('live-b'), preparedAt)).toBe('saved');
+    // An expired record counts but never lists — no retry can deliver it.
+    expect(spool(reply('old', 1000), Date.now() - 60_000)).toBe('saved');
+    // A corrupt record-pattern file counts but never lists.
+    await writeFile(join(spoolDir, `reply-${'a'.repeat(32)}.json`), 'not json', { mode: 0o600 });
+    const read = listContextReplySpool(spoolDir);
+    expect(read).toMatchObject({ status: 'ok', pending: 2, expired: 1, corrupt: 1, truncated: false });
+    expect(read.entries).toHaveLength(2);
+    const ids = read.entries.map(entry => entry.record.reply.id).sort();
+    expect(ids).toEqual(['live-a', 'live-b']);
+    for (const entry of read.entries) {
+      expect(entry.name).toMatch(/^reply-[0-9a-f]{32}\.json$/);
+      expect(entry.record.preparedAt).toBe(preparedAt);
+      expect(entry.record.workerExit).toEqual({ status: 'returned', exitCode: 0 });
+    }
+    // Record-name order is deterministic, matching the drain's lexical sweep.
+    expect(read.entries.map(entry => entry.name)).toEqual([...read.entries.map(entry => entry.name)].sort());
+  });
+
+  it('excludes a name-mismatched record from entries and counts it corrupt', async () => {
+    await mkdir(spoolDir, { mode: 0o700 });
+    await writeFile(join(spoolDir, `reply-${'0'.repeat(32)}.json`),
+      JSON.stringify({ version: 1, wire: wireJson(reply('real-id')), preparedAt: Date.now(),
+        workerExit: { status: 'returned', exitCode: 0 } }), { mode: 0o600 });
+    const read = listContextReplySpool(spoolDir);
+    expect(read).toMatchObject({ status: 'ok', pending: 0, corrupt: 1, entries: [] });
   });
 });
 

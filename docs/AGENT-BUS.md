@@ -3069,7 +3069,11 @@ for a scan that did not cover the directory; 0 counts on a
 verified-missing spool, null when unsafe or unreadable, never reply
 bodies, raw reply ids, record names or filesystem paths — an explicit
 `--spool-dir` outside this conventional location stays invisible by
-design), the session-handoff journal store
+design; the unified inbox reads the same directory through
+`listContextReplySpool` and itemizes every deliverable pending record as
+warn `context-reply` items — the `context-replies` source in
+[docs/CHANNELS.md](CHANNELS.md#unified-inbox) — where this probe keeps only
+counts), the session-handoff journal store
 `<runsRoot>/handffs` that `phm checkpoint handoff list|show` and
 `fleet_session_handoffs` read through the same `listSessionHandoffs`
 bounded scan under the same runs root the wake probe resolves

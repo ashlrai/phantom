@@ -1011,6 +1011,7 @@
     "src/core/fleet/collision-free-edits.ts",
     "src/core/fleet/compact-brief-evidence.ts",
     "src/core/fleet/context-efficiency.ts",
+    "src/core/fleet/context-reply-spool-read.ts",
     "src/core/fleet/context-rollup.ts",
     "src/core/fleet/coordination.ts",
     "src/core/fleet/counterfactual.ts",

@@ -6498,7 +6498,10 @@ fail the parse or name binding and a `truncated` flag for a partial scan;
 0 counts on a verified-missing spool, null when unsafe or unreadable, never
 reply bodies, raw reply ids, record names or filesystem paths — an explicit
 `--spool-dir` outside this conventional location stays invisible to the
-probe by design), the
+probe by design; the unified inbox's `context-replies` source reads the
+same directory through `listContextReplySpool` — the census's strict gates
+plus each deliverable record's parsed payload, capped at the spool's own
+record capacity — and itemizes them as `context-reply` items), the
 session-handoff journal store (`listSessionHandoffs` over
 `<runsRoot>/handoffs` under the same runs root the wake probe resolves —
 `options.runsRoot`, else `ASHLR_RUNS_DIR` or `~/.ashlr-runs` — the read
