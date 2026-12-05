@@ -453,6 +453,14 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_comms_email_outbox_await",
+      "safety": "read",
+    },
+    {
+      "name": "ashlr_comms_email_outbox_batch_await",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_comms_drafts",
       "safety": "read",
     },
@@ -3636,6 +3644,69 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_comms_email_outbox",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "pollMs": {
+          "description": "<description>",
+          "maximum": 10000,
+          "minimum": 100,
+          "type": "integer",
+        },
+        "timeoutMs": {
+          "description": "<description>",
+          "maximum": 300000,
+          "minimum": 1,
+          "type": "integer",
+        },
+      },
+      "required": [
+        "name",
+        "timeoutMs",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_comms_email_outbox_await",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "names": {
+          "description": "<description>",
+          "items": {
+            "type": "string",
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array",
+        },
+        "pollMs": {
+          "description": "<description>",
+          "maximum": 10000,
+          "minimum": 100,
+          "type": "integer",
+        },
+        "timeoutMs": {
+          "description": "<description>",
+          "maximum": 300000,
+          "minimum": 1,
+          "type": "integer",
+        },
+      },
+      "required": [
+        "names",
+        "timeoutMs",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_comms_email_outbox_batch_await",
   },
   {
     "inputSchema": {
