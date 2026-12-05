@@ -91,6 +91,7 @@ describe('native MCP tool surface lock', () => {
     expect(surface).toEqual([
       'ashlr_agent_bus_board:read',
       'ashlr_agent_bus_bot_seats:read',
+      'ashlr_agent_bus_channel:read',
       'ashlr_agent_bus_channels:read',
       'ashlr_agent_bus_claim:append',
       'ashlr_agent_bus_claims:read',

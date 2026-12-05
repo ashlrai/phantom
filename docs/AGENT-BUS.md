@@ -741,7 +741,16 @@ validation, so an MCP-connected agent reads a room's transcript, its
 presence-free posts, sender handles and live hold/job annotations without
 shelling out to `phm`; it accepts no caller root or path, needs no
 identity or membership, and passes a refused or unavailable page through
-untouched. `--frame <cli>` prints the page as the same bounded block the
+untouched. `ashlr_agent_bus_channel` (the native `phm mcp` gateway tool)
+serves the identical read and argument rule on the gateway's own surface —
+both run the one shared adapter in `src/core/agents/bus-channel-mcp.ts`,
+which the `src/mcp/fleet-bus-channel.ts` shim re-exports for the isolated
+fleet server — so a native-MCP agent reads the same channel transcript,
+sees the same `unknown-channel`/`unavailable`/`retryable` verdicts, honest
+`matched`/`omitted`/`skipped` counts and per-row held/job annotations
+without reaching for the isolated fleet server or shelling out to `phm`;
+it likewise accepts no caller root or path and never posts, claims, acks
+or renews TTL. `--frame <cli>` prints the page as the same bounded block the
 inbox `--frame` produces — identical markers, scrub, clip bound and
 held/holder/job bracket evidence for every CLI — with each post's bracket
 naming its `#<channel>:<topic>` so a multi-topic transcript keeps per-topic

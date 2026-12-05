@@ -12,7 +12,7 @@
  * `ashlr_agent_bus_inbox` pages one agent's addressed mail by routing
  * label, `ashlr_agent_bus_show` resolves one retained envelope,
  * `ashlr_agent_bus_conversations`/`ashlr_agent_bus_messages` classify the
- * fleet-wide timeline and `ashlr_agent_bus_channel` (where present) reads
+ * fleet-wide timeline and `ashlr_agent_bus_channel` reads
  * a registered channel's `group:<channel>:*` transcript — but none
  * answers "what did this `group:<room>:<topic>` subscription carry" for
  * a room that need not be a registered channel without shelling out to
