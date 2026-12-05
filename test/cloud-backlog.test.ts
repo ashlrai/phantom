@@ -274,6 +274,43 @@ describe('re-assertion', () => {
     appendUserBacklogItems([item('ev-4', { priority: 1 })], T_AGAIN);
     expect(readCloudBacklog([merged, running], NOW).items.find((i) => i.id === 'ev-4')).toMatchObject({ claimedBy: running.id, lastState: 'running' });
   });
+
+  const noChange = (itemId: string, endedAgoMs: number, createdAgoMs: number) => ({
+    ...task(itemId, 'closed', endedAgoMs, createdAgoMs),
+    report: { status: 'no-change' as const, summary: 'Already fixed.', testsRun: [], risks: [] },
+  });
+
+  it('a no-change end releases once the producer re-asserts evidence newer than the task and the first retry window has passed', () => {
+    appendUserBacklogItems([item('nc-1', { priority: 1 })], T_FIRST);
+    // Created and ended after the only assertion: that stamp cannot release the claim.
+    const t = noChange('nc-1', 4 * DAY, 5 * DAY);
+    expect(readCloudBacklog([t], NOW).items.find((i) => i.id === 'nc-1')).toMatchObject({ claimedBy: t.id, lastState: 'closed' });
+
+    // The producer still sees the condition: the fresh stamp postdates the
+    // task's creation, so past the retry window the claim releases.
+    appendUserBacklogItems([item('nc-1', { priority: 1 })], T_AGAIN);
+    expect(readCloudBacklog([t], NOW).items.find((i) => i.id === 'nc-1')).toMatchObject({ claimedBy: null, lastState: 'closed' });
+    const claimAll = BUILTIN_IMPROVEMENT_BACKLOG.map((i) => task(i.id, 'running'));
+    expect(nextBacklogItem([...claimAll, t], 'ashlrai/ashlr-hub', NOW)?.id).toBe('nc-1');
+  });
+
+  it('a no-change release still waits out the first retry window', () => {
+    appendUserBacklogItems([item('nc-2', { priority: 1 })], T_FIRST);
+    const t = noChange('nc-2', DAY, 2 * DAY);
+    // Re-asserted after the task minted its prompt, but the end is only a day old.
+    appendUserBacklogItems([item('nc-2', { priority: 1 })], new Date(NOW.getTime() - 12 * 3_600_000));
+    expect(readCloudBacklog([t], NOW).items.find((i) => i.id === 'nc-2')!.claimedBy).toBe(t.id);
+    const later = new Date(NOW.getTime() + 3 * DAY);
+    expect(readCloudBacklog([t], later).items.find((i) => i.id === 'nc-2')!.claimedBy).toBeNull();
+  });
+
+  it('a no-change end whose last assertion predates the task stays done for good', () => {
+    // The producer stopped asserting before the session ran: the prompt saw
+    // the newest evidence there was, so the verdict covers it.
+    appendUserBacklogItems([item('nc-3', { priority: 1 })], new Date(NOW.getTime() - 20 * DAY));
+    const t = noChange('nc-3', 14 * DAY, 15 * DAY);
+    expect(readCloudBacklog([t], NOW).items.find((i) => i.id === 'nc-3')!.claimedBy).toBe(t.id);
+  });
 });
 
 describe('area merge outcomes', () => {

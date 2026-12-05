@@ -2370,9 +2370,12 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   ended `merged` but the item's `assertedAt` is later than that task's
   creation, evidence arrived after the prompt was minted — evidence the
   merge cannot have covered — so the claim releases and the item is
-  claimable again. Items never re-asserted (built-in, hand-written, or a
-  producer whose condition cleared) carry no later stamp and stay done for
-  good.
+  claimable again. A `no-change` end releases the same way — the verdict
+  covered only the evidence its prompt saw — but only once the first retry
+  window (3 days) has also passed, so a feed whose condition keeps firing
+  without producing change cannot spend a session every pass. Items never
+  re-asserted (built-in, hand-written, or a producer whose condition
+  cleared) carry no later stamp and stay done for good.
 - **Order.** The next item is the highest priority (1 first). Within a
   priority, areas whose measured outcomes improved their metric go first
   (higher measured leverage first), unmeasured areas next, and areas with a
