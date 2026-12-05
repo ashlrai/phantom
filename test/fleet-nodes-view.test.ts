@@ -48,7 +48,7 @@ describe('readNodesView', () => {
       schema: 'phantom.nodes-view.v1', schemaVersion: 1, asOf: '2026-11-17T12:00:00.000Z', self: 'node-a', registry: 'none',
       nodes: [{
         name: 'node-a', isSelf: true, reachable: true, lastSeen: '2026-11-17T12:00:00.000Z', phantom: 'not-running',
-        heartbeatAgeSeconds: 'unknown', freeMemoryBytes: 12 * GIB, freeMemoryPercent: 38, load: 2, cpuHeadroomPercent: 75, lanes: 'unknown', auth: 'unknown', jobsRunning: 'unknown', openJobs: 'unknown', freeSlots: 'unknown',
+        heartbeatAgeSeconds: 'unknown', freeMemoryBytes: 12 * GIB, freeMemoryPercent: 38, diskFreeBytes: 'unknown', load: 2, cpuHeadroomPercent: 75, lanes: 'unknown', auth: 'unknown', jobsRunning: 'unknown', openJobs: 'unknown', freeSlots: 'unknown',
         stateCode: 'not-running', state: 'reachable but Phantom not running: run `phm node join --owner <scope> --watch` here',
         joined: true, joinCommand: null,
       }],
@@ -71,9 +71,25 @@ describe('readNodesView', () => {
       reachable: true, phantom: 'running', freeMemoryBytes: 24 * GIB, cpuHeadroomPercent: 50,
       lanes: ['claude', 'codex'], jobsRunning: ['job-1'], freeSlots: 0,
     });
-    expect(view.nodes[2]).toMatchObject({ freeMemoryBytes: 'unknown', cpuHeadroomPercent: 'unknown', jobsRunning: [] });
+    expect(view.nodes[2]).toMatchObject({ freeMemoryBytes: 'unknown', cpuHeadroomPercent: 'unknown', diskFreeBytes: 'unknown', jobsRunning: [] });
     expect(nodesThatCanTake(view, 'claude').map(row => row.name)).toEqual(['node-a']);
     expect(nodesThatCanTake(view, 'gemini')).toEqual([]);
+  });
+
+  it('carries the host-stats disk reading onto the row — measured bytes or unknown, never zero', () => {
+    // The same beat sample that reports memory and load also measures free
+    // disk (sampleHostStats -> --host-stats); the overview surfaces it so a
+    // disk-pressure hold reads as a number, like doctor and pool already show.
+    const d = deps(tailnet([peer('node-b', true)]), registry([
+      node('node-a'), node('node-b', { hostStats: { ...stats(8, 4), diskFree: 40 * GIB } }),
+    ]));
+    d.localStats = () => ({ ...stats(20, 2), diskFree: 80 * GIB });
+    const view = readNodesView(d);
+    expect(view.nodes.find(row => row.isSelf)).toMatchObject({ diskFreeBytes: 80 * GIB });
+    expect(view.nodes.find(row => row.name === 'node-b')).toMatchObject({ diskFreeBytes: 40 * GIB });
+    // A sample whose statfs failed (diskFree: null) stays unknown — never a
+    // verified zero — and so does a machine with no sample at all.
+    expect(readNodesView(deps(tailnet([]), NO_POOL)).nodes[0]).toMatchObject({ diskFreeBytes: 'unknown' });
   });
 
   it('reports the gh verdict the live sessions stamped: ok wins, missing beats unknown, expired sessions never report', () => {
@@ -532,7 +548,7 @@ describe('phm nodes', () => {
     const view = JSON.parse(first.out);
     expect(Object.keys(view)).toEqual(['schema', 'schemaVersion', 'asOf', 'self', 'registry', 'nodes', 'reasons']);
     expect(Object.keys(view.nodes[0])).toEqual(['name', 'isSelf', 'reachable', 'lastSeen', 'heartbeatAgeSeconds', 'phantom', 'freeMemoryBytes', 'freeMemoryPercent',
-      'load', 'cpuHeadroomPercent', 'lanes', 'auth', 'jobsRunning', 'openJobs', 'freeSlots', 'stateCode', 'state', 'joined', 'joinCommand']);
+      'diskFreeBytes', 'load', 'cpuHeadroomPercent', 'lanes', 'auth', 'jobsRunning', 'openJobs', 'freeSlots', 'stateCode', 'state', 'joined', 'joinCommand']);
   });
 
   it('--can-take lists only computers ready for that lane', async () => {
@@ -582,15 +598,15 @@ describe('phm nodes', () => {
 
   it('prints one plain row per computer and refuses bad flags', async () => {
     expect((await run([])).out).toBe([
-      'node-a (this computer): ready for work | memory free 12.0 GB | CPU free 75% | lanes claude,codex | free slots 2 | jobs 0 | open 0',
-      'node-b: ready for work | memory free unknown | CPU free unknown | lanes codex | free slots 2 | jobs 0 | open 0',
+      'node-a (this computer): ready for work | memory free 12.0 GB | disk free unknown | CPU free 75% | lanes claude,codex | free slots 2 | jobs 0 | open 0',
+      'node-b: ready for work | memory free unknown | disk free unknown | CPU free unknown | lanes codex | free slots 2 | jobs 0 | open 0',
     ].join('\n'));
     vi.restoreAllMocks();
     // A gh-advertising computer also names the login verdict its live sessions
     // last reported — the same fence routing applies to gh jobs.
     const gh = await run([], deps(tailnet([peer('node-b', true)]),
       registry([node('node-a'), node('node-b', { caps: ['gh'], auth: 'missing' })])));
-    expect(gh.out.split('\n')[1]).toBe('node-b: ready for work | memory free unknown | CPU free unknown | lanes gh | gh auth missing | free slots 2 | jobs 0 | open 0');
+    expect(gh.out.split('\n')[1]).toBe('node-b: ready for work | memory free unknown | disk free unknown | CPU free unknown | lanes gh | gh auth missing | free slots 2 | jobs 0 | open 0');
     vi.restoreAllMocks();
     for (const bad of [['--nope'], ['--can-take'], ['--can-take', 'Bad Lane'], ['--can-take='], ['--can-take==codex'],
       ['--can-take=codex', '--can-take', 'codex'], ['--json', '--json'], ['--json=x'], ['--discover=x']]) {
