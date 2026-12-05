@@ -1332,9 +1332,9 @@ function npmLine(npm: ContributorNpmVerdict | undefined): string {
  *  never leaves the probe. */
 function npmRegistryLine(npmRegistry: ContributorNpmRegistryVerdict | undefined): string {
   if (npmRegistry === undefined) return '';
-  if (npmRegistry === 'ok') return ' the configured npm registry answered `npm ping` — `npm ci`, `npm install -g` and `npx` fetches have a working route.';
-  if (npmRegistry === 'unreachable') return ' the configured npm registry is unreachable — `npm ci`, `npm install -g` and `npx` fail the same way the status read did; check the network, proxy, SSL-inspection settings and any registry override (`.npmrc`, `npm_config_registry`), then re-run status.';
-  return ' the npm registry route could not be checked — if `npm ci`, `npm install -g` or `npx` fails on a network or TLS error, check the network, proxy, SSL-inspection settings and any registry override (`.npmrc`, `npm_config_registry`), then re-run status.';
+  if (npmRegistry === 'ok') return ' The configured npm registry answered `npm ping` — `npm ci`, `npm install -g` and `npx` fetches have a working route.';
+  if (npmRegistry === 'unreachable') return ' The configured npm registry is unreachable — `npm ci`, `npm install -g` and `npx` fail the same way the status read did; check the network, proxy, SSL-inspection settings and any registry override (`.npmrc`, `npm_config_registry`), then re-run status.';
+  return ' The npm registry route could not be checked — if `npm ci`, `npm install -g` or `npx` fails on a network or TLS error, check the network, proxy, SSL-inspection settings and any registry override (`.npmrc`, `npm_config_registry`), then re-run status.';
 }
 
 /** status's github.com git-route clause: `git clone`, every `git fetch`/
@@ -1351,9 +1351,9 @@ function npmRegistryLine(npmRegistry: ContributorNpmRegistryVerdict | undefined)
  *  documented https route only; an ssh remote uses github.com:22. */
 function githubGitLine(githubGit: ContributorGithubGitVerdict | undefined): string {
   if (githubGit === undefined) return '';
-  if (githubGit === 'ok') return ' github.com answered git\'s smart-HTTP protocol — `git clone`, `git fetch`/`git pull` and an https `git push` have a working route.';
-  if (githubGit === 'unreachable') return ' github.com is unreachable — `git clone`, `git fetch`/`git pull` and an https `git push` fail the same way the status read did; check the network, proxy, SSL-inspection settings and DNS, then re-run status (an ssh remote uses github.com:22 instead — a different route this check does not cover).';
-  return ' the github.com git route could not be checked — if `git clone`, `git fetch`/`git pull` or `git push` fails on a network or TLS error, check the network, proxy, SSL-inspection settings and DNS, then re-run status.';
+  if (githubGit === 'ok') return ' The route to github.com answered git\'s smart-HTTP protocol — `git clone`, `git fetch`/`git pull` and an https `git push` have a working route.';
+  if (githubGit === 'unreachable') return ' The route to github.com is unreachable — `git clone`, `git fetch`/`git pull` and an https `git push` fail the same way the status read did; check the network, proxy, SSL-inspection settings and DNS, then re-run status (an ssh remote uses github.com:22 instead — a different route this check does not cover).';
+  return ' The github.com git route could not be checked — if `git clone`, `git fetch`/`git pull` or `git push` fails on a network or TLS error, check the network, proxy, SSL-inspection settings and DNS, then re-run status.';
 }
 
 /** status's api.github.com clause: the supply scan's anonymous issue/PR
@@ -1367,9 +1367,9 @@ function githubGitLine(githubGit: ContributorGithubGitVerdict | undefined): stri
  *  check that could not complete, never a verdict either way. */
 function githubApiLine(githubApi: ContributorGithubApiVerdict | undefined): string {
   if (githubApi === undefined) return '';
-  if (githubApi === 'ok') return ' api.github.com answered — `phm fleet supply --contributor`\'s issue and pull-request reads, `gh api` calls and `gh pr create` have a working route.';
-  if (githubApi === 'unreachable') return ' api.github.com is unreachable — the supply scan\'s issue and pull-request reads and every `gh api`/`gh pr create` call fail the same way the status read did; check the network, proxy, SSL-inspection settings and DNS, then re-run status.';
-  return ' the api.github.com route could not be checked — if `phm fleet supply --contributor` reports its GitHub sources unknown or a `gh` command fails on a network or TLS error, check the network, proxy, SSL-inspection settings and DNS, then re-run status.';
+  if (githubApi === 'ok') return ' The route to api.github.com answered — `phm fleet supply --contributor`\'s issue and pull-request reads, `gh api` calls and `gh pr create` have a working route.';
+  if (githubApi === 'unreachable') return ' The route to api.github.com is unreachable — the supply scan\'s issue and pull-request reads and every `gh api`/`gh pr create` call fail the same way the status read did; check the network, proxy, SSL-inspection settings and DNS, then re-run status.';
+  return ' The api.github.com route could not be checked — if `phm fleet supply --contributor` reports its GitHub sources unknown or a `gh` command fails on a network or TLS error, check the network, proxy, SSL-inspection settings and DNS, then re-run status.';
 }
 
 /** status's gh clause: the GitHub CLI sign-in every "works today" code path

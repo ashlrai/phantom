@@ -515,12 +515,15 @@ describe('phm node contributor status reads the local registry', () => {
       return lines.join('\n');
     };
     const ok = await run('ok');
+    expect(ok).toContain(' The configured npm registry answered `npm ping`');
     expect(ok).toContain('npm registry answered `npm ping`');
     expect(ok).toContain('npm ci');
     const unreachable = await run('unreachable');
+    expect(unreachable).toContain(' The configured npm registry is unreachable');
     expect(unreachable).toContain('npm registry is unreachable');
     expect(unreachable).toContain('npm_config_registry');
     const unknown = await run('unknown');
+    expect(unknown).toContain(' The npm registry route could not be checked');
     expect(unknown).toContain('npm registry route could not be checked');
     expect(unknown).toContain('npm_config_registry');
   });
@@ -562,12 +565,15 @@ describe('phm node contributor status reads the local registry', () => {
       return lines.join('\n');
     };
     const ok = await run('ok');
+    expect(ok).toContain(' The route to api.github.com answered');
     expect(ok).toContain('api.github.com answered');
     expect(ok).toContain('gh pr create');
     const unreachable = await run('unreachable');
+    expect(unreachable).toContain(' The route to api.github.com is unreachable');
     expect(unreachable).toContain('api.github.com is unreachable');
     expect(unreachable).toContain('SSL-inspection');
     const unknown = await run('unknown');
+    expect(unknown).toContain(' The api.github.com route could not be checked');
     expect(unknown).toContain('api.github.com route could not be checked');
     expect(unknown).toContain('GitHub sources unknown');
   });
@@ -611,13 +617,16 @@ describe('phm node contributor status reads the local registry', () => {
       return lines.join('\n');
     };
     const ok = await run('ok');
+    expect(ok).toContain(' The route to github.com answered git\'s smart-HTTP protocol');
     expect(ok).toContain('github.com answered git\'s smart-HTTP protocol');
     expect(ok).toContain('git clone');
     const unreachable = await run('unreachable');
+    expect(unreachable).toContain(' The route to github.com is unreachable');
     expect(unreachable).toContain('github.com is unreachable');
     expect(unreachable).toContain('SSL-inspection');
     expect(unreachable).toContain('github.com:22');
     const unknown = await run('unknown');
+    expect(unknown).toContain(' The github.com git route could not be checked');
     expect(unknown).toContain('github.com git route could not be checked');
   });
 
