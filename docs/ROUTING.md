@@ -440,7 +440,24 @@ joining newest-explicit-wins like the lane override so a later solo
 of every other event never touch it, and the value validates
 through the bounded `RQ-BATCH-`-prefixed identifier shape — it
 stays `null` when no retained row tied the job to a batch session,
-unknown not "no batch"), the finish-row
+unknown not "no batch"), the job's recorded attempt identity
+(`task_hash`/`prompt_hash`/`base_sha`/`rebase_hash` — the
+launch_precheck digests dispatchd's `claim_identity` spreads onto
+`claim` rows and the empty gate's `skipped_empty` declines:
+`task_hash` is the sha256 of the normalized task text alone — job
+id, attrs, case and whitespace excluded — so re-cuts under new job
+ids, re-routes across lanes and retries on newer bases share one
+identity, the same key the empty gate's `task_empty_repeat_24h`
+count uses; `prompt_hash` the whole prompt file's sha256;
+`base_sha` the upstream base commit; `rebase_hash`
+launch_precheck.request_hash's digest on phantom
+`RQ-DRAIN-PHX-REB-*` rebase jobs; each joins only in its bounded
+lowercase hex shape — 64 hex chars for the digests, 40-64 for the
+object id — newest recognized value winning like `model`/`tier`,
+batch members' `batch_claim`/`task_outcome` rows carry no identity
+spread so batch-only jobs read null — a recorded floor, never a
+guessed identity — and all four stay `null` when nothing recorded
+them), the finish-row
 productivity verdicts (`empty`,
 `exit_code`, `failure_class` — the recorded failure
 classification, resolved `failure_class` → `failure_reason` →

@@ -44,7 +44,7 @@ const closed = (job: string): string =>
 /** One RouterOutcome literal in the fold's own shape for pure-fold tests. */
 function outcome(job_id: string, over: Partial<RouterOutcome> = {}): RouterOutcome {
   return {
-    schema: 'router.outcome.v1', job_id, lane: 'claude', model: 'synthetic-model', tier: 'work', work_class: null, repo: null, area: null,
+    schema: 'router.outcome.v1', job_id, lane: 'claude', model: 'synthetic-model', tier: 'work', work_class: null, repo: null, area: null, batch: null,
     lane_hint: null, lane_override: null,
     sublane: null, ab: null, arm: null,
     merged: null, reverted: null, ci_first_pass: null, cost_usd: null, pool_pct_used: null, wall_s: null,
@@ -67,6 +67,7 @@ function outcome(job_id: string, over: Partial<RouterOutcome> = {}): RouterOutco
     spawned_recovery: null, spawned_recovery_child: null,
     merge_queue: null, cross_review: null, review_load: null,
     launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
+    task_hash: null, prompt_hash: null, base_sha: null, rebase_hash: null,
     passk: null,
     ...over,
   };
