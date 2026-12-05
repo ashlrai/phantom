@@ -242,6 +242,9 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   gate ledger's recurring step failures, the per-step pass/fail tallies
   every gated worker run records to `metrics/local-gate.jsonl` and
   `phm fleet vitals` folds (otherwise only visible in that report) — and
+  the same ledger's sustained wall-time regressions, the per-step and
+  total `seconds` each report records but the failure fold discards
+  (otherwise only the newest report's total is visible) — and
   the pass^k eval's regression alerts, the task, pass^k and dimension
   regressions the nightly golden-set eval journals to
   `~/.ashlr/eval/passk/alerts.jsonl` (otherwise only visible through
@@ -1798,7 +1801,7 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   tails count as coverage, and items emit only for the fleet's own
   repository since the journals describe this install's host and
   maintenance policy and carry no repo column.
-  Fleet, nightly, policy, local-gate, pass^k, friction, tick-health,
+  Fleet, nightly, policy, local-gate, gate-latency, pass^k, friction, tick-health,
   daemon-activity, automerge-canary, credit-release, cross-review, empty-tag, post-merge, ci-rerun, lost-launch,
   claude-recovery, memory-pressure, fleet-controller, skill-outcome, precheck-skip,
   source-yield, gateway-shadow, recheck, stuck-job, stray-stop, lesson-trial,
@@ -1816,7 +1819,9 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   own repository, since the advice describes this repo's lanes, models
   and tiers — and local-gate items name the gate ledger and keep the
   find-the-gate-or-the-worker-output framing, emitting only for the
-  fleet's own repository since the gate is this repo's machinery.
+  fleet's own repository since the gate is this repo's machinery, and
+  gate-latency items name the same ledger's timing fields and keep the
+  find-where-the-time-goes framing under the same fleet-repo gate.
   Pass^k items name the alerts journal and keep the reproduce-with-
   `phm eval passk` framing, emitting only for the fleet's own repository
   since the eval machinery is this repo's. Friction items name the fold's
