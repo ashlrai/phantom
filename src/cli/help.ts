@@ -1010,6 +1010,10 @@ export function agentDocsText(): string {
   lines.push('channel read <name>`/`fleet_bus_channel` registered-channel');
   lines.push('transcript over MCP; read-only, required channel, unknown-channel');
   lines.push('stays honest.');
+  lines.push('Agent bus chat: ashlr_agent_bus_chat — the `phm agents chat');
+  lines.push('list|read`/`fleet_agent_chat` per-channel chat transcript over');
+  lines.push('MCP; read-only, required channel, index or run:/outcome: thread');
+  lines.push('modes, the shared filter set, unknown-channel stays honest.');
   lines.push('Agent bus bot seats: ashlr_agent_bus_bot_seats — the `phm bots seats`/');
   lines.push('`fleet_bot_seats` seat roster over MCP; read-only, no arguments,');
   lines.push('persisted stays false and unavailable stays honest.');
@@ -1077,6 +1081,9 @@ export function agentDocsText(): string {
   lines.push('per-thread Slack evidence bundle (`phm fleet slack-evidence`/');
   lines.push('`fleet_slack_evidence`) over MCP; read-only, server-owned roots,');
   lines.push('sent receipts never prove delivery.');
+  lines.push('Comms Slack replies: ashlr_comms_slack_replies — the reply-');
+  lines.push('binding evidence (`fleet_slack_replies`) over MCP; read-only,');
+  lines.push('no arguments, attempted never answers, unknown stays unknown.');
   lines.push('Comms Slack status: ashlr_comms_slack_status — the full offline');
   lines.push('Slack bridge report (`phm channels slack status`/`fleet_slack_status`)');
   lines.push('over MCP; read-only, no arguments, config.path stays a basename,');

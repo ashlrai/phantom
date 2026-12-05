@@ -9,7 +9,6 @@ import { CallToolRequestSchema, ListToolsRequestSchema, ErrorCode, McpError } fr
 import { WORK_BOARD_MAX_LIMIT } from '../core/comms/work-board.js';
 import { WORK_ITEM_STATES } from '../core/comms/work-item-state.js';
 import { readFleetRunsDirState } from '../core/fleet/runs-dir-state.js';
-import { buildSlackBridgeStatus } from '../core/agents/slack-status.js';
 import { defaultTailnetPeersDeps, readTailnetPeers } from '../core/fleet/tailnet-peers.js';
 import { defaultPoolReachDeps, readPoolReach } from '../core/fleet/pool-reach.js';
 import type { CoordinationClaimsFilters } from '../core/fleet/coordination-claims-view.js';
@@ -184,6 +183,7 @@ import { DEFAULT_FLEET_IMESSAGE_TASKS, MAX_FLEET_IMESSAGE_TASKS, parseFleetImess
 import { parseFleetSlackEvidenceArgs, readFleetSlackEvidence,
   type FleetSlackEvidenceArgs } from './fleet-slack-evidence.js';
 import { readFleetSlackStatus } from './fleet-slack-status.js';
+import { readFleetSlackReplies } from './fleet-slack-replies.js';
 
 import { FLEET_BATCH_LABEL_PATTERN, parseFleetJobPrecheckBatchArgs, readFleetJobPrecheckBatch, type FleetJobPrecheckBatchArgs } from './fleet-job-precheck-batch.js';
 import { JOB_PRECHECK_BATCH_MAX } from '../core/fleet/job-precheck-batch.js';
@@ -207,7 +207,6 @@ export const MAX_FLEET_OUTPUT_BYTES = 64 * 1024;
 
 /** Same bound as the verse comms-status API uses for the bridge health read. */
 const CHANNEL_HEALTH_TIMEOUT_MS = 5_000;
-const SLACK_REPLIES_TIMEOUT_MS = 5_000;
 
 /** Runtime identity: host, installed version and fleet-state freshness, sanitized by the reader. */
 async function readFleetRuntimeIdentity() {
@@ -243,37 +242,6 @@ const readFleetTailnetPeers = (read: () => Promise<unknown> = async () => readTa
 /** Pool reachability join (reader never throws; deps are fixed, no caller input). */
 const readFleetPoolReach = (read: () => Promise<unknown> = async () => readPoolReach(defaultPoolReachDeps()), timeoutMs?: number) =>
   readBounded(read, 'pool-reach', timeoutMs);
-
-/** Slack reply binding: the `replies` section of the offline bridge status plus its `at`. */
-async function readSlackRepliesEvidence() {
-  const status = buildSlackBridgeStatus();
-  const { state, answered, unanswered, oldestUnansweredAt, uncertainSends, unverified, uncertainRequests, rejected, futureDated, unansweredSample, busFailed, busFailedSample, sendsSkipped } = status.replies;
-  return { asOf: status.at, state, answered, unanswered, oldestUnansweredAt, uncertainSends, unverified, uncertainRequests, rejected, futureDated, unansweredSample, busFailed, busFailedSample,
-    ...(status.journal.projectionOmitted === true ? { journalProjectionOmitted: true } : {}),
-    ...(status.journal.skipped !== undefined ? { journalSkipped: status.journal.skipped } : {}),
-    ...(sendsSkipped !== undefined ? { sendsSkipped } : {}) };
-}
-
-/** Bounded Slack-replies read. A throw or timeout is reported as status
- * 'unknown' with a short code — never an invented answered/unanswered count. */
-async function readFleetSlackReplies(
-  read: () => Promise<unknown> = readSlackRepliesEvidence,
-  timeoutMs = SLACK_REPLIES_TIMEOUT_MS,
-): Promise<unknown> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      read(),
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
-      }),
-    ]);
-  } catch (error) {
-    return { status: 'unknown', reason: error instanceof Error && error.message === 'timeout' ? 'slack-replies-timeout' : 'slack-replies-unavailable' };
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
 
 /** Read the desktop claim-notice evidence without exposing reader failures. */
 async function readFleetClaimNotices(
