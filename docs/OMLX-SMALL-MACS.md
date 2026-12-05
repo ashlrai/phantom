@@ -123,7 +123,10 @@ plan from reading as verified capacity. `--json` carries the same verdict as
 advertises caps and reports it under `localLanes` (`state:"advertised"` with
 `model`, `slots`, `caps` and `endpoint`; `state:"held"` with the back-off
 reason when an enabled config cannot serve; `state:"invalid"` for a malformed
-file).
+file). `phm node contributor status --json` reports the same
+`localLanes`/`localLaneInit` pair — plus the `phm node lanes --init` hint on a
+supported machine with no file yet — so the readiness read names this
+sign-in-free compute path before any join runs.
 
 ## Swap backoff
 

@@ -1661,29 +1661,24 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // well printed the same `gh auth login` fix twice on one reply.
       if (signIn.length > 0) out['providerSignIn'] = Object.fromEntries(signIn);
       // The node joined without its lane caps; name the broken file so the
-      // first-run output says why instead of looking never-configured.
-      if (localLaneError !== null) {
-        out['localLanes'] = { state: 'invalid', error: localLaneError, fix: 'Run: phm node lanes' };
-      } else if (localLaneReport !== null) {
-        // A configured local-lanes.json is the one advertised-capability
-        // source the reply used to leave silent: 'advertised' names the
-        // picked model and slots behind the merged omlx caps, and probes the
-        // endpoint the omlx-chat pack calls — the same honesty check `phm
-        // node lanes` runs, paid here only when caps are actually advertised
-        // (loopback GET, refused is instant, 2 s ceiling). 'held' names why
-        // an enabled config's plan backed off. A probe or import failure
-        // degrades the endpoint to 'unknown' — never a join failure.
-        if (localLaneReport.state === 'advertised') {
-          let endpoint: 'up' | 'down' | 'unknown' = 'unknown';
-          try {
-            const { probeOmlxEndpoint } = await import('../core/drive/nodes/local-model-caps.js');
-            endpoint = await probeOmlxEndpoint(deps.localLanes?.endpoint);
-          } catch { /* annotation only */ }
-          out['localLanes'] = { ...localLaneReport, endpoint };
-        } else {
-          out['localLanes'] = localLaneReport;
-        }
+      // first-run output says why instead of looking never-configured. The
+      // localLanes object is the same projection contributor status prints —
+      // localLaneReportObject builds 'invalid' (the parse error), 'held'
+      // (the plan's backoff reason) and 'advertised' (the picked model and
+      // slots behind the merged omlx caps, plus the endpoint the
+      // omlx-chat pack calls — the same honesty check `phm node lanes`
+      // runs, paid here only when caps are actually advertised: loopback
+      // GET, refused is instant, 2 s ceiling) — so the mutating join and
+      // the readiness read can never describe one lane state in two
+      // vocabularies. A probe or import failure degrades the endpoint to
+      // 'unknown' — never a join failure.
+      const { localLaneReportObject, probeOmlxEndpoint } = await import('../core/drive/nodes/local-model-caps.js');
+      let laneEndpoint: 'up' | 'down' | 'unknown' | undefined;
+      if (localLaneReport?.state === 'advertised') {
+        try { laneEndpoint = await probeOmlxEndpoint(deps.localLanes?.endpoint); } catch { /* annotation only */ }
       }
+      const laneObj = localLaneReportObject(localLaneError, localLaneReport, laneEndpoint);
+      if (laneObj !== undefined) out['localLanes'] = laneObj;
       // An advertised gh cap routes gh jobs only while the node's auth report
       // is ok, so the reply names this machine's login state at join — where
       // `gh auth login` is still cheap — instead of leaving the first unrouted

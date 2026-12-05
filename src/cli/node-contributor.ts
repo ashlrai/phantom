@@ -1,4 +1,4 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, git presence, author-identity and commit-signing verdicts, npm verdict, the advisory pnpm verdict the parallel-worktree install needs, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the gh credential's repo-scope verdict, the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether its `origin` remote fetches the canonical repository, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, whether the checkout's `origin/master` tracking ref matches the head `git fetch origin` would write, memory headroom on this machine and free disk space on the home filesystem. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, the local-model lane state (local-lanes.json's plan and, when it advertises caps, the loopback oMLX endpoint verdict — the join reply's own localLanes/localLaneInit pair), git presence, author-identity and commit-signing verdicts, npm verdict, the advisory pnpm verdict the parallel-worktree install needs, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the gh credential's repo-scope verdict, the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether its `origin` remote fetches the canonical repository, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, whether the checkout's `origin/master` tracking ref matches the head `git fetch origin` would write, memory headroom on this machine and free disk space on the home filesystem. */
 import { spawnSync } from 'node:child_process';
 import { statfsSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
@@ -10,6 +10,7 @@ import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import { probeGhAuth, probeGhAuthScopes, probeGhScopes, type GhAuthScopesReport, type GhAuthVerdict } from '../core/drive/nodes/auth-probe.js';
+import type { LocalLaneProbeDeps, LocalLaneReply } from '../core/drive/nodes/local-model-caps.js';
 
 export const CONTRIBUTOR_USAGE = `Usage: phm node contributor [join|status|leave] [--json]
 
@@ -28,7 +29,9 @@ deployed yet, so the surface is a plan, not a service:
                 and its drift against the checkout — or, when no checkout
                 version exists to compare, against the latest published
                 release — local-registry nodes,
-                installed agent CLIs, git presence, author-identity and
+                installed agent CLIs, the local-model lane state
+                (localLanes/localLaneInit — the sign-in-free compute path),
+                git presence, author-identity and
                 commit-signing verdicts, npm verdict, the advisory pnpm
                 verdict the parallel-worktree install needs,
                 npm-registry route
@@ -157,6 +160,17 @@ export interface ContributorDeps {
    *  `phm node join` reports as installedClis, the caps `--caps` could
    *  advertise. Default: installedAgentClis over cliBinaryDeps. */
   installedClis?: () => string[];
+  /** Test seam for status's local-model lane probe — the same
+   *  LocalLaneProbeDeps `phm node join` and `phm node lanes` take
+   *  (configPath, totalBytes, headroom, platform, arch, endpoint): the
+   *  local-lanes.json plus live-headroom plan that decides which omlx caps
+   *  this machine could advertise — the sign-in-free compute path neither
+   *  the provider sign-in probe nor --caps can name. Default:
+   *  probeLocalLanePlan over this machine's real config and telemetry,
+   *  with the oMLX endpoint check paid only when the plan advertises caps.
+   *  A probe that cannot run reports nothing — the fields stay absent.
+   *  Status-only: join and leave never run it. */
+  localLanes?: LocalLaneProbeDeps;
   /** Test seam for status's git probe — the `git --version` verdict every
    *  contribution path needs (`git clone`, branch, commit, push), widened
    *  with the version read the real probe also returns so a stub can name
@@ -1738,6 +1752,41 @@ function installedClisLine(installedClis: readonly string[] | undefined): string
   return ` Agent CLIs installed on this machine that \`phm node join --caps\` could advertise: ${installedClis.join(', ')} — installed is not signed in; each CLI still needs its own login.`;
 }
 
+/** status's local-model lane clause: the sign-in-free compute path — the
+ *  one capability neither the provider sign-in verdicts nor the installed
+ *  CLI list covers, since oMLX lanes need no login at all. localLaneInit
+ *  names the `phm node lanes --init` that enables it on a supported
+ *  machine with no local-lanes.json yet; localLanes accounts for a
+ *  configured file in the join reply's own vocabulary — 'invalid' the
+ *  parse error and its `phm node lanes` fix, 'advertised' the picked
+ *  model/slots/caps plus the endpoint verdict (`down` means the advertised
+ *  caps cannot serve jobs until `omlx serve` runs), 'held' the plan's
+ *  backoff reason. The two never coexist and an unsupported or
+ *  unconfigured-unsupported machine reports neither, so the clause drops
+ *  out rather than claim a check that found nothing. */
+function localLaneLine(laneReply: LocalLaneReply | undefined): string {
+  const init = laneReply?.localLaneInit;
+  if (init !== undefined) {
+    return ` This machine can also serve local model lanes with no provider sign-in — \`${init}\` writes the starter config (docs/OMLX-SMALL-MACS.md).`;
+  }
+  const lanes = laneReply?.localLanes;
+  if (lanes === undefined) return '';
+  if (lanes.state === 'invalid') {
+    return ` Local model lanes not advertised: ${lanes.error}. ${lanes.fix}`;
+  }
+  if (lanes.state === 'held') {
+    return ` Local model lanes are enabled but not advertised: ${lanes.reason}. \`phm node lanes\` shows the plan.`;
+  }
+  const picked = [lanes.model, `${lanes.slots} slot${lanes.slots === 1 ? '' : 's'}`].filter((p): p is string => p !== null).join(', ');
+  const caps = lanes.caps.join(', ') || 'omlx';
+  const endpoint = lanes.endpoint === 'up'
+    ? 'oMLX answered on this machine — the advertised caps can serve jobs.'
+    : lanes.endpoint === 'down'
+      ? 'No oMLX server answered on this machine — the advertised caps cannot serve jobs until `omlx serve` runs (docs/OMLX-SMALL-MACS.md).'
+      : 'The oMLX endpoint check did not complete — the advertised caps stay unverified until `omlx serve` answers (docs/OMLX-SMALL-MACS.md).';
+  return ` Local model lanes advertised: ${caps}${picked ? ` — ${picked}` : ''}. ${endpoint}`;
+}
+
 /** status's git clause: git is the one tool every contribution path shares —
  *  the documented flow starts at `git clone` and the pull-request path needs
  *  branch, commit and push — yet the other status probes (gh sign-in,
@@ -2271,6 +2320,18 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const githubGitP = v === 'status' ? Promise.resolve((deps.githubGit ?? (async () => { try { return await probeGithubGit(); } catch { return 'unknown' as ContributorGithubGitVerdict; } }))()) : undefined;
   const githubApiP = v === 'status' ? Promise.resolve((deps.githubApi ?? (async () => { try { return await probeGithubApi(); } catch { return 'unknown' as ContributorGithubApiVerdict; } }))()) : undefined;
   const checkoutP = v === 'status' ? Promise.resolve((deps.checkout ?? readCheckout)()) : undefined;
+  // The local-model lane reply joins the early starts for the same reason:
+  // its plan read is a file parse plus telemetry, and when the plan
+  // advertises caps the loopback oMLX endpoint GET (2 s ceiling) is the one
+  // genuinely async leg — started here it overlaps the spawnSync chain
+  // instead of serializing after it. A probe that cannot run reports
+  // nothing: the fields stay absent, never a guessed verdict.
+  const laneReplyP = v === 'status'
+    ? (async (): Promise<LocalLaneReply> => {
+        const { localLaneReply, probeLocalLanePlan } = await import('../core/drive/nodes/local-model-caps.js');
+        return localLaneReply(probeLocalLanePlan(deps.localLanes), deps.localLanes?.endpoint);
+      })()
+    : undefined;
   const localNodes = localNodesP === undefined ? undefined : await localNodesP;
   const installedClis = v === 'status'
     ? (deps.installedClis ?? (() => installedAgentClis(deps.cliBinaryDeps ?? {})))()
@@ -2442,6 +2503,20 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const providerSignIn = v === 'status'
     ? deps.providerSignIn !== undefined ? deps.providerSignIn() : await readProviderSignIn(deps.cliBinaryDeps ?? {})
     : undefined;
+  // status alone also pays the local-model lane probe a bare join runs to
+  // merge omlx caps: local-lanes.json's plan — config parse, RAM class and
+  // live headroom — plus, only when the plan advertises caps, the same
+  // loopback oMLX endpoint check `phm node lanes` runs. localLaneReply
+  // projects the join reply's own localLanes/localLaneInit pair, so the
+  // readiness read names the one compute path needing no credential at
+  // all: 'advertised' what the machine could serve and whether the
+  // endpoint answers, 'held' why an enabled config backs off, 'invalid'
+  // the broken file, and localLaneInit the `phm node lanes --init` that
+  // enables the path on a supported machine with no file yet. Advisory
+  // like pnpm — it reports, never gates nextStep. A probe that cannot run
+  // reports nothing: the fields stay absent rather than claiming a check
+  // that never ran. join and leave never run it.
+  const laneReply = laneReplyP === undefined ? undefined : await laneReplyP;
   // localNodes' provider-lane cross-check rides the providerSignIn verdicts
   // status already paid for: an advertised codex/claude/pack cap whose
   // provider now reads 'signed-out' cannot serve the jobs routing still
@@ -2662,6 +2737,8 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer,
     ...(localNodesFinal === undefined ? {} : { localNodes: localNodesFinal === null ? null : [...localNodesFinal] }),
     ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }),
+    ...(laneReply?.localLanes === undefined ? {} : { localLanes: laneReply.localLanes }),
+    ...(laneReply?.localLaneInit === undefined ? {} : { localLaneInit: laneReply.localLaneInit }),
     ...(git === undefined ? {} : { git }),
     ...(gitVersion === undefined ? {} : { gitVersion }),
     ...(gitIdentity === undefined ? {} : { gitIdentity }),
@@ -2691,7 +2768,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // paragraph; empty clauses drop out and the pointer footer closes it.
   else if (v === 'status') console.log([
     'No contributor enrollment: the public broker is not deployed (enrolled:false).',
-    runtimeLine(runtime), phmLine(phm), localNodesLine(localNodesFinal ?? null), installedClisLine(installedClis),
+    runtimeLine(runtime), phmLine(phm), localNodesLine(localNodesFinal ?? null), installedClisLine(installedClis), localLaneLine(laneReply),
     gitLine(git ?? 'unknown', gitVersion), gitIdentityLine(gitIdentity ?? 'unknown'), gitSigningLine(gitSigning ?? 'unknown'),
     npmLine(npm), pnpmLine(pnpm), npmRegistryLine(npmRegistry),
     githubGitLine(githubGit), githubApiLine(githubApi), ghAuthLine(ghAuth ?? 'unknown'), ghScopesLine(ghScopes),
