@@ -82,8 +82,8 @@ const statusJson = async (deps: ContributorDeps = {}) => {
   const lines: string[] = [];
   vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
   try {
-    // ghAuth, git, gitIdentity, gitSigning, npm, npmRegistry, githubGit, githubApi, fork and providerSignIn default to fixed verdicts so no
-    // status call spawns a real `git --version`, `git config --get`, `git config --bool --get`, gpg/ssh-keygen signing probe, `npm --version`, `npm ping`, github.com or api.github.com fetch, `gh auth status`, `gh api`
+    // ghAuth, git, gitIdentity, gitSigning, npm, pnpm, npmRegistry, githubGit, githubApi, fork and providerSignIn default to fixed verdicts so no
+    // status call spawns a real `git --version`, `git config --get`, `git config --bool --get`, gpg/ssh-keygen signing probe, `npm --version`, `pnpm --version`, `npm ping`, github.com or api.github.com fetch, `gh auth status`, `gh api`
     // fork read, `codex login status` or `claude auth status`; checkout
     // defaults to the unknown state so no status call walks the real
     // filesystem for a phantom checkout; gitRepo defaults to 'ok' so a test
@@ -106,7 +106,7 @@ const statusJson = async (deps: ContributorDeps = {}) => {
     // so no status call fetches the real registry.npmjs.org /latest
     // packument; a test exercising the published drift leg passes its own.
     const code = await cmdNodeContributor(['status', '--json'],
-      { git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000, memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), ...deps });
+      { git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', pnpm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000, memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), ...deps });
     return { code, out: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
   } finally { vi.restoreAllMocks(); }
 };
@@ -658,6 +658,65 @@ describe('phm node contributor status reads the local registry', () => {
     try {
       expect(await cmdNodeContributor(['join', '--json'], { npm: boom })).toBe(1);
       expect(await cmdNodeContributor(['leave', '--json'], { npm: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('reports pnpm — this machine\'s pnpm verdict — on status --json', async () => {
+    // The dep seam owns the answer verbatim: the same ok/missing/unknown
+    // vocabulary npm reports, for the package manager `npm run
+    // install:worktree` needs — advisory like gitVersion, so a 'missing'
+    // verdict names the optional parallel-worktree path's tool and never
+    // blocks nextStep the way a missing prerequisite does.
+    for (const pnpm of ['ok', 'missing', 'unknown'] as const) {
+      const { code, out } = await statusJson({ pnpm: () => pnpm });
+      expect(code).toBe(0);
+      expect(out).toMatchObject({ verb: 'status', pnpm });
+    }
+  });
+
+  it('defaults pnpm to the real spawn probe on this machine', async () => {
+    // No pnpm seam: probePnpm runs `pnpm --version` through this process's
+    // PATH — a real reading or the measured-unknown, never a guessed
+    // verdict — so the field is always present on status with a definitive
+    // answer.
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status', '--json'],
+        { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, disk: () => 80_000_000_000 })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const pnpm = (JSON.parse(lines.at(-1)!) as Record<string, unknown>)['pnpm'];
+    expect(['ok', 'missing', 'unknown']).toContain(pnpm);
+  });
+
+  it('prints the pnpm clause per verdict in text mode', async () => {
+    const run = async (pnpm: 'ok' | 'missing' | 'unknown') => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', pnpm: () => pnpm, npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, disk: () => 80_000_000_000 })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const ok = await run('ok');
+    expect(ok).toContain('pnpm is installed');
+    expect(ok).toContain('install:worktree');
+    const missing = await run('missing');
+    expect(missing).toContain('pnpm is not installed');
+    expect(missing).toContain('npm ci');
+    const unknown = await run('unknown');
+    expect(unknown).toContain('pnpm could not be checked');
+    expect(unknown).toContain('install:worktree');
+  });
+
+  it('does not run the pnpm probe on join or leave', async () => {
+    // pnpm is a status-only read: the public-session verbs never spawn
+    // `pnpm --version`, so a throwing seam would surface if either reached.
+    const boom = () => { throw new Error('pnpm must not run on join/leave'); };
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { pnpm: boom })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { pnpm: boom })).toBe(0);
     } finally { vi.restoreAllMocks(); }
   });
 
@@ -3963,7 +4022,7 @@ describe('phm node contributor status --json verdict coverage in the contributor
       'checkout', 'disk', 'forkRemote', 'ghAuth', 'ghFork', 'ghScopes',
       'git', 'gitIdentity', 'gitRepo', 'gitSigning', 'gitVersion', 'githubApi', 'githubGit',
       'installedClis', 'localNodes', 'memory', 'nextStep', 'npm', 'npmRegistry',
-      'originSync', 'phm', 'providerSignIn', 'pushAuth', 'runtime', 'upstreamRemote',
+      'originSync', 'phm', 'pnpm', 'providerSignIn', 'pushAuth', 'runtime', 'upstreamRemote',
     ]);
     for (const doc of ['add-a-computer.md', 'CONTRIBUTE-WITH-AN-AGENT.md']) {
       const text = readFileSync(new URL(`../docs/${doc}`, import.meta.url), 'utf8');

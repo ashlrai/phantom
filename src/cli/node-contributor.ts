@@ -1,10 +1,10 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, git presence, author-identity and commit-signing verdicts, npm verdict, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the gh credential's repo-scope verdict, the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether its `origin` remote fetches the canonical repository, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, whether the checkout's `origin/master` tracking ref matches the head `git fetch origin` would write, memory headroom on this machine and free disk space on the home filesystem. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, git presence, author-identity and commit-signing verdicts, npm verdict, the advisory pnpm verdict the parallel-worktree install needs, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the gh credential's repo-scope verdict, the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether its `origin` remote fetches the canonical repository, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, whether the checkout's `origin/master` tracking ref matches the head `git fetch origin` would write, memory headroom on this machine and free disk space on the home filesystem. */
 import { spawnSync } from 'node:child_process';
 import { statfsSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalNodes, contributorMemory, contributorNextStep, contributorOriginSync, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalNodes, contributorMemory, contributorNextStep, contributorOriginSync, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorPnpmVerdict, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { readPlatformHostHeadroom, type HostHeadroom } from '../core/run/host-headroom.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
@@ -29,7 +29,9 @@ deployed yet, so the surface is a plan, not a service:
                 version exists to compare, against the latest published
                 release — local-registry nodes,
                 installed agent CLIs, git presence, author-identity and
-                commit-signing verdicts, npm verdict, npm-registry route
+                commit-signing verdicts, npm verdict, the advisory pnpm
+                verdict the parallel-worktree install needs,
+                npm-registry route
                 verdict, github.com git-route verdict and
                 api.github.com route verdict, gh
                 sign-in verdict, the gh credential's repo-scope verdict,
@@ -183,6 +185,14 @@ export interface ContributorDeps {
    *  Default: probeNpm over cliBinaryDeps, with a probe that cannot run
    *  degrading to 'unknown'. Status-only: join and leave never spawn it. */
   npm?: () => ContributorNpmVerdict;
+  /** Test seam for status's pnpm probe — the `pnpm --version` verdict the
+   *  documented `npm run install:worktree` multi-worktree install needs,
+   *  the package-manager half of that optional path `npm ci` never
+   *  requires. Advisory like gitVersion: reported on status, never a
+   *  nextStep blocker. Default: probePnpm over cliBinaryDeps, with a
+   *  probe that cannot run degrading to 'unknown'. Status-only: join and
+   *  leave never spawn it. */
+  pnpm?: () => ContributorPnpmVerdict;
   /** Test seam for status's npm-registry probe — the `npm ping` verdict
    *  the `npm ci`/`npm install -g`/`npx` fetches share, the route half of
    *  the install step the npm presence verdict cannot see. Default:
@@ -1166,6 +1176,67 @@ export function probeNpm(run: typeof spawnSync = spawnSync, deps: ProviderBinary
   } catch { return 'unknown'; }
 }
 
+/** pnpm resolves through the same allowlisted install locations npm does —
+ *  a standalone installer, corepack's node-adjacent shim, a version-manager
+ *  shim (volta/mise/asdf), a `pnpm add -g` global bin, Homebrew — plus the
+ *  Windows `.cmd`/`.exe` shim spellings spawnSync cannot resolve through
+ *  PATHEXT, exactly the rule npmBinaryCandidates applies. */
+function pnpmBinaryCandidates(deps: ProviderBinaryDeps): string[] {
+  const bases = binaryCandidates('pnpm', deps);
+  if ((deps.platform ?? process.platform) !== 'win32') return bases;
+  return [...new Set(bases.flatMap(base => [base, `${base}.cmd`, `${base}.exe`]))];
+}
+
+/** status's pnpm probe: `pnpm --version` must run for the documented
+ *  `npm run install:worktree` path — `scripts/worktree-install.mjs` shells
+ *  out to `pnpm install --frozen-lockfile` against a shared store and
+ *  refuses with "Install pnpm 10.28.2" when no pnpm resolves, so a
+ *  contributor running several agents in parallel worktrees on one machine
+ *  passes every other verdict and still dead-ends there; `npm ci` needs no
+ *  pnpm, which is why the verdict is advisory and never gates nextStep. The
+ *  spawn resolves pnpm through this process's PATH exactly like probeNpm;
+ *  an ENOENT — PATH found no pnpm — falls back to the allowlisted install
+ *  paths before 'missing', so a PATH-stripped agent session does not
+ *  misreport an installed pnpm as absent. pnpm is a `.cmd`/`.ps1` shim
+ *  pair on Windows — spawnSync does not consult PATHEXT — so the bare name
+ *  spawns through the shell there, the same rule verify-commands.ts's
+ *  WINDOWS_SHIM_BINS applies; a shell that finds no pnpm exits nonzero
+ *  with "not recognized" on stderr, the Windows spelling of POSIX's ENOENT
+ *  and the same trigger for the allowlist fallback. A non-zero exit, a
+ *  killed probe or any other spawn failure stays 'unknown' — the check
+ *  could not complete, never a verdict either way, and the pinned-version
+ *  check stays install:worktree's own (`pnpm --version` succeeding says
+ *  nothing about whether it is 10.28.2). Status-only: join and leave never
+ *  spawn it. Exported for the suite's fake-run checks. */
+export function probePnpm(run: typeof spawnSync = spawnSync, deps: ProviderBinaryDeps = {}): ContributorPnpmVerdict {
+  try {
+    const isWin = (deps.platform ?? process.platform) === 'win32';
+    const r = run('pnpm', ['--version'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 5_000,
+      windowsHide: true,
+      // pnpm is a cmd/powershell shim pair on Windows: without the shell,
+      // spawnSync cannot resolve pnpm.cmd through PATHEXT and every Windows
+      // machine would misread 'missing'.
+      ...(isWin ? { shell: true } : {}),
+    });
+    if (r.error === undefined) {
+      if (r.status === 0) return 'ok';
+      // A shell that found no pnpm exits nonzero with "not recognized" on
+      // stderr — the Windows spelling of POSIX's ENOENT, so it earns the
+      // same allowlist fallback rather than a guessed 'unknown'.
+      const unrecognized = isWin && /'pnpm' is not recognized|is not recognized as an internal or external command/i
+        .test(String(r.stderr ?? ''));
+      if (!unrecognized) return 'unknown';
+    } else if ((r.error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      return 'unknown';
+    }
+    const executable = deps.executable ?? executableFile;
+    return pnpmBinaryCandidates(deps).some(executable) ? 'ok' : 'missing';
+  } catch { return 'unknown'; }
+}
+
 /** `npm ping` call bound: the probe is one small request, but npm's own
  *  fetch-timeout does not cover a blackholed connect (a dead route can
  *  hold the socket for minutes), so the spawn's timeout is the real bound
@@ -1713,6 +1784,26 @@ function npmLine(npm: ContributorNpmVerdict | undefined): string {
   return ' npm could not be checked — if `npm ci` or `npx tsx` fails with "command not found", install npm alongside Node.js and re-run status.';
 }
 
+/** status's pnpm clause: the package manager the documented
+ *  `npm run install:worktree` multi-worktree install needs —
+ *  `scripts/worktree-install.mjs` shells out to `pnpm install
+ *  --frozen-lockfile` and refuses "Install pnpm 10.28.2" when no pnpm
+ *  resolves, so a contributor running several agents in parallel
+ *  worktrees on one machine passes every other verdict and still
+ *  dead-ends there. `npm ci` needs no pnpm, so the clause is advisory —
+ *  it names the optional path's tool and never reads as a blocker the way
+ *  npm's 'missing' does. 'ok' means `pnpm --version` ran clean (or an
+ *  installed shim resolved at an allowlisted path); the pinned-version
+ *  check stays install:worktree's own. 'missing' names the install fix
+ *  outright; 'unknown' is a check that could not complete, never a verdict
+ *  either way. */
+function pnpmLine(pnpm: ContributorPnpmVerdict | undefined): string {
+  if (pnpm === undefined) return '';
+  if (pnpm === 'ok') return ' pnpm is installed — `npm run install:worktree` can run for parallel worktrees (it verifies the pinned pnpm 10.28.2 itself).';
+  if (pnpm === 'missing') return ' pnpm is not installed on this machine — only `npm run install:worktree` (the parallel-worktree install) needs it, not `npm ci`; install pnpm 10.28.2 before using that path.';
+  return ' pnpm could not be checked — if `npm run install:worktree` fails on a missing or wrong-version pnpm, install pnpm 10.28.2 and re-run status.';
+}
+
 /** status's npm-registry clause: npm presence proves the binary runs but
  *  says nothing about the route `npm ci`, `npm install -g @ashlr/phantom`
  *  and `npx` fetch through — the last network dependency in the documented
@@ -2081,7 +2172,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // status alone reads this machine's Node.js runtime verdict, this build's
   // phm version and its drift against the checkout, local-registry nodes,
   // installed agent CLIs, git presence and author identity, npm verdict,
-  // gh sign-in, provider sign-ins,
+  // the advisory pnpm verdict the parallel-worktree install needs, gh sign-in, provider sign-ins,
   // phantom-checkout presence, memory headroom and free disk space: join
   // and leave are
   // about the public session, which does not exist — but "what compute does
@@ -2194,6 +2285,19 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // leave never spawn it.
   const npm = v === 'status'
     ? (deps.npm ?? (() => { try { return probeNpm(spawnSync, deps.cliBinaryDeps ?? {}); } catch { return 'unknown' as ContributorNpmVerdict; } }))()
+    : undefined;
+  // status alone also pays the pnpm probe: `npm run install:worktree` — the
+  // documented install for several agents in parallel worktrees on one
+  // machine — shells out to `pnpm install --frozen-lockfile` and refuses
+  // "Install pnpm 10.28.2" when no pnpm resolves, yet every other verdict
+  // (runtime, npm, the checkout and its deps) can pass on a machine with no
+  // pnpm since `npm ci` never needs it. The verdict is advisory — it
+  // reports presence for the optional path and never gates nextStep, the
+  // same informational role gitVersion plays. A probe that cannot run
+  // degrades to 'unknown', never a crash: status reports, it does not
+  // gate. join and leave never spawn it.
+  const pnpm = v === 'status'
+    ? (deps.pnpm ?? (() => { try { return probePnpm(spawnSync, deps.cliBinaryDeps ?? {}); } catch { return 'unknown' as ContributorPnpmVerdict; } }))()
     : undefined;
   // status alone also pays the npm-registry probe: the npm verdict proves
   // the binary runs, but `npm ci`, `npm install -g @ashlr/phantom` and
@@ -2519,6 +2623,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(gitIdentity === undefined ? {} : { gitIdentity }),
     ...(gitSigning === undefined ? {} : { gitSigning }),
     ...(npm === undefined ? {} : { npm }),
+    ...(pnpm === undefined ? {} : { pnpm }),
     ...(npmRegistry === undefined ? {} : { npmRegistry }),
     ...(githubGit === undefined ? {} : { githubGit }),
     ...(githubApi === undefined ? {} : { githubApi }),
@@ -2537,7 +2642,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(memory === undefined ? {} : { memory }),
     ...(disk === undefined ? {} : { disk }),
     ...(nextStep === undefined ? {} : { nextStep }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodesOut ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown', gitVersion)}${gitIdentityLine(gitIdentity ?? 'unknown')}${gitSigningLine(gitSigning ?? 'unknown')}${npmLine(npm)}${npmRegistryLine(npmRegistry)}${githubGitLine(githubGit)}${githubApiLine(githubApi)}${ghAuthLine(ghAuth ?? 'unknown')}${ghScopesLine(ghScopes)}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${upstreamRemoteLine(upstreamRemote)}${forkRemoteLine(forkRemote)}${pushAuthLine(pushAuth)}${originSyncLine(originSync)}${memoryLine(memory)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodesOut ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown', gitVersion)}${gitIdentityLine(gitIdentity ?? 'unknown')}${gitSigningLine(gitSigning ?? 'unknown')}${npmLine(npm)}${pnpmLine(pnpm)}${npmRegistryLine(npmRegistry)}${githubGitLine(githubGit)}${githubApiLine(githubApi)}${ghAuthLine(ghAuth ?? 'unknown')}${ghScopesLine(ghScopes)}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${upstreamRemoteLine(upstreamRemote)}${forkRemoteLine(forkRemote)}${pushAuthLine(pushAuth)}${originSyncLine(originSync)}${memoryLine(memory)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }
