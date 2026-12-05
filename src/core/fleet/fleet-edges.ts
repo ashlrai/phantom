@@ -204,11 +204,23 @@ export interface FleetEdgesOptions extends BusInboxOptions {
  * the transport router into this read projection's closure. */
 const BUS_DEAD_LETTER_ADDRESS = 'bus.dead-letter';
 
+/** The fleet system actor (`from:'fleet'`): the bus mirror and the fleet-ops
+ * notices — `fleet-event` feed echoes, the waste/meter incidents and the
+ * reset-release notice — all broadcast under it to `all`. Those envelopes are
+ * system notices with their own reads (the general bus reads, `node-bus-notices`
+ * for P0/P1 and the `agents bus status` fleet-ops sections), never mail one
+ * agent wrote to another. Kept a literal: the notice modules each spell the
+ * actor inline, and importing one would pull a notifier into this read
+ * projection's closure. */
+const FLEET_SYSTEM_ACTOR = 'fleet';
+
 /** One agent wrote to another: not a note to self, a broadcast to `leaders`, a
- * person, an outside channel, a dead-letter notice or a presence observation
- * (system traffic with its own read, never a message slot). */
+ * fleet system notice, a person, an outside channel, a dead-letter notice or a
+ * presence observation (system traffic with its own read, never a message
+ * slot). */
 export const agentToAgent = (envelope: BusInboxReceipt['envelope']): boolean =>
   !(envelope.from === envelope.to || envelope.to === 'leaders' || envelope.to === BUS_DEAD_LETTER_ADDRESS ||
+    envelope.from === FLEET_SYSTEM_ACTOR ||
     envelope.sender?.human || envelope.external || isGroupPresenceBody(envelope.body));
 
 /** `classify` reads the body as a record; a non-object body classifies as null like every bus read's summary does. */

@@ -4862,7 +4862,10 @@ so an agent filtering links by sender, room, slice or window never needs the
 fleet namespace to ask "who messages whom". Provider labels come from sender metadata observed on
 the filtered receipts — a provider proven only by traffic the filters exclude
 stays `null` (unknown), the same bound the window applies. A missing or conflicting provider is `null` (unknown). Labels
-are not authenticated identities. Broadcasts to `leaders`, human/external
+are not authenticated identities. Broadcasts to `leaders`, fleet system
+notices sent under the `fleet` actor (`fleet-event` feed echoes and the
+waste/meter/reset-release notices, which keep their own bus and
+`node-bus-notices` reads), human/external
 messages, self-messages, dead-letter notices filed to `bus.dead-letter` and
 `group.presence` heartbeats — system traffic with its own read, never
 agent-to-agent mail — are excluded. The local bus retains and expires
