@@ -724,6 +724,36 @@ recurring reverted merges). Cells sort by jobs descending then
 `area` and cap at 64; the block covers the whole retained window,
 not just the `--limit` page, and stays empty when no retained
 outcome carried a recorded area.
+The report's `pool_kinds` block is the same rollup for the fleet's
+recorded slot-throttle detection: `foldPoolOutcomes`
+(`src/core/router/pool-outcomes.ts`) tallies every retained-window
+outcome per recorded `pool_kind` — an outcome joins a cell when
+`pool_kind` is non-null — reporting jobs, resolved, held and
+reverted merges, the held-merge rate, CI first-pass rate, mean
+`cost_usd` and mean `wall_s` figures, the recorded empty-finish
+verdict, and the mean host memory readings the detector captured at
+detection time (`mem_free_pct_mean`/`swap_gb_mean` over their own
+known counts). `pool_kind` is dispatchd's per-tick `ratelimited()`
+scan verdict — the producer's closed CLS vocabulary
+(`credits_exhausted`, `usage_limit`, `model_capacity`, `rate_limit`)
+matched against a launched job's recent error-log tail, receipted
+once per (job, class) — so this is the per-class outcome verdict no
+other surface shows: the weight fold tallies the kinds only as
+per-group diagnostics and inside its unknown-outcome cohort, the
+pool-detect backlog turns recurring (lane, kind) cells into
+improvement items without joining outcomes, and the per-job
+`pool_kind=` label answers nothing in aggregate. Which recorded
+throttle classes precede held merges and first-pass CI, which
+precede work that never resolves or finishes empty, and whether the
+detections fired while the host was memory-pressured are answerable
+here as recorded evidence — correlation, never a causal claim: the
+receipt is scan-time evidence a recovered, in-flight or
+pool_error-less finished run carries alike, and the kind describes
+the job's newest recognized pool row, so multi-class jobs count
+once under their last detection. Cells sort by jobs descending then
+`kind` and cap at 8; the block covers the whole retained window,
+not just the `--limit` page, and stays empty when no retained
+outcome carried a recorded throttle detection.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
