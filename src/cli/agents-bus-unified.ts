@@ -53,7 +53,7 @@ ashlr agents bus channel presence <name> [--topic <t>] [--member <agent>]
 ashlr agents bus handoff --to <agent> --task <job id> --prompt <text> [--from <agent>] [--priority ..] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
 ashlr agents bus wake --to <agent> --reason <text> [--job <id>] [--from <agent>] [--priority P0..P3] [--id <id>] [--ttl <ms>]
 ashlr agents bus inbox [<agent>] [--after <cursor>] [--limit <1..100>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--matched] [--frame <cli>]
-ashlr agents bus follow [<agent>] [--after <cursor>] --duration-ms <1..3600000> [--interval-ms <100..60000>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] --json
+ashlr agents bus follow [<agent>] [--after <cursor>] --duration-ms <1..3600000> [--interval-ms <100..60000>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--until-reply] --json
 ashlr agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--from <agent>] [--exclude-from <agent>] [--to <ref>] [--with <agent>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--referent <resolved|unresolved>] [--frame <cli>]
 ashlr agents bus hops [--from <agent>] [--to <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--channel <name>] [--topic <topic>] [--limit <1-${AGENT_BUS_HOPS_MAX_LIMIT}>] [--frame <cli>]
 ashlr agents bus dead-letters [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--priority P0..P3] [--id <id>] [--reason <${BUS_DEAD_LETTER_REASONS.join('|')}>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>] [--topic <topic>] [--body-kind <kind>] [--limit <1-100>] [--frame <cli>]
@@ -1060,7 +1060,7 @@ const VALUE_FLAGS = new Set(['--from', '--to', '--text', '--priority', '--thread
   '--kind', '--channel', '--contains', '--exclude-from', '--exclude-owner', '--reply-to', '--in-reply-to', '--body-kind',
   '--announcer', '--exclude-announcer', '--wait-ms', '--state']);
 const MULTI = new Set(['--alias', '--member', '--claim', '--ref']);
-const BOOL_FLAGS = new Set(['--json', '--wake', '--no-wake', '--claims', '--open', '--claimable', '--jobs', '--matched', '--all', '--no-seats']);
+const BOOL_FLAGS = new Set(['--json', '--wake', '--no-wake', '--claims', '--open', '--claimable', '--jobs', '--matched', '--all', '--no-seats', '--until-reply']);
 const MESSAGE_CLAIM_ACTIONS = ['acquire', 'renew', 'release', 'complete'] as const;
 const MESSAGE_CLAIM_OK = new Set(['acquired', 'renewed', 'released', 'completed']);
 
@@ -1650,12 +1650,18 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       if (!agent) throw new UsageError('An agent or PHM_AGENT_ID is required.');
       const durationMs = integer(one('--duration-ms'), '--duration-ms');
       if (durationMs === undefined) throw new UsageError('--duration-ms is required.');
+      const untilReply = p.bools.has('--until-reply');
+      const inReplyTo = one('--in-reply-to');
+      if (untilReply && inReplyTo === undefined) {
+        throw new UsageError('--until-reply requires --in-reply-to.');
+      }
       const request: AgentBusFollowRequest = {
         agent, after: integer(one('--after'), '--after'), durationMs, intervalMs: integer(one('--interval-ms'), '--interval-ms'),
         thread: one('--thread'), from: one('--from'), excludeFrom: one('--exclude-from'), with: one('--with'),
         priority: priorityArg(), kind: kindArg(), job: one('--job'), since: sinceArg(), before: beforeArg(),
-        channel: one('--channel'), topic: one('--topic'), contains: one('--contains'), inReplyTo: one('--in-reply-to'), id: one('--id'),
+        channel: one('--channel'), topic: one('--topic'), contains: one('--contains'), inReplyTo, id: one('--id'),
         bodyKind: one('--body-kind'), result: resultArg(),
+        ...(untilReply ? { untilReply: true } : {}),
       };
       const controller = new AbortController();
       const stop = (): void => controller.abort();
@@ -1665,7 +1671,14 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           out(JSON.stringify(sanitizePublicJson(redactFollowFields(record))));
         };
         const result = await followAgentBus(request, options, { emit, signal: controller.signal });
-        return result.status === 'expired' || result.status === 'cancelled' ? 0
+        // --until-reply is the bounded wait-for-reply: 'replied' is the
+        // awaited answer landing (exit 0), while 'expired' or 'cancelled'
+        // closing the window without one is the wait failing (exit 1) —
+        // the same exit split fleet bus-follow --until-reply and comms bus
+        // watch --until-reply apply. An unflagged follow keeps its own
+        // expired/cancelled exit 0.
+        const clean = result.status === 'expired' || result.status === 'cancelled';
+        return result.status === 'replied' || (clean && !untilReply) ? 0
           : result.status === 'invalid' ? 2 : 1;
       } finally {
         process.off('SIGINT', stop); process.off('SIGTERM', stop);

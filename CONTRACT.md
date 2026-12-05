@@ -6214,12 +6214,19 @@ verified-absent store), absent only until an ok page first verifies the
 store, so a stream over a partially damaged store never passes as complete
 coverage. `AgentBusFollowRequest` requires `agent` and a
 mandatory bounded `durationMs` (1..`BUS_FOLLOW_MAX_DURATION_MS`), takes
-optional `after`/`intervalMs` (the shared `fleet bus-follow` bounds) and
-the full inbox filter set; `validAgentBusFollowRequest` is the shared
+optional `after`/`intervalMs` (the shared `fleet bus-follow` bounds),
+the full inbox filter set and an optional `untilReply` boolean — the
+bounded wait-for-reply `fleet bus-follow --until-reply` and `comms bus
+watch --until-reply` already provide: it requires `inReplyTo` (without
+it the request is `invalid`), and the stream ends `replied` on the first
+page that emits a match while a `durationMs` deadline that passes first
+still ends `expired`, both emitting the final resume checkpoint — with
+`validAgentBusFollowRequest` the shared
 validator. A page that fills its row cap re-polls without sleeping so a
 retained backlog drains inside the same deadline; a short page waits one
 interval, and `retryable` pages pause and re-read rather than ending the
-stream. The result is `expired`/`cancelled` on deadline or abort,
+stream. The result is `expired`/`replied`/`cancelled` on deadline,
+reply or abort,
 `invalid` on a malformed request, `unknown-agent` for an unregistered
 ref, `source-unavailable` when the store cannot be read and
 `output-unavailable` when the output stream rejects a record — an output
