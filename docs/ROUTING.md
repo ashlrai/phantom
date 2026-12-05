@@ -724,6 +724,39 @@ recurring reverted merges). Cells sort by jobs descending then
 `area` and cap at 64; the block covers the whole retained window,
 not just the `--limit` page, and stays empty when no retained
 outcome carried a recorded area.
+The report's `market_reasons` block is the same rollup for the work
+market's recorded routing rationale: `foldMarketReasonOutcomes`
+(`src/core/router/market-reason-outcomes.ts`) tallies every
+retained-window outcome per recorded `market_reasons` code — an
+outcome joins each distinct code its standing decision recorded, so
+cells overlap by design — reporting jobs, resolved, held and
+reverted merges, the held-merge rate, CI first-pass rate, mean
+`cost_usd` and mean `wall_s` figures, plus the recorded
+empty-finish verdict. The codes are the newest `route_decision`
+row's `reason_codes` in the market's closed vocabulary:
+`preferred_lane`/`healthy_capacity` behind a chosen lane, the
+`resource_fit`/`unknown_preference`/`preferred_lane_fallback`
+override codes, `hysteresis_launched`/`hysteresis_move_cap`/
+`hysteresis_minimum_residency` holds, `hard_down`/`residency_elapsed`
+pool switches and the `no_runnable_lane`/`invalid_requirements`/
+`global_admission` non-routing verdicts. This is the
+per-rationale outcome verdict the per-job `market_reasons=` label,
+the unfed report's decision counts (which join only merge booleans
+for its five treatment groups, never per-reason CI, cost or wall)
+and the weight fold's per-group code tallies cannot show: which
+recorded routing rationales precede held merges and first-pass CI,
+which precede work that never resolves, and whether the market's
+stated reasons for leaving a hint predict different outcomes — the
+calibration evidence outcome-driven router tuning runs on. The code
+describes the job's newest recorded decision, not necessarily the
+attempt that produced the outcome, so the block is correlational
+evidence, never a causal claim; because class and rationale joins
+ride the market ledger's newest `route_decision` row, a cut market
+tail (`market_truncated`) leaves the cells covering only the newest
+bytes. Cells sort by jobs descending then code and cap at 32; the
+block covers the whole retained window, not just the `--limit`
+page, and stays empty when no retained outcome carried a recorded
+market reason.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
