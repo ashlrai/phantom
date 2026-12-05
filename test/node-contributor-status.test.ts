@@ -266,6 +266,53 @@ describe('phm node contributor status reads the local registry', () => {
     expect(lines.join('\n')).toContain('unverified-caps=aider');
   });
 
+  it('marks localNodes lanes whose provider sign-in reads signed-out', async () => {
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'codex', 'pack:codex-file', 'claude'] });
+    const { out } = await statusJson({
+      // Every binary resolves so unverifiedCaps stays out of the row — only
+      // the sign-in verdict decides which advertised provider lanes mark.
+      cliBinaryDeps: { executable: () => true },
+      providerSignIn: () => ({ codex: 'signed-out', claude: 'ok' }),
+    });
+    // codex and its provider pack cap ride the dead sign-in; the claude lane
+    // reads 'ok' and build names no provider, so neither marks.
+    expect(out['localNodes']).toEqual([expect.objectContaining({
+      nodeId: 'mini-8gb', signedOutLanes: ['codex', 'pack:codex-file'],
+    })]);
+  });
+
+  it('keeps signedOutLanes absent while every provider sign-in serves or is unproven', async () => {
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'codex'] });
+    // 'unknown' is a check that could not complete and 'absent' is the
+    // missing-binary case unverifiedCaps names — neither is the CLI's own
+    // refusal, so no lane marks.
+    for (const verdict of ['unknown', 'absent', 'ok'] as const) {
+      const { out } = await statusJson({
+        cliBinaryDeps: { executable: () => true },
+        providerSignIn: () => ({ codex: verdict }),
+      });
+      const node = (out['localNodes'] as Record<string, unknown>[])[0]!;
+      expect(node).not.toHaveProperty('signedOutLanes');
+    }
+  });
+
+  it('prints the signed-out lanes clause in text mode beside the login fix', async () => {
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'codex', 'pack:codex-file'] });
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { cliBinaryDeps: { executable: () => true }, gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({ codex: 'signed-out' }), checkout: async () => null, phmPublished: () => null })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const body = lines.join('\n');
+    // The node row names which advertised lanes the dead sign-in strands;
+    // the providerSignIn clause still carries the `codex login` fix itself.
+    expect(body).toContain('signed-out lanes codex,pack:codex-file');
+    expect(body).toContain('codex login');
+  });
+
   it('names the local-registry nodes in text mode', async () => {
     new DriveNodes(new LocalNodesStore(nodesDir()))
       .join('mini-8gb', { owners: ['mason'], caps: ['build'] });

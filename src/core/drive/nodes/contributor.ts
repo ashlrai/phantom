@@ -2,6 +2,7 @@ import { nodeRuntimeSupported } from '../../util/node-runtime.js';
 import { assessHostHeadroom, type HostHeadroom } from '../../run/host-headroom.js';
 import { compareReleaseVersions, isVersionCap, type DriftStatus } from './phm-version.js';
 import { joinHintCommand } from './commands.js';
+import { providerLaneCap } from './provider-binary.js';
 import { actionableClaim, nodeCanAcceptWork, openJobsForNode } from './router.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
 import type { ProviderProbe } from './worker.js';
@@ -263,6 +264,23 @@ export interface ContributorLocalNode {
    *  one. A miss reads "not at an allowlisted path", never proof the lane
    *  is unservable. */
   unverifiedCaps?: string[];
+  /** Advertised lanes whose provider sign-in now reads 'signed-out' —
+   *  caps `providerLaneCap` maps to a codex/claude provider (the lane
+   *  itself or a provider-suffixed pack cap) whose current `providerSignIn`
+   *  verdict is the provider CLI's own refusal. The cap stays advertised —
+   *  jobs requiring it still route to this node — but the provider CLI
+   *  cannot authenticate until it signs in again, so the lane reads ready
+   *  while it cannot serve: the same dishonest-capacity class
+   *  `unverifiedCaps` names for a missing binary, here for a dead
+   *  sign-in. Set by the caller's providerSignIn cross-check
+   *  (contributorSignedOutLanes), never by the pure projection: present
+   *  only with proven misses (sorted), so an absent field means every
+   *  provider lane's sign-in reads 'ok', 'unknown' or was never probed —
+   *  a check that could not complete is never a verdict. The fix is the
+   *  provider's own login (`codex login`, `claude auth login`), not a
+   *  re-join: the advertised cap serves again the moment the CLI signs
+   *  back in. */
+  signedOutLanes?: string[];
   /** The command that restores this node's routing, present only when the
    *  record needs one: an expired session names the profile-restoring rejoin
    *  (`join --watch`, the same hint `phm node status` prints), and a live
@@ -319,6 +337,40 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
       ...(recovery === undefined ? {} : { recovery }),
     };
   }).sort((a, b) => a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0);
+}
+
+/** status's per-node provider sign-in cross-check: `unverifiedCaps` names
+ *  advertised lanes whose agent binary is missing at the checked install
+ *  paths, but a provider lane's other half — the sign-in its jobs need —
+ *  is probed machine-wide as `providerSignIn` and was never tied back to
+ *  the node records that advertise it. A node that joined (or re-joined)
+ *  while codex/claude was signed in keeps the lane advertised after the
+ *  provider signs out or its token dies: caps are frozen at join and no
+ *  beat re-probes them, so jobs requiring the cap still route to the node
+ *  and the provider CLI refuses at run time — capacity the record claims
+ *  and cannot serve. This folds the two reads together: each node's
+ *  `lanes` through `providerLaneCap` (the provider lane itself or a
+ *  provider-suffixed pack cap) against that provider's current verdict,
+ *  and a 'signed-out' — the CLI's own refusal, its binary present — marks
+ *  the cap under `signedOutLanes`. 'ok' serves, 'unknown' is a check that
+ *  could not complete and 'absent' is the missing-binary case
+ *  `unverifiedCaps` already names, so none of them mark — unknown stays
+ *  unknown, never a guessed stale lane. `providerSignIn` undefined means
+ *  the probe never ran and nothing is marked. Pure: rows in, rows out —
+ *  the CLI supplies the already-projected verdict map, so an injected
+ *  localNodes seam gets the same enrichment the real read does. */
+export function contributorSignedOutLanes(
+  nodes: readonly ContributorLocalNode[],
+  providerSignIn: Readonly<Record<string, ContributorProviderVerdict>> | undefined,
+): ContributorLocalNode[] {
+  if (providerSignIn === undefined) return [...nodes];
+  return nodes.map(n => {
+    const signedOut = [...new Set(n.lanes.filter(cap => {
+      const provider = providerLaneCap(cap);
+      return provider !== null && providerSignIn[provider] === 'signed-out';
+    }))].sort();
+    return signedOut.length === 0 ? n : { ...n, signedOutLanes: signedOut };
+  });
 }
 
 /** status's git verdict — whether this machine can run `git`, the one tool

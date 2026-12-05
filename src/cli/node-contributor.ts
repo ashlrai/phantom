@@ -4,7 +4,7 @@ import { statfsSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalNodes, contributorMemory, contributorNextStep, contributorOriginSync, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalNodes, contributorMemory, contributorNextStep, contributorOriginSync, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { readPlatformHostHeadroom, type HostHeadroom } from '../core/run/host-headroom.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
@@ -1599,11 +1599,19 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     // would otherwise read as a ready lane here too.
     const unverified = n.unverifiedCaps !== undefined && n.unverifiedCaps.length > 0
       ? `, unverified-caps=${n.unverifiedCaps.join(',')}` : '';
+    // Provider lanes whose sign-in now reads 'signed-out': the cap stays
+    // advertised — jobs requiring it still route here — but the provider
+    // CLI cannot authenticate until it logs in again, so the lane reads
+    // ready while it cannot serve. The providerSignIn clause carries the
+    // per-provider login fix; the row names only which advertised lanes
+    // the dead sign-in strands.
+    const signedOut = n.signedOutLanes !== undefined && n.signedOutLanes.length > 0
+      ? `, signed-out lanes ${n.signedOutLanes.join(',')}` : '';
     // The recovery command the projection names for a node that needs one —
     // the rejoin for an expired session, the keep-alive beat for a stale
     // heartbeat — so the status line hands over the fix, not just the state.
     const recovery = n.recovery === undefined ? '' : ` — run: ${n.recovery}`;
-    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${n.lanes.join(', ') || 'none'}) ${session}${held}${slots}${open}${running}${auth}${unverified}${recovery}`;
+    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${n.lanes.join(', ') || 'none'}) ${session}${held}${slots}${open}${running}${auth}${unverified}${signedOut}${recovery}`;
   });
   return ` This machine's local registry holds ${localNodes.length === 1 ? 'a node' : `${localNodes.length} nodes`}: ${nodes.join('; ')} — the compute path that works today; docs/add-a-computer.md has the keep-alive and rejoin.`;
 }
@@ -2274,6 +2282,18 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const providerSignIn = v === 'status'
     ? deps.providerSignIn !== undefined ? deps.providerSignIn() : await readProviderSignIn(deps.cliBinaryDeps ?? {})
     : undefined;
+  // localNodes' provider-lane cross-check rides the providerSignIn verdicts
+  // status already paid for: an advertised codex/claude/pack cap whose
+  // provider now reads 'signed-out' cannot serve the jobs routing still
+  // sends it — unverifiedCaps names a missing binary, this names a dead
+  // sign-in. Applied to whatever localNodes resolved to — the real read or
+  // an injected seam alike — so --json consumers and the text clause see
+  // the same rows; 'ok'/'unknown'/'absent' providers and lanes that map to
+  // no provider mark nothing, and a providerSignIn that never ran marks
+  // nothing either.
+  const localNodesOut = v === 'status' && localNodes !== undefined && localNodes !== null
+    ? contributorSignedOutLanes(localNodes, providerSignIn)
+    : localNodes;
   // status alone also reads this machine's Node.js runtime — the engines
   // floor package.json declares and `phm node join` refuses below, which
   // `npm ci`, the test suites and every documented path assume. There is no
@@ -2469,7 +2489,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
       } satisfies ContributorReadiness)
     : undefined;
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer,
-    ...(localNodes === undefined ? {} : { localNodes: localNodes === null ? null : [...localNodes] }),
+    ...(localNodesOut === undefined ? {} : { localNodes: localNodesOut === null ? null : [...localNodesOut] }),
     ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }),
     ...(git === undefined ? {} : { git }),
     ...(gitVersion === undefined ? {} : { gitVersion }),
@@ -2494,7 +2514,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(memory === undefined ? {} : { memory }),
     ...(disk === undefined ? {} : { disk }),
     ...(nextStep === undefined ? {} : { nextStep }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown', gitVersion)}${gitIdentityLine(gitIdentity ?? 'unknown')}${gitSigningLine(gitSigning ?? 'unknown')}${npmLine(npm)}${npmRegistryLine(npmRegistry)}${githubGitLine(githubGit)}${githubApiLine(githubApi)}${ghAuthLine(ghAuth ?? 'unknown')}${ghScopesLine(ghScopes)}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${upstreamRemoteLine(upstreamRemote)}${forkRemoteLine(forkRemote)}${pushAuthLine(pushAuth)}${originSyncLine(originSync)}${memoryLine(memory)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodesOut ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown', gitVersion)}${gitIdentityLine(gitIdentity ?? 'unknown')}${gitSigningLine(gitSigning ?? 'unknown')}${npmLine(npm)}${npmRegistryLine(npmRegistry)}${githubGitLine(githubGit)}${githubApiLine(githubApi)}${ghAuthLine(ghAuth ?? 'unknown')}${ghScopesLine(ghScopes)}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${upstreamRemoteLine(upstreamRemote)}${forkRemoteLine(forkRemote)}${pushAuthLine(pushAuth)}${originSyncLine(originSync)}${memoryLine(memory)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }
