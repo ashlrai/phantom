@@ -423,8 +423,10 @@
  *     proposals that never get measured (registration is automated by the
  *     cloud scheduler's syncCloudBacklogOutcomes but the later verbs are
  *     manual and unscheduled), in-window measured events that keep
- *     returning no value, measured regressions on declared metrics and
- *     merged-then-reverted observations
+ *     returning no value, measured regressions on declared metrics,
+ *     merged-then-reverted observations and proposals whose repeat
+ *     measurements of the same commit disagree often enough that the
+ *     scorecard cannot verdict them
  *     (proposalOutcomeBacklogItems below). Until now the ledger only ever
  *     reached `phm improve outcomes`, the north-star vision read and the
  *     backlog's own area-leverage ranking — reports and joins someone had

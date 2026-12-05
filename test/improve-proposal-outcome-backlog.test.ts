@@ -266,6 +266,66 @@ describe('proposalOutcomeBacklogItems', () => {
     expect(reverted[0]!.prompt).toContain('no-change');
   });
 
+  it('emits one nondeterministic item at the recurring bar of conflicting repeat measurements', async () => {
+    seed(ledgerPath, [
+      // Three proposals whose head phase recorded disagreeing values at the
+      // same commit — scoreOutcomes marks each 'unknown' with a
+      // 'head-nondeterministic' reason while the events themselves carry values.
+      [registered(pid(1), 'flaky one'), 6],
+      [measured(pid(1), 'base', SHA_A, 10, null), 2],
+      [measured(pid(1), 'head', SHA_B, 12, null), 2],
+      [measured(pid(1), 'head', SHA_B, 8, null), 2],
+      [registered(pid(2), 'flaky two'), 6],
+      [measured(pid(2), 'base', SHA_A, 10, null), 2],
+      [measured(pid(2), 'head', SHA_B, 9, null), 2],
+      [measured(pid(2), 'head', SHA_B, 15, null), 2],
+      [registered(pid(3), 'flaky three'), 6],
+      [measured(pid(3), 'base', SHA_A, 10, null), 3],
+      [measured(pid(3), 'head', SHA_B, 7, null), 3],
+      [measured(pid(3), 'head', SHA_B, 11, null), 3],
+      // Agreeing repeat samples resolve to a verdict — never the signal.
+      [registered(pid(4), 'stable'), 6],
+      [measured(pid(4), 'base', SHA_A, 10, null), 2],
+      [measured(pid(4), 'head', SHA_B, 14, null), 2],
+      [measured(pid(4), 'head', SHA_B, 14, null), 2],
+    ]);
+    const items = await proposalOutcomeBacklogItems({ repo: REPO, now: NOW });
+    const flaky = items.filter((i) => i.area === 'outcome-nondeterministic');
+    expect(flaky).toHaveLength(1);
+    expect(flaky[0]!.title).toBe('Improve metric runners keep producing conflicting measurements');
+    expect(flaky[0]!.prompt).toContain('3 registered proposal(s)');
+    expect(flaky[0]!.prompt).toContain('flaky one');
+    expect(flaky[0]!.prompt).toContain('phaseValue');
+    expect(flaky[0]!.prompt).toContain('no-change');
+    expect(validBacklogItem(flaky[0]!)).not.toBeNull();
+  });
+
+  it('stays quiet on nondeterministic measurements below the bar, outside the window, or already verdicted', async () => {
+    seed(ledgerPath, [
+      // Two in-window conflicts — below the recurring bar.
+      [registered(pid(1), 'flaky one'), 6],
+      [measured(pid(1), 'base', SHA_A, 10, null), 2],
+      [measured(pid(1), 'head', SHA_B, 12, null), 2],
+      [measured(pid(1), 'head', SHA_B, 8, null), 2],
+      [registered(pid(2), 'flaky two'), 6],
+      [measured(pid(2), 'base', SHA_A, 10, null), 2],
+      [measured(pid(2), 'head', SHA_B, 9, null), 2],
+      [measured(pid(2), 'head', SHA_B, 15, null), 2],
+      // A third conflict but measured outside the 7-day window — stale evidence.
+      [registered(pid(3), 'stale flaky'), 20],
+      [measured(pid(3), 'base', SHA_A, 10, null), 10],
+      [measured(pid(3), 'head', SHA_B, 12, null), 10],
+      [measured(pid(3), 'head', SHA_B, 8, null), 10],
+      // Reverted after merge: the proposal carries a verdict — never 'unknown'.
+      [registered(pid(4), 'reverted flaky'), 8],
+      [measured(pid(4), 'base', SHA_A, 10, null), 2],
+      [measured(pid(4), 'head', SHA_B, 12, null), 2],
+      [measured(pid(4), 'head', SHA_B, 8, null), 2],
+      [observed(pid(4), 'reverted'), 1],
+    ]);
+    expect(await proposalOutcomeBacklogItems({ repo: REPO, now: NOW })).toEqual([]);
+  });
+
   it('derives stable ids so a refresh re-adds nothing and respects the limit', async () => {
     seed(ledgerPath, [
       [registered(pid(1), 'stalled one'), 3], [withPr(pid(1), 101), 3],
