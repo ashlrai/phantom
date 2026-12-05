@@ -68,6 +68,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeForkRemote, probeGhFork, probeGitRepo, probeGitSigning, probeGithubApi, probeGithubGit, probeNpm, probeNpmRegistry, probeOriginSync, probePushAuth, probeUpstreamRemote, type ContributorDeps } from '../src/cli/node-contributor.js';
 import { checkoutElsewhereCandidates, probeCheckoutElsewhere } from '../src/core/fleet/supply.js';
 import { contributorCheckout, contributorForkPushUrl, contributorForkRemote, contributorGitSigningVerdict, contributorGitVersion, contributorOriginSync, contributorPushTransport, contributorUpstreamRemote, type ContributorGitSigningRead } from '../src/core/drive/nodes/contributor.js';
+import type { LocalLaneProbeDeps } from '../src/core/drive/nodes/local-model-caps.js';
 import { DriveNodes, LocalNodesStore } from '../src/core/drive/nodes/index.js';
 import { canonicalPath, privateDirectory } from '../src/core/universe/artifacts.js';
 
@@ -98,7 +99,10 @@ const statusJson = async (deps: ContributorDeps = {}) => {
     // disk defaults to a fixed
     // above-floor reading so no status call statfs's the real home
     // filesystem; memory defaults to a fixed normal-pressure reading so no
-    // status call reads the real host's memory telemetry; a test
+    // status call reads the real host's memory telemetry; localLanes
+    // defaults to an unsupported platform over a never-written config so no
+    // status call reads the real local-lanes.json, host RAM or oMLX
+    // endpoint — a test exercising a lane state passes its own; a test
     // exercising a probe passes its own. fork stays
     // 'unknown' — the check could not complete — since ghAuth's 'ok'
     // default would otherwise let the real gh api probe run. phmPublished
@@ -106,7 +110,7 @@ const statusJson = async (deps: ContributorDeps = {}) => {
     // so no status call fetches the real registry.npmjs.org /latest
     // packument; a test exercising the published drift leg passes its own.
     const code = await cmdNodeContributor(['status', '--json'],
-      { git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', pnpm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000, memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), ...deps });
+      { git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', pnpm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000, memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), localLanes: { platform: 'linux', configPath: join(dir, 'absent-local-lanes.json') }, ...deps });
     return { code, out: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
   } finally { vi.restoreAllMocks(); }
 };
@@ -1771,6 +1775,182 @@ describe('phm node contributor status reads the local registry', () => {
       expect(calls.indexOf(name)).toBeLessThan(firstSync);
     }
     expect(out).toMatchObject({ localNodes: [], githubGit: 'ok', githubApi: 'ok', checkout: null });
+  });
+});
+
+describe('local-model lane state on contributor status', () => {
+  const GiB = 1024 ** 3;
+  /** A fetch stub that rejects the way undici does when nothing listens on
+   *  the oMLX port: TypeError('fetch failed') with the system error under
+   *  .cause — the same shape node-local-lanes.test.ts stubs. */
+  const refusedFetch = () => vi.fn(async () => {
+    throw Object.assign(new TypeError('fetch failed'),
+      { cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8000'), { code: 'ECONNREFUSED' }) });
+  });
+  const okHeadroom = () => ({ freePercent: 60, swapGb: 0, pressureLevel: 1 as const });
+  /** The lane deps `phm node lanes`/`join` take, pinned to a scratch config
+   *  path and a 16 GB Apple-Silicon plan — the same fixture shape
+   *  node-local-lanes.test.ts uses, so a state asserted here is the state
+   *  those surfaces would report on the same machine. */
+  const laneDeps = (over: Partial<LocalLaneProbeDeps> = {}): LocalLaneProbeDeps => ({
+    configPath: join(dir, 'local-lanes.json'), totalBytes: () => 16 * GiB,
+    platform: 'darwin', arch: 'arm64', headroom: okHeadroom,
+    endpoint: { fetch: refusedFetch() as unknown as typeof fetch }, ...over,
+  });
+  const enableLanes = () => writeFileSync(join(dir, 'local-lanes.json'), JSON.stringify({ schemaVersion: 1, enabled: true }));
+
+  it('reports localLaneInit — the sign-in-free compute path — when a supported machine has no local-lanes.json', async () => {
+    // The readiness read's biggest first-run gap: a Mac with no provider
+    // sign-ins and no local-lanes.json yet can still serve omlx caps with
+    // zero credentials, but every other verdict reads signed-out/absent.
+    // localLaneInit names the one command that enables the path — the same
+    // field the bare join reply carries.
+    const { code, out } = await statusJson({ localLanes: laneDeps() });
+    expect(code).toBe(0);
+    expect(out['localLaneInit']).toBe('phm node lanes --init');
+    expect(out['localLanes']).toBeUndefined();
+  });
+
+  it('reports neither lane field on an unsupported platform with no config', async () => {
+    // `phm node lanes --init` is not the fix on a machine oMLX cannot run
+    // on, so the reply stays silent rather than name a dead end — the same
+    // silence the join reply keeps.
+    const { out } = await statusJson({ localLanes: laneDeps({ platform: 'linux' }) });
+    expect(out['localLanes']).toBeUndefined();
+    expect(out['localLaneInit']).toBeUndefined();
+  });
+
+  it('reports neither lane field when local-lanes.json disables the lane', async () => {
+    // An explicit {"enabled":false} is a configured choice, not an absent
+    // file — no init hint, and the plan's 'disabled' backoff is not a
+    // 'held' state worth a clause.
+    writeFileSync(join(dir, 'local-lanes.json'), JSON.stringify({ schemaVersion: 1, enabled: false }));
+    const { out } = await statusJson({ localLanes: laneDeps() });
+    expect(out['localLanes']).toBeUndefined();
+    expect(out['localLaneInit']).toBeUndefined();
+  });
+
+  it('reports localLanes invalid with the parse error and the phm node lanes fix', async () => {
+    // A malformed file is the one config state that silently costs the node
+    // its lane caps at join — status names the broken file instead of
+    // letting it look never-configured.
+    writeFileSync(join(dir, 'local-lanes.json'), 'not json');
+    const { out } = await statusJson({ localLanes: laneDeps() });
+    expect(out['localLanes']).toEqual({
+      state: 'invalid', error: expect.stringContaining('not valid JSON'), fix: 'Run: phm node lanes',
+    });
+    expect(out['localLaneInit']).toBeUndefined();
+  });
+
+  it('reports localLanes advertised — model, slots, caps — with the endpoint verdict', async () => {
+    // The deps() endpoint stub refuses the way an absent oMLX server does:
+    // advertised caps that cannot serve jobs yet read 'down', never 'up' —
+    // the same honesty check `phm node lanes` and the join reply run.
+    enableLanes();
+    const { out } = await statusJson({ localLanes: laneDeps() });
+    expect(out['localLanes']).toEqual({
+      state: 'advertised',
+      model: 'qwen2.5-coder-7b-instruct-4bit',
+      slots: 2,
+      caps: ['omlx', 'omlx-work'],
+      endpoint: 'down',
+    });
+    expect(out['localLaneInit']).toBeUndefined();
+  });
+
+  it('reports the endpoint verdict the probe proves — up and unknown included', async () => {
+    enableLanes();
+    const upFetch = vi.fn(async () => new Response(JSON.stringify({ data: [{ id: 'm' }] }), { status: 200 }));
+    let r = await statusJson({ localLanes: laneDeps({ endpoint: { fetch: upFetch as unknown as typeof fetch } }) });
+    expect((r.out['localLanes'] as { endpoint?: string }).endpoint).toBe('up');
+    const unknownFetch = vi.fn(async () => new Response('nope', { status: 503 }));
+    r = await statusJson({ localLanes: laneDeps({ endpoint: { fetch: unknownFetch as unknown as typeof fetch } }) });
+    expect((r.out['localLanes'] as { endpoint?: string }).endpoint).toBe('unknown');
+  });
+
+  it('reports localLanes held with the plan\'s backoff reason', async () => {
+    // An enabled config under kernel memory pressure holds the lane: the
+    // node could not serve the caps right now, and the reply says why
+    // instead of reading as never-configured.
+    enableLanes();
+    const { out } = await statusJson({ localLanes: laneDeps({
+      headroom: () => ({ freePercent: 60, swapGb: 0, pressureLevel: 4 as const }),
+    }) });
+    expect(out['localLanes']).toEqual({ state: 'held', reason: expect.stringContaining('memory') });
+  });
+
+  it('reports neither lane field when the lane probe itself fails', async () => {
+    // A headroom reader that throws takes the whole plan probe down —
+    // probeLocalLanePlan's never-throw contract degrades it to null, and
+    // status reports nothing rather than claiming a check that never ran.
+    enableLanes();
+    const { out } = await statusJson({ localLanes: laneDeps({
+      headroom: () => { throw new Error('telemetry down'); },
+    }) });
+    expect(out['localLanes']).toBeUndefined();
+    expect(out['localLaneInit']).toBeUndefined();
+  });
+
+  it('defaults the lane probe to this machine\'s real local-lanes state', async () => {
+    // An empty deps object runs the real probeLocalLanePlan over the
+    // scratch $ASHLR_HOME — whatever this host's platform and config say,
+    // the fields are either absent (unsupported platform, disabled or
+    // absent config) or a well-formed reply; never a fabricated verdict.
+    const { code, out } = await statusJson({ localLanes: {} });
+    expect(code).toBe(0);
+    if (out['localLaneInit'] !== undefined) expect(out['localLaneInit']).toBe('phm node lanes --init');
+    const lanes = out['localLanes'] as { state?: string } | undefined;
+    if (lanes !== undefined) expect(['invalid', 'advertised', 'held']).toContain(lanes.state);
+  });
+
+  it('does not run the lane probe on join or leave', async () => {
+    // The lane read is a status-only probe: contributor join is the
+    // not-deployed stub and leave revokes nothing, so an enabled config's
+    // fields stay off their replies even though status would report them.
+    enableLanes();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { localLanes: laneDeps() })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { localLanes: laneDeps() })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('prints the local-lane clause per state in text mode', async () => {
+    const text = async (deps: ContributorDeps = {}) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], {
+          git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', pnpm: () => 'ok',
+          npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok',
+          ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null,
+          phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok',
+          pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000,
+          memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), ...deps,
+        })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    // No config on a supported machine: the init hint names the
+    // sign-in-free path in plain words.
+    expect(await text({ localLanes: laneDeps() })).toContain('local model lanes with no provider sign-in');
+    expect(await text({ localLanes: laneDeps() })).toContain('phm node lanes --init');
+    // Advertised with a refused endpoint: the clause names the caps and
+    // the `omlx serve` fix, never reads them as verified capacity.
+    enableLanes();
+    const advertised = await text({ localLanes: laneDeps() });
+    expect(advertised).toContain('Local model lanes advertised: omlx, omlx-work');
+    expect(advertised).toContain('omlx serve');
+    // Held and invalid name their reasons; a disabled config and an
+    // unsupported platform print no lane clause at all.
+    writeFileSync(join(dir, 'local-lanes.json'), 'not json');
+    expect(await text({ localLanes: laneDeps() })).toContain('Local model lanes not advertised');
+    writeFileSync(join(dir, 'local-lanes.json'), JSON.stringify({ schemaVersion: 1, enabled: true }));
+    expect(await text({ localLanes: laneDeps({ headroom: () => ({ freePercent: 60, swapGb: 0, pressureLevel: 4 as const }) }) }))
+      .toContain('enabled but not advertised');
+    writeFileSync(join(dir, 'local-lanes.json'), JSON.stringify({ schemaVersion: 1, enabled: false }));
+    expect(await text({ localLanes: laneDeps() })).not.toContain('Local model lanes');
+    expect(await text({ localLanes: laneDeps({ platform: 'linux' }) })).not.toContain('local model lanes');
   });
 });
 

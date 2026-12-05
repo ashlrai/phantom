@@ -593,7 +593,12 @@ passes every other probe yet still lacks
 commands the docs on master name, so `behind` — on either drift leg —
 names the reinstall fix in text), `localNodes` (the compute
 it already offers), `installedClis` (the agent CLIs `--caps` could
-advertise), `git` (the git verdict every path needs first — `missing`
+advertise), `localLanes`/`localLaneInit` (the local-model lane state —
+the sign-in-free compute path: `localLaneInit` names `phm node lanes
+--init` on a supported machine with no local-lanes.json yet,
+`localLanes` a configured file's `invalid`/`advertised`/`held` state
+with the same loopback oMLX `endpoint` verdict on `advertised`; advisory
+like `pnpm`, never a `nextStep` blocker), `git` (the git verdict every path needs first — `missing`
 names the install fix in text), `gitVersion` (the `git --version`
 release the same probe reads, emitted only beside a `git` `ok` whose
 output parsed — `{version, supportsSwitch}` where `supportsSwitch`

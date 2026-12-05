@@ -185,6 +185,67 @@ export function localLaneJoinReport(probe: LocalLaneProbe | null): LocalLaneJoin
   return null;
 }
 
+/** The `localLanes` object a `phm node join` or `phm node contributor
+ * status` reply carries — the join report's two states plus the 'invalid'
+ * config diagnostic, with the endpoint verdict attached to 'advertised'.
+ * One shape for both surfaces so the readiness read and the mutating join
+ * can never describe the same lane state in two vocabularies. */
+export type LocalLaneReplyReport =
+  | { state: 'invalid'; error: string; fix: string }
+  | { state: 'advertised'; model: string | null; slots: number; caps: string[]; endpoint: OmlxEndpointState }
+  | { state: 'held'; reason: string };
+
+/** Project a lane probe's diagnostics into the reply's `localLanes` object:
+ * a malformed local-lanes.json is 'invalid' with its parse error and the
+ * `phm node lanes` fix; otherwise the join report — 'advertised' carrying
+ * the endpoint verdict the caller probed (default 'unknown' when none was
+ * paid or the probe could not complete), 'held' carrying the plan's reason.
+ * Undefined when there is nothing to say: no config on a supported machine
+ * is localLaneInit's hint instead, and an absent or disabled config on an
+ * unsupported one stays silent. */
+export function localLaneReportObject(
+  configError: string | null,
+  report: LocalLaneJoinReport | null,
+  endpoint: OmlxEndpointState = 'unknown',
+): LocalLaneReplyReport | undefined {
+  if (configError !== null) return { state: 'invalid', error: configError, fix: 'Run: phm node lanes' };
+  if (report === null) return undefined;
+  return report.state === 'advertised' ? { ...report, endpoint } : report;
+}
+
+/** The `localLanes`/`localLaneInit` pair a reply reports about this
+ * machine's local-model lanes. `localLaneInit` names the `phm node lanes
+ * --init` command when the plan is held only by an absent local-lanes.json
+ * on a supported machine — the sign-in-free compute path neither the
+ * sign-in probes nor --caps can reach; `localLanes` accounts for a
+ * configured file. The two never coexist: --init applies only when no
+ * file exists, and a file's states are 'invalid', 'advertised' or 'held'. */
+export interface LocalLaneReply {
+  localLanes?: LocalLaneReplyReport;
+  localLaneInit?: string;
+}
+
+/** Build the reply pair from a lane probe, paying the oMLX endpoint check
+ * only when the plan actually advertises caps — the same loopback GET
+ * `phm node lanes` and the join reply run (2 s ceiling, 'unknown' on any
+ * failure, never a reply failure). A null probe — the plan read itself
+ * failed — reports nothing, the same never-throw contract
+ * probeLocalLanePlan keeps. */
+export async function localLaneReply(probe: LocalLaneProbe | null, endpointDeps: OmlxEndpointDeps = {}): Promise<LocalLaneReply> {
+  if (probe === null) return {};
+  const reply: LocalLaneReply = {};
+  const init = localLaneInitCommand(probe);
+  if (init !== null) reply.localLaneInit = init;
+  const report = localLaneJoinReport(probe);
+  let endpoint: OmlxEndpointState | undefined;
+  if (report?.state === 'advertised') {
+    try { endpoint = await probeOmlxEndpoint(endpointDeps); } catch { /* annotation only */ }
+  }
+  const lanes = localLaneReportObject(probe.configError, report, endpoint);
+  if (lanes !== undefined) reply.localLanes = lanes;
+  return reply;
+}
+
 /** The local-model caps a cap list carries, sorted — the slice of an
  * advertised profile the lane plan owns. Whether a cap reached the record
  * through the join-time lane merge or an explicit --caps is not recorded;

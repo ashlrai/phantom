@@ -467,7 +467,17 @@ pass silently; when no checkout version exists to compare — a global
 install outside a clone — the verdict adds `published`, the latest
 @ashlr/phantom release on registry.npmjs.org, and `publishedDrift`, this
 build's drift against it, so the same stale-install read still answers),
-`localNodes`, `installedClis`, `git` (the git verdict every path
+`localNodes`, `installedClis`, `localLanes`/`localLaneInit` (the
+local-model lane state — the sign-in-free compute path a bare join
+merges omlx caps from: `localLaneInit` names `phm node lanes --init`
+on a supported machine with no local-lanes.json yet, and
+`localLanes` accounts for a configured file in the join reply's own
+vocabulary — `state:"invalid"` the parse error and its `phm node
+lanes` fix, `state:"advertised"` the picked `model`, `slots`, `caps`
+and the same loopback oMLX `endpoint` verdict (`up`/`down`/`unknown`,
+`down` meaning the advertised caps cannot serve jobs until `omlx
+serve` runs), `state:"held"` the plan's backoff reason; advisory like
+`pnpm`, never a `nextStep` blocker), `git` (the git verdict every path
 needs first — `missing` names the install fix in text), `gitVersion`
 (the `git --version` release the same probe reads, emitted only beside
 a `git` `ok` whose output parsed — `{version, supportsSwitch}` where
