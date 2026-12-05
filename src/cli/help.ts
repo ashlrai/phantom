@@ -1110,6 +1110,14 @@ export function agentDocsText(): string {
   lines.push('`fleet_comms_readiness`) over MCP; read-only, no arguments,');
   lines.push('per-capability states and local evidence never retires');
   lines.push('Commsbot.');
+  lines.push('Comms notify rules: ashlr_comms_notify_rules — which channel');
+  lines.push('each owner update type routes to (`phm notify rules`/');
+  lines.push('`fleet_notify_rules`) over MCP; read-only, no arguments, the');
+  lines.push('rules file stays server-owned and a throw reports unavailable.');
+  lines.push('Comms notify route: ashlr_comms_notify_route — the delivery');
+  lines.push('plan for one owner-bound update (`phm notify route`/');
+  lines.push('`fleet_notify_route`) over MCP; read-only, sent is always');
+  lines.push('false and an outside-team recipient plans a draft, never a send.');
   lines.push('Wiki tools (commit-pinned repo knowledge, read-only): phm_wiki_map reads a');
   lines.push('source map for one enrolled repo, phm_wiki_ecosystem reads relationships across');
   lines.push('the signed repository scope, and phm_wiki_brain reads system-map evidence and');
