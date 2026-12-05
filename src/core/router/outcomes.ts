@@ -402,6 +402,24 @@ export interface RouterOutcome {
    */
   batch: string | null;
   /**
+   * The member count of the batch session `batch` names — the
+   * session's own recorded `batch_size`: dispatchd's `launch` row for
+   * the RQ-BATCH-* id writes `len(batch[0])` (the members claimed into
+   * the session) and its `finish` row writes `len(members)` (the
+   * members the reap processed), the same count under both receipts.
+   * Member rows never carry the field — `batch_claim`, `task_outcome`
+   * and member `finish`/`publish` rows have no `batch_size` — so the
+   * fold joins it through the shared session id: the newest retained
+   * session row carrying a positive safe-integer `batch_size`
+   * supplies the standing session's size, newest wins like the other
+   * session scalars. A job with no recorded batch membership, or a
+   * member whose session rows aged out of the retained tail while its
+   * `batch` receipt survived, keeps null — unknown, never "size one"
+   * and never guessed from the session id. Solo jobs always read null:
+   * their launch rows record `batch_size: null` explicitly.
+   */
+  batch_size: number | null;
+  /**
    * The dispatch claim's recorded lane override — the pair a `claim` or
    * `batch_claim` row writes when the launch left its hinted lane.
    * `lane_hint` is the preferred lane the claim left (the market's
@@ -2416,6 +2434,20 @@ function foldRouterOutcomesWithCiCoverage(
     }
   }
 
+  // Batch-session member counts: the RQ-BATCH-* wrapper's own launch and
+  // finish rows carry `batch_size` (the claimed/reaped member count)
+  // while member rows never do, so the size joins through the shared
+  // session id — the newest retained session row carrying a valid
+  // count wins, like the other session scalars. Member outcomes
+  // resolve it post-fold from their standing `batch` receipt.
+  const batchSizes = new Map<string, number>();
+  for (const r of rows) {
+    const j = jobId(r);
+    if (j === null || !j.startsWith(BATCH_SESSION_PREFIX)) continue;
+    const v = r['batch_size'];
+    if (typeof v === 'number' && Number.isSafeInteger(v) && v >= 1) batchSizes.set(j, v);
+  }
+
   const jobPrKeys = new Map<string, string>();
   // A terminal verdict binds side-ledger evidence to its own PR. Missing
   // legacy URLs can only use a sole claim, and explicit invalid URLs
@@ -2442,7 +2474,7 @@ function foldRouterOutcomesWithCiCoverage(
     if (rowPrKey !== null) jobPrKeys.set(j, rowPrKey);
     const o: RouterOutcome = outcomes.get(j) ?? {
       schema: 'router.outcome.v1', job_id: j, lane: null, model: null, tier: null, work_class: null,
-      repo: null, area: null, batch: null,
+      repo: null, area: null, batch: null, batch_size: null,
       lane_hint: null, lane_override: null,
       sublane: null, ab: null, arm: null,
       merged: null, reverted: null, ci_first_pass: null, cost_usd: null, pool_pct_used: null, wall_s: null,
@@ -2917,6 +2949,7 @@ function foldRouterOutcomesWithCiCoverage(
   }
   for (const o of outcomes.values()) {
     o.lane ??= unlaunchedLanes.get(o.job_id) ?? null;
+    o.batch_size = o.batch === null ? null : batchSizes.get(o.batch) ?? null;
     const verdictPr = verdictPrKeys.get(o.job_id);
     const ciPrs = ciMarks.get(o.job_id)?.prKeys;
     if (verdictPr !== undefined && ciPrs?.size &&

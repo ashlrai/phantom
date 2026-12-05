@@ -1574,6 +1574,7 @@
 /test/route-decision.test.ts @masonwyatt23
 /test/route-fallback.test.ts @masonwyatt23
 /test/router-arms-replay.test.ts @masonwyatt23
+/test/router-batch-size-outcomes.test.ts @masonwyatt23
 /test/router-calibration.test.ts @masonwyatt23
 /test/router-catalog-refresh.test.ts @masonwyatt23
 /test/router-community-seats.test.ts @masonwyatt23

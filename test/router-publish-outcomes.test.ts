@@ -13,7 +13,7 @@ import type { RouterOutcome, RouterOutcomeRead } from '../src/core/router/outcom
 
 function outcome(job_id: string, over: Partial<RouterOutcome> = {}): RouterOutcome {
   return {
-    schema: 'router.outcome.v1', job_id, lane: 'alpha', model: 'm1', tier: 'work', work_class: null, repo: null, area: null, batch: null,
+    schema: 'router.outcome.v1', job_id, lane: 'alpha', model: 'm1', tier: 'work', work_class: null, repo: null, area: null, batch: null, batch_size: null,
     lane_hint: null, lane_override: null,
     sublane: null, ab: null, arm: null,
     merged: true, reverted: null, ci_first_pass: true, cost_usd: 1.5, pool_pct_used: null, wall_s: 600,

@@ -1072,7 +1072,20 @@ bounded `RQ-BATCH-`-prefixed identifier shape — a malformed value is
 skipped, never recorded raw. It stays `null` when no retained row
 tied the job to a batch session — unknown, not "no batch": unbatched
 work carries no receipt, and a member whose batch evidence aged out
-of the tail window reads the same. `task_hash`, `prompt_hash`,
+of the tail window reads the same. `batch_size` is the member count
+of the batch session `batch` names: the session's own recorded
+`batch_size` — dispatchd's `launch` row for the `RQ-BATCH-*` id writes
+the claimed member count and its `finish` row the reaped member
+count — which member rows never carry (`batch_claim`, `task_outcome`
+and member `finish`/`publish` rows have no `batch_size`), so the fold
+joins it through the shared session id: the newest retained session
+row carrying a positive safe-integer `batch_size` supplies the
+standing session's size, newest wins like the other session scalars.
+It stays `null` when the job recorded no batch membership or its
+session rows aged out of the retained tail — unknown, never "size
+one" and never guessed from the session id; solo jobs always read
+null because their launch rows record `batch_size: null` explicitly.
+`task_hash`, `prompt_hash`,
 `base_sha` and `rebase_hash` are the job's recorded attempt identity:
 dispatchd's `claim_identity` spreads launch_precheck's
 `attempt_identity`/`with_prompt` digests onto the job's `claim` row

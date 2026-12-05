@@ -341,7 +341,7 @@ describe('router outcome ledger (612S preservation)', () => {
   it('keeps unknown measurements null and does not infer merge from VERIFIED, CI, or a PR URL', () => {
     const fold = foldRouterOutcomes('{"job":"U1","phase":"VERIFIED","pr_url":"https://github.com/o/r/pull/3","ci_first_pass":"yes","cost_usd":-1}\n');
     expect(fold.outcomes).toEqual([{
-      schema: 'router.outcome.v1', job_id: 'U1', lane: null, model: null, tier: null, work_class: null, repo: null, area: null, batch: null,
+      schema: 'router.outcome.v1', job_id: 'U1', lane: null, model: null, tier: null, work_class: null, repo: null, area: null, batch: null, batch_size: null,
       lane_hint: null, lane_override: null,
       sublane: null, ab: null, arm: null,
       merged: null, reverted: null, ci_first_pass: null, cost_usd: null, wall_s: null,
