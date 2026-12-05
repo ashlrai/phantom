@@ -142,6 +142,49 @@ describe('metrics scoring evidence', () => {
     expect(quality({ ...pr, ciPassedFirstTry: true, coverageDelta: 2 })).toBe(0.95);
   });
 
+  it('scores open→merge minutes per shipped PR and per arm when both stamps are recorded', () => {
+    const opened = (id: string, ts: string): TelemetryEvent => ({ ...base, id, kind: 'pr.opened', ts, pr });
+    const mergedAt = (id: string, ts: string): TelemetryEvent => ({ ...base, id, kind: 'pr.merged', ts, pr: { ...pr, deployedToProduction: true } });
+    const r = rollup([opened('o1', '2026-10-25T23:00:00.000Z'), usage, mergedAt('m1', '2026-10-26T00:00:00.000Z')]);
+    expect(r.prs[0]!.openToMergeMinutes).toBe(60);
+    expect(r.openToMerge).toEqual({ samples: 1, p50Minutes: 60, p90Minutes: 60 });
+    expect(r.byAgent[0]!.openToMergeP50Minutes).toBe(60);
+    expect(r.totals.openToMergeP50Minutes).toBe(60);
+  });
+
+  it('keeps open→merge unknown without an opened stamp, an ordered pair, or a shipped merge', () => {
+    const opened = (id: string, ts: string): TelemetryEvent => ({ ...base, id, kind: 'pr.opened', ts, pr });
+    const mergedAt = (id: string, ts: string, number = pr.number): TelemetryEvent => ({ ...base, id, kind: 'pr.merged', ts, pr: { ...pr, number, deployedToProduction: true } });
+    // pr.opened alone is a PR observation, never a session attempt.
+    const lonely = rollup([opened('o1', '2026-10-25T23:00:00.000Z')]);
+    expect(lonely.totals.sessions).toBe(0);
+    expect(lonely.openToMerge).toBeNull();
+    // Merge without an opened stamp: shipped, but open→merge stays absent.
+    const noOpen = rollup([mergedAt('m1', '2026-10-26T00:00:00.000Z')]);
+    expect(noOpen.prs[0]).not.toHaveProperty('openToMergeMinutes');
+    expect(noOpen.openToMerge).toBeNull();
+    // An opened stamp after the merge is inverted evidence — unknown, not negative.
+    const inverted = rollup([opened('o1', '2026-10-27T00:00:00.000Z'), mergedAt('m1', '2026-10-26T00:00:00.000Z')]);
+    expect(inverted.prs[0]).not.toHaveProperty('openToMergeMinutes');
+    expect(inverted.openToMerge).toBeNull();
+    // An opened stamp for a PR that never shipped contributes nothing.
+    const unopened = rollup([opened('o1', '2026-10-25T23:00:00.000Z'), mergedAt('m1', '2026-10-26T00:00:00.000Z', 999)]);
+    expect(unopened.prs[0]).not.toHaveProperty('openToMergeMinutes');
+    expect(unopened.openToMerge).toBeNull();
+  });
+
+  it('aggregates open→merge across shipped PRs with p50/p90', () => {
+    const event = (kind: 'pr.opened' | 'pr.merged', id: string, ts: string, number: number): TelemetryEvent =>
+      ({ ...base, id, kind, ts, pr: kind === 'pr.merged' ? { ...pr, number, deployedToProduction: true } : { ...pr, number } });
+    const r = rollup([
+      event('pr.opened', 'o1', '2026-10-25T23:00:00.000Z', 1), event('pr.merged', 'm1', '2026-10-26T00:00:00.000Z', 1),
+      event('pr.opened', 'o2', '2026-10-25T22:00:00.000Z', 2), event('pr.merged', 'm2', '2026-10-26T01:00:00.000Z', 2),
+      event('pr.opened', 'o3', '2026-10-25T21:00:00.000Z', 3), event('pr.merged', 'm3', '2026-10-26T03:00:00.000Z', 3),
+    ]);
+    expect(r.openToMerge).toEqual({ samples: 3, p50Minutes: 180, p90Minutes: 324 });
+    expect(r.prs.map((p) => p.openToMergeMinutes)).toEqual([60, 180, 360]);
+  });
+
   it('scores diff size from the recorded split, the ledger total, or a partial split', () => {
     const bare = { repo: 'a/b', number: 1 };
     // The jobs ledger's diff_lines total is the same churn measure the

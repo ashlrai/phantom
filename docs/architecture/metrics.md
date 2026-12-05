@@ -316,7 +316,14 @@ Secrets. Phantom ships no key and makes no network call here.
 
 `rollup()` aggregates value, tokens, wall time and cost by agent, model and
 strategy (leaderboards sorted by value per 1M tokens), plus per-day
-throughput. A session's wall totals every `session.ended` event recorded
+throughput. When a shipped merge's `repo#number` also carries a recorded
+`pr.opened` stamp, the rollup reports open→merge minutes — per PR on
+`prs[]` as `openToMergeMinutes`, pooled p50 per arm as
+`openToMergeP50Minutes`, and a rollup-level `openToMerge`
+`{samples, p50Minutes, p90Minutes}` that stays `null` when no shipped PR
+has both stamps; a missing or inverted pair stays unknown, never guessed,
+and an opened PR that never merged is funnel evidence, not a session
+attempt. A session's wall totals every `session.ended` event recorded
 for it — the fleet producer emits one per finish, so a retried job's wall
 covers each attempt, matching how tokens and cost already accumulate —
 while `usage.wallMs` and `session.ended.wallMs` stay alternative measures

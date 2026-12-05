@@ -1,5 +1,6 @@
 /** PR significance/quality scoring, value attribution and allocation. */
 import type { PrRef, TelemetryEvent } from './telemetry.js';
+import { percentile } from './loop.js';
 
 /**
  * 0..10, upside-weighted: bigger, bolder, user-facing and core changes score
@@ -43,10 +44,11 @@ export function quality(pr: PrRef, ratings: number[] = [], reverted = false): nu
  * value per token, not a zero one, the same unknown-stays-unknown rule
  * valuePerUsd already follows for missing cost.
  */
-export interface ArmStats { key: string; sessions: number; successes: number; prsShipped: number; value: number; tokens: number; wallMs: number; costUsd: number; valuePerMTok: number | null; valuePerHour: number | null; valuePerUsd: number | null; avgQuality: number | null }
-export interface Rollup { totals: ArmStats; byAgent: ArmStats[]; byModel: ArmStats[]; byStrategy: ArmStats[]; byDay: { day: string; prs: number; value: number; tokens: number; costUsd: number }[]; prs: { repo: string; number: number; significance: number; quality: number; value: number; agent: string; strategy?: string }[] }
+export interface ArmStats { key: string; sessions: number; successes: number; prsShipped: number; value: number; tokens: number; wallMs: number; costUsd: number; valuePerMTok: number | null; valuePerHour: number | null; valuePerUsd: number | null; avgQuality: number | null; openToMergeP50Minutes: number | null }
+export interface Rollup { totals: ArmStats; byAgent: ArmStats[]; byModel: ArmStats[]; byStrategy: ArmStats[]; byDay: { day: string; prs: number; value: number; tokens: number; costUsd: number }[]; prs: { repo: string; number: number; significance: number; quality: number; value: number; agent: string; strategy?: string; openToMergeMinutes?: number }[]; openToMerge: { samples: number; p50Minutes: number | null; p90Minutes: number | null } | null }
 
 const prKey = (p: PrRef) => `${p.repo.toLowerCase()}#${p.number}`;
+const round1 = (n: number) => Math.round(n * 10) / 10;
 
 /**
  * The token measure a usage row recorded: the complete input/output split
@@ -65,15 +67,30 @@ export function rollup(events: TelemetryEvent[]): Rollup {
   // Replayed receipts must not inflate either usage or delivered value.
   events = [...new Map(events.map((event) => [event.id, event])).values()];
   const shipped = new Set<string>();
-  const sess = new Map<string, { agent: string; model?: string; strategy?: string; tokens: number; wallMs: number; usageWallMs: number; endedWallMs: number; cost: number; success: boolean; value: number; prs: number; q: number[] }>();
-  const s = (e: TelemetryEvent) => { let x = sess.get(e.sessionId); if (!x) { x = { agent: e.agent, model: e.model, strategy: e.strategy, tokens: 0, wallMs: 0, usageWallMs: 0, endedWallMs: 0, cost: 0, success: false, value: 0, prs: 0, q: [] }; sess.set(e.sessionId, x); } x.model ??= e.model; x.strategy ??= e.strategy; return x; };
+  const sess = new Map<string, { agent: string; model?: string; strategy?: string; tokens: number; wallMs: number; usageWallMs: number; endedWallMs: number; cost: number; success: boolean; value: number; prs: number; q: number[]; otm: number[] }>();
+  const s = (e: TelemetryEvent) => { let x = sess.get(e.sessionId); if (!x) { x = { agent: e.agent, model: e.model, strategy: e.strategy, tokens: 0, wallMs: 0, usageWallMs: 0, endedWallMs: 0, cost: 0, success: false, value: 0, prs: 0, q: [], otm: [] }; sess.set(e.sessionId, x); } x.model ??= e.model; x.strategy ??= e.strategy; return x; };
   const ratings = new Map<string, number[]>(); const reverted = new Set<string>();
-  for (const e of events) { if (e.kind === 'pr.rated') ratings.set(prKey(e.pr), [...(ratings.get(prKey(e.pr)) ?? []), e.rating]); if (e.kind === 'pr.reverted') reverted.add(prKey(e.pr)); }
+  // pr.opened rows observe a PR's open stamp — earliest recorded wins per
+  // repo#number, the same key shipped merges dedupe on.
+  const openedAt = new Map<string, number>();
+  for (const e of events) {
+    if (e.kind === 'pr.rated') ratings.set(prKey(e.pr), [...(ratings.get(prKey(e.pr)) ?? []), e.rating]);
+    if (e.kind === 'pr.reverted') reverted.add(prKey(e.pr));
+    if (e.kind === 'pr.opened') {
+      const ms = Date.parse(e.ts);
+      if (Number.isFinite(ms)) {
+        const k = prKey(e.pr);
+        const prev = openedAt.get(k);
+        if (prev === undefined || ms < prev) openedAt.set(k, ms);
+      }
+    }
+  }
   const prs: Rollup['prs'] = []; const days = new Map<string, Rollup['byDay'][number]>();
+  const otmAll: number[] = [];
   const day = (ts: string) => { const d = ts.slice(0, 10); let x = days.get(d); if (!x) { x = { day: d, prs: 0, value: 0, tokens: 0, costUsd: 0 }; days.set(d, x); } return x; };
   for (const e of events) {
-    // A rating or revert observes another session's PR, and a decision is one typed answer; neither is a task attempt.
-    if (e.kind === 'pr.rated' || e.kind === 'pr.reverted' || e.kind === 'decision') continue;
+    // A rating, revert or open observes a PR rather than attempting a task, and a decision is one typed answer; none is a session attempt.
+    if (e.kind === 'pr.rated' || e.kind === 'pr.reverted' || e.kind === 'pr.opened' || e.kind === 'decision') continue;
     const x = s(e);
     if (e.kind === 'usage') { const t = usageTokens(e); x.tokens += t; x.cost += e.costUsd ?? 0; x.usageWallMs += e.wallMs ?? 0; x.wallMs = Math.max(x.usageWallMs, x.endedWallMs); day(e.ts).tokens += t; day(e.ts).costUsd += e.costUsd ?? 0; }
     // One session.ended row is one recorded end — the fleet producer emits
@@ -85,23 +102,31 @@ export function rollup(events: TelemetryEvent[]): Rollup {
       shipped.add(prKey(e.pr));
       const sig = significance(e.pr); const q = quality(e.pr, ratings.get(prKey(e.pr)), reverted.has(prKey(e.pr)));
       const value = Math.round(sig * q * 100) / 100;
-      x.value += value; x.prs++; x.q.push(q); day(e.ts).prs++; day(e.ts).value += value;
-      prs.push({ repo: e.pr.repo, number: e.pr.number, significance: sig, quality: q, value, agent: e.agent, ...(e.strategy ? { strategy: e.strategy } : {}) });
+      // Open→merge minutes need both recorded stamps in order; a missing
+      // or inverted pair stays unknown rather than guessed.
+      const openedMs = openedAt.get(prKey(e.pr));
+      const mergedMs = Date.parse(e.ts);
+      const otm = openedMs !== undefined && Number.isFinite(mergedMs) && mergedMs >= openedMs
+        ? round1((mergedMs - openedMs) / 60_000) : undefined;
+      x.value += value; x.prs++; x.q.push(q); if (otm !== undefined) { x.otm.push(otm); otmAll.push(otm); } day(e.ts).prs++; day(e.ts).value += value;
+      prs.push({ repo: e.pr.repo, number: e.pr.number, significance: sig, quality: q, value, agent: e.agent, ...(e.strategy ? { strategy: e.strategy } : {}), ...(otm !== undefined ? { openToMergeMinutes: otm } : {}) });
     }
   }
   const group = (keyOf: (v: typeof sess extends Map<string, infer V> ? V : never) => string | undefined): ArmStats[] => {
-    const m = new Map<string, ArmStats & { qs: number[] }>();
+    const m = new Map<string, ArmStats & { qs: number[]; otms: number[] }>();
     for (const v of sess.values()) {
       const k = keyOf(v) ?? 'unknown';
-      const a = m.get(k) ?? { key: k, sessions: 0, successes: 0, prsShipped: 0, value: 0, tokens: 0, wallMs: 0, costUsd: 0, valuePerMTok: null, valuePerHour: null, valuePerUsd: null, avgQuality: null, qs: [] };
-      a.sessions++; a.successes += v.success || v.prs > 0 ? 1 : 0; a.prsShipped += v.prs; a.value += v.value; a.tokens += v.tokens; a.wallMs += v.wallMs; a.costUsd += v.cost; a.qs.push(...v.q);
+      const a = m.get(k) ?? { key: k, sessions: 0, successes: 0, prsShipped: 0, value: 0, tokens: 0, wallMs: 0, costUsd: 0, valuePerMTok: null, valuePerHour: null, valuePerUsd: null, avgQuality: null, openToMergeP50Minutes: null, qs: [], otms: [] };
+      a.sessions++; a.successes += v.success || v.prs > 0 ? 1 : 0; a.prsShipped += v.prs; a.value += v.value; a.tokens += v.tokens; a.wallMs += v.wallMs; a.costUsd += v.cost; a.qs.push(...v.q); a.otms.push(...v.otm);
       m.set(k, a);
     }
     // Leaderboards rank measured efficiency; an unmeasured ratio sorts last rather than posing as zero.
-    return [...m.values()].map(({ qs, ...a }) => ({ ...a, value: Math.round(a.value * 100) / 100, valuePerMTok: a.tokens ? Math.round((a.value / a.tokens) * 1e6 * 100) / 100 : null, valuePerHour: a.wallMs ? Math.round((a.value / (a.wallMs / 3.6e6)) * 100) / 100 : null, valuePerUsd: a.costUsd ? Math.round((a.value / a.costUsd) * 100) / 100 : null, avgQuality: qs.length ? Math.round((qs.reduce((p, c) => p + c, 0) / qs.length) * 1000) / 1000 : null })).sort((a, b) => (b.valuePerMTok ?? -1) - (a.valuePerMTok ?? -1));
+    return [...m.values()].map(({ qs, otms, ...a }) => ({ ...a, value: Math.round(a.value * 100) / 100, valuePerMTok: a.tokens ? Math.round((a.value / a.tokens) * 1e6 * 100) / 100 : null, valuePerHour: a.wallMs ? Math.round((a.value / (a.wallMs / 3.6e6)) * 100) / 100 : null, valuePerUsd: a.costUsd ? Math.round((a.value / a.costUsd) * 100) / 100 : null, avgQuality: qs.length ? Math.round((qs.reduce((p, c) => p + c, 0) / qs.length) * 1000) / 1000 : null, openToMergeP50Minutes: otms.length ? round1(percentile(otms, 0.5)!) : null })).sort((a, b) => (b.valuePerMTok ?? -1) - (a.valuePerMTok ?? -1));
   };
-  const empty: ArmStats = { key: 'all', sessions: 0, successes: 0, prsShipped: 0, value: 0, tokens: 0, wallMs: 0, costUsd: 0, valuePerMTok: null, valuePerHour: null, valuePerUsd: null, avgQuality: null };
-  return { totals: group(() => 'all')[0] ?? empty, byAgent: group((v) => v.agent), byModel: group((v) => v.model), byStrategy: group((v) => v.strategy), byDay: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)), prs };
+  const empty: ArmStats = { key: 'all', sessions: 0, successes: 0, prsShipped: 0, value: 0, tokens: 0, wallMs: 0, costUsd: 0, valuePerMTok: null, valuePerHour: null, valuePerUsd: null, avgQuality: null, openToMergeP50Minutes: null };
+  const p50 = otmAll.length ? percentile(otmAll, 0.5) : null;
+  const p90 = otmAll.length ? percentile(otmAll, 0.9) : null;
+  return { totals: group(() => 'all')[0] ?? empty, byAgent: group((v) => v.agent), byModel: group((v) => v.model), byStrategy: group((v) => v.strategy), byDay: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)), prs, openToMerge: otmAll.length ? { samples: otmAll.length, p50Minutes: p50 === null ? null : round1(p50), p90Minutes: p90 === null ? null : round1(p90) } : null };
 }
 
 /**
