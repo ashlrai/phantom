@@ -9,7 +9,9 @@
  * advertise, through the installedClis/cliBinaryDeps seams, `git`, this
  * machine's git verdict through the git seam, `gitIdentity`, this
  * machine's git author-identity verdict (`git config --get user.name`/
- * `user.email`) through the gitIdentity seam, `npm`, this machine's npm
+ * `user.email`) through the gitIdentity seam, `gitSigning`, this
+ * machine's commit-signing verdict (`commit.gpgsign` → gpg/ssh-keygen)
+ * through the gitSigning seam, `npm`, this machine's npm
  * verdict through the npm seam, `npmRegistry`, the configured registry's
  * route verdict (`npm ping`) through the npmRegistry seam, `githubGit`,
  * the github.com git-route verdict (`git clone`/`fetch`/`push`'s host)
@@ -53,9 +55,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeForkRemote, probeGhFork, probeGitRepo, probeGithubApi, probeGithubGit, probeNpm, probeNpmRegistry, probePushAuth, probeUpstreamRemote, type ContributorDeps } from '../src/cli/node-contributor.js';
+import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeForkRemote, probeGhFork, probeGitRepo, probeGitSigning, probeGithubApi, probeGithubGit, probeNpm, probeNpmRegistry, probePushAuth, probeUpstreamRemote, type ContributorDeps } from '../src/cli/node-contributor.js';
 import { checkoutElsewhereCandidates, probeCheckoutElsewhere } from '../src/core/fleet/supply.js';
-import { contributorCheckout, contributorForkPushUrl, contributorForkRemote, contributorGitVersion, contributorPushTransport, contributorUpstreamRemote } from '../src/core/drive/nodes/contributor.js';
+import { contributorCheckout, contributorForkPushUrl, contributorForkRemote, contributorGitSigningVerdict, contributorGitVersion, contributorPushTransport, contributorUpstreamRemote, type ContributorGitSigningRead } from '../src/core/drive/nodes/contributor.js';
 import { DriveNodes, LocalNodesStore } from '../src/core/drive/nodes/index.js';
 import { canonicalPath, privateDirectory } from '../src/core/universe/artifacts.js';
 
@@ -70,8 +72,8 @@ const statusJson = async (deps: ContributorDeps = {}) => {
   const lines: string[] = [];
   vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
   try {
-    // ghAuth, git, npm, npmRegistry, githubGit, githubApi, fork and providerSignIn default to fixed verdicts so no
-    // status call spawns a real `git --version`, `npm --version`, `npm ping`, github.com or api.github.com fetch, `gh auth status`, `gh api`
+    // ghAuth, git, gitIdentity, gitSigning, npm, npmRegistry, githubGit, githubApi, fork and providerSignIn default to fixed verdicts so no
+    // status call spawns a real `git --version`, `git config --get`, `git config --bool --get`, gpg/ssh-keygen signing probe, `npm --version`, `npm ping`, github.com or api.github.com fetch, `gh auth status`, `gh api`
     // fork read, `codex login status` or `claude auth status`; checkout
     // defaults to the unknown state so no status call walks the real
     // filesystem for a phantom checkout; gitRepo defaults to 'ok' so a test
@@ -89,7 +91,7 @@ const statusJson = async (deps: ContributorDeps = {}) => {
     // so no status call fetches the real registry.npmjs.org /latest
     // packument; a test exercising the published drift leg passes its own.
     const code = await cmdNodeContributor(['status', '--json'],
-      { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', disk: () => 80_000_000_000, ...deps });
+      { git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', disk: () => 80_000_000_000, ...deps });
     return { code, out: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
   } finally { vi.restoreAllMocks(); }
 };
@@ -471,6 +473,50 @@ describe('phm node contributor status reads the local registry', () => {
     try {
       expect(await cmdNodeContributor(['join', '--json'], { gitIdentity: boom })).toBe(1);
       expect(await cmdNodeContributor(['leave', '--json'], { gitIdentity: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('reports gitSigning — this machine\'s commit-signing verdict — on status --json', async () => {
+    // The dep seam owns the answer verbatim: the same ok/missing/unknown
+    // vocabulary gitIdentity reports, so a script reads one verdict shape
+    // across both first-commit checks — the author keys can be configured
+    // while a `commit.gpgsign=true` still routes the commit through a
+    // signing program or key that is not there.
+    for (const gitSigning of ['ok', 'missing', 'unknown'] as const) {
+      const { code, out } = await statusJson({ gitSigning: () => gitSigning });
+      expect(code).toBe(0);
+      expect(out).toMatchObject({ verb: 'status', gitSigning });
+    }
+  });
+
+  it('prints the git-signing clause per verdict in text mode', async () => {
+    const run = async (gitSigning: 'ok' | 'missing' | 'unknown') => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], { gitSigning: () => gitSigning, npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    expect(await run('ok')).toContain('commit signing is ready');
+    const missing = await run('missing');
+    expect(missing).toContain('sign commits');
+    expect(missing).toContain('commit.gpgsign false');
+    expect(missing).toContain('user.signingkey');
+    const unknown = await run('unknown');
+    expect(unknown).toContain('could not be fully checked');
+    expect(unknown).toContain('commit.gpgsign');
+  });
+
+  it('does not run the git-signing probe on join or leave', async () => {
+    // gitSigning is a status-only read: the public-session verbs never
+    // spawn `git config --bool --get` or the signing programs, so a
+    // throwing seam would surface if either reached.
+    const boom = () => { throw new Error('gitSigning must not run on join/leave'); };
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { gitSigning: boom })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { gitSigning: boom })).toBe(0);
     } finally { vi.restoreAllMocks(); }
   });
 
@@ -1895,6 +1941,230 @@ describe('probeGitRepo reads the checkout repo-access verdict through git rev-pa
   });
 });
 
+describe('contributorGitSigningVerdict classifies the probe\'s per-leg read', () => {
+  const read = (over: Partial<ContributorGitSigningRead>): ContributorGitSigningRead => ({
+    required: 'unset', format: 'unknown', program: 'unchecked', key: 'unchecked', ...over,
+  });
+
+  it('answers ok when no signature is required — the common case', () => {
+    // commit.gpgsign unset or false needs no signature at all, so the
+    // format legs never decide anything.
+    expect(contributorGitSigningVerdict(read({ required: 'unset' }))).toBe('ok');
+    expect(contributorGitSigningVerdict(read({ required: 'false' }))).toBe('ok');
+  });
+
+  it('answers unknown when the gpgsign read itself could not complete', () => {
+    expect(contributorGitSigningVerdict(read({ required: 'unknown' }))).toBe('unknown');
+  });
+
+  it('answers unknown on an unrecognized or unreadable gpg.format', () => {
+    expect(contributorGitSigningVerdict(read({ required: 'true', format: 'unknown' }))).toBe('unknown');
+  });
+
+  it('openpgp: ok only when the program and the key are both proven', () => {
+    expect(contributorGitSigningVerdict(read({ required: 'true', format: 'openpgp', program: 'present', key: 'present' }))).toBe('ok');
+    expect(contributorGitSigningVerdict(read({ required: 'true', format: 'openpgp', program: 'missing', key: 'unchecked' }))).toBe('missing');
+    expect(contributorGitSigningVerdict(read({ required: 'true', format: 'openpgp', program: 'unknown', key: 'unchecked' }))).toBe('unknown');
+    expect(contributorGitSigningVerdict(read({ required: 'true', format: 'openpgp', program: 'present', key: 'absent' }))).toBe('missing');
+    expect(contributorGitSigningVerdict(read({ required: 'true', format: 'openpgp', program: 'present', key: 'unknown' }))).toBe('unknown');
+    expect(contributorGitSigningVerdict(read({ required: 'true', format: 'openpgp', program: 'present', key: 'unchecked' }))).toBe('unknown');
+  });
+
+  it('ssh: the one ssh-keygen spawn proves program and key together', () => {
+    expect(contributorGitSigningVerdict(read({ required: 'true', format: 'ssh', program: 'present', key: 'present' }))).toBe('ok');
+    expect(contributorGitSigningVerdict(read({ required: 'true', format: 'ssh', program: 'missing', key: 'unchecked' }))).toBe('missing');
+    expect(contributorGitSigningVerdict(read({ required: 'true', format: 'ssh', program: 'unchecked', key: 'absent' }))).toBe('missing');
+    expect(contributorGitSigningVerdict(read({ required: 'true', format: 'ssh', program: 'unchecked', key: 'unknown' }))).toBe('unknown');
+    expect(contributorGitSigningVerdict(read({ required: 'true', format: 'ssh', program: 'present', key: 'unknown' }))).toBe('unknown');
+    expect(contributorGitSigningVerdict(read({ required: 'true', format: 'ssh', program: 'unchecked', key: 'unchecked' }))).toBe('unknown');
+  });
+
+  it('x509: a running gpgsm never guesses ok — its keyring is not probed', () => {
+    expect(contributorGitSigningVerdict(read({ required: 'true', format: 'x509', program: 'present', key: 'unchecked' }))).toBe('unknown');
+    expect(contributorGitSigningVerdict(read({ required: 'true', format: 'x509', program: 'missing', key: 'unchecked' }))).toBe('missing');
+    expect(contributorGitSigningVerdict(read({ required: 'true', format: 'x509', program: 'unknown', key: 'unchecked' }))).toBe('unknown');
+  });
+});
+
+describe('probeGitSigning reads the commit-signing verdict through git config and the signing programs', () => {
+  const noBinary = { executable: () => false };
+  type SpawnResult = { status: number | null; stdout: string; stderr: string; error?: NodeJS.ErrnoException };
+  const ok = (stdout = ''): SpawnResult => ({ status: 0, stdout, stderr: '', error: undefined });
+  const enoent = (): SpawnResult => ({ status: null, stdout: '', stderr: '', error: Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' }) });
+
+  /** A git-config + program-spawn fake: `config` maps each `git config
+   *  --get <key>` to its value (an absent key answers exit 1, unset);
+   *  `--bool` reads canonicalize to true/false like git does. `programs`
+   *  maps a binary basename to a result or an args-aware handler; an
+   *  unlisted binary answers ENOENT so an unstabbed leg can never fake a
+   *  pass. */
+  const fixture = (
+    config: Record<string, string>,
+    programs: Record<string, SpawnResult | ((args: string[]) => SpawnResult)> = {},
+  ) => {
+    const calls: { bin: string; args: string[] }[] = [];
+    const run = ((bin: string, args: string[]) => {
+      calls.push({ bin, args: [...args] });
+      const base = bin.split('/').pop() ?? bin;
+      if (base === 'git' && args[0] === 'config') {
+        const key = args[args.length - 1]!;
+        const v = config[key];
+        if (v === undefined) return { status: 1, stdout: '', stderr: '', error: undefined };
+        if (args.includes('--bool')) {
+          return { status: 0, stdout: /^(true|yes|on|1)$/i.test(v.trim()) ? 'true\n' : 'false\n', stderr: '', error: undefined };
+        }
+        return { status: 0, stdout: `${v}\n`, stderr: '', error: undefined };
+      }
+      const handler = programs[base];
+      if (handler === undefined) return enoent();
+      return typeof handler === 'function' ? handler(args) : handler;
+    }) as never;
+    return { run, calls };
+  };
+  const verdict = (run: never, deps: { executable: (path: string) => boolean } = noBinary) =>
+    contributorGitSigningVerdict(probeGitSigning(run, deps));
+
+  it('answers ok without touching the signing programs when commit.gpgsign is unset or false', () => {
+    // The gate leg decides alone: unset and false both need no signature,
+    // so the probe stops after the one --bool read — no gpg.format, no
+    // program spawn.
+    const configs: Record<string, string>[] = [{}, { 'commit.gpgsign': 'false' }];
+    for (const config of configs) {
+      const { run, calls } = fixture(config);
+      expect(verdict(run)).toBe('ok');
+      expect(calls).toEqual([{ bin: 'git', args: ['config', '--bool', '--get', 'commit.gpgsign'] }]);
+    }
+  });
+
+  it('answers ok for a proven openpgp setup — gpg runs and the keyring lists a secret key', () => {
+    const { run, calls } = fixture(
+      { 'commit.gpgsign': 'true' },
+      { gpg: (args) => args.includes('--version') ? ok('gpg (GnuPG) 2.4.5\n') : ok('sec:3AA5C34371567BD2:1:0:-:x\n') });
+    expect(verdict(run)).toBe('ok');
+    // The reads walk gpg.format → gpg.openpgp.program → gpg.program before
+    // `gpg --version` proves the program, then user.signingkey scopes the
+    // key listing — the program is proven before the keyring is touched.
+    expect(calls.map(c => c.bin)).toEqual(['git', 'git', 'git', 'git', 'gpg', 'git', 'gpg']);
+    const keyList = calls.find(c => c.args.includes('--list-secret-keys'));
+    expect(keyList?.args).toEqual(['--batch', '--with-colons', '--list-secret-keys']);
+  });
+
+  it('scopes the openpgp key listing to user.signingkey when configured', () => {
+    const { run, calls } = fixture(
+      { 'commit.gpgsign': 'true', 'user.signingkey': '3AA5C34371567BD2' },
+      { gpg: (args) => args.includes('--version') ? ok() : ok('sec:3AA5C34371567BD2:1:0:-:x\n') });
+    expect(verdict(run)).toBe('ok');
+    const keyList = calls.find(c => c.args.includes('--list-secret-keys'));
+    expect(keyList?.args.at(-1)).toBe('3AA5C34371567BD2');
+  });
+
+  it('answers missing when the signing program provably does not resolve', () => {
+    // gpg ENOENTs on PATH and nothing executable sits on the allowlist —
+    // the same 'missing' evidence git itself reports for its own binary.
+    const { run } = fixture({ 'commit.gpgsign': 'true' });
+    expect(verdict(run)).toBe('missing');
+  });
+
+  it('answers missing when the openpgp keyring proves no usable secret key', () => {
+    // An empty listing (exit 0, no `sec` line) and gpg's exit 2 on an
+    // unmatched pattern are both completed reads proving the key absent.
+    const empty = fixture({ 'commit.gpgsign': 'true' },
+      { gpg: (args) => args.includes('--version') ? ok() : ok('') });
+    expect(verdict(empty.run)).toBe('missing');
+    const unmatched = fixture({ 'commit.gpgsign': 'true', 'user.signingkey': 'DEADBEEF' },
+      { gpg: (args) => args.includes('--version') ? ok() : { status: 2, stdout: '', stderr: 'gpg: error reading key: No public key', error: undefined } });
+    expect(verdict(unmatched.run)).toBe('missing');
+  });
+
+  it('answers unknown when a leg cannot complete — never a guessed verdict', () => {
+    // A killed --version, an unparseable gpg.format and a failed git
+    // config read are all checks that could not complete.
+    const killed = fixture({ 'commit.gpgsign': 'true' },
+      { gpg: (args) => args.includes('--version') ? { status: null, stdout: '', stderr: '', error: undefined } : ok() });
+    expect(verdict(killed.run)).toBe('unknown');
+    expect(verdict(fixture({ 'commit.gpgsign': 'true', 'gpg.format': 'bogus' }).run)).toBe('unknown');
+    const gitDown = ((bin: string) => bin === 'git'
+      ? { status: null, stdout: '', stderr: '', error: undefined }
+      : enoent()) as never;
+    expect(verdict(gitDown)).toBe('unknown');
+  });
+
+  it('ssh format: answers missing when neither user.signingkey nor gpg.ssh.defaultKeyCommand exists', () => {
+    const { run, calls } = fixture({ 'commit.gpgsign': 'true', 'gpg.format': 'ssh' });
+    expect(verdict(run)).toBe('missing');
+    // The deterministic git error needs no ssh-keygen spawn to prove.
+    expect(calls.some(c => c.bin === 'ssh-keygen')).toBe(false);
+  });
+
+  it('ssh format: answers unknown when the key is agent-held, command-produced or custom-programmed', () => {
+    // key:: specs, gpg.ssh.defaultKeyCommand output and a custom
+    // gpg.ssh.program all leave key material the probe cannot list.
+    expect(verdict(fixture({ 'commit.gpgsign': 'true', 'gpg.format': 'ssh', 'user.signingkey': 'key::ssh-ed25519 AAAA' }).run)).toBe('unknown');
+    expect(verdict(fixture({ 'commit.gpgsign': 'true', 'gpg.format': 'ssh', 'gpg.ssh.defaultKeyCommand': 'ssh-add -L' }).run)).toBe('unknown');
+    expect(verdict(fixture({ 'commit.gpgsign': 'true', 'gpg.format': 'ssh', 'gpg.ssh.program': '/opt/custom/sign' }).run)).toBe('unknown');
+  });
+
+  it('ssh format: proves an absolute key path through ssh-keygen -l -f', () => {
+    // statSync is the real filesystem — the fixture writes an actual file
+    // so the path leg resolves; only the ssh-keygen spawn is faked.
+    const keyPath = join(dir, 'id_ed25519');
+    writeFileSync(keyPath, 'fake-key\n');
+    const { run, calls } = fixture(
+      { 'commit.gpgsign': 'true', 'gpg.format': 'ssh', 'user.signingkey': keyPath },
+      { 'ssh-keygen': ok('256 SHA256:abc comment (ED25519)\n') });
+    expect(verdict(run)).toBe('ok');
+    const lf = calls.find(c => c.bin === 'ssh-keygen');
+    expect(lf?.args).toEqual(['-l', '-f', keyPath]);
+  });
+
+  it('ssh format: answers missing when the signingkey path does not exist', () => {
+    const { run, calls } = fixture({ 'commit.gpgsign': 'true', 'gpg.format': 'ssh', 'user.signingkey': join(dir, 'no-such-key') });
+    expect(verdict(run)).toBe('missing');
+    expect(calls.some(c => c.bin === 'ssh-keygen')).toBe(false);
+  });
+
+  it('ssh format: answers missing when ssh-keygen provably does not resolve', () => {
+    const keyPath = join(dir, 'id_ed25519');
+    writeFileSync(keyPath, 'fake-key\n');
+    const { run } = fixture({ 'commit.gpgsign': 'true', 'gpg.format': 'ssh', 'user.signingkey': keyPath });
+    // ssh-keygen unlisted → ENOENT with nothing executable on the
+    // allowlist — the program leg's provable 'missing'.
+    expect(verdict(run)).toBe('missing');
+  });
+
+  it('x509 format: a running gpgsm stays unknown — its keyring is not probed', () => {
+    expect(verdict(fixture({ 'commit.gpgsign': 'true', 'gpg.format': 'x509' }, { gpgsm: ok('gpgsm (GnuPG) 2.4.5\n') }).run)).toBe('unknown');
+    expect(verdict(fixture({ 'commit.gpgsign': 'true', 'gpg.format': 'x509' }).run)).toBe('missing');
+  });
+
+  it('falls back to an allowlisted program when PATH found none', () => {
+    // The same PATH-stripped-session fallback the git reads get: gpg
+    // ENOENTs on the bare name, the allowlisted install path answers, and
+    // both program spawns run against it.
+    const deps = { executable: (path: string) => path === '/opt/homebrew/bin/gpg' };
+    const calls: string[] = [];
+    const run = ((bin: string, args: string[]) => {
+      calls.push(bin);
+      const base = bin.split('/').pop();
+      if (base === 'git' && args[0] === 'config') {
+        const key = args[args.length - 1]!;
+        return key === 'commit.gpgsign'
+          ? { status: 0, stdout: 'true\n', stderr: '', error: undefined }
+          : { status: 1, stdout: '', stderr: '', error: undefined };
+      }
+      if (base === 'gpg') {
+        if (bin === 'gpg') return enoent();
+        return args.includes('--version')
+          ? { status: 0, stdout: 'gpg 2.4\n', stderr: '', error: undefined }
+          : { status: 0, stdout: 'sec:abc:1:0:-:x\n', stderr: '', error: undefined };
+      }
+      return enoent();
+    }) as never;
+    expect(verdict(run, deps)).toBe('ok');
+    expect(calls.filter(b => b === '/opt/homebrew/bin/gpg')).toHaveLength(2);
+  });
+});
+
 describe('contributorForkRemote classifies git remote -v output for the fork push shape', () => {
   it('answers ok when a push url addresses a GitHub fork of the canonical repo', () => {
     // https, ssh://, scp-like and git@ spellings carry the same
@@ -2774,6 +3044,24 @@ describe('phm node contributor status nextStep', () => {
       .toContain('Update @ashlr/phantom');
   });
 
+  it('names the commit-signing fix in fork-path order', async () => {
+    // gitSigning rides beside gitIdentity — the same first commit's second
+    // prerequisite — and slots right after it: identity proves who authors
+    // the commit, signing proves git can produce the signature
+    // `commit.gpgsign` demands, so a proven-absent program or key names its
+    // fix (repair the setup or disable signing) ahead of the gh stage.
+    expect((await statusJson({ gitSigning: () => 'missing' })).out['nextStep'])
+      .toContain('commit.gpgsign false');
+    // Identity still leads: with both missing, the author fix names first.
+    const both = (await statusJson({ gitIdentity: () => 'missing', gitSigning: () => 'missing' })).out['nextStep'];
+    expect(both).toContain('user.name');
+    expect(both).not.toContain('commit.gpgsign');
+    // 'ok' and 'unknown' name no blocker — the check passed or could not
+    // complete, and an unreported field never invents one.
+    expect((await statusJson({ gitSigning: () => 'ok' })).out['nextStep']).toBeNull();
+    expect((await statusJson({ gitSigning: () => 'unknown' })).out['nextStep']).toBeNull();
+  });
+
   it('names the checkout repo-access fix in fork-path order', async () => {
     // gitRepo verdicts ride only a present checkout root and slot between
     // the clone and `npm ci` — `git remote add`/`git switch` need repo
@@ -3140,7 +3428,7 @@ describe('phm node contributor status --json verdict coverage in the contributor
     const verdicts = Object.keys(out).filter((key) => !envelope.has(key)).sort();
     expect(verdicts).toEqual([
       'checkout', 'disk', 'forkRemote', 'ghAuth', 'ghFork', 'ghScopes',
-      'git', 'gitIdentity', 'gitRepo', 'gitVersion', 'githubApi', 'githubGit',
+      'git', 'gitIdentity', 'gitRepo', 'gitSigning', 'gitVersion', 'githubApi', 'githubGit',
       'installedClis', 'localNodes', 'nextStep', 'npm', 'npmRegistry',
       'phm', 'providerSignIn', 'pushAuth', 'runtime', 'upstreamRemote',
     ]);

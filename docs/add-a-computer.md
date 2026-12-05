@@ -448,7 +448,16 @@ named equivalent — is the branch command to use, informational and
 never a blocker), `gitIdentity` (the
 git author-identity verdict the first `git commit` needs — `missing`
 names the `git config --global user.name`/`user.email` fix in text),
-`npm` (the package-manager verdict every post-clone step needs — `npm
+`gitSigning` (the commit-signing verdict the same first `git commit`
+needs when `commit.gpgsign` requires a signature — the effective config
+can demand gpg or ssh-keygen signing on a machine whose program or key
+is absent, and the commit then dies at signing after every presence
+probe passed; `ok` means signing is not required or was proven to work,
+`missing` names the `user.signingkey`/`gpg.format` fix or
+`git config --global commit.gpgsign false` in text — Phantom pull
+requests do not require signed commits — and `unknown` is a check that
+could not complete, covering the x509 keyring the probe does not read
+and agent-held ssh keys it cannot list), `npm` (the package-manager verdict every post-clone step needs — `npm
 ci`, `npm run dev`, `npx tsx`, the test suites — `runtime` proves the
 Node.js floor but a Node install without npm still passes it, so
 `missing` names the install fix in text), `npmRegistry` (the configured

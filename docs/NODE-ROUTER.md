@@ -1190,6 +1190,44 @@ No public broker is deployed, so the command is a plan, not a service:
   itself rejected — never a verdict either way. Only presence decides the
   verdict: the name and email values never leave the probe. This probe too
   spawns on `status` only; `join` and `leave` never touch it. `status` also
+  reports `gitSigning`: this machine's commit-signing verdict — whether
+  the first `git commit` can produce the signature `commit.gpgsign`
+  demands, the second first-commit prerequisite the identity read does
+  not cover. Every other probe can pass on a machine whose effective
+  `commit.gpgsign=true` — common on security-conscious setups — points at
+  a signing program or key that is not there, and the commit then dies
+  inside gpg or ssh-keygen after clone, branch, install and every presence
+  probe passed (the same defect class this repository's own safe-git
+  wrappers disable `commit.gpgsign` against). `git config --bool --get
+  commit.gpgsign` gates the read: unset or false needs no signature, so
+  `ok`; when true, `gpg.format` picks the stack — openpgp (the unset
+  default) and x509 resolve `gpg.<format>.program` (with `gpg.program`
+  the openpgp legacy synonym) and prove it with `--version`, openpgp then
+  lists secret keys (`--batch --with-colons --list-secret-keys`, scoped
+  to `user.signingkey` when set — a `sec` line proves a usable key, gpg's
+  exit 2 proves the configured pattern matched none), while x509's gpgsm
+  keyring stays unprobed so a running program reports `unknown` rather
+  than a guessed pass; ssh resolves `gpg.ssh.program` (a custom program
+  stays `unknown`) then `user.signingkey` — a `key::`/raw spec or an
+  unset key with `gpg.ssh.defaultKeyCommand` set stays `unknown` since
+  the agent-held or command-produced key cannot be listed, unset with
+  neither is the provable `missing`, and an absolute path value is proven
+  by `ssh-keygen -l -f`, the same spawn proving the tool and reading the
+  key. `ok` means signing is not required or was proven to work;
+  `missing` means a needed piece is provably absent — the configured
+  program does not resolve, the keyring holds no usable secret key, ssh
+  signing has neither `user.signingkey` nor `gpg.ssh.defaultKeyCommand`,
+  or the signingkey path does not exist — and the fix is repairing
+  `user.signingkey`/`gpg.format` or the key itself, or
+  `git config --global commit.gpgsign false`, since Phantom pull
+  requests do not require signed commits; `unknown` means the check could
+  not complete or cannot prove either way — never a verdict either way.
+  Program spawns fall back to the allowlisted install paths on ENOENT
+  exactly like the git reads, since a PATH-stripped agent session does
+  not mean the program is absent; the signingkey value is only ever a
+  spawn argument and never reaches the report, the same discipline
+  `gitIdentity` keeps for the identity values. This probe too spawns on
+  `status` only; `join` and `leave` never touch it. `status` also
   reports `npm`: this machine's package-manager verdict — whether
   `npm --version` runs, the check every post-clone step shares since `npm
   ci`/`npm run install:worktree` install the checkout's dependencies and
