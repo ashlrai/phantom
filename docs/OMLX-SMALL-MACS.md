@@ -106,8 +106,10 @@ its own join. When the plan produces caps but the store holds no live node
 record — a machine that never joined, or whose nodes all expired — the caps
 are configured yet advertised nowhere, so the check names the join that
 carries them instead (`joins` under `--json`, a lead line plus the command in
-text mode): the first join on a record-less store, or each expired record's
-profile-restoring re-join.
+text mode): the first join on a record-less store, each expired record's
+profile-restoring re-join, and — when a scope the store knows only through
+queued jobs has no record to re-join — the first join that would carry caps
+to it.
 
 When the plan advertises caps, `phm node lanes` also checks the server behind
 them: one loopback `GET http://127.0.0.1:8000/v1/models` (2 s timeout — the
