@@ -15,7 +15,11 @@
  * peer-mail backlog `peers read` would return for live-enrolled
  * callsigns, the transport dead-letter sink's retained
  * delivery-failure reports (pending count by recorded reason and
- * truncation — never envelope ids or bodies), the
+ * truncation — never envelope ids or bodies), the shared
+ * context-reply spool's undelivered bus replies (`contextReplies` —
+ * pending, expired and corrupt record counts behind `fleet
+ * context-deliver|drain|watch` and `fleet handoff-reply` when
+ * `--spool-dir` is omitted), the
  * session-handoff journal store behind
  * `phm checkpoint handoff list|show` and `fleet_session_handoffs`, the
  * advisory fleet coordination ledger's pending surface (`fleetCoordination`

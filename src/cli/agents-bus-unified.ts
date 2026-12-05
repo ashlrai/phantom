@@ -964,7 +964,8 @@ Claims coordinate
 scope only; bodies are
 never executed. status is a read-only probe of the store, registry, wake queue, bus hop log, coordination
 table, message-id claim journal, work feed, owner-chat share receipts, the
-dead-letter sink's retained delivery-failure reports, the
+dead-letter sink's retained delivery-failure reports, the context-reply
+spool's pending republish backlog, the
 legacy mailbox, the shared task board with its fleet queue, the claim-drift
 verdict comparing the claim journal with the coordination table, the
 advisory fleet coordination ledger's pending surface, and the
@@ -1410,6 +1411,10 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           `other=${result.deadLetters.reasons?.other ?? unknown} ` +
           `skipped=${result.deadLetters.skipped ?? unknown} ` +
           `truncated=${result.deadLetters.truncated ?? unknown}`,
+        `contextReplies ${result.contextReplies.source} pending=${result.contextReplies.pending ?? unknown} ` +
+          `expired=${result.contextReplies.expired ?? unknown} ` +
+          `corrupt=${result.contextReplies.corrupt ?? unknown} ` +
+          `truncated=${result.contextReplies.truncated ?? unknown}`,
         `sessionHandoffs ${result.sessionHandoffs.source} journals=${result.sessionHandoffs.journals ?? unknown} ` +
           `open=${result.sessionHandoffs.open ?? unknown} ` +
           `awaitingFailover=${result.sessionHandoffs.awaitingFailover ?? unknown} ` +

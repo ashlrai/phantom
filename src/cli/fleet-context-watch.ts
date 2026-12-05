@@ -1,12 +1,13 @@
 import { isAbsolute } from 'node:path';
 import type { ContextWorkerIO } from '../core/fleet/context-worker-run.js';
 import type { BusInboxOptions } from '../core/fleet/bus-inbox.js';
+import { defaultContextReplySpoolDir } from '../core/fleet/context-reply-spool.js';
 import {
   watchContextReplySpool, validContextSpoolWatchOptions, type ContextSpoolWatchDeps,
 } from '../core/fleet/context-spool-watch.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
-const usage = 'Usage: ashlr fleet context-watch --spool-dir <absolute-directory> --duration-ms <1..3600000> --interval-ms <100..60000> --limit <1..64> --json [--apply]';
+const usage = 'Usage: ashlr fleet context-watch [--spool-dir <absolute-directory>] --duration-ms <1..3600000> --interval-ms <100..60000> --limit <1..64> --json [--apply]';
 const integer = (text: string | undefined): number | undefined =>
   text !== undefined && /^\d+$/.test(text) ? Number(text) : undefined;
 
@@ -20,7 +21,7 @@ export async function cmdFleetContextWatch(
   args: string[], io: ContextWorkerIO = {}, bus: BusInboxOptions = {}, deps: ContextSpoolWatchDeps = {},
 ): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
-    (io.stdout ?? process.stdout).write(`${usage}\nDefault performs one drain preview and exits; --apply sweeps the spool for the bounded duration, waiting --interval-ms between sweeps (an empty spool keeps being watched — new arrivals are delivered by later sweeps). reason is preview-complete, duration-expired (normal bounded completion), cancelled, unsafe or invalid; unresolved counts records still undelivered — it never reports them as delivered. Exit: 0 complete, 1 incomplete/cancelled/unresolved, 2 invalid or refused.\n`);
+    (io.stdout ?? process.stdout).write(`${usage}\nDefault performs one drain preview and exits; --apply sweeps the spool for the bounded duration, waiting --interval-ms between sweeps (an empty spool keeps being watched — new arrivals are delivered by later sweeps). --spool-dir defaults to the shared private context-replies directory under the bus root that agents bus status reads. reason is preview-complete, duration-expired (normal bounded completion), cancelled, unsafe or invalid; unresolved counts records still undelivered — it never reports them as delivered. Exit: 0 complete, 1 incomplete/cancelled/unresolved, 2 invalid or refused.\n`);
     return 0;
   }
   const invalid = (): number => { (io.stderr ?? process.stderr).write(`${usage}\n`); return 2; };
@@ -35,14 +36,17 @@ export async function cmdFleetContextWatch(
     if (!value || value.startsWith('--') || value.includes('\0')) return invalid();
     values.set(key, value);
   }
+  // --spool-dir is optional: omitted, the watch sweeps the shared private
+  // context-replies directory under the bus root that agents bus status and
+  // the default-configured deliver/drain/handoff-reply verbs use.
   const opts = {
-    spoolDir: values.get('--spool-dir') ?? '',
+    spoolDir: values.get('--spool-dir') ?? defaultContextReplySpoolDir(bus.root),
     durationMs: integer(values.get('--duration-ms')) ?? -1,
     intervalMs: integer(values.get('--interval-ms')) ?? -1,
     limit: integer(values.get('--limit')) ?? -1,
     apply,
   };
-  if (!json || !values.has('--spool-dir') || !values.has('--duration-ms') ||
+  if (!json || !values.has('--duration-ms') ||
     !values.has('--interval-ms') || !values.has('--limit') ||
     !isAbsolute(opts.spoolDir) || !validContextSpoolWatchOptions(opts)) {
     return invalid();

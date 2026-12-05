@@ -6,8 +6,9 @@
  * nothing here infers task completion or merge authority from it.
  */
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, readdirSync, unlinkSync, type Stats } from 'node:fs';
+import { lstatSync, mkdirSync, opendirSync, readdirSync, unlinkSync, type Stats } from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
+import { ashlrHome } from '../cloud/store.js';
 import { fsyncDirectory } from '../util/durability.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
@@ -287,4 +288,93 @@ export async function runContextReplyDelivery(
     delivery: { status: saved === 'saved' ? 'pending' : 'spool-failed', ...(saved === 'saved' ? { record } : {}) },
     exitCode: result.exitCode || 1,
   };
+}
+
+/** The fleet-relative directory every context-reply verb shares when
+ * `--spool-dir` is omitted: one conventional private spool under the same
+ * fleet root the bus store resolves (`BusInboxOptions.root`, default
+ * `$ASHLR_HOME/fleet`), so `agents bus status`, `context-drain` and
+ * `context-watch` all look at the same place a failed reply publication
+ * landed. An explicit `--spool-dir` still wins and keeps its records
+ * invisible to the shared reads — only this conventional location is
+ * fleet-visible. */
+export function defaultContextReplySpoolDir(root?: string): string {
+  return join(root ?? join(ashlrHome(), 'fleet'), 'context-replies');
+}
+
+export interface ContextReplySpoolRead {
+  status: 'ok' | 'missing' | 'unsafe' | 'unavailable';
+  /** Directory entries inspected before the bounded scan stopped; 0 on a
+   * verified-missing spool, null when the directory cannot be read. */
+  scanned: number | null;
+  /** Strictly parsed records still inside their reply TTL — deliverable
+   * pending replies `context-drain`/`context-watch` would republish; 0 on a
+   * verified-missing spool, null when the spool state is unknown. */
+  pending: number | null;
+  /** Strictly parsed records whose reply TTL already elapsed — the drain
+   * refuses them 'expired' and they stay on disk; same null rule. */
+  expired: number | null;
+  /** Record-pattern files that failed the strict record parse or the
+   * deterministic-name binding — corrupt, never delivered; same null rule. */
+  corrupt: number | null;
+  /** The bounded scan did not cover every directory entry, so every count
+   * is a floor; null when the spool state is unknown. */
+  truncated: boolean | null;
+}
+
+/** Bounded, read-only census of one spool directory: the same private,
+ * owner-only directory gate `assertSpoolDirectory` enforces (never creating
+ * it), the same `RECORD_PATTERN` name filter and the same strict `parseRecord`
+ * plus deterministic-name binding `deliverSpooledContextReply` applies, so a
+ * record this counts is one a retry would actually attempt. Counts and the
+ * scan bound only — never reply bodies, raw reply ids, record paths or
+ * filesystem paths. A record whose `preparedAt` sits ahead of the read clock
+ * counts as pending rather than expired: it is not provably past its TTL. */
+export function readContextReplySpool(spoolDir: string, options: { now?: () => number } = {}): ContextReplySpoolRead {
+  const refuse = (status: 'unsafe' | 'unavailable'): ContextReplySpoolRead =>
+    ({ status, scanned: null, pending: null, expired: null, corrupt: null, truncated: null });
+  if (!isAbsolute(spoolDir) || spoolDir.includes('\0')) return refuse('unsafe');
+  let stat: Stats;
+  try { stat = lstatSync(spoolDir); }
+  catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+      ? { status: 'missing', scanned: 0, pending: 0, expired: 0, corrupt: 0, truncated: false }
+      : refuse('unavailable');
+  }
+  if (!safeDirectoryStat(stat) ||
+    !assurePrivateStoragePath(spoolDir, 'directory', 'inspect-existing', { anchorPath: dirname(spoolDir) }).ok) {
+    return refuse('unsafe');
+  }
+  const now = (options.now ?? Date.now)();
+  if (!Number.isSafeInteger(now) || now < 0) return refuse('unavailable');
+  let scanned = 0, pending = 0, expired = 0, corrupt = 0, truncated = false;
+  try {
+    const entries = opendirSync(spoolDir);
+    try {
+      for (let entry = entries.readSync(); entry !== null; entry = entries.readSync()) {
+        if (scanned >= SPOOL_MAX_ENTRIES_SCAN) { truncated = true; break; }
+        scanned += 1;
+        if (!RECORD_PATTERN.test(entry.name)) continue;
+        const path = join(spoolDir, entry.name);
+        let record: PendingContextReply | null = null;
+        try {
+          if (safeRecordStat(lstatSync(path))) {
+            const read = readStableRegularFile(path, {
+              anchorPath: spoolDir, maxFileBytes: SPOOL_MAX_RECORD_BYTES, remainingBytes: SPOOL_MAX_RECORD_BYTES,
+            });
+            if (read.ok && !read.text.includes('\ufffd')) record = parseRecord(read.text);
+          }
+        } catch { record = null; }
+        // A parsed record is bound to its deterministic name; a mismatch is
+        // tampering, the same verdict delivery reaches.
+        if (record !== null) {
+          const bound = contextReplyRecordPath(spoolDir, record.reply.id);
+          if (bound === null || basename(bound) !== entry.name) record = null;
+        }
+        if (record === null) { corrupt += 1; continue; }
+        if (now - record.preparedAt >= record.reply.ttl) expired += 1; else pending += 1;
+      }
+    } finally { entries.closeSync(); }
+  } catch { return refuse('unavailable'); }
+  return { status: 'ok', scanned, pending, expired, corrupt, truncated };
 }

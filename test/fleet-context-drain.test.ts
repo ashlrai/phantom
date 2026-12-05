@@ -159,7 +159,6 @@ it('context-drain never prints reply ids, bodies or filesystem paths', async () 
 }, 30000);
 
 it.each([
-  ['--json'],
   ['--spool-dir', '/tmp/spool'],
   ['--spool-dir', 'relative/path', '--json'],
   ['--spool-dir', '/tmp/spool', '--json', '--limit', '0'],

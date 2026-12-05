@@ -2926,7 +2926,7 @@ coordinates scope only — holding one never permits a merge, a push, or
 spending, and the claimed body is still untrusted data, never executed.
 
 **Status.** `phm agents bus status [--json]` is a read-only probe of the
-twenty-one dependencies every verb above touches plus the outbound send
+twenty-two dependencies every verb above touches plus the outbound send
 gate every write verb passes through: the message store (retained/live/expired
 counts against its caps through the same tolerant inspection every sibling
 bus read runs — one damaged retained row is skipped and counted in
@@ -3054,7 +3054,22 @@ body the defensive read cannot parse — plus a `skipped` count of damaged
 retained rows and a `truncated` flag marking the tally a floor when
 coverage was partial; 0 on a verified-missing or verified-empty store,
 null when unreadable, never envelope ids, original parties or bodies),
-the session-handoff journal store
+the context-reply spool `<fleet root>/context-replies` — the shared
+private directory `fleet context-deliver`, `fleet handoff-reply`,
+`fleet context-drain` and `fleet context-watch` use when `--spool-dir`
+is omitted — that durably holds reply envelopes whose bus publication
+failed until a drain sweep republishes them (the same "owed but
+undelivered" class the dead-letter sink reports). Until then those
+replies are invisible to every other bus read, so the probe runs the
+same bounded `readContextReplySpool` census under the probe's own
+`root` (`source` plus `pending` records still inside their reply TTL,
+`expired` records the drain refuses, `corrupt` record files that fail
+the strict parse or deterministic-name binding and a `truncated` flag
+for a scan that did not cover the directory; 0 counts on a
+verified-missing spool, null when unsafe or unreadable, never reply
+bodies, raw reply ids, record names or filesystem paths — an explicit
+`--spool-dir` outside this conventional location stays invisible by
+design), the session-handoff journal store
 `<runsRoot>/handffs` that `phm checkpoint handoff list|show` and
 `fleet_session_handoffs` read through the same `listSessionHandoffs`
 bounded scan under the same runs root the wake probe resolves
