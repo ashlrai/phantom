@@ -4206,7 +4206,7 @@ no execution authority; the token returns only to its acquirer.
 `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--no-seats]`. `readBusWorkMine(agent, options?)`
 (`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `includeSeats?`, `coordination?`, `forum?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `now?: () => number` frozen once
 across all reads) returns `BusWorkMineResult`: `{status:'ok', agent,
-asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, claimDrift, jobs, announced, next, handoffs, deadLetters, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, sendGate, seats?, forum?}` or `{status:'invalid',
+asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, claimDrift, jobs, announced, next, handoffs, deadLetters, contextReplies, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, sendGate, seats?, forum?}` or `{status:'invalid',
 reason}` for a
 ref outside the printable-label rule, a `job` outside the same rule
 (`invalid-job`), a `contains` outside the shared bounded free-text
@@ -4446,6 +4446,36 @@ then cursor), capped at the first 20 shown with `matched` the true total
 and `truncated` definitive; the ok section carries the same `skipped`
 count and a failed scan reports the same
 `unavailable`/`retryable`/`invalid` status as `next`/`handoffs`.
+`contextReplies` reads a different store the shared bus scan never
+covers: the private context-reply spool `listContextReplySpool`
+(`src/core/fleet/context-reply-spool-read.ts`) scans under
+`defaultContextReplySpoolDir(root)` — the same `reply-<hash>.json`
+records `context-drain`/`context-deliver --retry` republish — because a
+worker's reply whose bus publication failed is parked there until the
+drain lands it and so never appears as a retained receipt. It lists the
+pending records (still inside their reply TTL — the drain's own
+deliverable set; expired and corrupt records are counted but never
+listed) whose reply `to` satisfies the same
+`agentPendingAddressMatcher` addressed-to rule `next` applies, in the
+same claim order (priority band, then `preparedAt`), capped at the first
+20 shown with `matched` the true total and `truncated` definitive —
+true also when the bounded spool scan stopped early. Each
+`BusWorkMineContextReply` carries the reply envelope's wire `id`,
+`priority`, `to`/`from` routing labels with resolved `fromAgent`, the
+record's `preparedAt` as `ts` and `preparedAt + ttl` as `expiresAt` (the
+reply was never received, so the spool stamp is its only honest
+timestamp), the worker's recorded `workerExitCode`, and the same
+scrubbed single-line `summary` every section composes. Every option
+filter applies on the reply envelope's own fields exactly as it applies
+to a `next`/`handoffs` item — `busBodyJobMatch`, `busReadContainsMatch`,
+the priority band, the `group:<channel>:`/`topic` prefixes, the
+`from`/`excludeFrom`/`with` sender matchers, the wire `id`, and the
+`inReplyTo`/`bodyKind`/`result`/`thread` body discriminators — except
+the time filters, which bound `preparedAt` where those sections bound
+`receivedAt`. A verified-absent spool is an `ok` `source:'missing'`
+section with real zeros; an unsafe or unreadable one reports
+`unavailable`, never an invented empty backlog, and `corrupt` counts
+the record-pattern files that failed the strict parse or name binding.
 `threads` lists the conversation threads whose latest message still wants
 the agent's answer — the same `state:'waiting'` threads
 `agents conversations --waiting-only` computes from the one shared
@@ -4937,7 +4967,9 @@ or a resolved leased message whose body names the job (`message.jobIds`)
 no job citation, so `next` comes back empty under `--job` while
 worker-handoffs keep their `taskId` hits), `deadLetters` reports
 honestly empty — a transport envelope's protocol-v1 body carries no job
-citation the digest could prove —
+citation the digest could prove — `contextReplies` apply
+`busBodyJobMatch` to the reply body the same way, keeping only a reply
+whose body cites the job —
 `threads`/`awaiting`/`blocked` pass `job` into the one shared
 conversations read, `wakes`/`inbox` pass it to `readAgentWakes`/
 `readAgentInbox`, `mailbox` applies the same body predicate through
@@ -4976,7 +5008,8 @@ when its displayed evidence carries the needle — a blocked announced
 job's title or newest status detail (`claim.jobs`) or a resolved leased
 message's summary, with a claim whose evidence cannot be read naming no
 provable text — `next`/`handoffs` apply `busReadContainsMatch` to the
-envelope body inside the shared pending-work walk, `deadLetters` match
+envelope body inside the shared pending-work walk, `contextReplies`
+apply it to the reply body the same way, `deadLetters` match
 the report's descriptive facts — failure reason, attempt count, original
 kind and the dropped-payload flag, never the parties or original id,
 which keep their own `from`/`channel`/`id` filters — `threads`/`awaiting`/
@@ -5016,7 +5049,9 @@ recorded `started` ISO (a null start is unknown and never matches),
 match the envelope `receivedAt` inside the shared pending-work walk (a
 since-filtered handoff still sees its answer in the reply-citation
 scan), `deadLetters` match the letter envelope's `receivedAt` the same
-way, `threads`/`awaiting`/`blocked` pass `since` into the one shared
+way, `contextReplies` bound the spool record's `preparedAt` — the reply's
+only honest timestamp, the receipt time its never-published envelope
+never earned — `threads`/`awaiting`/`blocked` pass `since` into the one shared
 conversations read (thread `lastAt`, the same query
 `agents conversations --since` serves), `wakes` pass it as `sinceAt` to
 `readAgentWakes` — the same boundary `agents bus wakes --since` serves —
@@ -5051,7 +5086,8 @@ never matches), `jobs`/`announced` match the feed job's `updatedAt`,
 `next`/`handoffs` match the envelope `receivedAt` inside the shared
 pending-work walk (a before-filtered handoff still sees its answer in
 the reply-citation scan), `deadLetters` match the letter envelope's
-`receivedAt` the same way, `threads`/`awaiting`/`blocked` pass `before`
+`receivedAt` the same way, `contextReplies` bound the spool record's
+`preparedAt` on the same exclusive upper bound, `threads`/`awaiting`/`blocked` pass `before`
 into the one shared conversations read (thread `lastAt`, the same query
 `agents conversations --before` serves), `mailbox` ANDs
 `acceptedAt < before` into `BusMailbox.pendingFor`'s `match` predicate,
@@ -5076,7 +5112,8 @@ stays out" rule the other time bound applies.
 with that exact P0..P3 band — the same match every bus read's
 `--priority` applies — across the sections whose items carry a wire
 band: `next`/`handoffs` keep envelopes of that priority inside the
-shared pending-work walk, `deadLetters` keep reports on letter envelopes
+shared pending-work walk, `contextReplies` keep reply envelopes of that
+band, `deadLetters` keep reports on letter envelopes
 of that band (the letter copies the original's priority, so the band is
 the lost mail's own), `inbox` passes it to `readAgentInbox`,
 `mailbox` ANDs `envelope.priority === priority` into
@@ -5110,7 +5147,8 @@ registry and never widens on unknown state: `jobs`/`announced` keep
 announcements whose `to` carries the prefix (the feed `--channel`
 rule), `next`/`handoffs` keep envelopes whose `to` carries it inside
 the shared pending-work walk (a channel-filtered handoff still sees
-its answer in the reply-citation scan), `deadLetters` keep reports
+its answer in the reply-citation scan), `contextReplies` keep reply
+envelopes whose `to` carries the prefix, `deadLetters` keep reports
 whose ORIGINAL `to` carries the prefix — the room the lost mail was
 bound for, matched on the kept routing label rather than the letter's
 own `bus.dead-letter` address — `claims` keep only message
@@ -5144,7 +5182,8 @@ or unreadable registry keeps exact-label matching, never widened):
 ref — the announcer is the sender of a `work.post`, matched by the
 same `busWorkFeedOwnerMatcher` the feed `--owner` filter applies —
 `next`/`handoffs` keep envelopes whose `from` the matcher accepts
-inside the shared pending-work walk, `deadLetters` keep reports whose
+inside the shared pending-work walk, `contextReplies` keep reply
+envelopes whose `from` the matcher accepts, `deadLetters` keep reports whose
 ORIGINAL `from` the matcher accepts — the sender the lost mail carried,
 a report naming no original `from` never listing, the same "unknown
 stays out" rule — `mailbox` ANDs the `from` match
@@ -5179,7 +5218,8 @@ unless its sender evidence resolves to the excluded ref, so a sender
 that cannot be proven excluded is never dropped: `jobs`/`announced`
 keep announcements whose `owner` does not resolve to the ref,
 `next`/`handoffs`/`mailbox` keep envelopes whose `from` the matcher
-does not accept for the excluded ref, `deadLetters` drop only reports
+does not accept for the excluded ref, `contextReplies` drop reply
+envelopes whose `from` resolves to the excluded ref, `deadLetters` drop only reports
 whose ORIGINAL `from` resolves to the excluded ref — a report naming
 no provable original sender stays listed — `claims` keep only resolved
 message claims whose leased envelope's `from` does not match (the same
@@ -5212,7 +5252,8 @@ widening. `jobs`/`announced` keep announcements whose `owner`/`to`
 labels pair the two identities in either direction; `next`/`handoffs`/
 `mailbox` keep envelopes whose `to` is the agent's own identity label
 while `from` matches the peer, or the reverse — a room-addressed `to`
-never pairing; `deadLetters` apply the same verdict to the ORIGINAL
+never pairing; `contextReplies` apply the same pairwise verdict to the
+reply's own `to`/`from`; `deadLetters` apply the same verdict to the ORIGINAL
 `to`/`from` the lost mail carried, a report naming no provable pair
 never listing; `claims` keep only resolved message claims whose leased
 envelope's endpoints pair the two — a scope-key claim or an
@@ -5246,7 +5287,8 @@ bound: `next`/`handoffs`/`mailbox` keep envelopes whose body reports
 that kind inside the shared pending-work walk and `BusMailbox.pendingFor`'s
 `match` predicate — claimable `work`/`task` receipts answer under
 `work`/`task`, `worker-handoff` assignments under `worker-handoff`, and
-kindless legacy mail never matches — `claims` keep only message claims
+kindless legacy mail never matches — `contextReplies` keep reply
+envelopes whose body reports that kind the same way — `claims` keep only message claims
 whose resolved leased envelope reports that kind (the resolved message's
 own `bodyKind`, the same `busBodyKind` evidence its display field
 carries; a claim with no resolved message, a scope-key claim or an
@@ -5291,7 +5333,8 @@ reporting it inside the same shared pending-work walk and
 `BusMailbox.pendingFor` `match` predicate (claimable `work`/`task`
 receipts, `worker-handoff` assignments and every other body kind never
 match, so those sections are provably empty under the filter),
-`claims` keep only message claims whose resolved leased envelope's body
+`contextReplies` keep reply envelopes whose body is a `work.result`
+reporting it the same way, `claims` keep only message claims whose resolved leased envelope's body
 reports it (the resolved message's verbatim `resultOutcome`, absent when
 the body is not a `work.result` or reports no outcome — a claim naming
 no resolved message, a scope-key claim or an unresolvable/unreadable
@@ -5330,7 +5373,9 @@ printable-label bound: `next`/`handoffs`/`mailbox` keep envelopes whose
 body carries the label inside the shared pending-work walk and
 `BusMailbox.pendingFor`'s `match` predicate — claimable `work`/`task`
 receipts and `worker-handoff` assignments declare no thread label, so
-those sections come back honestly empty — `claims` keep only message
+those sections come back honestly empty — `contextReplies` keep reply
+envelopes whose body carries the label the same way (a `note`/`context`
+reply is exactly the body kind that declares one) — `claims` keep only message
 claims whose resolved leased envelope's body carries it (the resolved
 message's verbatim `thread`, absent when the body is no `note`/`context`
 or declares none — a claim naming no resolved message, a scope-key

@@ -19,6 +19,8 @@ import { claimFleetWork, concludeFleetClaim, postFleetMessage, proposeFleetAssig
 import { BusBoard } from '../src/core/fleet/bus-board.js';
 import { enqueueBusWake, readBusWakes } from '../src/core/fleet/bus-wake-queue.js';
 import { createBusMailbox } from '../src/core/fleet/bus-mailbox.js';
+import { savePendingContextReply } from '../src/core/fleet/context-reply-spool.js';
+import { defaultContextReplySpoolDir } from '../src/core/fleet/context-reply-spool-read.js';
 import { SharedStore } from '../src/core/fleet/shared-store.js';
 import type { AshlrConfig } from '../src/core/types.js';
 import type { BusEnvelope, BusPriority } from '../src/core/fleet/bus-envelope.js';
@@ -1724,6 +1726,105 @@ describe('readBusWorkMine', () => {
       if (filtered.status !== 'ok' || filtered.deadLetters.status !== 'ok') throw new Error('unreachable');
       expect(filtered.deadLetters).toMatchObject({ matched: 0, items: [] });
     }
+  });
+
+  it('lists pending context-reply spool records addressed to the agent', () => {
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova', 'ghost');
+    const spoolDir = defaultContextReplySpoolDir(options.root);
+    const reply = (id: string, to: string, changes: Partial<BusEnvelope> = {}): BusEnvelope =>
+      ({ id, from: 'agent:nova', to, priority: 'P2', ttl: 60_000,
+        body: { kind: 'note', text: `context reply ${id} landed` }, ...changes });
+    const spool = (value: BusEnvelope, preparedAt = options.now!(), exitCode = 0) =>
+      expect(savePendingContextReply(spoolDir,
+        { reply: value, preparedAt, workerExit: { status: 'returned', exitCode } })).toBe('saved');
+    // Two replies for atlas, one for someone else.
+    spool(reply('cr-p0', 'agent:atlas', { priority: 'P0' }));
+    spool(reply('cr-alias', 'agent:atlas', { priority: 'P1' }));
+    spool(reply('cr-other', 'agent:ghost'));
+
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok' || result.contextReplies.status !== 'ok') throw new Error('unreachable');
+    expect(result.contextReplies.source).toBe('available');
+    expect(result.contextReplies).toMatchObject({ matched: 2, truncated: false, corrupt: 0 });
+    // Claim order: the P0 reply first, then preparedAt order.
+    expect(result.contextReplies.items.map(item => item.id)).toEqual(['cr-p0', 'cr-alias']);
+    expect(result.contextReplies.items[0]).toMatchObject({
+      to: 'agent:atlas', from: 'agent:nova', fromAgent: 'nova', priority: 'P0', workerExitCode: 0 });
+    expect(result.contextReplies.items[0]!.summary).toContain('cr-p0');
+    for (const item of result.contextReplies.items) {
+      expect(Date.parse(item.expiresAt)).toBeGreaterThan(Date.parse(item.ts));
+    }
+    const rendered = formatBusWorkMine(result);
+    expect(rendered.some(line => line.startsWith('context-replies=2 shown=2'))).toBe(true);
+    expect(rendered.some(line => line.includes('[P0 reply id=cr-p0 from agent:nova to agent:atlas]')
+      && line.includes('cr-p0') && line.includes('exit=0'))).toBe(true);
+    // ghost's own digest sees only its own spooled reply, never atlas's.
+    const other = readBusWorkMine('ghost', options);
+    expect(other.status).toBe('ok');
+    if (other.status !== 'ok' || other.contextReplies.status !== 'ok') throw new Error('unreachable');
+    expect(other.contextReplies).toMatchObject({ matched: 1, corrupt: 0 });
+    expect(other.contextReplies.items[0]).toMatchObject({ id: 'cr-other', to: 'agent:ghost' });
+  });
+
+  it('reports a verified-missing spool as ok zeros and an unsafe one as unavailable', () => {
+    const options = setup(Date.now());
+    register(options, 'atlas');
+    // No context-replies directory under the fleet root: verified-missing.
+    const missing = readBusWorkMine('atlas', options);
+    expect(missing.status).toBe('ok');
+    if (missing.status !== 'ok' || missing.contextReplies.status !== 'ok') throw new Error('unreachable');
+    expect(missing.contextReplies).toEqual({ status: 'ok', source: 'missing', matched: 0,
+      items: [], truncated: false, corrupt: 0 });
+    // A spool path that is not a private directory is unsafe -> unavailable.
+    mkdirSync(options.root!, { recursive: true, mode: 0o700 });
+    writeFileSync(defaultContextReplySpoolDir(options.root), 'not a directory', { mode: 0o600 });
+    const unsafe = readBusWorkMine('atlas', options);
+    expect(unsafe.status).toBe('ok');
+    if (unsafe.status !== 'ok') throw new Error('unreachable');
+    expect(unsafe.contextReplies.status).toBe('unavailable');
+  });
+
+  it('filters context replies and counts corrupt records honestly', () => {
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova');
+    const spoolDir = defaultContextReplySpoolDir(options.root);
+    const reply = (id: string, changes: Partial<BusEnvelope> = {}): BusEnvelope =>
+      ({ id, from: 'agent:nova', to: 'agent:atlas', priority: 'P2', ttl: 60_000,
+        body: { kind: 'note', text: `context reply ${id} landed` }, ...changes });
+    const spool = (value: BusEnvelope, preparedAt = options.now!()) =>
+      expect(savePendingContextReply(spoolDir,
+        { reply: value, preparedAt, workerExit: { status: 'returned', exitCode: 0 } })).toBe('saved');
+    spool(reply('cr-a'));
+    spool(reply('cr-b', { priority: 'P0' }));
+    // A record-pattern file that fails the strict parse counts as corrupt.
+    mkdirSync(spoolDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(spoolDir, `reply-${'a'.repeat(32)}.json`), 'not json', { mode: 0o600 });
+
+    const all = readBusWorkMine('atlas', options);
+    expect(all.status).toBe('ok');
+    if (all.status !== 'ok' || all.contextReplies.status !== 'ok') throw new Error('unreachable');
+    expect(all.contextReplies).toMatchObject({ matched: 2, corrupt: 1 });
+
+    // --priority keeps only that band; --id the exact wire id; --contains the reply text.
+    const byPriority = readBusWorkMine('atlas', { ...options, priority: 'P0' });
+    expect(byPriority.status).toBe('ok');
+    if (byPriority.status !== 'ok' || byPriority.contextReplies.status !== 'ok') throw new Error('unreachable');
+    expect(byPriority.contextReplies.items.map(item => item.id)).toEqual(['cr-b']);
+    const byId = readBusWorkMine('atlas', { ...options, id: 'cr-a' });
+    expect(byId.status).toBe('ok');
+    if (byId.status !== 'ok' || byId.contextReplies.status !== 'ok') throw new Error('unreachable');
+    expect(byId.contextReplies.items.map(item => item.id)).toEqual(['cr-a']);
+    const byContains = readBusWorkMine('atlas', { ...options, contains: 'cr-b' });
+    expect(byContains.status).toBe('ok');
+    if (byContains.status !== 'ok' || byContains.contextReplies.status !== 'ok') throw new Error('unreachable');
+    expect(byContains.contextReplies.items.map(item => item.id)).toEqual(['cr-b']);
+    // --since/--before bound on preparedAt — the reply's only honest timestamp.
+    const future = readBusWorkMine('atlas', { ...options, since: options.now!() + 1 });
+    expect(future.status).toBe('ok');
+    if (future.status !== 'ok' || future.contextReplies.status !== 'ok') throw new Error('unreachable');
+    expect(future.contextReplies).toMatchObject({ matched: 0, items: [] });
   });
 
   it('lists conversation threads waiting on the agent and clears them once answered', async () => {

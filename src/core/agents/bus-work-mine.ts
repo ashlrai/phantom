@@ -13,7 +13,11 @@
  * belongs to — in `bus next` order, the transport dead-letter reports whose
  * original mail was addressed to it the same way (delivery failures the
  * agent must see even though the conversations, messages and inbox
- * projections exclude the letter as not agent mail), the conversation
+ * projections exclude the letter as not agent mail), the pending
+ * context-reply spool records whose reply is addressed to it the same way
+ * (replies whose bus publication failed and which `context-drain`/
+ * `context-deliver --retry` has not yet republished — a separate private
+ * store the retained-scan sections never cover), the conversation
  * threads waiting on its
  * answer, the conversation threads it is waiting on, the blocked conversation
  * threads it is a party to, the wake hints addressed to
@@ -74,6 +78,7 @@ import { inspectBusWorkClaims, type BusWorkClaimView } from '../fleet/bus-work-c
 import { readClaimStoreDrift, type ClaimDriftRow, type ClaimDriftSource, type ClaimDriftState,
   type ClaimStoreDrift } from '../fleet/claim-store-drift.js';
 import { busReplyCitations, handoffAnswerScope, isWorkerHandoffBody, workerHandoffAnswered, type BusReplyCitation } from '../fleet/handoff-body.js';
+import { defaultContextReplySpoolDir, listContextReplySpool, type PendingContextReply } from '../fleet/context-reply-spool-read.js';
 import { createBusMailbox, type BusMailboxPendingMessage } from '../fleet/bus-mailbox.js';
 import { ashlrHome } from '../cloud/store.js';
 import { loadConfigReadOnlyStrict } from '../config.js';
@@ -1120,6 +1125,38 @@ export type BusWorkMineDeadLetters =
       skipped: number }
   | { status: 'unavailable' | 'retryable' | 'invalid'; reason: string };
 
+/** One pending context-reply spool record whose reply is addressed to the agent. */
+export interface BusWorkMineContextReply {
+  /** Reply envelope id — the wire id `agents bus show` resolves once the drain republishes it. */
+  id: string;
+  priority: BusPriority;
+  /** ISO of the record's `preparedAt` — when the reply publication failed and the record was spooled. */
+  ts: string;
+  /** ISO of `preparedAt + ttl` — the reply's own deadline; the drain refuses it 'expired' past this. */
+  expiresAt: string;
+  /** Recipient routing label — always one of the agent's addressed-to matches. */
+  to: string;
+  /** Sender routing label. */
+  from: string;
+  /** Resolved handle of that sender; null when unregistered or the registry is unreadable. */
+  fromAgent: string | null;
+  /** The worker's recorded exit code — the reply was spooled after the worker returned. */
+  workerExitCode: number;
+  /** Scrubbed one-line reply summary, clipped to the digest bound. */
+  summary: string;
+}
+
+export type BusWorkMineContextReplies =
+  | { status: 'ok'; source: 'missing' | 'available';
+      /** Every pending spooled reply addressed to the agent, before the display cap. */
+      matched: number;
+      items: BusWorkMineContextReply[];
+      /** True when matched items remain beyond the shown page or the bounded spool scan stopped early. */
+      truncated: boolean;
+      /** Record-pattern files that failed the strict record parse or the deterministic-name binding — corrupt, never deliverable; the same coverage qualifier `skipped` reports for the bus scan. */
+      corrupt: number }
+  | { status: 'unavailable' | 'retryable' | 'invalid'; reason: string };
+
 /** One conversation thread whose latest message still wants this agent's answer. */
 export interface BusWorkMineThread {
   /** Conversation key the thread groups under: a declared thread label, `job:<id>` or the root message id. */
@@ -1575,6 +1612,7 @@ export type BusWorkMineResult =
       jobs: BusWorkMineJobs; announced: BusWorkMineAnnounced;
       next: BusWorkMineNext;
       handoffs: BusWorkMineHandoffs; deadLetters: BusWorkMineDeadLetters;
+      contextReplies: BusWorkMineContextReplies;
       threads: BusWorkMineThreads; awaiting: BusWorkMineAwaiting;
       blocked: BusWorkMineBlocked;
       wakes: BusWorkMineWakes; inbox: BusWorkMineInbox; mailbox: BusWorkMineMailbox;
@@ -1613,6 +1651,8 @@ const WORK_MINE_WORK_BOARD_MAX = 20;
 const WORK_MINE_NEXT_MAX = 10;
 const WORK_MINE_HANDOFFS_MAX = 20;
 const WORK_MINE_DEAD_LETTERS_MAX = 20;
+/** Pending context-reply spool records a digest shows, claim order; `matched` keeps the true total. */
+const WORK_MINE_CONTEXT_REPLIES_MAX = 20;
 /** Claim-store drift rows naming the agent a digest shows, verdict order; `total` keeps the true count. */
 const WORK_MINE_CLAIM_DRIFT_MAX = 20;
 /** Live announced jobs a digest shows, newest update first; `matched` keeps the true total. */
@@ -2457,6 +2497,99 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
   return { next, handoffs, deadLetters };
 }
 
+/**
+ * The context-reply spool's pending replies addressed to this agent — the
+ * same "mail that should reach you but has not landed" class the
+ * `deadLetters` section reports for transport failures, read from the
+ * separate private spool `listContextReplySpool` scans instead of the bus
+ * store the shared scan covers: a worker's reply whose bus publication
+ * failed is parked as a `reply-<hash>.json` record until
+ * `context-drain`/`context-deliver --retry` republishes it, so it never
+ * appears in the retained-store scan `next`/`handoffs`/`deadLetters`
+ * share. Only records still inside their reply TTL list — the drain's own
+ * deliverable set — and only those whose `to` satisfies the same
+ * `agentPendingAddressMatcher` addressed-to rule every pending-work
+ * section applies; expired and corrupt records are counted by the listing
+ * but never listed. The same option filters apply on the reply envelope's
+ * own fields — `preparedAt` stands in for the receipt time the time
+ * filters compare (the reply was never received) and `preparedAt + ttl`
+ * is its expiry. An absent spool is a verified-missing `ok` with real
+ * zeros; an unsafe or unreadable one reports `unavailable`, never an
+ * invented empty backlog. Read-only.
+ */
+function contextReplySections(agent: string, options: BusWorkMineOptions, nowMs: number,
+  registry: AgentRegistry | undefined, contains: string | undefined): BusWorkMineContextReplies {
+  const listing = listContextReplySpool(defaultContextReplySpoolDir(options.root), { now: () => nowMs });
+  if (listing.status === 'missing') {
+    return { status: 'ok', source: 'missing', matched: 0, items: [], truncated: false, corrupt: 0 };
+  }
+  if (listing.status !== 'ok') {
+    return { status: 'unavailable', reason: 'Context-reply spool is not readable.' };
+  }
+  // "Addressed to this agent" is the shared pending-work rule `bus next`
+  // claims by, and the same sender/room/pairwise matchers every other
+  // section applies — never widened on an unreadable registry.
+  const pendingAddress = agentPendingAddressMatcher(agent, registry);
+  const fromMatch = options.from === undefined ? undefined : agentRefAddressMatcher(options.from, registry);
+  const excludeFromMatch = options.excludeFrom === undefined ? undefined : agentRefAddressMatcher(options.excludeFrom, registry);
+  const withPeer = options.with === undefined ? undefined : agentRefAddressMatcher(options.with, registry);
+  const agentAddress = agentRefAddressMatcher(agent, registry);
+  const withExchange = (to: string, from: string) =>
+    withPeer !== undefined &&
+    ((agentAddress(to) && withPeer(from)) || (withPeer(to) && agentAddress(from)));
+  const channelPrefix = options.channel === undefined ? undefined : `group:${options.channel}:`;
+  const topic = options.topic;
+  const sender = (from: string): string | null =>
+    registry === undefined ? null : resolveAgent(registry, from)?.handle ?? null;
+  const candidates: { priority: BusPriority; preparedAt: number; workerExitCode: number;
+    reply: PendingContextReply['reply'] }[] = [];
+  for (const entry of listing.entries) {
+    const record = entry.record;
+    const reply = record.reply;
+    if (!pendingAddress(reply.to, reply.from)) continue;
+    // The same per-filter rules the pending-work sections apply, decided on
+    // the reply envelope's own fields: the job citation, contains text,
+    // preparedAt standing in for the receipt time, priority band, room and
+    // topic prefixes, sender labels, the pairwise exchange, the wire id and
+    // the body-kind/reply/result/thread discriminators.
+    if (options.job !== undefined && !busBodyJobMatch(reply.body, options.job)) continue;
+    if (contains !== undefined && !busReadContainsMatch(reply.body, contains)) continue;
+    if (options.since !== undefined && record.preparedAt < options.since) continue;
+    if (options.before !== undefined && record.preparedAt >= options.before) continue;
+    if (options.priority !== undefined && reply.priority !== options.priority) continue;
+    if (channelPrefix !== undefined && !reply.to.startsWith(channelPrefix)) continue;
+    if (topic !== undefined && groupAddressTopicOf(reply.to) !== topic) continue;
+    if (fromMatch !== undefined && !fromMatch(reply.from)) continue;
+    if (excludeFromMatch !== undefined && excludeFromMatch(reply.from)) continue;
+    if (withPeer !== undefined && !withExchange(reply.to, reply.from)) continue;
+    if (options.id !== undefined && reply.id !== options.id) continue;
+    if (options.inReplyTo !== undefined && !busBodyInReplyToMatch(reply.body, options.inReplyTo)) continue;
+    if (options.bodyKind !== undefined && busBodyKind(reply.body) !== options.bodyKind) continue;
+    if (options.result !== undefined && busBodyResultOutcome(reply.body) !== options.result) continue;
+    if (options.thread !== undefined && busBodyThread(reply.body) !== options.thread) continue;
+    candidates.push({ priority: reply.priority, preparedAt: record.preparedAt,
+      workerExitCode: record.workerExit.exitCode, reply });
+  }
+  candidates.sort((a, b) =>
+    BUS_PRIORITIES.indexOf(a.priority) - BUS_PRIORITIES.indexOf(b.priority) || a.preparedAt - b.preparedAt);
+  return {
+    status: 'ok', source: 'available', matched: candidates.length,
+    items: candidates.slice(0, WORK_MINE_CONTEXT_REPLIES_MAX).map(candidate => {
+      const reply = candidate.reply;
+      return {
+        id: reply.id, priority: reply.priority,
+        ts: new Date(candidate.preparedAt).toISOString(),
+        expiresAt: new Date(candidate.preparedAt + reply.ttl).toISOString(),
+        to: reply.to, from: reply.from, fromAgent: sender(reply.from),
+        workerExitCode: candidate.workerExitCode,
+        summary: mineField(busBodySummary(reply.body) ?? busBodyFallbackSummary(reply.body), WORK_MINE_SUMMARY_MAX),
+      };
+    }),
+    truncated: candidates.length > WORK_MINE_CONTEXT_REPLIES_MAX || listing.truncated === true,
+    corrupt: listing.corrupt ?? 0,
+  };
+}
+
 /** The envelope id an `origin:'message'` claim's `queue:` key leases; undefined for any other key shape. */
 function claimMessageId(key: string): string | undefined {
   const parsed = parseClaimKey(key);
@@ -3036,6 +3169,11 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
   // the pending sections and degrades claim annotations to `unavailable`.
   const busScan = scanBusInbox({ root: options.root, now: () => nowMs });
   const { next, handoffs, deadLetters } = pendingWorkSections(agent, options, nowMs, registry, contains, busScan);
+  // The context-reply spool is a separate private store the shared bus
+  // scan never covers — a reply whose publication failed is parked there
+  // until the drain republishes it — so it gets its own bounded read under
+  // the same fleet root, frozen clock and addressed-to rule.
+  const contextReplies = contextReplySections(agent, options, nowMs, registry, contains);
   // One conversations read backs all three thread views: waits the agent
   // owes, its own unanswered asks and blocked threads it is a party to.
   // A job filter narrows the shared projection to threads naming the job —
@@ -3324,7 +3462,8 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
     ...(options.result === undefined ? {} : { result: options.result }),
     ...(options.thread === undefined ? {} : { thread: options.thread }),
     ...(options.with === undefined ? {} : { with: options.with }),
-    claims, claimDrift, jobs, announced, next, handoffs, deadLetters, threads, awaiting, blocked, wakes, inbox, mailbox, board,
+    claims, claimDrift, jobs, announced, next, handoffs, deadLetters, contextReplies,
+    threads, awaiting, blocked, wakes, inbox, mailbox, board,
     workBoard, sessions, coordination, channels, sendGate };
 }
 
@@ -3973,6 +4112,20 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       const from = item.fromAgent ? `agent:${item.fromAgent}` : `label ${item.from ?? 'unknown'}`;
       lines.push(`  [${item.priority} dead-letter id=${item.id} from ${from} to ${item.to}] ${item.summary} ` +
         `expires=${item.expiresAt}`);
+    }
+  }
+
+  const contextReplies = result.contextReplies;
+  if (contextReplies.status !== 'ok') {
+    lines.push(`context-replies=unknown ${contextReplies.status}`);
+  } else {
+    lines.push(`context-replies=${contextReplies.matched} shown=${contextReplies.items.length}` +
+      `${contextReplies.truncated ? '+truncated' : ''}` +
+      `${contextReplies.source === 'missing' ? ' source=missing' : ''} corrupt=${contextReplies.corrupt}`);
+    for (const item of contextReplies.items) {
+      const from = item.fromAgent ? `agent:${item.fromAgent}` : `label ${item.from}`;
+      lines.push(`  [${item.priority} reply id=${item.id} from ${from} to ${item.to}] ${item.summary} ` +
+        `prepared=${item.ts} expires=${item.expiresAt} exit=${item.workerExitCode}`);
     }
   }
 
