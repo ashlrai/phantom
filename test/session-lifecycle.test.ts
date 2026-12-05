@@ -57,15 +57,15 @@ describe('foldJobsLedgerSessionLifecycle', () => {
     expect(candidates).toEqual([
       {
         kind: 'session.started', sessionId: 'RQ-A', agent: 'devin', model: 'swe-2',
-        repo: 'ashlrai/phantom', ts: '2026-10-28T14:00:00.000Z',
+        repo: 'ashlrai/phantom', strategy: 'work', ts: '2026-10-28T14:00:00.000Z',
       },
       {
         kind: 'session.ended', sessionId: 'RQ-A', agent: 'devin', model: 'swe-2',
-        repo: 'ashlrai/phantom', ts: '2026-10-28T16:00:00.000Z', outcome: 'success', wallMs: 600_000,
+        repo: 'ashlrai/phantom', strategy: 'work', ts: '2026-10-28T16:00:00.000Z', outcome: 'success', wallMs: 600_000,
       },
       {
         kind: 'usage', sessionId: 'RQ-A', agent: 'devin', model: 'swe-2',
-        repo: 'ashlrai/phantom', ts: '2026-10-28T16:00:00.000Z', inputTokens: 1200, outputTokens: 300, cachedTokens: 800,
+        repo: 'ashlrai/phantom', strategy: 'work', ts: '2026-10-28T16:00:00.000Z', inputTokens: 1200, outputTokens: 300, cachedTokens: 800,
       },
     ]);
   });
@@ -220,6 +220,35 @@ describe('foldJobsLedgerSessionLifecycle', () => {
     // The finish row's own lane wins; the job's single observed repo fills in.
     expect(endedB).toMatchObject({ agent: 'claude', repo: 'ashlrai/phantom' });
     expect(endedB).not.toHaveProperty('model');
+  });
+
+  it('stamps strategy from the recorded queue tier and stays absent without honest evidence', () => {
+    const text = [
+      // RQ-A: launch records frontier; the finish carries no tier, so the
+      // job's single observed tier fills every candidate.
+      launch('RQ-A', { tier: 'frontier' }),
+      finish('RQ-A', { exit_code: 0, wall_s: 60, ts: FINISH_TS, tokens_in: 10, tokens_out: 5 }),
+      // RQ-B: no tier anywhere — strategy stays absent, never guessed.
+      line({ event: 'launch', job: 'RQ-B', lane: 'devin', ts: LAUNCH_TS }),
+      finish('RQ-B', { exit_code: 0, wall_s: 60, ts: FINISH_TS }),
+      // RQ-C: the launch's work tier and an enqueue's fast tier disagree —
+      // the finish row records no tier of its own, so the conflicting
+      // fallback withholds strategy on the ended/usage rows while the
+      // launch row's own 'work' still stamps session.started.
+      launch('RQ-C', { tier: 'work' }),
+      line({ event: 'enqueue', job: 'RQ-C', repo: 'ashlrai/phantom', lane: 'devin', tier: 'fast', ts: LAUNCH_TS }),
+      finish('RQ-C', { exit_code: 0, wall_s: 60, ts: FINISH_TS }),
+      // RQ-D: an off-vocabulary tier is not a strategy.
+      launch('RQ-D', { tier: 'turbo' }),
+      finish('RQ-D', { exit_code: 0, wall_s: 60, ts: FINISH_TS }),
+    ].join('\n');
+    const { candidates } = foldJobsLedgerSessionLifecycle(text, NOW_MS);
+    for (const c of candidates.filter((x) => x.sessionId === 'RQ-A')) expect(c.strategy).toBe('frontier');
+    for (const c of candidates.filter((x) => x.sessionId === 'RQ-B')) expect(c).not.toHaveProperty('strategy');
+    const cRows = candidates.filter((x) => x.sessionId === 'RQ-C');
+    expect(cRows.find((x) => x.kind === 'session.started')?.strategy).toBe('work');
+    for (const c of cRows.filter((x) => x.kind !== 'session.started')) expect(c).not.toHaveProperty('strategy');
+    for (const c of candidates.filter((x) => x.sessionId === 'RQ-D')) expect(c).not.toHaveProperty('strategy');
   });
 });
 

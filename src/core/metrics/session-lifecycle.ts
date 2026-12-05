@@ -91,7 +91,14 @@
  *     lane/pool/arm (or the job's single observed lane, else 'unknown');
  *     `model` and `repo` come from the row or the job's single observed
  *     value and stay absent when evidence conflicts — the same
- *     honesty rule pr-lifecycle applies. `taskType` is never a
+ *     honesty rule pr-lifecycle applies. `strategy` is the dispatch's
+ *     recorded queue `tier` (frontier/work/mid/fast — the resourcing
+ *     strategy the launch chose), taken from the row or the job's single
+ *     observed tier and absent when the ledger recorded none or tiers
+ *     disagree; it is the only strategy evidence jobs.jsonl holds, so
+ *     the byStrategy leaderboard and recommend()'s agent|strategy arm
+ *     matching finally see real per-tier session outcomes instead of a
+ *     permanently empty 'default' bucket. `taskType` is never a
  *     jobs-ledger field — the ledger records no task type — so each
  *     candidate instead joins the market's own classification: the
  *     job's newest `work_class` across the work-market route_decision
@@ -117,6 +124,7 @@ import { join } from 'node:path';
 
 import { isNodePoolLedgerRow } from '../fleet/jobs-ledger-dialect.js';
 import { ledgerEventName } from '../fleet/empty-cause.js';
+import { isQueueTier } from '../drive/queue-tier.js';
 import {
   foldRouteDecisionWorkClasses, foldSpendCalls,
   readLedgerTail, tailTruncated,
@@ -186,6 +194,21 @@ function repoOf(row: Record<string, unknown>): string | null {
   return value !== null && REWARD_REPO_PATTERN.test(value) ? value.toLowerCase() : null;
 }
 
+/**
+ * The dispatch's recorded queue tier — the resourcing strategy the launch
+ * chose for the job (frontier/work/mid/fast, dispatchd's TIERS). Launch,
+ * enqueue and batch_claim rows carry it; finish and launch_failed rows do
+ * not, so the per-job single-observed fallback in `attribution` supplies it.
+ * Off-vocabulary or absent values stay absent — a recorded tier is the only
+ * strategy evidence the jobs ledger holds.
+ */
+function strategyOf(row: Record<string, unknown>): string | null {
+  const value = row['tier'];
+  if (typeof value !== 'string') return null;
+  const tier = value.trim();
+  return isQueueTier(tier) ? tier : null;
+}
+
 const nonEmpty = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
 
 /**
@@ -225,12 +248,12 @@ function finishOutcome(row: Record<string, unknown>): 'success' | 'failure' | 'a
 }
 
 export type SessionLifecycleCandidate =
-  | { kind: 'session.started'; sessionId: string; agent: string; model?: string; repo?: string; taskType?: string; ts: string }
-  | { kind: 'session.ended'; sessionId: string; agent: string; model?: string; repo?: string; taskType?: string; ts: string; outcome: 'success' | 'failure' | 'abandoned'; wallMs: number }
+  | { kind: 'session.started'; sessionId: string; agent: string; model?: string; repo?: string; taskType?: string; strategy?: string; ts: string }
+  | { kind: 'session.ended'; sessionId: string; agent: string; model?: string; repo?: string; taskType?: string; strategy?: string; ts: string; outcome: 'success' | 'failure' | 'abandoned'; wallMs: number }
   // One recorded token measure per usage candidate: the honest split, or
   // the total-only reading lanes like Codex record. Never both.
-  | { kind: 'usage'; sessionId: string; agent: string; model?: string; repo?: string; taskType?: string; ts: string; inputTokens: number; outputTokens: number; totalTokens?: never; cachedTokens?: number; costUsd?: number }
-  | { kind: 'usage'; sessionId: string; agent: string; model?: string; repo?: string; taskType?: string; ts: string; totalTokens: number; inputTokens?: never; outputTokens?: never; cachedTokens?: number; costUsd?: number };
+  | { kind: 'usage'; sessionId: string; agent: string; model?: string; repo?: string; taskType?: string; strategy?: string; ts: string; inputTokens: number; outputTokens: number; totalTokens?: never; cachedTokens?: number; costUsd?: number }
+  | { kind: 'usage'; sessionId: string; agent: string; model?: string; repo?: string; taskType?: string; strategy?: string; ts: string; totalTokens: number; inputTokens?: never; outputTokens?: never; cachedTokens?: number; costUsd?: number };
 
 interface PendingCandidate { seq: number; candidate: SessionLifecycleCandidate }
 
@@ -238,6 +261,8 @@ interface JobAccum {
   lanes: Set<string>;
   models: Set<string>;
   repos: Set<string>;
+  /** Recorded queue tiers across the job's rows — the strategy evidence. */
+  tiers: Set<string>;
   /** Parseable launch timestamps (ms), for the wallMs fallback. */
   launchMs: number[];
 }
@@ -267,7 +292,7 @@ export function foldJobsLedgerSessionLifecycle(
   const accum = (id: string): JobAccum => {
     let acc = jobs.get(id);
     if (!acc) {
-      acc = { lanes: new Set(), models: new Set(), repos: new Set(), launchMs: [] };
+      acc = { lanes: new Set(), models: new Set(), repos: new Set(), tiers: new Set(), launchMs: [] };
       jobs.set(id, acc);
     }
     return acc;
@@ -276,10 +301,12 @@ export function foldJobsLedgerSessionLifecycle(
     const lane = laneOf(row) ?? (acc.lanes.size === 1 ? [...acc.lanes][0]! : null);
     const model = modelOf(row) ?? (acc.models.size === 1 ? [...acc.models][0]! : null);
     const repo = repoOf(row) ?? (acc.repos.size === 1 ? [...acc.repos][0]! : null);
+    const strategy = strategyOf(row) ?? (acc.tiers.size === 1 ? [...acc.tiers][0]! : null);
     return {
       agent: lane ?? 'unknown',
       ...(model !== null ? { model } : {}),
       ...(repo !== null ? { repo } : {}),
+      ...(strategy !== null ? { strategy } : {}),
     };
   };
   for (const line of text.split('\n')) {
@@ -304,6 +331,8 @@ export function foldJobsLedgerSessionLifecycle(
     if (model !== null) acc.models.add(model);
     const repo = repoOf(row);
     if (repo !== null) acc.repos.add(repo);
+    const strategy = strategyOf(row);
+    if (strategy !== null) acc.tiers.add(strategy);
     const event = ledgerEventName(row);
     const at = timestampOf(row, TS_KEYS);
     if (at === null || at > nowMs) continue;
@@ -594,6 +623,7 @@ export async function syncSessionLifecycleTelemetry(
         ...(candidate.model !== undefined ? { model: candidate.model } : {}),
         ...(candidate.repo !== undefined ? { repo: candidate.repo } : {}),
         ...(candidate.taskType !== undefined ? { taskType: candidate.taskType } : {}),
+        ...(candidate.strategy !== undefined ? { strategy: candidate.strategy } : {}),
         ts: candidate.ts,
       };
       // The kind literal must narrow per branch for TelemetryInput's

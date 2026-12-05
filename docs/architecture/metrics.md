@@ -185,7 +185,14 @@ sync joins each job's newest `work_class` across the
 `<runs>/metrics/work-market.jsonl` `route_decision` receipts — the same
 latest-decision fold the router-outcome report applies — leaving it
 absent for unclassified jobs, and first-write-wins keeps
-already-journaled rows as recorded. A third off-tick job,
+already-journaled rows as recorded. The same rows also carry
+`strategy` — the dispatch's recorded queue `tier` (`frontier`/`work`/
+`mid`/`fast`, the resourcing strategy the launch chose) taken from the
+row or the job's single observed tier and absent when the ledger
+recorded none or tiers disagree — so the `byStrategy` leaderboard and
+`recommend()`'s `agent|strategy` arm matching score real per-tier
+session outcomes instead of one empty `default` bucket. A third
+off-tick job,
 `outside-pr-telemetry-sync`, folds the outside-PR outcome journal the
 cloud scheduler writes hourly
 (`<runs>/metrics/outside-pr-outcomes.jsonl`,
