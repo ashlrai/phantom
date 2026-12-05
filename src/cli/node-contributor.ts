@@ -2254,7 +2254,24 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // assessHostHeadroom floor — the RAM `npm ci` and the test suites
   // allocate against, the other resource every tool and tree check can
   // pass without on a thrashing machine.
-  const localNodes = v === 'status' ? await (deps.localNodes ?? (() => readLocalNodes(deps.cliBinaryDeps ?? {})))() : undefined;
+  // status's ungated probes are independent — no probe reads another
+  // ungated probe's verdict — so the four whose default does real async
+  // I/O start before the first await: the github.com and api.github.com
+  // fetches, the checkout walk and the local-registry read overlap the
+  // spawnSync chain below (`git --version`, the config reads, `npm`/
+  // `pnpm --version`, `npm ping`, `gh auth status`) and each other
+  // instead of queueing serially behind it, which is what made the
+  // first-run readiness read pay every probe's latency summed. Each
+  // promise is awaited exactly where its verdict is consumed, so a probe
+  // failure still surfaces at the same point it did serially, the sync
+  // probes still run inline in the same order, and the gated probes
+  // (ghFork, ghScopes, the checkout-repo chain, phm) stay lazy — they
+  // invoke only when their gate resolves. join and leave start nothing.
+  const localNodesP = v === 'status' ? Promise.resolve((deps.localNodes ?? (() => readLocalNodes(deps.cliBinaryDeps ?? {})))()) : undefined;
+  const githubGitP = v === 'status' ? Promise.resolve((deps.githubGit ?? (async () => { try { return await probeGithubGit(); } catch { return 'unknown' as ContributorGithubGitVerdict; } }))()) : undefined;
+  const githubApiP = v === 'status' ? Promise.resolve((deps.githubApi ?? (async () => { try { return await probeGithubApi(); } catch { return 'unknown' as ContributorGithubApiVerdict; } }))()) : undefined;
+  const checkoutP = v === 'status' ? Promise.resolve((deps.checkout ?? readCheckout)()) : undefined;
+  const localNodes = localNodesP === undefined ? undefined : await localNodesP;
   const installedClis = v === 'status'
     ? (deps.installedClis ?? (() => installedAgentClis(deps.cliBinaryDeps ?? {})))()
     : undefined;
@@ -2348,9 +2365,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // the same failure the probe measured. A probe that cannot complete
   // degrades to 'unknown', never a crash: status reports, it does not
   // gate. join and leave never fetch.
-  const githubGit = v === 'status'
-    ? await (deps.githubGit ?? (async () => { try { return await probeGithubGit(); } catch { return 'unknown' as ContributorGithubGitVerdict; } }))()
-    : undefined;
+  const githubGit = githubGitP === undefined ? undefined : await githubGitP;
   // status alone also pays the api.github.com probe: the supply scan's
   // anonymous issue/PR reads — the work-discovery command every
   // contributor runs — and every `gh api` call ghAuth's own verification,
@@ -2361,9 +2376,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // a blocker — so this verdict is what names the defect. A probe that
   // cannot complete degrades to 'unknown', never a crash: status reports,
   // it does not gate. join and leave never fetch.
-  const githubApi = v === 'status'
-    ? await (deps.githubApi ?? (async () => { try { return await probeGithubApi(); } catch { return 'unknown' as ContributorGithubApiVerdict; } }))()
-    : undefined;
+  const githubApi = githubApiP === undefined ? undefined : await githubApiP;
   // status alone also pays the gh probe a join reports as ghAuth: the
   // fork pull-request path — the contribution route that needs no Phantom
   // install at all — dies at `gh pr create` without it, and the supply scan's
@@ -2459,9 +2472,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // before `npm test`, `npm run dev` or `npx tsx` resolve anything. A probe
   // that cannot run degrades to null — the field's unknown state, never a
   // guessed verdict; join and leave never run it.
-  const checkout = v === 'status'
-    ? await (deps.checkout ?? readCheckout)()
-    : undefined;
+  const checkout = checkoutP === undefined ? undefined : await checkoutP;
   // status alone also pays the checkout repo-access probe when the
   // checkout verdict resolved a present root: `git --version` and the
   // identity reads prove the binary and config, but "detected dubious

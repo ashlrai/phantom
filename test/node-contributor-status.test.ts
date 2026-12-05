@@ -1742,6 +1742,36 @@ describe('phm node contributor status reads the local registry', () => {
       expect(await cmdNodeContributor(['leave', '--json'], { memory: boom })).toBe(0);
     } finally { vi.restoreAllMocks(); }
   });
+
+  it('starts the async status probes before the spawnSync chain runs', async () => {
+    // The four probes whose default does real async I/O — the local-registry
+    // read, the github.com and api.github.com fetches and the checkout walk —
+    // are independent of every ungated probe, so status starts them before
+    // the first await and lets their I/O overlap the spawnSync chain
+    // (`git --version`, the config reads, `npm`/`pnpm --version`, `npm
+    // ping`, `gh auth status`) instead of queueing serially behind it —
+    // the first-run readiness read no longer pays every probe's latency
+    // summed. Recording seam invocations proves the start: each async
+    // probe must already have run by the time the first synchronous probe
+    // (git's seam) does, and each verdict must still land on the row.
+    const calls: string[] = [];
+    const { code, out } = await statusJson({
+      localNodes: async () => { calls.push('localNodes'); return []; },
+      githubGit: async () => { calls.push('githubGit'); return 'ok' as const; },
+      githubApi: async () => { calls.push('githubApi'); return 'ok' as const; },
+      checkout: async () => { calls.push('checkout'); return null; },
+      git: () => { calls.push('git'); return 'ok' as const; },
+      npmRegistry: () => { calls.push('npmRegistry'); return 'ok' as const; },
+    });
+    expect(code).toBe(0);
+    const firstSync = calls.indexOf('git');
+    expect(firstSync).toBeGreaterThan(-1);
+    for (const name of ['localNodes', 'githubGit', 'githubApi', 'checkout']) {
+      expect(calls.filter(c => c === name)).toHaveLength(1);
+      expect(calls.indexOf(name)).toBeLessThan(firstSync);
+    }
+    expect(out).toMatchObject({ localNodes: [], githubGit: 'ok', githubApi: 'ok', checkout: null });
+  });
 });
 
 describe('phm version verdict on contributor status', () => {
