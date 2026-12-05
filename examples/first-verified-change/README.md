@@ -66,3 +66,7 @@ To run the same task through Phantom to coordinate or review it in one place, th
   `git sparse-checkout set`). `check-evidence.mjs` still finds a merge-base — in a depth-1 clone it
   resolves to the single commit, so the recorded diff is exactly the contributor's change. Do not
   "fix" that fallback; it is what makes the partial clone work.
+- `git diff` never lists untracked files, so `check-evidence.mjs` runs `git add -N` on the
+  untracked `src/` paths before diffing (gitignore still applies) and `git reset`s them right
+  after — a fix that adds a helper module records its new-file hunks without leaving index
+  entries behind.
