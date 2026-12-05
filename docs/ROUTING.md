@@ -505,6 +505,25 @@ the rate the budget implies. Cells sort by jobs descending then tier
 and cap at 64; the block covers the whole retained window, not just
 the `--limit` page, and stays empty when no retained outcome carried
 a recorded tier.
+The report's `repos` block is the same rollup for the recorded repo
+cell: `foldRepoOutcomes` (`src/core/router/repo-outcomes.ts`) tallies
+every retained-window outcome per recorded `repo` — an outcome joins a
+cell when `repo` is non-null, and a bare fleet name and an
+`owner/repo` pair stay distinct recorded labels — reporting the same
+jobs, resolved, held, reverted, held-merge rate, CI first-pass rate,
+mean `cost_usd` and mean `wall_s` figures, plus the recorded
+empty-finish verdict. The repo is the work market's allocation axis —
+`repo_share` receipts in `metrics/work-market.jsonl` decide how much
+dispatch attention each repository's ready work earns — so this is
+the per-repo outcome verdict the per-job `repo=` label, the market's
+attention receipts and the fleet eval report's post-merge `repo`
+durability groups cannot show: which repositories' dispatched jobs
+actually produce held merges, first-pass CI and diffs at what cost
+and wall — and which repos' work keeps finishing empty or coming
+back reverted while the market keeps feeding them attention. Cells
+sort by jobs descending then repo and cap at 64; the block covers
+the whole retained window, not just the `--limit` page, and stays
+empty when no retained outcome carried a recorded repo.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
