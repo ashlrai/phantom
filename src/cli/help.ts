@@ -1050,6 +1050,10 @@ export function agentDocsText(): string {
   lines.push('per-thread Slack evidence bundle (`phm fleet slack-evidence`/');
   lines.push('`fleet_slack_evidence`) over MCP; read-only, server-owned roots,');
   lines.push('sent receipts never prove delivery.');
+  lines.push('Comms work state: ashlr_comms_work_state — the one reply-state');
+  lines.push('read (`phm work state`/`phm channels reply-state`/`fleet_work_state`)');
+  lines.push('over MCP; read-only, required id, thread dedup and per-store');
+  lines.push('coverage stay honest.');
   lines.push('Comms status: ashlr_comms_status — the owner comms status read');
   lines.push('(`phm comms status`/`fleet_comms_status`) over MCP; read-only,');
   lines.push('no arguments, unknown stays unknown.');
