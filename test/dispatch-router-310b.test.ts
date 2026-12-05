@@ -212,6 +212,7 @@ describe('resident lane auto', () => {
   const row = (model: string): Parameters<typeof indexLaneAutoScores>[0][number] => ({
     lane: 'codex-personal', tier: 'work', work_class: 'feature',
     model, merged: true, reverted: false, ci_first_pass: true, cost_usd: 1,
+    sublane: null,
   });
   const evidence = (rows = [row(alternative)], over: Partial<LaneAutoEvidence> = {}): LaneAutoEvidence => ({
     models: new Map([['codex', 'auto']]), registry: [], docs: [], score: indexLaneAutoScores(rows), workClassFor: () => 'feature',
@@ -246,6 +247,20 @@ describe('resident lane auto', () => {
     expect(pick(evidence(rows))).toMatchObject({ model: prior, autoModel: { candidates: [
       { model: alternative, usdPerHeldMerge: null }, { model: prior },
     ] } });
+  });
+
+  it('never counts broker-share sublane picks as catalog-model samples', () => {
+    const fable = { ...row(prior), sublane: 'fable' };
+    const rows = [
+      ...Array.from({ length: 4 }, () => row(prior)),
+      ...Array.from({ length: 5 }, () => fable),
+      ...Array.from({ length: 5 }, () => ({ ...row(alternative), cost_usd: 0.5 })),
+    ];
+    expect(pick(evidence(rows))).toMatchObject({ model: alternative, autoModel: { reason: 'scored',
+      candidates: [{ model: alternative, samples: 5 }, { model: prior, samples: 4 }] } });
+    expect(pick(evidence([...Array.from({ length: 5 }, () => fable)]))).toMatchObject({
+      model: prior, autoModel: { reason: 'threshold-fallback' },
+    });
   });
 
   it('breaks held-merge ties on CI only when every tied model has a recorded rate', () => {
