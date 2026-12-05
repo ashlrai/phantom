@@ -4675,7 +4675,16 @@ and registry roots staying server-owned — and `GET
 /api/verse/agent-bus/edges` serves it over HTTP (read session required) with
 the same parameters, each validated by the shared
 `parseFleetEdgesQuery` rules so the three reads can never disagree about what
-a filter keeps. `ashlr agents edges` is the agent-namespace alias of the same
+a filter keeps. `ashlr_agent_bus_edges` (the native `phm mcp` gateway tool)
+serves the identical projection and argument rule on the gateway's own
+surface — both run the one shared adapter in
+`src/core/agents/bus-edges-mcp.ts`, which the
+`src/mcp/fleet-agent-edges.ts` shim re-exports for the isolated fleet
+server — so a native-MCP agent reads the same links, applies the same
+filters and sees the same honest `source`/`edges`/`messages`/`skipped`
+counts without reaching for the isolated fleet server or shelling out to
+`phm`; it likewise accepts no caller root or path and never posts, claims,
+acks, replies or renews TTL. `ashlr agents edges` is the agent-namespace alias of the same
 read: it takes the `phm fleet edges` flags verbatim — `--root <absolute>`
 included — through the same argv table and `parseFleetEdgesQuery` validation,
 so an agent filtering links by sender, room, slice or window never needs the
