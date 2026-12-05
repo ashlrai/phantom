@@ -1,4 +1,5 @@
 import { nodeRuntimeSupported } from '../../util/node-runtime.js';
+import { assessHostHeadroom, type HostHeadroom } from '../../run/host-headroom.js';
 import { compareReleaseVersions, isVersionCap, type DriftStatus } from './phm-version.js';
 import { actionableClaim, nodeCanAcceptWork, openJobsForNode } from './router.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
@@ -119,7 +120,8 @@ export const CONTRIBUTOR_WORK_COMMAND = 'phm fleet supply --contributor --json';
  *  for the planned enrollment, but it also emits the runtime, phm-drift,
  *  local-node, installed-CLI, git, git-identity, npm, registry-route,
  *  github-route, gh, fork, provider sign-in, checkout, repo-access,
- *  fork-remote, push-auth and disk verdicts plus `nextStep`, the single
+ *  fork-remote, push-auth, disk and memory verdicts plus `nextStep`, the
+ *  single
  *  highest-priority missing prerequisite. The plan carries it as
  *  `readiness` — the bare plan is the first surface a contributor lands on,
  *  and `workDiscovery`/`guide`/`today` answer "where is the work" and "how do
@@ -1123,6 +1125,44 @@ export function contributorDisk(freeBytes: number | null): ContributorDisk {
   return { freeBytes, verdict: freeBytes < CONTRIBUTOR_MIN_FREE_DISK_BYTES ? 'low' : 'ok' };
 }
 
+/** status's memory verdict — the platform memory-headroom reading projected
+ *  through the node pool's own admission floor. Every other probe can pass
+ *  on a machine whose RAM is exhausted — git, gh, sign-ins, runtime, the
+ *  checkout and its deps all verify tools and trees, not headroom — so an
+ *  all-green status on a thrashing machine still dead-ends at `npm ci`, a
+ *  test run or verify-changed.mjs with slow or killed processes, and a
+ *  joined node would hold 'memory-pressure' on its next capacity sample
+ *  under the same floor anyway. The floor is not invented here:
+ *  assessHostHeadroom is the exact check capacity.ts's assessNodeCapacity
+ *  pays before advertising slots — pressureLevel 1 (normal) admits, 2
+ *  (warning) and 4 (critical) hold, and a reading the platform cannot
+ *  supply or that fails validation is 'unmeasured', never wrongly ready.
+ *  `freePercent` is the allocatable share the platform reports (macOS
+ *  unallocated-plus-speculative, Linux MemAvailable, Windows
+ *  AvailableMBytes — each the honest "available to new work" figure its
+ *  OS defines) and
+ *  `pressureLevel` the held level verbatim; both are null when the
+ *  measurement could not run — unknown stays unknown, never a guessed
+ *  verdict and never a fabricated percentage. */
+export type ContributorMemoryVerdict = 'ok' | 'pressure' | 'unknown';
+export interface ContributorMemory {
+  freePercent: number | null;
+  pressureLevel: 1 | 2 | 4 | null;
+  verdict: ContributorMemoryVerdict;
+}
+
+/** Project a platform headroom reading to status's memory verdict. Pure —
+ *  the CLI supplies the readPlatformHostHeadroom reading (or null when the
+ *  platform has no reader or the probe could not run); assessHostHeadroom
+ *  applies the pool's own validation and admission floor so the verdict
+ *  can never drift from what a joined node's capacity sample would hold. */
+export function contributorMemory(reading: HostHeadroom | null): ContributorMemory {
+  const decision = assessHostHeadroom(reading);
+  if (decision.reading === null) return { freePercent: null, pressureLevel: null, verdict: 'unknown' };
+  return { freePercent: decision.reading.freePercent, pressureLevel: decision.reading.pressureLevel,
+    verdict: decision.allowed ? 'ok' : 'pressure' };
+}
+
 /** Per-verb answer while the broker is absent. `join` is the only mutating verb, so it is the only refusal. */
 export function contributorVerbAnswer(verb: ContributorVerb): Record<string, unknown> {
   // `today` rides every verb answer, not only the plan command's own reply: a
@@ -1231,6 +1271,16 @@ export interface ContributorReadiness {
    *  the clone it prescribes cannot complete either. */
   githubGit?: ContributorGithubGitVerdict;
   disk?: ContributorDisk;
+  /** status's memory verdict — the platform memory-headroom reading
+   *  projected through the pool's own assessHostHeadroom floor, reported
+   *  on every status gated on nothing like disk: `npm ci`, the test
+   *  suites and verify-changed.mjs are the memory consumers every other
+   *  probe cannot see — a machine under pressure passes every tool and
+   *  tree check yet thrashes or dies mid-run, and a joined node would
+   *  hold 'memory-pressure' on its next capacity sample under the same
+   *  floor anyway. An absent field means the check never ran, never a
+   *  verdict. */
+  memory?: ContributorMemory;
   phm?: ContributorPhm;
 }
 
@@ -1261,12 +1311,17 @@ export interface ContributorReadiness {
  *  not a fork — the fork remote is the local half of
  *  that push — the remote
  *  `git push fork` names — push auth is the credential half of the same
- *  push, disk is the room `npm ci` and clones consume, and phm drift —
+ *  push, memory is the headroom `npm ci` and the test suites need on the
+ *  same machine — transient pressure a joined node would hold
+ *  memory-pressure under the same floor, and the quicker of the two
+ *  environmental fixes since closing an app beats reclaiming gigabytes —
+ *  disk is the room `npm ci` and clones consume, and phm drift —
  *  against the checkout's declared version, or the latest published
  *  release when no checkout target exists — is the freshness check that
  *  catches a stale CLI last. Only a positive 'missing',
- *  'absent', 'low', 'unreachable' or 'behind' verdict blocks — 'unknown' and
- *  unreported fields never do, because a check that could not run is not a
+ *  'absent', 'low', 'unreachable', 'pressure' or 'behind' verdict blocks —
+ *  'unknown' and unreported fields never do, because a check that could
+ *  not run is not a
  *  defect to fix. Pure: verdicts in, one fix string or null out; the caller
  *  decides how to print it. */
 export function contributorNextStep(v: ContributorReadiness): string | null {
@@ -1362,6 +1417,12 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   // paths since the verdict does not say which transport the remote
   // speaks.
   if (v.pushAuth === 'missing') return 'Configure git push authentication for the fork remote — `gh auth setup-git` after `gh auth login` for an https remote, or an ssh-agent/deploy key for an ssh remote — `git push fork` cannot authenticate without it (docs/CONTRIBUTE-WITH-AN-AGENT.md).';
+  // Memory pressure is transient — closing an app relieves it in seconds —
+  // so it leads the disk fix: both are the machine-headroom tier `npm ci`
+  // and the test suites consume, and the quicker unblock names first. The
+  // floor is the pool's own: pressureLevel 2|4 is exactly what a joined
+  // node's next capacity sample would hold 'memory-pressure' under.
+  if (v.memory?.verdict === 'pressure') return 'Relieve memory pressure — this machine is above the pressure floor the node pool holds jobs under, so `npm ci`, the test suites and verify-changed.mjs can thrash or be killed; close memory-heavy apps and re-run status (a joined node would hold memory-pressure on its next capacity sample under the same floor).';
   if (v.disk?.verdict === 'low') return 'Free disk space — the home filesystem is below the 20 GB floor the node pool holds jobs under, so `npm ci`, clones and test runs risk ENOSPC.';
   // drift 'behind' means a checkout version resolved to compare against, so
   // the clone the command ran inside is present — and its own build is the

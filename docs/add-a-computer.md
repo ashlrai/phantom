@@ -543,7 +543,13 @@ for https, an ssh-agent or deploy key for ssh) and `disk` (free
 space on the
 home filesystem — `{freeBytes, verdict}` with `ok`/`low`/`unknown`
 against the 20 GB floor the node pool holds jobs under, so a nearly-full
-disk names the free-space fix before `npm ci` or a clone hits ENOSPC) and
+disk names the free-space fix before `npm ci` or a clone hits ENOSPC),
+`memory` (the platform memory-headroom verdict — `{freePercent,
+pressureLevel, verdict}` projected through the node pool's own
+`assessHostHeadroom` floor, so `ok`/`pressure`/`unknown` against the
+pressure levels a joined node's capacity sample would hold
+`memory-pressure` under, so a thrashing machine names the close-apps fix
+before `npm ci` or a test run dies) and
 `nextStep` (the single highest-priority missing prerequisite those
 verdicts imply, in the order the fork pull-request path hits them — a fix
 string, or `null` when no reported verdict names a blocker).

@@ -1424,16 +1424,36 @@ No public broker is deployed, so the command is a plan, not a service:
   `npm ci` or a clone with ENOSPC, and a joined node would hold
   `disk-pressure` on its next capacity sample anyway; `low` names the
   free-space fix in text. The field is always present on `status` and
-  join and leave never run the probe. `status` also reports `nextStep`:
+  join and leave never run the probe. `status` also reports `memory`:
+  the platform memory-headroom reading — `{freePercent, pressureLevel,
+  verdict}` where `freePercent` is the allocatable share the OS reports
+  (macOS unallocated-plus-speculative, Linux MemAvailable, Windows
+  AvailableMBytes — the same `readPlatformHostHeadroom` reader `phm node
+  capacity`'s memory leg pays), `pressureLevel` the held level verbatim
+  and `verdict` is `ok` at pressure level 1, `pressure` at the held
+  levels 2 and 4 and `unknown` when telemetry cannot be read — a
+  platform with no reader included, and a reading that fails validation
+  degrades to unknown rather than echoing a number that is not a
+  measurement. The floor is the pool's own `assessHostHeadroom` check —
+  the same admission `assessNodeCapacity` pays before advertising slots —
+  so `pressure` names exactly what a joined node would hold
+  `memory-pressure` under on its next capacity sample. Every other probe
+  can pass on a thrashing machine — git, gh, sign-ins, runtime, the
+  checkout and its deps all verify tools and trees, not headroom — so an
+  all-green status under memory pressure still dead-ends at `npm ci`, a
+  test run or `verify-changed.mjs` with slow or killed processes;
+  `pressure` names the close-apps fix in text. The field is always
+  present on `status` and join and leave never run the probe. `status`
+  also reports `nextStep`:
   the single highest-priority missing prerequisite the same verdicts
   imply, in the order the documented fork pull-request path hits them —
   the runtime floor, git, npm, the github.com route, the checkout's presence and repo access,
   the npm-registry route, the checkout's deps, git identity,
-  the api.github.com route, gh sign-in, the gh credential's repo scope, the fork, the upstream remote, the fork remote, push auth, disk and phm drift — checkout drift first, then
+  the api.github.com route, gh sign-in, the gh credential's repo scope, the fork, the upstream remote, the fork remote, push auth, memory, disk and phm drift — checkout drift first, then
   the published-release fallback when no checkout target exists — as one
   fix string, or `null`
   when no reported verdict names a blocker. Only a positive `missing`,
-  `absent`, `low`, `unreachable` or `behind` verdict blocks; an `unknown` or unreported
+  `absent`, `low`, `unreachable`, `pressure` or `behind` verdict blocks; an `unknown` or unreported
   field never produces a step, since a check that could not run is not a
   defect to fix, and text mode prints it as a `Next:` clause only when a
   blocker exists. It is a status-only derivation — join and leave never

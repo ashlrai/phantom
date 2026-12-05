@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdNode } from '../src/cli/node.js';
 import { cmdNodeContributor, CONTRIBUTOR_USAGE } from '../src/cli/node-contributor.js';
-import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorPhm, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_WORK_COMMAND, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorMemory, contributorPhm, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_WORK_COMMAND, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
+import type { HostHeadroom } from '../src/core/run/host-headroom.js';
 import { emptyState, type NodesState } from '../src/core/drive/nodes/state.js';
 
 // The plan is pure: no process, file, fetch or store access may happen.
@@ -644,5 +645,41 @@ describe('contributorDisk projects the free-space verdict', () => {
     expect(contributorDisk(-1)).toEqual({ freeBytes: null, verdict: 'unknown' });
     expect(contributorDisk(NaN)).toEqual({ freeBytes: null, verdict: 'unknown' });
     expect(contributorDisk(Infinity)).toEqual({ freeBytes: null, verdict: 'unknown' });
+  });
+});
+
+describe('contributorMemory projects the memory-headroom verdict', () => {
+  it('reads ok at pressure level 1 and pressure at the held levels', () => {
+    // The floor is the pool's own: assessHostHeadroom admits only
+    // pressureLevel 1 — the same check assessNodeCapacity pays before
+    // advertising slots — so 'pressure' names exactly what a joined node's
+    // next capacity sample would hold 'memory-pressure' under, at either
+    // held level.
+    expect(contributorMemory({ freePercent: 55.4, swapGb: 0.5, pressureLevel: 1 }))
+      .toEqual({ freePercent: 55.4, pressureLevel: 1, verdict: 'ok' });
+    expect(contributorMemory({ freePercent: 12.2, swapGb: 4, pressureLevel: 2 }))
+      .toEqual({ freePercent: 12.2, pressureLevel: 2, verdict: 'pressure' });
+    expect(contributorMemory({ freePercent: 3, swapGb: 18, pressureLevel: 4 }))
+      .toEqual({ freePercent: 3, pressureLevel: 4, verdict: 'pressure' });
+  });
+
+  it('keeps an unmeasurable or invalid reading unknown, never a guessed verdict', () => {
+    // null is the probe's "could not run" — a platform with no reader
+    // included; a reading that fails assessHostHeadroom's validation (out
+    // of range, negative swap, an unlisted level) is 'unmeasured' to the
+    // pool too, so all degrade to unknown with both fields null rather
+    // than echoing telemetry that is not a measurement.
+    expect(contributorMemory(null)).toEqual({ freePercent: null, pressureLevel: null, verdict: 'unknown' });
+    const bad = (reading: unknown) => contributorMemory(reading as HostHeadroom | null);
+    expect(bad({ freePercent: 150, swapGb: 0, pressureLevel: 1 }))
+      .toEqual({ freePercent: null, pressureLevel: null, verdict: 'unknown' });
+    expect(bad({ freePercent: -1, swapGb: 0, pressureLevel: 1 }))
+      .toEqual({ freePercent: null, pressureLevel: null, verdict: 'unknown' });
+    expect(bad({ freePercent: 50, swapGb: -2, pressureLevel: 1 }))
+      .toEqual({ freePercent: null, pressureLevel: null, verdict: 'unknown' });
+    expect(bad({ freePercent: 50, swapGb: 0, pressureLevel: 3 }))
+      .toEqual({ freePercent: null, pressureLevel: null, verdict: 'unknown' });
+    expect(bad({ freePercent: NaN, swapGb: 0, pressureLevel: 1 }))
+      .toEqual({ freePercent: null, pressureLevel: null, verdict: 'unknown' });
   });
 });
