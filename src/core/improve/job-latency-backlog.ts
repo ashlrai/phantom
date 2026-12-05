@@ -58,6 +58,20 @@
  *  - Every emitted prompt keeps the evidence framing: totals and counts
  *    are quoted only as recorded, the report's fix_line is quoted
  *    verbatim, and the brief carries the usual no-change escape.
+ *
+ * The same ledger can also prove a missing producer. The checkout and
+ * model phases pair on the checkout_complete boundary, and the
+ * git_contention checkout p90 and manual-recovery rate read the same
+ * rows — yet nothing in this tree appends that event, so on a fleet
+ * that dispatches steadily those phases stay unmeasured forever and no
+ * phase item ever names why. When the retained tail measures enough
+ * worker attempts (launch→finish pairs) but not one usable
+ * checkout_complete row, checkoutBoundaryItem emits one priority-3
+ * item directing the pinned dispatcher's post-checkout emission
+ * (contrib/mac/dispatchd.py — a normal reviewed source change whose
+ * install still needs Security review and re-pin). The diagnostic
+ * reserves one slot of the item cap ahead of the lowest-ranked phase:
+ * it explains why the phases it hides can never report.
  */
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -65,12 +79,14 @@ import { join } from 'node:path';
 
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
+import { ledgerEventName } from '../fleet/empty-cause.js';
 import { jobLatency } from '../fleet/job-latency.js';
+import { isNodePoolLedgerRow, ledgerJobId } from '../fleet/jobs-ledger-dialect.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
-/** Items one call may emit; the phase vocabulary is eight names, so the cap bounds nothing real. */
-export const JOB_LATENCY_MAX_ITEMS = 8;
+/** Items one call may emit; the vocabulary is eight phases plus the missing-boundary diagnostic, so the cap bounds nothing real. */
+export const JOB_LATENCY_MAX_ITEMS = 9;
 const JOB_LATENCY_ITEM_HARD_MAX = 25;
 /** Job attempts a phase must be measured on before its total counts as recurring evidence. */
 export const JOB_LATENCY_PHASE_MIN_MEASURED = 10;
@@ -207,7 +223,83 @@ function phaseItem(cell: JobLatencyPhaseCell, repo: string): CloudBacklogItem {
   };
 }
 
-/** Backlog items for the jobs ledger's recurring material phase waits. Total: any read or fold failure yields no items. */
+/** The lifecycle boundary whose absence this feed diagnoses; the checkout/model phases, git_contention checkout metrics and order tracing all key on it. */
+const CHECKOUT_BOUNDARY_EVENT = 'checkout_complete';
+
+/**
+ * True when the retained tail carries at least one checkout_complete row the
+ * phase fold could pair. jobLatency's own row filters apply: node-pool
+ * telemetry, launched:false admission retirements and RQ-BATCH-* session
+ * wrappers never feed a phase, and a row with no job id cannot pair either,
+ * so none of them prove a working producer. The event name resolves across
+ * the event|type|kind dialect case-insensitively, exactly as the fold's
+ * boundaryEvent does — anything it would not pair does not count.
+ */
+function checkoutBoundaryRecorded(text: string): boolean {
+  for (const line of text.split(/\r?\n/)) {
+    if (!/checkout_complete/i.test(line)) continue;
+    let row: Record<string, unknown>;
+    try {
+      const value: unknown = JSON.parse(line);
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+      row = value as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (isNodePoolLedgerRow(row) || row.launched === false) continue;
+    const id = ledgerJobId(row);
+    if (id === null || id.startsWith('RQ-BATCH-')) continue;
+    if (ledgerEventName(row) === CHECKOUT_BOUNDARY_EVENT) return true;
+  }
+  return false;
+}
+
+const BOUNDARY_NO_CHANGE = 'If the retained window has rolled forward, checkout_complete rows now appear in the tail, the fleet no longer runs enough measured worker attempts, the checkout boundary is deliberately emitted under a different event name the readers should fold instead, or the window no longer reproduces the gap — report no-change and name the evidence.';
+
+function checkoutBoundaryPrompt(measuredJobs: number, ledgerJobs: number | null, lowerBound: boolean): string {
+  const bound = lowerBound ? ' The jobs.jsonl tail was truncated, so this is the retained suffix only.' : '';
+  const jobs = ledgerJobs === null ? '' : ` across ${ledgerJobs} job attempt(s) carrying lifecycle boundaries`;
+  return [
+    `Phantom's fleet jobs ledger records ${measuredJobs} measured worker attempt(s) (launch→finish pairs)${jobs} in the retained tail, but not one usable checkout_complete boundary row${bound} — the checkout and model phases, the git_contention checkout p90 and manual-recovery rate, and order tracing can never measure a boundary that is never written.`,
+    '',
+    'The boundary dialect is already contracted: `phm fleet job-latency` pairs launch→checkout_complete for the checkout phase and checkout_complete→finish for the model phase, and reads `manual_checkout_recovery: true|false` on the same rows for the git_contention recovery rate (CONTRACT.md, fleet.job-latency.v1). The readers are complete; the producer is missing — nothing in this tree appends checkout_complete to metrics/jobs.jsonl.',
+    '',
+    'What this repository owns: the fleet job lifecycle stamps are written by the pinned dispatcher — contrib/mac/dispatchd.py is the single source for the live ~/.ashlr-runs/bin/dispatchd.py, with its checkout helpers alongside it. Land the emission here as a normal reviewed source change: when a job attempt\'s worktree/checkout preparation completes, append the checkout_complete boundary row for that job id in the same jobs.jsonl dialect as the launch and finish rows, carrying manual_checkout_recovery true|false when the checkout took the manual recovery path. Installation still requires Security review and re-pin before contrib/mac/install.sh — that is the sanctioned path for this machinery, not a reason to report no-change.',
+    '',
+    EVIDENCE,
+    '',
+    BOUNDARY_NO_CHANGE,
+  ].join('\n');
+}
+
+/**
+ * The missing-producer diagnostic, or null when the evidence does not
+ * support it: fewer than JOB_LATENCY_PHASE_MIN_MEASURED measured worker
+ * attempts means the fleet is too quiet for absence to be systematic, and
+ * any usable checkout_complete row means a producer exists (pairing
+ * ambiguity is a different problem the phase bars already describe).
+ */
+function checkoutBoundaryItem(
+  report: ReturnType<typeof jobLatency>,
+  text: string,
+  lowerBound: boolean,
+  repo: string,
+): CloudBacklogItem | null {
+  const worker = report.phases.find((row) => row.phase === 'worker');
+  if (worker === undefined || worker.measured_jobs < JOB_LATENCY_PHASE_MIN_MEASURED) return null;
+  if (checkoutBoundaryRecorded(text)) return null;
+  const id = `fleet-joblatency-checkout_boundary-${createHash('sha256').update(`job-boundary:${CHECKOUT_BOUNDARY_EVENT}`).digest('hex').slice(0, 16)}`;
+  return {
+    id,
+    title: 'Fleet job ledger has no checkout_complete boundary producer',
+    prompt: checkoutBoundaryPrompt(worker.measured_jobs, report.jobs, lowerBound),
+    area: 'job-latency',
+    priority: 3,
+    ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+  };
+}
+
+/** Backlog items for the jobs ledger's recurring material phase waits plus the missing checkout-boundary diagnostic. Total: any read or fold failure yields no items. */
 export async function jobLatencyBacklogItems(opts: JobLatencyItemsOptions): Promise<CloudBacklogItem[]> {
   try {
     const repo = opts.repo.trim();
@@ -226,9 +318,15 @@ export async function jobLatencyBacklogItems(opts: JobLatencyItemsOptions): Prom
     const report = jobLatency(tail.text);
     if (!report.known) return [];
     const cells = selectJobLatencyPhases(report.phases, tail.truncated === true);
-    if (cells.length === 0) return [];
+    // The missing-boundary diagnostic reserves one cap slot ahead of the
+    // lowest-ranked phase wait: it explains why the checkout and model
+    // phases — and the git_contention checkout metrics — can never report.
+    const boundary = checkoutBoundaryItem(report, tail.text, tail.truncated === true, repo);
     const limit = Math.max(1, Math.min(opts.limit ?? JOB_LATENCY_MAX_ITEMS, JOB_LATENCY_ITEM_HARD_MAX));
-    return cells.slice(0, limit).map((cell) => phaseItem(cell, repo));
+    const phaseBudget = Math.max(0, limit - (boundary === null ? 0 : 1));
+    const items = cells.slice(0, phaseBudget).map((cell) => phaseItem(cell, repo));
+    if (boundary !== null) items.push(boundary);
+    return items;
   } catch {
     return [];
   }

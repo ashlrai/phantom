@@ -43,6 +43,43 @@ function ledger(count: number): string {
   return rows.join('\n') + '\n';
 }
 
+/**
+ * `count` attempts whose lifecycle rows omit checkout_complete — the shape a
+ * fleet produces while the dispatcher never emits the boundary. Small spans
+ * keep every phase under the total bar so only the diagnostic can emit.
+ */
+function ledgerNoCheckout(count: number): string {
+  const rows: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const b = i * 3600;
+    rows.push(
+      J({ job: `RQ-NC-${i + 1}`, event: 'enqueue', ts: S(b) }),
+      J({ job: `RQ-NC-${i + 1}`, event: 'launch', ts: S(b + 30) }),
+      J({ job: `RQ-NC-${i + 1}`, event: 'finish', ts: S(b + 90) }),
+      J({ job: `RQ-NC-${i + 1}`, event: 'merged', ts: S(b + 120) }),
+    );
+  }
+  return rows.join('\n') + '\n';
+}
+
+/** jobRows' spans minus checkout_complete: the non-checkout phases clear both bars while checkout/model can never measure. */
+function ledgerBigNoCheckout(count: number): string {
+  const rows: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const at = (sec: number) => S(i * 3600 + sec);
+    rows.push(
+      J({ job: `RQ-BN-${i + 1}`, event: 'enqueue', ts: at(0) }),
+      J({ job: `RQ-BN-${i + 1}`, event: 'launch', ts: at(2400) }),
+      J({ job: `RQ-BN-${i + 1}`, event: 'finish', ts: at(7200) }),
+      J({ job: `RQ-BN-${i + 1}`, event: 'publish', ts: at(9600) }),
+      J({ job: `RQ-BN-${i + 1}`, event: 'ci_start', ts: at(9900) }),
+      J({ job: `RQ-BN-${i + 1}`, event: 'ci_complete', ts: at(12300) }),
+      J({ job: `RQ-BN-${i + 1}`, event: 'merged', ts: at(14700) }),
+    );
+  }
+  return rows.join('\n') + '\n';
+}
+
 describe('selectJobLatencyPhases', () => {
   const phase = (name: string, measured: number, total: number | null, missing = 0) => ({
     phase: name, measured_jobs: measured, missing_jobs: missing,
@@ -121,12 +158,15 @@ describe('jobLatencyBacklogItems', () => {
     const few = await runsDir('runs-few', ledger(JOB_LATENCY_PHASE_MIN_MEASURED - 1));
     expect(await jobLatencyBacklogItems({ repo: 'ashlrai/phantom', runsDir: few })).toEqual([]);
     // Enough attempts but phases far under the total bar: shrink every span.
+    // checkout_complete rows stay so this isolates the phase bars — a ledger
+    // without them would also earn the missing-boundary diagnostic.
     const rows: string[] = [];
     for (let i = 0; i < 12; i++) {
       const b = i * 3600;
       rows.push(
         J({ job: `RQ-SMALL-${i}`, event: 'enqueue', ts: S(b) }),
         J({ job: `RQ-SMALL-${i}`, event: 'launch', ts: S(b + 30) }),
+        J({ job: `RQ-SMALL-${i}`, event: 'checkout_complete', ts: S(b + 60) }),
         J({ job: `RQ-SMALL-${i}`, event: 'finish', ts: S(b + 90) }),
         J({ job: `RQ-SMALL-${i}`, event: 'merged', ts: S(b + 120) }),
       );
@@ -188,5 +228,82 @@ describe('jobLatencyBacklogItems', () => {
       if (savedRuns === undefined) delete process.env.ASHLR_RUNS_DIR;
       else process.env.ASHLR_RUNS_DIR = savedRuns;
     }
+  });
+
+  it('emits the missing checkout-boundary diagnostic when worker attempts are measured but no checkout_complete row exists', async () => {
+    const dir = await runsDir('runs-nocheckout', ledgerNoCheckout(JOB_LATENCY_PHASE_MIN_MEASURED));
+    const items = await jobLatencyBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir });
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(item.id).toMatch(/^fleet-joblatency-checkout_boundary-[0-9a-f]{16}$/);
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item).toMatchObject({ priority: 3, repo: 'ashlrai/phantom', area: 'job-latency' });
+    expect(item.title).toContain('checkout_complete');
+    for (const s of [
+      '10 measured worker attempt', 'not one usable checkout_complete',
+      'contrib/mac/dispatchd.py', 'Security review', 'no-change', 'manual_checkout_recovery',
+    ]) expect(item.prompt).toContain(s);
+    // The id hashes only the boundary identity, so refreshes dedupe downstream.
+    const again = await jobLatencyBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir });
+    expect(again[0]!.id).toBe(item.id);
+    expect(appendUserBacklogItems(items)).toBe(1);
+    expect(appendUserBacklogItems(again)).toBe(0);
+  });
+
+  it('stays silent when a usable checkout_complete row exists or the fleet is too quiet', async () => {
+    const full = await runsDir('runs-boundary-full', ledger(JOB_LATENCY_PHASE_MIN_MEASURED));
+    const items = await jobLatencyBacklogItems({ repo: 'ashlrai/phantom', runsDir: full });
+    expect(items.some((i) => i.id.includes('checkout_boundary'))).toBe(false);
+    const few = await runsDir('runs-boundary-few', ledgerNoCheckout(JOB_LATENCY_PHASE_MIN_MEASURED - 1));
+    expect(await jobLatencyBacklogItems({ repo: 'ashlrai/phantom', runsDir: few })).toEqual([]);
+    const otherDir = await runsDir('runs-boundary-other', ledgerNoCheckout(JOB_LATENCY_PHASE_MIN_MEASURED));
+    expect(await jobLatencyBacklogItems({ repo: 'ashlrai/other', runsDir: otherDir })).toEqual([]);
+  });
+
+  it('does not count checkout_complete rows the phase fold could never pair', async () => {
+    const decoys = [
+      J({ job: 'RQ-BATCH-1', event: 'checkout_complete', ts: S(50) }),
+      J({ schema: 'fleet.session-pool.v1', job: 'sess:1', event: 'checkout_complete', ts: S(50) }),
+      J({ schema: 'phm-node-runner.v1', job: 'node:1', event: 'checkout_complete', ts: S(50) }),
+      J({ job: 'RQ-RET-1', event: 'checkout_complete', launched: false, ts: S(50) }),
+      J({ event: 'checkout_complete', ts: S(50) }),
+      'not json at all checkout_complete',
+    ];
+    const dir = await runsDir('runs-nocheckout-decoys', ledgerNoCheckout(JOB_LATENCY_PHASE_MIN_MEASURED) + decoys.join('\n') + '\n');
+    const items = await jobLatencyBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir });
+    expect(items).toHaveLength(1);
+    expect(items[0]!.id).toContain('checkout_boundary');
+  });
+
+  it('counts checkout_complete across the event|type|kind dialect and case', async () => {
+    const dialect = [
+      J({ job_id: 'RQ-D-1', type: 'Checkout_Complete', ts: S(5000) }),
+      J({ jobId: 'RQ-D-2', kind: 'checkout_complete', timestamp: S(5001) }),
+    ];
+    const dir = await runsDir('runs-nocheckout-dialect', ledgerNoCheckout(JOB_LATENCY_PHASE_MIN_MEASURED) + dialect.join('\n') + '\n');
+    const items = await jobLatencyBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir });
+    expect(items.some((i) => i.id.includes('checkout_boundary'))).toBe(false);
+  });
+
+  it('reserves one item-limit slot for the diagnostic ahead of the lowest-ranked phase', async () => {
+    const dir = await runsDir('runs-nocheckout-big', ledgerBigNoCheckout(JOB_LATENCY_PHASE_MIN_MEASURED));
+    const items = await jobLatencyBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir });
+    // Five phases clear both bars (check_wait totals under it); the diagnostic trails them.
+    expect(items).toHaveLength(6);
+    expect(items[0]!.id).toContain('fleet-joblatency-worker-');
+    expect(items.at(-1)!.id).toContain('checkout_boundary');
+    const capped = await jobLatencyBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, limit: 2 });
+    expect(capped).toHaveLength(2);
+    expect(capped[0]!.id).toContain('fleet-joblatency-worker-');
+    expect(capped[1]!.id).toContain('checkout_boundary');
+  });
+
+  it('states the retained-suffix window when the tail is truncated', async () => {
+    const dir = await runsDir('runs-nocheckout-trunc');
+    const pad = 'x'.repeat(17 * 1024 * 1024);
+    await writeFile(join(dir, 'metrics', 'jobs.jsonl'), pad + '\n' + ledgerNoCheckout(JOB_LATENCY_PHASE_MIN_MEASURED));
+    const items = await jobLatencyBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir });
+    expect(items).toHaveLength(1);
+    expect(items[0]!.prompt).toContain('retained suffix');
   });
 });

@@ -1779,7 +1779,12 @@
  *     are stated as lower bounds, and only the fleet's own repository
  *     inherits the items since the phases describe this install's
  *     dispatch, checkout, model, publish, CI and merge path and carry
- *     no repository column;
+ *     no repository column. The same fold emits one diagnostic when
+ *     the retained tail measures enough worker attempts yet not one
+ *     usable checkout_complete boundary row — the checkout and model
+ *     phases and the git_contention checkout metrics can never
+ *     measure a boundary nothing writes, so the item directs the
+ *     pinned dispatcher's post-checkout emission;
  *   - the job-reissue audit ledger's recurring rescue cells: the
  *     {at, from, to, lane, tier, file} rows reissueJob appends to
  *     queue/job-reissues.jsonl under the fleet runs directory for
@@ -6870,7 +6875,13 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // wait to be a fleet-level bottleneck, truncated tails are stated as
   // lower bounds, and only the fleet's own repository inherits the
   // items since the phases describe this install's dispatch, checkout,
-  // model, publish, CI and merge path and carry no repo column.
+  // model, publish, CI and merge path and carry no repo column. The
+  // same fold emits one diagnostic item when the retained tail
+  // measures enough worker attempts yet no usable checkout_complete
+  // boundary row — the checkout and model phases and the
+  // git_contention checkout metrics can never measure a boundary
+  // nothing writes, so the item directs the pinned dispatcher's
+  // post-checkout emission (contrib/mac, Security-reviewed install).
   await feed('jobLatencyBacklogItems', () => jobLatencyBacklogItems({ repo }));
 
   // Session-pool lease loss: the fleet.session-pool.v1 rows
