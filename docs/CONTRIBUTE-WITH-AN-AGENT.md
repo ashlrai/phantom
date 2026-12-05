@@ -96,7 +96,12 @@ before opening the issue page, which still has the full text. Items an issue car
 maintainer's mark for small, well-scoped starter work — with every other
 item of the same tier behind them in scan order; an item a merged pull
 request already referenced (the `mergedRefs` mark below) ranks behind all
-verified-clean items, so possibly-landed work never leads the list.
+verified-clean items, so possibly-landed work never leads the list. In
+`--json` that starter mark is carried as `goodFirstIssue` — the ranking's
+own case-insensitive verdict rather than a spelling a consumer must
+re-derive from `labels`, which keeps tracker casing: an issue labelled
+`Good First Issue` promotes identically, and a case-sensitive label check
+would miss it.
 Each issue item also carries its tracker activity — when it was opened,
 when it was last touched and how many comments it has — so a fresh,
 discussed issue reads differently from one untouched since it was filed;

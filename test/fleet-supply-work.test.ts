@@ -3443,6 +3443,7 @@ describe('fleet supply work', () => {
         kind: 'issue', ref: 'GitHub issue #88', title: 'Labeled work',
         url: 'https://github.com/ashlrai/phantom/issues/88',
         labels: ['good first issue', 'help wanted'],
+        goodFirstIssue: true,
       });
       expect(supplyContributorItems([{ title: 'Only', source: 'ROADMAP.md:1' }], 0)).toEqual([]);
       // Control characters never reach the printed ref or title.
@@ -3684,6 +3685,36 @@ describe('fleet supply work', () => {
       ], 2);
       expect(bounded.map(i => i.ref)).toEqual(['GitHub issue #13', 'GitHub issue #10']);
       expect(bounded[0]!.labels).toEqual(['good first issue']);
+    });
+
+    it('supplyContributorItems emits goodFirstIssue as the ranking verdict, case-insensitively', () => {
+      // `labels` keeps tracker casing, so a --json consumer that re-derived
+      // the starter mark with a case-sensitive `labels` check would miss
+      // 'Good First Issue' — the item the ranking promoted. `goodFirstIssue`
+      // carries the ranking's own case-insensitive verdict instead, present
+      // only when the mark matched and never on a checkout-local item.
+      const items = supplyContributorItems([
+        { title: 'Lower starter', source: 'GitHub issue #20', labels: ['good first issue'] },
+        { title: 'Capitalized starter', source: 'GitHub issue #21', labels: ['Good First Issue'] },
+        { title: 'Padded starter', source: 'GitHub issue #22', labels: ['  GOOD FIRST ISSUE  '] },
+        { title: 'Plain issue', source: 'GitHub issue #23', labels: ['bug', 'help wanted'] },
+        { title: 'Roadmap work', source: 'ROADMAP.md:4' },
+      ], 10);
+      const byRef = new Map(items.map(item => [item.ref, item]));
+      for (const ref of ['GitHub issue #20', 'GitHub issue #21', 'GitHub issue #22']) {
+        expect(byRef.get(ref)).toMatchObject({ goodFirstIssue: true });
+      }
+      // The emitted labels still carry tracker casing — the mark is the
+      // normalized verdict, not a rewrite of the label list.
+      expect(byRef.get('GitHub issue #21')!.labels).toEqual(['Good First Issue']);
+      expect(byRef.get('GitHub issue #23')).not.toHaveProperty('goodFirstIssue');
+      expect(byRef.get('ROADMAP.md:4')).not.toHaveProperty('goodFirstIssue');
+      // A near-miss label is not the mark: 'good first issue someday' never
+      // promotes and never emits the field.
+      const near = supplyContributorItems([
+        { title: 'Near miss', source: 'GitHub issue #24', labels: ['good first issue someday'] },
+      ], 5);
+      expect(near[0]).not.toHaveProperty('goodFirstIssue');
     });
 
     it('supplyContributorItems ranks landedRefs items behind clean supply, starter-first within each tier', () => {

@@ -726,6 +726,19 @@ export interface SupplyContributorItem {
    *  Absent when the scan attached no lock state or the field failed
    *  validation; checkout-local items never carry it. */
   locked?: boolean;
+  /** True when the item's cleaned label names carry the maintainer's
+   *  'good first issue' mark — docs/COMMUNITY.md's label for small,
+   *  well-scoped starter work, and the same case-insensitive match
+   *  (`hasGoodFirstIssueLabel`) the item's ranking used to list it ahead of
+   *  scan order. Emitted as the ranking verdict itself rather than left for
+   *  a --json consumer to re-derive from `labels`, whose spellings keep
+   *  tracker casing: 'Good First Issue' promotes identically but a
+   *  case-sensitive `labels` check would miss it and read the item as
+   *  ordinary supply. The mark follows the item's own labels whatever the
+   *  kind — real scans never label checkout-local work — so it can never
+   *  diverge from the ranking partition. Present only when the mark
+   *  matched; an item with no matching label emits no field. */
+  goodFirstIssue?: true;
   /** Issue items only: the triage hold labels the issue carries —
    *  'needs-info' or 'needs-triage', docs/COMMUNITY.md's "not ready yet"
    *  half of the supply vocabulary — as canonical sorted spellings.
@@ -1039,6 +1052,15 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number,
       // positive true: a hand-built candidate carrying anything else emits
       // no mark rather than a guessed "unlocked".
       ...(issue && candidate.locked === true ? { locked: true } : {}),
+      // The starter mark is the ranking verdict itself — the same
+      // case-insensitive label match isGoodFirstIssueItem applies when it
+      // partitions the page — emitted for any item whose cleaned labels
+      // carry it, whatever the kind, so a --json consumer reads the mark
+      // the ranking applied instead of re-deriving it from tracker-cased
+      // label names. Real scans never label checkout-local work, but the
+      // emit follows the item's own labels rather than gating on `issue`,
+      // so it can never diverge from the partition.
+      ...(hasGoodFirstIssueLabel(labels) ? { goodFirstIssue: true as const } : {}),
       // The triage hold mark derives from the cleaned label names the item
       // already emits — issue items only, and only when a hold label
       // actually matched.
