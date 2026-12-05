@@ -1046,6 +1046,10 @@ export function agentDocsText(): string {
   lines.push('Comms owner history: ashlr_comms_owner_history — the archived');
   lines.push('owner-thread read (`phm fleet owner-history`/`fleet_owner_history`)');
   lines.push('over MCP; read-only, the same view slice ashlr_comms_thread applies.');
+  lines.push('Comms mason thread: ashlr_comms_mason_thread — the merged');
+  lines.push('cross-channel owner thread (`phm mason thread`/`fleet_mason_thread`)');
+  lines.push('over MCP; read-only, since/before/channel/direction/contains only,');
+  lines.push('server-owned roots, named gaps and unknown stays unknown.');
   lines.push('Comms diagnose: ashlr_comms_diagnose — the comms-wide health rollup');
   lines.push('(`phm comms diagnose`/`fleet_comms_diagnose`) over MCP; read-only,');
   lines.push('no arguments, fixed-code checks only.');

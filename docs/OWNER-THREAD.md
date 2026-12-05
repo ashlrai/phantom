@@ -38,10 +38,17 @@ view),
 re-exports), `ashlr_comms_owner_history` (read; the archived
 pages `ashlr_comms_thread` cannot see — `before`/`limit` plus the same
 view slice, off the one shared adapter `fleet_owner_history` re-exports),
+`ashlr_comms_mason_thread` (read; the merged cross-channel thread
+`phm mason thread` prints — Mason's requests deduplicated across every
+channel with each item's reply state — narrowed by `since`/`before`/
+`channel`/`direction`/`contains`, off the one shared adapter
+`fleet_mason_thread` re-exports),
 `fleet_comms_thread` on the isolated fleet
-server (the same read with `limit` plus the same eight filters) and
+server (the same read with `limit` plus the same eight filters),
 `fleet_owner_history` there too (the archived pages `fleet_comms_thread`
-cannot see, with `before`/`limit` plus the same view slice). `ashlr_comms`
+cannot see, with `before`/`limit` plus the same view slice) and
+`fleet_mason_thread` (the same merged cross-channel read
+`ashlr_comms_mason_thread` runs). `ashlr_comms`
 includes the same adapter rollup as `phm comms status --json`, and
 `fleet_comms_status` (the identical status read `ashlr_comms_status`
 runs)/`fleet_comms_inbox` serve the status and pending-item
