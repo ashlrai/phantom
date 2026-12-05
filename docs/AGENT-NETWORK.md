@@ -62,7 +62,12 @@ phm nodes --can-take claude --json
 
 `phm nodes` prints one row per known computer: reachable or not, whether Phantom
 is running there, free memory, CPU headroom, lanes, free slots, running jobs and
-a plain-words state such as `ready for work` or `offline since 10:42`.
+a plain-words state such as `ready for work` or `offline since 10:42`. A node
+that advertised a `phm-<version>` build differing from this machine's running
+build also earns a `phm <version> <behind|ahead>` tag — the same drift verdict
+`phm node status` annotates and `phm node self-update` plans a rejoin for — and
+`--json` carries `phmVersion`/`drift` on the row; a matching, unreported or
+unmeasurable build adds nothing.
 `--can-take <lane>` lists only the computers that can take a job for that lane
 now and recommends one: ready remote computers first, most free slots first,
 then name to break ties. A queue lane name such as `codex-personal` resolves

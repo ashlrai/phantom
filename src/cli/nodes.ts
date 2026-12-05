@@ -38,7 +38,10 @@ sessions could claim and a plain-words state.
 This computer's row also names advertised agent-CLI caps whose binary is not at
 Phantom's checked install paths (unverified caps ...) — the same live check
 phm node status/list re-run; a peer's caps are checked on that computer by
-phm nodes doctor, never against this filesystem.
+phm nodes doctor, never against this filesystem. A computer whose advertised
+phm-<version> build differs from this machine's running build earns a
+"phm <version> <behind|ahead>" tag — the drift verdict node status annotates
+and self-update plans a rejoin for; --json carries phmVersion/drift per row.
 --can-take <lane> lists only the computers that can take a job for that lane now.
 --discover also lists Tailscale computers that have not joined, each with the command that joins it to this
 computer's node pool (run it on that computer; no command when this computer has no node pool). JSON adds
@@ -100,6 +103,13 @@ function line(node: NodeRow, unverified?: ReadonlyMap<string, readonly string[]>
     // Only a gh-advertising computer has a verdict to report; everyone else's
     // row stays as quiet as before.
     ...(Array.isArray(node.lanes) && node.lanes.includes('gh') ? [`gh auth ${node.auth}`] : []),
+    // The advertised build drifted from this machine's running phm — the same
+    // verdict `phm node status` annotates and `phm node self-update` plans a
+    // rejoin for. drift is set only for a confirmed different build, so the
+    // tag names the advertised version beside the verdict; a current,
+    // unreported or unmeasurable build adds nothing, keeping same-build rows
+    // quiet. A fleet operator reads this as "which computers need a rejoin".
+    ...(node.drift !== undefined && node.phmVersion !== undefined ? [`phm ${node.phmVersion} ${node.drift}`] : []),
     // The plan's slot rule, not the raw advertisement: an offline, not-running
     // or held computer reads 0 and an unconfirmed one reads unknown, the same
     // number `phm nodes plan` suggests and `phm nodes pool` totals.
