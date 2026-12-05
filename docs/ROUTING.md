@@ -455,7 +455,22 @@ experiment-arm label only on rows that also record an explicit
 on rows where it was the lane fallback `lane` already carries the
 value; all three stay `null` when nothing recorded them) and the
 advisory `passk` join from
-`eval.lane-scores.v1`. Batch sessions fold per member like the sibling
+`eval.lane-scores.v1`. The report's `arms` block is the experiment
+rollup those labels exist for: `foldExperimentArms`
+(`src/core/router/experiment-arms.ts`) tallies every retained-window
+outcome per recorded `(ab, arm)` pair — an outcome joins a cell when
+either label is non-null, keyed on the pair so an arm recorded without
+its experiment tag (or vice versa) tallies under its own honest key —
+reporting jobs, resolved (`merged` non-null), held merges
+(`merged === true` with `reverted !== true`, the weight fold's
+held-merge rule), reverted merges, the held-merge rate
+(`held / resolved`, null when no verdict was recorded), the CI
+first-pass rate over its own known count, and the mean recorded
+`cost_usd`/`wall_s` over their own known counts — every denominator
+stated, unknown never zero-filled. Cells sort by jobs descending then
+ab/arm and cap at 200; the block covers the whole retained window,
+not just the `--limit` page, and stays empty when no retained outcome
+carried an experiment label. Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
 report's `session_rows`, never outcomes and never PR-URL claims, while

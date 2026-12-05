@@ -1573,6 +1573,7 @@
 /test/router-decision-reader-recovery-646s.test.ts @masonwyatt23
 /test/router-eval-dataset.test.ts @masonwyatt23
 /test/router-eval-harness.test.ts @masonwyatt23
+/test/router-experiment-arms.test.ts @masonwyatt23
 /test/router-gateway.test.ts @masonwyatt23
 /test/router-lint.test.ts @masonwyatt23
 /test/router-outcomes-cli.test.ts @masonwyatt23

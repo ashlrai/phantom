@@ -60,7 +60,13 @@
  * observation (review_load, joined from <ashlr>/devin/review-signals.jsonl
  * through the same claim — the gate's triggered/refused state, the
  * recorded devin-bot findings count or null when the fetch failed, the
- * bounded sample size and the observation's `at`).
+ * bounded sample size and the observation's `at`). The report's `arms`
+ * block rolls the dispatch-stamped `ab`/`arm` experiment labels up per
+ * (ab, arm) pair — jobs, resolved, held and reverted merges, the
+ * held-merge rate, CI first-pass rate, mean cost and mean wall — the
+ * A/B verdict the per-job labels exist to produce, folded by
+ * foldExperimentArms over the whole retained window (not just the
+ * --limit page).
  * RQ-BATCH-* session rows are infrastructure evidence counted in
  * session_rows, never outcomes. Never writes; a missing ledger reports
  * `missing`, an unreadable or non-file one exits 1. Each read retains the
@@ -81,10 +87,14 @@ import {
   type RouterOutcome,
   type RouterOutcomeRead,
 } from '../core/router/outcomes.js';
+import {
+  foldExperimentArms,
+  type ExperimentArmTally,
+} from '../core/router/experiment-arms.js';
 
 export const ROUTER_OUTCOMES_USAGE =
   'Usage: ashlr router outcomes [--json] [--runs-dir <dir>] [--lane <lane>] [--limit <1..1000>]\n' +
-  'Reads the newest bounded tail of <runs-dir>/metrics/jobs.jsonl (default ASHLR_RUNS_DIR, then ~/.ashlr-runs) joined with metrics/api-spend.jsonl for cost_usd, metrics/merge-events.jsonl for merge_queue, metrics/launch-cost.jsonl for the recorded launch resource probe, plus <ashlr>/metrics/reward-signals.jsonl fills unresolved merged/ttm_s/ci_wall_s/cost_usd/repo and supplies pool_pct_used, <ashlr>/fleet/cross-review.jsonl supplies the standing PR\'s newest cross-model review verdict (cross_review), <ashlr>/devin/review-signals.jsonl supplies the standing PR\'s newest Devin review-gate observation (review_load); one router.outcome.v1 row per job in the retained window, newest first, truncated=true when older rows were not read. passk is advisory eval evidence, null when unknown. Exit 0 report (a missing ledger reports state=missing, not an error), 1 unreadable/non-file ledger, 2 usage.';
+  'Reads the newest bounded tail of <runs-dir>/metrics/jobs.jsonl (default ASHLR_RUNS_DIR, then ~/.ashlr-runs) joined with metrics/api-spend.jsonl for cost_usd, metrics/merge-events.jsonl for merge_queue, metrics/launch-cost.jsonl for the recorded launch resource probe, plus <ashlr>/metrics/reward-signals.jsonl fills unresolved merged/ttm_s/ci_wall_s/cost_usd/repo and supplies pool_pct_used, <ashlr>/fleet/cross-review.jsonl supplies the standing PR\'s newest cross-model review verdict (cross_review), <ashlr>/devin/review-signals.jsonl supplies the standing PR\'s newest Devin review-gate observation (review_load); one router.outcome.v1 row per job in the retained window, newest first, truncated=true when older rows were not read. passk is advisory eval evidence, null when unknown. The arms block tallies the recorded ab/arm experiment labels per pair over the retained window. Exit 0 report (a missing ledger reports state=missing, not an error), 1 unreadable/non-file ledger, 2 usage.';
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 1000;
@@ -180,6 +190,15 @@ export interface RouterOutcomesReport {
   /** True when the ledger exceeded the retained tail; counts cover only the newest bytes. */
   truncated: boolean;
   outcomes: RouterOutcome[];
+  /**
+   * Per-(ab, arm) experiment tallies folded from every outcome in the
+   * retained window — not just the returned page — by
+   * foldExperimentArms (src/core/router/experiment-arms.ts): the
+   * dispatch-stamped A/B labels aggregated into the held-merge rate,
+   * CI first-pass rate, mean cost and mean wall each arm recorded.
+   * Empty when no retained outcome carried an ab or arm label.
+   */
+  arms: ExperimentArmTally[];
 }
 
 /** Wraps the core fold in the command's report shape; the page is the newest `limit` rows. */
@@ -217,10 +236,22 @@ export function buildRouterOutcomesReport(read: RouterOutcomeRead, limit: number
     session_rows: read.session_rows,
     truncated: read.truncated,
     outcomes: page,
+    arms: foldExperimentArms(read.outcomes),
   };
 }
 
 const text = (value: string | number | boolean | null): string => (value === null ? 'unknown' : String(value));
+
+function armLine(a: ExperimentArmTally): string {
+  return [
+    `ab=${text(a.ab)}`, `arm=${text(a.arm)}`,
+    `jobs=${a.jobs}`, `resolved=${a.resolved}`, `held=${a.held}`, `reverted=${a.reverted}`,
+    `merge_rate=${text(a.merge_rate)}`,
+    `ci_first_pass=${a.ci_first_pass_rate === null ? 'unknown' : `${a.ci_first_pass_rate} (${a.ci_first_pass_known} known)`}`,
+    `cost_usd_mean=${text(a.cost_usd_mean)}`,
+    `wall_s_mean=${text(a.wall_s_mean)}`,
+  ].join(' ');
+}
 
 function outcomeLine(o: RouterOutcome): string {
   const mq = o.merge_queue;
@@ -281,6 +312,7 @@ export function routerOutcomeLines(report: RouterOutcomesReport): string[] {
     ...(report.launch_cost_truncated ? ['launch-cost coverage: retained tail only; launch_cost joins cover the newest bytes'] : []),
     ...(report.cross_review_truncated ? ['cross-review coverage: retained tail only; cross_review joins cover the newest bytes'] : []),
     ...(report.review_signal_truncated ? ['review-signal coverage: retained tail only; review_load joins cover the newest bytes'] : []),
+    ...report.arms.map(armLine),
     ...report.outcomes.map(outcomeLine),
   ];
 }
