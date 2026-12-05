@@ -695,7 +695,16 @@ key — `ok`, `missing` or `unknown`, emitted only beside a `forkRemote`
 returning a stored github.com password for https, a bounded BatchMode
 `ssh -T git@github.com` reporting a successful authentication for ssh —
 and `missing` names both documented fixes in text: `gh auth setup-git`
-for https, an ssh-agent or deploy key for ssh) and `disk` (free space on the home
+for https, an ssh-agent or deploy key for ssh), `originSync` (whether
+the checkout's `origin/master` tracking ref matches the master head
+`git ls-remote origin refs/heads/master` advertises — the freshness
+every remote verdict can pass stale, since `verify-changed.mjs`'s
+merge-base diff, its authority-drift "current master" rerun and the
+"rebase onto `origin/master`" advice in steps 4 and 7 all read that one
+local ref — `current`, `stale` or `unknown`, emitted only beside a
+present checkout whose `gitRepo` reads `ok`; `stale` covers an absent
+tracking ref — a clone that never fetched master — and a mismatch alike
+and names the `git fetch origin` fix in text) and `disk` (free space on the home
 filesystem — `{freeBytes, verdict}` where `verdict` is `ok` at or above
 the 20 GB floor the node pool holds jobs under, `low` below it and
 `unknown` when the measurement could not run; every other probe can pass

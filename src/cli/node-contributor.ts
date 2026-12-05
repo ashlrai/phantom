@@ -1,10 +1,10 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, git presence, author-identity and commit-signing verdicts, npm verdict, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the gh credential's repo-scope verdict, the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether its `origin` remote fetches the canonical repository, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, memory headroom on this machine and free disk space on the home filesystem. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, git presence, author-identity and commit-signing verdicts, npm verdict, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the gh credential's repo-scope verdict, the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether its `origin` remote fetches the canonical repository, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, whether the checkout's `origin/master` tracking ref matches the head `git fetch origin` would write, memory headroom on this machine and free disk space on the home filesystem. */
 import { spawnSync } from 'node:child_process';
 import { statfsSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalNodes, contributorMemory, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalNodes, contributorMemory, contributorNextStep, contributorOriginSync, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { readPlatformHostHeadroom, type HostHeadroom } from '../core/run/host-headroom.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
@@ -42,8 +42,10 @@ deployed yet, so the surface is a plan, not a service:
                 git can run repository commands inside that checkout,
                 whether its origin remote fetches the canonical
                 repository, whether a configured remote pushes to a
-                GitHub fork of it,
-                memory headroom on this machine and free disk space on the
+                GitHub fork of it, whether git can authenticate a push to
+                that fork remote, whether the checkout's origin/master
+                tracking ref matches the head git fetch origin would
+                write, memory headroom on this machine and free disk space on the
                 home filesystem — and nextStep,
                 the single
                 highest-priority missing prerequisite those verdicts imply
@@ -297,6 +299,17 @@ export interface ContributorDeps {
    *  probePushAuth over cliBinaryDeps. Status-only: join and leave never
    *  spawn it. */
   pushAuth?: () => ContributorPushAuthVerdict | Promise<ContributorPushAuthVerdict>;
+  /** Test seam for status's origin-sync probe — whether the checkout's
+   *  `refs/remotes/origin/master` tracking ref matches the master head
+   *  `git ls-remote origin refs/heads/master` advertises: 'current' the
+   *  two shas match, 'stale' the local ref is absent or names a different
+   *  commit — `git fetch origin` is the fix — 'unknown' a check that
+   *  could not complete. Runs only when the checkout resolved a present
+   *  root AND gitRepo reported 'ok' — every other state has no
+   *  repository git will operate in, so the field stays absent. Default:
+   *  probeOriginSync over cliBinaryDeps. Status-only: join and leave
+   *  never spawn it. */
+  originSync?: () => ContributorOriginSyncVerdict | Promise<ContributorOriginSyncVerdict>;
   /** Test seam for status's phm-version verdict — the running build's own
    *  version against the resolved checkout's declared package.json version,
    *  projected by contributorPhm. Default: localPhmVersion() for the
@@ -974,6 +987,92 @@ export function probePushAuth(root: string, run: typeof spawnSync = spawnSync, d
       if (resolved === undefined) return 'unknown';
       git = resolved;
     }
+  } catch { return 'unknown'; }
+}
+
+/** The master head out of `git ls-remote origin refs/heads/master`
+ *  stdout: the `<oid>\t<ref>` line whose ref field is exactly
+ *  `refs/heads/master`, oid validated as a git object id — sha1's 40 or
+ *  sha256's 64 lowercase hex. Anything else — no such line, a peeled
+ *  `^{}` suffix, a malformed oid — is null, the remote head unproven. */
+function originMasterHead(lsRemote: string): string | null {
+  for (const line of lsRemote.split('\n')) {
+    const tab = line.indexOf('\t');
+    if (tab < 0 || line.slice(tab + 1).trimEnd() !== 'refs/heads/master') continue;
+    const oid = line.slice(0, tab);
+    return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(oid) ? oid : null;
+  }
+  return null;
+}
+
+/** status's origin-sync probe: every remote verdict — upstreamRemote's
+ *  url shape, forkRemote's push target, pushAuth's credential — is config
+ *  or access evidence, and all of them can pass on a clone nobody has
+ *  fetched since it was made. `node scripts/verify-changed.mjs` anchors
+ *  its merge-base diff, its authority-drift "current master" rerun and
+ *  its `git archive origin/master` materialization on the local
+ *  `refs/remotes/origin/master` ref, and the doc's "rebase onto
+ *  origin/master" advice reads the same ref — a stale one silently
+ *  corrupts every check built on it while every other verdict stays
+ *  green. Two reads answer it: `git -C <root> rev-parse --verify
+ *  --quiet refs/remotes/origin/master` for the local tracking sha —
+ *  exit 1 with --quiet is the absent ref (a single-branch or
+ *  topic-branch clone that never fetched master), exit 0 the sha — and
+ *  `git -C <root> ls-remote origin refs/heads/master` for the head the
+ *  `origin` remote currently serves, the same remote `git fetch origin`
+ *  reads so url.insteadOf rewrites, ssh remotes and credential helpers
+ *  all resolve exactly as the real fetch would (GIT_TERMINAL_PROMPT=0
+ *  keeps a credential prompt from hanging status; an interactive-only
+ *  remote reads 'unknown', a check that could not complete). Sha
+ *  equality is 'current', an absent local ref or a mismatch is 'stale',
+ *  and a remote head that cannot be vouched for — the ls-remote failed,
+ *  was killed or timed out, or advertised no `refs/heads/master` — is
+ *  'unknown', never a verdict either way. A behind-count needs objects
+ *  the read does not fetch, so the verdict reports sync state only. The
+ *  spawn resolves git through this process's PATH like probeGitRepo,
+ *  falling back to the allowlisted install paths on ENOENT so a
+ *  PATH-stripped agent session still gets a verdict; the resolved binary
+ *  serves both reads. Remote shas and urls never leave the probe: only
+ *  the verdict is reported. Status-only: join and leave never spawn it,
+ *  and the caller runs it only when gitRepo reports 'ok'. Exported for
+ *  the suite's fake-run checks. */
+export function probeOriginSync(root: string, run: typeof spawnSync = spawnSync, deps: ProviderBinaryDeps = {}): ContributorOriginSyncVerdict {
+  try {
+    const executable = deps.executable ?? executableFile;
+    let git = 'git';
+    let local: string | null;
+    for (;;) {
+      const r = run(git, ['-C', root, 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/master'],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5_000 });
+      if (r.error === undefined) {
+        // A killed or timed-out probe reports a null status with no error —
+        // the check could not complete, so it is never a verdict; only a
+        // real exit code classifies the read.
+        if (r.status === null) return 'unknown';
+        if (r.status === 0) {
+          const sha = String(r.stdout ?? '').trim();
+          if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) return 'unknown';
+          local = sha;
+        } else if (r.status === 1) {
+          // --quiet suppresses the error text: exit 1 is the absent ref —
+          // a clone that never fetched master — the 'stale' leg, not a
+          // failed check.
+          local = null;
+        } else {
+          return 'unknown';
+        }
+        break;
+      }
+      if ((r.error as NodeJS.ErrnoException).code !== 'ENOENT' || git !== 'git') return 'unknown';
+      const resolved = binaryCandidates('git', deps).find(executable);
+      if (resolved === undefined) return 'unknown';
+      git = resolved;
+    }
+    const remote = run(git, ['-C', root, 'ls-remote', 'origin', 'refs/heads/master'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15_000,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+    if (remote.error !== undefined || remote.status !== 0) return 'unknown';
+    return contributorOriginSync(local, originMasterHead(String(remote.stdout ?? '')));
   } catch { return 'unknown'; }
 }
 
@@ -1838,6 +1937,24 @@ function pushAuthLine(pushAuth: ContributorPushAuthVerdict | undefined): string 
   return ' Push authentication for this checkout\'s fork remote could not be checked — if `git push fork` fails on credentials, run `gh auth setup-git` for an https remote or fix the ssh key for an ssh remote.';
 }
 
+/** status's origin-sync clause: rides only a present checkout whose
+ *  gitRepo verdict read 'ok' — the same absent-on-absent-checkout rule
+ *  the remote verdicts follow, since with no working repository there is
+ *  no tracking ref to compare. Every remote verdict can pass on a clone
+ *  nobody has fetched since it was made, and a stale `origin/master`
+ *  silently corrupts `verify-changed.mjs`'s merge-base diff, its
+ *  authority-drift "current master" rerun and the doc's "rebase onto
+ *  origin/master" advice — all of which read that one local ref. 'current'
+ *  names the match; 'stale' names the absent-or-mismatched ref and the
+ *  `git fetch origin` fix outright; 'unknown' is a check that could not
+ *  complete — the remote head unreadable — never a verdict either way. */
+function originSyncLine(originSync: ContributorOriginSyncVerdict | undefined): string {
+  if (originSync === undefined) return '';
+  if (originSync === 'current') return ' This checkout\'s `origin/master` ref matches the master head `git fetch origin` would write — `verify-changed.mjs`\'s merge-base diff, its authority-drift "current master" rerun and the doc\'s rebase advice all read current upstream history.';
+  if (originSync === 'stale') return ' This checkout\'s `origin/master` ref is absent or behind the master head `git fetch origin` would write — `verify-changed.mjs`\'s merge-base diff, its authority-drift "current master" rerun and the doc\'s "rebase onto origin/master" advice all read stale history; inside the checkout run `git fetch origin` (docs/CONTRIBUTE-WITH-AN-AGENT.md).';
+  return ' This checkout\'s `origin/master` freshness could not be checked — if `verify-changed.mjs` or a rebase reads unexpected history, run `git fetch origin` and re-run status.';
+}
+
 /** status's disk clause: the room every "works today" path consumes — the
  *  clone, node_modules, npm's cache and test artifacts all land on the
  *  home filesystem the probe statfs'd — and the one resource every other
@@ -1970,7 +2087,13 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // push-auth verdict — whether git can authenticate a push to it, the
   // access proof forkRemote's url shape cannot give — emitted only
   // beside a forkRemote 'ok', since every other state has no fork push
-  // target to authenticate. disk is the
+  // target to authenticate. originSync is the checkout's origin-sync
+  // verdict — whether its `origin/master` tracking ref matches the master
+  // head `git ls-remote origin` advertises, the freshness every remote
+  // verdict can pass without on a clone nobody has fetched since it was
+  // made — emitted only beside a present root whose gitRepo read 'ok',
+  // the same absent-on-absent-checkout rule the remote verdicts follow.
+  // disk is the
   // home filesystem's free
   // space — the resource every path consumes and the one verdict that can
   // pass every tool and tree check on a nearly-full disk. memory is the
@@ -2214,6 +2337,30 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const pushAuth = v === 'status' && gitRepoRoot !== null && forkRemote === 'ok'
     ? await (deps.pushAuth ?? (() => { try { return probePushAuth(gitRepoRoot, spawnSync, deps.cliBinaryDeps ?? {}); } catch { return 'unknown' as ContributorPushAuthVerdict; } }))()
     : undefined;
+  // status alone also pays the origin-sync probe when the checkout verdict
+  // resolved a present root AND gitRepo read 'ok': every remote verdict —
+  // upstreamRemote's url shape, forkRemote's push target, pushAuth's
+  // credential — is config or access evidence, and all of them can pass on
+  // a clone nobody has fetched since it was made, while
+  // `verify-changed.mjs`'s merge-base diff, its authority-drift "current
+  // master" rerun and the doc's "rebase onto origin/master" advice all
+  // anchor on the local `refs/remotes/origin/master` ref — a stale one
+  // silently corrupts every check built on it. `git rev-parse` reads the
+  // local tracking sha and `git ls-remote origin refs/heads/master` reads
+  // the head the same remote `git fetch origin` would write; sha equality
+  // is 'current', an absent or mismatched local ref is 'stale'. It is not
+  // gated on upstreamRemote 'ok': a fork-first clone still has an
+  // `origin/master` tracking ref to measure — upstreamRemote names the
+  // wrong-repo defect first in nextStep, and this verdict still honestly
+  // reports the tracking ref's freshness against whatever origin serves.
+  // Every other gitRepo verdict means git cannot be trusted to answer
+  // inside the checkout, so the field stays absent — the same
+  // absent-on-absent-checkout rule the deps verdict follows; a probe that
+  // cannot run degrades to 'unknown', never a crash: status reports, it
+  // does not gate. join and leave never spawn it.
+  const originSync = v === 'status' && gitRepoRoot !== null && gitRepo === 'ok'
+    ? await (deps.originSync ?? (() => { try { return probeOriginSync(gitRepoRoot, spawnSync, deps.cliBinaryDeps ?? {}); } catch { return 'unknown' as ContributorOriginSyncVerdict; } }))()
+    : undefined;
   // status alone also reads this build's own version against the resolved
   // checkout's declared package.json version: an outside contributor
   // installs @ashlr/phantom once while the docs they read track master, so
@@ -2289,6 +2436,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
         ...(upstreamRemote === undefined ? {} : { upstreamRemote }),
         ...(forkRemote === undefined ? {} : { forkRemote }),
         ...(pushAuth === undefined ? {} : { pushAuth }),
+        ...(originSync === undefined ? {} : { originSync }),
         ...(memory === undefined ? {} : { memory }),
         ...(disk === undefined ? {} : { disk }),
         ...(phm === undefined ? {} : { phm }),
@@ -2316,10 +2464,11 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(upstreamRemote === undefined ? {} : { upstreamRemote }),
     ...(forkRemote === undefined ? {} : { forkRemote }),
     ...(pushAuth === undefined ? {} : { pushAuth }),
+    ...(originSync === undefined ? {} : { originSync }),
     ...(memory === undefined ? {} : { memory }),
     ...(disk === undefined ? {} : { disk }),
     ...(nextStep === undefined ? {} : { nextStep }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown', gitVersion)}${gitIdentityLine(gitIdentity ?? 'unknown')}${gitSigningLine(gitSigning ?? 'unknown')}${npmLine(npm)}${npmRegistryLine(npmRegistry)}${githubGitLine(githubGit)}${githubApiLine(githubApi)}${ghAuthLine(ghAuth ?? 'unknown')}${ghScopesLine(ghScopes)}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${upstreamRemoteLine(upstreamRemote)}${forkRemoteLine(forkRemote)}${pushAuthLine(pushAuth)}${memoryLine(memory)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown', gitVersion)}${gitIdentityLine(gitIdentity ?? 'unknown')}${gitSigningLine(gitSigning ?? 'unknown')}${npmLine(npm)}${npmRegistryLine(npmRegistry)}${githubGitLine(githubGit)}${githubApiLine(githubApi)}${ghAuthLine(ghAuth ?? 'unknown')}${ghScopesLine(ghScopes)}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${upstreamRemoteLine(upstreamRemote)}${forkRemoteLine(forkRemote)}${pushAuthLine(pushAuth)}${originSyncLine(originSync)}${memoryLine(memory)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }
