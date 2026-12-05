@@ -16,7 +16,7 @@ import { readPlatformHostHeadroom, type HostHeadroom } from '../core/run/host-he
 import type { LocalLaneJoinReport, LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
-import { beatMeasurementFlags, type NodeBeatWatchDeps } from './node-beat-watch.js';
+import { beatMeasurementFlags, standaloneClaims, type NodeBeatWatchDeps } from './node-beat-watch.js';
 
 export interface NodeFleetDeps {
   store?: NodesStore;
@@ -52,7 +52,7 @@ export interface NodeFleetDeps {
    * had no manual form. Each flag the caller passed still wins; a failed
    * measurement stays unknown. Defaults to this machine's real probes. Only the
    * standalone path consults it — pool beats carry the worker's own sample. */
-  beatSample?: Pick<NodeBeatWatchDeps, 'measure' | 'hostStats' | 'now' | 'host'>;
+  beatSample?: Pick<NodeBeatWatchDeps, 'measure' | 'hostStats' | 'now' | 'host' | 'claims'>;
   /** Test seam for the bare join's sign-in lane probe (provider CLIs plus the
    * gh login check, exit codes only); defaults to this machine's real probe.
    * An explicit --caps skips the lane probe — though a --caps that advertises
@@ -1537,11 +1537,24 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // `$(phm node measure)` paste on a held machine arrives as an empty
       // value, and counting it as pinned would suppress the fresh
       // self-measurement — the beat would report no capacity and no --slots 0
-      // hold where a bare beat reports honestly. --slots stays
+      // hold where a bare beat reports honestly. --slots and --usage stay
       // presence-based: an empty value is malformed input the parser must
       // still refuse, not an unpinned flag.
-      const pinned = (name: string) => name === '--slots' ? flags.has(name) : (flags.get(name) ?? '') !== '';
-      for (const [name, value] of beatMeasurementFlags(pinned, deps.beatSample ?? {})) flags.set(name, value);
+      const pinned = (name: string) => name === '--slots' || name === '--usage' ? flags.has(name) : (flags.get(name) ?? '') !== '';
+      // The derived --usage needs this beat's node/session and a claims read:
+      // an explicit beatSample.claims wins, an injected test store reads no
+      // real registry (claims stays unset — hermetic), and production
+      // standalone beats default to this machine's own nodes.json, the same
+      // authority the beat writes. A missing --session parses to undefined
+      // and the flag simply stays off — the beat parser refuses the beat
+      // itself either way.
+      const sessionRaw = flags.get('--session');
+      const beatTarget = { nodeId: flags.get('--node'),
+        session: sessionRaw !== undefined && /^\d+$/.test(sessionRaw) ? Number(sessionRaw) : undefined };
+      for (const [name, value] of beatMeasurementFlags(pinned, {
+        ...(deps.beatSample ?? {}),
+        claims: deps.beatSample?.claims ?? (deps.store === undefined ? standaloneClaims : undefined),
+      }, beatTarget)) flags.set(name, value);
     }
     const out = runNodeFleet(verb, flags, drive, nodeAuthProbe, { rejoinWatch: true, joinAuth });
     // Standalone join names its keep-alive beat. This stays out of runNodeFleet:

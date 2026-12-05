@@ -74,3 +74,23 @@ export class LocalNodesStore implements NodesStore {
     return result;
   }
 }
+
+/** Read-only snapshot of the nodes state file: the same open/fstat/parse checks
+ * the transaction's read half applies, without the lock or the write-back.
+ * Store writes are tmp-file + rename, so a plain read always sees one complete
+ * file — a read-only probe (the beat's self-reported usage) must not contend
+ * with the beat's own transaction for the lock or pay a write+fsync per pass.
+ * Returns null on any failure — missing, unsafe, unreadable or corrupt state
+ * is unknown, never a guessed empty fleet. */
+export function readLocalNodesState(directory: string): NodesState | null {
+  try {
+    const fd = openSync(join(resolve(directory), 'nodes.json'), constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const stat = fstatSync(fd);
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > 16 * 1024 * 1024 ||
+          (process.platform !== 'win32' && ((stat.mode & 0o777) !== 0o600 ||
+            (process.getuid && stat.uid !== process.getuid())))) return null;
+      return parseState(JSON.parse(readFileSync(fd, 'utf8')));
+    } finally { closeSync(fd); }
+  } catch { return null; }
+}

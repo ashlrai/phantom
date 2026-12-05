@@ -68,6 +68,16 @@ export function jobBlockers(node: NodeRecord, job: QueueJobV1): string[] {
   return reasons;
 }
 
+/** Live claims the (nodeId, session) record holds right now — the same
+ * actionable-claim count planRoutes charges as load, exposed so a node's own
+ * beat can self-report `--usage` as active-over-measured-slots permille, the
+ * pool worker's formula. Null when no record carries that session: an
+ * unknown session has no claims to count, never a guessed zero. */
+export function sessionClaims(state: NodesState, nodeId: string, session: number, now: number): number | null {
+  const node = state.nodes.find(n => n.nodeId === nodeId && n.session === session);
+  return node === undefined ? null : activeClaims(state, node, now);
+}
+
 /** The `open` count an empty `phm node pull` reports: routable jobs inside the
  * node's owner scopes that carry no cap, auth or decline fence — work this
  * node could claim, whether the router sent it elsewhere or it still waits on

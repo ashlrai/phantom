@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DriveNodes, LocalNodesStore, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
+import { sessionClaims } from '../src/core/drive/nodes/router.js';
 import { initializePool } from '../src/core/drive/nodes/pool.js';
 import { probeGhAuth, probeGhAuthScopes, probeGhScopes, probeLocalAuth } from '../src/core/drive/nodes/auth-probe.js';
 import { emptyState, parseState } from '../src/core/drive/nodes/state.js';
@@ -66,6 +67,25 @@ describe('node router', () => {
     for (const id of ['j1', 'j2', 'j3', 'j4']) f.box.enqueue(id, { owner: 'o' });
     const nodes = f.box.plan().map(r => r.nodeId);
     expect(nodes).toEqual(['a', 'b', 'a', 'b']);
+  });
+
+  it('sessionClaims counts one record\'s live claims — null only when no record carries the session', () => {
+    const f = fixture();
+    const a = f.box.join('n1', { owners: ['o'] })!;
+    f.box.enqueue('j1', { owner: 'o' });
+    f.box.enqueue('j2', { owner: 'o' });
+    expect(f.box.pull(a)).not.toBeNull();
+    expect(f.box.pull(a)).not.toBeNull();
+    // The count planRoutes charges as load, for the beat's self-reported
+    // --usage: two live claims on this exact (nodeId, session) record.
+    expect(sessionClaims(f.store.state, 'n1', a.session, 1_000)).toBe(2);
+    // A stale session, an unknown node and a claim-expired record all read
+    // honestly: no record is null (unknown), a live record with lapsed
+    // claims is a real zero — never a guessed load either way.
+    expect(sessionClaims(f.store.state, 'n1', a.session + 1, 1_000)).toBeNull();
+    expect(sessionClaims(f.store.state, 'ghost', a.session, 1_000)).toBeNull();
+    f.advance(50);
+    expect(sessionClaims(f.store.state, 'n1', a.session, 1_050)).toBe(0);
   });
 
   it('requires a live local gh-auth heartbeat for gh jobs and explains the fix', () => {
@@ -608,9 +628,12 @@ describe('phm node CLI', () => {
     expect((await cli('beat', '--node', 'laptop', '--session', s, '--usage', '250', '--json')).code).toBe(0);
     const after = JSON.parse((await cli('status', '--owner', 'acme', '--json')).out);
     expect(after.nodes[0].usage).toBe(250);
-    // A beat without --usage keeps the last reported value rather than resetting it.
+    // A bare beat self-reports the derived load — this session's live claims
+    // (none) over the measured slot budget — the same refresh contract
+    // --capacity follows: each beat reports what it measures, so the manual
+    // 250 is replaced by the honest current reading rather than frozen stale.
     expect((await cli('beat', '--node', 'laptop', '--session', s, '--json')).code).toBe(0);
-    expect(JSON.parse((await cli('status', '--owner', 'acme', '--json')).out).nodes[0].usage).toBe(250);
+    expect(JSON.parse((await cli('status', '--owner', 'acme', '--json')).out).nodes[0].usage).toBe(0);
   });
 
   it('plan names the next step on an empty queue and counts jobs that cannot route', async () => {

@@ -8,15 +8,24 @@
  *
  * Capacity and host stats are re-measured on this machine each pass unless the
  * caller passed those flags explicitly — the same fresh samples the pool worker
- * reports — while usage and auth are never invented: an unreported node stays
- * unknown. A held or unmeasurable sample is simply omitted that pass; a hold the
- * sample schema cannot express (cpu-*, host-slots-*) still advertises --slots 0,
- * the same zero bound the pool worker sends, so the node holds admission instead
- * of keeping its last reported slots or reading unbounded.
+ * reports — while usage is self-reported only when it can be derived: the live
+ * claims the standalone registry says this session holds over this pass's
+ * measured slot budget, the pool worker's own formula, so planRoutes' load
+ * ranking sees a standalone node's real utilization instead of usage=0 on every
+ * beat that never passed --usage. An unmeasurable pass — a pinned --capacity, a
+ * failed probe, a held node's zero slots, a pool Mac whose claims live on the
+ * primary's witness — leaves the flag off and the node reads unknown, never a
+ * guessed load; auth is never invented either.
  */
+import { join } from 'node:path';
 import { readNodeCapacity, sampleHostStats, type NodeCapacity } from '../core/drive/nodes/capacity.js';
 import { nodeBeatCapacity } from '../core/drive/nodes/capacity-sample.js';
+import { readLocalNodesState } from '../core/drive/nodes/local-store.js';
+import { sessionClaims } from '../core/drive/nodes/router.js';
 import { isHostStats, type HostStats } from '../core/drive/nodes/state.js';
+import { ashlrHome } from '../core/cloud/store.js';
+import { canonicalPath, privateDirectory } from '../core/universe/artifacts.js';
+import { hasNodePool } from './node-pool.js';
 import { parseNodeWatchFlags, runNodeWatchLoop } from './node-watch.js';
 
 /** Same bound the pool worker applies to one host-stats sample. */
@@ -32,6 +41,12 @@ export interface NodeBeatWatchDeps {
   rejoin?: (nodeId: string) => Promise<number | null>;
   measure?: () => NodeCapacity;
   hostStats?: () => HostStats;
+  /** This node's live claim count for the derived --usage report — the same
+   * active-over-measured-slots permille the pool worker sends. Answers null
+   * when the count cannot be read (a pool Mac's claims live on the primary's
+   * witness, an unreadable or absent store, an unknown session): the flag
+   * stays off and the node reads unknown, never a guessed load. */
+  claims?: (nodeId: string, session: number, now: number) => number | null;
   /** Injectable for tests; production waits on a timer the stop signal can cut short. */
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -62,18 +77,45 @@ function dropEmptySampleFlags(args: string[]): string[] {
   return out;
 }
 
+/** The default claims read for a standalone beat's usage report: this
+ * machine's own node registry is the authority — a pool-configured Mac's
+ * beats reach the primary's witness (or carry the worker's own --usage), so
+ * the provider answers null there and the flag stays unreported. Any read
+ * failure degrades the same way: unknown stays unknown, never a crash — a
+ * beat must never die on its own telemetry. */
+export function standaloneClaims(nodeId: string, session: number, now: number): number | null {
+  try {
+    if (hasNodePool()) return null;
+    const state = readLocalNodesState(privateDirectory(canonicalPath(join(ashlrHome(), 'nodes'))));
+    if (state === null || state.pool !== undefined) return null;
+    return sessionClaims(state, nodeId, session, now);
+  } catch { return null; }
+}
+
 /** The fresh machine samples one beat reports, as [flag, value] pairs, each only
  * when the caller did not supply that flag (`has`). Capacity and host stats are
  * measured on this machine — never invented, never read off another node — so a
  * paced (non-watch) beater reports the same honest samples the watch loop sends
  * each pass. A measurement that throws or cannot be expressed stays absent:
  * unknown, never a guess; an unreportable hold still advertises --slots 0, the
- * same zero bound the pool worker sends, unless the caller set --slots. */
-export function beatMeasurementFlags(has: (name: string) => boolean, deps: NodeBeatWatchDeps): [string, string][] {
+ * same zero bound the pool worker sends, unless the caller set --slots.
+ * `target` names the node/session the beat is for; with it and a fresh measured
+ * slot budget, the pass also self-reports --usage as live claims over measured
+ * slots — the pool worker's formula — unless the caller passed --usage or the
+ * claims read answers null. */
+export function beatMeasurementFlags(has: (name: string) => boolean, deps: NodeBeatWatchDeps,
+  target?: { nodeId?: string; session?: number }): [string, string][] {
   const out: [string, string][] = [];
+  // The fresh measurement's slot budget is the usage denominator — the same
+  // measured capacity.slots the pool worker divides its active count by. It
+  // stays null when this pass did not measure (a pinned --capacity or a failed
+  // probe), so usage is never derived against a stale or caller-pinned bound.
+  let measuredSlots: number | null = null;
   if (!has('--capacity')) {
     try {
-      const report = nodeBeatCapacity((deps.measure ?? readNodeCapacity)(),
+      const capacity = (deps.measure ?? readNodeCapacity)();
+      if (Number.isFinite(capacity.slots) && capacity.slots > 0) measuredSlots = capacity.slots;
+      const report = nodeBeatCapacity(capacity,
         { ...(deps.now ? { now: deps.now } : {}), ...(deps.host ? { host: deps.host } : {}) });
       if (report.sample) out.push(['--capacity', JSON.stringify(report.sample)]);
       // The pool worker zeroes its advertised slots on every hold
@@ -92,14 +134,30 @@ export function beatMeasurementFlags(has: (name: string) => boolean, deps: NodeB
       if (isHostStats(stats) && encoded.length <= HOST_STATS_MAX_BYTES) out.push(['--host-stats', encoded]);
     } catch { /* host stats are advisory; a failed sample is simply not sent */ }
   }
+  // --usage is the one report the machine cannot measure locally: the claim
+  // count lives in the node registry, not in host stats. When this pass
+  // measured a slot budget and the claims read answers a count, the beat
+  // self-reports active-over-slots permille — capped at 1000 like the pool
+  // worker — so routing's load ranking sees this node's real utilization
+  // instead of treating every standalone beat as zero load. Every gap —
+  // pinned --usage, pinned --capacity, failed measurement, held node's zero
+  // slots, pool Mac, unreadable store, unknown session — leaves the flag off:
+  // unreported stays unknown, never a guessed load.
+  if (!has('--usage') && measuredSlots !== null && target?.nodeId !== undefined &&
+      target.session !== undefined && deps.claims !== undefined) {
+    const active = deps.claims(target.nodeId, target.session, (deps.now ?? Date.now)());
+    if (active !== null && Number.isSafeInteger(active) && active >= 0) {
+      out.push(['--usage', String(Math.min(1000, Math.round(active / measuredSlots * 1000)))]);
+    }
+  }
   return out;
 }
 
 /** One beat's arguments: the caller's flags plus the fresh samples above. */
-function beatArgs(base: string[], deps: NodeBeatWatchDeps): string[] {
+function beatArgs(base: string[], deps: NodeBeatWatchDeps, target: { nodeId?: string; session?: number }): string[] {
   const kept = dropEmptySampleFlags(base);
   const args = [...kept];
-  for (const [name, value] of beatMeasurementFlags(flag => hasFlag(kept, flag), deps)) args.push(name, value);
+  for (const [name, value] of beatMeasurementFlags(flag => hasFlag(kept, flag), deps, target)) args.push(name, value);
   return args;
 }
 
@@ -157,6 +215,11 @@ export async function cmdNodeBeatWatch(args: string[], deps: NodeBeatWatchDeps =
   }
   const beatBase = () => [...base, ...(session === undefined ? [] : ['--session', String(session)])];
   const rejoin = deps.rejoin ?? await defaultSessionRejoin();
+  // The derived --usage read defaults to this machine's standalone registry —
+  // the same authority the beats themselves write — unless the caller pinned
+  // a claims seam. A pool Mac's provider answers null inside, so a pooled
+  // watch never reports a count read off the wrong store.
+  const claims = deps.claims ?? standaloneClaims;
   return runNodeWatchLoop({
     command: 'beat',
     flags: parsed,
@@ -167,7 +230,10 @@ export async function cmdNodeBeatWatch(args: string[], deps: NodeBeatWatchDeps =
         .catch(() => undefined);
       return (await import('./node-fleet.js')).cmdNodeFleet('beat', beat);
     }),
-    argsFor: () => beatArgs(beatBase(), deps),
+    // nodeId/session are read per pass, not captured once: a session-expired
+    // rejoin rewrites `session`, and the next pass's usage must count the new
+    // session's claims — the record the beat itself will renew.
+    argsFor: () => beatArgs(beatBase(), { ...deps, claims }, { nodeId, session }),
     recover: rejoin !== undefined && nodeId !== undefined ? async (code: number) => {
       // Only an operational failure can be a dead session; usage errors (2)
       // and a still-live session's other exit-1 failures keep their exit.

@@ -18,6 +18,15 @@ runs on two nodes.
   capacity view. A node that has not reported load reads
   `usage:null` in `--json` and `usage=unknown` in text — never a fabricated 0.
   Placement is unchanged: an unreported node still counts as no observed load.
+  A standalone beat that passes no `--usage` self-reports the derived load —
+  the session's live claims over the slot budget the same beat measured,
+  the pool worker's own formula — so `beat --watch` and paced beats feed the
+  load ranking real utilization instead of reading unknown on every pass. The
+  derivation needs this pass's fresh capacity measurement (a pinned
+  `--capacity` or a failed probe leaves the flag off) and a claims read off
+  this machine's own node registry; any gap — pool-configured Mac, unreadable
+  store, unknown session — omits `--usage` rather than guessing, and an
+  explicit `--usage` always wins.
 - **Owner scope.** Every job carries an owner. A node declares the owners it
   belongs to (`--owner acme`) and only ever sees, routes or pulls jobs of those
   owners. Another owner's jobs, packs, secret names and nodes never appear in
@@ -425,7 +434,10 @@ A standalone session expires 30 seconds after its last beat, so
 `phm node beat --watch [--every <seconds>]` keeps one alive in the foreground:
 each pass is the ordinary `beat` through the same dispatch (a pooled Mac still
 delegates to the primary), re-measuring the `--capacity` sample and host stats
-on this machine unless the caller passed those flags explicitly. A pass whose
+on this machine unless the caller passed those flags explicitly, and deriving
+`--usage` the same way a paced beat does — this session's live claims over the
+freshly measured slot budget, omitted whenever the caller pinned `--usage` or
+the pass cannot measure or read claims. A pass whose
 measurement reports a hold the sample cannot express (`cpu-*`, `host-slots-*`)
 omits `--capacity` but still advertises `--slots 0` — the same zero bound the
 pool worker sends — so the node holds admission instead of keeping its last
@@ -456,7 +468,8 @@ arguments. Every beat's `--json` reply reports the session's new `expiresAt`
 (epoch ms) — the deadline its next beat must land before — so a beater that is
 not running the watch loop can pace itself instead of meeting `session-expired`,
 and each paced beat still carries the measured capacity and host stats a watch
-pass sends.
+pass sends, plus the same derived `--usage` when this pass measured a slot
+budget and the standalone registry reads this session's live claims.
 The reply also carries the node's just-applied admission state — `slots` (the
 advertised bound, absent when none was ever reported) and `held` (the last
 measured capacity hold, absent while none is reported) — so a `--watch` pass or

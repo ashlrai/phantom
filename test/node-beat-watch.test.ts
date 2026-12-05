@@ -314,6 +314,104 @@ describe('phm node beat --watch', () => {
     expect(lines.at(-1)).toContain('Heartbeat stopped');
   });
 
+  it('self-reports --usage as live claims over the measured slot budget', async () => {
+    // The pool worker's formula: activeClaims / capacity.slots in permille.
+    // ready.slots is 11, so 3 claims report 273 — routing's load ranking sees
+    // this node's real utilization instead of usage=unknown on every pass.
+    const ac = new AbortController();
+    const { seen, run } = recorder(2, ac);
+    const claims = vi.fn(() => 3);
+    capture();
+    await cmdNodeBeatWatch(['--node', 'n1', '--session', '1', '--watch'],
+      baseDeps(ac, { run, claims }));
+    for (const args of seen) {
+      expect(args.filter(a => a === '--usage')).toHaveLength(1);
+      expect(args[args.indexOf('--usage') + 1]).toBe('273');
+    }
+    expect(claims).toHaveBeenCalledWith('n1', 1, 1_700_000_000_000);
+  });
+
+  it('caps the derived --usage at 1000 and omits it when claims read null', async () => {
+    const ac = new AbortController();
+    const { seen, run } = recorder(1, ac);
+    capture();
+    await cmdNodeBeatWatch(['--node', 'n1', '--session', '1', '--watch'],
+      baseDeps(ac, { run, claims: () => 40 }));
+    expect(seen[0]![seen[0]!.indexOf('--usage') + 1]).toBe('1000');
+
+    const ac2 = new AbortController();
+    const second = recorder(1, ac2);
+    capture();
+    await cmdNodeBeatWatch(['--node', 'n1', '--session', '1', '--watch'],
+      baseDeps(ac2, { run: second.run, claims: () => null }));
+    expect(second.seen[0]!.some(a => a === '--usage')).toBe(false);
+  });
+
+  it('leaves --usage to the caller and never derives it without a measured slot budget', async () => {
+    // An explicit --usage wins: the claims seam is never consulted.
+    const ac = new AbortController();
+    const { seen, run } = recorder(1, ac);
+    const claims = vi.fn(() => 3);
+    capture();
+    await cmdNodeBeatWatch(['--node', 'n1', '--session', '1', '--watch', '--usage', '500'],
+      baseDeps(ac, { run, claims }));
+    expect(claims).not.toHaveBeenCalled();
+    expect(seen[0]!.filter(a => a === '--usage')).toHaveLength(1);
+    expect(seen[0]![seen[0]!.indexOf('--usage') + 1]).toBe('500');
+
+    // A pinned --capacity skips this pass's measurement, so there is no fresh
+    // slot budget to divide by — the flag stays off rather than guessing
+    // against a stale or caller-supplied bound.
+    const ac2 = new AbortController();
+    const second = recorder(1, ac2);
+    const claims2 = vi.fn(() => 3);
+    capture();
+    await cmdNodeBeatWatch(['--node', 'n1', '--session', '1', '--watch',
+      '--capacity', '{"fixed":true}'],
+      baseDeps(ac2, { run: second.run, claims: claims2 }));
+    expect(claims2).not.toHaveBeenCalled();
+    expect(second.seen[0]!.some(a => a === '--usage')).toBe(false);
+
+    // A failed probe and a held node's zero slots derive nothing either.
+    for (const measure of [
+      () => { throw new Error('denied'); },
+      () => ({ ramBytes: GIB, slots: 0, held: 'cpu-pressure' as const }),
+    ]) {
+      const ac3 = new AbortController();
+      const third = recorder(1, ac3);
+      const claims3 = vi.fn(() => 3);
+      capture();
+      await cmdNodeBeatWatch(['--node', 'n1', '--session', '1', '--watch'],
+        baseDeps(ac3, { run: third.run, measure, claims: claims3 }));
+      expect(claims3).not.toHaveBeenCalled();
+      expect(third.seen[0]!.some(a => a === '--usage')).toBe(false);
+    }
+  });
+
+  it('derives --usage for the session a rejoin rewrote, not the dead one', async () => {
+    const ac = new AbortController();
+    const { seen, run } = recorder(3, ac, [0, 1, 0]);
+    const claims = vi.fn((_nodeId: string, _session: number, _now: number) => 2);
+    const rejoin = vi.fn(async () => 7);
+    capture();
+    await cmdNodeBeatWatch(['--node', 'n1', '--session', '1', '--watch'],
+      baseDeps(ac, { run, claims, rejoin }));
+    expect(claims.mock.calls.map(c => c[1])).toEqual([1, 1, 7]);
+    for (const args of seen) expect(args[args.indexOf('--usage') + 1]).toBe('182');
+  });
+
+  it('omits --usage without a session — there is no record to count claims on', async () => {
+    const ac = new AbortController();
+    const { seen, run } = recorder(1, ac, [1]);
+    const claims = vi.fn(() => 3);
+    const rejoin = vi.fn(async () => 9);
+    capture();
+    expect(await cmdNodeBeatWatch(['--node', 'n1', '--watch'],
+      baseDeps(ac, { run, claims, rejoin }))).toBe(1);
+    expect(claims).not.toHaveBeenCalled();
+    expect(seen[0]!.some(a => a === '--usage')).toBe(false);
+  });
+
   it('is reachable through the node dispatcher: a dead session fails the first beat', async () => {
     const lines = capture();
     // Hermetic store under the relocated test HOME: session 9 never joined.

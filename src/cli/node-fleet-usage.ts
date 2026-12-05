@@ -61,7 +61,11 @@ neither — enqueue refuses the pair split either way.
 expire 30 s after the last beat) until Ctrl-C. Every standalone beat — a paced single beat or a
 watch pass — re-measures capacity and host stats on this machine unless those flags were given
 explicitly, so a beater that paces itself reports the same honest samples without a separate
-\`phm node measure\` per beat and can send \`--host-stats\` it had no manual form for. On the standalone registry a
+\`phm node measure\` per beat and can send \`--host-stats\` it had no manual form for. The same
+pass self-reports \`--usage\` as this session's live claims over the measured slot budget —
+the pool worker's formula — unless \`--usage\` or \`--capacity\` was given explicitly or the
+claims cannot be read, so routing sees a standalone node's real load instead of usage=unknown;
+an unmeasurable pass leaves the flag off rather than guessing. On the standalone registry a
 lapsed session is rejoined automatically — the watch adopts the live session or re-joins
 under the node's last advertised profile, refreshed like \`join\`, and keeps beating; a
 node that left stays left and any other failure still stops the watch. \`renew --watch\` repeats the
