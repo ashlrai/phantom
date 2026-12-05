@@ -852,6 +852,54 @@ Cells sort by jobs descending then reason and cap at 32; the block
 covers the whole retained window, not just the `--limit` page, and
 stays empty when no retained outcome's standing verdict is a
 recorded keep-queued hold.
+The report's `review_loads` block is the same rollup for the
+standing pull request's newest recorded Devin review-gate
+observation: `foldReviewLoadOutcomes`
+(`src/core/router/review-load-outcomes.ts`) tallies every
+retained-window outcome per recorded `review_load.state` — an
+outcome joins a cell when `review_load` is non-null — reporting
+jobs, resolved, held and reverted merges, the held-merge rate, CI
+first-pass rate, mean `cost_usd` and mean `wall_s` figures, the
+recorded empty-finish verdict and `findings_known`/`findings_mean`,
+the count and mean of observations whose recorded devin-bot item
+count is non-null, each rate over its own stated denominator. The
+observation is `fleetDevinReview`'s journaled answer to "did this
+head draw review attention": the merge-autopilot review gate
+appends one `v:1` row to `<ashlr>/devin/review-signals.jsonl` per
+call with `state` `triggered` (the gate fired on the observed head)
+or `refused` (the gate declined on quota, auth or plan grounds — a
+refused row never carries findings by contract), `findingsCount`
+the recorded devin-bot item count pinned to that observation's
+`headSha` (`null` when the findings fetch failed — unknown, never
+zero), `findingsSampled` the bounded sample's item-body count (≤20)
+and `at` the observation's own timestamp. The outcome fold joins
+the newest dated observation at or before the standing merge or
+close verdict through the job's unambiguous canonical PR claim, so
+the cell describes the PR's review load at resolution, not
+necessarily the attempt that produced the outcome. This is the
+per-state review-load verdict no other surface shows: the per-job
+`review_load=` label answers one job at a time, the weight fold's
+per-(work_class, lane) groups carry `review_load.triggered`/
+`refused` counts and `findings_mean` only as known-cohort
+diagnostics, and the review-signal backlog folds the journal for
+recurring refusals and findings-fetch failures without joining
+outcomes — so whether heads the gate triggered merge held at a
+different rate than heads it refused, and how much recorded
+devin-bot review load the triggered cohort carried, were
+unanswerable until now. The observation is standing-PR evidence,
+not a launch verdict: a job whose PR was observed still tallies its
+realized yield, and `merge_rate` is the observed cohort's yield,
+correlation never a causal claim about which gate state cost the
+latency. A `refused` cell's `findings_known` stays 0 and
+`findings_mean` null by contract; a `triggered` row whose findings
+fetch failed likewise counts in `jobs` but not `findings_known` —
+unknown stays unknown. Cells sort by jobs descending then state and
+cap at 8; the block covers the whole retained window, not just the
+`--limit` page, and stays empty when no retained outcome carried a
+recorded observation — including when the review-signal ledger was
+not read, which leaves every `review_load` null
+(`review_signal_state`/`review_signal_truncated` report that
+coverage).
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
