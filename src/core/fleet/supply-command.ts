@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { defaultRunsDir } from './landed-closes-read.js';
 import { checkoutRemoteRepos as readCheckoutRemoteRepos } from './repo-identity.js';
 import { readSource } from './runs-parked-queue.js';
-import { ISSUES_REPO, SUPPLY_REPO_URL, isGoodFirstIssueItem, phantomCheckoutRoot, planSupply, probeCheckoutElsewhere, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, type IssueMergedRefs, type SupplyCandidate, type SupplyContributorItem, type SupplyGhPresence, type SupplyIssueScanDeps, type SupplySource } from './supply.js';
+import { ISSUES_REPO, SUPPLY_REPO_URL, isGoodFirstIssueItem, phantomCheckoutRoot, planSupply, probeCheckoutElsewhere, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, supplyVettingMarks, vettingMarksSummary, type IssueMergedRefs, type SupplyCandidate, type SupplyContributorItem, type SupplyGhPresence, type SupplyIssueScanDeps, type SupplySource, type SupplyVettingMarks } from './supply.js';
 import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_READINESS_COMMAND } from '../drive/nodes/contributor.js';
 
 const usage = 'Usage: phm fleet supply --lane <lane> --n <1-100> [--json]\n'
@@ -771,6 +771,25 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     ...(res.truncated ? { truncated: true as const } : {}),
   }]).sort((a, b) => a.issue - b.issue);
   const mergedRefsUnknown = [...new Set(mergedUnknown)].sort((a, b) => a - b);
+  // The tracker vetting marks --contributor reports also vet the lane
+  // suggestions: an issue the tracker has assigned, locked, triage-held or
+  // labelled not-workable is weaker supply than verified-clean or
+  // possibly-landed work — the marks can be stale, so planSupply demotes
+  // rather than drops, and the emitted line names them for the worker to
+  // verify. The report names every checked issue candidate carrying marks
+  // under `flagged` — the same coverage mergedRefs keeps for checks the
+  // page bound held off the list — so the held-back doubt stays visible
+  // instead of reading as a silent shrink of `found`. Only issue refs can
+  // carry tracker marks; checkout-local candidates have no issue row.
+  const flaggedByIssue = new Map<number, SupplyVettingMarks>();
+  for (const candidate of supply) {
+    const issue = supplyIssueNumber(candidate.source);
+    if (issue === null) continue;
+    const marks = supplyVettingMarks(candidate);
+    if (marks !== null) flaggedByIssue.set(issue, marks);
+  }
+  const flagged = [...flaggedByIssue.entries()].sort((a, b) => a[0] - b[0])
+    .map(([issue, marks]) => ({ issue, ...marks }));
   // planSupply ranks before it bounds: candidates carrying the maintainer's
   // 'good first issue' mark emit ahead of scan order within each landed
   // tier, and `promoted` counts the lines the starter tier actually
@@ -786,7 +805,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   const report = { schema: 'fleet.supply-work.v1', requested: n, emitted: lines.length, gap: n - lines.length,
     promoted: planned.promoted,
     ...(checkoutElsewhere === null ? {} : { checkoutElsewhere }), sources, lines, inFlight: inFlightList,
-    mergedRefs, mergedRefsUnknown };
+    mergedRefs, mergedRefsUnknown, flagged };
   if (json) console.log(JSON.stringify(report));
   else {
     for (const line of lines) console.log(line);
@@ -816,6 +835,17 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // is an unrun check, not a verified-clean one.
     if (mergedRefsUnknown.length > 0) {
       console.log(`The merged-reference check did not complete for ${mergedRefsUnknown.length} issue candidate${mergedRefsUnknown.length === 1 ? '' : 's'} — related merged work can be neither confirmed nor ruled out.`);
+    }
+    // The vetting-mark demotion is named the same way: flagged candidates
+    // rank behind verified supply rather than dropping, so "found" still
+    // counts them when they emit — last, with the marks named on the line
+    // itself. At most three entries show; the JSON report always carries
+    // the full list.
+    if (flagged.length > 0) {
+      const shown = flagged.slice(0, 3)
+        .map(e => `issue #${e.issue} (${vettingMarksSummary(e)})`)
+        .join(', ');
+      console.log(`Tracker-flagged supply ranks last, never dropped — ${flagged.length} issue candidate${flagged.length === 1 ? '' : 's'} carry vetting marks (assigned, locked, triage hold or not-workable labels): ${shown}${flagged.length > 3 ? ` +${flagged.length - 3} more` : ''}. Emitted lines name the marks to verify.`);
     }
     // The same ranking --contributor names once: the maintainer's
     // 'good first issue' mark promoted those candidates ahead of scan

@@ -31,7 +31,12 @@ the expected outcome and a verification method are clear; use
 carrying `agent-ready`, `good first issue` or `help wanted` is what
 `phm fleet supply --contributor` lists for outside contributors' agents and
 `phm fleet supply --lane <lane> --n <N>` suggests for an idle fleet lane —
-the bare `phm fleet supply` prints the 24-hour supply report instead.
+the bare `phm fleet supply` prints the 24-hour supply report instead. For
+the lane's READY-line suggestions the same marks rank rather than annotate:
+an issue carrying any of them — assigned, locked, a triage hold or a
+not-workable label — still suggests when cleaner supply runs short, but
+trails verified-clean and possibly-landed candidates and its line names
+the marks to verify first.
 Labels are independent marks, not a state: an issue can carry `agent-ready`
 beside `needs-info` or `needs-triage` while it is being re-triaged or its
 ready mark is stale. The `--contributor` list still shows such an issue but

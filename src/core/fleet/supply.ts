@@ -48,7 +48,9 @@ export interface SupplyCandidate {
    * scan sets it; checkout-local sources carry no labels. Emitted on
    * contributor items only — the READY queue lines planSupply emits never
    * carry it; planSupply reads it to order the suggestions, promoting
-   * maintainer-marked starter work ahead of scan order.
+   * maintainer-marked starter work ahead of scan order and demoting
+   * candidates whose triage-hold or not-workable labels flag them as
+   * possibly-unready or unpickable supply.
    */
   labels?: string[];
   /**
@@ -73,7 +75,9 @@ export interface SupplyCandidate {
    * picking from this list would otherwise hit. Only the issue scan sets it;
    * checkout-local sources carry no tracker assignment. Emitted on
    * contributor items only — the READY queue lines planSupply emits never
-   * read it.
+   * carry it; planSupply reads it to flag the candidate as possibly-owned
+   * supply, demoting its READY line behind verified-clean and
+   * possibly-landed work with a verify-first note.
    */
   assigned?: boolean;
   /**
@@ -85,7 +89,9 @@ export interface SupplyCandidate {
    * check-before-investing caveat matters more, not less. Only the issue
    * scan sets it; checkout-local sources carry no tracker lock state.
    * Emitted on contributor items only — the READY queue lines planSupply
-   * emits never read it.
+   * emits never carry it; planSupply reads it to flag the candidate as
+   * possibly-frozen supply, demoting its READY line behind verified-clean
+   * and possibly-landed work with a verify-first note.
    */
   locked?: boolean;
   /**
@@ -118,9 +124,10 @@ export interface SupplyCandidate {
    * a merged PR that mentioned the issue leaves it open and unclaimed, so
    * the open-PR scan cannot see the possible landed work but the timeline
    * records the reference. planSupply reads it two ways: candidates carrying
-   * refs rank behind verified-clean supply (a merged-PR mention is weaker
-   * than an open closing claim, so nothing is dropped — when clean supply
-   * runs short the line still suggests), and an emitted landed line appends
+   * refs rank behind verified-clean supply and ahead of tracker-flagged
+   * supply (a merged-PR mention is weaker than an open closing claim, so
+   * nothing is dropped — when clean supply runs short the line still
+   * suggests), and an emitted landed line appends
    * a verify-first note naming the PRs so the worker checks what remains on
    * master before implementing. A candidate whose timeline check did not
    * complete carries none — unknown stays unknown, never a guessed verdict.
@@ -319,10 +326,28 @@ export function planSupply(candidates: SupplyCandidate[], queue: string, lane: s
   // work. A candidate whose timeline check did not complete carries no
   // landedRefs and stays in the clean tier: unknown is never demoted on a
   // check that never finished.
+  //
+  // Tracker vetting marks rank behind both: the same check-first evidence
+  // --contributor reports — `assigned`, `locked`, the triage-hold labels
+  // and the not-workable labels — flags an issue that may be owned,
+  // frozen, not ready or already judged unpickable. The marks can be
+  // stale, so flagged candidates demote rather than drop — but they are
+  // the strongest supply doubt short of an open closing claim, so they
+  // trail even possibly-landed work and a flagged+landed candidate lands
+  // in the flagged tier. An emitted flagged line appends a verify-first
+  // note naming the marks, the same in-band evidence the landed note
+  // carries. The three partitions compose the same way — each tier keeps
+  // starter-first order — so a flagged starter never outranks clean or
+  // landed ordinary work.
   const isStarter = (candidate: SupplyCandidate) => hasGoodFirstIssueLabel(candidate.labels);
   const isLanded = (candidate: SupplyCandidate) => landedPrs(candidate).length > 0;
+  const isFlagged = (candidate: SupplyCandidate) => supplyVettingMarks(candidate) !== null;
   const tiered = (list: SupplyCandidate[]) => [...list.filter(isStarter), ...list.filter(candidate => !isStarter(candidate))];
-  const ranked = [...tiered(candidates.filter(candidate => !isLanded(candidate))), ...tiered(candidates.filter(isLanded))];
+  const ranked = [
+    ...tiered(candidates.filter(candidate => !isLanded(candidate) && !isFlagged(candidate))),
+    ...tiered(candidates.filter(candidate => isLanded(candidate) && !isFlagged(candidate))),
+    ...tiered(candidates.filter(isFlagged)),
+  ];
   let promoted = 0;
   for (const candidate of ranked) {
     const title = clean(candidate.title).replace(/\s*Acceptance\s*:/ig, ' -');
@@ -339,7 +364,14 @@ export function planSupply(candidates: SupplyCandidate[], queue: string, lane: s
     const landed = landedPrs(candidate);
     const landedNote = landed.length === 0 ? ''
       : ` Note: merged pull request${landed.length === 1 ? '' : 's'} ${landed.slice(0, 3).map(pr => `#${pr}`).join(', ')}${landed.length > 3 ? ` +${landed.length - 3} more` : ''} referenced this issue — related work may already be on master; verify the remaining scope before implementing.`;
-    lines.push(`- READY RQ-SUPPLY-${hash} (P1, ${laneAttrs}, tier=work, repo=phantom${dataClass}, size<=200): ${title} Acceptance: Complete the work described in ${clean(candidate.source)} and add or update relevant tests.${guidance}${landedNote}`);
+    // An emitted flagged line names its marks in-band the same way: the
+    // vetting evidence can be stale, so the worker verifies the issue is
+    // still open, unowned and workable before implementing rather than
+    // reading the READY line as untouched supply.
+    const marks = supplyVettingMarks(candidate);
+    const flaggedNote = marks === null ? ''
+      : ` Note: tracker vetting marks (${vettingMarksSummary(marks)}) may be stale — verify the issue is still open, unowned and workable before implementing.`;
+    lines.push(`- READY RQ-SUPPLY-${hash} (P1, ${laneAttrs}, tier=work, repo=phantom${dataClass}, size<=200): ${title} Acceptance: Complete the work described in ${clean(candidate.source)} and add or update relevant tests.${guidance}${landedNote}${flaggedNote}`);
     if (isStarter(candidate)) promoted++;
     if (lines.length === n) break;
   }
@@ -897,6 +929,58 @@ const NOT_WORKABLE_LABELS = new Set(['duplicate', 'invalid', 'question', 'wontfi
 function notWorkableField(labels: readonly string[]): { notWorkable?: string[] } {
   const marks = [...new Set(labels.map(label => label.trim().toLowerCase()).filter(label => NOT_WORKABLE_LABELS.has(label)))].sort();
   return marks.length > 0 ? { notWorkable: marks } : {};
+}
+
+/** The tracker vetting marks that flag an issue candidate as weaker supply
+ *  for the READY-line path — the same check-first evidence the contributor
+ *  item emits for a person to judge: `assigned` (the tracker's own "someone
+ *  owns this"), `locked` (commenting disabled), the triage-hold labels
+ *  ('needs-info', 'needs-triage' — "not ready yet") and the not-workable
+ *  labels ('duplicate', 'invalid', 'question', 'wontfix' — the tracker's
+ *  "probably unpickable" verdict). Field names and spellings match the
+ *  contributor item's marks exactly so a --json consumer reads one
+ *  vocabulary across both views. */
+export interface SupplyVettingMarks {
+  assigned?: true;
+  locked?: true;
+  triageHold?: string[];
+  notWorkable?: string[];
+}
+
+/** The vetting marks a supply candidate carries, or null when it carries
+ *  none — the flag planSupply's third tier and the --lane report's
+ *  `flagged` list both read. Only positive evidence flags: `assigned` and
+ *  `locked` count on `=== true` and the label marks derive through the same
+ *  canonicalization the contributor item emit applies, so a hand-built
+ *  candidate with absent or unvalidated fields reads clean rather than
+ *  guessing doubt. Checkout-local candidates never carry tracker marks —
+ *  they have no issue row — so ROADMAP and TODO suggestions stay
+ *  unflagged. */
+export function supplyVettingMarks(candidate: SupplyCandidate): SupplyVettingMarks | null {
+  const marks: SupplyVettingMarks = {
+    ...(candidate.assigned === true ? { assigned: true as const } : {}),
+    ...(candidate.locked === true ? { locked: true as const } : {}),
+    ...triageHoldField(candidate.labels ?? []),
+    ...notWorkableField(candidate.labels ?? []),
+  };
+  return marks.assigned === true || marks.locked === true ||
+    (marks.triageHold?.length ?? 0) > 0 || (marks.notWorkable?.length ?? 0) > 0 ? marks : null;
+}
+
+/** The compact mark list a flagged verdict prints — the same words the
+ *  contributor item's text marks use, joined for a note or report line:
+ *  'assigned on the tracker', 'conversation locked', 'triage hold:
+ *  needs-info', 'not workable: wontfix'. planSupply appends it to an
+ *  emitted flagged READY line and the command names it per issue in text
+ *  mode, so the worker sees which marks to verify rather than a bare
+ *  "flagged". */
+export function vettingMarksSummary(marks: SupplyVettingMarks): string {
+  const parts: string[] = [];
+  if (marks.assigned === true) parts.push('assigned on the tracker');
+  if (marks.locked === true) parts.push('conversation locked');
+  if (marks.triageHold !== undefined) parts.push(`triage hold: ${marks.triageHold.join(', ')}`);
+  if (marks.notWorkable !== undefined) parts.push(`not workable: ${marks.notWorkable.join(', ')}`);
+  return parts.join('; ');
 }
 
 /** The fetchable blob URL for a checkout-local ref on the repository's
