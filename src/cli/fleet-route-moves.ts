@@ -44,6 +44,12 @@ export async function cmdFleetRouteMoves(args: string[]): Promise<number> {
     `Last ${hours} hours: ${report.moves} moves, ${report.refused} refused`,
     'By route (moves, refused):', ...report.pairs.map(p => `  ${p.from} -> ${p.to}: ${p.moves}, ${p.refused}`),
     'By tier (moves, refused):', ...report.tiers.map(t => `  ${t.tier}: ${t.moves}, ${t.refused}`),
+    // The managed supervisor's ROUTE_HOLD lines carry the hysteresis reason
+    // (launched lock, move cap, minimum residency); candidate-format
+    // refusals have none, so the section prints only when reasons exist.
+    ...(report.refusalReasons.length > 0
+      ? ['Refusal reasons:', ...report.refusalReasons.map(r => `  ${r.reason}: ${r.refused}`)]
+      : []),
     'Latest moves:', ...report.latest.map(e => `  ${e.at} ${e.id} ${e.from} -> ${e.to} (tier ${e.tier})`),
   ].join('\n'));
   return 0;
