@@ -54,6 +54,8 @@ import { readAgentRegistry, type AgentRegistry } from './bus-identity.js';
 import { BUS_DEAD_LETTER_ADDRESS, busDeadLetterReason, busDeadLetterReport } from './bus-dead-letter.js';
 import { busReplyCitations, handoffAnswerScope, isWorkerHandoffBody, workerHandoffAnswered, type BusReplyCitation } from '../fleet/handoff-body.js';
 import { defaultContextReplySpoolDir, readContextReplySpool } from '../fleet/context-reply-spool.js';
+import { inspectForumStore } from '../fleet/forum/store.js';
+import { forumRoot } from '../fleet/forum/view.js';
 import { inspectSeatStore } from '../bots/seats.js';
 import { readBusWorkFeed, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { ownerChatRoot, ownerReceiptDir, readOwnerChatReceipts } from './chat-owner-receipts.js';
@@ -83,6 +85,14 @@ export interface UnifiedBusStatusOptions {
    * runs here: quota evidence, live claims and node jobs stay with the
    * async `planSeatHandoffs` read. */
   seats?: { home?: string };
+  /** Fleet forum store root override for the `forum` section — the same
+   * `BusWorkMineOptions.forum.root` `work mine`'s forum section resolves;
+   * default `forumRoot()` (`ASHLR_FORUM_ROOT`, absolute-only, else
+   * `<ASHLR_HOME>/forum`). Only the file probe runs here: post contents,
+   * pending-work classification and wake delivery stay with the async
+   * forum reads. A relative override is refused like the board's — the
+   * probe never guesses a cwd-relative store. */
+  forum?: { root?: string };
   /** Peer bindings path override — the same `PeerBusOptions.bindings`
    * `peers list` and every authenticated peer verb resolves; default
    * `agentnetPaths().bindings` under `realHome()`. A `root` override does
@@ -568,6 +578,35 @@ export interface UnifiedBusStatus {
      * same null rule as the other pending counts. */
     pending: number | null;
   };
+  /** Fleet forum store (`forum.json` under the forum root —
+   * `forumRoot()`'s `ASHLR_FORUM_ROOT`/`<ASHLR_HOME>/forum` resolution or
+   * the probe's `forum.root` override — the same root `work mine`'s forum
+   * section, `phm forum read|commitments` and the unified inbox forum
+   * source read) behind those reads' forum obligations — commitments,
+   * proposals, review-requests and mentions that outlive their minutes-
+   * long `forum.mention` bus wakes. Read by `inspectForumStore`, the
+   * synchronous counterpart of the `readState` validation every forum
+   * consumer runs, so a corrupt or otherwise unreadable store is named
+   * here instead of leaving status green while `work mine`'s forum
+   * section reports `forum-store-unreadable` and the unified inbox forum
+   * source reports unavailable. Counts only — retained posts, threads,
+   * channels and wake-log rows, never post bodies, payloads, mentions,
+   * principals or paths; a field `readState` does not validate reports
+   * null rather than a guessed count. */
+  forum: {
+    source: 'missing' | 'available' | 'unavailable';
+    /** Retained forum posts; 0 on a verified-missing store, null when
+     * unreadable or the field is not a verified array. */
+    posts: number | null;
+    /** Retained forum threads under the same per-field rule as `posts`. */
+    threads: number | null;
+    /** Retained forum channels — verified by the `readState` check
+     * itself, so null only when the store state is unknown. */
+    channels: number | null;
+    /** Retained forum wake-log rows under the same per-field rule as
+     * `posts`. */
+    wakes: number | null;
+  };
   /** Channel adapter registry (`listChannelRegistry`, the same read
    * `agents bus channels list`, `agents bus channels test` and the
    * comms-agent adapter probe serve) behind every channel-addressed send's
@@ -648,6 +687,26 @@ function probeBusBoard(options: UnifiedBusStatusOptions): UnifiedBusStatus['boar
   }
   return { source: 'available', threads: summary.threads, tasks: summary.tasks,
     pendingDeliveries: summary.pendingDeliveries, claims };
+}
+
+/** The forum probe: `forum.json` under the same root resolution
+ * `work mine`'s forum section and the unified inbox forum source apply —
+ * the probe's `forum.root` override when absolute, else `forumRoot()`'s
+ * `ASHLR_FORUM_ROOT`/`<ASHLR_HOME>/forum` locator — read by
+ * `inspectForumStore`, the synchronous counterpart of the `readState`
+ * validation those consumers run. A relative override or an
+ * unresolvable env root reports unavailable rather than guessing a
+ * cwd-relative or absent store; a throwing inspector keeps its own
+ * unavailable verdict so one section cannot hide another's. */
+function probeForumStore(options: UnifiedBusStatusOptions): UnifiedBusStatus['forum'] {
+  const unavailable: UnifiedBusStatus['forum'] =
+    { source: 'unavailable', posts: null, threads: null, channels: null, wakes: null };
+  const override = options.forum?.root;
+  if (override !== undefined && !isAbsolute(override)) return unavailable;
+  let root: string;
+  try { root = override ?? forumRoot(); }
+  catch { return unavailable; }
+  return inspectForumStore(root);
 }
 
 const PEER_INBOX_UNAVAILABLE: UnifiedBusStatus['peerInbox'] =
@@ -1172,6 +1231,20 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
     orgOutbox = { source: 'unavailable', pending: null };
   }
 
+  // The fleet forum store behind `work mine`'s forum section, `phm forum
+  // read|commitments` and the unified inbox forum source — the one
+  // pending-work store the probe used to leave unreported, so a sick
+  // forum.json left status green while those reads reported unavailable.
+  // `inspectForumStore` applies the same `readState` validation those
+  // consumers run; its own try keeps a throwing probe from hiding the
+  // channel verdict or vice versa.
+  let forum: UnifiedBusStatus['forum'];
+  try {
+    forum = probeForumStore(options);
+  } catch {
+    forum = { source: 'unavailable', posts: null, threads: null, channels: null, wakes: null };
+  }
+
   // The channel adapter registry behind every channel-addressed send's
   // delivery decision — `agents bus channels list`/`test` answer it on a
   // separate dispatch path, so the health probe names it here too: which
@@ -1198,5 +1271,5 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   // fail-closed rule the send path itself applies.
   const sendGate = probeLocalWriteGate();
 
-  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, workerHandoffs, contextReplies, sessionHandoffs, fleetCoordination, orgOutbox, channels, sendGate };
+  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, workerHandoffs, contextReplies, sessionHandoffs, fleetCoordination, orgOutbox, forum, channels, sendGate };
 }

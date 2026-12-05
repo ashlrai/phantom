@@ -3039,7 +3039,7 @@ coordinates scope only — holding one never permits a merge, a push, or
 spending, and the claimed body is still untrusted data, never executed.
 
 **Status.** `phm agents bus status [--json]` is a read-only probe of the
-twenty-three dependencies every verb above touches plus the outbound send
+twenty-six dependencies every verb above touches plus the outbound send
 gate every write verb passes through: the message store (retained/live/expired
 counts against its caps through the same tolerant inspection every sibling
 bus read runs — one damaged retained row is skipped and counted in
@@ -3244,7 +3244,20 @@ bus cannot see staffing changes it never received (`source` plus a
 `pending` count of distinct events the apply pass would post — the same
 pending count the unified inbox reports; 0 on a verified-missing store
 or a fully delivered ledger, null when unreadable, never role ids,
-actors, revisions, proposals or bodies), the channel adapter
+actors, revisions, proposals or bodies), the fleet forum store
+`forum.json` under the forum root (`forumRoot()`'s
+`ASHLR_FORUM_ROOT`/`<ASHLR_HOME>/forum` resolution or the probe's
+`forum.root` override) that `work mine`'s forum section, `phm forum
+read|commitments` and the unified inbox forum source read — the one
+pending-work store the probe used to leave unreported, so a corrupt or
+otherwise unreadable store is named here instead of leaving status green
+while those reads report unavailable (`source` plus retained `posts`,
+`threads`, `channels` and `wakes` counts through `inspectForumStore`,
+the synchronous counterpart of the `readState` validation those consumers
+run; a field `readState` does not validate reports null rather than a
+guessed count; 0 counts on a verified-missing store, null when
+unreadable, never post bodies, payloads, mentions, principals or paths),
+the channel adapter
 registry `listChannelRegistry` reads — the same projection `agents bus
 channels list`, `agents bus channels test` and the comms-agent adapter
 probe serve — behind every channel-addressed send's delivery decision

@@ -1449,6 +1449,9 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         `fleetCoordination ${result.fleetCoordination.source} messages=${result.fleetCoordination.messages ?? unknown} ` +
           `proposals=${result.fleetCoordination.proposals ?? unknown} returns=${result.fleetCoordination.returns ?? unknown}`,
         `orgOutbox ${result.orgOutbox.source} pending=${result.orgOutbox.pending ?? unknown}`,
+        `forum ${result.forum.source} posts=${result.forum.posts ?? unknown} ` +
+          `threads=${result.forum.threads ?? unknown} channels=${result.forum.channels ?? unknown} ` +
+          `wakes=${result.forum.wakes ?? unknown}`,
         `channels ${result.channels.adapters === null ? 'unavailable' : result.channels.adapters.map(a =>
           `${a.id}=${a.adapterRegistered ? (a.healthy === 'unknown' ? 'unknown' : a.healthy ? 'ok' : 'down') : 'no-adapter'}`).join(' ')}`,
         `sendGate ${result.sendGate.state} kill=${result.sendGate.kill.state}:${result.sendGate.kill.reason} ` +

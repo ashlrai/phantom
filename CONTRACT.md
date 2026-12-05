@@ -6722,7 +6722,7 @@ row per entry. With `--json`, `framed` accompanies the full
 log. The flag is available only on inbox reads.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
-read-only probe over the twenty-three dependencies the unified verbs touch — the
+read-only probe over the twenty-six dependencies the unified verbs touch — the
 message store (the tolerant `inspectBusInbox` read every sibling probe
 shares — one damaged retained row is skipped and counted in `skipped`
 rather than failing the whole section `unavailable` while `deadLetters`,
@@ -6899,7 +6899,17 @@ count of distinct `org.membership` events the apply pass would post — the
 same count the unified inbox reports, deduplicated on the stable event id
 repeated edits of one revision share; 0 on a verified-missing store or a
 fully delivered ledger, null when the store cannot be read or validated,
-never role ids, actors, revisions, proposals or bodies), the channel adapter
+never role ids, actors, revisions, proposals or bodies), the fleet forum
+store (`inspectForumStore` over `forum.json` under the forum root —
+`forumRoot()`'s `ASHLR_FORUM_ROOT`/`<ASHLR_HOME>/forum` resolution or the
+probe's absolute `forum.root` override, the same root `work mine`'s forum
+section, `phm forum read|commitments` and the unified inbox forum source
+read — the synchronous counterpart of the `readState` validation those
+consumers run; `source` plus retained `posts`, `threads`, `channels` and
+`wakes` counts, a field `readState` does not validate reporting null
+rather than a guessed count; 0 counts on a verified-missing store, null
+when unreadable, never post bodies, payloads, mentions, principals or
+paths), the channel adapter
 registry
 (`listChannelRegistry` over the process-local adapter table — the same
 read `agents bus channels list`, `agents bus channels test` and the
