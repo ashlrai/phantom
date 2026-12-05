@@ -110,6 +110,7 @@ export const FLEET_MCP_TOOL_NAMES: readonly string[] = Object.freeze([
   'fleet_imessage_path',
   'fleet_imessage_acks',
   'fleet_imessage_tasks',
+  'fleet_teammate_latency',
   'fleet_ci_resume_inputs',
   'fleet_ci_receipt_await',
   'fleet_ci_receipt_await_batch',

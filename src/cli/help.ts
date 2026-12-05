@@ -1084,7 +1084,11 @@ export function agentDocsText(): string {
   lines.push('ashlr_comms_imessage_tasks — the `phm fleet imessage-tasks`');
   lines.push('teammate task ledger (`fleet_imessage_tasks`) over MCP;');
   lines.push('read-only, jobId/peer/state/kind selectors, limit 1-100,');
-  lines.push('peer-reported results stay unverified.');
+  lines.push('peer-reported results stay unverified. Comms teammate latency:');
+  lines.push('ashlr_comms_teammate_latency — the `phm fleet teammate-latency`');
+  lines.push('reply-latency summary (`fleet_teammate_latency`) over MCP;');
+  lines.push('read-only, windowHours 1-168 and targetMinutes 1-120 only,');
+  lines.push('server-owned runs root, counts and minutes never text.');
   lines.push('Comms Slack evidence: ashlr_comms_slack_evidence — the durable');
   lines.push('per-thread Slack evidence bundle (`phm fleet slack-evidence`/');
   lines.push('`fleet_slack_evidence`) over MCP; read-only, server-owned roots,');
@@ -1096,6 +1100,11 @@ export function agentDocsText(): string {
   lines.push('Slack bridge report (`phm channels slack status`/`fleet_slack_status`)');
   lines.push('over MCP; read-only, no arguments, config.path stays a basename,');
   lines.push('unknown stays unknown, five-second bound.');
+  lines.push('Comms claim notices: ashlr_comms_claim_notices — the Slack');
+  lines.push('claim-notice delivery evidence (`phm fleet claim-notices`/');
+  lines.push('`fleet_claim_notices`) over MCP; read-only, no arguments, joins');
+  lines.push('the claim ledger to the send-store delivery word and unknown');
+  lines.push('stays unknown — a sent row is never delivery proof.');
   lines.push('Comms work state: ashlr_comms_work_state — the one reply-state');
   lines.push('read (`phm work state`/`phm channels reply-state`/`fleet_work_state`)');
   lines.push('over MCP; read-only, required id, thread dedup and per-store');
@@ -1104,6 +1113,10 @@ export function agentDocsText(): string {
   lines.push('work-board read (`ashlr fleet work-board`/`phm fleet work-board`/');
   lines.push('`fleet_work_board`) over MCP; read-only, the shared filter set,');
   lines.push('server-owned fleet root, honest coverage and matched totals.');
+  lines.push('Comms work trace: ashlr_comms_work_trace — the deep work-item');
+  lines.push('trace (`phm fleet work-trace --id`/`fleet_work_trace`) over MCP;');
+  lines.push('read-only, required id, per-source read states and coverage stay');
+  lines.push('honest.');
   lines.push('Comms status: ashlr_comms_status — the owner comms status read');
   lines.push('(`phm comms status`/`fleet_comms_status`) over MCP; read-only,');
   lines.push('no arguments, unknown stays unknown.');
