@@ -268,8 +268,10 @@ ending `unknown` — at least ten calls, four unknowns, half or more
 undecidable, across two distinct UTC days — splitting the unknowns into
 rows that carried no model answer (every attempt failed before a reply
 arrived) and rows a model answered `unknown` (it could not pick from
-the offered options), with the contract's retry tally and answering-model
-counts quoted as recorded. `session.ended`/`usage` rows feed the
+the offered options), with the contract's retry tally, answering-model
+counts and the answered calls' recorded confidence (mean and lowest,
+over non-"unknown" rows only — the contract finishes every "unknown"
+verdict at 0) quoted as recorded. `session.ended`/`usage` rows feed the
 `sessionOutcomeBacklogItems` fold
 (`src/core/improve/session-outcome-backlog.ts`), which emits an item when
 one agent's in-window ended sessions keep ending `failure`/`abandoned` —

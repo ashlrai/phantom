@@ -33,6 +33,13 @@
  * discoverBacklog, so `phm improve discover` and the scheduler's
  * autoDiscover queue it exactly like the sibling feeds beside it.
  *
+ * Beyond the unknown recurrence bars the fold also tallies the answered
+ * calls' recorded `confidence` — the decide contract finishes every
+ * "unknown" verdict at 0, so the reading lives on answered rows only —
+ * and quotes its mean and lowest value in each prompt: the model's own
+ * certainty in the option it picked, evidence for whether a use's
+ * answers are confident picks or guesses.
+ *
  * Honesty rules, same as every other backlog source:
  *  - Read-only. The journal is read once through readLedgerTail's bounded
  *    no-follow tail at TELEMETRY_JOURNAL_MAX_BYTES — the same bound and
@@ -171,6 +178,19 @@ export interface DecisionCell {
   retries: number;
   /** Retried rows that still ended "unknown". */
   unknownRetries: number;
+  /**
+   * Answered (non-"unknown") calls — the rows that carry a real
+   * confidence reading. The decide contract finishes every "unknown"
+   * verdict at confidence 0, so the field is folded over answered calls
+   * only: it is the model's own recorded certainty in the option it
+   * picked, quoted so a surface whose answers are guesses reads
+   * differently from one whose answers are confident.
+   */
+  answered: number;
+  /** Sum of the recorded `confidence` over answered calls, for the prompt's mean. */
+  confidenceSum: number;
+  /** Lowest recorded `confidence` over answered calls; null when none answered. */
+  confidenceMin: number | null;
   /** Distinct UTC days the calls fall on. */
   days: Set<string>;
   firstSeen: string;
@@ -239,7 +259,8 @@ export function foldDecisionEvents(
     if (cell === undefined) {
       cell = {
         use, calls: 0, unknowns: 0, unknownNoModel: 0, noModel: 0,
-        retries: 0, unknownRetries: 0, days: new Set<string>(),
+        retries: 0, unknownRetries: 0, answered: 0, confidenceSum: 0, confidenceMin: null,
+        days: new Set<string>(),
         firstSeen: iso, lastSeen: iso, maxMs: null, optionsSum: 0,
         models: new Map(), modelOverflow: 0,
       };
@@ -249,6 +270,11 @@ export function foldDecisionEvents(
     cell.optionsSum += e.options;
     const unknown = e.choice === 'unknown';
     if (unknown) cell.unknowns += 1;
+    else {
+      cell.answered += 1;
+      cell.confidenceSum += e.confidence;
+      cell.confidenceMin = cell.confidenceMin === null ? e.confidence : Math.min(cell.confidenceMin, e.confidence);
+    }
     const model = e.model;
     const hasModel = model !== undefined && model !== '';
     if (!hasModel) {
@@ -334,6 +360,11 @@ function breakdownText(cell: DecisionCell): string {
   }
   const avgOptions = cell.calls > 0 ? Math.round((cell.optionsSum / cell.calls) * 10) / 10 : 0;
   parts.push(`the calls offered an average of ${avgOptions} option(s)`);
+  if (cell.answered > 0 && cell.confidenceMin !== null) {
+    const mean = Math.round((cell.confidenceSum / cell.answered) * 100) / 100;
+    const lowest = Math.round(cell.confidenceMin * 100) / 100;
+    parts.push(`${cell.answered} answered call(s) recorded mean confidence ${mean} (lowest ${lowest}) — the model's own certainty in the option it picked, quoted as recorded`);
+  }
   if (cell.maxMs !== null) parts.push(`longest recorded decision ${Math.round(cell.maxMs)} ms`);
   return parts.join('; ') + '.';
 }
