@@ -190,12 +190,23 @@ describe('group bus', () => {
     expect(ids(fromClaude)).toEqual(['r1', 'r4']);
     expect(countGroupExchangeMatches('team', 'work', 'codex', 0,
       row => row.envelope.from === 'claude', at)).toEqual({ status: 'ok', matched: 2, skipped: 0 });
-    // The count starts at the page's own cursor like countGroupMatches — and
-    // peer ids collect only forward from it, so r1's citation to m1 (at the
-    // cursor) no longer resolves while r4's citation to the later d1 does.
+    // The count starts at the page's own cursor like countGroupMatches, but
+    // peer ids still collect across the whole retained history ahead of each
+    // row — the same rule agents bus channel read --with applies — so r1's
+    // citation to m1 (at the cursor) resolves while r5's citation to the
+    // later m-later stays a forward citation and never matches.
     const first = page.messages[0];
     if (first === undefined) throw new Error('expected a row');
-    expect(countGroupExchangeMatches('team', 'work', 'codex', first.cursor, undefined, at)).toEqual({ status: 'ok', matched: 2, skipped: 0 });
+    expect(countGroupExchangeMatches('team', 'work', 'codex', first.cursor, undefined, at)).toEqual({ status: 'ok', matched: 3, skipped: 0 });
+    // The page read applies the same whole-history rule: resuming at m1's
+    // cursor still resolves r1's citation to the peer post the earlier page
+    // consumed — the forward-only scan dropped it.
+    const resumed = subscribeGroupExchange('team', 'work', 'codex', first.cursor, 100, at);
+    expect(ids(resumed)).toEqual(['r1', 'r4', 'm-later']);
+    if (resumed.status !== 'ok') throw new Error('read failed');
+    const plainResumed = subscribeGroup('team', 'work', first.cursor, 100, at);
+    if (plainResumed.status !== 'ok') throw new Error('read failed');
+    expect(resumed.nextCursor).toBe(plainResumed.nextCursor);
     // A peer ref resolving to no identity keeps exact-label matching: 'agent:codex'
     // is a different label than 'codex' without a registry.
     expect(ids(subscribeGroupExchange('team', 'work', 'agent:codex', 0, 100, at))).toEqual([]);
