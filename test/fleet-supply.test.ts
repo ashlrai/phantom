@@ -67,7 +67,9 @@ describe('fleetSupply', () => {
     for (const read of [async () => null, async () => { throw new Error('EACCES'); }]) {
       const r = await fleetSupply(read, now);
       expect(r).toMatchObject({ known: false, batches: 'unknown' });
-      expect(formatSupply(r)).toBe('unknown (metrics unreadable)');
+      // The unknown verdict stays honest — and names the --contributor mode
+      // that lists pickable work on a machine with no fleet to report.
+      expect(formatSupply(r)).toBe('unknown (metrics unreadable). For open starter work an outside contributor can pick up, run `phm fleet supply --contributor`');
     }
   });
 });
@@ -98,7 +100,7 @@ describe('cmdFleetSupply', () => {
     await cmdFleetSupply(['--json'], async () => null, now);
     expect(JSON.parse(log.mock.calls[0]![0])).toMatchObject({ known: false, batches: 'unknown' });
     await cmdFleetSupply([], async () => null, now);
-    expect(log.mock.calls[1]![0]).toBe('unknown (metrics unreadable)');
+    expect(log.mock.calls[1]![0]).toBe('unknown (metrics unreadable). For open starter work an outside contributor can pick up, run `phm fleet supply --contributor`');
   });
 
   it('prints help and rejects bad arguments with 2', async () => {
