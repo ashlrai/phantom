@@ -1097,6 +1097,23 @@ field (`ok`, `known`, `dryRun`, `queue_wait`, per-action counts) and a
 constant `MERGEQ_RETRY` line; a sweep failure reports `ok:false` and never
 fails the cycle.
 
+The same ledger then feeds the gate-times fold (`syncGateTimes` in
+[`gate-times.ts`](../src/core/drive/gate-times.ts)): each hub-repo PR's
+once-per-PR `queued` → `checks_passed` span — the merge queue's
+required-check gate, the stage `phm fleet merge-latency` names "required
+checks are queued to checks_passed" — becomes one `gateTimeRow` in
+`gate-times.jsonl` beside the events ledger, the journal the merge-bisect
+backlog's slow-gate and gate-latency-regression items read. Rows carry no
+repo column, so only the hub repository's PRs fold (both hub labels count);
+other repos' queue latency stays in merge-events.jsonl where the repo
+label exists. A PR needs both boundaries with `checks_passed` at or after
+`queued` — a still-waiting, dequeued-early or already-green PR records
+nothing — and a PR already carrying a row is skipped, so the fold is
+idempotent. A `--dry-run` cycle reports `wouldAppend` without writing,
+`--no-events` skips the fold, and the result lands in the summary's
+`gateTimes` field with a constant `MERGEQ_GATE_TIMES` line; a fold failure
+reports `ok:false` and never fails the cycle.
+
 Within each repository, ready PRs enter the queue before branch updates and
 conflict resolution. Each group keeps PR-number order; already queued PRs
 keep auto-merge armed unless eligible for timed recovery. The offline scheduling
