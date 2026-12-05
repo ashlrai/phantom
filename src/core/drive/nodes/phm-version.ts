@@ -73,12 +73,26 @@ export interface SelfUpdatePlan {
  * the build they joined under — there is no witness ordering to preserve. */
 export type SelfUpdateTopology = 'pool' | 'standalone';
 
-interface ViewedNode { nodeId: string; live: boolean; caps: string[]; slots?: number }
+interface ViewedNode { nodeId: string; live: boolean; caps: string[]; slots?: number; owners?: string[]; session?: number }
+
+/** The advertised-profile fields a rejoin hint restores — the same pieces
+ * `phm node join` takes. Injected rather than imported because the canonical
+ * formatter (joinHintCommand) lives in commands.ts, which already imports
+ * this module for isVersionCap; a direct import would cycle. */
+export interface SelfUpdateRejoinNode { nodeId: string; owners?: string[]; caps: string[]; slots?: number }
+
+export interface SelfUpdateOptions {
+  /** Renders the profile-restoring `phm node join` command for one drifted
+   * node (joinHintCommand in the CLI). Without it the step falls back to the
+   * bare `--owner <scope>` skeleton — honest, but the operator must add the
+   * caps and slots the node last advertised themselves. */
+  rejoin?: (node: SelfUpdateRejoinNode) => string;
+}
 
 /** Pure: reports drift from viewed nodes against a target build. Never touches a node.
  * `topology` picks the rejoin wording in steps: a pool's witness ordering does
  * not exist on a standalone registry, where every node re-joins this host. */
-export function planNodeSelfUpdate(nodes: readonly ViewedNode[], target: string | null, topology: SelfUpdateTopology = 'pool'): SelfUpdatePlan {
+export function planNodeSelfUpdate(nodes: readonly ViewedNode[], target: string | null, topology: SelfUpdateTopology = 'pool', opts: SelfUpdateOptions = {}): SelfUpdatePlan {
   // An empty scope has no reporting nodes at all, so drift is unmeasured —
   // never the "no drift" verdict a matching pool earns. Name the join that
   // creates the first node, the same first-run pointer `phm node status` prints.
@@ -106,6 +120,23 @@ export function planNodeSelfUpdate(nodes: readonly ViewedNode[], target: string 
   const rejoinNote = topology === 'standalone'
     ? 'they report again after they re-join'
     : 'they report again after their next worker join';
+  // A standalone re-join is not a formality: `phm node join` replaces the whole
+  // advertised profile, so a bare repeat would drop explicit --caps and the
+  // --slots bound the node last advertised — and a live session refuses the
+  // join outright. Each drifted node therefore gets its own step naming the
+  // profile-restoring command (owners, caps and slots back; the phm-<version>
+  // cap re-derives from the running build) and, while the session is live,
+  // the leave that must end it first.
+  const viewed = new Map(nodes.map(n => [n.nodeId, n]));
+  const rejoinStep = (id: string): string => {
+    const src = viewed.get(id);
+    const hint = src !== undefined && opts.rejoin !== undefined ? opts.rejoin(src)
+      : `phm node join --node ${id} --owner <scope>`;
+    if (src?.live !== true) return `  node ${id}: ${hint}`;
+    return src.session === undefined
+      ? `  node ${id} (live — end its session first): ${hint}`
+      : `  node ${id} (live — end it first: \`phm node leave --node ${id} --session ${src.session}\`): ${hint}`;
+  };
   const steps = comparable === null ? [
     'Plan only: this command never updates, restarts or edits any node.',
     target === null
@@ -115,7 +146,8 @@ export function planNodeSelfUpdate(nodes: readonly ViewedNode[], target: string 
   ] : drifted.length ? topology === 'standalone' ? [
     'Plan only: this command never updates, restarts or edits any node.',
     'Update this machine\'s Phantom install through its normal install path (reviewed build, no copied credentials) — every node in this registry runs on this host.',
-    'Then re-run `phm node join` for each drifted node so it advertises the new build; a repeat join reuses its stored profile.',
+    'Then re-join each drifted node so it advertises the new build — a re-join replaces the advertised profile, so each command keeps the owners, caps and slots the node last advertised; a live session must end first (the leave its `phm node status` line names, or let it expire):',
+    ...drifted.map(rejoinStep),
     'Re-run this plan: a node reports its version again only after it re-joins; "unreported" means it predates version reporting or has not joined.',
   ] : [
     'Plan only: this command never updates, restarts or edits any node.',

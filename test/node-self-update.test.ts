@@ -92,6 +92,26 @@ describe('node phm version reporting and drift plan', () => {
     expect(steps).toContain('re-join');
     expect(steps).not.toContain('worker join');
   });
+  it('names each drifted node\'s profile-restoring rejoin and the live-session leave on standalone', () => {
+    // A bare `phm node join` replaces the advertised profile, so the plan must
+    // hand the operator the command that keeps owners, caps and slots — and a
+    // live session refuses the join until it ends.
+    const plan = planNodeSelfUpdate([
+      { nodeId: 'n1', live: true, session: 7, caps: ['codex', 'phm-3.30.20'], slots: 4, owners: ['ashlr', 'ops'] },
+      { nodeId: 'n2', live: false, caps: ['phm-3.30.20'], owners: ['ashlr'] },
+    ], '3.30.34', 'standalone',
+      { rejoin: n => `phm node join --node ${n.nodeId} --owner ${(n.owners ?? []).join(',')} --caps ${n.caps.filter(c => !c.startsWith('phm-')).join(',')} --slots ${n.slots ?? '-'}` });
+    expect(plan.drifted).toEqual(['n1', 'n2']);
+    expect(plan.steps).toContain('  node n1 (live — end it first: `phm node leave --node n1 --session 7`): phm node join --node n1 --owner ashlr,ops --caps codex --slots 4');
+    expect(plan.steps).toContain('  node n2: phm node join --node n2 --owner ashlr --caps  --slots -');
+    const text = plan.steps.join('\n');
+    expect(text).toContain('replaces the advertised profile');
+    expect(text).not.toContain('reuses its stored profile');
+  });
+  it('falls back to the owner-scope skeleton when no rejoin hint is injected', () => {
+    const plan = planNodeSelfUpdate([node('n1', ['phm-3.30.20'])], '3.30.34', 'standalone');
+    expect(plan.steps).toContain('  node n1 (live — end its session first): phm node join --node n1 --owner <scope>');
+  });
 });
 
 describe('phm node self-update', () => {
@@ -169,6 +189,26 @@ describe('phm node self-update', () => {
     expect(text).toContain('phm node join');
     expect(text).not.toContain('primary and backup');
     expect(text).not.toContain('worker join');
+  });
+  it('prints each drifted node\'s profile-restoring rejoin command on standalone', async () => {
+    const out: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+    vi.spyOn(console, 'error').mockImplementation((s: string) => { out.push(s); });
+    const nodesFn = vi.fn(async () => [
+      { ...node('n1', ['codex', 'phm-3.30.20'], 4), session: 7 },
+      node('n2', ['phm-3.30.20']),
+    ]);
+    const code = await cmdNodeSelfUpdate(['--owner', 'ashlr'], { nodes: nodesFn, localVersion: () => '3.30.34', topology: 'standalone' });
+    expect(code).toBe(0);
+    const text = out.join('\n');
+    // joinHintCommand restores the advertised profile — owners, caps minus the
+    // version stamp join re-derives, and the slot bound — with the standalone
+    // --watch keep-alive; the live node's leave names its session.
+    expect(text).toContain('phm node join --node n1 --owner ashlr --caps codex --slots 4 --watch');
+    expect(text).toContain('phm node leave --node n1 --session 7');
+    // n2 advertises only the version stamp: no work caps or slots to restore.
+    expect(text).toContain('phm node join --node n2 --owner ashlr --watch');
+    expect(text).not.toContain('reuses its stored profile');
   });
   it('returns a fixed error when the registry cannot be read', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
