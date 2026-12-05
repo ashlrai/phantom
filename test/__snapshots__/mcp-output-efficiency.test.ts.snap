@@ -569,6 +569,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_agent_bus_mesh",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_fleet_coordination_board",
       "safety": "read",
     },
@@ -5912,6 +5916,14 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_status",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_mesh",
   },
   {
     "inputSchema": {
