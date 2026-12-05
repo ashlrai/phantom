@@ -117,6 +117,74 @@ describe('missing --owner names the store scopes or the join', () => {
   });
 });
 
+describe('read verbs default --owner to the store\'s one known scope', () => {
+  // The single-machine contributor joins once under one scope, then every
+  // status/list/result would re-type it: with exactly one scope known there
+  // is nothing to guess, so the read verbs resolve it. Writes keep the
+  // refusal — a defaulted scope could file work under the wrong owner's
+  // queue — and multi-scope, empty and unreadable stores are unchanged.
+  function singleScopeStore(): { store: MemoryStore; nodes: DriveNodes } {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes);
+    executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes);
+    return { store, nodes };
+  }
+
+  it('status and list read the one known scope with no --owner', () => {
+    const { nodes } = singleScopeStore();
+    for (const verb of ['status', 'list'] as const) {
+      const out = executeNodeFleet(verb, [], nodes);
+      expect(out['owners'], verb).toEqual(['acme']);
+      expect((out['nodes'] as { nodeId: string }[]).map(n => n.nodeId), verb).toEqual(['box']);
+      expect((out['jobs'] as { id: string }[]).map(j => j.id), verb).toEqual(['j1']);
+    }
+  });
+
+  it('result reads the one known scope with no --owner', () => {
+    const { nodes } = singleScopeStore();
+    const out = executeNodeFleet('result', ['--job', 'j1'], nodes);
+    expect(out).toMatchObject({ jobId: 'j1', state: 'pending' });
+    // A job outside the scope still answers absent — the default scopes the
+    // read exactly as an explicit --owner acme would.
+    executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme'], nodes);
+    expect(executeNodeFleet('result', ['--job', 'j2'], nodes)).toMatchObject({ jobId: 'j2', state: 'pending' });
+  });
+
+  it('an explicit --owner still wins and still validates on the read verbs', () => {
+    const { nodes } = singleScopeStore();
+    // A scope the store does not know reads empty with the known-scopes hint,
+    // exactly as before the default existed.
+    const out = executeNodeFleet('status', ['--owner', 'typo'], nodes);
+    expect(out['owners']).toEqual(['typo']);
+    expect(out['nodes']).toEqual([]);
+    const bad = failure(() => executeNodeFleet('status', ['--owner', 'bad id'], nodes));
+    expect(bad).toMatchObject({ code: 'bad-owner', exit: 2 });
+  });
+
+  it('writes keep the refusal on a single-scope store', () => {
+    const { nodes } = singleScopeStore();
+    for (const verb of ['enqueue', 'withdraw', 'join'] as const) {
+      const args = verb === 'join' ? ['--node', 'third'] : ['--job', 'j9'];
+      const err = failure(() => executeNodeFleet(verb, args, nodes));
+      expect(err, verb).toMatchObject({ code: 'missing-flag', message: '--owner is required.' });
+      expect(err.fix, verb).toContain('this store knows: acme');
+    }
+  });
+
+  it('a second known scope restores the refusal on the read verbs', () => {
+    const { nodes } = singleScopeStore();
+    executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'other'], nodes);
+    for (const verb of ['status', 'list'] as const) {
+      const err = failure(() => executeNodeFleet(verb, [], nodes));
+      expect(err, verb).toMatchObject({ code: 'missing-flag', message: '--owner is required.' });
+      expect(err.fix, verb).toContain('this store knows: acme, other');
+    }
+    const result = failure(() => executeNodeFleet('result', ['--job', 'j1'], nodes));
+    expect(result).toMatchObject({ code: 'missing-flag', message: '--owner is required.' });
+  });
+});
+
 describe('an --owner the store does not know names the scopes it does', () => {
   async function statusText(store: MemoryStore, args: string[]): Promise<string> {
     const lines: string[] = [];
