@@ -4222,6 +4222,7 @@ import { nightlyRetroBacklogItems } from './nightly-retro-backlog.js';
 import { spendBudgetBacklogItems } from './spend-budget-backlog.js';
 import { telemetryQualityBacklogItems } from './telemetry-quality-backlog.js';
 import { telemetryCaptureBacklogItems } from './telemetry-capture-backlog.js';
+import { telemetryFieldBacklogItems } from './telemetry-field-backlog.js';
 import { toolCalledBacklogItems } from './tool-called-backlog.js';
 import { decisionBacklogItems } from './decision-backlog.js';
 import { sessionOutcomeBacklogItems } from './session-outcome-backlog.js';
@@ -8707,6 +8708,34 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // items, and only the fleet's own repository inherits the items since
   // the journal describes this install's agents.
   await feed('sessionOutcomeBacklogItems', () => sessionOutcomeBacklogItems({ repo }));
+
+  // Agent-quality telemetry scored-field coverage (same
+  // $ASHLR_HOME/metrics/events.jsonl journal): the sibling feeds read
+  // the journal at kind granularity — which event families record at
+  // all, which agents' shipped PRs score poorly, which tools and
+  // decision uses recur adverse — but a kind can be fully wired while
+  // individual scored fields inside it never arrive. Every optional
+  // PrRef field is stamped conditionally on its own evidence fold, so
+  // "pr.merged rows exist" says nothing about whether the fields
+  // scoring.ts's significance()/quality() and rollup()'s shipped gate
+  // consume ever appear — and coverageDelta has no stamping producer
+  // anywhere in src/, leaving quality()'s coverage term as dead scored
+  // schema (telemetryFieldBacklogItems below). The feed tallies the
+  // consumed optional fields across the scored population — deployed
+  // pr.merged rows deduped per owner/repo#number exactly as rollup()'s
+  // shipped set applies them — and emits one item naming the consumed
+  // fields with zero stamps, with per-field consumer guidance so the
+  // session can classify each absence (dead scored schema vs an
+  // evidence source that never fired on this install). Rows count only
+  // under recordEvent's own validInput contract via the sibling fold's
+  // shared parser, the item needs at least TELEMETRY_FIELD_MIN_SCORED
+  // distinct scored merges before a never-stamped field means
+  // anything, a missing or non-'read' journal yields nothing (journal
+  // health belongs to the sibling quality feed), a truncated tail is
+  // stated as unknown-beyond-the-tail, and only the fleet's own
+  // repository inherits the item since the journal describes this
+  // install's agents.
+  await feed('telemetryFieldBacklogItems', () => telemetryFieldBacklogItems({ repo }));
 
   // Merge-day measurement journal: `node scripts/merge-queue-loop.mjs
   // metrics` appends one fleet.merged-per-day.v1 row per repo per run to

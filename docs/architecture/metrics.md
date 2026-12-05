@@ -271,7 +271,20 @@ summed separately) only on the exact `(sessionId, ts)` attempt pair when
 both sides are unique, so spend-on-outcome is quoted
 only where the pairing is unambiguous and uncovered sessions read as
 unknown, never zero. Journal health and contract-corrupt rows stay the
-sibling `telemetryQualityBacklogItems` feed's items.
+sibling `telemetryQualityBacklogItems` feed's items. The same journal's
+field level feeds `telemetryFieldBacklogItems`
+(`src/core/improve/telemetry-field-backlog.ts`): over the scored
+population — deployed `pr.merged` rows deduplicated per
+`owner/repo#number` exactly as `rollup()`'s shipped set applies them —
+it tallies which consumed optional `PrRef` fields appear on at least
+one scored merge and emits an item naming the consumed fields with
+zero stamps. Every field is stamped conditionally on its own evidence
+fold, so a kind being wired says nothing about whether its scored
+fields arrive; `coverageDelta` is the standing example — no producer
+anywhere stamps it, so `quality()`'s coverage-gain term is dead scored
+schema until an honest coverage-delta producer lands or the term is
+retired. `files` is deliberately outside the tracked set: producers
+stamp it but no scoring or fold reader consumes the count.
 
 ## 3. PR scoring (lightweight, non-constraining)
 
