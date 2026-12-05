@@ -718,6 +718,7 @@
 /test/improve-friction-flag-backlog.test.ts @masonwyatt23
 /test/improve-friction-item-backlog.test.ts @masonwyatt23
 /test/improve-gap-proposal-backlog.test.ts @masonwyatt23
+/test/improve-gate-latency-backlog.test.ts @masonwyatt23
 /test/improve-gateway-activity-backlog.test.ts @masonwyatt23
 /test/improve-gateway-shadow-backlog.test.ts @masonwyatt23
 /test/improve-generator-yield-backlog.test.ts @masonwyatt23

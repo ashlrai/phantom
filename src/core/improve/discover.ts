@@ -31,6 +31,12 @@
  *     metrics/local-gate.jsonl and `phm fleet vitals` folds
  *     (localGateBacklogItems below), so a gate step that keeps killing
  *     workers' diffs reaches the backlog instead of sitting in a report;
+ *   - the same ledger's wall-time regressions: the per-step and total
+ *     `seconds` every report records but the failure fold discards —
+ *     a step or the whole gate whose median duration keeps growing
+ *     across the retained window (gateLatencyBacklogItems below), so a
+ *     slowing merge-critical path reaches the backlog instead of only
+ *     showing as the newest report's total in `phm fleet vitals`;
  *   - the pass^k eval's regression alerts: the task, pass^k and dimension
  *     regressions the nightly golden-set eval journals to
  *     ~/.ashlr/eval/passk/alerts.jsonl (passkAlertBacklogItems below), so a
@@ -4010,6 +4016,7 @@ import type { Proposal } from './loop.js';
 import { nightlyLearningBacklogItems } from './nightly-backlog.js';
 import { fleetPolicyBacklogItems } from './policy-backlog.js';
 import { localGateBacklogItems } from './gate-backlog.js';
+import { gateLatencyBacklogItems } from './gate-latency-backlog.js';
 import { localFleetBacklogItems } from './local-fleet-backlog.js';
 import { mirrorStateBacklogItems } from './mirror-state-backlog.js';
 import { cosReconcileBacklogItems } from './cos-reconcile-backlog.js';
@@ -4402,6 +4409,16 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // healthy-only evidence bar: a missing, unreadable or partially corrupt
   // ledger yields no items.
   await feed('localGateBacklogItems', () => localGateBacklogItems({ repo }));
+
+  // Local-gate ledger wall time: the same ledger's per-step and total
+  // `seconds` fields — which readLocalGateEvidence validates but its
+  // failure fold discards — become backlog items when a step's or the
+  // whole gate's median duration keeps growing across the retained
+  // window. Until now the timing half only surfaced as the newest
+  // report's total in `phm fleet vitals`, a report someone had to run
+  // and read; same healthy-only evidence bar and the same fleet-repo
+  // gate as the failure fold beside it.
+  await feed('gateLatencyBacklogItems', () => gateLatencyBacklogItems({ repo }));
 
   // Chief-of-staff reconcile ledger: manual resolutions of reply sends that
   // ended 'uncertain' or stale 'sending' become backlog items too — until
