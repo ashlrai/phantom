@@ -113,7 +113,13 @@ re-join — and a check that could not complete (`unknown`) or found no binary
 the plain caps list there too. `phm nodes` applies the same
 check to this computer's row (`unverified caps <cap>`), including under
 `--can-take`; a peer's caps are checked on that computer by `phm nodes doctor`,
-never against this machine's filesystem.
+never against this machine's filesystem. `phm node status` and
+`phm node list` also tag a node whose caps carry only the `phm-<version>`
+build stamp — or none — with `no work lanes: only jobs with no --requires
+route here`: the stamp is a real requirement a job can name, but it is not a
+lane, so a bare join on a machine with no provider sign-in reads as serving
+nothing until `--caps` or a sign-in advertises one. The `--json` view's
+`lanes` field already reports the advertised caps minus the stamp.
 Capability names are open, not a fixed list: a job's `--requires` is matched
 against the caps a node advertises, so name the agent CLIs this computer can
 run — `codex`, `claude`, `aider`, `gemini`, `copilot`, `goose`, `droid` and the
