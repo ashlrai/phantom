@@ -142,9 +142,17 @@ tolerant lane-column read. `readyMarketLine(line, routerQueue?)`
 report expose `ready`, `filler`, and `real` as nullable counts and
 `open_rows`. An empty snapshot yields numeric zeroes.
 The optional `market` argument carries the dispatcher's market inputs
-(`slots`, `models`, `budget`, `adaptive`, `hold`, `routerQueue`, `nowMs` —
+(`slots`, `models`, `budget`, `adaptive`, `hold`, `routerQueue`,
+`batchSessions`, `claudeRecoveries`, `resourceLive`, `nowMs` —
 the same `UnfedMarketInputs` shape `phm fleet unfed` reads); `nowMs` defaults
-to `now` so adaptive.json freshness is judged against the same instant. When
+to `now` so adaptive.json freshness is judged against the same instant. The
+three gate inputs replay dispatchd's post-`lane_view` per-destination
+writers: `bin/batch-sessions.json` scopes the `devin_scope_unavailable`
+rejection, `queue/claude-recoveries.json` excludes active recovery children
+from `claude`/`claude-api`/metered lanes as `claude_recovery_lane_excluded`,
+and `state/resource-live.json` decides whether an API lane's advertised
+`included` cost class survives the promo rewrite to `metered` (which then
+records `metered_api_opt_in_required` for rows without the opt-in). When
 `queue/slots.json` parses, each starved lane also exposes `blocked`, a tally
 of the work-market reason codes `derivedRowCodes` records for that lane's own
 market-hinted ready rows (never lane-open supply, and never rows in other
@@ -2370,9 +2378,12 @@ contract — missing marker, no `expiring_*` code, malformed lane, deadline,
 count or timestamp fields — are skipped rather than guessed. The optional
 `market` carries the
 dispatcher's own input files (slots.json, models.json, budget-overrides.json,
-adaptive.json, HOLD, router-queue.md); when slots.json parses, a derived
+adaptive.json, HOLD, router-queue.md, plus the per-job gate files
+bin/batch-sessions.json, queue/claude-recoveries.json and
+state/resource-live.json); when slots.json parses, a derived
 report recomputes per-lane `blocked` reason codes with the same eligibility
-rules as `contrib/mac/work_market.py`, reported as `derivedReasons: true`.
+rules as `contrib/mac/work_market.py` and dispatchd's post-choose
+`unavailable` writers, reported as `derivedReasons: true`.
 Ready rows are validated exactly like `work_market.requirements` — a malformed
 job id, tier or requirements spec (including a spec-less row whose
 router-queue.md `(attrs)` envelope fails `from_envelope`) is rejected before
@@ -7311,7 +7322,8 @@ no additional hold evidence. The `fleet.autopilot.v1` report shape is unchanged.
 `readFleetAutopilotState` also assembles an optional `FleetAutopilotState.market`
 — the same bounded market inputs `phm fleet unfed` replays (queue/slots.json,
 models.json, queue/budget-overrides.json, queue/adaptive.json, HOLD,
-queue/router-queue.md) plus the deduped runnable ready rows — whenever
+queue/router-queue.md, bin/batch-sessions.json, queue/claude-recoveries.json,
+state/resource-live.json) plus the deduped runnable ready rows — whenever
 queue/ready.tsv reads healthy. Each lane row then carries `launchable`: the
 count of its hinted ready rows the shared work market would not reject there
 (`derivedRowCodes` returns only `deferred_after_selection`), or null when the

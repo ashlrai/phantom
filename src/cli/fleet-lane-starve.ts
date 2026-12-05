@@ -145,13 +145,18 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
   } catch {
     return fail('Cannot read the runs directory HOLD file.');
   }
-  const [ready, routerQueue, slots, models, budget, adaptive, runEntries, gate] = await Promise.all([
+  const [ready, routerQueue, slots, models, budget, adaptive, batchSessions, claudeRecoveries, resourceLive, runEntries, gate] = await Promise.all([
     optional(join(queue, 'ready.tsv')),
     optional(join(queue, 'router-queue.md'), ROUTER_QUEUE_MAX_BYTES),
     optional(join(queue, 'slots.json')),
     optional(join(root, 'models.json')),
     optional(join(queue, 'budget-overrides.json')),
     optional(join(queue, 'adaptive.json')),
+    // dispatchd's per-job gates read these: Devin scope, recovery-lane
+    // exclusion and the API promo->metered cost rewrite.
+    optional(join(root, 'bin', 'batch-sessions.json')),
+    optional(join(queue, 'claude-recoveries.json')),
+    optional(join(root, 'state', 'resource-live.json')),
     // The .diskguard marks are optional diagnostics like the market
     // inputs: an unlistable queue/run degrades the counts to null.
     io.list ? io.list(join(queue, 'run')).catch(() => null) : Promise.resolve(null),
@@ -164,6 +169,7 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
   try {
     const { lanes, openRows, diskGuardedRows } = findStarvedLanes(status, ready, routerQueue, Date.now(), {
       slots, models, budget, adaptive, hold: operatorHold,
+      batchSessions, claudeRecoveries, resourceLive,
     }, runEntries === null ? null : diskGuardedJobIds(runEntries));
     report = {
       schema: FLEET_LANE_STARVE_SCHEMA,

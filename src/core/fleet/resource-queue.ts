@@ -25,14 +25,22 @@ export async function readResourceQueue(runsDir: string, now: number, status: un
       !validDispatcherAdmissionDecision(admission.admit, admission.decision) ||
       (admission.admit !== true && admission.decision !== 'admit') || admission.gate_reason) return null;
   const read = (name: string, max = MAX_BYTES) => readSource(join(runsDir, name), max, false);
-  const [ready, slots, models, budget, adaptive, hold, retired, router, pause, orchOff] = await Promise.all([
+  const [ready, slots, models, budget, adaptive, hold, retired, router, pause, orchOff, batchSessions, claudeRecoveries, resourceLive] = await Promise.all([
     read('queue/ready.tsv'), read('queue/slots.json'), read('models.json'), read('queue/budget-overrides.json'),
     read('queue/adaptive.json'), read('HOLD'), read('queue/RETIRED'), read('queue/router-queue.md', 32 * 1024 * 1024),
     read('PAUSE'), read('ORCH_OFF'),
+    // dispatchd's per-job gates read these: Devin scope, recovery-lane
+    // exclusion and the API promo->metered cost rewrite. Optional evidence —
+    // a degraded read degrades the gate to inert, never blocks the queue.
+    read('bin/batch-sessions.json'), read('queue/claude-recoveries.json'), read('state/resource-live.json'),
   ]);
   if (ready.state !== 'healthy' || slots.state !== 'healthy' || pause.state !== 'missing' || orchOff.state !== 'missing' ||
       [models, budget, adaptive, hold, retired, router].some(row => row.state === 'degraded')) return null;
-  const ctx = marketContext({ slots: slots.text, models: models.text, budget: budget.text, adaptive: adaptive.text, hold: hold.text, nowMs: now });
+  const healthy = (row: { state: string; text: string }) => row.state === 'healthy' ? row.text : null;
+  const ctx = marketContext({
+    slots: slots.text, models: models.text, budget: budget.text, adaptive: adaptive.text, hold: hold.text, nowMs: now,
+    batchSessions: healthy(batchSessions), claudeRecoveries: healthy(claudeRecoveries), resourceLive: healthy(resourceLive),
+  });
   if (!ctx) return null;
   const blockedIds = new Set(retired.text.split(/\s+/));
   for (const match of router.text.matchAll(/^- (?:RETIRED|HOLD(?:-[A-Z]+)*) ([^[(\n]*)/gm)) {

@@ -209,10 +209,15 @@ export async function readFleetAutopilotState(
       readSource(join(runsDir, 'models.json'), MARKET_FILE_MAX_BYTES, false),
       readSource(join(runsDir, 'queue', 'budget-overrides.json'), MARKET_FILE_MAX_BYTES, false),
       readSource(join(runsDir, 'queue', 'adaptive.json'), MARKET_FILE_MAX_BYTES, false),
+      // dispatchd's per-job gates read these: Devin scope, recovery-lane
+      // exclusion and the API promo->metered cost rewrite.
+      readSource(join(runsDir, 'bin', 'batch-sessions.json'), MARKET_FILE_MAX_BYTES, false),
+      readSource(join(runsDir, 'queue', 'claude-recoveries.json'), MARKET_FILE_MAX_BYTES, false),
+      readSource(join(runsDir, 'state', 'resource-live.json'), MARKET_FILE_MAX_BYTES, false),
     ]),
   ]);
   const generatedAt = now();
-  const [readyMarket, routerQueueMd, slotsMarket, modelsMarket, budgetMarket, adaptiveMarket] = marketFiles;
+  const [readyMarket, routerQueueMd, slotsMarket, modelsMarket, budgetMarket, adaptiveMarket, batchSessions, claudeRecoveries, resourceLive] = marketFiles;
   const age = generatedAt.getTime() - (status.tick ?? NaN);
   const fresh = age >= 0 && age <= DISPATCHER_MAX_AGE_MS;
   // The replay runs only on a verified-complete ready.tsv read: a degraded or
@@ -226,6 +231,9 @@ export async function readFleetAutopilotState(
           adaptive: adaptiveMarket.text || null,
           hold: holds.text || null,
           routerQueue: routerQueueMd.text || null,
+          batchSessions: batchSessions.text || null,
+          claudeRecoveries: claudeRecoveries.text || null,
+          resourceLive: resourceLive.text || null,
           nowMs: generatedAt.getTime(),
         },
         rows: readyHints(readyMarket.text, routerQueueMd.text || null).rows,
