@@ -36,12 +36,13 @@
  * one whose own thread, channel, timestamp or reviewer cannot be read is
  * the review-request cut's, and a fields-failing mention candidate is the
  * mention cut's only when no other cut owns its malformed-row
- * classification. `forumPendingFields`, `forumThreadActivity` and
- * `forumMentionRowOwnedElsewhere` are the shared halves every forum
- * pending surface applies — the field re-validation, the per-thread
- * settle index and the malformed-row ownership rule `agents bus work
- * mine`'s forum section scans reuse, so a stored post can never
- * classify one way here and another there.
+ * classification. `forumPendingFields`, `forumThreadActivity`,
+ * `forumMentionRowOwnedElsewhere` and `FORUM_PENDING_ID` are the shared
+ * halves every forum pending surface applies — the field re-validation,
+ * the per-thread settle index, the malformed-row ownership rule and the
+ * act-safe id emit gate `agents bus work mine`'s forum section scans
+ * reuse, so a stored post can never classify one way here and another
+ * there.
  *
  * Stored posts are trusted only as far as `readState` validates them (a
  * `v:1` document with post/channel arrays); every field these cuts read
@@ -55,8 +56,10 @@ import { FORUM_CHANNEL_IDS, type ForumPost, type ForumState } from './types.js';
 
 /** The id shape `phm forum commitments --done --id` and `phm forum read
  * --thread` embed as command arguments — anything outside it cannot back
- * a safe deep link, so the post cannot list. */
-const FORUM_PENDING_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+ * a safe deep link, so the post cannot list. Every pending cut and the
+ * `agents bus work mine` forum scans apply this same emit gate, so a row
+ * can never list on one surface and skip on another. */
+export const FORUM_PENDING_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
 export interface ForumPendingCut {
   /** Posts provably still owed an outcome, in store order. */

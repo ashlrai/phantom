@@ -2145,7 +2145,10 @@ store-ordered across the scans, deduplicated by post id,
 the first 50 shown with `matched` the true total, `truncated`
 definitive and `skipped` the stored pending-capable rows the cut or
 the field re-check could not classify plus each scan's own malformed
-count, a row counted once across all scans. Each item reports `postId`, `threadId`, `channelId`, `kind`
+count, a row counted once across all scans. A post whose id no act
+command could carry — or a mention candidate whose payload is not an
+object — is `pendingForumPosts`'s skip and never lists, the same emit
+gates the unified inbox's cuts apply. Each item reports `postId`, `threadId`, `channelId`, `kind`
 (`commitment`, `proposal`, `review-request` or `mention`), a scrubbed one-line
 `text` (the commitment summary, proposal title, review-request
 subject or mention body excerpt), `authorId`, and the kind's own fields — a commitment's
