@@ -1077,6 +1077,10 @@ export function agentDocsText(): string {
   lines.push('Slack bridge report (`phm channels slack status`/`fleet_slack_status`)');
   lines.push('over MCP; read-only, no arguments, config.path stays a basename,');
   lines.push('unknown stays unknown, five-second bound.');
+  lines.push('Comms claim notices: ashlr_comms_claim_notices — the Slack');
+  lines.push('claim-notice view (`phm fleet claim-notices`/`fleet_claim_notices`)');
+  lines.push('over MCP; read-only, no arguments, receipt-verified delivery');
+  lines.push('verdicts, dry-run pending plan, unknown stays unknown.');
   lines.push('Comms work state: ashlr_comms_work_state — the one reply-state');
   lines.push('read (`phm work state`/`phm channels reply-state`/`fleet_work_state`)');
   lines.push('over MCP; read-only, required id, thread dedup and per-store');

@@ -13,7 +13,6 @@ import { buildSlackBridgeStatus } from '../core/agents/slack-status.js';
 import { defaultTailnetPeersDeps, readTailnetPeers } from '../core/fleet/tailnet-peers.js';
 import { defaultPoolReachDeps, readPoolReach } from '../core/fleet/pool-reach.js';
 import type { CoordinationClaimsFilters } from '../core/fleet/coordination-claims-view.js';
-import { readClaimNoticeView } from '../core/fleet/claim-notice-view.js';
 import { defaultRuntimeIdentityDeps, readRuntimeIdentity } from '../core/fleet/runtime-identity.js';
 import { scrubPrivateText } from '../core/util/scrub.js';
 import { MAX_FLEET_TICKS, MAX_FLEET_BUS_HOPS, readFleetLoop, readFleetStatus, readFleetBusHops,
@@ -180,6 +179,7 @@ import { DEFAULT_FLEET_IMESSAGE_TASKS, MAX_FLEET_IMESSAGE_TASKS, parseFleetImess
 import { parseFleetSlackEvidenceArgs, readFleetSlackEvidence,
   type FleetSlackEvidenceArgs } from './fleet-slack-evidence.js';
 import { readFleetSlackStatus } from './fleet-slack-status.js';
+import { readFleetClaimNotices } from './fleet-claim-notices.js';
 
 import { FLEET_BATCH_LABEL_PATTERN, parseFleetJobPrecheckBatchArgs, readFleetJobPrecheckBatch, type FleetJobPrecheckBatchArgs } from './fleet-job-precheck-batch.js';
 import { JOB_PRECHECK_BATCH_MAX } from '../core/fleet/job-precheck-batch.js';
@@ -266,26 +266,6 @@ async function readFleetSlackReplies(
     ]);
   } catch (error) {
     return { status: 'unknown', reason: error instanceof Error && error.message === 'timeout' ? 'slack-replies-timeout' : 'slack-replies-unavailable' };
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
-
-/** Read the desktop claim-notice evidence without exposing reader failures. */
-async function readFleetClaimNotices(
-  read: () => Promise<unknown> = () => readClaimNoticeView(),
-): Promise<unknown> {
-  const timeout = Symbol('claim-notices-timeout');
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      read(),
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(timeout), 5_000);
-      }),
-    ]);
-  } catch (error) {
-    return { status: 'unknown', reason: error === timeout ? 'claim-notices-timeout' : 'claim-notices-unavailable' };
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
