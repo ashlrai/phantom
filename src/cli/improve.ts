@@ -398,11 +398,13 @@ function nightlyLines(report: NightlyReport): string[] {
 
 // ---------------------------------------------------------------------------
 // phm improve experiment — the improve.experiment.v1 operator surface.
-// Thin dispatch over src/core/improve/experiments.ts: status/plan are
-// read-only; register journals a proposed record; advance previews a
-// guarded transition by default and writes only with --apply (Stop/Pause
-// freezes exposure-increasing transitions); activate publishes the
-// active-policy pointer for an expanded experiment.
+// Thin dispatch over src/core/improve/experiments.ts and
+// src/core/improve/activation.ts: status/plan/assign are read-only;
+// register journals a proposed record; advance previews a guarded
+// transition by default and writes only with --apply (Stop/Pause freezes
+// exposure-increasing transitions); activate publishes the active-policy
+// pointer for an expanded experiment; assign reports the deterministic
+// arm (and ab=/arm= dispatch labels) a task id draws under live exposure.
 // ---------------------------------------------------------------------------
 
 const EXPERIMENT_USAGE = `Usage:
@@ -410,7 +412,8 @@ const EXPERIMENT_USAGE = `Usage:
   phm improve experiment plan <record.json> [--json]
   phm improve experiment register <record.json> [--json]
   phm improve experiment advance <id> --event <event.json> [--apply] [--json]
-  phm improve experiment activate <id> --actor <who> [--json]`;
+  phm improve experiment activate <id> --actor <who> [--json]
+  phm improve experiment assign <id> (--task <taskId> | --tasks <task-ids.json>) [--json]`;
 
 function experimentUsageError(message?: string): number {
   if (message) console.error(message);
@@ -468,6 +471,7 @@ async function experiment(args: string[]): Promise<number> {
     case 'register': return experimentRegisterCmd(rest);
     case 'advance': return experimentAdvanceCmd(rest);
     case 'activate': return experimentActivateCmd(rest);
+    case 'assign': return experimentAssignCmd(rest);
     default: return experimentUsageError(verb ? `unknown experiment verb: ${verb}` : undefined);
   }
 }
@@ -581,5 +585,47 @@ async function experimentActivateCmd(args: string[]): Promise<number> {
   if (!res.ok || !res.pointer) return experimentFail(json, res.reason ?? 'activation refused', 1);
   if (json) console.log(JSON.stringify({ ok: true, pointer: res.pointer }, null, 2));
   else console.log(`ok activated ${id} policy=${res.pointer.policyDigest.slice(0, 12)} by ${res.pointer.activatedBy}`);
+  return 0;
+}
+
+/**
+ * Read-only arm assignment (src/core/improve/activation.ts): which arm the
+ * journaled experiment's live exposure draws for one task id, or a cohort
+ * plan over a JSON array of task ids. Emits the ab=/arm= labels dispatch
+ * stamps; writes nothing.
+ */
+async function experimentAssignCmd(args: string[]): Promise<number> {
+  const json = args.includes('--json');
+  const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--task', '--tasks'] });
+  if (bad) return experimentUsageError(bad.message);
+  const positional = experimentPositionals(args, ['--task', '--tasks']);
+  const task = experimentFlagValue(args, '--task');
+  const tasksFile = experimentFlagValue(args, '--tasks');
+  if (positional.length !== 1 || (task === undefined) === (tasksFile === undefined)) {
+    return experimentUsageError('Usage: phm improve experiment assign <id> (--task <taskId> | --tasks <task-ids.json>) [--json]');
+  }
+  const id = positional[0]!;
+  const { experimentJournalPath } = await import('../core/improve/experiments.js');
+  const journalPath = experimentJournalPath();
+  if (task !== undefined) {
+    const { readExperimentAssignment } = await import('../core/improve/activation.js');
+    const res = readExperimentAssignment({ journalPath, id, taskId: task });
+    if (res.state !== 'read') return experimentFail(json, res.reason, 1);
+    const a = res.assignment;
+    if (json) { console.log(JSON.stringify(res, null, 2)); return 0; }
+    console.log(`${a.experimentId} ${a.state} ${a.kind} task=${a.taskId} arm=${a.arm} bucket=${a.bucket} candidatePermille=${a.candidatePermille}`);
+    console.log(`  labels=${a.labels ? `ab=${a.labels.ab} arm=${a.labels.arm}` : 'none (no live exposure)'} record=${a.recordDigest.slice(0, 12)}`);
+    return 0;
+  }
+  const input = readExperimentJson(tasksFile!);
+  if (!input.ok) return experimentFail(json, input.error, 1);
+  if (!Array.isArray(input.raw)) return experimentFail(json, 'tasks file must contain a JSON array of task ids', 1);
+  const { readExperimentAssignmentPlan } = await import('../core/improve/activation.js');
+  const res = readExperimentAssignmentPlan({ journalPath, id, taskIds: input.raw as string[] });
+  if (res.state !== 'read') return experimentFail(json, res.reason, 1);
+  const p = res.plan;
+  if (json) { console.log(JSON.stringify(res, null, 2)); return 0; }
+  console.log(`${p.experimentId} ${p.state} ${p.kind} candidatePermille=${p.candidatePermille} total=${p.total}`);
+  console.log(`  counts candidate=${p.counts.candidate} control=${p.counts.control} none=${p.counts.none} record=${p.recordDigest.slice(0, 12)}`);
   return 0;
 }

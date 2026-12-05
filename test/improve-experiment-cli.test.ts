@@ -227,3 +227,63 @@ describe('phm improve experiment activate + Stop guard', () => {
     }
   });
 });
+
+describe('phm improve experiment assign', () => {
+  it('refuses missing args, both selectors and unknown options with usage', async () => {
+    expect(await cmdImprove(['experiment', 'assign'])).toBe(2);
+    expect(await cmdImprove(['experiment', 'assign', ID])).toBe(2);
+    expect(await cmdImprove(['experiment', 'assign', ID, '--task', 't-1', '--tasks', 'x.json'])).toBe(2);
+    expect(await cmdImprove(['experiment', 'assign', ID, '--task', 't-1', '--bogus'])).toBe(2);
+    expect(errors.some((e) => e.includes('phm improve experiment assign'))).toBe(true);
+  });
+
+  it('reports the deterministic arm and dispatch labels for one task id', async () => {
+    toExpanded();
+    expect(await cmdImprove(['experiment', 'assign', ID, '--task', 'task-42', '--json'])).toBe(0);
+    const res = lastJson();
+    expect(res.state).toBe('read');
+    expect(res.journalState).toBe('read');
+    const a = res.assignment;
+    expect(a.schema).toBe('improve.experiment-assignment.v1');
+    expect(a.experimentId).toBe(ID);
+    expect(a.state).toBe('expanded');
+    expect(a.candidatePermille).toBe(900);
+    expect(['candidate', 'control']).toContain(a.arm);
+    expect(a.labels).toEqual({ ab: ID, arm: a.arm });
+    expect(a.candidatePolicyDigest).toBe(D('2'));
+    expect(a.basePolicyDigest).toBe(D('1'));
+    // Human output names the same arm and label pair.
+    expect(await cmdImprove(['experiment', 'assign', ID, '--task', 'task-42'])).toBe(0);
+    expect(logs.at(-1)).toContain('arm=');
+  });
+
+  it('assigns arm=none with no labels while the experiment holds no exposure', async () => {
+    registerExperiment(experimentJournalPath(), baseRecord());
+    expect(await cmdImprove(['experiment', 'assign', ID, '--task', 'task-1', '--json'])).toBe(0);
+    const a = lastJson().assignment;
+    expect(a.state).toBe('proposed');
+    expect(a.arm).toBe('none');
+    expect(a.labels).toBeNull();
+    expect(a.candidatePermille).toBe(0);
+  });
+
+  it('plans a cohort from a task-id JSON file with per-arm counts', async () => {
+    toExpanded();
+    const tasksFile = writeJson('tasks.json', Array.from({ length: 120 }, (_, i) => `job-${i}`));
+    expect(await cmdImprove(['experiment', 'assign', ID, '--tasks', tasksFile, '--json'])).toBe(0);
+    const res = lastJson();
+    expect(res.state).toBe('read');
+    const p = res.plan;
+    expect(p.schema).toBe('improve.experiment-assignment-plan.v1');
+    expect(p.total).toBe(120);
+    expect(p.counts.candidate + p.counts.control + p.counts.none).toBe(120);
+    expect(p.counts.none).toBe(0);
+    expect(p.assignments).toHaveLength(120);
+    // A non-array file and an unknown experiment refuse honestly.
+    const badFile = writeJson('bad-tasks.json', { ids: ['x'] });
+    expect(await cmdImprove(['experiment', 'assign', ID, '--tasks', badFile, '--json'])).toBe(1);
+    expect(lastJson()).toMatchObject({ ok: false });
+    expect(await cmdImprove(['experiment', 'assign', 'exp-nope', '--task', 't-1', '--json'])).toBe(1);
+    expect(lastJson()).toMatchObject({ ok: false, error: 'unknown-experiment' });
+  });
+});
