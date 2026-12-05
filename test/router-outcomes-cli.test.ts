@@ -425,6 +425,43 @@ describe('phm router outcomes', () => {
     expect(outcomeIdx).toBeGreaterThan(wallIdx);
   });
 
+  it('tallies the recorded keep-queued verdicts into the defers block', async () => {
+    const report = buildRouterOutcomesReport(read({
+      outcomes: [
+        outcome('A1', { deferred: true, defer_reason: 'duplicate-request', defer_repeat_of: 'J0', merged: true, reverted: false, empty: true }),
+        outcome('A2', { deferred: true, defer_reason: 'duplicate-request', defer_repeat_of: 'J9', merged: false }),
+        outcome('B1', { deferred: true, defer_reason: 'files_and_tests_exist', defer_repeat_of: null, merged: false, empty: null }),
+        // A superseded hold and missing evidence join no cell.
+        outcome('S1', { deferred: false, defer_reason: 'recut-in-flight' }),
+        outcome('S2', { deferred: null }),
+      ],
+    }), 100);
+    expect(report.defers).toEqual([
+      {
+        reason: 'duplicate-request', jobs: 2, covered: 2,
+        resolved: 2, held: 1, reverted: 0, merge_rate: 0.5,
+        ci_first_pass_known: 2, ci_first_pass_rate: 1,
+        cost_known: 2, cost_usd_mean: 1.5, wall_known: 2, wall_s_mean: 600,
+        empty_known: 1, empty: 1, empty_rate: 1,
+      },
+      {
+        reason: 'files_and_tests_exist', jobs: 1, covered: 0,
+        resolved: 1, held: 0, reverted: 0, merge_rate: 0,
+        ci_first_pass_known: 1, ci_first_pass_rate: 1,
+        cost_known: 1, cost_usd_mean: 1.5, wall_known: 1, wall_s_mean: 600,
+        empty_known: 0, empty: 0, empty_rate: null,
+      },
+    ]);
+    const lines = routerOutcomeLines(report);
+    expect(lines).toContain('defer_reason=duplicate-request jobs=2 covered=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=1 (2 known) cost_usd_mean=1.5 wall_s_mean=600 empty=1 (1 known)');
+    expect(lines).toContain('defer_reason=files_and_tests_exist jobs=1 covered=0 resolved=1 held=0 reverted=0 merge_rate=0 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown');
+    // The defer cells render after the other tally blocks and before the outcome rows.
+    const deferIdx = lines.findIndex(l => l.startsWith('defer_reason='));
+    const outcomeIdx = lines.findIndex(l => l.startsWith('S1 '));
+    expect(deferIdx).toBeGreaterThan(-1);
+    expect(outcomeIdx).toBeGreaterThan(deferIdx);
+  });
+
   it('reports a missing ledger as state=missing with exit 0', async () => {
     const h = harness(readRouterOutcomes);
     expect(await cmdRouterOutcomes(['--json', '--runs-dir', runsDir()], h.readFn)).toBe(0);
