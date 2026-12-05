@@ -24,12 +24,14 @@ supply no evidence. Rebase merges without PR markers cannot be identified.
 No GitHub requests occur. The core computeRank function also accepts JSON-shaped
 fixtures with repo, mergedAt, title and optional body fields.
 
-Ranking scores become proportional scheduling weights, with the highest ranked
-repository receiving at least 40 percent. Restock reads this file only and uses
-weighted fair ordering among available candidates, retaining existing eligibility,
-security, lane and bold checks. Actual shares depend on eligible work and integer
-slot counts. Missing or invalid files preserve the previous ordering exactly.
-Restock never enrolls repositories or installs itself into the live pinned bin.
+The rank is advisory. It orders repositories for review and feeds the read-only
+`proposals` list, but it does not drive the live queue: the shared work market
+computes its own per-repository `repo_share` allocation from queue evidence
+(merge yield, declared impact, owner priority nudges and freshness verdicts). See
+[Repository shares](QUEUE.md#repository-shares). Neither restock nor the
+dispatcher reads this file, so a missing or invalid snapshot changes nothing
+about scheduling. Owner `boost`/`normal`/`pause` priorities are a separate
+mechanism (`phm repos priority`) that the work market does apply.
 
 Copy and paste:
 
@@ -40,9 +42,7 @@ phm repos rank proposals --json
 
 ## Dispatcher tie-breaking
 
-The dispatcher reads the same snapshot once per tick when ordering ready jobs.
-Within a priority bucket, enrolled repositories follow the snapshot's ranking;
-unranked repositories follow ranked repositories and retain their previous order.
-A missing or invalid snapshot preserves the previous ordering. Publish ordering,
-lane selection and eligibility are unchanged. The dispatcher is security pinned:
-this source change needs Security review and a re-pin before installation.
+The dispatcher no longer reads this snapshot. Repository ordering inside a
+priority bucket now follows the work market's `repo_share` allocation, computed
+fresh each tick from queue evidence rather than this historical report. Publish
+ordering, lane selection and eligibility are unchanged.
