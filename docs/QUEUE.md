@@ -1932,10 +1932,18 @@ the `guide` path and item refs belong to. Issue items carry the same
 `Reference "Fixes #N" in the PR body` instruction the READY lines append, so
 a contributor's merged pull request closes the issue on merge instead of
 leaving completed work listed as open supply. The page is ranked before the
-bound: an item carrying the `good first issue` label — the maintainer's
-mark for small, well-scoped starter work — lists ahead of every other
-item, which keep scan order behind it, and text mode names the ranking
-once when the page carries the mark. It takes no `--lane` (there is
+bound: an item whose issue a merged pull request referenced — the
+`mergedRefs` evidence below — trails every verified-clean item regardless
+of marks, because related work may already be on master, and within each
+of those two tiers an item carrying the `good first issue` label — the
+maintainer's mark for small, well-scoped starter work — lists ahead of the
+tier's other items, which keep scan order behind it, so possibly-landed
+work never leads the page and a landed starter never outranks clean
+ordinary work; nothing drops, since a merged-PR mention is weaker than an
+open closing claim — when clean supply runs short the landed item still
+lists, last. Text mode names the landed ranking once when the check finds
+merged references and the starter ranking once when the page carries the
+mark. It takes no `--lane` (there is
 no fleet lane to hint) and never reads `queue/router-queue.md`, so a missing
 or oversized queue file cannot degrade it; `--n` bounds the page and defaults
 to 20. The report also carries `inFlight`: the open pull requests whose title
@@ -1973,27 +1981,33 @@ stale — so the item names the labels and text mode prints a `not workable:`
 line under it. Neither mark excludes or demotes: a hold or close-out label
 beside `good first issue` still lists in the starter tier, because the
 caveat is for the reader to judge, not a verdict the scan can prove. The report's `mergedRefs` is the landed-work half of
-the same honesty: for each listed issue it reads the issue's timeline and
-collects the merged pull requests that cross-referenced it — work that
-arrived through a `#N` mention or any other non-closing reference leaves
-the issue open and unclaimed, so only the timeline still records it. An
-item with merged references may already be partly or fully on master, so
-text mode prints a `merged PR #N … references this issue` line and the
-contributor verifies the acceptance criteria before starting; a PR closed
-unmerged or still open never counts, because `merged_at` is what separates
-landed work from a reference that delivered nothing. `sources.timelines`
-reports that per-issue read — `ok` with the number of issue timelines read,
-`unknown` when none could be read, in which case `mergedRefs` stays empty
-rather than guessing nothing merged; a partial read reports the real
-count. `mergedRefsUnknown` names the listed issues whose timeline check
-did not complete — the read failed, or the walk hit its page bound with
-later pages unread: for those, the absence of a `mergedRefs` entry is an
-unrun check, not a verified-clean one, and text mode prints a
-`merged-refs unknown` caveat under the item. A walk that found references
-inside the bound before truncating still marks, but its `mergedRefs`
-entry carries `truncated: true` — the found set is a lower bound on what
-referenced the issue, never the whole set — and text mode prints the mark
-as partial. Each `sources` entry that reports `unknown` also
+the same honesty: for each issue candidate it reads the issue's timeline —
+the ranking needs the verdict before the page bound, the same coverage
+`--lane` applies — and collects the merged pull requests that
+cross-referenced it, so work that arrived through a `#N` mention or any
+other non-closing reference, which leaves the issue open and unclaimed,
+still records on the timeline. An item with merged references may already
+be partly or fully on master, so it ranks behind verified-clean supply,
+text mode prints a `merged PR #N … references this issue` line under it,
+and the contributor verifies the acceptance criteria before starting; a
+PR closed unmerged or still open never counts, because `merged_at` is what
+separates landed work from a reference that delivered nothing.
+`sources.timelines` reports that per-issue read — `ok` with the number of
+issue timelines read, `unknown` when none could be read, in which case
+`mergedRefs` stays empty rather than guessing nothing merged; a partial
+read reports the real count. `mergedRefs` names every checked candidate
+found with merged references — including issues the page bound kept off
+the list, so the demotion's evidence stays inspectable — and
+`mergedRefsUnknown` names the checked issues whose timeline check did not
+complete — the read failed, or the walk hit its page bound with later
+pages unread: for those, the absence of a `mergedRefs` entry is an unrun
+check, not a verified-clean one, and text mode prints a
+`merged-refs unknown` caveat under each listed item affected plus a
+footer notice counting every unchecked candidate. A walk that found
+references inside the bound before truncating still marks, but its
+`mergedRefs` entry carries `truncated: true` — the found set is a lower
+bound on what referenced the issue, never the whole set — and text mode
+prints the mark as partial. Each `sources` entry that reports `unknown` also
 carries `fix`, naming what would let that scan read — the GitHub scans
 (`issues`, `prs`, `timelines`) need the anonymous REST read or `gh api`
 under `gh auth login`, while the checkout-local scans (`roadmap`, `todos`)

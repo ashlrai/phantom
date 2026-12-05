@@ -1750,8 +1750,12 @@ describe('fleet supply work', () => {
         // scan is four items — two of them same-title issues.
         expect(report.available).toBe(4);
         expect(report.emitted).toBe(4);
-        const issueItems = report.items.filter(i => i.kind === 'issue');
-        expect(issueItems.map(i => i.ref)).toEqual(['GitHub issue #7001', 'GitHub issue #7002']);
+        // #7001's merged reference demotes it behind every clean item —
+        // #7002's open-PR claim is a mark, not landed-work evidence, so it
+        // stays in the clean tier ahead of the possibly-landed issue.
+        expect(report.items.map(i => i.ref)).toEqual([
+          'GitHub issue #7002', 'ROADMAP.md:4', 'src/core/x.ts:9', 'GitHub issue #7001',
+        ]);
         // The marks stay per-issue: only #7002 is claimed by an open PR and
         // only #7001 carries a merged reference.
         expect(report.inFlight).toEqual([{ issue: 7002, prs: [12010] }]);
@@ -2285,14 +2289,138 @@ describe('fleet supply work', () => {
           },
         });
         expect(code).toBe(0);
-        // Only the emitted page's issue items are read — the roadmap and
-        // todo items have no issue number to check.
+        // Every issue candidate's timeline is read — the ranking needs the
+        // landed verdict before the page bound; the roadmap and todo items
+        // have no issue number to check.
         expect(seen.sort()).toEqual([8582, 8585]);
         expect(report.sources.timelines).toEqual({ status: 'ok', count: 2 });
         expect(report.mergedRefs).toEqual([{ issue: 8585, prs: [12099, 12100] }]);
         // The mark is additive: items, sources and counts are unchanged.
         expect(report.emitted).toBe(4);
         expect(report.inFlight).toEqual([]);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('ranks possibly-landed issues behind verified-clean supply, landed starter last', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // The same landed-work demotion --lane applies to READY lines: an
+        // issue a merged pull request referenced may be partly or fully on
+        // master, so it trails every verified-clean item — and the
+        // maintainer's 'good first issue' mark never lets it outrank clean
+        // ordinary work. Nothing drops: it still emits, last, with its
+        // per-item merged-PR caveat.
+        const issue = (n: number, title: string, labels?: string[]) => ({
+          title, source: `GitHub issue #${n}`, dataClass: 'public' as const,
+          ...(labels === undefined ? {} : { labels }),
+          guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+        });
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            issue(7001, 'Landed starter work', ['good first issue']),
+            issue(7002, 'Clean ordinary work'),
+            issue(7003, 'Clean starter work', ['good first issue']),
+          ],
+          readMergedRefs: async (n: number) => n === 7001 ? { refs: [9001], truncated: false } : { refs: [], truncated: false },
+        });
+        expect(code).toBe(0);
+        // Clean tier keeps starter-first order, then the landed tier does
+        // too — the landed starter leads nothing: clean starter, clean
+        // ordinary, checkout-local scan order, then the landed item last.
+        expect(report.items.map(i => i.ref)).toEqual([
+          'GitHub issue #7003', 'GitHub issue #7002', 'ROADMAP.md:4', 'src/core/x.ts:9', 'GitHub issue #7001',
+        ]);
+        expect(report.mergedRefs).toEqual([{ issue: 7001, prs: [9001] }]);
+        expect(report.mergedRefsUnknown).toEqual([]);
+        expect(report.sources.timelines).toEqual({ status: 'ok', count: 3 });
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('keeps mergedRefs for landed issues the page bound kept off the list', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // The timeline check covers every issue candidate, not only the
+        // emitted page: a landed issue ranked past --n never lists, but its
+        // merged references still report — the demotion's evidence stays
+        // inspectable and an absent entry still means verified-clean.
+        const issue = (n: number, title: string) => ({
+          title, source: `GitHub issue #${n}`, dataClass: 'public' as const,
+          guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+        });
+        const { code, report } = await runContributor(['--contributor', '--n', '3', '--json'], {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            issue(7101, 'First clean work'), issue(7102, 'Second clean work'),
+            issue(7103, 'Third clean work'), issue(7104, 'Landed work'),
+          ],
+          readMergedRefs: async (n: number) => n === 7104 ? { refs: [9100], truncated: false } : { refs: [], truncated: false },
+        });
+        expect(code).toBe(0);
+        expect(report.requested).toBe(3);
+        expect(report.emitted).toBe(3);
+        expect(report.available).toBe(6);
+        // The three clean issues fill the page; the landed issue and both
+        // checkout-local items wait behind them — but the landed issue's
+        // merged reference still reports.
+        expect(report.items.map(i => i.ref)).toEqual([
+          'GitHub issue #7101', 'GitHub issue #7102', 'GitHub issue #7103',
+        ]);
+        expect(report.mergedRefs).toEqual([{ issue: 7104, prs: [9100] }]);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('prints the landed ranking notice and per-item merged mark in text mode', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor'], {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            { title: 'Landed work', source: 'GitHub issue #7201', dataClass: 'public' as const,
+              guidance: 'Reference "Fixes #7201" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+            { title: 'Clean work', source: 'GitHub issue #7202', dataClass: 'public' as const,
+              guidance: 'Reference "Fixes #7202" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+          ],
+          readMergedRefs: async (n: number) => n === 7201 ? { refs: [9200], truncated: false } : { refs: [], truncated: false },
+        })).toBe(0);
+        const text = out.join('\n');
+        // The landed item prints last with its per-item caveat, and the
+        // footer names the demotion once — the same notice --lane prints.
+        expect(text.indexOf('GitHub issue #7202')).toBeLessThan(text.indexOf('GitHub issue #7201'));
+        expect(text).toContain('merged PR #9200 https://github.com/ashlrai/phantom/pull/9200 references this issue');
+        expect(text).toContain('Possibly-landed work ranks last, never dropped — 1 issue candidate a merged pull request referenced: issue #7201 (PR 9200).');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('prints the incomplete-check notice covering every unchecked candidate', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        const issue = (n: number, title: string) => ({
+          title, source: `GitHub issue #${n}`, dataClass: 'public' as const,
+          guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+        });
+        expect(await cmdFleetSupplyWork(['--contributor', '--n', '3'], {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            issue(7301, 'First clean work'), issue(7302, 'Second clean work'),
+            issue(7303, 'Third clean work'), issue(7304, 'Unchecked work'),
+          ],
+          // #7304's timeline read fails — it ranks fourth in the clean tier,
+          // so the page bound keeps it off the list, but its unchecked
+          // verdict still reports: an absent mark is an unrun check, never
+          // verified-clean.
+          readMergedRefs: async (n: number) => n === 7304 ? null : { refs: [], truncated: false },
+        })).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain('The merged-reference check did not complete for 1 issue candidate');
+        expect(text).toContain('the per-item caveats name which listed items are affected');
+        // No listed item carries the per-item caveat — the unchecked issue
+        // never emitted, so only the footer names the coverage gap.
+        expect(text).not.toContain('merged-refs unknown:');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
@@ -2450,7 +2578,7 @@ describe('fleet supply work', () => {
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
-    it('reads no timelines when the page holds no issue items', async () => {
+    it('reads no timelines when no issue candidates exist', async () => {
       const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
       try {
         const readMergedRefs = vi.fn(async () => ({ refs: [] as const, truncated: false }));
@@ -3476,6 +3604,48 @@ describe('fleet supply work', () => {
       ], 2);
       expect(bounded.map(i => i.ref)).toEqual(['GitHub issue #13', 'GitHub issue #10']);
       expect(bounded[0]!.labels).toEqual(['good first issue']);
+    });
+
+    it('supplyContributorItems ranks landedRefs items behind clean supply, starter-first within each tier', () => {
+      // The same landed-work demotion planSupply applies to READY lines: an
+      // item whose issue a merged pull request referenced may be partly or
+      // fully on master, so it trails every verified-clean item — a landed
+      // starter never outranks clean ordinary work — and nothing drops: the
+      // landed item still emits, last, when clean supply runs short.
+      const items = supplyContributorItems([
+        { title: 'Landed starter', source: 'GitHub issue #1', labels: ['good first issue'], landedRefs: [9001] },
+        { title: 'Clean ordinary', source: 'GitHub issue #2' },
+        { title: 'Clean starter', source: 'GitHub issue #3', labels: ['good first issue'] },
+        { title: 'Landed ordinary', source: 'GitHub issue #4', landedRefs: [9002, 9003] },
+        { title: 'Roadmap work', source: 'ROADMAP.md:5' },
+      ], 10);
+      expect(items.map(i => i.ref)).toEqual([
+        'GitHub issue #3', 'GitHub issue #2', 'ROADMAP.md:5',
+        'GitHub issue #1', 'GitHub issue #4',
+      ]);
+      // The bound applies after the landed demotion: clean supply fills the
+      // page first, so a landed item beyond it never emits.
+      const bounded = supplyContributorItems([
+        { title: 'Landed work', source: 'GitHub issue #5', landedRefs: [9004] },
+        { title: 'First clean', source: 'GitHub issue #6' },
+        { title: 'Second clean', source: 'GitHub issue #7' },
+      ], 2);
+      expect(bounded.map(i => i.ref)).toEqual(['GitHub issue #6', 'GitHub issue #7']);
+      // An empty or invalid refs list is no landed verdict: the item stays
+      // clean and unmarked, the same unknown-stays-unknown rule.
+      const clean = supplyContributorItems([
+        { title: 'Empty refs', source: 'GitHub issue #8', landedRefs: [] },
+        { title: 'Bad refs', source: 'GitHub issue #9', landedRefs: [0, -4] },
+      ], 5);
+      expect(clean.map(i => i.ref)).toEqual(['GitHub issue #8', 'GitHub issue #9']);
+      // Dedupe still resolves in scan order before the tier split: a
+      // checkout-local item sharing a landed issue's title collapses into
+      // it — the issue scanned first — so the same work never lists twice.
+      const deduped = supplyContributorItems([
+        { title: 'Same work', source: 'GitHub issue #10', landedRefs: [9005] },
+        { title: 'Same work', source: 'ROADMAP.md:9' },
+      ], 5);
+      expect(deduped.map(i => i.ref)).toEqual(['GitHub issue #10']);
     });
   });
 });

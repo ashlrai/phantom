@@ -271,7 +271,61 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // way, so it keeps the links.
     const checkoutUrlsWithheld = checkoutRemotes !== undefined && checkoutRemotes.length > 0 &&
       !checkoutRemotes.some(repo => repo.toLowerCase() === ISSUES_REPO);
-    const ranked = supplyContributorItems(candidates, candidates.length, { checkoutItemUrls: !checkoutUrlsWithheld });
+    // The landed-work half of the vetting — the same per-issue timeline read
+    // --lane runs before its page bound, here covering every issue candidate
+    // because the ranking needs the verdict before items are ordered: an
+    // issue whose work arrived through a reference that was never a closing
+    // keyword stays open and unclaimed, so the open-PR scan cannot see it —
+    // but its timeline records every merged PR that mentioned it.
+    // Candidates carrying refs demote behind verified-clean supply in
+    // supplyContributorItems and keep their per-item merged-PR caveat — a
+    // merged-PR mention is weaker evidence than an open closing claim, so
+    // nothing drops: when clean supply runs short the landed item still
+    // lists, last. Reads run in the same small parallel batches; an
+    // unreadable or page-bound-truncated timeline leaves the candidate
+    // unmarked — unknown stays unknown, never a guessed verdict — and names
+    // the issue under mergedRefsUnknown so an absent mark never reads as
+    // verified-clean.
+    const issueNumbers = [...new Set(candidates.map(candidate => supplyIssueNumber(candidate.source)).filter((n): n is number => n !== null))];
+    const readMerged = deps.readMergedRefs ?? defaultMergedRefsReader();
+    const mergedByIssue = new Map<number, IssueMergedRefs>();
+    const mergedUnknown: number[] = [];
+    let timelinesRead = 0;
+    for (let i = 0; i < issueNumbers.length; i += TIMELINE_CONCURRENCY) {
+      await Promise.all(issueNumbers.slice(i, i + TIMELINE_CONCURRENCY).map(async issue => {
+        const res = await readMerged(issue).catch(() => null);
+        if (res === null) { mergedUnknown.push(issue); return; }
+        timelinesRead++;
+        mergedByIssue.set(issue, res);
+        // A truncated walk still found real merged references — they demote —
+        // but pages past the bound were never read, so the issue's
+        // landed-work verdict stays open alongside the unreadable ones.
+        if (res.truncated) mergedUnknown.push(issue);
+      }));
+    }
+    // Every checked issue's timeline read cleanly → ok with the count read;
+    // none could be read → unknown, never a guessed "nothing merged". A
+    // partial read still reports ok with the real count of reads that
+    // returned — mergedRefsUnknown names the issues whose check did not
+    // complete (unreadable, or cut off at the page bound), so a missing
+    // mergedRefs entry is never mistaken for a verified-clean one. That same
+    // non-empty unknown set marks the source partial: the landedRefs
+    // demotion and mergedRefs marks derived from it are a lower bound on the
+    // references that exist, the same lower-bound reading a partial issues
+    // or prs scan carries — the per-issue names stay on mergedRefsUnknown,
+    // the flag is the aggregate.
+    sources.timelines = issueNumbers.length === 0 || timelinesRead > 0
+      ? { status: 'ok', count: timelinesRead,
+          ...(mergedUnknown.length > 0 ? { partial: true as const } : {}) }
+      : { status: 'unknown', count: null };
+    applySourceFixes(sources, checkout, checkoutElsewhere, deps);
+    const supply = candidates.map(candidate => {
+      const issue = supplyIssueNumber(candidate.source);
+      if (issue === null) return candidate;
+      const res = mergedByIssue.get(issue);
+      return res !== undefined && res.refs.length > 0 ? { ...candidate, landedRefs: res.refs } : candidate;
+    });
+    const ranked = supplyContributorItems(supply, supply.length, { checkoutItemUrls: !checkoutUrlsWithheld });
     const items = ranked.slice(0, limit);
     // Only the emitted page can be marked: an in-flight issue beyond --n is
     // not listed, so its refs would be noise. Issue numbers join through the
@@ -289,59 +343,17 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       return [{ issue, prs: [...prs].sort((a, b) => a - b),
         ...(claimActivity === undefined ? {} : { claimActivity }) }];
     });
-    // The landed-work half of the marks: an issue whose work arrived through
-    // a reference that was never a closing keyword stays open and unclaimed,
-    // so the open-PR scan cannot see it — but its timeline records every
-    // merged PR that mentioned it. Only the emitted page's issues are read,
-    // a few at a time so a full --n page does not burst the tracker. An issue
-    // whose timeline cannot be read — or whose walk hit the page bound with
-    // pages still unread — is named in mergedRefsUnknown: without the mark,
-    // "no mergedRefs entry" would read as verified-clean when the check
-    // never finished — unknown stays unknown, per issue.
-    const issueNumbers = [...new Set(items.map(item => supplyIssueNumber(item.ref)).filter((n): n is number => n !== null))];
-    const readMerged = deps.readMergedRefs ?? defaultMergedRefsReader();
-    const mergedByIssue = new Map<number, IssueMergedRefs>();
-    const mergedUnknown: number[] = [];
-    let timelinesRead = 0;
-    for (let i = 0; i < issueNumbers.length; i += TIMELINE_CONCURRENCY) {
-      await Promise.all(issueNumbers.slice(i, i + TIMELINE_CONCURRENCY).map(async issue => {
-        const res = await readMerged(issue).catch(() => null);
-        if (res === null) { mergedUnknown.push(issue); return; }
-        timelinesRead++;
-        mergedByIssue.set(issue, res);
-        // A truncated walk still found real merged references — they mark —
-        // but pages past the bound were never read, so the issue's
-        // landed-work verdict stays open alongside the unreadable ones.
-        if (res.truncated) mergedUnknown.push(issue);
-      }));
-    }
-    // Every emitted issue's timeline read cleanly → ok with the count read;
-    // none could be read → unknown, never a guessed "nothing merged". A
-    // partial read still reports ok with the real count of reads that
-    // returned — mergedRefsUnknown names the issues whose check did not
-    // complete (unreadable, or cut off at the page bound), so a missing
-    // mergedRefs entry is never mistaken for a verified-clean one. That same
-    // non-empty unknown set marks the source partial: the mergedRefs marks
-    // derived from it are a lower bound on the references that exist, the
-    // same lower-bound reading a partial issues or prs scan carries — the
-    // per-issue names stay on mergedRefsUnknown, the flag is the aggregate.
-    sources.timelines = issueNumbers.length === 0 || timelinesRead > 0
-      ? { status: 'ok', count: timelinesRead,
-          ...(mergedUnknown.length > 0 ? { partial: true as const } : {}) }
-      : { status: 'unknown', count: null };
-    applySourceFixes(sources, checkout, checkoutElsewhere, deps);
-    const mergedRefs = issueNumbers.flatMap(issue => {
-      const res = mergedByIssue.get(issue);
-      return res === undefined || res.refs.length === 0 ? [] : [{
-        issue, prs: [...res.refs].sort((a, b) => a - b),
-        // The walk hit its page bound: these PRs are the ones found inside
-        // it, a lower bound on what referenced the issue — the issue is
-        // also named under mergedRefsUnknown so the partial set is never
-        // read as the whole reference set.
-        ...(res.truncated ? { truncated: true as const } : {}),
-      }];
-    });
-    const mergedUnknownSorted = [...mergedUnknown].sort((a, b) => a - b);
+    // The mergedRefs report names every checked candidate found with merged
+    // references — the same coverage --lane reports — so the demotion's
+    // evidence stays inspectable even for issues the page bound kept off
+    // the list; each entry's `truncated` flag admits a page-bound walk
+    // found only part of the reference set, and mergedRefsUnknown names the
+    // checked issues whose timeline did not complete.
+    const mergedRefs = [...mergedByIssue.entries()].flatMap(([issue, res]) => res.refs.length === 0 ? [] : [{
+      issue, prs: [...res.refs].sort((a, b) => a - b),
+      ...(res.truncated ? { truncated: true as const } : {}),
+    }]).sort((a, b) => a.issue - b.issue);
+    const mergedUnknownSorted = [...new Set(mergedUnknown)].sort((a, b) => a - b);
     // The report names the tracker every repo-relative string in it resolves
     // against — `guide`, and any consumer-built path from an item's `ref` —
     // the same repo/repoUrl pair the contributor plan carries for its doc
@@ -492,6 +504,26 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       if (issue !== null && unknownByIssue.has(issue)) {
         console.log('  merged-refs unknown: this issue\'s timeline check did not complete, so related merged work can be neither confirmed nor ruled out — check master before starting');
       }
+    }
+    // The landed-work ranking is named once, the same notice --lane prints:
+    // possibly-landed items demote behind verified-clean supply rather than
+    // dropping, so "found" still counts them when they emit — last, with
+    // the referencing PRs named on the item itself. The report's mergedRefs
+    // covers every checked candidate, so the notice can name issues the
+    // page bound kept off the list too. At most three entries show; the
+    // JSON report always carries the full list.
+    if (mergedRefs.length > 0) {
+      const shown = mergedRefs.slice(0, 3)
+        .map(e => `issue #${e.issue} (PR${e.prs.length === 1 ? '' : 's'} ${e.prs.slice(0, 3).join(', ')}${e.prs.length > 3 ? ` +${e.prs.length - 3} more` : ''})`)
+        .join(', ');
+      console.log(`Possibly-landed work ranks last, never dropped — ${mergedRefs.length} issue candidate${mergedRefs.length === 1 ? '' : 's'} a merged pull request referenced: ${shown}${mergedRefs.length > 3 ? ` +${mergedRefs.length - 3} more` : ''}. Verify what remains on master before starting.`);
+    }
+    // And the check that could not finish is named the same way --lane
+    // names it: mergedRefsUnknown covers every checked candidate, so an
+    // absent mark on a listed item is an unrun check, not verified-clean —
+    // the per-item caveats name which listed items are affected.
+    if (mergedUnknownSorted.length > 0) {
+      console.log(`The merged-reference check did not complete for ${mergedUnknownSorted.length} issue candidate${mergedUnknownSorted.length === 1 ? '' : 's'} — related merged work can be neither confirmed nor ruled out; the per-item caveats name which listed items are affected.`);
     }
     // Name the ranking once when the page carries the maintainer's start-here
     // mark: the per-item labels line shows the mark itself, but a reader
