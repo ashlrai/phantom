@@ -475,7 +475,12 @@ are refused. Spending stays with each member; nothing here changes billing.
   When the queue holds no jobs — no `--queue` file given, or one that parses to
   an empty list — the text output says so and names the `--queue <jobs.json>`
   snapshot shape, so `0 assigned` reads as "nothing to plan" rather than a
-  broken org. Because a re-join replaces the machine's whole record, the printed command
+  broken org. The same silence covers an org that cannot assign at all, so the
+  text output also prints one `! org:` line naming the org-level blocker —
+  no lanes declared in org.toml, or no implementer agent on the budgeted
+  lanes — with the org.toml fix, since per-job `unassigned` reasons only
+  exist for jobs that reached the planner. Because a re-join replaces the
+  machine's whole record, the printed command
   keeps the opt-ins that machine's record already carries at their recorded
   shares and adds the held lane — running it never drops a sibling opt-in.
 

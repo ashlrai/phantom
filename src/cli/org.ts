@@ -393,6 +393,21 @@ export async function cmdOrg(argv: string[]): Promise<number> {
     const queueNote = queue.length === 0
       ? [`Queue empty (${queueFile === undefined ? 'no --queue file given' : `${queueFile} held no jobs`}): pass --queue <jobs.json> ([{"id","priority?","costPct?","lane"?}]) to plan real assignments — the counts above mean there was nothing to plan.`]
       : [];
+    // An org-level blocker explains an all-empty plan even when the queue has
+    // jobs: per-job `unassigned` reasons name it only for jobs that reached
+    // the planner, and an empty queue reaches none — but "0 assigned" on an
+    // org that declares no lanes, or whose budgeted lanes have no implementer
+    // agent, reads as a quiet org rather than one that cannot assign at all.
+    // Every declared contribution lands in budgets or held, so both empty
+    // means no member offers a lane; budgets non-empty with no implementer
+    // role means lanes are funded but nothing can run them. Text only, like
+    // queueNote: --json consumers derive the same state from budgets, held
+    // and roles.
+    const orgNotes = plan.budgets.length === 0 && plan.held.length === 0
+      ? ['No lanes declared in org.toml — `phm org plan` can assign nothing until a member contributes lanes and an implementer agent. Edit org.toml (`phm org init` refuses to overwrite) or remove it and re-run init with --lane/--agent.']
+      : plan.budgets.length > 0 && plan.roles.every((r) => r.role !== 'implementer')
+        ? [`No implementer agent on the budgeted lanes (${[...new Set(plan.budgets.map((b) => `${b.member}/${b.lane}`))].join(', ')}) — \`phm org plan\` can assign nothing until org.toml declares agents for them; add agents entries (id, lane, machine, roles) by editing the file.`]
+        : [];
     // The plan covers only the join records this machine holds; a member's
     // machine sees a partial org, so say which records counted.
     return print({ ...plan, joinsDir: joinsDir() }, [`Plan for ${plan.leader}: ${plan.assignments.length} assigned, ${plan.unassigned.length} unassigned, ${plan.held.length} lanes held`,
@@ -404,6 +419,7 @@ export async function cmdOrg(argv: string[]): Promise<number> {
       // what produced it before the assignments it funded.
       ...plan.budgets.map(budgetLine),
       ...plan.assignments.map((a) => `  ${a.job} -> ${a.agent} (${a.member}/${a.lane}, ~${a.costPct}%)`),
+      ...orgNotes.map((n) => `  ! org: ${n}`),
       ...plan.unassigned.map((u) => `  ! ${u.job}: ${u.reason}`),
       ...heldLines,
       `Opt-in counts join records held on this machine (${joinsDir()}); the plan covers only those records.`].join('\n'));

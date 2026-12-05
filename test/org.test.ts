@@ -554,6 +554,51 @@ describe('cmdOrg', () => {
     vi.unstubAllEnvs();
   });
 
+  it('plan text names the org-level blocker an empty queue cannot show', async () => {
+    const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s) => { logs.push(String(s)); });
+    // `phm org init` without --lane writes a member with no contributions:
+    // budgets and held are both empty, so with an empty queue no per-job
+    // unassigned reason exists to name why the plan assigns nothing.
+    const bare = join(home, 'bare.toml');
+    expect(await cmdOrg(['init', '--file', bare, '--member', 'ada', '--machine', 'ada-mac'])).toBe(0);
+    logs.pop();
+    expect(await cmdOrg(['plan', '--file', bare])).toBe(0);
+    const noLanes = logs.pop()!;
+    expect(noLanes).toContain('! org: No lanes declared in org.toml');
+    expect(noLanes).toContain('phm org init');
+    // Lanes declared and opted in but no agents: the budget line prints, yet
+    // nothing can run them — the org note names the missing implementer.
+    const noAgents = join(home, 'no-agents.toml');
+    expect(await cmdOrg(['init', '--file', noAgents, '--member', 'ada', '--machine', 'ada-mac', '--lane', 'claude'])).toBe(0);
+    logs.pop();
+    expect(await cmdOrg(['join', '--file', noAgents, '--member', 'ada', '--machine', 'ada-mac', '--lane', 'claude'])).toBe(0);
+    logs.pop();
+    expect(await cmdOrg(['plan', '--file', noAgents])).toBe(0);
+    const staffed = logs.pop()!;
+    expect(staffed).toContain('budget ada/claude:');
+    expect(staffed).toContain('! org: No implementer agent on the budgeted lanes (ada/claude)');
+    // A staffed org prints no org note: budgets and roles carry the answer.
+    const healthy = join(home, 'healthy.toml');
+    writeFileSync(healthy, [
+      'version = 1', 'leader = "founder"', '',
+      '[[members]]', 'id = "founder"', 'name = "Founder"', 'role = "founder"',
+      'machines = [{ id = "mac1" }]',
+      'contributions = [{ lane = "claude", share = 100 }]',
+      'agents = [{ id = "a-1", lane = "claude", machine = "mac1", roles = ["implementer"] }]',
+    ].join('\n'));
+    expect(await cmdOrg(['join', '--file', healthy, '--member', 'founder', '--machine', 'mac1', '--lane', 'claude'])).toBe(0);
+    logs.pop();
+    expect(await cmdOrg(['plan', '--file', healthy])).toBe(0);
+    expect(logs.pop()!).not.toContain('! org:');
+    // --json stays the bare projection: the note is text-only, derivable
+    // from budgets, held and roles.
+    expect(await cmdOrg(['plan', '--file', noAgents, '--json'])).toBe(0);
+    expect(JSON.parse(logs.pop()!).schema).toBe('org.plan.v1');
+    vi.unstubAllEnvs();
+  });
+
   it('plan text names each budgeted lane\'s assignable share and what produced it', async () => {
     const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
     const logs: string[] = [];
