@@ -3643,7 +3643,9 @@ issued on acquire, `leaseUntil` is epoch milliseconds.
   `.` segments and empty segments (`//`) name the same files on disk, so
   `path:<repo>:a/./b` and `path:<repo>:a//b` overlap exactly like
   `path:<repo>:a/b` — the check can err toward a conflict, never toward a
-  miss.
+  miss. A glob canonicalizing to nothing names only the root entry `.`, so
+  `path:<repo>:.` still overlaps the globs covering it (`?`, `.*`, `*`) and
+  stays disjoint from concrete paths.
 - Renew before `leaseUntil`. An expired claim is free: live means `now <
   leaseUntil`.
 - Only the token holder may renew, release or complete, and only inside its
@@ -4735,9 +4737,10 @@ class holds the lease. A team path that canonicalizes to nothing (`.`, `/`,
 `./`) is the repo root — `claimsOverlap` scopes an empty normalized path
 across the whole repo — so it overlaps every `path:` glob in the repo. A team
 path carrying `..` segments cannot be resolved against the bus side (claim
-keys reject them), so it conflicts with every `path:` glob rather than risk a
-miss; a bus glob canonicalizing to nothing names only the root entry `.` and
-stays disjoint from concrete team prefixes.
+keys reject them), so it conflicts with every `path:` glob — and with every
+other team lease — rather than risk a miss; a bus glob canonicalizing to
+nothing names only the root entry `.` and stays disjoint from concrete team
+prefixes.
 Queued path claims stay
 a read-only view of queue prompt files and can be merged onto that board with
 `claimBoard()`. `phm agents roster` reads this table through `readRosterClaims`.
