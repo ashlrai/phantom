@@ -852,6 +852,33 @@ Cells sort by jobs descending then reason and cap at 32; the block
 covers the whole retained window, not just the `--limit` page, and
 stays empty when no retained outcome's standing verdict is a
 recorded keep-queued hold.
+The report's `empty_classes` block is the same rollup for the
+finish row's own empty-diff verdict: `foldEmptyClassOutcomes`
+(`src/core/router/empty-class-outcomes.ts`) tallies every
+retained-window outcome carrying a recorded `empty_class` —
+dispatchd's `classify_empty` triage written beside the finish row's
+measured `empty` boolean (`no_diff`, a clean exit that produced
+nothing publishable; `error`, a nonzero exit or classified pool
+error — the lane-penalizing infrastructure share dispatchd's own
+24h rollup scores as `empty_error_rate`; `unknown`, no exit status
+recorded — a possible capture gap) — per class into jobs, resolved,
+held and reverted merges, the held-merge rate, CI first-pass rate,
+mean cost, mean wall and the recorded empty-finish rate. This is
+the classifier-calibration verdict the per-job `empty_class=` label,
+the weight fold's unjoined top-label and `unknown_empty_classes`
+cohort diagnostics and the sibling post-hoc `empty_tag` WHY tally —
+a different question on a different evidence source — cannot show:
+which recorded empty classifications precede held merges and
+first-pass CI, which precede work that never resolves or still
+stands empty, and whether `unknown` marks the capture gaps it
+claims to be. The class describes a recorded empty-diff episode the
+job experienced, not its final state: a job that recovered into a
+diff and merged still tallies, `merge_rate` carrying the
+classified-episode cohort's yield while `empty_rate` carries the
+share still standing empty. Cells sort by jobs descending then
+class and cap at 8; the block covers the whole retained window,
+not just the `--limit` page, and stays empty when no retained
+outcome carried a recorded empty class.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
