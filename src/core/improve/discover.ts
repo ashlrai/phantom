@@ -4023,6 +4023,28 @@
  *     refreshes re-derive rather than twin, and items emit only for
  *     the fleet's own repository since the ledgers describe this
  *     install's dispatch machinery;
+ *   - the batch-vs-solo outcome contrast the outcome fold now
+ *     carries: dispatchd records batch membership on every member's
+ *     jobs.jsonl rows — `batch_claim`/`task_outcome` stamp the shared
+ *     RQ-BATCH-* session id in `batch` and a handed-off member's
+ *     `finish` row carries it in `bundle` — and the fold keeps the
+ *     newest receipt as router.outcome.v1 `batch`, so "do jobs that
+ *     ran inside a shared batch session produce held merges, clean
+ *     CI and reasonable cost at the same rate as jobs that ran solo"
+ *     finally has recorded evidence (batchCohortBacklogItems below).
+ *     A cell emits only at the feed's bars — both cohorts carrying
+ *     >=8 resolved merge verdicts with the batched held share
+ *     trailing solo's by >=0.25, or >=8 recorded member
+ *     task_outcome words whose failed/deferred/unreported retry
+ *     share beats the 0.4 complement of batcher.tune()'s own 0.6
+ *     completion shrink bar — members whose batch receipts aged out
+ *     of the tail read as solo (a recorded floor, never a guessed
+ *     cohort), merged:null unknowns never count, every rate and mean
+ *     stays null on a zero denominator, truncated tails and degraded
+ *     side ledgers are named as recorded floors, item ids hash the
+ *     signal identity so refreshes re-derive rather than twin, and
+ *     items emit only for the fleet's own repository since the
+ *     ledgers describe this install's dispatch machinery;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -4282,6 +4304,7 @@ import { loopHintsBacklogItems } from './loop-hints-backlog.js';
 import { frictionItemBacklogItems } from './friction-item-backlog.js';
 import { routerWeightBacklogItems } from './router-weights-backlog.js';
 import { batchAreaBacklogItems } from './batch-area-backlog.js';
+import { batchCohortBacklogItems } from './batch-cohort-backlog.js';
 import { promptVariantBacklogItems } from './prompt-variant-backlog.js';
 import { stewardBacklogItems } from './steward-backlog.js';
 import { modelRadarRunBacklogItems } from './model-radar-run-backlog.js';
@@ -8402,6 +8425,30 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // only for the fleet's own repository since the ledgers describe
   // this install's dispatch machinery.
   await feed('batchAreaBacklogItems', () => batchAreaBacklogItems({ repo }));
+
+  // Batch-vs-solo outcome evidence (batchCohortBacklogItems below):
+  // dispatchd records batch membership on every member's jobs.jsonl
+  // rows — `batch_claim`/`task_outcome` stamp the shared RQ-BATCH-*
+  // session id in `batch`, a handed-off member's `finish` row carries
+  // it in `bundle` — and the outcome fold keeps the newest receipt
+  // as router.outcome.v1 `batch`, but until now no tally, eval group,
+  // weight proposal or feed ever joined batch membership to the
+  // per-job merge/revert/CI/cost verdicts, so "do batched jobs hold
+  // merges at the solo rate — and do sessions convert their members"
+  // stayed unanswerable as recorded evidence. A cell emits only at
+  // the feed's bars (both cohorts >=8 resolved merge verdicts with
+  // the batched held share trailing solo's by >=0.25, or >=8
+  // recorded member task_outcome words whose retry share beats the
+  // 0.4 complement of batcher.tune()'s own 0.6 completion shrink
+  // bar); members whose batch receipts aged out of the tail read as
+  // solo — a recorded floor, never a guessed cohort — merged:null
+  // unknowns never count, every rate stays null on a zero
+  // denominator, truncated tails and degraded side ledgers are named
+  // as recorded floors, item ids hash the signal identity so
+  // refreshes re-derive rather than twin, and items emit only for
+  // the fleet's own repository since the ledgers describe this
+  // install's dispatch machinery.
+  await feed('batchCohortBacklogItems', () => batchCohortBacklogItems({ repo }));
 
   // Prompt-variant promotion registry (~/.ashlr/eval/prompts/
   // promotions.json): gate-passed prompt-variant winners that
