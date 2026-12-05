@@ -55,7 +55,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeForkRemote, probeGhFork, probeGitRepo, probeGithubApi, probeGithubGit, probeNpm, probeNpmRegistry, probePushAuth, probeUpstreamRemote, type ContributorDeps } from '../src/cli/node-contributor.js';
 import { checkoutElsewhereCandidates, probeCheckoutElsewhere } from '../src/core/fleet/supply.js';
-import { contributorCheckout, contributorForkPushUrl, contributorForkRemote, contributorPushTransport, contributorUpstreamRemote } from '../src/core/drive/nodes/contributor.js';
+import { contributorCheckout, contributorForkPushUrl, contributorForkRemote, contributorGitVersion, contributorPushTransport, contributorUpstreamRemote } from '../src/core/drive/nodes/contributor.js';
 import { DriveNodes, LocalNodesStore } from '../src/core/drive/nodes/index.js';
 import { canonicalPath, privateDirectory } from '../src/core/universe/artifacts.js';
 
@@ -387,6 +387,48 @@ describe('phm node contributor status reads the local registry', () => {
       expect(await cmdNodeContributor(['join', '--json'], { git: boom })).toBe(1);
       expect(await cmdNodeContributor(['leave', '--json'], { git: boom })).toBe(0);
     } finally { vi.restoreAllMocks(); }
+  });
+
+  it('reports gitVersion — the git --version release and its git-switch floor — on status --json', async () => {
+    // The object-form git seam carries the version read the real probe also
+    // returns: a release at or above the documented 2.23 floor reads
+    // supportsSwitch:true, below it false — the `git checkout -b` fallback
+    // the doc names, informational and never a blocker.
+    const { code, out } = await statusJson({ git: () => ({ verdict: 'ok', version: { version: '2.39.3', supportsSwitch: true } }) });
+    expect(code).toBe(0);
+    expect(out).toMatchObject({ verb: 'status', git: 'ok', gitVersion: { version: '2.39.3', supportsSwitch: true } });
+  });
+
+  it('leaves gitVersion unreported on a bare verdict stub, a null version or a non-ok git', async () => {
+    // A bare verdict string reports presence only — the same absent-on-
+    // unparsed rule a `git --version` output the parser rejects follows —
+    // and every non-'ok' git state means no version could be read, so the
+    // field stays absent rather than claiming a check that never ran.
+    const bare = await statusJson({ git: () => 'ok' });
+    expect(bare.out['git']).toBe('ok');
+    expect(bare.out['gitVersion']).toBeUndefined();
+    const nullVersion = await statusJson({ git: () => ({ verdict: 'ok', version: null }) });
+    expect(nullVersion.out['gitVersion']).toBeUndefined();
+    const missing = await statusJson({ git: () => ({ verdict: 'missing', version: null }) });
+    expect(missing.out['git']).toBe('missing');
+    expect(missing.out['gitVersion']).toBeUndefined();
+  });
+
+  it('prints the git version and the git-switch floor caveat in text mode', async () => {
+    const run = async (gitVersion?: { version: string; supportsSwitch: boolean }) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], { git: () => gitVersion === undefined ? 'ok' : { verdict: 'ok', version: gitVersion }, gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    expect(await run({ version: '2.39.3', supportsSwitch: true })).toContain('Git 2.39.3 is installed');
+    expect(await run()).toContain('Git is installed');
+    const old = await run({ version: '2.20.1', supportsSwitch: false });
+    expect(old).toContain('Git 2.20.1 is installed');
+    expect(old).toContain('git switch');
+    expect(old).toContain('git checkout -b');
   });
 
   it('reports gitIdentity — this machine\'s git author-identity verdict — on status --json', async () => {
@@ -3052,6 +3094,31 @@ describe('phm node contributor status nextStep', () => {
   });
 });
 
+describe('contributorGitVersion parses the git --version release and the 2.23 switch floor', () => {
+  it('reads the release core every git --version spelling shares', () => {
+    // The capture stops at major.minor.patch so vendor suffixes — Apple
+    // Git's "(Apple Git-145)", Windows' ".windows.1" — never reach the
+    // comparison, and the floor is the documented `git switch` 2.23.
+    expect(contributorGitVersion('git version 2.39.3\n')).toEqual({ version: '2.39.3', supportsSwitch: true });
+    expect(contributorGitVersion('git version 2.39.3 (Apple Git-145)')).toEqual({ version: '2.39.3', supportsSwitch: true });
+    expect(contributorGitVersion('git version 2.39.3.windows.1')).toEqual({ version: '2.39.3', supportsSwitch: true });
+    expect(contributorGitVersion('git version 2.23.0')).toEqual({ version: '2.23.0', supportsSwitch: true });
+    expect(contributorGitVersion('git version 3.0.0')).toEqual({ version: '3.0.0', supportsSwitch: true });
+  });
+
+  it('reads supportsSwitch:false below the floor and null on an unparseable spelling', () => {
+    expect(contributorGitVersion('git version 2.22.0')).toEqual({ version: '2.22.0', supportsSwitch: false });
+    expect(contributorGitVersion('git version 2.20.1')).toEqual({ version: '2.20.1', supportsSwitch: false });
+    expect(contributorGitVersion('git version 1.8.3.1')).toEqual({ version: '1.8.3', supportsSwitch: false });
+    // An unreadable or foreign spelling is unreported — never a guessed
+    // version or a fabricated floor verdict.
+    expect(contributorGitVersion('')).toBeNull();
+    expect(contributorGitVersion('not a version')).toBeNull();
+    expect(contributorGitVersion('git version')).toBeNull();
+    expect(contributorGitVersion('git version 2.39')).toBeNull();
+  });
+});
+
 describe('phm node contributor status --json verdict coverage in the contributor docs', () => {
   it('names every readiness field status --json emits in both onboarding guides', async () => {
     // A fully-provisioned fixture — a present checkout whose repo, fork
@@ -3059,6 +3126,9 @@ describe('phm node contributor status --json verdict coverage in the contributor
     // every verdict field status --json can carry, so the key set below
     // is the complete readiness surface rather than one probe's slice.
     const { code, out } = await statusJson({
+      // The object-form git seam emits gitVersion beside the 'ok' verdict —
+      // the fully-provisioned fixture carries every field status --json can.
+      git: () => ({ verdict: 'ok', version: { version: '2.39.3', supportsSwitch: true } }),
       checkout: async () => ({ present: true, root: '/work/phantom' }),
     });
     expect(code).toBe(0);
@@ -3070,7 +3140,7 @@ describe('phm node contributor status --json verdict coverage in the contributor
     const verdicts = Object.keys(out).filter((key) => !envelope.has(key)).sort();
     expect(verdicts).toEqual([
       'checkout', 'disk', 'forkRemote', 'ghAuth', 'ghFork', 'ghScopes',
-      'git', 'gitIdentity', 'gitRepo', 'githubApi', 'githubGit',
+      'git', 'gitIdentity', 'gitRepo', 'gitVersion', 'githubApi', 'githubGit',
       'installedClis', 'localNodes', 'nextStep', 'npm', 'npmRegistry',
       'phm', 'providerSignIn', 'pushAuth', 'runtime', 'upstreamRemote',
     ]);

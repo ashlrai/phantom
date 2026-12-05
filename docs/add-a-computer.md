@@ -432,7 +432,14 @@ install outside a clone — the verdict adds `published`, the latest
 @ashlr/phantom release on registry.npmjs.org, and `publishedDrift`, this
 build's drift against it, so the same stale-install read still answers),
 `localNodes`, `installedClis`, `git` (the git verdict every path
-needs first — `missing` names the install fix in text), `gitIdentity` (the
+needs first — `missing` names the install fix in text), `gitVersion`
+(the `git --version` release the same probe reads, emitted only beside
+a `git` `ok` whose output parsed — `{version, supportsSwitch}` where
+`supportsSwitch` says whether the release meets the documented `git
+switch` floor of 2.23; `false` means the flow's `git switch -c`
+spelling fails on this install and `git checkout -b` — the doc's
+named equivalent — is the branch command to use, informational and
+never a blocker), `gitIdentity` (the
 git author-identity verdict the first `git commit` needs — `missing`
 names the `git config --global user.name`/`user.email` fix in text),
 `npm` (the package-manager verdict every post-clone step needs — `npm

@@ -284,6 +284,46 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
  *  either way. The same ok/missing/unknown vocabulary ghAuth reports. */
 export type ContributorGitVerdict = 'ok' | 'missing' | 'unknown';
 
+/** status's git-version read — the `git --version` release the presence
+ *  probe already spawned, carried so the documented `git switch` floor
+ *  (git 2.23, the requirement CONTRIBUTING.md and
+ *  docs/CONTRIBUTE-WITH-AN-AGENT.md name for the flow's branch step) is
+ *  checkable without a second spawn: `version` is the parsed release
+ *  spelling (`major.minor.patch`, the same shape compareReleaseVersions
+ *  orders) and `supportsSwitch` whether it meets that floor — false means
+ *  the documented `git switch -c` spelling fails on this install and the
+ *  doc's named equivalent `git checkout -b` is the branch command to use
+ *  instead. Reported only beside a `git` 'ok' verdict whose `--version`
+ *  output parsed a release — every other git state means no version could
+ *  be read, so the field stays absent rather than claiming a check that
+ *  never ran, and an 'ok' git whose output did not parse emits nothing,
+ *  never a guessed version. */
+export interface ContributorGitVersion {
+  version: string;
+  supportsSwitch: boolean;
+}
+
+/** The `git --version` release prefix every spelling shares — 'git version
+ *  2.39.3', 'git version 2.39.3 (Apple Git-145)', 'git version
+ *  2.39.3.windows.1' all lead with it; the capture stops at the patch so
+ *  vendor suffixes never reach the comparison. */
+const GIT_VERSION = /git version (\d+)\.(\d+)\.(\d+)/;
+/** The release floor the documented `git switch` needs — git 2.23 added
+ *  the subcommand; older installs fall back to `git checkout -b`. */
+const GIT_SWITCH_FLOOR = '2.23.0';
+
+/** Project raw `git --version` stdout to status's git-version read.
+ *  Pure — the CLI supplies the probe's captured output. Null when no
+ *  `git version X.Y.Z` release parses: an unreadable or foreign spelling
+ *  is unreported, never a guessed floor verdict. */
+export function contributorGitVersion(raw: string): ContributorGitVersion | null {
+  const m = GIT_VERSION.exec(raw);
+  if (m === null) return null;
+  const version = `${m[1]}.${m[2]}.${m[3]}`;
+  const order = compareReleaseVersions(version, GIT_SWITCH_FLOOR);
+  return { version, supportsSwitch: order !== null && order >= 0 };
+}
+
 /** status's npm verdict — whether this machine can run `npm --version`, the
  *  package manager every "works today" path needs once the clone exists:
  *  `npm ci`/`npm run install:worktree` install the checkout's dependencies,
@@ -1027,6 +1067,13 @@ export function contributorVerbAnswer(verb: ContributorVerb): Record<string, unk
 export interface ContributorReadiness {
   runtime?: ContributorRuntime;
   git?: ContributorGitVerdict;
+  /** The `git --version` release and its `git switch` floor verdict —
+   *  emitted only beside a `git` 'ok' whose output parsed a release, so
+   *  an absent field means "no git, or the version could not be read",
+   *  never a verdict either way. Informational: `supportsSwitch:false`
+   *  names the `git checkout -b` spelling the doc already gives, so it
+   *  never blocks nextStep the way a missing prerequisite does. */
+  gitVersion?: ContributorGitVersion;
   gitIdentity?: ContributorGitIdentityVerdict;
   npm?: ContributorNpmVerdict;
   /** The gh verdict's four states: 'ok' signed in, 'missing' installed but no
