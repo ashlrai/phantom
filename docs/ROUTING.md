@@ -489,7 +489,24 @@ winning like `lane`/`model`/`tier`, and `arm` joins as the
 experiment-arm label only on rows that also record an explicit
 `lane` or `pool` since it doubles as a lane alias in this dialect —
 on rows where it was the lane fallback `lane` already carries the
-value; all three stay `null` when nothing recorded them) and the
+value; all three stay `null` when nothing recorded them), the
+publish station's recorded verdict (`publish_class`/
+`publish_inferred` — the `class`/`inferred` fields of the
+jobs.jsonl publish receipts: reap-one.sh's RESULT-line fold records
+`pr`/`archived`/`empty`/`denied`/`unknown`/`abort_<word>` and tags
+reaper-inferred empties through the 12.1 heuristic; the value joins
+only in the bounded lowercase label shape the producer's sanitizer
+emits, the newest publish row carrying a recognized class wins like
+the other newest-explicit scalars — a republish's newer verdict
+supersedes an earlier abort and a publish row without one leaves the
+standing record — rows of every other event never touch it,
+including the outcomes reconciler's terminal MERGED/CLOSED publish
+copies which are merge evidence, never a second publish, and
+`publish_inferred` is `true` only when the standing verdict was
+reaper-inferred, `false` on any other recorded verdict and `null`
+whenever `publish_class` is; both stay `null` when no retained
+publish row recorded a bounded class — unknown, not "no publish")
+and the
 advisory `passk` join from
 `eval.lane-scores.v1`. The report's `arms` block is the experiment
 rollup those labels exist for: `foldExperimentArms`
@@ -581,6 +598,32 @@ the market ledger's newest `route_decision` row, a cut market tail
 Cells sort by jobs descending then `work_class` and cap at 64; the
 block covers the whole retained window, not just the `--limit` page,
 and stays empty when no retained outcome carried a recorded class.
+The report's `publishes` block is the same rollup for the publish
+station's recorded verdict: `foldPublishOutcomes`
+(`src/core/router/publish-outcomes.ts`) tallies every
+retained-window outcome per recorded `publish_class` — an outcome
+joins a cell when `publish_class` is non-null — reporting the same
+jobs, resolved, held, reverted, held-merge rate, CI first-pass rate,
+mean `cost_usd` and mean `wall_s` figures, plus the recorded
+empty-finish verdict and `inferred`, the count of standing publish
+verdicts the reaper inferred rather than measured
+(`publish_inferred === true`). The publish station is where finished
+work either becomes a PR or dies — reap-one.sh's RESULT-line fold
+records `pr` a pull request opened, `archived`/`empty`/`denied`/
+`unknown` the recorded non-PR verdicts and `abort_<word>` the
+publish gate's recorded refusal (`abort_secret_shape` the
+secret-shape gate among them) — so this is the publish-yield verdict
+the per-job `publish_class=` label, the finish→publish wait boundary
+and every merge/CI/cost tally (which count only jobs that got past
+the station) cannot show: of the work each verdict recorded, how
+much became a held merge, how much died at the gate, and which
+verdicts recur. A `pr` cell's merge rate is the publish-to-merge
+yield; an `abort_*`/`denied`/`empty` cell's resolved count is the
+recorded leak — merges there mean the verdict was superseded by a
+later publish or the PR landed anyway. Cells sort by jobs descending
+then `publish_class` and cap at 32; the block covers the whole
+retained window, not just the `--limit` page, and stays empty when
+no retained outcome carried a recorded publish verdict.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the

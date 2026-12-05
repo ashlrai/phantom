@@ -1786,6 +1786,43 @@ same PR.
 Both timings stay unknown when a job records a `batch_claim` at or between
 the paired boundaries, or when that claim lacks a usable timestamp. In
 these cases the router also withholds CI timing from the reward fallback.
+`publish_class` is the publish station's recorded verdict for the job —
+the `class` field of the jobs.jsonl publish receipts: reap-one.sh's
+RESULT-line fold writes
+`{"event":"publish","job","lane","url","class",...}` where `pr` records
+a pull request opened, `archived`/`empty`/`denied`/`unknown` the recorded
+non-PR verdicts and `abort_<word>` the publish gate's recorded refusal
+(`abort_secret_shape` the secret-shape gate among them), and
+PUBLISHED-phase rows from other producers carry the same field when they
+record one. This is the publish station's own answer to "what did the
+finished work become" — distinct from `merged` (the PR's later merge
+verdict), `empty` (the finish row's measured no-diff) and `noop` (the
+fleet's never-launched verdict): a job can finish with a diff and still
+end `denied`, `archived` or secret-shape-aborted at publish, and until
+now that verdict stopped at the ledger row. The value joins only in the
+bounded lowercase label shape the producer's own sanitizer emits — a
+leading letter then lowercase letters, digits, `_` or `-`, capped at 64
+chars — with the newest publish row carrying a recognized class
+replacing it wholesale like the other newest-explicit scalars: a
+republish's newer verdict supersedes an earlier abort, a publish row
+without a recognized class leaves the standing record (missing evidence
+never erases a recorded verdict), and rows of every other event —
+including the outcomes reconciler's terminal MERGED/CLOSED copies,
+which are merge evidence stamped at verdict time, never a second
+publish — never touch it. A row counts as publish evidence under the
+same predicate the `publish_wait_s` boundary derivation applies: a
+PUBLISHED phase on any row, or a `publish`/`published` event name whose
+phase is not a terminal merge verdict. `publish_class` stays null when
+no retained publish row recorded a bounded class — unknown, not "no
+publish". `publish_inferred` is whether the standing publish verdict was
+a reaper-inferred empty — reap-one.sh tags `inferred: true` on the
+RESULT EMPTY lines it inferred through the 12.1 heuristic rather than
+measuring, the weaker evidence class reports split from measured
+empties. It joins only alongside a recognized `publish_class` on the
+same newest publish row: `true` when that row recorded
+`inferred: true`, `false` when it recorded any other value or none (a
+direct verdict), replaced wholesale with the class; null whenever
+`publish_class` is null.
 `lane_hint`/`lane_override` are the
 dispatch claim's recorded lane override: a `claim` or `batch_claim` row
 writes the pair when the launch left its hinted lane — `lane_hint` the

@@ -1274,6 +1274,47 @@ export interface RouterOutcome {
   prompt_hash: string | null;
   base_sha: string | null;
   rebase_hash: string | null;
+  /**
+   * The publish station's recorded verdict for the job — the `class`
+   * field of the jobs.jsonl publish receipts: reap-one.sh's
+   * RESULT-line fold writes `{"event":"publish","job","lane","url",
+   * "class",...}` where `pr` records a pull request opened,
+   * `archived`/`empty`/`denied`/`unknown` the recorded non-PR
+   * verdicts, and `abort_<word>` the publish gate's recorded refusal
+   * (`abort_secret_shape` the secret-shape gate among them), and
+   * PUBLISHED-phase rows from other producers carry the same field
+   * when they record one. This is the publish station's own answer to
+   * "what did the finished work become" — distinct from `merged`
+   * (the PR's later merge verdict), `empty` (the finish row's measured
+   * no-diff) and `noop` (the fleet's never-launched verdict): a job
+   * can finish with a diff and still end `denied`, `archived` or
+   * secret-shape-aborted at publish, and until now that verdict stopped
+   * at the ledger row. The value joins only in the bounded lowercase
+   * label shape the producer's own sanitizer emits — the fixed
+   * classes plus `abort_` suffixes restricted to `[a-z-]` — with the
+   * newest publish row carrying a recognized class replacing it
+   * wholesale like the other newest-explicit scalars: a republish's
+   * newer verdict supersedes an earlier abort, a publish row without
+   * a recognized class leaves the standing record (missing evidence
+   * never erases a recorded verdict), and rows of every other event —
+   * including the outcomes reconciler's terminal MERGED/CLOSED copies,
+   * which are merge evidence stamped at verdict time, never a second
+   * publish — never touch it. Null when no retained publish row
+   * recorded a bounded class — unknown, not "no publish".
+   */
+  publish_class: string | null;
+  /**
+   * Whether the standing publish verdict was a reaper-inferred empty —
+   * reap-one.sh tags `inferred: true` on the RESULT EMPTY lines it
+   * inferred through the 12.1 heuristic rather than measuring, the
+   * weaker evidence class reports split from measured empties.
+   * Joins only alongside a recognized `publish_class` on the same
+   * newest publish row: `true` when that row recorded
+   * `inferred: true`, `false` when it recorded any other value or
+   * none (a direct verdict), replaced wholesale with the class;
+   * `null` whenever `publish_class` is null.
+   */
+  publish_inferred: boolean | null;
   /** The lane+model's pass^k (passPowK) from the latest eval.lane-scores.v1 projection; null when unknown. */
   passk: number | null;
 }
@@ -1548,6 +1589,19 @@ const hexField = (r: Row, key: string, shape: RegExp): string | null => {
   const v = str(r, key);
   return v !== null && shape.test(v) ? v : null;
 };
+
+/**
+ * The publish receipt's recorded verdict class. reap-one.sh's RESULT-line
+ * fold emits a closed set — `pr`, `archived`, `empty`, `abort_secret_shape`,
+ * `denied`, `unknown` — plus `abort_<word>` built from `tr -cd 'a-z-'`, so
+ * the whole producer vocabulary sits inside one bounded lowercase label
+ * shape: a leading letter then lowercase letters, digits, `_` or `-`,
+ * capped at 64 chars. The shape admits producer vocabulary drift as its
+ * own visible cell rather than dropping it, while whitespace, uppercase,
+ * paths and unbounded text never join — the same tolerance
+ * failure_class and skip_reason keep.
+ */
+const PUBLISH_CLASS = /^[a-z][a-z0-9_-]{0,63}$/;
 
 function rewardForOutcome(
   outcome: RouterOutcome,
@@ -2415,6 +2469,7 @@ function foldRouterOutcomesWithCiCoverage(
       merge_queue: null, cross_review: null, review_load: null,
       launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
       task_hash: null, prompt_hash: null, base_sha: null, rebase_hash: null,
+      publish_class: null, publish_inferred: null,
       passk: null,
     };
     const lane = str(r, 'lane', 'pool', 'arm');
@@ -2794,6 +2849,32 @@ function foldRouterOutcomesWithCiCoverage(
         o.recovery_parent = parent;
         o.recovery_reason = reason !== null && LEDGER_LABEL.test(reason) ? reason : null;
         recoverySpawns.set(parent, j);
+      }
+    }
+    // The publish station's recorded verdict is attempt evidence like
+    // the pool and node joins — it competes with nothing: the newest
+    // publish row carrying a recognized class replaces the pair
+    // wholesale and every other row leaves it alone. The row counts
+    // under the same predicate the publish_wait boundary derivation
+    // applies — a PUBLISHED phase on any row, or a publish/published
+    // event name whose phase is not a terminal merge verdict (the
+    // outcomes reconciler's {event:'publish', outcome:'MERGED'} copies
+    // are merge evidence stamped at verdict time, never a second
+    // publish) — and the class joins only in the bounded lowercase
+    // label shape the producer's sanitizer emits, so a malformed value
+    // skips the row rather than discarding the standing verdict.
+    // `inferred` rides the same row: true only when the standing
+    // publish verdict was a reaper-inferred empty, false on every
+    // other recorded verdict.
+    const publishEvent = str(r, ...EVENT_NAME_KEYS)?.toLowerCase();
+    const isPublishRow = state === 'PUBLISHED' ||
+      ((publishEvent === 'publish' || publishEvent === 'published') &&
+        state !== 'MERGED' && state !== 'CLOSED');
+    if (isPublishRow) {
+      const publishClass = str(r, 'class');
+      if (publishClass !== null && PUBLISH_CLASS.test(publishClass)) {
+        o.publish_class = publishClass;
+        o.publish_inferred = r['inferred'] === true;
       }
     }
     outcomes.set(j, o);
