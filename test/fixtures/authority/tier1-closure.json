@@ -738,6 +738,7 @@
     "src/core/comms/diagnose.ts",
     "src/core/comms/director-context.ts",
     "src/core/comms/director.ts",
+    "src/core/comms/drafts-mcp.ts",
     "src/core/comms/email-diagnosis.ts",
     "src/core/comms/email-drop-config.ts",
     "src/core/comms/email-outbox-mcp.ts",

@@ -61,3 +61,7 @@ creates a second draft for the same message.
 - The needs-you producer exports `needsYouItems()` and `refreshDraftsNeedsYou()`.
   Its items carry no HTTP route, so the decision is taken with the commands above.
   Registering it with the Verse activity route is a separate contract change.
+- MCP reads: `ashlr_comms_drafts` on the native gateway and `fleet_drafts` on the
+  isolated fleet server share `src/core/comms/drafts-mcp.ts` (the fleet module is
+  a re-export shim). Both are read-only metadata listings — approval stays with
+  the commands above.
