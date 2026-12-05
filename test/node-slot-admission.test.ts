@@ -79,6 +79,28 @@ describe('node slot admission', () => {
     expect(route?.fix).toContain('--slots');
   });
 
+  it('names the last measured hold after the sample outlives the beat interval', () => {
+    const store = new MemoryStore();
+    let now = 1_000;
+    const nodes = new DriveNodes(store, { now: () => now });
+    const session = nodes.join('pro', { owners: ['mason'] })!;
+    nodes.enqueue('job', { owner: 'mason' });
+    nodes.heartbeat(session, { capacity: { hostId: 'mac', ramBytes: 8 * 1024 ** 3,
+      slots: 0, held: 'memory-pressure', sampledAtMs: now } });
+    // A watch pass measures and beats together, so mid-interval the stored
+    // sample is already older than the pool's two-heartbeat freshness window
+    // while the session stays live. The last measured hold — the same verdict
+    // the beat reply, an empty pull and `phm nodes` report — must still be the
+    // fix named, not a declared zero bound the node never advertised.
+    for (const age of [0, 7_000, 20_000]) {
+      now = 1_000 + age;
+      const [route] = nodes.plan();
+      expect(route?.nodeId).toBeNull();
+      expect(route?.fix, `sample age ${age}`).toContain("are held by measured capacity (memory pressure)");
+      expect(route?.fix, `sample age ${age}`).not.toContain('advertise zero job slots');
+    }
+  });
+
   it('keeps the exhausted-slots fix when running claims fill a zeroed bound', () => {
     const { nodes } = fixture();
     const session = nodes.join('busy', { owners: ['mason'], slots: 1 })!;
