@@ -179,8 +179,9 @@ with a randomized holdout, not with hit counts:
   a superseded task's intake proposal (the merge machinery's own merge SHA,
   covering landings whose tracker read failed or predates it), and the
   newest record per PR in `improve/revert-outcomes.jsonl` (the
-  git-verified `phm fleet reverts --record` journal, whose `relandedBy` is
-  positive re-land evidence). Both delivery lanes feed the pass — Devin
+  git-verified revert journal `phm fleet reverts --record` writes and the
+  cloud scheduler's hourly `syncRevertOutcomes` pass appends, whose
+  `relandedBy` is positive re-land evidence). Both delivery lanes feed the pass — Devin
   tasks carry no `outcome` block, so their merge evidence is the fleet
   merge-state record and the revert journal. Evidence keys on the carrier PR: a proposal
   whose ledger `pr` event still names the closed cloud PR is re-pointed at
@@ -229,7 +230,8 @@ FAILED/CLOSED-unmerged/reverted evidence as `failed`; CANCELLED as
 stays unknown. A merged-then-reverted task counts as `failed`, matching the
 fleet revert rule. Fleet merges join the same standing revert set every
 other outcome consumer reads (`improve/reverted.ts revertedPrKeys` —
-outcome-ledger, cloud-task and `phm fleet reverts --record` detections):
+outcome-ledger, cloud-task and `improve/revert-outcomes.jsonl`
+detections):
 a merge verdict whose own unambiguous PR claim stands in that set counts
 `failed`, restamped at feed time so the correction wins the
 latest-observation merge over the stale `succeeded` row, while a contested

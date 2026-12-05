@@ -91,7 +91,8 @@ signal and is unchanged.
 
 A second revert source joins when the caller supplies the standing keys
 resolved from `$ASHLR_HOME/improve/revert-outcomes.jsonl` — the detections
-`phm fleet reverts --record` appends for merges only git history proves,
+`phm fleet reverts --record` and the cloud scheduler's hourly
+`syncRevertOutcomes` pass append for merges only git history proves,
 which the jobs ledger and dispatch log never record. `learnFleetOutcomes`
 takes them as an optional fourth argument (`revertedPrKeys`,
 `owner/repo#n`); both CLI callers (`phm fleet outcomes`, `phm select`)

@@ -256,7 +256,9 @@ counts as a failure and the cell reports it under `reverted`, never under
 `merges` or `goodMerges`, while a merge recorded after the newest revert
 stays a fresh held merge. A second source covers reverts only git history
 proves: both callers resolve the standing `owner/repo#n` keys recorded in
-`$ASHLR_HOME/improve/revert-outcomes.jsonl` (`phm fleet reverts --record`),
+`$ASHLR_HOME/improve/revert-outcomes.jsonl` (appended by
+`phm fleet reverts --record` and the cloud scheduler's hourly
+`syncRevertOutcomes` mirror scan),
 and a `MERGED` verdict whose own unambiguous PR claim names one resolves
 `reverted` the same way — so a merge the jobs ledger never marked as
 reverted still counts against the cell instead of inflating its merge rate.

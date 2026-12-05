@@ -70,6 +70,14 @@ const outsideOutcomes = vi.hoisted(() => ({
   })),
 }));
 vi.mock('../src/core/fleet/outside-outcome-sync.js', () => ({ syncOutsidePrOutcomes: outsideOutcomes.syncOutsidePrOutcomes }));
+const revertSync = vi.hoisted(() => ({
+  syncRevertOutcomes: vi.fn(async () => ({
+    state: 'ok' as const, reasons: [] as string[], gh: 'available' as const,
+    repos: 0, scanned: 0, skipped: 0, failed: 0, overflow: 0,
+    candidates: 0, records: 0, appended: 0, duplicates: 0, repoResults: [] as unknown[],
+  })),
+}));
+vi.mock('../src/core/improve/revert-sync.js', () => ({ syncRevertOutcomes: revertSync.syncRevertOutcomes }));
 const stop = vi.hoisted(() => ({ kill: false, paused: false }));
 vi.mock('../src/core/sandbox/policy.js', () => ({ killSwitchOn: () => stop.kill }));
 vi.mock('../src/core/comms/pause.js', () => ({ isPaused: () => stop.paused }));
@@ -108,6 +116,7 @@ beforeEach(() => {
   loopReport.syncLoopReport.mockClear();
   ciMetricsSync.syncCiMetrics.mockClear();
   outsideOutcomes.syncOutsidePrOutcomes.mockClear();
+  revertSync.syncRevertOutcomes.mockClear();
   vi.useFakeTimers();
 });
 
@@ -279,6 +288,11 @@ describe('cadence', () => {
     // The outside-PR outcome journal runs before discovery so this same
     // tick's autoDiscover folds fresh revert evidence into the backlog.
     expect(outsideOutcomes.syncOutsidePrOutcomes).toHaveBeenCalledTimes(1);
+    // The revert-outcomes journal runs first so this same tick's
+    // outside-PR sync and autoDiscover see fresh git-history reverts.
+    expect(revertSync.syncRevertOutcomes).toHaveBeenCalledTimes(1);
+    expect(revertSync.syncRevertOutcomes.mock.invocationCallOrder[0])
+      .toBeLessThan(outsideOutcomes.syncOutsidePrOutcomes.mock.invocationCallOrder[0]);
     expect(outsideOutcomes.syncOutsidePrOutcomes.mock.invocationCallOrder[0])
       .toBeLessThan(discover.autoDiscover.mock.invocationCallOrder[0]);
     expect(outcomes.syncCloudBacklogOutcomes.mock.invocationCallOrder[0])

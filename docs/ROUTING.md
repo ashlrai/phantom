@@ -1132,8 +1132,9 @@ for a ledger that records no reverts. Both authority landings must
 have been recorded at or before report start. A second, independent revert
 source joins under the same claim rule:
 `$ASHLR_HOME/improve/revert-outcomes.jsonl`, the bounded append-only
-ledger `phm fleet reverts --record` writes from its 72h-window
-git-history scan — reverts of fleet PRs that no jobs-ledger or
+ledger `phm fleet reverts --record` and the cloud scheduler's hourly
+`syncRevertOutcomes` pass append from their 72h-window git-history
+detections — reverts of fleet PRs that no jobs-ledger or
 authority row ever named. Only detections whose recorded revert time is at
 or before report start can contribute. The newest eligible record per
 `owner/repo#n` key decides, so a later eligible detection whose `relandedBy`
@@ -1625,7 +1626,13 @@ cannot read marks the report `degraded` instead of implying a clean scan.
 Read-only by default; it writes nothing and changes no routing by itself.
 `--record` is the opt-in write: detected `RevertOutcomeRecord`s append to
 `$ASHLR_HOME/improve/revert-outcomes.jsonl` (deduplicated, fail-closed on a
-corrupt ledger). Recorded detections then reach both revert-evidence
+corrupt ledger). The same ledger gains scheduled appends without an
+operator run: the cloud scheduler's hourly improve pass executes
+`syncRevertOutcomes` (`src/core/improve/revert-sync.ts`), which exports
+each present fleet mirror's windowed merged-PR set through `gh`, scans
+the mirror's fresh base-branch history for the same 72h-window reverts,
+and appends detections through the same deduplicated fail-closed path.
+Recorded detections then reach both revert-evidence
 consumers under their usual unambiguous-PR-claim rule:
 `revertedPrKeys` — the set that withholds knowledge notes whose every
 cited PR was reverted (it also folds the daemon's automated
