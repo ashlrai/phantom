@@ -1,22 +1,13 @@
-import {
-  parseCoordinationClaimsFilters, readCoordinationClaims,
-  type CoordinationClaimsFilterInput, type CoordinationClaimsFilters,
-} from '../core/fleet/coordination-claims-view.js';
-
-const FILTER_KEYS = ['id', 'claim', 'repo', 'agent', 'since', 'before', 'contains'] as const;
-const CLAIMS_KEYS: ReadonlySet<string> = new Set(FILTER_KEYS);
-
-export function parseFleetCoordinationClaimsArgs(args: Record<string, unknown>, now: number): CoordinationClaimsFilters | null {
-  if (Object.keys(args).some(key => !CLAIMS_KEYS.has(key))) return null;
-  const input: CoordinationClaimsFilterInput = {};
-  for (const key of FILTER_KEYS) {
-    const value = args[key];
-    if (value === undefined) continue;
-    if (typeof value !== 'string') return null;
-    input[key] = value;
-  }
-  const parsed = parseCoordinationClaimsFilters(input, now);
-  return parsed.ok ? parsed.filters : null;
-}
-
-export { readCoordinationClaims as readFleetCoordinationClaims };
+/**
+ * `fleet_coordination_claims` MCP adapter — a re-export shim. The parser
+ * and claims read live in `src/core/fleet/coordination-mcp.ts` (the read
+ * itself is the shared `readCoordinationClaims` projection) so the isolated
+ * fleet server and the native `phm mcp` gateway
+ * (`ashlr_fleet_coordination_claims`) validate identically and can never
+ * disagree on an argument rule or a row's honest coverage. See that
+ * module's header for the full contract.
+ */
+export {
+  parseFleetCoordinationClaimsArgs,
+  readFleetCoordinationClaims,
+} from '../core/fleet/coordination-mcp.js';
