@@ -33,6 +33,7 @@ import { lstatSync } from 'node:fs';
 import { agentLabels, readAgentRegistry, resolveAgent } from './bus-identity.js';
 import {
   busBodyFallbackSummary, busBodyInReplyToMatch, busBodyJobIds, busBodyJobMatch, busBodySummary,
+  busReadContainsMatch,
 } from './bus-unified.js';
 import { busBodyKind, busBodyResultOutcome } from './bus-v2-schema.js';
 import type { BusPriority } from '../fleet/bus-envelope.js';
@@ -183,9 +184,14 @@ export function readBusWorkMinePeers(agent: string, options: BusWorkMineOptions 
     if (options.since !== undefined && row.receivedAt < options.since) continue;
     if (options.before !== undefined && row.receivedAt >= options.before) continue;
     if (options.priority !== undefined && original.priority !== options.priority) continue;
-    const summary = clipSummary(busBodySummary(body) ?? busBodyFallbackSummary(body));
+    // --contains matches the shared unclipped summary haystack every other
+    // bus-envelope section applies — never the 200-char display clip, which
+    // would hide a needle a long note/context, kindless-text or fallback
+    // body carries past it while `inbox`, `next` and the thread sections
+    // still find it.
     if (containsNeedle !== undefined && containsNeedle !== '' &&
-        !summary.toLowerCase().replace(/\s+/g, ' ').includes(containsNeedle)) continue;
+        !busReadContainsMatch(body, containsNeedle)) continue;
+    const summary = clipSummary(busBodySummary(body) ?? busBodyFallbackSummary(body));
     const expiry = row.receivedAt + original.ttl;
     admitted.push({
       id: original.id, from: original.from, to: original.to, priority: original.priority,

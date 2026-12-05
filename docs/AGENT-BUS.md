@@ -2492,7 +2492,10 @@ scrubbed ledger message bodies, proposal repo+task text and return
 receipt bodies — never record ids or agent labels; forum matches the
 commitment summary or proposal title plus the commitment deadline
 text — never post ids, author/owner labels or channel ids, which keep
-their own fields; peers match the admitted mail's scrubbed summary.
+their own fields; peers match the admitted mail's scrubbed summary —
+the shared unclipped `busReadContainsMatch` haystack every other
+bus-envelope section searches, while the item's stored `summary` stays
+display-clipped, so a needle past the clip still lists the mail.
 `channels` is
 registry context, `sendGate` the outbound gate verdict and `claimDrift`
 rows carry only claim coordinates,
