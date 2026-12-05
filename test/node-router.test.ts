@@ -656,10 +656,11 @@ describe('phm node CLI', () => {
   it('plan names the next step on an empty queue and counts jobs that cannot route', async () => {
     dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-cli-')));
     vi.stubEnv('ASHLR_HOME', dir);
-    // First run: nothing queued — plan names the enqueue step, the same
-    // next-step naming status and the session-expired fix already give.
+    // First run: nothing queued and no node joined — plan names the join a
+    // node-less scope needs before the enqueue step, the same join-first
+    // next step status and the session-expired fix already give.
     expect((await cli('plan', '--owner', 'acme')).out)
-      .toBe("No jobs queued in owner 'acme'. Enqueue one: phm node enqueue --job <id> --owner acme");
+      .toBe("No jobs queued in owner 'acme'. No node belongs to owner 'acme' yet — join this computer first: phm node join --owner acme --watch. Enqueue one: phm node enqueue --job <id> --owner acme");
     // A job in another scope stays out of the count: the note is scope-exact.
     expect((await cli('enqueue', '--job', 'j-b', '--owner', 'beta', '--json')).code).toBe(0);
     expect((await cli('plan', '--owner', 'acme')).out).toContain("No jobs queued in owner 'acme'");
