@@ -352,6 +352,44 @@ describe('readNodesView', () => {
     expect(stale.nodes[1]).toMatchObject({ phantom: 'unknown', stateCode: 'unknown', jobsRunning: 'unknown' });
     expect(stale.reasons).toEqual(['pool mirror last updated 11:50; newer node state unknown']);
   });
+
+  it('reports each computer\'s advertised phm build and its drift from this machine\'s running build', () => {
+    // The join stamps a `phm-<version>` cap the fleet view used to filter out
+    // of `lanes` as build metadata; surfacing it (and the same behind/ahead
+    // verdict node status and self-update compute) lets an operator see which
+    // computers run a stale or newer build. Only a confirmed different build
+    // marks drift — a matching, unreported or unmeasurable build stays silent.
+    const d = deps(tailnet([peer('node-b', true), peer('node-c', true), peer('node-d', true)]), registry(
+      [node('node-a'),
+       node('node-b', { caps: ['claude', 'phm-3.30.40'] }),
+       node('node-c', { session: 2, caps: ['claude', 'phm-3.31.0'] }),
+       node('node-d', { session: 3, caps: ['claude'] })],
+    ));
+    d.phmVersion = () => '3.30.106';
+    const view = readNodesView(d);
+    const byName = new Map(view.nodes.map(row => [row.name, row]));
+    // node-a advertises no version cap: neither field is present — absent
+    // means unreported, never a guessed build or drift.
+    expect(byName.get('node-a')).not.toHaveProperty('phmVersion');
+    expect(byName.get('node-a')).not.toHaveProperty('drift');
+    expect(byName.get('node-b')).toMatchObject({ phmVersion: '3.30.40', drift: 'behind' });
+    expect(byName.get('node-c')).toMatchObject({ phmVersion: '3.31.0', drift: 'ahead' });
+    expect(byName.get('node-d')).not.toHaveProperty('phmVersion');
+    expect(byName.get('node-d')).not.toHaveProperty('drift');
+    // A matching build reports the version but no drift — 'current' is the
+    // unremarkable match the per-node rule also leaves unmarked.
+    const same = deps(tailnet([]), registry([node('node-a', { caps: ['claude', 'phm-3.30.106'] })]));
+    same.phmVersion = () => '3.30.106';
+    const sameRow = readNodesView(same).nodes[0]!;
+    expect(sameRow).toMatchObject({ phmVersion: '3.30.106' });
+    expect(sameRow).not.toHaveProperty('drift');
+    // No running target (the dep absent, as in every injected test double)
+    // leaves drift unmeasured while the advertised build still reports —
+    // never a fabricated verdict either way.
+    const untargeted = readNodesView(deps(tailnet([]), registry([node('node-a', { caps: ['claude', 'phm-3.30.40'] })]))).nodes[0]!;
+    expect(untargeted).toMatchObject({ phmVersion: '3.30.40' });
+    expect(untargeted).not.toHaveProperty('drift');
+  });
 });
 
 describe('chooseNodeForLane', () => {
@@ -641,6 +679,27 @@ describe('phm nodes', () => {
     const body = JSON.parse(out) as { nodes: Record<string, unknown>[] };
     expect(body.nodes[0]).not.toHaveProperty('unverifiedCaps');
     expect(out).not.toContain('unverified caps');
+  });
+
+  it('annotates a drifted build on the row and carries phmVersion/drift into --json', async () => {
+    // A node that joined under an older build keeps advertising it — beats
+    // never re-stamp caps — so the fleet row names the build and its drift
+    // verdict the same way node status does, and --json exposes both fields.
+    const d: NodesCliDeps = { ...deps(tailnet([peer('node-b', true)]), registry([
+      node('node-a'), node('node-b', { caps: ['codex', 'phm-3.30.40'] }),
+    ])), phmVersion: () => '3.30.106' };
+    const { out } = await run([], d);
+    const [self, peerRow] = out.split('\n');
+    // node-a advertises no version cap: its row stays quiet. node-b's stale
+    // build earns the `phm <version> <drift>` tag beside its lanes.
+    expect(self).not.toMatch(/phm \S+ (behind|ahead)/);
+    expect(peerRow).toContain('lanes codex | phm 3.30.40 behind');
+    vi.restoreAllMocks();
+    const { out: json } = await run(['--json'], d);
+    const body = JSON.parse(json) as { nodes: { name: string; phmVersion?: string; drift?: string }[] };
+    const drifted = body.nodes.find(row => row.name === 'node-b')!;
+    expect(drifted).toMatchObject({ phmVersion: '3.30.40', drift: 'behind' });
+    expect(body.nodes.find(row => row.name === 'node-a')).not.toHaveProperty('phmVersion');
   });
 });
 

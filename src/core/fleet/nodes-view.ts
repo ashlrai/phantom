@@ -19,7 +19,7 @@ import { joinHintCommand } from '../drive/nodes/commands.js';
 import { readPoolConfig } from '../drive/nodes/pool-host.js';
 import { jobBlockers, nodeCanAcceptWork, NODE_OFFLINE_MS, routable } from '../drive/nodes/router.js';
 import { isHostStats, isNodeCapacity, parseState, type HostStats, type NodeAuth, type NodeRecord, type NodesState } from '../drive/nodes/state.js';
-import { isVersionCap } from '../drive/nodes/phm-version.js';
+import { compareReleaseVersions, isVersionCap, localPhmVersion, versionFromCaps, type DriftStatus } from '../drive/nodes/phm-version.js';
 import { isLocalModelCap } from '../local-runtime/omlx/models.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { aliasMatches } from './pool-reach.js';
@@ -93,6 +93,21 @@ export interface NodeRow {
   /** The command that joins this computer to this computer's node pool; run it on that computer.
    * Null once joined, and when this computer has no node pool for it to join. */
   joinCommand: string | null;
+  /** The `phm-<version>` build this computer's newest operative node record
+   * advertised at join — the same observation `phm node status`/`list` and
+   * `phm node self-update` read off the record's caps, surfaced here because
+   * the fleet view filtered it out of `lanes` as build metadata. Absent when
+   * no operative record carries a parseable version cap — a node that joined
+   * before version reporting or never stamped one — never a guessed build. */
+  phmVersion?: string;
+  /** This computer's advertised build against this machine's running phm —
+   * the same drift verdict `phm node status` annotates `phm=<status>` and
+   * `phm node self-update` plans a rejoin for, applied per machine instead of
+   * per node record. Set only for a CONFIRMED different build — 'behind' or
+   * 'ahead' — so an absent field reads "not confirmed drift" (current,
+   * unreported or unmeasurable), never a fabricated verdict; the same
+   * absence-of-data rule contributor status's per-node `drift` follows. */
+  drift?: DriftStatus;
 }
 /** The enrollment command a new computer runs to join this pool; null when no pool is configured here. */
 function poolJoinCommand(pool: NodesPoolJoin | null): string | null {
@@ -119,6 +134,11 @@ export interface NodesViewDeps {
   hostName(): string;
   /** IANA zone for the clock in `state`; defaults to the local zone. */
   timeZone?: string;
+  /** This machine's running phm build — the drift target each node's
+   * advertised `phm-<version>` cap is compared against. Defaults to
+   * localPhmVersion; a null/unparseable target leaves every node's drift
+   * unmeasured (phmVersion still reports), never a guessed verdict. */
+  phmVersion?: () => string | null;
 }
 
 /** A mirror older than this cannot prove a node stopped; its silence is unknown. */
@@ -193,7 +213,7 @@ const laneCaps = (record: NodeRecord): string[] => (record.caps ?? []).filter(ca
 /** Pure join of the tailnet read, the registry snapshot and this computer's sample. */
 function buildNodesView(
   peers: TailnetPeers, registry: NodesRegistry | null, local: { name: string; stats: HostStats | null },
-  now: Date, options: { home?: string; timeZone?: string } = {},
+  now: Date, options: { home?: string; timeZone?: string; runningVersion?: string | null } = {},
 ): NodesView {
   const nowMs = now.getTime(), asOf = Number.isFinite(nowMs) ? now.toISOString() : UNKNOWN;
   const safe = (text: string) => sanitizeIdentityText(text, options.home ?? '').slice(0, 120);
@@ -341,6 +361,19 @@ function buildNodesView(
       stateCode = UNKNOWN;
       words = machine.reachable === true ? 'reachable; Phantom status unknown' : 'unknown';
     }
+    // The advertised build marker is per operative record, like lanes: the
+    // newest live session's claim when one is live, else the newest record on
+    // file — a machine's sessions share one install, so the freshest
+    // advertisement is the build it currently reports. Only a CONFIRMED
+    // different build marks drift (compareReleaseVersions' null gate keeps an
+    // unparseable target or version from reading as 'current'), matching the
+    // per-node rule contributor status and self-update apply.
+    const operative = live.length ? live : machine.records;
+    const buildRecord = operative.reduce<NodeRecord | undefined>((a, b) => a === undefined || b.heartbeatAt > a.heartbeatAt ? b : a, undefined);
+    const phmVersion = buildRecord === undefined ? null : versionFromCaps(buildRecord.caps ?? []);
+    const order = phmVersion === null || options.runningVersion === null || options.runningVersion === undefined
+      ? null : compareReleaseVersions(phmVersion, options.runningVersion);
+    const drift: DriftStatus | undefined = order === null || order === 0 ? undefined : order < 0 ? 'behind' : 'ahead';
     return {
       name: machine.name, isSelf: machine.isSelf, reachable: silent ? false : machine.reachable, lastSeen: machine.lastSeen, heartbeatAgeSeconds, phantom,
       ...headroom(machine.isSelf ? local.stats ?? undefined : newest?.hostStats),
@@ -353,6 +386,8 @@ function buildNodesView(
         : live.some(record => record.auth === 'missing') ? 'missing' : 'unknown',
       jobsRunning: jobs, openJobs, freeSlots: slots, stateCode, state: words,
       joined, joinCommand: joined ? null : enroll,
+      ...(phmVersion === null ? {} : { phmVersion }),
+      ...(drift === undefined ? {} : { drift }),
     };
   });
   nodes.sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -453,8 +488,13 @@ export function readNodesView(deps: NodesViewDeps): NodesView {
   const now = attempt(() => deps.peers.now()) ?? new Date(Number.NaN);
   const peers = attempt(() => readTailnetPeers(deps.peers))
     ?? { asOf: UNKNOWN, self: UNKNOWN, peers: [], reasons: ['tailscale unavailable or status unreadable'] };
+  // The drift target is this machine's running build, read once through the
+  // same never-throws seam as every other source: an absent or throwing
+  // phmVersion dep leaves every node's drift unmeasured, never a guessed
+  // verdict — the advertised phmVersion still reports either way.
+  const runningVersion = deps.phmVersion === undefined ? null : attempt(() => deps.phmVersion!());
   return buildNodesView(peers, attempt(() => deps.readRegistry()), { name: attempt(() => deps.hostName()) ?? '', stats: attempt(() => deps.localStats()) },
-    now, { home: attempt(() => deps.peers.homeDir()) ?? '', timeZone: deps.timeZone });
+    now, { home: attempt(() => deps.peers.homeDir()) ?? '', timeZone: deps.timeZone, runningVersion });
 }
 
 /** The registry file this computer holds, read without a lock, a write or a mkdir. */
@@ -475,5 +515,5 @@ export function readNodesRegistry(): NodesRegistry {
 }
 
 export function defaultNodesViewDeps(): NodesViewDeps {
-  return { peers: defaultTailnetPeersDeps(), readRegistry: readNodesRegistry, localStats: sampleHostStats, hostName: hostname };
+  return { peers: defaultTailnetPeersDeps(), readRegistry: readNodesRegistry, localStats: sampleHostStats, hostName: hostname, phmVersion: localPhmVersion };
 }
