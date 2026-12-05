@@ -2202,13 +2202,17 @@ assignments) drop out exactly like the unified inbox's peer-inbox
 items do, so one pending thing lists once under its own section.
 The section takes the body, time, citation, band and summary filters
 every bus read shares — `job`, `contains`, `since`/`before` on
-`receivedAt`, `priority`, `id`, `inReplyTo`, `bodyKind` and `result`
-— while the agent-addressed dims (`channel`, `topic`, `from`,
-`excludeFrom`, `with`, `thread`) stay whole: peer `to`/`from` labels
+`receivedAt`, `priority`, `id`, `inReplyTo`, `bodyKind`, `result` and
+`thread` — while the agent-addressed dims (`channel`, `topic`,
+`from`, `excludeFrom`, `with`) stay whole: peer `to`/`from` labels
 are callsigns and mapped topics, not registry agent identities, so
-no provable agent-addressed match exists to filter on — the same
-"unsupported dims stay unfiltered" rule `seats` and `forum` follow,
-never a widened or guessed match. The peer plane is host-enrolled
+no provable agent-addressed match exists to filter on. `thread` is a
+body citation, not an address dim, so it filters here through the
+same `peerBodyThread` rule `phm agentnet peers read --thread`
+applies — a `note`/`context` body's v2 `thread` or a `peer.message`
+payload's `threadId` — and the section agrees with the peer read it
+complements — the same "unsupported dims stay unfiltered" rule
+`seats` and `forum` follow, never a widened or guessed match. The peer plane is host-enrolled
 and never relocated by the digest's `root` override: bindings
 resolve through `agentnetPaths()` exactly like the peer verbs,
 while the coordination ledger, dispatch journal and bus store the

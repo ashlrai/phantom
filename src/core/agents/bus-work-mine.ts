@@ -592,18 +592,21 @@ export interface BusWorkMineOptions {
    * `readAgentConversations` query's `thread` (a thread survives on any
    * member message whose declared conversation bucket equals the label —
    * the same whole-thread member match `agents conversations --thread`
-   * applies), `deadLetters` comes back honestly empty — a transport
+   * applies), `peers` keeps admitted peer mail whose body carries the
+   * label under the peer-aware `peerBodyThread` rule `phm agentnet peers
+   * read --thread` applies — a `note`/`context` body's v2 `thread` or a
+   * `peer.message` payload's `threadId`, so the section agrees with the
+   * peer read it complements — `deadLetters` comes back honestly empty — a transport
    * envelope's protocol-v1 bus body declares no thread label. `jobs`/`announced` keep no per-item thread evidence — the
    * feed's citing receipts are strict `work.post`/`work.status`/
    * `work.result` bodies that carry no `thread` field — `board` post
    * bodies are `{threadId, text}` records whose `threadId` is the shared
    * board's own thread namespace, never a bus thread label — forum
    * thread ids are the board's own namespace the same way — and
-   * `channels`/`workBoard`/`sendGate`/`sessions`/`seats`/`forum`/`peers`/`coordination` carry no
+   * `channels`/`workBoard`/`sendGate`/`sessions`/`seats`/`forum`/`coordination` carry no
    * per-item thread
    * either — work-board request bodies keep no thread label the board
-   * projection exposes and peer-mail bodies keep no v2 thread label the
-   * digest could prove — so
+   * projection exposes — so
    * those
    * sections stay unfiltered, the same rule `priority`/`channel` apply
    * to sections with no per-item band or room. The value takes the same

@@ -7037,4 +7037,44 @@ describe('bus work mine peers section', () => {
     expect(hit.items[0]!.summary.length).toBeLessThanOrEqual(200);
     expect(hit.items[0]!.summary).not.toContain('needle-word');
   });
+
+  it('applies --thread through the peer-aware label peers read uses', () => {
+    const options = setup(PEER_AT);
+    register(options, 'atlas');
+    writeBindings([liveBinding()]);
+    // A peer.message's thread is its payload `threadId` — the label
+    // `peers send --thread` stamps — while a note/context body carries the
+    // shared v2 `thread` field. Both are the labels `phm agentnet peers
+    // read --thread` matches, so the digest's peers section agrees with
+    // that read instead of staying whole.
+    const peerMessage = (threadId: string): BusEnvelope['body'] => ({ kind: 'peer.message',
+      peer: { fromAgent: 'agent0', toAgent: 'agent1', kind: 'task', text: `msg on ${threadId}`,
+        refs: [], threadId, origin: threadId, hopCount: 1 } });
+    postPeerMail(options, { id: peerId(10), at: PEER_AT, body: peerMessage('conv-alpha') });
+    postPeerMail(options, { id: peerId(11), at: PEER_AT - 100, body: peerMessage('conv-beta') });
+    postPeerMail(options, { id: peerId(12), at: PEER_AT - 200,
+      body: { kind: 'note', thread: 'conv-alpha', text: 'note on alpha' } });
+    // A body carrying no provable thread label never lists under the filter —
+    // the same "unknown stays out" rule every other section follows.
+    postPeerMail(options, { id: peerId(13), at: PEER_AT - 300,
+      body: { kind: 'note', text: 'threadless note' } });
+
+    const all = readBusWorkMinePeers('atlas', options);
+    expect(all).toMatchObject({ status: 'ok', matched: 4 });
+
+    const alpha = readBusWorkMinePeers('atlas', { ...options, thread: 'conv-alpha' });
+    expect(alpha).toMatchObject({ status: 'ok', matched: 2 });
+    if (alpha.status !== 'ok') throw new Error('unreachable');
+    // Newest receipt first: the peer.message (PEER_AT) then the note (-200).
+    expect(alpha.items.map(item => item.id)).toEqual([peerId(10), peerId(12)]);
+
+    const beta = readBusWorkMinePeers('atlas', { ...options, thread: 'conv-beta' });
+    expect(beta).toMatchObject({ status: 'ok', matched: 1 });
+    if (beta.status !== 'ok') throw new Error('unreachable');
+    expect(beta.items.map(item => item.id)).toEqual([peerId(11)]);
+
+    // A thread label nothing carries is an honest empty match.
+    expect(readBusWorkMinePeers('atlas', { ...options, thread: 'conv-none' }))
+      .toEqual({ status: 'ok', matched: 0, items: [], truncated: false, skipped: 0 });
+  });
 });

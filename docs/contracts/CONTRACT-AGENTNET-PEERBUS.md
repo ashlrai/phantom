@@ -48,8 +48,8 @@ still degrades to `workResults` coverage only, since it proves just the
 `work.result` half.
 
 `agentnet/peer-inbox.ts` owns `PeerInboxMessage`, `PEER_MESSAGE_KINDS`,
-`PeerInboxFilterInput`, `PeerInboxFilters`, `parsePeerInboxFilters(input, now?)`
-and `peerInboxMessageMatches(message, filters)`. `phm agentnet peers read`
+`PeerInboxFilterInput`, `PeerInboxFilters`, `parsePeerInboxFilters(input, now?)`,
+`peerBodyThread(body)` and `peerInboxMessageMatches(message, filters)`. `phm agentnet peers read`
 accepts the optional filters `--from`, `--exclude-from`, `--to`, `--with`,
 `--since`,
 `--before`, `--contains`, `--id`, `--kind`, `--body-kind`, `--priority`,

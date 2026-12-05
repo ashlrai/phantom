@@ -151,8 +151,9 @@ export function parsePeerInboxFilters(input: PeerInboxFilterInput, now = Date.no
 /** The conversation label a peer-inbox body carries: a `note`/`context` body's
  * v2 `thread` through the shared `busBodyThread` rule, or a `peer.message`
  * payload's own `threadId` — the label `peers send --thread` stamps. Work
- * bodies carry no thread and never match. */
-function peerBodyThread(body: unknown): string | null {
+ * bodies carry no thread and never match. Exported so the work-mine digest's
+ * `peers` section applies the same `--thread` rule `peers read` does. */
+export function peerBodyThread(body: unknown): string | null {
   const shared = busBodyThread(body);
   if (shared !== null) return shared;
   if (body === null || typeof body !== 'object' || Array.isArray(body)) return null;
