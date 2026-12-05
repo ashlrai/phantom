@@ -99,7 +99,7 @@ describe('fleet_drafts reader', () => {
     expect(result.drafts).toHaveLength(2);
     for (const row of result.drafts) {
       expect(row).not.toHaveProperty('body');
-      expect(row.digest).toBe(`sha256:${'a'.repeat(64)}`);
+      expect(row.digest).toBe(`sha256:${'a'.repeat(24)}`);
     }
     expect(result.drafts[1]).toMatchObject({ id: 'd-fedcba9876543210', status: 'approved', decidedAt: '2026-11-02T00:00:00.000Z' });
   });
@@ -144,8 +144,8 @@ describe('fleet_drafts reader', () => {
     expect(byId.get(c.id)).toMatchObject({ status: 'pending' });
     expect(byId.get(c.id)).not.toHaveProperty('decidedAt');
     for (const row of all.drafts) expect(row).not.toHaveProperty('body');
-    // Digests carry the sha256: label so the content binding survives the wire scrub.
-    for (const row of all.drafts) expect(row.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+    // Digests are the sha256:-labeled 96-bit prefix so the content binding survives every wire scrubber.
+    for (const row of all.drafts) expect(row.digest).toMatch(/^sha256:[0-9a-f]{24}$/);
 
     const pending = await readFleetDrafts({ status: 'pending' }, { runsDir });
     expect(pending).toMatchObject({ status: 'ok', total: 3, matched: 1 });
@@ -186,7 +186,7 @@ describe('fleet_drafts over MCP', () => {
   it('is advertised in tools/list order and serves the injected read', async () => {
     expect(FLEET_MCP_TOOL_NAMES).toContain(TOOL);
     const { body: _body, digest, ...rest } = draft();
-    const rows: FleetDraftSummary[] = [{ ...rest, digest: `sha256:${digest}` }];
+    const rows: FleetDraftSummary[] = [{ ...rest, digest: `sha256:${digest.slice(0, 24)}` }];
     const client = await connect({
       drafts: async () => ({
         schemaVersion: 1 as const, snapshotKind: 'local-persisted' as const, authority: 'none' as const,
@@ -207,7 +207,7 @@ describe('fleet_drafts over MCP', () => {
     const drafts = parsed.drafts as Array<Record<string, unknown>>;
     expect(drafts).toHaveLength(1);
     expect(drafts[0]).not.toHaveProperty('body');
-    expect(drafts[0]!.digest).toBe(`sha256:${'a'.repeat(64)}`);
+    expect(drafts[0]!.digest).toBe(`sha256:${'a'.repeat(24)}`);
     await expect(call(client, { runsDir: '/tmp/x' })).rejects.toThrow();
     await expect(call(client, { status: 'bogus' })).rejects.toThrow();
     await expect(call(client, { id: 'not-an-id' })).rejects.toThrow();
@@ -231,7 +231,7 @@ describe('fleet_drafts over MCP', () => {
     expect(row.to).toBe('[REDACTED]');
     expect(row.subject).toBe('Quarterly hello');
     // The sha256: label keeps the content binding readable through the scrub.
-    expect(row.digest).toBe(`sha256:${made.digest}`);
+    expect(row.digest).toBe(`sha256:${made.digest.slice(0, 24)}`);
     expect(row).not.toHaveProperty('body');
     expect(typeof row.createdAt).toBe('string');
   });

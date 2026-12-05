@@ -433,6 +433,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_comms_drafts",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_forum",
       "safety": "read",
     },
@@ -3322,6 +3326,29 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_comms_email_outbox",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "<description>",
+          "pattern": "^d-[0-9a-f]{16}$",
+          "type": "string",
+        },
+        "status": {
+          "description": "<description>",
+          "enum": [
+            "pending",
+            "approved",
+            "rejected",
+          ],
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "ashlr_comms_drafts",
   },
   {
     "inputSchema": {

@@ -1070,6 +1070,10 @@ export function agentDocsText(): string {
   lines.push('census (`phm fleet email-outbox --metadata-only`/`fleet_email_outbox`)');
   lines.push('over MCP; read-only, only limit, server-owned runs root, honest');
   lines.push('sourceState and no recipients, subjects, bodies or paths.');
+  lines.push('Comms drafts: ashlr_comms_drafts — the cos drafts-store read');
+  lines.push('(`phm drafts list|show`/`fleet_drafts`) over MCP; read-only, only');
+  lines.push('status and id, server-owned runs root, metadata-only rows (never');
+  lines.push('the body), honest total/matched and unavailable stays honest.');
   lines.push('Wiki tools (commit-pinned repo knowledge, read-only): phm_wiki_map reads a');
   lines.push('source map for one enrolled repo, phm_wiki_ecosystem reads relationships across');
   lines.push('the signed repository scope, and phm_wiki_brain reads system-map evidence and');
