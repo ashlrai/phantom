@@ -11,7 +11,8 @@ import { validId, type NodeAuth, type NodesState } from '../core/drive/nodes/sta
 import type { GhAuthVerdict } from '../core/drive/nodes/auth-probe.js';
 import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtime.js';
 import { isVersionCap, type SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
-import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND, contributorDisk, type ContributorDisk } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND, contributorDisk, contributorMemory, type ContributorDisk, type ContributorMemory } from '../core/drive/nodes/contributor.js';
+import { readPlatformHostHeadroom, type HostHeadroom } from '../core/run/host-headroom.js';
 import type { LocalLaneJoinReport, LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
@@ -88,6 +89,16 @@ export interface NodeFleetDeps {
    * standalone join consults it — this machine is the node; a pool join
    * delegates to cmdNodePool before this path runs. */
   diskFree?: () => number | null;
+  /** Test seam for the standalone join reply's memory verdict — the platform
+   * memory-headroom reading (freePercent, swapGb, pressureLevel) or null when
+   * telemetry could not be read; defaults to readPlatformHostHeadroom, the
+   * same reader `phm node contributor status`'s memory leg and `phm node
+   * capacity` pay. Projected through contributorMemory — the pool's own
+   * assessHostHeadroom floor — so a null or unusable reading reports verdict
+   * 'unknown', never a guessed number. Only the standalone join consults it —
+   * this machine is the node; a pool join delegates to cmdNodePool before
+   * this path runs. */
+  memoryHeadroom?: () => HostHeadroom | null;
 }
 
 
@@ -562,6 +573,19 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     if (disk?.verdict === 'low') {
       const gb = disk.freeBytes === null ? null : Math.round(disk.freeBytes / 1e8) / 10;
       lines.push(`Free disk on this machine's home filesystem is only about ${gb} GB — below the ${CONTRIBUTOR_MIN_FREE_DISK_BYTES / 1e9} GB floor the node pool holds jobs under; free space before jobs fill it (the node would hold disk-pressure on its next capacity sample).`);
+    }
+    // Memory pressure is the same machine-headroom class as disk: every
+    // other join verdict can pass on a thrashing machine, and above the
+    // pool's admission floor the node would hold 'memory-pressure' on its
+    // next capacity sample — the fix is closing apps while it is still
+    // cheap, before `npm ci`-class jobs and test runs die mid-flight.
+    // 'pressure' names it; 'ok' needs no line and 'unknown' is telemetry
+    // that could not be read — the --json reply carries the verdict
+    // either way.
+    const memory = out['memory'] as ContributorMemory | undefined;
+    if (memory?.verdict === 'pressure') {
+      const pct = memory.freePercent === null ? null : Math.round(memory.freePercent);
+      lines.push(`Memory pressure on this machine is high — level ${memory.pressureLevel} of the scale the node pool holds jobs under, with about ${pct}% of RAM allocatable to new work; close memory-heavy apps before jobs thrash or are killed (the node would hold memory-pressure on its next capacity sample).`);
     }
     // A join that advertises no work lanes — caps carrying only the
     // phm-<version> build stamp, or none at all — produces a node no
@@ -1165,6 +1189,19 @@ function probeJoinDiskFree(): number | null {
   } catch { return null; }
 }
 
+/** The standalone join reply's memory reading: the platform headroom
+ *  telemetry — allocatable share, used swap and the kernel pressure level —
+ *  from the same readPlatformHostHeadroom reader `phm node contributor
+ *  status`'s memory leg and `phm node capacity` pay, so the verdict measures
+ *  the RAM every other surface already watches. A platform with no reader or
+ *  telemetry that cannot be read degrades to null, the measurement's unknown
+ *  state, never a guessed verdict; each platform reader already degrades its
+ *  own failures to null and the outer catch keeps a reader that throws
+ *  inside the same contract. */
+function probeJoinMemoryHeadroom(): HostHeadroom | null {
+  try { return readPlatformHostHeadroom(); } catch { return null; }
+}
+
 export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleetDeps = {}): Promise<number> {
   // `--json` is a boolean flag and a standalone `--json` token can never be a
   // flag value (values starting with `--` are refused), so argv alone proves
@@ -1588,6 +1625,16 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // --json consumers read one contract; statfs is paid once at join and
       // never refuses it — an unreadable filesystem reports 'unknown'.
       out['disk'] = contributorDisk((deps.diskFree ?? probeJoinDiskFree)());
+      // Memory is the other machine-headroom signal in the same class: RAM
+      // is what `npm ci`, test runs and verify-changed.mjs allocate against,
+      // and above the pool's assessHostHeadroom floor the node would hold
+      // 'memory-pressure' on its next capacity sample — the join reports it
+      // while closing an app is still cheap. Reported in the same
+      // {freePercent, pressureLevel, verdict} shape `phm node contributor
+      // status` emits so --json consumers read one contract; the platform
+      // read is paid once at join and never refuses it — unreadable
+      // telemetry reports 'unknown'.
+      out['memory'] = contributorMemory((deps.memoryHeadroom ?? probeJoinMemoryHeadroom)());
     }
     // complete closes the manual claim loop pull opened; name the pull that
     // asks for the next job on the still-live session, the same way join

@@ -139,6 +139,14 @@ same statfs `phm node contributor status` and `phm nodes doctor` run: below
 the 20 GB floor a joined node would hold `disk-pressure` on its next
 capacity sample, so a `low` verdict names the free-space fix in text mode
 instead of letting the first held beat discover it.
+It also reports `memory` — the platform memory-headroom verdict
+(`freePercent`, `pressureLevel`, `verdict` `ok`, `pressure` or `unknown`),
+the same `readPlatformHostHeadroom` reading `phm node contributor status`
+and `phm node capacity` run, projected through the node pool's own
+`assessHostHeadroom` floor: above the pressure levels a joined node's
+capacity sample would hold `memory-pressure` under, so a `pressure`
+verdict names the close-apps fix in text mode instead of letting the
+first held beat discover it.
 
 A computer serving a local model through oMLX needs no `--caps` entry: opt in
 with `local-lanes.json` in the Phantom home — `~/.ashlr/local-lanes.json`, or
