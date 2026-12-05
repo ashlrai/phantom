@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates forty-six local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates forty-seven local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -190,6 +190,32 @@
  *               absent store is 'missing' (verified empty); an unreadable
  *               one 'unavailable', never an empty list passed off as fact.
  *               Act: `phm bus inbox --to`, `phm bus ack`.
+ *   context-replies  reply envelopes whose bus publication failed, durably
+ *               spooled under `<busRoot>/context-replies` — the shared
+ *               private directory `fleet context-deliver`, `fleet
+ *               handoff-reply`, `fleet context-drain` and `fleet
+ *               context-watch` use when `--spool-dir` is omitted, the same
+ *               store `agents bus status`'s `contextReplies` section counts.
+ *               Until now only those counts surfaced: a worker's exit report
+ *               or a handoff reply that never landed had no item-level view,
+ *               so a requester still waiting on it was invisible to this one
+ *               pending list. Each deliverable record — strictly parsed,
+ *               name-bound, still inside its reply TTL, the same set the
+ *               drain would republish — lists one warn `context-reply` item
+ *               naming the reply's route and a scrubbed body summary, with
+ *               `since` the preparation stamp and `expiresAt` preparation
+ *               plus the reply's own TTL — the real deadline delivery
+ *               refuses 'expired' past; a P0 reply stays high like every
+ *               other bus item. Expired records are residue no retry can
+ *               deliver and corrupt files cannot be proven replies, so both
+ *               stay counts, never items; a partial scan or a retention
+ *               overflow degrades the source with `pending` a stated floor.
+ *               An absent spool is 'missing' (no reply ever failed to
+ *               publish); an unsafe or unreadable one 'unavailable', never
+ *               an empty backlog passed off as fact. Acts:
+ *               `phm fleet context-drain --json --apply`,
+ *               `phm fleet context-drain --json` (the verb requires
+ *               `--json`), `phm agents bus show <inReplyTo>`.
  *   board       pending work on the shared task board
  *               (`phm bus thread`/`task`/`board`, docs/BUS-THREADS.md)
  *               across EVERY peer — the fleet-wide read
@@ -1022,7 +1048,7 @@ import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { busWorkFeedHoldIndex, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
-import { busBodyFallbackSummary, busBodyForumMention, busBodyJobIds, busBodySummary, readAllWakes,
+import { busBodyFallbackSummary, busBodyForumMention, busBodyInReplyTo, busBodyJobIds, busBodySummary, readAllWakes,
   type AgentWakeRow, type AllWakesPage } from '../agents/bus-unified.js';
 import { coordinationRowBlocks, listCoordination } from '../agents/claim-store.js';
 import { readPendingProposals, readTeamApprovals, type ProposalApprovalItem, type TeamApprovalItem } from '../approvals/surface.js';
@@ -1034,6 +1060,7 @@ import { scanBusInbox, type BusInboxReceipt, type BusInboxScan } from '../fleet/
 import { createBusMailbox, type BusMailboxPendingMessage } from '../fleet/bus-mailbox.js';
 import { readBusBoardPending, type BusBoardPendingRead } from '../fleet/bus-board.js';
 import { busBoardDeliveryText } from '../fleet/bus-delivery.js';
+import { defaultContextReplySpoolDir, listContextReplySpool, type ContextReplySpoolListing } from '../fleet/context-reply-spool-read.js';
 import { BUS_PROTOCOL_KEY, isClaimableWork, type BusPriority } from '../fleet/bus-envelope.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
 import { busReplyCitations, handoffAnswerScope, isWorkerHandoffBody, workerHandoffAnswered, type BusReplyCitation, type HandoffAnswerScope } from '../fleet/handoff-body.js';
@@ -1118,7 +1145,7 @@ const SUGGESTED_LEASE_MS = 600_000;
 /** Every pending-work source the unified view can report, in display order. */
 export const UNIFIED_INBOX_SOURCES = [
   'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'owner-thread',
-  'owner-delivery', 'owner-pair', 'inbox-acks', 'drafts', 'comms-mail', 'bus', 'mailbox', 'board', 'work-board', 'conversations', 'wakes', 'seats',
+  'owner-delivery', 'owner-pair', 'inbox-acks', 'drafts', 'comms-mail', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift',
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked',
@@ -1149,7 +1176,7 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * `--kind` filters on. */
 export const UNIFIED_INBOX_KINDS = [
   'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'owner-message',
-  'owner-reply-undelivered', 'owner-pair-waiting', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message',
+  'owner-reply-undelivered', 'owner-pair-waiting', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
   'agent-thread', 'wake-hint', 'seat-handoff', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'org-membership', 'subagent-plan', 'gmail-over-target',
   'linkedin-message', 'comms-request', 'email-inbound', 'email-stuck', 'team-approval',
@@ -1545,6 +1572,8 @@ export interface UnifiedInboxOptions {
   scanBus?: typeof scanBusInbox;
   /** Legacy `phm bus` mailbox seam; default reads `pendingAll` under the fleet root's parent. */
   readMailbox?: (options: { busRoot?: string; now?: () => number }) => MailboxPendingRead;
+  /** Context-reply spool seam; default reads `listContextReplySpool` over `defaultContextReplySpoolDir(busRoot)` — the same shared spool `agents bus status`'s `contextReplies` section counts and `context-drain`/`context-deliver --retry`/`context-watch` act on when `--spool-dir` is omitted. */
+  readContextReplies?: (options: { busRoot?: string; now?: () => number }) => ContextReplySpoolListing;
   /** Shared task board seam; default reads `BusBoard.pendingAll` through the shared `readBusBoardPending` under the same `busBoardStoragePaths` derivation `phm bus board`, `work mine` and `agents bus status` share. */
   readBoard?: (options: { busRoot?: string; now?: () => number }) => BoardPendingRead;
   /** Coordination work-board seam; default reads `listWorkBoard` — the same `classifyWorkItem` projection `phm fleet work-board`, `fleet_work_board` and the cloud work-board route serve — under the same bus root the board's own readers derive. */
@@ -2826,6 +2855,17 @@ function readMailboxPending(options: { busRoot?: string; now?: () => number }): 
 }
 
 /**
+ * The shared context-reply spool under the bus root — `defaultContextReplySpoolDir`
+ * is the same derivation `agents bus status`, `context-drain`,
+ * `context-deliver` and `context-watch` apply when `--spool-dir` is omitted,
+ * so a custom `busRoot` probes the matching scratch spool and an unset one
+ * falls back to `$ASHLR_HOME/fleet` exactly like the verbs do.
+ */
+function readContextRepliesSource(options: { busRoot?: string; now?: () => number }): ContextReplySpoolListing {
+  return listContextReplySpool(defaultContextReplySpoolDir(options.busRoot), { now: options.now });
+}
+
+/**
  * Pending (unacked, unexpired) mail in the legacy `phm bus` mailbox store
  * across EVERY recipient label — the fleet-wide read `pendingAll` serves,
  * where `work mine`'s mailbox section still needs the agent's labels ahead
@@ -2869,6 +2909,75 @@ function mailboxItems(read: NonNullable<UnifiedInboxOptions['readMailbox']>, opt
   });
   const truncated = result.matched !== null && result.matched > result.messages.length;
   return { report: { state: truncated ? 'degraded' : 'healthy', pending: items.length }, items };
+}
+
+/**
+ * Spooled context replies whose bus publication failed — the durable records
+ * `fleet context-deliver`, `fleet handoff-reply`, `fleet context-drain` and
+ * `fleet context-watch` keep under the shared private `context-replies`
+ * directory until a retry republishes them. Until now the only surface was
+ * the counts-only `contextReplies` section of `agents bus status`: a worker's
+ * exit report — or a handoff reply — that never landed had no item-level
+ * view, so an agent scanning this one pending list could not see that a
+ * requester still waits on it. Each deliverable record — strictly parsed,
+ * name-bound, still inside its reply TTL, the same set the drain would
+ * republish — lists one warn item naming the reply's route and a scrubbed
+ * body summary, `since` the preparation stamp and `expiresAt` preparation
+ * plus the reply's own TTL — the real deadline `deliverSpooledContextReply`
+ * refuses 'expired' past. Expired records are residue no retry can deliver
+ * and corrupt files cannot be proven replies, so both stay counts, never
+ * items; a partial scan or a retention overflow degrades the source with
+ * `pending` a stated floor. An absent spool is 'missing' (no reply ever
+ * failed to publish); an unsafe or unreadable one 'unavailable', never an
+ * empty backlog passed off as fact. A failed delivery always wants a look,
+ * so the severity floor is warn; an original P0 stays high like every other
+ * bus item. Republished replies are agent coordination, never Mason-blocking.
+ */
+function contextReplyItems(read: NonNullable<UnifiedInboxOptions['readContextReplies']>,
+  options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let listing: ContextReplySpoolListing;
+  try { listing = read({ busRoot: options.busRoot, now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (listing.status === 'unsafe' || listing.status === 'unavailable') {
+    return { report: { state: 'unavailable', pending: null }, items: [] };
+  }
+  if (listing.status === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  const items = listing.entries.map((entry): Omit<UnifiedInboxItem, 'priority'> => {
+    const { reply, preparedAt } = entry.record;
+    const inReplyTo = busBodyInReplyTo(reply.body);
+    const summary = busBodySummary(reply.body);
+    const expiry = preparedAt + reply.ttl;
+    // ECMAScript's Date range ends at ±8.64e15 ms; an out-of-range expiry
+    // stays null — unknown, never an invalid timestamp.
+    const expiresAt = Number.isSafeInteger(expiry) && expiry <= 8_640_000_000_000_000 ? iso(expiry) : null;
+    return {
+      id: `context-replies:${reply.id}`,
+      source: 'context-replies',
+      kind: 'context-reply',
+      severity: reply.priority === 'P0' ? 'high' : 'warn',
+      blocking: false,
+      title: oneLine(summary === null
+        ? `context reply ${reply.from} → ${reply.to}`
+        : `context reply ${reply.from} → ${reply.to}: ${summary}`, TITLE_MAX),
+      detail: oneLine([
+        `record ${entry.name}`,
+        inReplyTo === undefined ? null : `answers ${inReplyTo}`,
+        `prepared ${iso(preparedAt)}`,
+      ].filter((part): part is string => part !== null).join(' · '), DETAIL_MAX) || null,
+      since: iso(preparedAt),
+      expiresAt,
+      ...jobIdsField(busBodyJobIds(reply.body)),
+      ...channelsField(busAddressChannels(reply.to)),
+      ...topicsField(busAddressTopics(reply.to)),
+      act: [
+        'phm fleet context-drain --json --apply',
+        'phm fleet context-drain --json',
+        ...(inReplyTo !== undefined && isUnifiedInboxItemId(inReplyTo) ? [`phm agents bus show ${inReplyTo}`] : []),
+      ],
+    };
+  });
+  const degraded = listing.truncated === true || (listing.corrupt ?? 0) > 0;
+  return { report: { state: degraded ? 'degraded' : 'healthy', pending: items.length }, items };
 }
 
 /** Same identifier grammar `BusBoard` validates every stored peer, thread, task, delivery and fleet-item id against; re-checked before one reaches a command line. */
@@ -6051,6 +6160,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const commsMail = await commsMailItems(options.readCommsInbox ?? readCommsAgentInbox, options.listCommsDrafts ?? listCommsAgentDrafts, options.runsDir);
   const bus = busItems(options);
   const mailbox = mailboxItems(options.readMailbox ?? readMailboxPending, options);
+  const contextReplies = contextReplyItems(options.readContextReplies ?? readContextRepliesSource, options);
   const board = boardItems(options.readBoard ?? readBusBoardPending, options);
   const workBoard = workBoardItems(options.readWorkBoard ?? listWorkBoard, options, bus.covered);
   const conversations = conversationItems(options.readConversations ?? readAgentConversations, options, now, bus.covered);
@@ -6104,6 +6214,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'comms-mail': commsMail.report,
     bus: bus.report,
     mailbox: mailbox.report,
+    'context-replies': contextReplies.report,
     board: board.report,
     'work-board': workBoard.report,
     conversations: conversations.report,
@@ -6139,7 +6250,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'apps-recovery': appsRecovery.report,
     forum: forum.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };

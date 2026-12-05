@@ -470,7 +470,28 @@ the `--to` `phm bus inbox`/`ack` take — with `since` the store acceptance
 time and `expiresAt` acceptance plus TTL; titles reuse the shared bus body
 composer so a secret-shaped body never reaches the item raw, an absent store
 is `missing` while an unreadable one is `unavailable`, never an empty list
-passed off as fact) — plus pending work on the shared task board across
+passed off as fact) — plus reply envelopes whose bus publication failed and
+that `fleet context-deliver`/`fleet handoff-reply` durably spooled under
+`<busRoot>/context-replies` until a retry republishes them (the same shared
+private spool `agents bus status`'s counts-only `contextReplies` section
+reports and `phm fleet context-drain --json`, `context-deliver --retry` and
+`context-watch` act on when `--spool-dir` is omitted; until now that
+counts-only section was the only surface, so a worker's exit report or
+handoff reply that never landed had no item-level view — each deliverable
+record, read through `listContextReplySpool`'s strict parse, deterministic
+name binding and TTL gate — the same set the drain would republish — lists
+one warn `context-reply` item naming the reply's route and a scrubbed body
+summary, `since` the preparation stamp and `expiresAt` preparation plus the
+reply's own TTL, the real deadline the retry refuses 'expired' past; an
+original P0 stays high like every other bus item; expired records are
+residue no retry can deliver and corrupt files cannot be proven replies, so
+both stay counts, never items; a partial scan or retention overflow
+degrades the source with `pending` a stated floor; an absent spool is
+`missing` — no reply ever failed to publish — an unsafe or unreadable one
+`unavailable`, never an empty backlog passed off as fact; acts
+`phm fleet context-drain --json --apply`, `phm fleet context-drain --json` and
+`phm agents bus show <in-reply-to>` when the body cites one; agent
+coordination, never Mason-blocking) — plus pending work on the shared task board across
 EVERY peer (`phm bus thread`/`task`/`board`,
 [docs/BUS-THREADS.md](BUS-THREADS.md)): the fleet-wide
 `BusBoard.pendingAll` digest — the same locked snapshot and queue read

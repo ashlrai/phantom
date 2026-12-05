@@ -31,6 +31,7 @@ import { markTeammateTextsAnswered, recordTeammateText } from '../src/core/comms
 import { writeEmailDropConfig, type EmailDropConfig } from '../src/core/comms/email-drop-config.js';
 import { EMAIL_OUTBOX_MAX_BYTES } from '../src/core/comms/email-outbox.js';
 import { appendBusInbox, listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
+import { savePendingContextReply } from '../src/core/fleet/context-reply-spool.js';
 import { createAgentChannel, registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 import { createBusMailbox, type BusMailboxPendingMessage } from '../src/core/fleet/bus-mailbox.js';
 import { BusBoard, type BusBoardPendingPeers, type BusBoardPendingTask, type BusBoardTaskHold } from '../src/core/fleet/bus-board.js';
@@ -7735,5 +7736,93 @@ describe('fleet forum pending work in the unified inbox', () => {
     const throwing = await read({ readForumPending: async () => { throw new Error('boom'); } });
     expect(throwing.sources.forum).toEqual({ state: 'unavailable', pending: null });
     expect(throwing.items.filter(i => i.source === 'forum')).toHaveLength(0);
+  });
+});
+
+describe('readUnifiedInbox context replies', () => {
+  const spoolDir = () => join(busRoot, 'context-replies');
+  const reply = (id: string, over: { priority?: 'P0' | 'P1' | 'P2' | 'P3'; ttl?: number; body?: BusJsonValue; from?: string; to?: string } = {}): BusEnvelope => ({
+    id, from: over.from ?? 'agent:worker', to: over.to ?? 'agent:requester',
+    priority: over.priority ?? 'P2', ttl: over.ttl ?? 60_000,
+    body: over.body ?? { kind: 'worker-exit', taskId: `task-${id}`, inReplyTo: `req-${id}`, exitCode: 0, succeeded: true },
+  });
+  const spool = (envelope: BusEnvelope, preparedAt: number) => {
+    const saved = savePendingContextReply(spoolDir(), {
+      reply: envelope, preparedAt, workerExit: { status: 'returned', exitCode: 0 } });
+    expect(saved).toBe('saved');
+  };
+
+  it('lists a spooled reply with its route, deadline and drain acts', async () => {
+    const preparedAt = now - 5_000;
+    spool(reply('reply-77'), preparedAt);
+    const inbox = await read();
+    expect(inbox.sources['context-replies']).toEqual({ state: 'healthy', pending: 1 });
+    const items = inbox.items.filter(i => i.source === 'context-replies');
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(item).toMatchObject({
+      id: 'context-replies:reply-77', kind: 'context-reply', severity: 'warn', blocking: false,
+      since: new Date(preparedAt).toISOString(),
+      expiresAt: new Date(preparedAt + 60_000).toISOString(),
+      act: ['phm fleet context-drain --json --apply', 'phm fleet context-drain --json', 'phm agents bus show req-reply-77'],
+    });
+    expect(item.title).toContain('context reply agent:worker → agent:requester');
+    expect(item.title).toContain('worker-exit task-reply-77');
+    expect(item.detail).toContain('answers req-reply-77');
+    expect(item.detail).toContain(`prepared ${new Date(preparedAt).toISOString()}`);
+    expect(item.detail).toContain('record reply-');
+  });
+
+  it('keeps an original P0 reply high severity', async () => {
+    spool(reply('reply-p0', { priority: 'P0' }), now - 1_000);
+    const inbox = await read();
+    const item = inbox.items.find(i => i.id === 'context-replies:reply-p0')!;
+    expect(item.severity).toBe('high');
+  });
+
+  it('lists group-addressed replies with their channel and topic fields', async () => {
+    spool(reply('reply-grp', { to: 'group:ops:deploy' }), now - 1_000);
+    const inbox = await read();
+    const item = inbox.items.find(i => i.id === 'context-replies:reply-grp')!;
+    expect(item.channels).toEqual(['ops']);
+    expect(item.topics).toEqual(['deploy']);
+  });
+
+  it('counts expired and corrupt records without listing them, degraded on corrupt', async () => {
+    spool(reply('reply-live'), now - 1_000);
+    // TTL already elapsed at the read clock — residue no retry can deliver.
+    spool(reply('reply-dead', { ttl: 1_000 }), now - 60_000);
+    mkdirSync(spoolDir(), { recursive: true, mode: 0o700 });
+    writeFileSync(join(spoolDir(), `reply-${'a'.repeat(32)}.json`), 'not json', { mode: 0o600 });
+    const inbox = await read();
+    expect(inbox.sources['context-replies']).toEqual({ state: 'degraded', pending: 1 });
+    const items = inbox.items.filter(i => i.source === 'context-replies');
+    expect(items.map(i => i.id)).toEqual(['context-replies:reply-live']);
+  });
+
+  it('reports a missing spool as missing and an unsafe one as unavailable', async () => {
+    const missing = await read();
+    expect(missing.sources['context-replies']).toEqual({ state: 'missing', pending: 0 });
+    // A non-private directory fails the same gate the census applies.
+    mkdirSync(spoolDir(), { recursive: true, mode: 0o755 });
+    const unsafe = await read();
+    expect(unsafe.sources['context-replies']).toEqual({ state: 'unavailable', pending: null });
+    expect(unsafe.items.filter(i => i.source === 'context-replies')).toHaveLength(0);
+  });
+
+  it('maps a throwing or unavailable seam to unavailable, never an empty backlog', async () => {
+    const throwing = await read({ readContextReplies: () => { throw new Error('boom'); } });
+    expect(throwing.sources['context-replies']).toEqual({ state: 'unavailable', pending: null });
+    const unavailable = await read({ readContextReplies: () => ({
+      status: 'unavailable', scanned: null, pending: null, expired: null, corrupt: null, truncated: null, entries: [] }) });
+    expect(unavailable.sources['context-replies']).toEqual({ state: 'unavailable', pending: null });
+    // A truncated scan is a floor: pending reports the listed items, degraded.
+    const truncated = await read({ readContextReplies: () => ({
+      status: 'ok', scanned: 2048, pending: 3, expired: 0, corrupt: 0, truncated: true,
+      entries: [{ name: 'reply-abc.json', record: {
+        reply: reply('reply-trunc'), preparedAt: now - 1_000,
+        workerExit: { status: 'returned', exitCode: 0 } } }] }) });
+    expect(truncated.sources['context-replies']).toEqual({ state: 'degraded', pending: 1 });
+    expect(truncated.items.filter(i => i.source === 'context-replies')).toHaveLength(1);
   });
 });
