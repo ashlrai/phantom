@@ -10,8 +10,10 @@
  * state is unconfirmed (for example a live heartbeat with reachability the
  * tailnet cannot vouch for) is suggested "unknown" — never slots the plan's
  * own assignment rule would refuse. Queued jobs no computer can take are
- * counted in `unassigned` and grouped by lane in `unassigned_reasons` with
- * the plain reason, so a starving lane is visible instead of a bare count.
+ * counted in `unassigned` and grouped by lane and reason in
+ * `unassigned_reasons` with the plain reason, so a starving lane is visible
+ * instead of a bare count — and `jobs` always describes exactly the rows
+ * `why` explains, even when one lane's rows starve for different reasons.
  *
  * Assignments mirror the claim bridge's refusals the queue-order view can
  * see, exactly like `phm nodes offload`: a host-bound row never leaves this
@@ -48,7 +50,7 @@ interface PlanNode {
   why: string;
 }
 interface PlanAssignment { job: string; node: string; lane?: string; why: string }
-/** Queued jobs that waited because no computer could take their lane, grouped by lane. */
+/** Queued jobs that waited because no computer could take their lane, grouped by lane and reason. */
 interface PlanUnassigned { lane: string; jobs: number; why: string }
 export interface NodesPlan {
   schema: typeof NODES_PLAN_SCHEMA;
@@ -57,7 +59,7 @@ export interface NodesPlan {
   assignable: PlanAssignment[];
   /** Queued jobs looked at that no computer can take now. */
   unassigned: number | Unknown;
-  /** The same waiting jobs grouped by lane, each with the plain reason none fit. */
+  /** The same waiting jobs grouped by lane and reason, each with the plain reason none fit. */
   unassigned_reasons: PlanUnassigned[];
   /** Gaps in the evidence, in plain words. */
   reasons: string[];
@@ -201,12 +203,18 @@ export function buildNodesPlan(view: NodesView, queue: QueueOrderV1 | null, extr
       const placement = chooseNodeForLane(pool, match, { localOnly });
       if (!placement.node) {
         unassigned += 1;
-        const entry = starved.get(job.lane) ?? { lane: job.lane, jobs: 0, why: '' };
-        entry.jobs += 1;
-        entry.why = selfOnly ? noReadyNodeWhy(all, job.lane, match, true)
+        const why = selfOnly ? noReadyNodeWhy(all, job.lane, match, true)
           : hostBound || packInert ? boundJobWhy(all, job.lane, match, hostBound ? 'host-bound' : 'code-writing', pack?.pack ?? null)
             : noReadyNodeWhy(all, job.lane, match, false, packCap);
-        starved.set(job.lane, entry);
+        // Rows on one lane can starve for different reasons — a host-bound
+        // row only this computer can ever run, a code-writing row the inert
+        // worktree pack fences, a read-only row no computer advertises the
+        // pack for — so the entry groups by the (lane, reason) pair, never
+        // the lane alone: `jobs` must count exactly the rows `why` explains.
+        const key = JSON.stringify([job.lane, why]);
+        const entry = starved.get(key) ?? { lane: job.lane, jobs: 0, why };
+        entry.jobs += 1;
+        starved.set(key, entry);
         continue;
       }
       const left = remaining.get(placement.node);
