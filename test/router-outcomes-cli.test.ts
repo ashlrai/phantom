@@ -215,7 +215,11 @@ describe('phm router outcomes', () => {
     const lines = routerOutcomeLines(report);
     expect(lines[0]).toContain('merge_events=read');
     expect(lines).toContain('merge-event coverage: retained tail only; merge_queue joins cover the newest bytes');
-    expect(lines[5]).toContain('merge_queue=events:5,blocked:[required_checks,conflict],conflicts:1,check_failures:2,required_check_failures:1,checks_passed:1,check_observations:4,retries:1,retry_failures:0,recuts:0,auto_merge:enabled');
+    // The recorded blockers also fold into two merge_queue_reason cells
+    // before the outcome row.
+    expect(lines[5]).toBe('merge_queue_reason=conflict jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown conflicts=1 check_failures=1 retries=1 recuts=0');
+    expect(lines[6]).toBe('merge_queue_reason=required_checks jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown conflicts=1 check_failures=1 retries=1 recuts=0');
+    expect(lines[7]).toContain('merge_queue=events:5,blocked:[required_checks,conflict],conflicts:1,check_failures:2,required_check_failures:1,checks_passed:1,check_observations:4,retries:1,retry_failures:0,recuts:0,auto_merge:enabled');
 
     const h = harness(canned(read({ outcomes: [outcome('A')], merge_events_state: 'unreadable' })));
     expect(await cmdRouterOutcomes(['--json'], h.readFn)).toBe(0);

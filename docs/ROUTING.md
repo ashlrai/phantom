@@ -852,6 +852,43 @@ Cells sort by jobs descending then reason and cap at 32; the block
 covers the whole retained window, not just the `--limit` page, and
 stays empty when no retained outcome's standing verdict is a
 recorded keep-queued hold.
+The report's `merge_queue_reasons` block is the same rollup for the
+merge queue's recorded per-PR blocker reasons:
+`foldMergeQueueReasonOutcomes`
+(`src/core/router/merge-queue-reason-outcomes.ts`) tallies every
+retained-window outcome per distinct reason its standing PR's
+`merge_queue.blocked_reasons` carries — the merge-events ledger's
+closed `required_checks`/`review`/`conflict`/`queue`/`other`
+vocabulary, joined through the job's unambiguous canonical PR claim —
+reporting jobs, resolved, held and reverted merges, the held-merge
+rate, CI first-pass rate, mean `cost_usd` and mean `wall_s` figures,
+the recorded empty-finish verdict and the count of blocked jobs whose
+queue record also counted a conflict, a failed check observation, a
+merge-retry request or a recut request, each rate over its own stated
+denominator. An outcome joins a cell for each distinct reason its
+record carries — a PR routinely recorded several blockers across its
+queue lifetime, so cells overlap by design — while outcomes with no
+merge-events evidence or no recorded `blocked` row join no cell: the
+untallied remainder is the no-recorded-block cohort, never guessed
+onto a reason. This is the queue-friction verdict no other surface
+shows: the per-job `merge_queue=` label answers one job at a time,
+the weight fold's per-group `merge_queue_blocked_reasons` diagnostic
+counts blocks without joining that group's outcomes, and the
+merge-wait/merge-latency readers score queue delay without splitting
+it by recorded cause — so which recorded merge-queue blockers precede
+held merges and first-pass CI, which precede work that never resolves
+or still finishes empty, and whether blocked PRs carried other queue
+friction were unanswerable until now. The blocker describes the PR's
+whole retained queue record, not necessarily the attempt that
+produced the outcome, and a blocked PR that later merged still
+tallies — `merge_rate` is the blocked cohort's realized yield,
+correlation never a causal claim about which block cost the latency.
+Cells sort by jobs descending then reason and cap at 16; the block
+covers the whole retained window, not just the `--limit` page, and
+stays empty when no retained outcome's standing PR recorded a
+merge-queue block — including when the merge-events ledger was not
+read, which leaves every `merge_queue` null
+(`merge_events_state` reports the coverage).
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
