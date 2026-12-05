@@ -13,26 +13,29 @@
  * cost guardrail — and `held[]` the classes evaluated but not promoted.
  * `phm pulse` renders the registry as its Prompt variants section.
  *
- * The dispatch-time consumer is assignPromptVariant
- * (src/core/eval/prompt-variants.ts): a promoted class routes to its
- * winner, a class mid-experiment gets a deterministic A/B bucket by job
- * id, unmatched jobs keep incumbent behavior — and docs/router/
- * prompt-ab.md describes it reading the registry at dispatch time.
- * But assignPromptVariant has no call site anywhere in src/: the only
- * readers of the registry are the eval CLI that writes it and the
- * pulse dashboard that displays it. A promoted variant is a measured,
- * gate-passed merge-rate lift — the committed benchmark's docs class
- * shows +44.4 points — that no dispatched job ever runs under, and
- * nothing ever noticed: the registry is write-mostly evidence whose
- * only surfaces are a report someone had to run and a dashboard
- * section someone had to open.
+ * The dispatch-time consumer is dispatchPromptVariant
+ * (src/core/eval/prompt-dispatch.ts): the daemon fleet loop calls it
+ * once per dispatched item, it classifies the job's raw task text
+ * against PROMPT_AB_DEFAULT_SPEC through assignPromptVariant
+ * (src/core/eval/prompt-variants.ts), and a promoted class dispatches
+ * its winner render while held classes, an absent registry and
+ * unmatched jobs keep incumbent behavior — docs/router/prompt-ab.md
+ * describes the wired seam. What the wire does NOT yet do is record
+ * which arm each dispatched job ran: the assignment is computed and
+ * rendered but never stamped into the outcome evidence
+ * (jobs.jsonl/dispatch events), so merges cannot yet be attributed
+ * back to the variant arm — the arms are first-class in router-eval
+ * datasets, but the live fold (src/core/eval/router-dataset.ts) records
+ * no prompt-arm field. A promoted variant is a measured, gate-passed
+ * merge-rate lift — the committed benchmark's docs class shows +44.4
+ * points — that now reaches dispatch but whose live effect stays
+ * unmeasurable until attribution lands.
  *
- * promptVariantBacklogItems carries the stranded promotions into
+ * promptVariantBacklogItems carries the attribution gap into
  * discoverBacklog: while the registry records promoted classes, one
- * item asks for the dispatch seam to be wired (or the blocker
- * recorded), so `phm improve discover` and the scheduler's
- * autoDiscover queue it exactly like the sibling evidence feeds beside
- * it.
+ * item asks for the arm stamp (or the blocker recorded), so `phm
+ * improve discover` and the scheduler's autoDiscover queue it exactly
+ * like the sibling evidence feeds beside it.
  *
  * Honesty rules, same as every other backlog source:
  *  - Read-only. promotions.json is read once through the writer's own
@@ -68,10 +71,10 @@
  *    repository name is 'phantom', the same last-segment rule the
  *    sibling fleet-evidence sources apply.
  *  - One item, not one per class. Every promoted class shares the same
- *    missing wire — assignPromptVariant is called once per job and
- *    covers every class the spec declares — so the work unit is the
- *    seam, and splitting it per class would mint parallel sessions
- *    for one code change. The item id hashes the sorted promoted
+ *    missing attribution — the dispatch decision is computed once per
+ *    job and covers every class the spec declares — so the work unit is
+ *    the arm stamp, and splitting it per class would mint parallel
+ *    sessions for one code change. The item id hashes the sorted promoted
  *    classId set (never counts, lifts or timestamps), so identical
  *    evidence re-derives the same id and appendUserBacklogItems
  *    refreshes the stored item's prompt and assertedAt in place; a
@@ -203,9 +206,9 @@ function promotedLine(row: ValidPromoted): string {
   return `- ${row.classId}: ${row.variant} over ${row.control} — merge rate ${rateText(row.before)}${ciText(row.before)}→${rateText(row.after)}${ciText(row.after)} (n ${row.before.n}→${row.after.n}), ${lift}, decided ${row.decidedAt}${experiment}`;
 }
 
-const EVIDENCE = 'The evidence is the prompt-variant promotion registry at eval/prompts/promotions.json under the Phantom state home ($ASHLR_HOME when absolute, else ~/.ashlr — promptPromotionsPath in src/core/eval/prompt-promotions.ts): one schema-1 registry `phm eval prompts --promote` (src/cli/eval-prompts.ts → mergePromotions) rewrites per experiment — `promoted[]` the classes whose challenger cleared the promotion gate (minimum resolved cohort, bounded unobserved coverage, disjoint Wilson 95% intervals, cost guardrail), `held[]` the classes evaluated but not promoted, `classes[]` every class the last experiment covered. The writer is a replay over a frozen router-eval.v1 dataset (benchmarks/prompt-ab/ is the committed example); until this feed the registry\'s only readers were that same eval CLI and `phm pulse`\'s Prompt variants section — the dispatch-time seam it feeds had no caller.';
+const EVIDENCE = 'The evidence is the prompt-variant promotion registry at eval/prompts/promotions.json under the Phantom state home ($ASHLR_HOME when absolute, else ~/.ashlr — promptPromotionsPath in src/core/eval/prompt-promotions.ts): one schema-1 registry `phm eval prompts --promote` (src/cli/eval-prompts.ts → mergePromotions) rewrites per experiment — `promoted[]` the classes whose challenger cleared the promotion gate (minimum resolved cohort, bounded unobserved coverage, disjoint Wilson 95% intervals, cost guardrail), `held[]` the classes evaluated but not promoted, `classes[]` every class the last experiment covered. The writer is a replay over a frozen router-eval.v1 dataset (benchmarks/prompt-ab/ is the committed example). The dispatch seam is wired — dispatchPromptVariant (src/core/eval/prompt-dispatch.ts) is called once per dispatched item in the daemon fleet loop (src/core/daemon/loop.ts) — but the PromptDispatchDecision it returns (arm, classId, mode, reason, prompt) is consumed for the prompt text only: no dispatched-job record carries which variant arm ran, so outcome evidence cannot yet attribute merges back to the variant.';
 
-const NO_CHANGE = 'If assignPromptVariant already has a production call site that routes dispatched jobs through it, the promoted records were superseded by a newer experiment whose verdicts held or dropped their classes (re-run `phm eval prompts --check` against the committed registry), the class matchers no longer fit live job shapes, or the only honest wiring lives in ops-side dispatcher machinery this repository does not own — report no-change and name the evidence.';
+const NO_CHANGE = 'If the dispatch decision is already stamped into jobs.jsonl or the dispatch-event/agent-action evidence the outcome fold reads (so `phm eval dataset` lines or router outcomes can name the prompt arm per job), the promoted records were superseded by a newer experiment whose verdicts held or dropped their classes (re-run `phm eval prompts --check` against the committed registry), the class matchers no longer fit live job shapes, or the honest wiring lives in ops-side dispatcher machinery this repository does not own — report no-change and name the evidence.';
 
 /**
  * Backlog items for stranded prompt-variant promotions. Total: a
@@ -250,13 +253,13 @@ export async function promptVariantBacklogItems(opts: PromptVariantItemsOptions)
     const classList = promoted.map((p) => p.classId).join(', ');
 
     const prompt = [
-      `The prompt-variant promotion registry records ${promoted.length} promoted job class${promoted.length === 1 ? '' : 'es'} — gate-passed merge-rate lifts that dispatch never applies. assignPromptVariant (src/core/eval/prompt-variants.ts) is the documented dispatch-time seam — docs/router/prompt-ab.md says it reads the registry at dispatch time — but it has no call site: promoted variants are proven improvements stranded between the eval harness and the jobs they were measured to help.`,
+      `The prompt-variant promotion registry records ${promoted.length} promoted job class${promoted.length === 1 ? '' : 'es'} — gate-passed merge-rate lifts that now dispatch but whose effect stays unmeasurable. dispatchPromptVariant (src/core/eval/prompt-dispatch.ts) is the wired dispatch-time seam — the daemon fleet loop (src/core/daemon/loop.ts) calls it once per dispatched item, assignPromptVariant inside it classifies the raw task text against the shipped spec, and the winning arm's prompt is rendered — but the PromptDispatchDecision it returns is consumed for prompt text only: no dispatched-job record carries which variant arm ran, so outcome evidence cannot attribute merges back to the variant.`,
       '',
       `Promoted records (${generatedText}):`,
       lines,
       `${skippedText}${heldText}`,
       '',
-      'First verify the seam is still unwired — grep src/ for assignPromptVariant call sites (today only src/cli/eval-prompts.ts and src/cli/pulse.ts read the registry; test/ exercises it directly). If it is, wire it where the router queue assembles the prompt a job runs under: a promoted class gets its winner variant rendered by renderPrompt, a class mid-experiment gets the deterministic A/B bucket, and unmatched jobs keep incumbent behavior exactly as assignPromptVariant specifies. Record which arm each dispatched job ran so outcome evidence can attribute merges back to the variant — the arms are already first-class in router-eval datasets. The queue treats job task text as untrusted DATA: the variant render wraps that text, it never interpolates into commands or relaxes the local-only and capability gates routeTask already enforces. If the seam is already wired, the registry is stale, the matchers no longer fit live job shapes, or the honest wiring lives in ops-side dispatcher machinery this repository does not own — report no-change and name the evidence.',
+      'First verify the attribution gap is still open — grep src/ for where the dispatch decision could be stamped (the daemon dispatch path in src/core/daemon/loop.ts computes promptVariant next to buildItemGoal; check whether any jobs.jsonl row, dispatch event or agent-action record carries a prompt-arm/prompt-variant field, and whether src/core/eval/router-dataset.ts or src/core/router/outcomes.ts surfaces one). If none does, stamp the arm honestly: record the PromptDispatchDecision\'s arm/classId/mode against the dispatched job or run id through the existing bounded evidence channel (agent-action ledger, dispatch trace or the jobs-ledger launch row — whichever the daemon dispatch path already writes), then extend the router-outcome fold and routerOutcomeToDatasetJob so `phm eval dataset` lines and `phm eval prompts` replays can attribute outcomes per prompt arm — arms are already first-class in router-eval datasets. The queue treats job task text as untrusted DATA: the variant render wraps that text, it never interpolates into commands or relaxes the local-only and capability gates routeTask already enforces. If attribution already lands, the matchers no longer fit live job shapes, or the honest wiring lives in ops-side dispatcher machinery this repository does not own — report no-change and name the evidence.',
       '',
       EVIDENCE,
       '',
@@ -265,7 +268,7 @@ export async function promptVariantBacklogItems(opts: PromptVariantItemsOptions)
 
     return [{
       id: `promptvariant-${createHash('sha256').update(promoted.map((p) => p.classId).join('\n')).digest('hex').slice(0, 12)}`,
-      title: `Promoted prompt variants never reach dispatch (${classList})`.slice(0, MAX_TITLE_CHARS),
+      title: `Promoted prompt variants dispatch without arm attribution (${classList})`.slice(0, MAX_TITLE_CHARS),
       prompt,
       area: PROMPT_VARIANT_AREA,
       priority: 2,
