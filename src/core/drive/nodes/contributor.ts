@@ -1,6 +1,7 @@
 import { nodeRuntimeSupported } from '../../util/node-runtime.js';
 import { assessHostHeadroom, type HostHeadroom } from '../../run/host-headroom.js';
 import { compareReleaseVersions, isVersionCap, type DriftStatus } from './phm-version.js';
+import { joinHintCommand } from './commands.js';
 import { actionableClaim, nodeCanAcceptWork, openJobsForNode } from './router.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
 import type { ProviderProbe } from './worker.js';
@@ -262,6 +263,13 @@ export interface ContributorLocalNode {
    *  one. A miss reads "not at an allowlisted path", never proof the lane
    *  is unservable. */
   unverifiedCaps?: string[];
+  /** The command that restores this node's routing, present only when the
+   *  record needs one: an expired session names the profile-restoring rejoin
+   *  (`join --watch`, the same hint `phm node status` prints), and a live
+   *  session whose heartbeat went stale names the `beat --watch` that
+   *  refreshes it. Absent on a routing-live node — there is no fix to name —
+   *  and never invented: both commands derive from this same record. */
+  recovery?: string;
 }
 
 /** Project a node-store snapshot to the contributor status rows: every record
@@ -279,19 +287,38 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
     const nodeId = job.claim!.nodeId;
     runningByNode.set(nodeId, (runningByNode.get(nodeId) ?? 0) + 1);
   }
-  return state.nodes.map(n => ({
-    nodeId: n.nodeId,
-    owners: [...(n.owners ?? [])],
-    lanes: (n.caps ?? []).filter(c => !isVersionCap(c)),
-    session: n.session,
-    sessionLive: n.expiresAt > now,
-    routingLive: nodeCanAcceptWork(n, now),
-    openJobs: openJobsForNode(state, n),
-    running: runningByNode.get(n.nodeId) ?? 0,
-    ...(n.slots === undefined ? {} : { slots: n.slots }),
-    ...(n.auth === undefined ? {} : { auth: n.auth }),
-    ...(n.capacity === undefined ? {} : { held: n.capacity.held }),
-  })).sort((a, b) => a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0);
+  return state.nodes.map(n => {
+    const sessionLive = n.expiresAt > now;
+    const routingLive = nodeCanAcceptWork(n, now);
+    // The recovery command names the same fix `phm node status` prints for
+    // the same record state: an expired session rejoins (join --watch holds
+    // the new session live), a live session with a stale heartbeat beats
+    // again. A routing-live node has nothing to restore, so the field stays
+    // absent rather than printing a no-op. The rejoin restores the durable
+    // slotsBound — the bound the operator advertised — never the effective
+    // `slots` a measured hold may have zeroed, so a held node's rejoin does
+    // not pin `--slots 0` (the rule joinHintCommand's slotsBound caller
+    // follows).
+    const slots = n.slotsBound ?? n.slots;
+    const recovery = !sessionLive
+      ? joinHintCommand(n.nodeId, { owners: n.owners, caps: n.caps,
+          ...(slots === undefined ? {} : { slots }) }, { watch: true })
+      : !routingLive ? `phm node beat --node ${n.nodeId} --session ${n.session} --watch` : undefined;
+    return {
+      nodeId: n.nodeId,
+      owners: [...(n.owners ?? [])],
+      lanes: (n.caps ?? []).filter(c => !isVersionCap(c)),
+      session: n.session,
+      sessionLive,
+      routingLive,
+      openJobs: openJobsForNode(state, n),
+      running: runningByNode.get(n.nodeId) ?? 0,
+      ...(n.slots === undefined ? {} : { slots: n.slots }),
+      ...(n.auth === undefined ? {} : { auth: n.auth }),
+      ...(n.capacity === undefined ? {} : { held: n.capacity.held }),
+      ...(recovery === undefined ? {} : { recovery }),
+    };
+  }).sort((a, b) => a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0);
 }
 
 /** status's git verdict — whether this machine can run `git`, the one tool

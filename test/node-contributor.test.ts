@@ -418,14 +418,16 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
         owners: ['solo'], caps: ['gh', 'phm-0.0.1'] },
     ]));
     expect(out).toEqual([
-      { nodeId: 'alpha', owners: ['solo'], lanes: ['gh'], session: 5, sessionLive: false, routingLive: false, openJobs: 0, running: 0 },
+      { nodeId: 'alpha', owners: ['solo'], lanes: ['gh'], session: 5, sessionLive: false, routingLive: false, openJobs: 0, running: 0,
+        recovery: 'phm node join --node alpha --owner solo --caps gh --watch' },
       { nodeId: 'zeta', owners: ['team'], lanes: ['build'], session: 2, sessionLive: true, routingLive: true, openJobs: 0, running: 0 },
     ]);
   });
 
   it('defaults missing owners and caps to empty lists and an empty store to no rows', () => {
     const bare = contributorLocalNodes(state([{ nodeId: 'n1', session: 1, heartbeatAt: 0, expiresAt: 10 }]));
-    expect(bare).toEqual([{ nodeId: 'n1', owners: [], lanes: [], session: 1, sessionLive: false, routingLive: false, openJobs: 0, running: 0 }]);
+    expect(bare).toEqual([{ nodeId: 'n1', owners: [], lanes: [], session: 1, sessionLive: false, routingLive: false, openJobs: 0, running: 0,
+      recovery: 'phm node join --node n1 --owner <scope> --watch' }]);
     expect(contributorLocalNodes(state([]))).toEqual([]);
   });
 
@@ -439,8 +441,35 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
     ], 400_000));
     expect(out).toEqual([
       { nodeId: 'fresh', owners: ['mason'], lanes: [], session: 9, sessionLive: true, routingLive: true, openJobs: 0, running: 0 },
-      { nodeId: 'renew-only', owners: ['mason'], lanes: [], session: 4, sessionLive: true, routingLive: false, openJobs: 0, running: 0 },
+      { nodeId: 'renew-only', owners: ['mason'], lanes: [], session: 4, sessionLive: true, routingLive: false, openJobs: 0, running: 0,
+        recovery: 'phm node beat --node renew-only --session 4 --watch' },
     ]);
+  });
+
+  it('names the recovery command a node needs and stays absent when routing-live', () => {
+    // The same fixes `phm node status` prints for the same record state: an
+    // expired session gets the profile-restoring rejoin (owners, caps and the
+    // advertised bound carried back, version caps filtered, --watch so the new
+    // session holds), a live session with a stale heartbeat gets the
+    // keep-alive beat, and a routing-live node has nothing to restore.
+    const out = contributorLocalNodes(state([
+      // slots:0 is the effective bound a measured hold zeroed; the rejoin
+      // restores the durable slotsBound the operator advertised, never the
+      // pinned-zero effective value.
+      { nodeId: 'expired-box', session: 2, heartbeatAt: 0, expiresAt: 500,
+        owners: ['mason'], caps: ['build', 'phm-1.0.0'], slots: 0, slotsBound: 4 },
+      { nodeId: 'stale-box', session: 7, heartbeatAt: 100, expiresAt: 900_000, owners: ['mason'] },
+      { nodeId: 'live-box', session: 9, heartbeatAt: 399_000, expiresAt: 500_000, owners: ['mason'] },
+    ], 400_000));
+    expect(out.find(n => n.nodeId === 'expired-box')).toMatchObject({
+      sessionLive: false, routingLive: false,
+      recovery: 'phm node join --node expired-box --owner mason --caps build --slots 4 --watch',
+    });
+    expect(out.find(n => n.nodeId === 'stale-box')).toMatchObject({
+      sessionLive: true, routingLive: false,
+      recovery: 'phm node beat --node stale-box --session 7 --watch',
+    });
+    expect(out.find(n => n.nodeId === 'live-box')).not.toHaveProperty('recovery');
   });
 
   it('carries the advertised bound, measured hold and auth verdict a beat recorded', () => {

@@ -1123,7 +1123,12 @@ No public broker is deployed, so the command is a plan, not a service:
   file-presence verdict `phm node status` prints as `unverified-caps=` —
   advertised agent-CLI lanes with no binary at the checked install paths —
   so a node advertising `aider` it does not have reads as unverified here
-  too; the field is absent when the probe finds no misses. The field is `[]`
+  too; the field is absent when the probe finds no misses. `recovery` names
+  the command that restores a node's routing when its record needs one — the
+  profile-restoring `join --watch` rejoin for an expired session, the
+  keep-alive `beat --watch` for a live session whose heartbeat went stale —
+  the same fixes `phm node status` prints, and absent on a routing-live node.
+  The field is `[]`
   when the machine holds none and `null` when the registry cannot be
   reported — a pool-configured Mac keeps its nodes on the primary's witness,
   and a corrupt or unreadable store stays unknown rather than claiming "no

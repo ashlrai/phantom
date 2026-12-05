@@ -1489,7 +1489,11 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     // would otherwise read as a ready lane here too.
     const unverified = n.unverifiedCaps !== undefined && n.unverifiedCaps.length > 0
       ? `, unverified-caps=${n.unverifiedCaps.join(',')}` : '';
-    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${n.lanes.join(', ') || 'none'}) ${session}${held}${slots}${open}${running}${auth}${unverified}`;
+    // The recovery command the projection names for a node that needs one —
+    // the rejoin for an expired session, the keep-alive beat for a stale
+    // heartbeat — so the status line hands over the fix, not just the state.
+    const recovery = n.recovery === undefined ? '' : ` — run: ${n.recovery}`;
+    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${n.lanes.join(', ') || 'none'}) ${session}${held}${slots}${open}${running}${auth}${unverified}${recovery}`;
   });
   return ` This machine's local registry holds ${localNodes.length === 1 ? 'a node' : `${localNodes.length} nodes`}: ${nodes.join('; ')} — the compute path that works today; docs/add-a-computer.md has the keep-alive and rejoin.`;
 }

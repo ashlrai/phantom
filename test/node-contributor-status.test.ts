@@ -184,7 +184,10 @@ describe('phm node contributor status reads the local registry', () => {
     const { out } = await statusJson();
     expect(out['localNodes']).toEqual([
       { nodeId: 'old-box', owners: ['mason'], lanes: ['build'], session: expect.any(Number),
-        sessionLive: false, routingLive: false, openJobs: 0, running: 0 },
+        sessionLive: false, routingLive: false, openJobs: 0, running: 0,
+        // The expired session names the profile-restoring rejoin — the same
+        // keep-alive join hint `phm node status` prints for the dead record.
+        recovery: 'phm node join --node old-box --owner mason --caps build --watch' },
     ]);
   });
 
