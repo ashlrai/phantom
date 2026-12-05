@@ -42,7 +42,15 @@
  *   - reverted observations: proposals whose last recorded observation is a
  *     revert inside the window — self-improvement work that merged and then
  *     did not hold (the same reverts post-merge-observations.jsonl folds at
- *     fleet level, here tied to registered proposals and their metrics).
+ *     fleet level, here tied to registered proposals and their metrics);
+ *   - nondeterministic measurements: proposals whose status stays 'unknown'
+ *     because scoreOutcomes' phaseValue found the same commit's repeat
+ *     samples disagreeing ('base-nondeterministic' / 'head-nondeterministic'
+ *     reasons). The measured events carry values — the null-measurement
+ *     axis and outcome-ledger-backlog's raw-event fold never see them — and
+ *     the disagreement poisons the sha until a different head commit is
+ *     measured, so recurring conflicts mean the declared metrics themselves
+ *     are unstable.
  *
  * Honesty rules, same as every other backlog source:
  *  - Read-only. The ledger is read through readLedger's bounded 8 MiB
@@ -284,19 +292,31 @@ function revertedPrompt(count: number, outcomes: readonly { title: string }[]): 
   ].filter((line) => line !== '').join('\n');
 }
 
-type Signal = 'unmeasured' | 'unknown' | 'regressed' | 'reverted';
+function nondeterministicPrompt(count: number, outcomes: readonly { title: string }[]): string {
+  return [
+    `Phantom's improve outcome ledger shows ${count} registered proposal(s) whose declared metric produced conflicting repeat measurements inside the ${Math.round(PROPOSAL_OUTCOME_WINDOW_MS / 86_400_000)}-day window — the scorecard cannot verdict them.`,
+    '',
+    titlesPrompt(outcomes),
+    '',
+    `The ledger is improve/outcomes.jsonl under the Ashlr home; \`phm improve outcomes --json\` prints per-proposal reasons. measureAt (src/core/improve/measure.ts) samples each phase IMPROVE_MEASURE_REPEAT times and phaseValue (src/core/improve/outcomes.ts) refuses a verdict when the same commit's samples disagree — a measurement that cannot be reproduced is unknown, never averaged into a guess, and it stays blocked until a different head commit is measured because every later same-sha sample joins the recorded disagreement. Recurring conflicts mean the declared metrics themselves are unstable — flaky test counts, wall-clock timings, unordered runner output or state the runner does not record — and each affected proposal's kind-leverage contribution stays unmeasured while the backlog's measured-leverage ordering starves for evidence. What is in scope: whether the metric declarations backlog items carry name deterministic quantities (validateMetricSpec in src/core/improve/outcomes.ts, the metric field in src/core/cloud/backlog.ts and the item prompts discover.ts emits), whether measure.ts's sampling or standing confinement injects the instability, or whether affected proposals should be re-registered against a stable metric. If the conflicts were a transient runner outage that no longer reproduces — report no-change and name the evidence.`,
+  ].filter((line) => line !== '').join('\n');
+}
+
+type Signal = 'unmeasured' | 'unknown' | 'regressed' | 'reverted' | 'nondeterministic';
 
 const AREAS: Record<Signal, string> = {
   unmeasured: 'outcome-stall',
   unknown: 'outcome-unknown',
   regressed: 'outcome-regressed',
   reverted: 'outcome-reverted',
+  nondeterministic: 'outcome-nondeterministic',
 };
 
 const TITLES: Record<Signal, string> = {
   unmeasured: 'Improve outcome ledger: registered proposals never get measured',
   unknown: 'Improve metric runners keep returning unknown',
   regressed: 'Registered improvement proposals keep regressing on their metric',
+  nondeterministic: 'Improve metric runners keep producing conflicting measurements',
   reverted: 'Registered improvement proposals keep merging then reverting',
 };
 
@@ -367,6 +387,20 @@ export async function proposalOutcomeBacklogItems(opts: ProposalOutcomeItemsOpti
       .sort((a, b) => newestFirst(a, b, observedAt));
     if (reverted.length >= PROPOSAL_OUTCOME_RECURRING) {
       candidates.push({ signal: 'reverted', prompt: revertedPrompt(reverted.length, reverted) });
+    }
+
+    // Nondeterministic measurements: status 'unknown' carrying a
+    // phase-nondeterministic reason — the measured events hold values, so
+    // neither the null-measurement signal nor the raw-event ledger fold
+    // ever counts them. Windowed on the newest measured stamp like the
+    // regression signal; a proposal that later earned a verdict (improved,
+    // regressed, reverted) drops out on its own.
+    const nondeterministic = outcomes
+      .filter((o) => o.status === 'unknown' && o.reasons.some((r) => /^(?:base|head)-nondeterministic$/.test(r)))
+      .filter((o) => measuredAt(o.proposalId) >= windowStartMs)
+      .sort((a, b) => newestFirst(a, b, measuredAt));
+    if (nondeterministic.length >= PROPOSAL_OUTCOME_RECURRING) {
+      candidates.push({ signal: 'nondeterministic', prompt: nondeterministicPrompt(nondeterministic.length, nondeterministic) });
     }
 
     const limit = Math.max(1, Math.min(opts.limit ?? PROPOSAL_OUTCOME_BACKLOG_MAX_ITEMS, PROPOSAL_OUTCOME_ITEM_HARD_MAX));
