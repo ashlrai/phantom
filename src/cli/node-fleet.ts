@@ -12,7 +12,8 @@ import type { GhAuthVerdict } from '../core/drive/nodes/auth-probe.js';
 import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtime.js';
 import { isVersionCap, type SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
 import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND, contributorDisk, contributorMemory, contributorProviderSignIn, type ContributorDisk, type ContributorMemory } from '../core/drive/nodes/contributor.js';
-import { readPlatformHostHeadroom, type HostHeadroom } from '../core/run/host-headroom.js';
+import type { HostHeadroom } from '../core/run/host-headroom.js';
+import { allocatableMemoryHeadroom } from '../core/drive/nodes/capacity.js';
 import type { LocalLaneJoinReport, LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
@@ -92,9 +93,10 @@ export interface NodeFleetDeps {
   diskFree?: () => number | null;
   /** Test seam for the standalone join reply's memory verdict — the platform
    * memory-headroom reading (freePercent, swapGb, pressureLevel) or null when
-   * telemetry could not be read; defaults to readPlatformHostHeadroom, the
-   * same reader `phm node contributor status`'s memory leg and `phm node
-   * capacity` pay. Projected through contributorMemory — the pool's own
+   * telemetry could not be read; defaults to allocatableMemoryHeadroom, the
+   * same allocatable-share reading `phm node contributor status`'s memory leg
+   * pays and `phm node capacity` publishes. Projected through
+   * contributorMemory — the pool's own
    * assessHostHeadroom floor — so a null or unusable reading reports verdict
    * 'unknown', never a guessed number. Only the standalone join consults it —
    * this machine is the node; a pool join delegates to cmdNodePool before
@@ -1300,15 +1302,18 @@ function probeJoinDiskFree(): number | null {
 
 /** The standalone join reply's memory reading: the platform headroom
  *  telemetry — allocatable share, used swap and the kernel pressure level —
- *  from the same readPlatformHostHeadroom reader `phm node contributor
- *  status`'s memory leg and `phm node capacity` pay, so the verdict measures
- *  the RAM every other surface already watches. A platform with no reader or
+ *  reported through allocatableMemoryHeadroom, which re-sources freePercent
+ *  to the same allocatable figure `phm node capacity` publishes (the
+ *  admission reading's own freePercent counts only unallocated+speculative
+ *  pages on macOS and reads near zero on a healthy Mac). The verdict measures
+ *  the RAM every other surface already watches and still gates on the kernel
+ *  pressure level, never this percentage. A platform with no reader or
  *  telemetry that cannot be read degrades to null, the measurement's unknown
  *  state, never a guessed verdict; each platform reader already degrades its
  *  own failures to null and the outer catch keeps a reader that throws
  *  inside the same contract. */
 function probeJoinMemoryHeadroom(): HostHeadroom | null {
-  try { return readPlatformHostHeadroom(); } catch { return null; }
+  try { return allocatableMemoryHeadroom(); } catch { return null; }
 }
 
 export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleetDeps = {}): Promise<number> {

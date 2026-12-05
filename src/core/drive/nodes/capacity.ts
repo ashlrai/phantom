@@ -150,6 +150,45 @@ export function availableMemoryBytes(os: string, totalBytes: number, deps: HostS
   return null;
 }
 
+/** The allocatable share of physical RAM as a percentage — the same figure
+ * `phm node capacity` publishes as `mem_free.free_percent`: macOS
+ * `memory_pressure -Q`'s free percentage (which counts reclaimable pages,
+ * where vm_stat's unallocated+speculative reads near zero on a healthy Mac),
+ * Linux MemAvailable. Windows and other platforms have no reader here and
+ * stay null — unknown stays unknown, never a guessed share; the headroom
+ * wrapper below keeps the platform headroom's own figure for them. */
+export function allocatableMemoryPercent(os: string, totalBytes: number, deps: HostStatsDeps = {}): number | null {
+  const bytes = availableMemoryBytes(os, totalBytes, deps);
+  if (bytes === null || !Number.isSafeInteger(totalBytes) || totalBytes <= 0) return null;
+  const pct = bytes / totalBytes * 100;
+  return Number.isFinite(pct) && pct >= 0 && pct <= 100 ? pct : null;
+}
+
+/** The memory reading contributor surfaces (`phm node contributor status`,
+ * the standalone join reply) report: the platform headroom's pressure level,
+ * used swap and verdict inputs with `freePercent` re-sourced to the
+ * allocatable share above. The admission reading's own `freePercent` counts
+ * only unallocated+speculative pages on macOS — the figure
+ * `availableMemoryBytes` documents as reading near zero on a healthy Mac —
+ * so reporting it as "allocatable to new work" misstates a healthy machine;
+ * Linux MemAvailable and Windows AvailableMBytes already are the allocatable
+ * share, so the re-source reports the same figure there. Where no allocatable
+ * reader exists the headroom's own `freePercent` stands — the platform's
+ * honest figure, never a fabricated one. The verdict still gates on
+ * `pressureLevel`, never this percentage, so admission semantics are
+ * unchanged. */
+export function allocatableMemoryHeadroom(
+  read: () => HostHeadroom | null = readPlatformHostHeadroom,
+  os: string = platform(),
+  totalBytes: number = totalmem(),
+  statsDeps: HostStatsDeps = {},
+): HostHeadroom | null {
+  const headroom = read();
+  if (headroom === null) return null;
+  const pct = allocatableMemoryPercent(os, totalBytes, statsDeps);
+  return pct === null ? headroom : { ...headroom, freePercent: pct };
+}
+
 /** One bounded platform memory probe plus Node OS counters and statfs; no
  * network, provider queries or writes. Deltas are calculated by the viewer. */
 export function sampleHostStats(deps: HostStatsDeps = {}): HostStats {
