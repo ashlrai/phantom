@@ -30,14 +30,18 @@ if (typeof Element.prototype.scrollIntoView !== 'function') {
   Element.prototype.scrollIntoView = () => {};
 }
 
-// Node >=25 ships an experimental `localStorage`/`sessionStorage` global that
-// resolves to undefined unless --localstorage-file is passed. Vitest's jsdom
-// environment skips populating any key Node already owns, so that inert stub
-// reaches tests instead of jsdom's real Storage. Re-point both globals at the
-// JSDOM instance's own storage — a no-op wherever the Node stub is absent.
+// Node >=25 ships an experimental `localStorage`/`sessionStorage` global. With
+// no usable --localstorage-file it is a defined object whose Storage methods
+// are all absent — not undefined — so Vitest's jsdom environment skips
+// populating the key and tests get the inert stub (`setItem is not a function`).
+// Re-point both globals at the JSDOM instance's own storage whenever the
+// current global cannot serve Storage calls — a no-op where Node's stub is
+// absent or a working Storage is already installed.
 const jsdomWindow = (globalThis as { jsdom?: { window?: Pick<Window, 'localStorage' | 'sessionStorage'> } }).jsdom?.window;
 for (const key of ['localStorage', 'sessionStorage'] as const) {
-  if (jsdomWindow && typeof globalThis[key] === 'undefined' && typeof jsdomWindow[key] !== 'undefined') {
+  const current = globalThis[key] as Storage | undefined;
+  const usable = typeof current?.getItem === 'function' && typeof current?.setItem === 'function' && typeof current?.clear === 'function';
+  if (jsdomWindow && !usable && typeof jsdomWindow[key] !== 'undefined') {
     Object.defineProperty(globalThis, key, {
       get: () => jsdomWindow[key],
       configurable: true,

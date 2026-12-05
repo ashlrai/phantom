@@ -88,6 +88,7 @@ function line(node: NodeRow, unverified?: ReadonlyMap<string, readonly string[]>
   return [
     `${node.name}${node.isSelf ? ' (this computer)' : ''}: ${node.state}`,
     `memory free ${unknownOr(node.freeMemoryBytes, bytes => `${(bytes / 1024 ** 3).toFixed(1)} GB`)}`,
+    `disk free ${unknownOr(node.diskFreeBytes, bytes => `${(bytes / 1024 ** 3).toFixed(1)} GB`)}`,
     `CPU free ${unknownOr(node.cpuHeadroomPercent, percent => `${percent}%`)}`,
     `lanes ${unknownOr(node.lanes, lanes => lanes.join(',') || 'none')}`,
     // This computer's advertised agent-CLI caps re-checked against the

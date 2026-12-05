@@ -54,6 +54,13 @@ export interface NodeRow {
   freeMemoryBytes: number | Unknown;
   /** Free memory as a whole percent of the total. */
   freeMemoryPercent: number | Unknown;
+  /** Free bytes on the filesystem holding that computer's home directory, from
+   * the same host-stats sample as the memory and CPU readings — beats carry it
+   * every interval, so it is as fresh as they are. "unknown" where the sample
+   * had no disk measurement (a statfs that failed, or a record from before the
+   * field existed). Disk pressure is a named job hold (`held: disk-pressure`),
+   * so the overview shows the number `phm nodes doctor`/`pool` already report. */
+  diskFreeBytes: number | Unknown;
   /** One-minute load average. */
   load: number | Unknown;
   cpuHeadroomPercent: number | Unknown;
@@ -151,12 +158,13 @@ function clock(iso: string, now: Date, timeZone?: string): string | null {
   return day(at) === day(now) ? time : `${day(at)} ${time}`;
 }
 
-function headroom(stats: HostStats | undefined): Pick<NodeRow, 'freeMemoryBytes' | 'freeMemoryPercent' | 'load' | 'cpuHeadroomPercent'> {
-  if (!stats || !isHostStats(stats)) return { freeMemoryBytes: UNKNOWN, freeMemoryPercent: UNKNOWN, load: UNKNOWN, cpuHeadroomPercent: UNKNOWN };
+function headroom(stats: HostStats | undefined): Pick<NodeRow, 'freeMemoryBytes' | 'freeMemoryPercent' | 'diskFreeBytes' | 'load' | 'cpuHeadroomPercent'> {
+  if (!stats || !isHostStats(stats)) return { freeMemoryBytes: UNKNOWN, freeMemoryPercent: UNKNOWN, diskFreeBytes: UNKNOWN, load: UNKNOWN, cpuHeadroomPercent: UNKNOWN };
   const load = stats.load[0];
   return {
     freeMemoryBytes: Math.round(stats.ramTotal - stats.ramUsed),
     freeMemoryPercent: stats.ramTotal > 0 ? Math.round((stats.ramTotal - stats.ramUsed) / stats.ramTotal * 100) : UNKNOWN,
+    diskFreeBytes: stats.diskFree ?? UNKNOWN,
     load: load === null || load === undefined ? UNKNOWN : Math.round(load * 100) / 100,
     cpuHeadroomPercent: load === null || load === undefined || stats.cores.length === 0 ? UNKNOWN
       : Math.round(Math.max(0, Math.min(1, 1 - load / stats.cores.length)) * 100),
