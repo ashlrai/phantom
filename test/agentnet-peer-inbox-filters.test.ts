@@ -13,10 +13,11 @@ import type { BusEnvelope, BusPriority } from '../src/core/fleet/bus-envelope.js
 
 vi.mock('../src/core/agents/send-gate.js', () => ({ localWriteGate: vi.fn(() => null) }));
 
-const peerBody = (kind: string, text: string, threadId?: string) => ({
+const peerBody = (kind: string, text: string, threadId?: string, replyTo?: string) => ({
   kind: 'peer.message',
   peer: { fromAgent: 'agent0', toAgent: 'agent1', kind, text, refs: [],
-    ...(threadId === undefined ? {} : { threadId }), origin: 'peer-origin', hopCount: 1 },
+    ...(threadId === undefined ? {} : { threadId }), origin: 'peer-origin', hopCount: 1,
+    ...(replyTo === undefined ? {} : { replyTo }) },
 });
 const envelope = (body: unknown, id: string, priority: BusPriority = 'P2'): BusEnvelope => ({
   id, from: 'agent0', to: 'agent1', priority, ttl: 86_400_000, body: body as BusEnvelope['body'],
@@ -35,11 +36,12 @@ describe('parsePeerInboxFilters', () => {
   it('resolves every filter and anchors relative times once', () => {
     const query = parsePeerInboxFilters({ from: 'agent0', excludeFrom: 'agent2', to: 'mesh',
       since: '15m', before: '2h', contains: '  Deploy   THE fix ', id: 'peer-x', kind: 'peer.message',
-      peerKind: 'task', thread: 'sprint-7', job: 'RQ-1', result: 'complete' }, 10_000_000);
+      peerKind: 'task', thread: 'sprint-7', replyTo: 'peer-00000000-0000-0000-0000-000000000009',
+      job: 'RQ-1', result: 'complete' }, 10_000_000);
     expect(query).toEqual({ ok: true, filters: {
       from: 'agent0', excludeFrom: 'agent2', to: 'mesh', since: 9_100_000, before: 2_800_000,
       contains: 'deploy the fix', id: 'peer-x', kind: 'peer.message', peerKind: 'task',
-      thread: 'sprint-7', job: 'RQ-1', result: 'complete' } });
+      thread: 'sprint-7', replyTo: 'peer-00000000-0000-0000-0000-000000000009', job: 'RQ-1', result: 'complete' } });
     expect(parsePeerInboxFilters({}, 0)).toEqual({ ok: true, filters: {} });
   });
   it('resolves --priority and --body-kind, and refuses a kind conflict', () => {
@@ -63,7 +65,7 @@ describe('parsePeerInboxFilters', () => {
   it.each([
     [{ from: 'has space' }], [{ to: 'tab\there' }], [{ to: 'agent1', with: 'has space' }], [{ id: '' }], [{ kind: 'a'.repeat(129) }],
     [{ bodyKind: 'two words' }], [{ priority: 'P4' }], [{ priority: 'p2' }], [{ priority: '' }],
-    [{ thread: 'two words' }], [{ job: 'x'.repeat(129) }], [{ peerKind: 'dm' }], [{ result: 'merged' }],
+    [{ thread: 'two words' }], [{ replyTo: 'has space' }], [{ replyTo: '' }], [{ job: 'x'.repeat(129) }], [{ peerKind: 'dm' }], [{ result: 'merged' }],
     [{ since: 'soon' }], [{ before: '1x' }], [{ contains: '' }], [{ contains: 'x'.repeat(513) }],
   ])('refuses malformed input %j', input => {
     expect(parsePeerInboxFilters(input)).toEqual({ ok: false });
@@ -72,7 +74,9 @@ describe('parsePeerInboxFilters', () => {
 
 describe('peerInboxMessageMatches', () => {
   const task = message(peerBody('task', 'Review the parser', 'sprint-7'));
-  const review = message(peerBody('review', 'Looks fine'), { receivedAt: 2_000, id: 'peer-00000000-0000-0000-0000-000000000002' });
+  const review = message(peerBody('review', 'Looks fine', undefined,
+    'peer-00000000-0000-0000-0000-000000000001'), { receivedAt: 2_000,
+    id: 'peer-00000000-0000-0000-0000-000000000002' });
   const workPost = message({ kind: 'work.post', jobId: 'RQ-PEER-1', title: 'Fix docs', repo: 'fake/repo', claimKeys: [] });
   const workResult = message({ kind: 'work.result', jobId: 'RQ-PEER-1', claimKey: 'queue:peer-work-abc',
     queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
@@ -102,6 +106,15 @@ describe('peerInboxMessageMatches', () => {
     expect(peerInboxMessageMatches(task, filters({ peerKind: 'review' }))).toBe(false);
     expect(peerInboxMessageMatches(task, filters({ thread: 'sprint-7' }))).toBe(true);
     expect(peerInboxMessageMatches(task, filters({ thread: 'other' }))).toBe(false);
+    // --reply-to keeps only peer.message bodies whose own replyTo cites the
+    // exact parent id — the citation peers send --reply-to stamps; a
+    // near-miss, an uncited message and every non-peer body never match.
+    expect(peerInboxMessageMatches(review, filters({ replyTo: 'peer-00000000-0000-0000-0000-000000000001' }))).toBe(true);
+    expect(peerInboxMessageMatches(review, filters({ replyTo: 'peer-00000000-0000-0000-0000-000000000009' }))).toBe(false);
+    expect(peerInboxMessageMatches(task, filters({ replyTo: 'peer-00000000-0000-0000-0000-000000000001' }))).toBe(false);
+    expect(peerInboxMessageMatches(workPost, filters({ replyTo: 'peer-00000000-0000-0000-0000-000000000001' }))).toBe(false);
+    expect(peerInboxMessageMatches(workResult, filters({ replyTo: 'peer-00000000-0000-0000-0000-000000000001' }))).toBe(false);
+    expect(peerInboxMessageMatches(note, filters({ replyTo: 'peer-00000000-0000-0000-0000-000000000001' }))).toBe(false);
     expect(peerInboxMessageMatches(workPost, filters({ job: 'RQ-PEER-1' }))).toBe(true);
     expect(peerInboxMessageMatches(task, filters({ job: 'RQ-PEER-1' }))).toBe(false);
     expect(peerInboxMessageMatches(workResult, filters({ result: 'complete' }))).toBe(true);
@@ -174,7 +187,8 @@ describe('phm agentnet peers read filters', () => {
     expect(code).toBe(0);
     return JSON.parse(log.mock.calls.at(-1)![0] as string) as {
       status: string; admitted: number; nextCursor: number; workResults: string; framed?: string;
-      messages: Array<{ cursor: number; receivedAt: number; envelope: { id: string; from: string; to: string; body: { kind?: string } } }>;
+      messages: Array<{ cursor: number; receivedAt: number; envelope: { id: string; from: string; to: string;
+        body: { kind?: string; peer?: { replyTo?: string; threadId?: string } } } }>;
     };
   };
   beforeEach(() => {
@@ -235,6 +249,20 @@ describe('phm agentnet peers read filters', () => {
     expect((await read(1, ['--priority', 'P2', '--peer-kind', 'task'])).messages.map(m => m.envelope.id)).toEqual([task.id]);
     expect((await read(1, ['--thread', 'sprint-7'])).messages.map(m => m.envelope.id)).toEqual([task.id]);
     expect((await read(0, ['--thread', 'sprint-7'])).messages.map(m => m.envelope.id)).toEqual([review.id]);
+    // --reply-to is the reply-citation read: the review's peer.message carries
+    // the parent id peers send --reply-to stamped, so agent0's page answers
+    // "who replied to the task" in one filtered read while agent1's page —
+    // which holds the task itself but no reply citing it — stays empty. The
+    // citation is an exact own-field match: a near-miss id never widens, and
+    // the uncited originals on agent1's page never match either.
+    const agent0Page = await read(0);
+    expect(agent0Page.messages.map(m => m.envelope.id)).toEqual([review.id]);
+    expect(agent0Page.messages[0]!.envelope.body.peer?.replyTo).toBe(task.id);
+    expect((await read(0, ['--reply-to', task.id!])).messages.map(m => m.envelope.id)).toEqual([review.id]);
+    expect((await read(1, ['--reply-to', task.id!])).messages).toEqual([]);
+    expect((await read(0, ['--reply-to', query.id!])).messages).toEqual([]);
+    expect((await read(0, ['--reply-to', task.id!, '--peer-kind', 'review'])).messages.map(m => m.envelope.id)).toEqual([review.id]);
+    expect((await read(0, ['--reply-to', task.id!, '--peer-kind', 'task'])).messages).toEqual([]);
     expect((await read(1, ['--from', 'agent0'])).messages).toHaveLength(3);
     expect((await read(1, ['--from', 'agent2'])).messages.map(m => m.envelope.id)).toEqual([query.id]);
     expect((await read(1, ['--exclude-from', 'agent0'])).messages.map(m => m.envelope.id)).toEqual([query.id]);
@@ -295,6 +323,7 @@ describe('phm agentnet peers read filters', () => {
     expect(await cmdAgentnet(['peers', 'read', '--since', 'soon'], options(1), session(1))).toBe(2);
     expect(await cmdAgentnet(['peers', 'read', '--priority', 'P4'], options(1), session(1))).toBe(2);
     expect(await cmdAgentnet(['peers', 'read', '--kind', 'peer.message', '--body-kind', 'work.post'], options(1), session(1))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'read', '--reply-to', 'has space'], options(1), session(1))).toBe(2);
     expect(await cmdAgentnet(['peers', 'read', '--from'], options(1), session(1))).toBe(2);
     // --with is a read filter now: it still requires --to, still refuses a
     // malformed peer label, and stays refused on every other verb —
@@ -303,6 +332,13 @@ describe('phm agentnet peers read filters', () => {
     expect(await cmdAgentnet(['peers', 'read', '--to', 'agent1', '--with', 'has space'], options(1), session(1))).toBe(2);
     expect(await cmdAgentnet(['peers', 'send', 'agent1', 'query', 'Status?', '--with', 'agent0'], options(0), session(0))).toBe(2);
     expect(await cmdAgentnet(['peers', 'dispatch', '--to', 'agent1', '--with', 'agent0'], options(0), session(0))).toBe(2);
+    // --reply-to doubles as send's citation stamp and read's reply filter:
+    // it stays refused on work-feed, dispatch and the filterless verbs, and
+    // a missing value is a usage error on read too.
+    expect(await cmdAgentnet(['peers', 'work-feed', '--reply-to', 'peer-x'], options(0), session(0))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'dispatch', '--reply-to', 'peer-x'], options(0), session(0))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'list', '--reply-to', 'peer-x'], options(0), session(0))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'read', '--reply-to'], options(1), session(1))).toBe(2);
     // The new read-only filters stay refused on every other verb, work-feed included.
     expect(await cmdAgentnet(['peers', 'list', '--priority', 'P2'], options(0), session(0))).toBe(2);
     expect(await cmdAgentnet(['peers', 'send', 'agent1', 'query', 'Status?', '--body-kind', 'peer.message'], options(0), session(0))).toBe(2);

@@ -4534,8 +4534,8 @@ result's `skipped` reports the same verified damaged-row coverage `peers read`,
 tolerant scan's whole-store count, 0 on a clean scan — so a dispatch over a
 partially-readable store never passes its admitted/matched counts off as
 complete coverage it did not verify. The
-kind/peer-kind/thread/result dimensions a `work.post` never carries, `--frame`
-and `--reply-to`/`--thread` stay refused; a malformed filter refuses the whole
+kind/peer-kind/thread/reply-to/result dimensions a `work.post` never carries
+and `--frame` stay refused; a malformed filter refuses the whole
 call before any lock, journal or queue write.
 
 The host must provision a private 0600 `dispatch.json` beside
@@ -4615,7 +4615,11 @@ like every label here, and it requires `--to`), `--since`/`--before` on the
 receipt stamp, `--contains` on the scrubbed body summary, `--id`, `--kind`
 (the `busBodyKind` discriminator), `--peer-kind` (the inner kind of a
 `peer.message` body), `--thread` (a `peer.message` payload's `threadId` or a
-note/context body's `thread`), `--job` (the shared job-citation rule) and
+note/context body's `thread`), `--reply-to` (a `peer.message` payload's own
+`replyTo` — the parent envelope id `peers send --reply-to` validates against
+the coordination ledger and stamps on the wire, so "who answered envelope X"
+is one filtered read of the admitted page), `--job` (the shared
+job-citation rule) and
 `--result` (the `work.result` outcome) — applied to the admitted page only:
 they narrow what the caller sees and never admit an envelope the ledger or
 journal refused, and `nextCursor` still advances over every scanned row, so a

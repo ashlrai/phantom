@@ -564,6 +564,7 @@ bus and approved Slack broker:
 phm agentnet peers list --json
 phm agentnet peers read --after 0 --json
 phm agentnet peers read --peer-kind task --thread sprint-7 --json
+phm agentnet peers read --reply-to peer-00000000-0000-0000-0000-000000000000 --json
 phm agentnet peers send reviewer review "Review pr:123" --json
 phm agentnet peers send builder handoff "Review complete" --reply-to peer-00000000-0000-0000-0000-000000000000 --json
 phm agentnet channels propose parser-review --json
@@ -573,7 +574,7 @@ phm agentnet identity register reviewer --json
 
 `peers read` accepts the shared bus filters (`--from`, `--exclude-from`,
 `--to`, `--with`, `--since`, `--before`, `--contains`, `--id`, `--kind`,
-`--body-kind`, `--priority`, `--peer-kind`, `--thread`, `--job`, `--result`)
+`--body-kind`, `--priority`, `--peer-kind`, `--thread`, `--reply-to`, `--job`, `--result`)
 applied to the
 admitted page only — they narrow the view, never the admission, and the cursor
 still advances over every scanned row. `--body-kind` is the shared bus reads'
@@ -582,7 +583,13 @@ but must agree. `--priority` keeps one exact P0..P3 envelope band — the same
 match every other bus read's `--priority` applies. `--with` keeps the
 two-way exchange the `--to` label and one peer name — both legs of the pair
 list under the same verbatim-label rule every peer filter applies, and it
-requires `--to`, the same pairing every other bus read's `--with` enforces. `peers work-feed` accepts
+requires `--to`, the same pairing every other bus read's `--with` enforces.
+`--reply-to` keeps only the `peer.message` bodies whose own `replyTo` cites
+that parent envelope id — the citation `peers send --reply-to` validates and
+stamps on the wire, so "who answered envelope X" is one filtered read of the
+admitted page like every other bus read's reply-citation filter; a
+thread-root message and every non-`peer.message` body never match.
+`peers work-feed` accepts
 the shared work-feed query instead —
 `--claims`, `--open`, `--claimable`, `--status`, `--job`, `--repo`,
 `--provider`, `--tier`, `--to`, `--with`, `--owner`, `--exclude-owner`,

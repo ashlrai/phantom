@@ -50,6 +50,10 @@ export interface PeerInboxFilterInput {
   priority?: string;
   peerKind?: string;
   thread?: string;
+  /** The parent envelope id a `peer.message` payload's own `replyTo`
+   * cites — the same `--reply-to` `peers send` stamps; exact own-field
+   * match, never a substring. */
+  replyTo?: string;
   job?: string;
   result?: string;
 }
@@ -76,6 +80,8 @@ export interface PeerInboxFilters {
   peerKind?: PeerMessageKind;
   /** The conversation label a `peer.message` payload or note/context body carries. */
   thread?: string;
+  /** Exact `peer.replyTo` citation on `peer.message` bodies only. */
+  replyTo?: string;
   job?: string;
   result?: WorkResultOutcome;
 }
@@ -93,7 +99,7 @@ function label(value: string | undefined): string | null | undefined {
 /** Shared validation for the CLI flags; `now` anchors the relative time grammar once per read. */
 export function parsePeerInboxFilters(input: PeerInboxFilterInput, now = Date.now()): PeerInboxQuery {
   const filters: PeerInboxFilters = {};
-  for (const key of ['from', 'excludeFrom', 'to', 'with', 'id', 'kind', 'thread', 'job'] as const) {
+  for (const key of ['from', 'excludeFrom', 'to', 'with', 'id', 'kind', 'thread', 'replyTo', 'job'] as const) {
     const value = label(input[key]);
     if (value === null) return { ok: false };
     if (value !== undefined) filters[key] = value;
@@ -148,6 +154,18 @@ export function parsePeerInboxFilters(input: PeerInboxFilterInput, now = Date.no
   return { ok: true, filters };
 }
 
+/** The `peer` payload record a `peer.message` body carries; every other body
+ * kind — and a `peer.message` whose payload is not an object — reports null.
+ * The shared extraction the `peerKind`, `thread` and `replyTo` reads apply. */
+function peerMessagePayload(body: unknown): Record<string, unknown> | null {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return null;
+  const record = body as Record<string, unknown>;
+  if (record['kind'] !== 'peer.message') return null;
+  const peer = record['peer'];
+  return peer !== null && typeof peer === 'object' && !Array.isArray(peer)
+    ? peer as Record<string, unknown> : null;
+}
+
 /** The conversation label a peer-inbox body carries: a `note`/`context` body's
  * v2 `thread` through the shared `busBodyThread` rule, or a `peer.message`
  * payload's own `threadId` — the label `peers send --thread` stamps. Work
@@ -155,25 +173,24 @@ export function parsePeerInboxFilters(input: PeerInboxFilterInput, now = Date.no
 function peerBodyThread(body: unknown): string | null {
   const shared = busBodyThread(body);
   if (shared !== null) return shared;
-  if (body === null || typeof body !== 'object' || Array.isArray(body)) return null;
-  const record = body as Record<string, unknown>;
-  if (record['kind'] !== 'peer.message') return null;
-  const peer = record['peer'];
-  if (peer === null || typeof peer !== 'object' || Array.isArray(peer)) return null;
-  const threadId = (peer as Record<string, unknown>)['threadId'];
+  const threadId = peerMessagePayload(body)?.['threadId'];
   return typeof threadId === 'string' && threadId.length > 0 ? threadId : null;
 }
 
 /** The inner kind a `peer.message` body carries (`task`, `review`, …);
  * every other body kind reports null and never matches `--peer-kind`. */
 function peerMessageKind(body: unknown): string | null {
-  if (body === null || typeof body !== 'object' || Array.isArray(body)) return null;
-  const record = body as Record<string, unknown>;
-  if (record['kind'] !== 'peer.message') return null;
-  const peer = record['peer'];
-  if (peer === null || typeof peer !== 'object' || Array.isArray(peer)) return null;
-  const kind = (peer as Record<string, unknown>)['kind'];
+  const kind = peerMessagePayload(body)?.['kind'];
   return typeof kind === 'string' && kind.length > 0 ? kind : null;
+}
+
+/** The parent envelope id a `peer.message` payload cites through its own
+ * `replyTo` — the citation `peers send --reply-to` validated against the
+ * coordination ledger and stamped on the wire. Work bodies and every other
+ * kind carry no peer payload and never match `--reply-to`. */
+function peerBodyReplyTo(body: unknown): string | null {
+  const replyTo = peerMessagePayload(body)?.['replyTo'];
+  return typeof replyTo === 'string' && replyTo.length > 0 ? replyTo : null;
 }
 
 /**
@@ -185,9 +202,13 @@ function peerMessageKind(body: unknown): string | null {
  * `priority` is the same exact P0..P3 band match every other bus read
  * applies; `since`/`before` compose one `[since, before)` window on
  * `receivedAt`;
- * `contains` matches the shared scrubbed body summary; `kind`, `job`,
- * `result` and the reply/thread citations read the same body fields every
- * other bus read's filters do. `with`+`to` is the exchange read: both legs
+ * `contains` matches the shared scrubbed body summary; `kind`, `job` and
+ * `result` read the same body fields every other bus read's filters do;
+ * `thread` keeps the `peer.message` payload's `threadId` or a note/context
+ * body's `thread`, and `replyTo` keeps the `peer.message` payload's own
+ * `replyTo` — the parent citation `peers send --reply-to` stamps — so
+ * "who answered envelope X" and "what moved in thread Y" are one filtered
+ * read of the admitted page. `with`+`to` is the exchange read: both legs
  * of the two-label exchange list — the same symmetric pairwise rule
  * `work mine --with`, `agents conversations --with` and the work-board
  * read share, decided on the envelope's own verbatim `to`/`from` labels
@@ -215,6 +236,7 @@ export function peerInboxMessageMatches(message: PeerInboxMessage, filters: Peer
   if (filters.kind !== undefined && busBodyKind(body) !== filters.kind) return false;
   if (filters.peerKind !== undefined && peerMessageKind(body) !== filters.peerKind) return false;
   if (filters.thread !== undefined && peerBodyThread(body) !== filters.thread) return false;
+  if (filters.replyTo !== undefined && peerBodyReplyTo(body) !== filters.replyTo) return false;
   if (filters.job !== undefined && !busBodyJobMatch(body, filters.job)) return false;
   if (filters.result !== undefined && busBodyResultOutcome(body) !== filters.result) return false;
   return true;
