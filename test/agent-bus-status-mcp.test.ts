@@ -81,6 +81,7 @@ const probe = (over: Partial<UnifiedBusStatus> = {}): UnifiedBusStatus => ({
   peerInbox: { source: 'missing', pending: 0, skipped: 0, truncated: false },
   deadLetters: { source: 'missing', pending: 0,
     reasons: { exhausted: 0, expired: 0, noRoute: 0, other: 0 }, skipped: 0, truncated: false },
+  workerHandoffs: { source: 'missing', pending: 0, answered: 0, skipped: 0, truncated: false },
   contextReplies: { source: 'missing', pending: 0, expired: 0, corrupt: 0, truncated: false },
   sessionHandoffs: { source: 'missing', journals: 0, open: 0, awaitingFailover: 0, unreadable: 0, truncated: false },
   fleetCoordination: { source: 'missing', messages: 0, proposals: 0, returns: 0 },
@@ -242,7 +243,7 @@ describe('ashlr_agent_bus_status read', () => {
       'registry', 'wakes', 'hoplog', 'coordination', 'workClaims', 'claimDrift',
       'feed', 'mailbox', 'ownerChat', 'board', 'seats', 'peerDispatch',
       'peerLedger', 'peerBindings', 'peerDispatchPolicy', 'peerInbox',
-      'deadLetters', 'contextReplies', 'sessionHandoffs', 'fleetCoordination',
+      'deadLetters', 'workerHandoffs', 'contextReplies', 'sessionHandoffs', 'fleetCoordination',
       'orgOutbox', 'channels',
     ]) expect(page[section], section).toBeDefined();
   });

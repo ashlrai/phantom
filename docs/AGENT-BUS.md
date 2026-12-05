@@ -3036,7 +3036,7 @@ coordinates scope only — holding one never permits a merge, a push, or
 spending, and the claimed body is still untrusted data, never executed.
 
 **Status.** `phm agents bus status [--json]` is a read-only probe of the
-twenty-two dependencies every verb above touches plus the outbound send
+twenty-three dependencies every verb above touches plus the outbound send
 gate every write verb passes through: the message store (retained/live/expired
 counts against its caps through the same tolerant inspection every sibling
 bus read runs — one damaged retained row is skipped and counted in
@@ -3164,6 +3164,28 @@ body the defensive read cannot parse — plus a `skipped` count of damaged
 retained rows and a `truncated` flag marking the tally a floor when
 coverage was partial; 0 on a verified-missing or verified-empty store,
 null when unreadable, never envelope ids, original parties or bodies),
+the fleet-wide `worker-handoff` assignment backlog — the same tolerant
+`scanBusInbox` live-receipt scan `deadLetters` counts, tallying live
+envelopes whose body is the receivable `worker-handoff` shape
+`isWorkerHandoffBody` accepts (the shared contract `handoff-receive`
+enforces, never a looser local shape) across every addressee — the
+per-agent slice `work mine`'s `handoffs` section and the per-message
+items the unified inbox's bus and conversation sources serve, so an
+agent can see whether assignments are backing up without holding a
+session (`source` plus `pending` live assignments no live reply has
+answered and `answered` assignments a live reply already closed, split
+by the shared `workerHandoffAnswered` rule — a live reply routed
+addressee -> assigner citing the handoff id through
+`inReplyTo`/`replyTo`, the same evidence the conversation projection
+credits — with reply labels resolved through the identity registry so a
+reply under another label of either identity, or by a member of a
+`group:<channel>:<topic>` addressed room, still counts; an unreadable
+registry keeps literal-label matching, so unknown identity state narrows
+the check rather than widening it and `pending` may over-count there,
+never under-count; plus a `skipped` count of damaged retained rows and a
+`truncated` flag marking both counts a floor when coverage was partial;
+0 counts on a verified-missing or verified-empty store, null when
+unreadable, never envelope ids, task ids, parties or bodies),
 the context-reply spool `<fleet root>/context-replies` — the shared
 private directory `fleet context-deliver`, `fleet handoff-reply`,
 `fleet context-drain` and `fleet context-watch` use when `--spool-dir`
