@@ -1043,7 +1043,20 @@ without `repo` or with a value outside the shape leaves the standing
 record, so absolute paths, whitespace and deeper paths are skipped,
 never recorded raw, and the field is never guessed from the job id
 or PR URL. It stays `null` when no retained row recorded a bounded
-repo — unknown, not "no repo". `sublane`, `ab` and `arm` are the
+repo — unknown, not "no repo". `area` is the batch's recorded
+source-area label: a `batch_claim` row writes the shared batch's
+`area` — batcher.area_of's output naming the source directory the
+batch's prompts pointed at most (`src/<a>/<b>`, `<top>/<a>`,
+`test/<a>`) or the `family:<PFX>` job-id fallback — on every member's
+claim receipt, while solo `claim` rows record none. It joins only on
+the newest `claim`/`batch_claim` row under the same newest-claim-stands
+rule the lane-override pair follows: a later solo claim clears an
+earlier batch's label, a row of every other event never touches it,
+and the value validates through the same bounded label shape the
+telemetry channel's `pr.areas` stamp applies — a malformed or absent
+label drops to null, never recorded raw. It stays `null` when the
+standing claim recorded no usable area — unknown, not "no area":
+unbatched work carries no label. `sublane`, `ab` and `arm` are the
 job's recorded dispatch-side labels: contrib/mac/dispatchd.py's
 `metric()` stamps them on every jobs.jsonl row it writes for the job —
 `sublane` the fleet's recorded sublane word (`fable` when the job's
