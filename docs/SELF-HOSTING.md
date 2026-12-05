@@ -108,7 +108,7 @@ phm mcp ecosystem --write
 phm mcp doctor
 phm wire claude     # merges "ashlr-hub" into ~/.claude.json
 phm wire codex      # runs codex mcp add ashlr-hub -- ashlr mcp
-phm wire all        # every detected client (claude, codex, cursor)
+phm wire all        # every detected client (claude, codex, cursor, gemini)
 ```
 
 `phm mcp install claude` writes the same `~/.claude.json` entry using the absolute path to this install's `bin/ashlr`.
