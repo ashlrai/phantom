@@ -178,7 +178,7 @@ function seatLine(s: CommunitySeatOutcome): string {
   const diff = s.diff_known === 0 ? 'unknown'
     : `${s.diff_lines_mean} lines/${s.diff_files_mean} files mean over ${s.diff_known} merges`;
   const durability = s.durability.rate === null ? 'unknown' : `${(s.durability.rate * 100).toFixed(1)}% over ${s.durability.resolved} resolved`;
-  return `  ${s.agent ?? 'unattributed'}: prs=${s.prs} reverted=${s.reverted} kept=${s.kept} unknown=${s.unknown} durability=${durability} closed=${s.closed}${cttc} repos=${s.repos} ttm=${ttm} reviews=${reviews} ci=${ci} diff=${diff}`;
+  return `  ${s.agent ?? 'unattributed'}${s.model !== null ? `/${s.model}` : ''}: prs=${s.prs} reverted=${s.reverted} kept=${s.kept} unknown=${s.unknown} durability=${durability} closed=${s.closed}${cttc} repos=${s.repos} ttm=${ttm} reviews=${reviews} ci=${ci} diff=${diff}`;
 }
 
 /**
@@ -192,7 +192,7 @@ function communitySeatLines(report: RouterWeightProposalReport): string[] {
     return [`community-seat coverage: outside-pr-outcomes.jsonl ${report.community_seats_state}; no community-seat evidence joined`];
   }
   const lines = [
-    `community seats (outside-pr-outcomes.jsonl, ${report.community_seats_window_days}d window; advisory context — outside PRs carry no lane/work_class and never enter the (work_class, lane) proposals; agent is recorded attribution — branch/login convention or the body's declared "Agent used:" line — model is never recorded):`,
+    `community seats (outside-pr-outcomes.jsonl, ${report.community_seats_window_days}d window; advisory context — outside PRs carry no lane/work_class and never enter the (work_class, lane) proposals; agent is recorded attribution — branch/login convention or the body's declared "Agent used:" line — model/<label> is the seat's single declared model aside, author-declared evidence never a gh-verified claim):`,
     ...(report.community_seats !== null && report.community_seats.length === 0
       ? ['  no outside merges or closures journaled inside the window']
       : (report.community_seats ?? []).map(seatLine)),

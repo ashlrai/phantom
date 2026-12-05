@@ -96,6 +96,7 @@ describe('foldOutsidePrOutcomeJournal', () => {
         kind: 'pr.opened',
         sessionId: 'outside-pr:ashlrai/phantom#42',
         agent: 'cursor',
+        model: null,
         ts: '2026-10-27T10:00:00.000Z',
         pr: { repo: 'ashlrai/phantom', number: 42 },
       },
@@ -103,6 +104,7 @@ describe('foldOutsidePrOutcomeJournal', () => {
         kind: 'pr.merged',
         sessionId: 'outside-pr:ashlrai/phantom#42',
         agent: 'cursor',
+        model: null,
         ts: MERGED_AT,
         pr: {
           repo: 'ashlrai/phantom', number: 42, deployedToProduction: true,
@@ -110,7 +112,7 @@ describe('foldOutsidePrOutcomeJournal', () => {
         },
       },
     ]);
-    expect(candidates[0]).not.toHaveProperty('model');
+    expect(candidates[0]!.model).toBeNull();
     // The open cannot know merge-time facts: no diff fields, no deployment.
     expect(candidates[0]!.pr).not.toHaveProperty('deployedToProduction');
     expect(candidates[0]!.pr).not.toHaveProperty('additions');
@@ -206,6 +208,7 @@ describe('foldOutsidePrOutcomeJournal', () => {
       kind: 'pr.opened',
       sessionId: 'outside-pr:ashlrai/phantom#43',
       agent: 'unknown',
+      model: null,
       ts: '2026-10-27T09:00:00.000Z',
       pr: { repo: 'ashlrai/phantom', number: 43 },
     }]);
@@ -329,6 +332,21 @@ describe('syncOutsidePrLifecycleTelemetry', () => {
     expect(second.recorded).toBe(0);
     expect(second.skippedRecorded).toBe(3);
     expect(journalRows().filter((e) => e.kind.startsWith('pr.'))).toHaveLength(3);
+  });
+
+  it('stamps the journaled declared model label on telemetry rows', async () => {
+    const result = await syncOutsidePrLifecycleTelemetry({
+      journalText: outcome({ model: 'swe-2-max' }), now: NOW,
+    });
+    expect(result.state).toBe('read');
+    expect(result.recorded).toBe(2);
+    const rows = journalRows().filter((e) => e.kind.startsWith('pr.'));
+    expect(rows).toHaveLength(2);
+    // The declared "Agent used:" model aside rides the same attribution
+    // the journal recorded — author-declared evidence, never verified.
+    for (const row of rows) {
+      expect(row).toMatchObject({ agent: 'cursor', model: 'swe-2-max' });
+    }
   });
 
   it('records ciPassedFirstTry false on rows whose journal ci verdict is failure', async () => {

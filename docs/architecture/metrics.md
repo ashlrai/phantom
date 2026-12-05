@@ -193,8 +193,10 @@ cloud scheduler writes hourly
 `pr.opened`/`pr.merged`/`pr.reverted` kinds: each journaled merged outside
 PR emits
 a merge row under the pseudo-session `outside-pr:<repo>#<n>` with the
-recorded agent attribution ('unknown' when none matched; gh records no
-model so none is emitted), gh's merge stamp, the recorded diff size and
+recorded agent attribution ('unknown' when none matched) and, when the
+journal's declared "Agent used:" line recorded a consistent model
+label, that declared model — author-declared evidence, never a
+gh-verified claim — gh's merge stamp, the recorded diff size and
 `deployedToProduction` under the same fleet-repo convention — gh's
 merged list does not record the base ref, so a merge into a non-default
 base would over-credit, the recorded limitation of this evidence class.

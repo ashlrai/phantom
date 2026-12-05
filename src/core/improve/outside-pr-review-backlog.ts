@@ -67,7 +67,8 @@
  *    product the sync's recorded evidence matched — branch/login
  *    convention first, else the body's declared "Agent used:" line —
  *    or null for the unattributed bucket; prompts quote that tally over
- *    the unreviewed rows and never claim a model — gh records none.
+ *    the unreviewed rows and claim only the declared "Agent used:" model
+ *    label — author-declared evidence, never a gh-verified claim.
  *  - Reverts are context, not the signal. An unreviewed row's standing
  *    revert verdict is quoted per example and tallied, since a merge
  *    that was both unreviewed and reverted corroborates the pattern —
@@ -323,7 +324,7 @@ function authorsText(cell: OutsidePrReviewBacklogCell): string {
 function agentsText(cell: OutsidePrReviewBacklogCell): string {
   if (cell.agents.length === 0) return '';
   const parts = cell.agents.map((a) => `${a.agent ?? 'unattributed'} (${a.unreviewed})`);
-  return ` Unreviewed merges by attributed agent (the journal's recorded attribution — branch/login convention or the body's declared "Agent used:" line; 'unattributed' means nothing recorded matched, and the model is never recorded): ${parts.join(', ')}.`;
+  return ` Unreviewed merges by attributed agent (the journal's recorded attribution — branch/login convention or the body's declared "Agent used:" line; 'unattributed' means nothing recorded matched, and the model is the declared "Agent used:" parenthesized label when it resolves consistently, else unknown): ${parts.join(', ')}.`;
 }
 
 const DECISION_LABELS: Record<OutsidePrReviewDecision, string> = {

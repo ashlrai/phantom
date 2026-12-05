@@ -30,7 +30,9 @@
  *     flipping ('unknown' -> 'yes' when the revert ledger recovers
  *     counts), the recorded agent attribution upgrading (a row
  *     journaled before the declared "Agent used:" fill existed reads
- *     agent:null until the next pass's body read attributes it), or
+ *     agent:null until the next pass's body read attributes it), the
+ *     declared model label arriving or changing on the same evidence
+ *     rule, or
  *     the merge's open timestamp / review evidence / CI verdict /
  *     recorded diff size / area labels changing as gh reports them (a
  *     review landing after merge, a bounded evidence read arriving
@@ -123,12 +125,13 @@ function skipped(
 
 /**
  * The mutable evidence one outcome row records, as the dedup compares it:
- * the revert verdict plus the recorded agent attribution, the merge's
+ * the revert verdict plus the recorded agent attribution and declared
+ * model label, the merge's
  * open timestamp, review evidence, CI verdict, recorded diff size and
  * area labels. gh's fields are frozen at merge except reviews (a review
- * can land after merge), ci, agent and areas (the bounded per-PR
+ * can land after merge), ci, agent, model and areas (the bounded per-PR
  * evidence read can fail, arrive after the row was first journaled, or
- * newly fill the declared "Agent used:" line / file-path labels on a
+ * newly fill the declared "Agent used:" line / its model aside / file-path labels on a
  * row journaled before those reads existed) and diff (a row journaled
  * before the fields existed gets its first recorded triple once), so
  * any change here is a real evidence change worth a new row —
@@ -137,6 +140,7 @@ function skipped(
 function outcomeEvidence(row: {
   reverted: OutsidePrOutcomeJournalRow['reverted'];
   agent: OutsidePrOutcomeJournalRow['agent'];
+  model: OutsidePrOutcomeJournalRow['model'];
   createdAt: string | null;
   reviews: OutsidePrReviewEvidence | null;
   ci: OutsidePrOutcomeJournalRow['ci'];
@@ -144,7 +148,7 @@ function outcomeEvidence(row: {
   areas: OutsidePrOutcomeJournalRow['areas'];
 }): string {
   return JSON.stringify([
-    row.reverted, row.agent ?? null, row.createdAt, row.reviews?.decision ?? null, row.reviews?.latest ?? null, row.ci ?? null,
+    row.reverted, row.agent ?? null, row.model ?? null, row.createdAt, row.reviews?.decision ?? null, row.reviews?.latest ?? null, row.ci ?? null,
     row.diff === null ? null : [row.diff.additions, row.diff.deletions, row.diff.changedFiles],
     row.areas ?? null,
   ]);
@@ -162,9 +166,10 @@ function outcomeJournalRow(at: string, repo: string, pr: OutsidePrOutcomeV1): Ou
     // The outcomes read attributes agent by recorded evidence —
     // branch/login convention first, else the body's declared
     // "Agent used:" product (outside-pr-outcomes.ts); null stays the
-    // honest unattributed bucket. model is never recorded — always null.
+    // honest unattributed bucket. model is the declared model label the
+    // same line recorded, only when consistent with that attribution.
     agent: pr.agent,
-    model: null,
+    model: pr.model,
     mergedAt: pr.mergedAt,
     createdAt: pr.createdAt,
     reviews: pr.reviews,
@@ -179,12 +184,13 @@ function outcomeJournalRow(at: string, repo: string, pr: OutsidePrOutcomeV1): Ou
  * The mutable evidence one closed row records, as the dedup compares it —
  * the outcome tuple minus `reverted` (a PR that never landed has nothing
  * to revert) and minus the close stamp itself (gh freezes closedAt once
- * the PR closes). A review, CI, declared-agent or file-path read
+ * the PR closes). A review, CI, declared-agent/model or file-path read
  * arriving after the row was first journaled, or a pre-fields row
  * being rewritten, appends once.
  */
 function closedEvidence(row: {
   agent: OutsidePrClosedJournalRow['agent'];
+  model: OutsidePrClosedJournalRow['model'];
   closedAt: string;
   createdAt: string | null;
   reviews: OutsidePrReviewEvidence | null;
@@ -193,7 +199,7 @@ function closedEvidence(row: {
   areas: OutsidePrClosedJournalRow['areas'];
 }): string {
   return JSON.stringify([
-    row.agent ?? null, row.closedAt, row.createdAt, row.reviews?.decision ?? null, row.reviews?.latest ?? null, row.ci ?? null,
+    row.agent ?? null, row.model ?? null, row.closedAt, row.createdAt, row.reviews?.decision ?? null, row.reviews?.latest ?? null, row.ci ?? null,
     row.diff === null ? null : [row.diff.additions, row.diff.deletions, row.diff.changedFiles],
     row.areas ?? null,
   ]);
@@ -209,7 +215,7 @@ function closedJournalRow(at: string, repo: string, pr: OutsidePrClosureV1): Out
     title: pr.title,
     author: pr.author,
     agent: pr.agent,
-    model: null,
+    model: pr.model,
     closedAt: pr.closedAt,
     createdAt: pr.createdAt,
     reviews: pr.reviews,

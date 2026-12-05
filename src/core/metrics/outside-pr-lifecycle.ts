@@ -45,8 +45,11 @@
  *   - ATTRIBUTION IS RECORDED, NOT GUESSED. `agent` is the product
  *     slug the journal's evidence chain attributed (branch/login
  *     convention, else the declared "Agent used:" line) or 'unknown'
- *     when nothing matched; `model` is never emitted because gh records
- *     none — the same honest-unknown the journal itself carries.
+ *     when nothing matched; `model` is the declared model label that
+ *     same "Agent used:" line recorded in parentheses, stamped only
+ *     when it resolves consistently with the row's attribution —
+ *     author-declared evidence, never a gh-verified claim, and absent
+ *     whenever the declaration did not record one.
  *   - deployedToProduction FOLLOWS THE FLEET CONVENTION, WITH ITS
  *     LIMIT RECORDED. Fleet repos' default branch is the sanctioned
  *     production ref and pr-lifecycle sets the flag on that reasoning;
@@ -138,6 +141,8 @@ export interface OutsidePrLifecycleCandidate {
   sessionId: string;
   /** Recorded agent slug, or 'unknown' when the journal attributed nothing. */
   agent: string;
+  /** Declared model label the journal's "Agent used:" evidence recorded; null stays unstamped — never a gh-verified claim. */
+  model: string | null;
   ts: string;
   pr: {
     repo: string;
@@ -213,7 +218,7 @@ export function foldOutsidePrOutcomeJournal(
     const areas = row.areas !== null && row.areas.length > 0 ? row.areas : undefined;
     const userFacing = areas !== undefined && areas.some(userFacingArea);
     const base = {
-      sessionId, agent,
+      sessionId, agent, model: row.model,
       pr: {
         repo, number: row.number, ...diffFields(row),
         ...(areas !== undefined ? { areas } : {}),
@@ -230,7 +235,7 @@ export function foldOutsidePrOutcomeJournal(
     if (Number.isFinite(openedMs) && openedMs <= mergedMs) {
       opened++;
       candidates.push({
-        sessionId, agent, kind: 'pr.opened', ts: iso(openedMs),
+        sessionId, agent, model: row.model, kind: 'pr.opened', ts: iso(openedMs),
         pr: { repo, number: row.number },
       });
     }
@@ -263,6 +268,7 @@ export function foldOutsidePrOutcomeJournal(
     candidates.push({
       sessionId: sessionIdOf(repo, row.number),
       agent: row.agent ?? 'unknown',
+      model: row.model,
       kind: 'pr.opened', ts: iso(openedMs),
       pr: { repo, number: row.number },
     });
@@ -387,6 +393,7 @@ export async function syncOutsidePrLifecycleTelemetry(
       const attribution = {
         sessionId: candidate.sessionId,
         agent: candidate.agent,
+        ...(candidate.model !== null ? { model: candidate.model } : {}),
         ts: candidate.ts,
       };
       const prRef = {

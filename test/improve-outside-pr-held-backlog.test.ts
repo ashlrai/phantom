@@ -300,7 +300,7 @@ describe('outsidePrHeldBacklogItems', () => {
     expect(item!.prompt).toContain('acme/third (1 held of 1)');
     expect(item!.prompt).toContain('the held merges span 3 repositories');
     expect(item!.prompt).toContain('unattributed');
-    expect(item!.prompt).toContain('model is never recorded');
+    expect(item!.prompt).toContain('model is the declared "Agent used:" parenthesized label');
     expect(item!.prompt).toContain('outside-pr-outcomes.jsonl');
     expect(item!.prompt).toContain('phm fleet outside-outcomes');
     expect(item!.prompt).toContain('no-change');

@@ -1262,10 +1262,19 @@ head branch's first path segment against known agent branch namespaces
 author login first, and when neither convention matches, the PR body's
 own `Agent used:` declaration (the template's optional line, read
 through the same bounded per-PR `gh pr view` pass that fetches the
-check rollup — bodies stay out of the light `pr list` read) matched
+check rollup — the pass asks for `body` on every surviving PR so a
+convention-attributed row can still carry its declared model, and
+bodies stay out of the light `pr list` read) matched
 against a curated product table; nothing recorded matched stays null
 (an honest unknown, never a guess), and
-`model` is always null since gh records none. Each PR row also carries the
+`model` is the model label that same declaration records in
+parentheses ("Agent used: Devin (SWE-2)", the template's own "local
+model (name it)" example) — carried only when it resolves to one
+distinct normalized label consistent with the row's attributed product,
+so a convention match the body contradicts, several declared products
+or several distinct declared models all stay null; it is author-declared
+evidence, never a gh-verified claim, and stays null whenever the
+declaration is absent, ambiguous or inconsistent. Each PR row also carries the
 merge's own evidence — `createdAt` (the PR's open timestamp, so open→merge
 latency is computable) and `reviews` (gh's `latestReviews` count plus its
 computed `reviewDecision`, the same fields the cloud tracker reads for

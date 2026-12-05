@@ -14,7 +14,9 @@
  *   - agent is recorded attribution (branch/login convention first,
  *     else the body's declared "Agent used:" line read through the
  *     bounded per-PR `gh pr view` pass, null when nothing recorded
- *     matched); model is always null — gh records no model.
+ *     matched); model is the declared parenthesized label that line
+ *     records when it resolves consistently with the attribution —
+ *     author-declared evidence, never a gh-verified claim.
  *   - createdAt and reviews carry gh's recorded open timestamp and review
  *     evidence (latestReviews count + reviewDecision); absent or
  *     unparseable fields read null, a real empty latestReviews stays a
@@ -28,6 +30,7 @@ import { join } from 'node:path';
 
 import {
   declaredOutsidePrAgent,
+  declaredOutsidePrAttribution,
   listOutsidePrClosures,
   listOutsidePrOutcomes,
   outsidePrAgentAttribution,
@@ -504,6 +507,10 @@ describe('listOutsidePrOutcomes', () => {
       { number: 73, title: 'undeclared', author: { login: 'ext-dev' }, headRefName: 'fix/c', mergedAt: '2026-11-12T00:00:00Z' },
       // The template's own "local model" example → the honest local bucket.
       { number: 74, title: 'local model', author: { login: 'ext-dev' }, headRefName: 'fix/d', mergedAt: '2026-11-11T00:00:00Z' },
+      // Convention 'devin' + a consistent declaration → the declared model rides.
+      { number: 75, title: 'convention devin declared model', author: { login: 'ext-dev' }, headRefName: 'devin/3-z', mergedAt: '2026-11-10T00:00:00Z' },
+      // One declared product but two distinct model asides → model stays null.
+      { number: 76, title: 'ambiguous model', author: { login: 'ext-dev' }, headRefName: 'fix/e', mergedAt: '2026-11-09T00:00:00Z' },
     ];
     const views: Array<{ n: string; fields: string }> = [];
     const bodies: Record<string, string> = {
@@ -512,6 +519,8 @@ describe('listOutsidePrOutcomes', () => {
       '72': 'Agent used: Devin and Cursor',
       '73': 'no declaration here',
       '74': 'Agent used: local model (qwen3-coder)',
+      '75': 'Agent used: Devin (SWE-2 Max)',
+      '76': 'Agent used: Devin (SWE-2 Max) (SWE-1)',
     };
     const gh: NonNullable<ListOutsidePrOutcomesOptions['gh']> = async (_cwd, args) => {
       const key = args.join(' ');
@@ -526,24 +535,27 @@ describe('listOutsidePrOutcomes', () => {
     };
     const result = await listOutsidePrOutcomes(await fixtureOpts({ gh }));
     const byNumber = new Map(result.repos[0]!.prs.map((pr) => [pr.number, pr]));
-    expect(byNumber.get(70)).toMatchObject({ agent: 'devin', model: null });
-    expect(byNumber.get(71)).toMatchObject({ agent: 'devin' });
-    expect(byNumber.get(72)).toMatchObject({ agent: null });
-    expect(byNumber.get(73)).toMatchObject({ agent: null });
-    expect(byNumber.get(74)).toMatchObject({ agent: 'local-model' });
+    expect(byNumber.get(70)).toMatchObject({ agent: 'devin', model: 'swe-2-max' });
+    // A convention match the body contradicts keeps the convention agent and no model.
+    expect(byNumber.get(71)).toMatchObject({ agent: 'devin', model: null });
+    expect(byNumber.get(72)).toMatchObject({ agent: null, model: null });
+    expect(byNumber.get(73)).toMatchObject({ agent: null, model: null });
+    expect(byNumber.get(74)).toMatchObject({ agent: 'local-model', model: 'qwen3-coder' });
+    // A convention match consistent with the declaration carries the declared model.
+    expect(byNumber.get(75)).toMatchObject({ agent: 'devin', model: 'swe-2-max' });
+    // Several distinct declared models stay null even with one product.
+    expect(byNumber.get(76)).toMatchObject({ agent: 'devin', model: null });
     // The agents rollup tallies the FINAL attribution, not the pre-evidence convention value.
     const cell = (slug: string | null) => result.agents.find((a) => a.agent === slug);
-    expect(cell('devin')).toMatchObject({ prs: 2, kept: 2 });
+    expect(cell('devin')).toMatchObject({ prs: 4, kept: 4 });
     expect(cell('local-model')).toMatchObject({ prs: 1, kept: 1 });
     expect(cell(null)).toMatchObject({ prs: 2, kept: 2 });
-    // Only convention-silent PRs pay for the body field; #71's convention
-    // match never asks for it.
+    // Every surviving PR pays for the body field now: a convention match
+    // can still declare its model, so the read cannot skip it.
     const fieldsFor = (n: string) => views.find((v) => v.n === n)?.fields;
-    expect(fieldsFor('70')).toBe('statusCheckRollup,files,body');
-    expect(fieldsFor('71')).toBe('statusCheckRollup,files');
-    expect(fieldsFor('72')).toBe('statusCheckRollup,files,body');
-    expect(fieldsFor('73')).toBe('statusCheckRollup,files,body');
-    expect(fieldsFor('74')).toBe('statusCheckRollup,files,body');
+    for (const n of ['70', '71', '72', '73', '74', '75', '76']) {
+      expect(fieldsFor(n)).toBe('statusCheckRollup,files,body');
+    }
   });
 });
 
@@ -713,10 +725,13 @@ describe('listOutsidePrClosures', () => {
     const result = await listOutsidePrClosures(await closureOpts({ gh }));
     const byNumber = new Map(result.repos[0]!.prs.map((pr) => [pr.number, pr]));
     expect(byNumber.get(80)).toMatchObject({ agent: 'claude', model: null });
-    expect(byNumber.get(81)).toMatchObject({ agent: 'cursor' });
-    // Same rule as the merged pass: only the convention-silent closure pays for body.
+    // The fetched body declares 'claude' — it contradicts the 'cursor'
+    // convention, so the convention agent stands and no model rides.
+    expect(byNumber.get(81)).toMatchObject({ agent: 'cursor', model: null });
+    // Every surviving closure pays for the body field now: a convention
+    // match can still declare its model.
     expect(fieldsSeen['80']).toBe('statusCheckRollup,files,body');
-    expect(fieldsSeen['81']).toBe('statusCheckRollup,files');
+    expect(fieldsSeen['81']).toBe('statusCheckRollup,files,body');
   });
 });
 
@@ -787,6 +802,25 @@ describe('declaredOutsidePrAgent', () => {
     expect(declaredOutsidePrAgent('Agent used: Devin\nAgent used: devin ai')).toBe('devin');
     // An unparseable aside does not veto the one recorded product.
     expect(declaredOutsidePrAgent('Agent used: Devin\nAgent used: my tooling')).toBe('devin');
+  });
+});
+
+describe('declaredOutsidePrAttribution', () => {
+  it('carries the parenthesized model label only with a single resolved product', () => {
+    expect(declaredOutsidePrAttribution('Agent used: Devin (SWE-2 Max)')).toEqual({ agent: 'devin', model: 'swe-2-max' });
+    expect(declaredOutsidePrAttribution('Agent used: local model (qwen3-coder)')).toEqual({ agent: 'local-model', model: 'qwen3-coder' });
+    // Repeated spellings of the same label still resolve to one.
+    expect(declaredOutsidePrAttribution('Agent used: Devin (SWE-2) (swe-2)')).toEqual({ agent: 'devin', model: 'swe-2' });
+    // No parenthesized aside, an ambiguous product set, or several
+    // distinct model asides all keep model null.
+    expect(declaredOutsidePrAttribution('Agent used: Devin')).toEqual({ agent: 'devin', model: null });
+    expect(declaredOutsidePrAttribution('Agent used: Devin and Cursor (SWE-2)')).toEqual({ agent: null, model: null });
+    expect(declaredOutsidePrAttribution('Agent used: Devin (SWE-2) (SWE-1)')).toEqual({ agent: 'devin', model: null });
+    // An aside that normalizes to nothing label-shaped contributes no model.
+    expect(declaredOutsidePrAttribution('Agent used: Devin (!!!)')).toEqual({ agent: 'devin', model: null });
+    // Non-string bodies stay the honest unknown pair.
+    expect(declaredOutsidePrAttribution(null)).toEqual({ agent: null, model: null });
+    expect(declaredOutsidePrAttribution('no declaration')).toEqual({ agent: null, model: null });
   });
 });
 

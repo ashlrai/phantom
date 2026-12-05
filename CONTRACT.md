@@ -1776,8 +1776,11 @@ On `'read'` `foldCommunitySeats(outcomeRows, closureRows, opts)` keeps
 each PR's newest outcome row inside the `windowDays` window keyed
 on `mergedAt` (unparseable stamps and stamps past `now` plus the
 future-skew bound are skipped, never counted), tallies them per recorded
-`agent` attribution (`null` = the unattributed bucket, `model` always
-`null`), and — from the same-key `fleet.outside-pr-closed.v1` closure
+`agent` attribution (`null` = the unattributed bucket; `model` is the
+seat's single declared "Agent used:" parenthesized model label when
+every in-window row attributed to it recorded the same one —
+author-declared evidence, never a gh-verified claim — else `null`),
+and — from the same-key `fleet.outside-pr-closed.v1` closure
 rows windowed on `closedAt` under the same bounds — tallies each seat's
 `closed` count of outside PRs closed without merging, excluding any
 closure superseded by a same-key in-window merge whose `mergedAt` parses

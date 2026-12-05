@@ -85,15 +85,16 @@ describe('syncOutsidePrOutcomes', () => {
       });
     }
     expect(outcomeRows.find((r) => r['number'] === 7)).toMatchObject({ reverted: 'yes', author: 'ext-dev' });
-    // Convention-attributed agent rides the row; unattributed stays null, model always null.
+    // Convention/declared agent and its declared model ride the row;
+    // unattributed stays null, and a row with no declared model stays null.
     const attributed = await syncOutsidePrOutcomes({
       runsDir: join(directory, 'runs-attributed'), now: () => NOW,
-      list: async () => outcomes([pr(30, 'yes', { agent: 'devin' }), pr(31, 'no')]),
+      list: async () => outcomes([pr(30, 'yes', { agent: 'devin', model: 'swe-2-max' }), pr(31, 'no')]),
     });
     expect(attributed.appended).toBe(2);
     const attributedRows = readJournal(join(directory, 'runs-attributed'))
       .filter((r) => r['kind'] === OUTSIDE_PR_OUTCOME_SCHEMA);
-    expect(attributedRows.find((r) => r['number'] === 30)).toMatchObject({ agent: 'devin', model: null });
+    expect(attributedRows.find((r) => r['number'] === 30)).toMatchObject({ agent: 'devin', model: 'swe-2-max' });
     expect(attributedRows.find((r) => r['number'] === 31)).toMatchObject({ agent: null, model: null });
     expect(scanRows[0]).toMatchObject({
       v: 1, at: AT, sourceState: 'healthy', windowDays: 30, revertLedger: 'read',
@@ -219,6 +220,33 @@ describe('syncOutsidePrOutcomes', () => {
     const third = await syncOutsidePrOutcomes({
       runsDir, now: () => NOW,
       list: async () => outcomes([pr(7, 'no', { agent: 'devin' })]),
+    });
+    expect(third.appended).toBe(0);
+  });
+
+  it('re-journals a PR when its declared model label arrives or changes', async () => {
+    const first = await syncOutsidePrOutcomes({
+      runsDir, now: () => NOW,
+      list: async () => outcomes([pr(7, 'no', { agent: 'devin' })]),
+    });
+    expect(first.appended).toBe(1);
+
+    // The declared "Agent used:" model aside lands on a later pass: same
+    // verdict and agent, new model evidence → one new row, then quiet.
+    const second = await syncOutsidePrOutcomes({
+      runsDir, now: () => NOW,
+      list: async () => outcomes([pr(7, 'no', { agent: 'devin', model: 'swe-2-max' })]),
+    });
+    expect(second.appended).toBe(1);
+    const rows = readJournal(runsDir).filter((r) => r['kind'] === OUTSIDE_PR_OUTCOME_SCHEMA && r['number'] === 7);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toMatchObject({ reverted: 'no', agent: 'devin', model: 'swe-2-max' });
+    const parsed = parseOutsidePrOutcomeJournal(readFileSync(join(runsDir, JOURNAL), 'utf8'));
+    expect(parsed.outcomes.at(-1)).toMatchObject({ number: 7, agent: 'devin', model: 'swe-2-max' });
+
+    const third = await syncOutsidePrOutcomes({
+      runsDir, now: () => NOW,
+      list: async () => outcomes([pr(7, 'no', { agent: 'devin', model: 'swe-2-max' })]),
     });
     expect(third.appended).toBe(0);
   });
@@ -478,18 +506,21 @@ describe('parseOutsidePrOutcomeJournal', () => {
     expect(parsed.ignored).toBe(3);
   });
 
-  it('keeps a well-formed agent slug, nulls malformed ones, and never carries model', () => {
+  it('keeps well-formed agent/model labels, nulls malformed ones', () => {
     const row = (number: number, agent: unknown, model: unknown = null): string => JSON.stringify({
       v: 1, kind: OUTSIDE_PR_OUTCOME_SCHEMA, at: AT, repo: 'acme/widgets', number,
       title: 't', author: 'ext-dev', agent, model,
       mergedAt: '2026-11-15T00:00:00.000Z', reverted: 'yes',
     });
     const parsed = parseOutsidePrOutcomeJournal([
-      row(41, 'devin'), row(42, 'Cursor-X'), row(43, 'has space'), row(44, 7), row(45, null, 'gpt-5'),
+      row(41, 'devin'), row(42, 'Cursor-X'), row(43, 'has space'), row(44, 7),
+      row(45, null, 'gpt-5'), row(46, 'devin', 'SWE 2'), row(47, 'devin', 42),
     ].join('\n'));
-    expect(parsed.outcomes).toHaveLength(5);
-    expect(parsed.outcomes.map((r) => r.agent)).toEqual(['devin', null, null, null, null]);
-    expect(parsed.outcomes.every((r) => r.model === null)).toBe(true);
+    expect(parsed.outcomes).toHaveLength(7);
+    expect(parsed.outcomes.map((r) => r.agent)).toEqual(['devin', null, null, null, null, 'devin', 'devin']);
+    // A declared model label parses under the same bounded slug rule;
+    // spaces and non-strings stay the honest null.
+    expect(parsed.outcomes.map((r) => r.model)).toEqual([null, null, null, null, 'gpt-5', null, null]);
     // Rows written before the evidence fields existed read them as null, never as zero.
     expect(parsed.outcomes.every((r) => r.createdAt === null && r.reviews === null)).toBe(true);
   });

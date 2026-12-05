@@ -123,8 +123,10 @@ the cloud scheduler's hourly sync writes
 PR-lifecycle kinds — the community-merge half of the outcome channel
 the jobs-ledger fold cannot see. Each journaled merged outside PR emits
 a `pr.merged` row under the pseudo-session `outside-pr:<repo>#<n>`
-carrying the recorded agent attribution ('unknown' when none matched,
-never a model — gh records none), gh's merge stamp, the recorded diff
+carrying the recorded agent attribution ('unknown' when none matched)
+and, when the journal's declared "Agent used:" line recorded a
+consistent model label, that declared model — author-declared evidence,
+never a gh-verified claim — gh's merge stamp, the recorded diff
 size and `deployedToProduction` under the same fleet-repo convention
 pr-telemetry-sync applies; a newest verdict of 'yes' adds a
 `pr.reverted` row stamped at the journal's record time, while 'no' and

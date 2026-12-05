@@ -65,7 +65,8 @@
  *    product the sync's recorded evidence matched — branch/login
  *    convention first, else the body's declared "Agent used:" line —
  *    or null for the unattributed bucket; prompts quote that tally over
- *    the adverse rows and never claim a model — gh records none.
+ *    the adverse rows and claim only the declared "Agent used:" model
+ *    label — author-declared evidence, never a gh-verified claim.
  *  - Reverts are context, not the signal. An adverse row's standing
  *    revert verdict is quoted per example and tallied, since a merge
  *    that was both red-CI and reverted corroborates the pattern — but
@@ -311,7 +312,7 @@ function authorsText(cell: OutsidePrCiBacklogCell): string {
 function agentsText(cell: OutsidePrCiBacklogCell): string {
   if (cell.agents.length === 0) return '';
   const parts = cell.agents.map((a) => `${a.agent ?? 'unattributed'} (${a.adverse})`);
-  return ` Adverse merges by attributed agent (the journal's recorded attribution — branch/login convention or the body's declared "Agent used:" line; 'unattributed' means nothing recorded matched, and the model is never recorded): ${parts.join(', ')}.`;
+  return ` Adverse merges by attributed agent (the journal's recorded attribution — branch/login convention or the body's declared "Agent used:" line; 'unattributed' means nothing recorded matched, and the model is the declared "Agent used:" parenthesized label when it resolves consistently, else unknown): ${parts.join(', ')}.`;
 }
 
 const CI_LABELS: Record<OutsidePrCiVerdict, string> = {

@@ -36,7 +36,9 @@
  *     product the sync's recorded evidence matched — branch/login
  *     convention first, else the body's declared "Agent used:" line —
  *     or null for the unattributed bucket — an honest unknown, never a
- *     guess. `model` is always null: gh records none.
+ *     guess. `model` is the seat's single declared model label when every
+ *     in-window row recorded the same one — author-declared "Agent used:"
+ *     evidence, never a gh-verified claim.
  *   - 'unknown' never counts as held or reverted. A revert verdict is
  *     'yes' only when the standing revert ledger positively matched the
  *     PR; 'unknown' tallies separately and never moves a rate.
@@ -129,8 +131,14 @@ export interface CommunitySeatOutcome {
    * matched, an honest unknown rather than a guess.
    */
   agent: string | null;
-  /** gh never records which model produced a change — always null. */
-  model: null;
+  /**
+   * The seat's declared model label when every in-window row attributed
+   * to it recorded the same one — the "Agent used:" declaration's
+   * parenthesized aside, author-declared evidence never a gh-verified
+   * claim; null when the rows declared different models or none, an
+   * honest unknown rather than a guess.
+   */
+  model: string | null;
   /** Distinct repositories the seat's in-window merges and closures touched. */
   repos: number;
   /** In-window merged outside PRs across all verdicts. */
@@ -273,6 +281,7 @@ export function foldCommunitySeats(
     approved: number; changesRequested: number; reviewRequired: number;
     ciKnown: number; ciPassed: number; ciFailed: number; ciPending: number; ciNone: number;
     diffKnown: number; diffLines: number; diffFiles: number;
+    models: Set<string>;
   }>();
   const cellFor = (agent: string | null) => {
     const cell = byAgent.get(agent) ?? {
@@ -283,6 +292,7 @@ export function foldCommunitySeats(
       approved: 0, changesRequested: 0, reviewRequired: 0,
       ciKnown: 0, ciPassed: 0, ciFailed: 0, ciPending: 0, ciNone: 0,
       diffKnown: 0, diffLines: 0, diffFiles: 0,
+      models: new Set<string>(),
     };
     byAgent.set(agent, cell);
     return cell;
@@ -299,6 +309,7 @@ export function foldCommunitySeats(
     const cell = cellFor(row.agent);
     cell.prs += 1;
     cell.repos.add(row.repo);
+    if (row.model !== null) cell.models.add(row.model);
     if (row.reverted === 'yes') cell.reverted += 1;
     else if (row.reverted === 'unknown') cell.unknown += 1;
     else cell.kept += 1;
@@ -340,6 +351,7 @@ export function foldCommunitySeats(
     const cell = cellFor(row.agent);
     cell.closed += 1;
     cell.repos.add(row.repo);
+    if (row.model !== null) cell.models.add(row.model);
     const openedMs = createdMs(row);
     if (Number.isFinite(openedMs) && openedMs <= closedAtMs) {
       cell.closedTtcKnown += 1;
@@ -351,7 +363,7 @@ export function foldCommunitySeats(
       const resolved = c.kept + c.reverted;
       return {
         agent,
-        model: null,
+        model: c.models.size === 1 ? [...c.models][0]! : null,
         repos: c.repos.size,
         prs: c.prs,
         reverted: c.reverted,
