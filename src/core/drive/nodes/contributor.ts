@@ -1457,9 +1457,7 @@ export interface ContributorReadiness {
  *  the whole flow runs in, git's access to that tree is what `git remote add` and
  *  `git switch` need, the registry route is the same install step's network
  *  half — `npm ci` cannot fetch a single tarball without it — its deps are
- *  what `npm test`/`npm run dev` need, git identity is what the first
- *  commit needs, commit signing is the signature half of that same
- *  commit when `commit.gpgsign` demands one, the api.github.com route is the host gh's own
+ *  what `npm test`/`npm run dev` need, the api.github.com route is the host gh's own
  *  verification, every `gh api` read, `gh pr create` and the supply
  *  scan's anonymous issue/PR reads share — named before the gh
  *  credential verdicts because an unreachable route reads ghAuth
@@ -1472,7 +1470,11 @@ export interface ContributorReadiness {
  *  not a fork — the fork remote is the local half of
  *  that push — the remote
  *  `git push fork` names — push auth is the credential half of the same
- *  push, origin sync is the freshness half of the fetch side — the
+ *  push (`gh auth setup-git` is itself a clone-step configuration, so it
+ *  precedes the commit prerequisites), git identity and commit signing
+ *  are what the first `git commit` needs — the doc's make-a-change step,
+ *  after every clone and account setup above and before the verify-time
+ *  reads — origin sync is the freshness half of the fetch side — the
  *  tracking ref verify-changed's merge-base diff and the doc's rebase
  *  advice anchor on, which every remote verdict can pass stale — memory
  *  is the headroom `npm ci` and the test suites need on the
@@ -1544,16 +1546,6 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   if (v.checkout?.present === true && v.checkout.deps === 'stale') {
     return 'Re-run the dependency install inside the checkout — `npm ci`, or `npm run install:worktree` when the install was a pnpm worktree install — the lockfile changed after the last install (a `git pull` or rebase onto origin/master does this), so `npm test`, `npm run dev` and `node scripts/verify-changed.mjs` can fail on packages the install no longer matches.';
   }
-  if (v.gitIdentity === 'missing') {
-    return 'Set the git author identity once — `git config --global user.name` and `git config --global user.email` — so the first `git commit` attributes to your account instead of failing or authoring an unattributed ident.';
-  }
-  // Signing is the same first commit's second prerequisite: identity
-  // proves who authors it, this proves git can produce the signature
-  // `commit.gpgsign` demands — a proven-absent program or key dies inside
-  // gpg/ssh-keygen after every presence probe passed.
-  if (v.gitSigning === 'missing') {
-    return 'Git is configured to sign commits (`commit.gpgsign`) but the signing setup cannot work — the signing program or key is missing, so the first `git commit` dies at signing; fix `user.signingkey`/`gpg.format` or the key itself, or run `git config --global commit.gpgsign false` — Phantom pull requests do not require signed commits.';
-  }
   // api.github.com is the route the gh stage's own reads share — ghAuth's
   // verification, ghFork's `gh api` pair, `gh pr create` and the supply
   // scan's anonymous issue/PR reads all die on it — and an unreachable
@@ -1594,6 +1586,22 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   // paths since the verdict does not say which transport the remote
   // speaks.
   if (v.pushAuth === 'missing') return 'Configure git push authentication for the fork remote — `gh auth setup-git` after `gh auth login` for an https remote, or an ssh-agent/deploy key for an ssh remote — `git push fork` cannot authenticate without it (docs/CONTRIBUTE-WITH-AN-AGENT.md).';
+  // The first commit's two prerequisites slot here — after every clone and
+  // account setup step the doc runs before any edit (the gh sign-in, fork,
+  // clone, remote layout, install and push-auth configuration all precede
+  // `git commit` in docs/CONTRIBUTE-WITH-AN-AGENT.md) and before the
+  // verify-time freshness read: identity proves who authors the commit,
+  // signing proves git can produce the signature `commit.gpgsign` demands.
+  if (v.gitIdentity === 'missing') {
+    return 'Set the git author identity once — `git config --global user.name` and `git config --global user.email` — so the first `git commit` attributes to your account instead of failing or authoring an unattributed ident.';
+  }
+  // Signing is the same first commit's second prerequisite: identity
+  // proves who authors it, this proves git can produce the signature
+  // `commit.gpgsign` demands — a proven-absent program or key dies inside
+  // gpg/ssh-keygen after every presence probe passed.
+  if (v.gitSigning === 'missing') {
+    return 'Git is configured to sign commits (`commit.gpgsign`) but the signing setup cannot work — the signing program or key is missing, so the first `git commit` dies at signing; fix `user.signingkey`/`gpg.format` or the key itself, or run `git config --global commit.gpgsign false` — Phantom pull requests do not require signed commits.';
+  }
   // The freshness half of the same fetch side: every remote verdict can
   // pass on a clone nobody has fetched since it was made, and a stale
   // `origin/master` silently corrupts verify-changed's merge-base diff,

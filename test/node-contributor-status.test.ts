@@ -3607,8 +3607,9 @@ describe('phm node contributor status nextStep', () => {
 
   it('names the first missing prerequisite in fork-path order', async () => {
     // Each blocker on its own names its fix; the order is the documented
-    // flow's — runtime, git, npm, checkout, deps, git identity, gh sign-in,
-    // fork, memory, disk, phm drift.
+    // flow's — runtime, git, npm, checkout, deps, the gh account and
+    // remote setup, the first commit's identity, fork, memory, disk, phm
+    // drift.
     expect((await statusJson({ nodeVersion: () => 'v16.0.0' })).out['nextStep'])
       .toContain('Upgrade Node.js');
     expect((await statusJson({ git: () => 'missing' })).out['nextStep'])
@@ -3644,7 +3645,8 @@ describe('phm node contributor status nextStep', () => {
     // prerequisite — and slots right after it: identity proves who authors
     // the commit, signing proves git can produce the signature
     // `commit.gpgsign` demands, so a proven-absent program or key names its
-    // fix (repair the setup or disable signing) ahead of the gh stage.
+    // fix (repair the setup or disable signing) after the clone and
+    // account setup the doc runs before any edit.
     expect((await statusJson({ gitSigning: () => 'missing' })).out['nextStep'])
       .toContain('commit.gpgsign false');
     // Identity still leads: with both missing, the author fix names first.
@@ -3655,6 +3657,26 @@ describe('phm node contributor status nextStep', () => {
     // complete, and an unreported field never invents one.
     expect((await statusJson({ gitSigning: () => 'ok' })).out['nextStep']).toBeNull();
     expect((await statusJson({ gitSigning: () => 'unknown' })).out['nextStep']).toBeNull();
+  });
+
+  it('lets the gh account setup lead the first-commit fixes', async () => {
+    // The documented path runs `gh auth login`, `gh auth setup-git` and
+    // `gh repo fork` before the clone, and `git commit` only after the
+    // edit — so a machine missing both the gh sign-in and the git author
+    // identity hears the gh fix first: naming `git config user.name`
+    // ahead of `gh auth login` would reorder the doc's own steps.
+    const both = (await statusJson({ ghAuth: () => 'missing', gitIdentity: () => 'missing' })).out['nextStep'];
+    expect(both).toContain('gh auth login');
+    expect(both).not.toContain('user.name');
+    // The same holds against the fork and the push-auth halves: every
+    // clone/account prerequisite the doc lists before `git commit` outranks
+    // the commit's own identity fix.
+    const fork = (await statusJson({ fork: () => 'absent', gitIdentity: () => 'missing' })).out['nextStep'];
+    expect(fork).toContain('gh repo fork');
+    expect(fork).not.toContain('user.name');
+    // Once the account side is green the commit fix surfaces on its own.
+    expect((await statusJson({ gitIdentity: () => 'missing' })).out['nextStep'])
+      .toContain('git config --global user.name');
   });
 
   it('names the checkout repo-access fix in fork-path order', async () => {
