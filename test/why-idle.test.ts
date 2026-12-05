@@ -37,3 +37,9 @@ it('does not claim zero ready jobs while lane-open supply waits', () => {
   expect(whyIdle({ at, lanes: [lane], openRows: 0 })).toEqual(['Codex: 3 free spots, 0 ready jobs']);
   expect(whyIdle({ at, lanes: [lane], openRows: null })).toEqual(['Codex: 3 free spots, 0 ready jobs']);
 });
+it('keeps the zero-ready verdict for local lanes while lane-open supply waits', () => {
+  // Local executors require an explicit hint (local_opt_in_required), so open
+  // supply can never feed them — the same exemption readStarved and judgeLane apply.
+  expect(whyIdle({ at, lanes: [{ ...lane, lane: 'codex-local' }], openRows: 3 })).toEqual(['Local models: 3 free spots, 0 ready jobs']);
+  expect(whyIdle({ at, lanes: [{ ...lane, lane: 'omlx' }], openRows: 3 })).toEqual(['Other workers: 3 free spots, 0 ready jobs']);
+});

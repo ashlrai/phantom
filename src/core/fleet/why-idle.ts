@@ -1,11 +1,13 @@
 /** Pure explanation of observed blockers; never infers a limit from missing readings. */
+import { LOCAL_LANES } from './unfed-market.js';
+
 export interface WhyIdleBrief {
   at: string;
   lanes?: readonly { lane: string; running: number | null; target: number | null; held: boolean | null; pause_new_until?: number | null; queuedReady?: number | null }[];
   pools?: readonly { pool: string; usedPct: number | null; verdict: string }[];
   attention?: readonly { lane: string; status: string }[];
   admission?: { lastWhy?: string | null; settleSeconds?: number | null; startsPerHour?: number | null } | null;
-  /** Lane-open ready rows the market may place on any lane; a positive count means "0 ready jobs" is unproven. */
+  /** Lane-open ready rows the market may place on any lane that accepts open work; a positive count means "0 ready jobs" is unproven for those lanes. Local lanes require an explicit hint, so open supply never feeds them. */
   openRows?: number | null;
 }
 const known = (n: number | null | undefined): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
@@ -38,8 +40,8 @@ export function whyIdle(brief: WhyIdleBrief): string[] {
   for (const p of pools) if (p.verdict === 'over' && known(p.usedPct) && !blocked.has(name(p.pool))) {
     reasons.push(`${name(p.pool)}: ${spending(p)}`); blocked.add(name(p.pool));
   }
-  const openSupply = known(brief.openRows) && brief.openRows > 0;
-  for (const l of lanes) if (l.held === false && !blocked.has(name(l.lane)) && l.queuedReady === 0 && !openSupply && known(l.running) && known(l.target) && l.running < l.target) {
+  const openSupply = (lane: string) => known(brief.openRows) && brief.openRows > 0 && !LOCAL_LANES.has(lane);
+  for (const l of lanes) if (l.held === false && !blocked.has(name(l.lane)) && l.queuedReady === 0 && !openSupply(l.lane) && known(l.running) && known(l.target) && l.running < l.target) {
     reasons.push(`${name(l.lane)}: ${l.target - l.running} free spots, 0 ready jobs`);
   }
   const stuck = new Map<string, number>();
