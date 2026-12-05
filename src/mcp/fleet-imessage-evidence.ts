@@ -1,155 +1,68 @@
 /**
- * fleet_imessage_path / fleet_imessage_acks — read-only iMessage evidence for
- * the isolated fleet MCP server, so a shell-free Comms agent can diagnose the
- * local iMessage leg and inspect bounded acknowledgement evidence without
- * Messages access. Both delegate to the same collectors the CLI uses —
- * checkIMessagePath (`ashlr fleet imessage-path`) and readImessageAckEvidence
- * (`phm fleet imessage-acks`) — never a second classifier or reader, always at
- * the server-owned runs root (never a caller-supplied directory, root, cwd,
- * config, probe or send option).
+ * `fleet_imessage_path`/`fleet_imessage_acks` MCP adapters — re-export
+ * shims. The parsers, readers, fixed-code path evidence, bounded ack
+ * tail and unavailable-on-throw honesty live in
+ * `src/core/comms/imessage-evidence-mcp.ts` so the isolated fleet server
+ * and the native `phm mcp` gateway (`ashlr_comms_imessage_path`/
+ * `ashlr_comms_imessage_acks`) validate identically and can never
+ * disagree on the argument rule, the coverage markers or the honest
+ * verdicts. See that module's header for the full contract.
  *
- * Path evidence keeps its fixed owner-only transport and unsupported
- * collaborator-delivery states verbatim. Ack evidence keeps its sourceState,
- * malformedRows, matched/omitted/tailTruncated coverage and deliveryProof:false
- * verbatim: an accepted or duplicate
- * acknowledgement is only a recorded intake receipt and never means a message
- * was sent or delivered. A throwing collector degrades to fixed unavailable
- * evidence — never raw exception text and never an invented healthy result.
- * Neither tool sends, polls, writes a cursor or state file, runs AppleScript,
- * reads message content or alters comms configuration.
+ * This module keeps only the fleet-facing names `fleet-server.ts` and
+ * the fleet tests import.
  */
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { checkIMessagePath, type IMessagePathDeps } from '../core/comms/imessage-path-check.js';
-import { readImessageAckEvidence, type AckEvidence } from '../core/comms/imessage-ack-evidence.js';
+import {
+  DEFAULT_COMMS_IMESSAGE_ACKS, MAX_COMMS_IMESSAGE_ACKS,
+  parseCommsImessageAcksArgs, parseCommsImessagePathArgs,
+  readCommsImessageAcks, readCommsImessagePath,
+} from '../core/comms/imessage-evidence-mcp.js';
+import type {
+  CommsImessageAcksArgs, CommsImessageAcksDeps, CommsImessageAcksReport,
+  CommsImessagePathDeps, CommsImessagePathEvidence, CommsImessagePathReport,
+  CommsImessageSourceState,
+} from '../core/comms/imessage-evidence-mcp.js';
 
-export const MAX_FLEET_IMESSAGE_ACKS = 100;
-export const DEFAULT_FLEET_IMESSAGE_ACKS = 20;
+export const MAX_FLEET_IMESSAGE_ACKS = MAX_COMMS_IMESSAGE_ACKS;
+export const DEFAULT_FLEET_IMESSAGE_ACKS = DEFAULT_COMMS_IMESSAGE_ACKS;
 
-export type FleetImessageSourceState = 'ok' | 'unavailable';
-export type FleetImessagePathEvidence = ReturnType<typeof checkIMessagePath>;
+export type FleetImessageSourceState = CommsImessageSourceState;
+export type FleetImessagePathEvidence = CommsImessagePathEvidence;
+export type FleetImessageAcksArgs = CommsImessageAcksArgs;
+export type FleetImessagePathReport = CommsImessagePathReport;
+export type FleetImessageAcksReport = CommsImessageAcksReport;
+export type FleetImessagePathDeps = CommsImessagePathDeps;
+export type FleetImessageAcksDeps = CommsImessageAcksDeps;
 
-export interface FleetImessageAcksArgs {
-  /** Cap on returned acknowledgement rows; the collector keeps the newest. */
-  limit: number;
-}
-
-export interface FleetImessagePathReport {
-  schemaVersion: 1;
-  snapshotKind: 'local-persisted';
-  authority: 'none';
-  generatedAt: string;
-  /** 'ok' once the shared collector ran; 'unavailable' when it could not. */
-  sourceState: FleetImessageSourceState;
-  /** Scope marker survives even an unavailable read: owner transport only. */
-  coverage: 'local-evidence-only-owner-transport-no-collaborator-delivery';
-  /** The shared fixed-code path evidence; null when the collector could not run. */
-  pathEvidence: FleetImessagePathEvidence | null;
-}
-
-export interface FleetImessageAcksReport {
-  schemaVersion: 1;
-  snapshotKind: 'local-persisted';
-  authority: 'none';
-  generatedAt: string;
-  limit: number;
-  /** 'ok' once the shared collector ran; 'unavailable' when it could not. */
-  sourceState: FleetImessageSourceState;
-  /** Scope marker survives even an unavailable read: receipts, never sends. */
-  coverage: 'local-evidence-only-recorded-acks-never-sent-or-delivered';
-  /** Bounded ack tail; null when the collector could not run. */
-  ackEvidence: AckEvidence | null;
-}
-
-export interface FleetImessagePathDeps {
-  /** iMessage runs root; default ~/.ashlr-runs (test seam). */
-  runsDir?: string;
-  /** Path collector; default checkIMessagePath (test seam). */
-  check?: (deps: IMessagePathDeps) => FleetImessagePathEvidence;
-}
-
-export interface FleetImessageAcksDeps {
-  /** iMessage runs root; default ~/.ashlr-runs (test seam). */
-  runsDir?: string;
-  /** Ack collector; default readImessageAckEvidence (test seam). */
-  readAcks?: (limit: number, runsDir?: string) => Promise<AckEvidence>;
-}
-
-/**
- * Runtime argument validation: low-level SDK servers never check the
- * tools/list schema, so the server re-validates on every call. This tool
- * takes no arguments — a caller-supplied dir, root, cwd, path, config, probe
- * or send option is an argument error, rejected before any filesystem read.
- */
+/** Validate MCP arguments into the shared iMessage-path read — the shared core parser. */
 export function parseFleetImessagePathArgs(args: Record<string, unknown>): Record<string, never> | null {
-  return Object.keys(args).length === 0 ? {} : null;
+  return parseCommsImessagePathArgs(args);
 }
 
-/**
- * `limit` is the only accepted key: an integer in 1..MAX_FLEET_IMESSAGE_ACKS,
- * defaulting to 20 when omitted. A caller-supplied dir, root, cwd, path or
- * send option is an argument error, rejected before any filesystem read.
- */
+/** Validate MCP arguments into the shared iMessage-acks read — the shared core parser. */
 export function parseFleetImessageAcksArgs(args: Record<string, unknown>): FleetImessageAcksArgs | null {
-  const limit = args['limit'] ?? DEFAULT_FLEET_IMESSAGE_ACKS;
-  if (Object.keys(args).some(key => key !== 'limit') || args['limit'] === null ||
-    typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > MAX_FLEET_IMESSAGE_ACKS) return null;
-  return { limit };
+  return parseCommsImessageAcksArgs(args);
 }
 
 /**
- * Delegates to checkIMessagePath at the server-owned runs root and returns
- * its evidence verbatim: every state, reason and nextStep inside is already
- * a fixed code, so nothing private can leave through it — and the owner-only
- * transport plus unsupported collaborator-delivery states stay exactly as
- * reported. A throwing collector degrades to sourceState 'unavailable' with
- * null pathEvidence rather than healthy states or raw error text. Only read
- * paths are touched: no send, poll, cursor write or config change.
+ * One iMessage path-evidence read through the shared `checkIMessagePath`
+ * projection — the identical report `ashlr fleet imessage-path`,
+ * `phm fleet imessage-path` and `ashlr_comms_imessage_path` serve.
  */
-export async function readFleetImessagePath(
+export function readFleetImessagePath(
   deps: FleetImessagePathDeps = {},
 ): Promise<FleetImessagePathReport> {
-  const base = {
-    schemaVersion: 1 as const,
-    snapshotKind: 'local-persisted' as const,
-    authority: 'none' as const,
-    generatedAt: new Date().toISOString(),
-    coverage: 'local-evidence-only-owner-transport-no-collaborator-delivery' as const,
-  };
-  try {
-    const pathEvidence = (deps.check ?? checkIMessagePath)({ runsRoot: deps.runsDir ?? join(homedir(), '.ashlr-runs') });
-    return { ...base, sourceState: 'ok', pathEvidence };
-  } catch {
-    return { ...base, sourceState: 'unavailable', pathEvidence: null };
-  }
+  return readCommsImessagePath(deps);
 }
 
 /**
- * Delegates to readImessageAckEvidence at the server-owned runs root and
- * returns its evidence verbatim — sourceState (ok, missing, unreadable), the
- * bounded row projection, malformedRows, the matched/omitted/tailTruncated
- * coverage of the scanned window and deliveryProof:false. A recorded
- * 'accepted' or 'duplicate' acknowledgement is intake evidence only and never
- * proves a send. A throwing collector degrades to sourceState 'unavailable'
- * with null ackEvidence rather than an invented empty tail or raw error text.
+ * One bounded iMessage ack-tail read through the shared
+ * `readImessageAckEvidence` projection — the identical report
+ * `ashlr fleet imessage-acks`, `phm fleet imessage-acks` and
+ * `ashlr_comms_imessage_acks` serve.
  */
-export async function readFleetImessageAcks(
+export function readFleetImessageAcks(
   input: FleetImessageAcksArgs,
   deps: FleetImessageAcksDeps = {},
 ): Promise<FleetImessageAcksReport> {
-  const base = {
-    schemaVersion: 1 as const,
-    snapshotKind: 'local-persisted' as const,
-    authority: 'none' as const,
-    generatedAt: new Date().toISOString(),
-    limit: input.limit,
-    coverage: 'local-evidence-only-recorded-acks-never-sent-or-delivered' as const,
-  };
-  try {
-    const ackEvidence = await (deps.readAcks ?? readImessageAckEvidence)(
-      input.limit, deps.runsDir ?? join(homedir(), '.ashlr-runs'));
-    return { ...base, sourceState: 'ok', ackEvidence };
-  } catch {
-    return { ...base, sourceState: 'unavailable', ackEvidence: null };
-  }
+  return readCommsImessageAcks(input, deps);
 }

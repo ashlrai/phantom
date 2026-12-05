@@ -291,6 +291,11 @@ untrusted under BEGIN/END UNTRUSTED TEAMMATE ROSTER markers. Latency
 summarizes recorded replies and unanswered age; missing sources remain unknown.
 The read-only fleet MCP equivalents are in the
 [fleet MCP onramp](FLEET-MCP-ONRAMP.md#coordination-and-imessage-observations).
+The same two reads are also served to agents on the native `phm mcp`
+gateway as `ashlr_comms_imessage_path` and `ashlr_comms_imessage_acks` —
+one shared `src/core/comms/imessage-evidence-mcp.ts` adapter backs both
+surfaces, so the argument rule, the fixed-code states, the coverage
+markers and the honest verdicts can never diverge.
 
 ## Check it
 
