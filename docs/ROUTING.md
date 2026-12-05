@@ -560,6 +560,27 @@ back reverted while the market keeps feeding them attention. Cells
 sort by jobs descending then repo and cap at 64; the block covers
 the whole retained window, not just the `--limit` page, and stays
 empty when no retained outcome carried a recorded repo.
+The report's `classes` block is the same rollup for the recorded
+`work_class` label: `foldWorkClassOutcomes`
+(`src/core/router/work-class-outcomes.ts`) tallies every
+retained-window outcome per recorded `work_class` — an outcome joins
+a cell when `work_class` is non-null — reporting the same jobs,
+resolved, held, reverted, held-merge rate, CI first-pass rate, mean
+`cost_usd` and mean `wall_s` figures, plus the recorded
+empty-finish verdict. The class is the work market's task-type axis —
+`route_decision` rows in `metrics/work-market.jsonl` classify each
+job's work and the weight fold's `(work_class, lane)` proposals and
+lane-auto-score's fused `(lane, tier, work_class, model)` index both
+key on it — so this is the per-class outcome verdict those fused-key
+consumers cannot show: which kinds of dispatched work actually
+produce held merges, first-pass CI and diffs at what cost and wall —
+and which classes' work keeps finishing empty or coming back reverted
+while the market keeps feeding them jobs. Because class joins ride
+the market ledger's newest `route_decision` row, a cut market tail
+(`market_truncated`) leaves the cells covering only the newest bytes.
+Cells sort by jobs descending then `work_class` and cap at 64; the
+block covers the whole retained window, not just the `--limit` page,
+and stays empty when no retained outcome carried a recorded class.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
