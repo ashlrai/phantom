@@ -852,6 +852,54 @@ Cells sort by jobs descending then reason and cap at 32; the block
 covers the whole retained window, not just the `--limit` page, and
 stays empty when no retained outcome's standing verdict is a
 recorded keep-queued hold.
+The report's `handoffs` block is the same rollup for the fleet's
+recorded session-handoff advisories: `foldHandoffOutcomes`
+(`src/core/router/handoff-outcomes.ts`) tallies every
+retained-window outcome per recorded (trigger, lane) pair — an
+outcome joins a cell when `handoff_trigger` is non-null — reporting
+jobs, resolved, held and reverted merges, the held-merge rate, CI
+first-pass rate, mean `cost_usd` and mean `wall_s` figures, the
+recorded empty-finish verdict and `target_known`, the count of
+advisories whose row recorded a reroute target, each rate over its
+own stated denominator. The advisory is dispatchd's
+session-failover provider-wall verdict (`session-failover.v1` /
+`session_handoff_advisory` rows, the contrib/mac/session_handoff.py
+producer): `rate-limit`, the once-per-attempt receipt appended to
+jobs.jsonl when a run's log tail matched a usage-limit pattern and
+the attempt failed or produced no usable work — the wall that names
+the lane whose run died — and `quota-exhausted`, the pending-job
+verdict written to work-market.jsonl when the job's lane measured
+zero quota, carrying the market's chosen lane as `target`; the
+market-side copy joins back newest-ts-wins against the standing
+jobs-ledger advisory. `lane` reads the advisory's own recorded
+subject — the walled lane on `rate-limit`, the zero-quota lane on
+`quota-exhausted`, which need not be the lane the job ran on — and
+an advisory whose lane fell outside the bounded lane-id shape still
+tallies under a null lane, the trigger recorded and the lane
+unknown, never guessed. Cells key on the recorded (trigger, lane)
+pair rather than the trigger alone because the two triggers are
+different verdict classes — an attempt that died on a usage wall
+versus a pending job whose lane measured zero quota — and the lane
+names each wall's subject, so which recorded provider walls precede
+held merges and first-pass CI, which precede work that never
+resolves or still finishes empty, and whether attempt-kill walls
+and pre-dispatch capacity verdicts carry different outcome profiles
+per lane were unanswerable until now: the per-job `handoff_*=`
+labels answer one job at a time, the weight fold's
+`handoff_known`/`handoff_triggers` tallies triggers only as
+per-group diagnostics and `unknown_handoffs`/
+`unknown_handoff_triggers` count advisories inside its
+unknown-outcome cohort, and the session-failover backlog turns
+recurring advisories and their handoff checkpoint journals into
+queue items without joining outcomes. The advisory is attempt or
+queue-side evidence, not a launch or terminal verdict, and it
+describes the job's newest recognized receipt — a job that
+recovered and merged still tallies, so `merge_rate` is the walled
+cohort's yield, correlation never a causal claim. Cells sort by
+jobs descending, then trigger, then lane (unrecorded lanes last)
+and cap at 24; the block covers the whole retained window, not
+just the `--limit` page, and stays empty when no retained outcome
+carried a recorded advisory.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
