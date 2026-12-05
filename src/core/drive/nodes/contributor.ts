@@ -440,6 +440,24 @@ export function contributorGitVersion(raw: string): ContributorGitVersion | null
  *  either way. The same ok/missing/unknown vocabulary git reports. */
 export type ContributorNpmVerdict = 'ok' | 'missing' | 'unknown';
 
+/** status's pnpm verdict — whether this machine can run `pnpm --version`,
+ *  the package manager `npm run install:worktree` needs: the documented
+ *  multi-worktree install (`scripts/worktree-install.mjs`) shells out to
+ *  `pnpm install --frozen-lockfile` against a shared store and refuses
+ *  outright — "Install pnpm 10.28.2 before preparing worktree dependencies"
+ *  — when no pnpm resolves, so a contributor running several agents in
+ *  parallel worktrees on one machine (the layout AGENTS.md teaches) passes
+ *  every other verdict — runtime, npm, the checkout and its deps — and
+ *  still dead-ends at that one step. `npm ci` needs no pnpm, so the verdict
+ *  is advisory: it reports presence, never gates nextStep, and 'ok' means
+ *  `pnpm --version` ran clean (or an installed shim resolved at an
+ *  allowlisted path when PATH found none) — the pinned-version check stays
+ *  install:worktree's own. 'missing' means no pnpm resolved anywhere
+ *  checked — install pnpm 10.28.2 before `npm run install:worktree` — and
+ *  'unknown' means the check itself could not complete, never a verdict
+ *  either way. The same ok/missing/unknown vocabulary npm reports. */
+export type ContributorPnpmVerdict = 'ok' | 'missing' | 'unknown';
+
 /** status's git-identity verdict — whether this machine has the author
  *  identity `git commit` needs, the step after `git --version`'s presence
  *  check every contribution path shares: clone, branch and push all pass on
@@ -1350,6 +1368,13 @@ export interface ContributorReadiness {
    *  check never ran, never a verdict. */
   gitSigning?: ContributorGitSigningVerdict;
   npm?: ContributorNpmVerdict;
+  /** status's pnpm verdict — reported on every status like npm: the
+   *  package manager `npm run install:worktree` needs for the documented
+   *  multi-worktree install, which `npm ci` never requires. Advisory like
+   *  gitVersion — an absent field means the check never ran, and a
+   *  'missing' verdict names a tool only the parallel-worktree path uses,
+   *  so it never blocks nextStep the way a missing prerequisite does. */
+  pnpm?: ContributorPnpmVerdict;
   /** The gh verdict's four states: 'ok' signed in, 'missing' installed but no
    *  login, 'absent' no gh binary resolved, 'unknown' the check could not
    *  complete. Typed as the literal union so this pure module stays free of
@@ -1459,10 +1484,13 @@ export interface ContributorReadiness {
  *  release when no checkout target exists — is the freshness check that
  *  catches a stale CLI last. Only a positive 'missing',
  *  'absent', 'low', 'unreachable', 'pressure', 'behind' or 'stale'
- *  verdict blocks —
+ *  verdict on a checked field blocks —
  *  'unknown' and unreported fields never do, because a check that could
  *  not run is not a
- *  defect to fix. Pure: verdicts in, one fix string or null out; the caller
+ *  defect to fix, and the advisory fields (gitVersion's floor note, pnpm's
+ *  optional-worktree tool) name prerequisites only a secondary path needs,
+ *  so their 'missing' never leads either. Pure: verdicts in, one fix string
+ *  or null out; the caller
  *  decides how to print it. */
 export function contributorNextStep(v: ContributorReadiness): string | null {
   if (v.runtime !== undefined && !v.runtime.supported) {

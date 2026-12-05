@@ -1263,7 +1263,24 @@ No public broker is deployed, so the command is a plan, not a service:
   before any mutating step — and `unknown` means the check itself could
   not complete, never a verdict either way. npx ships inside npm, so the
   one verdict covers both. This probe too spawns on `status` only; `join`
-  and `leave` never touch it. `status` also reports `npmRegistry`: this
+  and `leave` never touch it. `status` also reports `pnpm`: this
+  machine's pnpm verdict — whether `pnpm --version` runs, the check the
+  documented parallel-worktree install shares since `npm run
+  install:worktree` shells out to `pnpm install --frozen-lockfile`
+  against a shared store and `scripts/worktree-install.mjs` refuses
+  outright — "Install pnpm 10.28.2 before preparing worktree dependencies"
+  — when no pnpm resolves. `npm ci` needs no pnpm, so the verdict is
+  advisory: `ok` means `pnpm --version` ran clean (or an installed shim
+  resolved at an allowlisted path when PATH found none — on Windows the
+  `pnpm.cmd`/`pnpm.exe` spellings too, since spawnSync does not consult
+  PATHEXT and the bare name spawns through the shell there), `missing`
+  means no pnpm resolved anywhere checked — install pnpm 10.28.2 before
+  `npm run install:worktree`, not `npm ci` — and `unknown` means the
+  check itself could not complete, never a verdict either way. The probe
+  reports presence only: the pinned-version check stays
+  `install:worktree`'s own, and the verdict never gates `nextStep`.
+  This probe too spawns on `status` only; `join` and `leave` never touch
+  it. `status` also reports `npmRegistry`: this
   machine's npm-registry route verdict — whether the configured registry
   answers `npm ping`, the route `npm ci`, `npm install -g` and every
   `npx`/`npm exec` fetch share. Every other status probe is local —

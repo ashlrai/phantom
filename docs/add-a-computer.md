@@ -480,7 +480,13 @@ could not complete, covering the x509 keyring the probe does not read
 and agent-held ssh keys it cannot list), `npm` (the package-manager verdict every post-clone step needs — `npm
 ci`, `npm run dev`, `npx tsx`, the test suites — `runtime` proves the
 Node.js floor but a Node install without npm still passes it, so
-`missing` names the install fix in text), `npmRegistry` (the configured
+`missing` names the install fix in text), `pnpm` (the package-manager
+verdict the documented parallel-worktree install needs — `npm run
+install:worktree` shells out to `pnpm install --frozen-lockfile` and
+refuses "Install pnpm 10.28.2" when no pnpm resolves, while `npm ci`
+needs none, so the verdict is advisory and never gates `nextStep` —
+`ok`/`missing`/`unknown`, `missing` names the pnpm 10.28.2 install fix
+in text), `npmRegistry` (the configured
 registry's route verdict — whether `npm ping` completes against the
 endpoint `.npmrc`/`npm_config_registry` resolve, the route `npm ci`,
 `npm install -g` and `npx` fetch through — `ok`, `unreachable` or
