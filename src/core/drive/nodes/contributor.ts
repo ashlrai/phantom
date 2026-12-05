@@ -1,6 +1,6 @@
 import { nodeRuntimeSupported } from '../../util/node-runtime.js';
 import { compareReleaseVersions, isVersionCap, type DriftStatus } from './phm-version.js';
-import { nodeCanAcceptWork, openJobsForNode } from './router.js';
+import { actionableClaim, nodeCanAcceptWork, openJobsForNode } from './router.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
 import type { ProviderProbe } from './worker.js';
 
@@ -231,6 +231,14 @@ export interface ContributorLocalNode {
    *  decide which job a pull takes, and the count does not depend on this
    *  node's own liveness. */
   openJobs: number;
+  /** Jobs this node is actively working: live claims the router's own
+   *  actionable-claim rule still honors — unexpired, under the live leader
+   *  epoch, on a live session of this node — the same count `phm node
+   *  status` reports as `routerSlots.running`. A lapsed, fenced or
+   *  superseded claim counts nothing, so `running: 0` beside `openJobs > 0`
+   *  reads "work waits, nothing in flight" rather than a busy node. Always
+   *  present: a real count, never "unmeasured". */
+  running: number;
   /** The advertised admission bound (`--slots` at join or a beat's `--slots`);
    *  absent when the node never reported one — legacy unbounded routing,
    *  not a measured zero. */
@@ -260,6 +268,15 @@ export interface ContributorLocalNode {
  *  reports unknown rather than an empty list. */
 export function contributorLocalNodes(state: NodesState): ContributorLocalNode[] {
   const now = state.observedAt;
+  // Live claims per node, folded once under the router's own actionable-claim
+  // rule — the same count `phm node status`'s routerSlots.running reports —
+  // rather than rescanning the job list inside every row's projection.
+  const runningByNode = new Map<string, number>();
+  for (const job of state.jobs) {
+    if (!actionableClaim(state, job, now)) continue;
+    const nodeId = job.claim!.nodeId;
+    runningByNode.set(nodeId, (runningByNode.get(nodeId) ?? 0) + 1);
+  }
   return state.nodes.map(n => ({
     nodeId: n.nodeId,
     owners: [...(n.owners ?? [])],
@@ -268,6 +285,7 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
     sessionLive: n.expiresAt > now,
     routingLive: nodeCanAcceptWork(n, now),
     openJobs: openJobsForNode(state, n),
+    running: runningByNode.get(n.nodeId) ?? 0,
     ...(n.slots === undefined ? {} : { slots: n.slots }),
     ...(n.auth === undefined ? {} : { auth: n.auth }),
     ...(n.capacity === undefined ? {} : { held: n.capacity.held }),

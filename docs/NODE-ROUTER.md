@@ -1114,7 +1114,10 @@ No public broker is deployed, so the command is a plan, not a service:
   `routingLive` applies the router's heartbeat-freshness rule (a session kept
   alive only by claim renewals reads live but routes nothing), `openJobs`
   counts the routable unfenced jobs in the node's scopes — the same `open`
-  `beat` and `pull` report — and `slots`, `held` and `auth` appear only when
+  `beat` and `pull` report — `running` counts the jobs whose claims the node
+  still holds live, the same actionable-claim count `phm node status` reports
+  as `routerSlots.running`, so work in flight reads apart from the `openJobs`
+  still waiting — and `slots`, `held` and `auth` appear only when
   a join or beat recorded them, so an unmeasured node stays unknown rather
   than reading as an all-clear. `unverifiedCaps` carries the same live
   file-presence verdict `phm node status` prints as `unverified-caps=` —
