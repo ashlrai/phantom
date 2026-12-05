@@ -4,7 +4,7 @@ import { statfsSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalNodes, contributorMemory, contributorNextStep, contributorOriginSync, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorPnpmVerdict, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalNodes, contributorMemory, contributorNextStep, contributorNodeDrift, contributorOriginSync, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorPnpmVerdict, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { readPlatformHostHeadroom, type HostHeadroom } from '../core/run/host-headroom.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
@@ -1699,13 +1699,30 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     // the dead sign-in strands.
     const signedOut = n.signedOutLanes !== undefined && n.signedOutLanes.length > 0
       ? `, signed-out lanes ${n.signedOutLanes.join(',')}` : '';
+    // The join-time build cap read against the running phm: phm.drift
+    // compares running-vs-checkout and cannot see a node that joined under
+    // an older build still advertising it, so a stale node would read fully
+    // live here. drift is set only for a confirmed different build —
+    // 'unreported', 'unknown' and 'current' attach nothing, so the clause
+    // names the advertised version beside the verdict.
+    const phmDrift = n.drift === undefined ? ''
+      : `, phm ${n.phmVersion === undefined ? n.drift : `${n.phmVersion} ${n.drift}`}`;
     // The recovery command the projection names for a node that needs one —
     // the rejoin for an expired session, the keep-alive beat for a stale
     // heartbeat — so the status line hands over the fix, not just the state.
     const recovery = n.recovery === undefined ? '' : ` — run: ${n.recovery}`;
-    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${n.lanes.join(', ') || 'none'}) ${session}${held}${slots}${open}${running}${auth}${unverified}${signedOut}${recovery}`;
+    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${n.lanes.join(', ') || 'none'}) ${session}${held}${slots}${open}${running}${auth}${unverified}${signedOut}${phmDrift}${recovery}`;
   });
-  return ` This machine's local registry holds ${localNodes.length === 1 ? 'a node' : `${localNodes.length} nodes`}: ${nodes.join('; ')} — the compute path that works today; docs/add-a-computer.md has the keep-alive and rejoin.`;
+  // Only a node advertising an OLDER build is self-update's rejoin case —
+  // 'ahead' is newer, not stale, and unreported/unknown attach no drift —
+  // so the footer fires on 'behind' alone, naming the per-node update plan
+  // the same way node status does and keeping <scope> when the drifted
+  // nodes span owners since self-update takes one --owner scope.
+  const drifted = localNodes.filter(n => n.drift === 'behind');
+  const driftOwners = new Set(drifted.flatMap(n => n.owners));
+  const driftNote = drifted.length === 0 ? ''
+    : ` Some nodes run a different phm build than this machine: phm node self-update --owner ${driftOwners.size === 1 ? [...driftOwners][0]! : '<scope>'} reports the per-node update plan.`;
+  return ` This machine's local registry holds ${localNodes.length === 1 ? 'a node' : `${localNodes.length} nodes`}: ${nodes.join('; ')} — the compute path that works today; docs/add-a-computer.md has the keep-alive and rejoin.${driftNote}`;
 }
 
 /** status's installed-CLI clause: the community agent CLIs on this machine
@@ -2618,8 +2635,21 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
         ...(phm === undefined ? {} : { phm }),
       } satisfies ContributorReadiness)
     : undefined;
+  // localNodes' build-drift read rides the phm verdict's running leg — the
+  // same target phm.drift compares the checkout/published release to. Each
+  // node's join-time phm-<version> cap is frozen there and beats never
+  // re-stamp it, so a node that joined under an older build keeps advertising
+  // that build after this install moved on: phm.drift stays green while the
+  // node record is stale, the gap `phm node status`'s phm=<status> and
+  // `phm node self-update` already close. contributorNodeDrift attaches
+  // `drift` only for a confirmed different advertised build, applied to
+  // whatever localNodes resolved to — the real read or an injected seam
+  // alike — so --json and the text clause see the same rows.
+  const localNodesFinal = v === 'status' && localNodesOut !== undefined && localNodesOut !== null
+    ? contributorNodeDrift(localNodesOut, phm?.running ?? null)
+    : localNodesOut;
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer,
-    ...(localNodesOut === undefined ? {} : { localNodes: localNodesOut === null ? null : [...localNodesOut] }),
+    ...(localNodesFinal === undefined ? {} : { localNodes: localNodesFinal === null ? null : [...localNodesFinal] }),
     ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }),
     ...(git === undefined ? {} : { git }),
     ...(gitVersion === undefined ? {} : { gitVersion }),
@@ -2650,7 +2680,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // paragraph; empty clauses drop out and the pointer footer closes it.
   else if (v === 'status') console.log([
     'No contributor enrollment: the public broker is not deployed (enrolled:false).',
-    runtimeLine(runtime), phmLine(phm), localNodesLine(localNodesOut ?? null), installedClisLine(installedClis),
+    runtimeLine(runtime), phmLine(phm), localNodesLine(localNodesFinal ?? null), installedClisLine(installedClis),
     gitLine(git ?? 'unknown', gitVersion), gitIdentityLine(gitIdentity ?? 'unknown'), gitSigningLine(gitSigning ?? 'unknown'),
     npmLine(npm), pnpmLine(pnpm), npmRegistryLine(npmRegistry),
     githubGitLine(githubGit), githubApiLine(githubApi), ghAuthLine(ghAuth ?? 'unknown'), ghScopesLine(ghScopes),

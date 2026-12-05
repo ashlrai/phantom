@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdNode } from '../src/cli/node.js';
 import { cmdNodeContributor, CONTRIBUTOR_USAGE } from '../src/cli/node-contributor.js';
-import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorMemory, contributorPhm, contributorPlan, contributorProviderSignIn, contributorSignedOutLanes, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_WORK_COMMAND, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorMemory, contributorNodeDrift, contributorPhm, contributorPlan, contributorProviderSignIn, contributorSignedOutLanes, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_WORK_COMMAND, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
 import type { HostHeadroom } from '../src/core/run/host-headroom.js';
 import { emptyState, type NodesState } from '../src/core/drive/nodes/state.js';
 
@@ -454,9 +454,9 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
         owners: ['solo'], caps: ['gh', 'phm-0.0.1'] },
     ]));
     expect(out).toEqual([
-      { nodeId: 'alpha', owners: ['solo'], lanes: ['gh'], session: 5, sessionLive: false, routingLive: false, openJobs: 0, running: 0,
+      { nodeId: 'alpha', owners: ['solo'], lanes: ['gh'], session: 5, sessionLive: false, routingLive: false, openJobs: 0, running: 0, phmVersion: '0.0.1',
         recovery: 'phm node join --node alpha --owner solo --caps gh --watch' },
-      { nodeId: 'zeta', owners: ['team'], lanes: ['build'], session: 2, sessionLive: true, routingLive: true, openJobs: 0, running: 0 },
+      { nodeId: 'zeta', owners: ['team'], lanes: ['build'], session: 2, sessionLive: true, routingLive: true, openJobs: 0, running: 0, phmVersion: '1.2.3' },
     ]);
   });
 
@@ -611,6 +611,46 @@ describe('contributorSignedOutLanes ties provider sign-in drift back to advertis
     expect(out[0]).toBe(plain);
     const input = [plain];
     const copy = contributorSignedOutLanes(input, undefined);
+    expect(copy).not.toBe(input);
+    expect(copy[0]).toBe(plain);
+  });
+});
+
+describe('contributorNodeDrift reads each node\'s join-time build cap against the running phm', () => {
+  const node = (nodeId: string, phmVersion?: string): ContributorLocalNode =>
+    ({ nodeId, owners: ['mason'], lanes: ['build'], session: 1, sessionLive: true, routingLive: true, openJobs: 0, running: 0,
+      ...(phmVersion === undefined ? {} : { phmVersion }) });
+
+  it('marks a node advertising an older build behind and a newer one ahead', () => {
+    const out = contributorNodeDrift([
+      node('old', '1.0.0'), node('new', '3.0.0'),
+    ], '2.0.0');
+    expect(out[0]).toMatchObject({ nodeId: 'old', phmVersion: '1.0.0', drift: 'behind' });
+    expect(out[1]).toMatchObject({ nodeId: 'new', phmVersion: '3.0.0', drift: 'ahead' });
+  });
+
+  it('attaches no drift for a matching build, a missing cap, or no comparable target', () => {
+    // drift means a CONFIRMED different advertised build: 'current' is the
+    // unremarkable match, 'unreported' (no version cap) and 'unknown' (null
+    // or unparseable target) are absence-of-data, not drift — none mark, so
+    // an absent field never reads as a fabricated verdict.
+    for (const [row, target] of [
+      [node('same', '2.0.0'), '2.0.0'],
+      [node('legacy'), '2.0.0'],
+      [node('versioned', '1.0.0'), null],
+      [node('versioned', '1.0.0'), 'not-a-version'],
+    ] as const) {
+      const out = contributorNodeDrift([row], target);
+      expect(out[0]).not.toHaveProperty('drift');
+    }
+  });
+
+  it('keeps unmarked rows identical and returns a new list', () => {
+    const plain = node('current', '2.0.0');
+    const out = contributorNodeDrift([plain], '2.0.0');
+    expect(out[0]).toBe(plain);
+    const input = [plain];
+    const copy = contributorNodeDrift(input, '2.0.0');
     expect(copy).not.toBe(input);
     expect(copy[0]).toBe(plain);
   });
