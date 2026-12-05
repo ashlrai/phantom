@@ -34,6 +34,18 @@ describe('fleet edges', () => {
       { from: { address: 'a', provider: null }, to: { address: 'b', provider: null }, messages: 1, messagesLastHour: 1, lastAt: 1001 },
     ]);
   });
+  it('never counts a fleet system broadcast as agent-to-agent traffic', () => {
+    const event = { id: 'fe-1', from: 'fleet', to: 'all', priority: 'P2' as const, ttl: 604_800_000,
+      body: { kind: 'fleet-event', event: 'job.done', at: 1, text: 'job x finished' } };
+    const notice = { id: 'wn-1', from: 'fleet', to: 'all', priority: 'P1' as const, ttl: 604_800_000,
+      body: { kind: 'waste-high', text: 'waste incident' } };
+    const shout = { id: 'shout', from: 'a', to: 'all', priority: 'P2' as const, ttl: 9_000_000, body: { text: 'heads up' } };
+    const rows = [event, notice, shout].map((envelope, cursor) => ({ cursor, receivedAt: 1000 + cursor, envelope }));
+    // Only the agent's own broadcast counts: the two fleet system notices drop out.
+    expect(projectFleetEdges(rows, 2000)).toEqual([
+      { from: { address: 'a', provider: null }, to: { address: 'all', provider: null }, messages: 1, messagesLastHour: 1, lastAt: 1002 },
+    ]);
+  });
   it('windows the projection to the trailing minutes the org map applies', () => {
     const envelope = { id: 'one', from: 'a', to: 'b', priority: 'P2' as const, ttl: 9_000_000, body: {} };
     const rows = [0, 1, 3_600_000, 3_600_001].map((receivedAt, cursor) => ({ cursor, receivedAt, envelope }));
