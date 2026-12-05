@@ -462,6 +462,44 @@ describe('phm router outcomes', () => {
     expect(outcomeIdx).toBeGreaterThan(deferIdx);
   });
 
+  it('tallies the recorded Devin review-gate observations into the review_loads block', async () => {
+    const report = buildRouterOutcomesReport(read({
+      outcomes: [
+        outcome('A1', { review_load: { state: 'triggered', findings: 4, sampled: 4, at: '2026-11-21T00:00:00Z' }, merged: true, reverted: false, empty: true }),
+        outcome('A2', { review_load: { state: 'triggered', findings: 2, sampled: 2, at: '2026-11-21T01:00:00Z' }, merged: false }),
+        outcome('B1', { review_load: { state: 'refused', findings: null, sampled: 0, at: '2026-11-21T02:00:00Z' }, merged: null, empty: null }),
+        // No recorded observation joins no cell.
+        outcome('S1', { review_load: null }),
+      ],
+    }), 100);
+    expect(report.review_loads).toEqual([
+      {
+        state: 'triggered', jobs: 2,
+        resolved: 2, held: 1, reverted: 0, merge_rate: 0.5,
+        ci_first_pass_known: 2, ci_first_pass_rate: 1,
+        cost_known: 2, cost_usd_mean: 1.5, wall_known: 2, wall_s_mean: 600,
+        empty_known: 1, empty: 1, empty_rate: 1,
+        findings_known: 2, findings_mean: 3,
+      },
+      {
+        state: 'refused', jobs: 1,
+        resolved: 0, held: 0, reverted: 0, merge_rate: null,
+        ci_first_pass_known: 1, ci_first_pass_rate: 1,
+        cost_known: 1, cost_usd_mean: 1.5, wall_known: 1, wall_s_mean: 600,
+        empty_known: 0, empty: 0, empty_rate: null,
+        findings_known: 0, findings_mean: null,
+      },
+    ]);
+    const lines = routerOutcomeLines(report);
+    expect(lines).toContain('review_load_state=triggered jobs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=1 (2 known) cost_usd_mean=1.5 wall_s_mean=600 empty=1 (1 known) findings=3 (2 known)');
+    expect(lines).toContain('review_load_state=refused jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown findings=unknown');
+    // The review-load cells render after the other tally blocks and before the outcome rows.
+    const loadIdx = lines.findIndex(l => l.startsWith('review_load_state='));
+    const outcomeIdx = lines.findIndex(l => l.startsWith('S1 '));
+    expect(loadIdx).toBeGreaterThan(-1);
+    expect(outcomeIdx).toBeGreaterThan(loadIdx);
+  });
+
   it('reports a missing ledger as state=missing with exit 0', async () => {
     const h = harness(readRouterOutcomes);
     expect(await cmdRouterOutcomes(['--json', '--runs-dir', runsDir()], h.readFn)).toBe(0);
