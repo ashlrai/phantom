@@ -462,6 +462,45 @@ describe('phm router outcomes', () => {
     expect(outcomeIdx).toBeGreaterThan(deferIdx);
   });
 
+  it('tallies the recorded empty-diff classifications into the empty_classes block', async () => {
+    const report = buildRouterOutcomesReport(read({
+      outcomes: [
+        outcome('A1', { empty_class: 'no_diff', empty: true, merged: true, reverted: false }),
+        outcome('A2', { empty_class: 'no_diff', empty: true, merged: false }),
+        outcome('B1', { empty_class: 'error', empty: true, merged: null }),
+        // A job whose standing finish produced a diff keeps its earlier
+        // recorded class as episode evidence while empty reads false.
+        outcome('B2', { empty_class: 'error', empty: false, merged: true }),
+        // No recorded classification joins no cell.
+        outcome('S1', { empty_class: null }),
+      ],
+    }), 100);
+    expect(report.empty_classes).toEqual([
+      {
+        empty_class: 'error', jobs: 2,
+        resolved: 1, held: 1, reverted: 0, merge_rate: 1,
+        ci_first_pass_known: 2, ci_first_pass_rate: 1,
+        cost_known: 2, cost_usd_mean: 1.5, wall_known: 2, wall_s_mean: 600,
+        empty_known: 2, empty: 1, empty_rate: 0.5,
+      },
+      {
+        empty_class: 'no_diff', jobs: 2,
+        resolved: 2, held: 1, reverted: 0, merge_rate: 0.5,
+        ci_first_pass_known: 2, ci_first_pass_rate: 1,
+        cost_known: 2, cost_usd_mean: 1.5, wall_known: 2, wall_s_mean: 600,
+        empty_known: 2, empty: 2, empty_rate: 1,
+      },
+    ]);
+    const lines = routerOutcomeLines(report);
+    expect(lines).toContain('empty_class=no_diff jobs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=1 (2 known) cost_usd_mean=1.5 wall_s_mean=600 empty=1 (2 known)');
+    expect(lines).toContain('empty_class=error jobs=2 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (2 known) cost_usd_mean=1.5 wall_s_mean=600 empty=0.5 (2 known)');
+    // The class cells render after the other tally blocks and before the outcome rows.
+    const classIdx = lines.findIndex(l => l.startsWith('empty_class='));
+    const outcomeIdx = lines.findIndex(l => l.startsWith('S1 '));
+    expect(classIdx).toBeGreaterThan(-1);
+    expect(outcomeIdx).toBeGreaterThan(classIdx);
+  });
+
   it('reports a missing ledger as state=missing with exit 0', async () => {
     const h = harness(readRouterOutcomes);
     expect(await cmdRouterOutcomes(['--json', '--runs-dir', runsDir()], h.readFn)).toBe(0);
