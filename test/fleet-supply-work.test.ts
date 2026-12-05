@@ -1611,7 +1611,7 @@ describe('fleet supply work', () => {
       const code = await cmdFleetSupplyWork(args, deps);
       return { code, report: JSON.parse(out[0]!) as {
         schema: string; repo: string; repoUrl: string; guide: string; guideUrl: string; readiness: string;
-        checkoutElsewhere?: string; checkoutRemotes?: string[];
+        checkoutElsewhere?: string; checkoutRemotes?: string[]; checkoutRemoteFix?: string;
         requested: number; emitted: number; available: number; gap: number;
         sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
         items: { kind: string; ref: string; title: string; url?: string; excerpt?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; triageHold?: string[]; notWorkable?: string[]; authorAssociation?: string; reactionCount?: number }[];
@@ -2564,6 +2564,13 @@ describe('fleet supply work', () => {
         });
         expect(code).toBe(0);
         expect(report.checkoutRemotes).toEqual(['contributor/phantom']);
+        // The same divergence that withholds the blob URLs also means this
+        // checkout cannot be the contribution clone — verify-changed diffs
+        // against origin/master — so the report names the remediation the
+        // way an unknown source's fix does.
+        expect(report.checkoutRemoteFix).toContain('no remote tracks ashlrai/phantom');
+        expect(report.checkoutRemoteFix).toContain('origin/master');
+        expect(report.checkoutRemoteFix).toContain('docs/CONTRIBUTE-WITH-AN-AGENT.md');
         const local = report.items.filter(i => i.kind !== 'issue');
         expect(local.length).toBe(2);
         for (const item of local) expect(item).not.toHaveProperty('url');
@@ -2593,6 +2600,8 @@ describe('fleet supply work', () => {
         });
         expect(code).toBe(0);
         expect(report.checkoutRemotes).toEqual(['contributor/phantom', 'ashlrai/phantom']);
+        // Upstream tracking is proven, so no divergence fix is claimed.
+        expect(report.checkoutRemoteFix).toBeUndefined();
         expect(report.items.find(i => i.ref === 'ROADMAP.md:4')).toMatchObject({
           url: 'https://github.com/ashlrai/phantom/blob/master/ROADMAP.md#L4',
         });
@@ -2617,6 +2626,8 @@ describe('fleet supply work', () => {
         });
         expect(code).toBe(0);
         expect(report.checkoutRemotes).toEqual([]);
+        // An empty remote read is no divergence evidence, so no fix is claimed.
+        expect(report.checkoutRemoteFix).toBeUndefined();
         expect(report.items.find(i => i.ref === 'ROADMAP.md:4')).toMatchObject({
           url: 'https://github.com/ashlrai/phantom/blob/master/ROADMAP.md#L4',
         });
@@ -2645,6 +2656,7 @@ describe('fleet supply work', () => {
         // probe is never paid.
         expect(probe).not.toHaveBeenCalled();
         expect(report.checkoutRemotes).toBeUndefined();
+        expect(report.checkoutRemoteFix).toBeUndefined();
         expect(report.items.every(i => i.kind === 'issue')).toBe(true);
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
@@ -2667,6 +2679,13 @@ describe('fleet supply work', () => {
         expect(text).toContain('carry no blob URL');
         expect(text).toContain('contributor/phantom');
         expect(text).toContain('not ashlrai/phantom');
+        // The same divergence also means the checkout cannot serve the
+        // contribution flow's diff base, so the fix prints under the
+        // `  name: fix` shape the unknown-source block uses — the JSON
+        // report's checkoutRemoteFix string verbatim.
+        expect(text).toContain('checkout remotes: no remote tracks ashlrai/phantom');
+        expect(text).toContain('origin/master');
+        expect(text).toContain('docs/CONTRIBUTE-WITH-AN-AGENT.md');
         // Issue items still print their tracker URL; the local refs print
         // with no blob line under them.
         expect(text).toContain('https://github.com/ashlrai/phantom/issues/8585');

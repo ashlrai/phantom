@@ -1832,9 +1832,17 @@ diverge from upstream, so pairing its local `file:line` ref with an
 upstream blob URL could point at content the read never saw — those items
 keep only their `ref`, and the report's `checkoutRemotes` field names the
 GitHub `owner/name`s the checkout's remotes resolved to, the evidence behind
-the decision; an empty `checkoutRemotes` — no `.git`, an unreadable config,
-or no GitHub remote — is no canonical evidence either way, not proof of
-divergence, so the links stay), and, for issues
+the decision, while its `checkoutRemoteFix` field names the remediation that
+proven divergence implies — no remote tracks `ashlrai/phantom`, so the
+checkout cannot serve the contribution flow's diff base either
+(`node scripts/verify-changed.mjs` diffs against `origin/master`, which must
+be the upstream repo, not the fork a first-time contributor naturally
+clones), and the fix points at cloning upstream as `origin` per
+`docs/CONTRIBUTE-WITH-AN-AGENT.md`; text mode prints the same fix under a
+`checkout remotes:` line, and an empty `checkoutRemotes` — no `.git`, an
+unreadable config, or no GitHub remote — is no canonical evidence either
+way, not proof of divergence, so the links stay and no fix is claimed), and,
+for issues
 only, `excerpt` — the issue body's opening, whitespace-flattened to one
 line and bounded to 280 characters with an ellipsis marking the cut, so
 the contributor or their agent can judge the work before opening the
