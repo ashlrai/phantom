@@ -557,6 +557,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_agent_bus_chat",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_agent_bus_bot_seats",
       "safety": "read",
     },
@@ -5692,6 +5696,95 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_channel",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "default": 0,
+          "description": "<description>",
+          "minimum": 0,
+          "type": "integer",
+        },
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "channel": {
+          "description": "<description>",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string",
+        },
+        "excludeFrom": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "from": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "inReplyTo": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "limit": {
+          "default": 100,
+          "description": "<description>",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "priority": {
+          "description": "<description>",
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3",
+          ],
+          "type": "string",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "pattern": "^(outcome|run):[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$",
+          "type": "string",
+        },
+        "topic": {
+          "description": "<description>",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+          "type": "string",
+        },
+        "with": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+      },
+      "required": [
+        "channel",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_chat",
   },
   {
     "inputSchema": {

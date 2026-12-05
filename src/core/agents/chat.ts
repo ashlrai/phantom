@@ -10,7 +10,9 @@ import { busBodyInReplyTo, busBodyInReplyToMatch, busReadContains, busReadContai
 import { groupAddress } from '../fleet/bus-group.js';
 
 export const CHAT_SCHEMA = 'agent-chat.v1';
-const THREAD = /^(outcome|run):[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/;
+/** The `run:<id>`/`outcome:<id>` thread grammar `agents chat read` takes — exported so the MCP adapters validate the same rule the read applies. */
+export const CHAT_THREAD_PATTERN = /^(outcome|run):[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/;
+const THREAD = CHAT_THREAD_PATTERN;
 /** The printable-label rule the shared bus reads apply to `--id` and `--in-reply-to`. */
 const BUS_TOKEN = /^[\x21-\x7e]{1,128}$/;
 const COLORS = ['#2563eb', '#7c3aed', '#059669', '#d97706', '#db2777', '#0891b2'];
