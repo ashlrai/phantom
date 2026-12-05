@@ -17,7 +17,7 @@ import { ashlrHome } from '../cloud/store.js';
 import { sampleHostStats } from '../drive/nodes/capacity.js';
 import { joinHintCommand } from '../drive/nodes/commands.js';
 import { readPoolConfig } from '../drive/nodes/pool-host.js';
-import { jobBlockers, nodeCanAcceptWork, NODE_OFFLINE_MS, routable } from '../drive/nodes/router.js';
+import { jobBlockers, nodeCanAcceptWork, nodeCapacityView, NODE_OFFLINE_MS, routable } from '../drive/nodes/router.js';
 import { isHostStats, isNodeCapacity, parseState, type HostStats, type NodeAuth, type NodeRecord, type NodesState } from '../drive/nodes/state.js';
 import { compareReleaseVersions, isVersionCap, localPhmVersion, versionFromCaps, type DriftStatus } from '../drive/nodes/phm-version.js';
 import { isLocalModelCap } from '../local-runtime/omlx/models.js';
@@ -108,6 +108,13 @@ export interface NodeRow {
    * unreported or unmeasurable), never a fabricated verdict; the same
    * absence-of-data rule contributor status's per-node `drift` follows. */
   drift?: DriftStatus;
+  /** Median wall-clock time of this computer's completed node jobs over the
+   * trailing 24 h — the same startedAt→completedAt evidence `planRoutes`
+   * scores pool placement with, folded per host by `nodeCapacityView` and
+   * attributed to the machine whose records carry that host id. Present only
+   * when at least one completed job names this computer's host: unmeasured
+   * is never a fabricated 0 ms. Placement advice ranks by it when present. */
+  latency?: { samples: number; medianMs: number; windowMs: number };
 }
 /** The enrollment command a new computer runs to join this pool; null when no pool is configured here. */
 function poolJoinCommand(pool: NodesPoolJoin | null): string | null {
@@ -250,6 +257,31 @@ function buildNodesView(
     machine.records.push(record);
   }
 
+  // Per-machine execution latency: nodeCapacityView's completed-job fold
+  // (the same evidence planRoutes scores pool placement with), keyed by the
+  // host id each record's capacity sample reports — or its node id when the
+  // record carries no sample, the hostOf rule the router and the claim
+  // bridge share. A machine spanning host ids (a renamed host) takes the
+  // entry with the most samples, ties by host id; a host the fold cannot
+  // measure contributes nothing, so unmeasured stays absent — never a
+  // fabricated 0 ms. Historical completions stay evidence even under a
+  // stale mirror: they are real past executions, and `samples` reports how
+  // much evidence the median rests on.
+  const latencyByHost = new Map(nodeCapacityView(state, nowMs).map(host => [host.hostId, host.latency]));
+  const machineLatency = (machine: Machine): NodeRow['latency'] => {
+    let best: { hostId: string; samples: number; medianMs: number; windowMs: number } | undefined;
+    for (const record of machine.records) {
+      const hostId = isNodeCapacity(record.capacity) ? record.capacity.hostId : record.nodeId;
+      const latency = latencyByHost.get(hostId);
+      const medianMs = latency?.medianMs;
+      if (latency === undefined || latency.samples === 0 || medianMs === null || medianMs === undefined) continue;
+      if (best === undefined || latency.samples > best.samples || (latency.samples === best.samples && hostId < best.hostId)) {
+        best = { hostId, samples: latency.samples, medianMs, windowMs: latency.windowMs };
+      }
+    }
+    return best === undefined ? undefined : { samples: best.samples, medianMs: best.medianMs, windowMs: best.windowMs };
+  };
+
   /** The command that brings this computer's Phantom back, or nothing when none exists here.
    * A pool member re-enrolls with bare `phm node join`; a computer new to the pool needs the
    * full enrollment command. The standalone registry is single-host, so only this computer
@@ -374,6 +406,7 @@ function buildNodesView(
     const order = phmVersion === null || options.runningVersion === null || options.runningVersion === undefined
       ? null : compareReleaseVersions(phmVersion, options.runningVersion);
     const drift: DriftStatus | undefined = order === null || order === 0 ? undefined : order < 0 ? 'behind' : 'ahead';
+    const latency = machineLatency(machine);
     return {
       name: machine.name, isSelf: machine.isSelf, reachable: silent ? false : machine.reachable, lastSeen: machine.lastSeen, heartbeatAgeSeconds, phantom,
       ...headroom(machine.isSelf ? local.stats ?? undefined : newest?.hostStats),
@@ -388,6 +421,7 @@ function buildNodesView(
       joined, joinCommand: joined ? null : enroll,
       ...(phmVersion === null ? {} : { phmVersion }),
       ...(drift === undefined ? {} : { drift }),
+      ...(latency === undefined ? {} : { latency }),
     };
   });
   nodes.sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -467,13 +501,41 @@ export function selfUnverifiedCaps(view: NodesView, check: (caps: readonly strin
   return out;
 }
 
+/** planRoutes' fallback mean for unmeasured hosts: the mean of the measured
+ * medians (each clamped to at least 1 ms — a real 0 ms sample still counts
+ * as one) across these candidates, or 1 when none is measured, which leaves
+ * a free-slots-only ranking untouched. Each candidate contributes once. */
+export function placementNeutralMs(candidates: readonly { latency?: { medianMs: number } }[]): number {
+  const measured = candidates.flatMap(candidate => candidate.latency === undefined ? [] : [Math.max(1, candidate.latency.medianMs)]);
+  return measured.length === 0 ? 1 : measured.reduce((a, b) => a + b, 0) / measured.length;
+}
+
+/** planRoutes' pool score for one placement candidate — free slots per
+ * median execution millisecond; an unmeasured candidate scores at
+ * `neutralMs`, the candidate set's mean. */
+export function placementScore(freeSlots: number, medianMs: number | undefined, neutralMs: number): number {
+  return freeSlots / Math.max(1, medianMs ?? neutralMs);
+}
+
 /** Pure placement advice for a selected lane; reserves nothing and grants no execution authority. */
 export function chooseNodeForLane(view: NodesView, lane: string, options: { localOnly?: boolean } = {}): NodePlacement {
-  const ready = nodesThatCanTake(view, lane).sort((a, b) => Number(b.freeSlots) - Number(a.freeSlots)
+  const ready = nodesThatCanTake(view, lane);
+  // planRoutes' measured-throughput score — free slots per median execution
+  // ms, unmeasured computers at the ready set's mean — so the suggestion
+  // names the computer the router's own latency-aware pick would choose.
+  // With no measured median anywhere the score is free slots and the order
+  // is the pre-latency one; ties keep that order: more free slots, then name.
+  const neutral = placementNeutralMs(ready);
+  const slotsOf = (node: NodeRow): number => Number(node.freeSlots);
+  const ranked = [...ready].sort((a, b) => placementScore(slotsOf(b), b.latency?.medianMs, neutral)
+    - placementScore(slotsOf(a), a.latency?.medianMs, neutral)
+    || slotsOf(b) - slotsOf(a)
     || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  const remote = options.localOnly ? undefined : ready.find(node => !node.isSelf);
+  const remote = options.localOnly ? undefined : ranked.find(node => !node.isSelf);
   if (remote) return { lane, node: remote.name, target: 'remote', reason: 'remote-ready',
-    explanation: 'Ready remote computer; most free slots first, then name.' };
+    explanation: ranked.some(node => node.latency !== undefined)
+      ? 'Ready remote computer; best measured speed first (free slots per median job ms), then free slots, then name.'
+      : 'Ready remote computer; most free slots first, then name.' };
   const local = ready.find(node => node.isSelf);
   if (!local) return { lane, node: null, target: 'none', reason: 'no-ready-node',
     explanation: options.localOnly ? 'This computer is not ready for this lane.' : 'No computer is ready for this lane.' };

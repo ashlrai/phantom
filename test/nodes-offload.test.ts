@@ -184,6 +184,34 @@ describe('nodes offload', () => {
     expect(report.reasons.some(r => r.includes('node-b: readiness rests on advertised caps and heartbeat'))).toBe(true);
   });
 
+  it('ranks the offload target by measured speed, not just free slots', async () => {
+    // node-b holds four free slots but its completions measure 60 s; node-c
+    // holds one but measures 1 s. With no latency evidence the plan keeps the
+    // old most-free-slots order (node-b); once each host has a measured
+    // median the same score planRoutes and --can-take apply picks node-c.
+    const twoPeers = JSON.stringify({ BackendState: 'Running', Self: { HostName: 'node-a' },
+      Peer: { p0: { HostName: 'node-b', OS: 'macOS', Online: true, LastSeen: '2026-11-17T10:42:00Z' },
+        p1: { HostName: 'node-c', OS: 'macOS', Online: true, LastSeen: '2026-11-17T10:42:00Z' } } });
+    const machines = [node('node-a'), node('node-b', { slots: 4 }), node('node-c', { slots: 1 })];
+    const twoPeerView = (jobs: NodesState['jobs']): NodesViewDeps => {
+      const base = viewDeps(machines, jobs);
+      return { ...base, peers: { ...base.peers, exec: () => twoPeers } };
+    };
+    const completed = (id: string, host: string, startedAt: number, completedAt: number) => ({
+      id, state: 'completed' as const,
+      claim: { jobId: id, nodeId: host, session: 1, token: 2, leaderToken: 1, expiresAt: NOW + 5_000 },
+      executionHostId: host, startedAt, completedAt,
+    });
+    const measured = [
+      completed('slow-1', 'node-b', NOW - 7_300_000, NOW - 7_240_000), completed('slow-2', 'node-b', NOW - 7_200_000, NOW - 7_140_000),
+      completed('fast-1', 'node-c', NOW - 3_700_000, NOW - 3_699_000), completed('fast-2', 'node-c', NOW - 3_600_000, NOW - 3_599_000),
+    ];
+    const withLatency = await readNodesOffload(deps(busy, { view: twoPeerView(measured), jobs: [ro(1)] }), { dryRun: true });
+    expect(withLatency.moves.map(m => [m.job, m.node])).toEqual([['RQ-REVIEW-J1', 'node-c']]);
+    const without = await readNodesOffload(deps(busy, { view: twoPeerView([]), jobs: [ro(1)] }), { dryRun: true });
+    expect(without.moves.map(m => [m.job, m.node])).toEqual([['RQ-REVIEW-J1', 'node-b']]);
+  });
+
   it('a known doctor gap still rules a remote computer out', async () => {
     // node-b's live heartbeat measures 5 GB free — under the 20 GB floor — so
     // the doctor reports a gap and the plan refuses it even though its caps

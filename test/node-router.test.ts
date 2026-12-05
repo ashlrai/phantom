@@ -409,6 +409,23 @@ describe('owner scope isolation', () => {
     expect(JSON.stringify(f.mac.view(['B']))).not.toContain('A_API_KEY');
   });
 
+  it('view reports execution latency only for hosts inside the caller\'s scope', () => {
+    const f = two();
+    // node-b's session measures its host so its completions attribute latency;
+    // node-a stays unmeasured. The scoped read names only hosts it already
+    // shows as nodes — another owner's host and execution stats stay out.
+    f.mac.heartbeat(f.b, { capacity: { hostId: 'mac-host', ramBytes: 16 * 1024 ** 3, slots: 2, held: null, sampledAtMs: 1_000 } });
+    const pulled = f.mac.pull(f.b)!;
+    expect(pulled.job.id).toBe('job-b');
+    f.advance(10);
+    expect(f.mac.complete(pulled.claim, 'done')).toBe(true);
+    const scopedA = f.box.view(['A']);
+    expect(Object.keys(scopedA.hostLatency)).toEqual(['node-a']);
+    expect(scopedA.hostLatency['node-a']).toEqual({ samples: 0, medianMs: null, windowMs: 86_400_000 });
+    const scopedB = f.mac.view(['B']);
+    expect(scopedB.hostLatency['mac-host']).toEqual({ samples: 1, medianMs: 10, windowMs: 86_400_000 });
+  });
+
   it('A cannot pull B\'s job even when B has no live node', () => {
     const f = two();
     f.mac.leave(f.b);

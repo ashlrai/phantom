@@ -85,6 +85,11 @@ interface BridgeRouterView {
   nodes: NodeView[];
   jobs: JobView[];
   routes?: RouteAssignment[];
+  /** Trailing-24h completed-job latency per host id — `DriveNodes.view`'s
+   * `hostLatency`, the same evidence `planRoutes` scores pool placement
+   * with. Absent on a router built before the field: placement then ranks
+   * by free host slots alone, the pre-latency order. */
+  hostLatency?: Record<string, { samples: number; medianMs: number | null; windowMs: number }>;
 }
 export interface BridgeRouter {
   scope: string;
@@ -214,6 +219,21 @@ export function planNodeBridge(input: BridgeRouterView & {
       ? Math.max(0, Math.min(...budgets) - occupancy)
       : null);
   }
+  // planRoutes' start-of-plan latency snapshot: a host with room now keeps
+  // its measured median (clamped to >=1 ms, null while unmeasured) in the
+  // fallback mean even after later rows fill it, so a fast host that fills
+  // does not make unmeasured hosts look quicker for the rows that follow.
+  // Hosts without room at the start never enter it — the same rule
+  // rankAtStart applies. An absent hostLatency leaves the map empty and
+  // every score collapses to free slots: the pre-latency order exactly.
+  const latencyRank = new Map<string, number | null>();
+  if (input.hostLatency) {
+    for (const [host, free] of hostFree) {
+      if ((free ?? 0) <= 0) continue;
+      const median = input.hostLatency[host]?.medianMs;
+      latencyRank.set(host, median === null || median === undefined ? null : Math.max(1, median));
+    }
+  }
   const reserve = (node: NodeView) => {
     const host = hostOf(node);
     const nodeSlots = free.get(node.nodeId);
@@ -229,11 +249,27 @@ export function planNodeBridge(input: BridgeRouterView & {
   };
   const take = (requires: string[]): NodeView | null => {
     const fits = live.filter(n => requires.every(c => n.caps.includes(c)) && hasAuth(n, requires) &&
-      (available(n) ?? 0) > 0)
-      .sort((a, b) => ((hostFree.get(hostOf(b)) ?? 0) - (hostFree.get(hostOf(a)) ?? 0)) || (a.nodeId < b.nodeId ? -1 : 1));
-    if (!fits[0]) return null;
-    reserve(fits[0]);
-    return fits[0];
+      (available(n) ?? 0) > 0);
+    if (!fits.length) return null;
+    // planRoutes' pool score — host free slots per median execution ms —
+    // so the bridge offers a row to the computer the router's own
+    // latency-aware pick would choose. Missing latency stays the mean of
+    // the measured medians across this requires-set's eligible hosts that
+    // had room at plan start, each host counted once; with nothing measured
+    // the score is free slots and the order is the pre-latency one. Ties
+    // keep the old order: more host room, then node id.
+    const eligible = new Set<string>();
+    for (const n of fits) { const host = hostOf(n); if (latencyRank.has(host)) eligible.add(host); }
+    const measured = [...eligible].flatMap(host => {
+      const rank = latencyRank.get(host);
+      return rank === null || rank === undefined ? [] : [rank];
+    });
+    const neutral = measured.length ? measured.reduce((a, b) => a + b, 0) / measured.length : 1;
+    const score = (n: NodeView) => (hostFree.get(hostOf(n)) ?? 0) / (latencyRank.get(hostOf(n)) ?? neutral);
+    fits.sort((a, b) => score(b) - score(a) ||
+      ((hostFree.get(hostOf(b)) ?? 0) - (hostFree.get(hostOf(a)) ?? 0)) || (a.nodeId < b.nodeId ? -1 : 1));
+    reserve(fits[0]!);
+    return fits[0]!;
   };
   if (!hasRouterSlots && input.routes) {
     const byId = new Map(live.map(node => [node.nodeId, node]));
