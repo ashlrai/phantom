@@ -462,6 +462,42 @@ describe('phm router outcomes', () => {
     expect(outcomeIdx).toBeGreaterThan(deferIdx);
   });
 
+  it('tallies the recorded failure classifications into the failure_classes block', async () => {
+    const report = buildRouterOutcomesReport(read({
+      outcomes: [
+        outcome('A1', { failure_class: 'rate_limit', merged: true, reverted: false, empty: false }),
+        outcome('A2', { failure_class: 'rate_limit', merged: false }),
+        outcome('B1', { failure_class: 'launch_timeout', merged: null, empty: null }),
+        // No recorded classification joins no cell.
+        outcome('S1', { failure_class: null }),
+      ],
+    }), 100);
+    expect(report.failure_classes).toEqual([
+      {
+        failure_class: 'rate_limit', jobs: 2,
+        resolved: 2, held: 1, reverted: 0, merge_rate: 0.5,
+        ci_first_pass_known: 2, ci_first_pass_rate: 1,
+        cost_known: 2, cost_usd_mean: 1.5, wall_known: 2, wall_s_mean: 600,
+        empty_known: 1, empty: 0, empty_rate: 0,
+      },
+      {
+        failure_class: 'launch_timeout', jobs: 1,
+        resolved: 0, held: 0, reverted: 0, merge_rate: null,
+        ci_first_pass_known: 1, ci_first_pass_rate: 1,
+        cost_known: 1, cost_usd_mean: 1.5, wall_known: 1, wall_s_mean: 600,
+        empty_known: 0, empty: 0, empty_rate: null,
+      },
+    ]);
+    const lines = routerOutcomeLines(report);
+    expect(lines).toContain('failure_class=launch_timeout jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown');
+    expect(lines).toContain('failure_class=rate_limit jobs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=1 (2 known) cost_usd_mean=1.5 wall_s_mean=600 empty=0 (1 known)');
+    // The class cells render after the other tally blocks and before the outcome rows.
+    const classIdx = lines.findIndex(l => l.startsWith('failure_class='));
+    const outcomeIdx = lines.findIndex(l => l.startsWith('S1 '));
+    expect(classIdx).toBeGreaterThan(-1);
+    expect(outcomeIdx).toBeGreaterThan(classIdx);
+  });
+
   it('reports a missing ledger as state=missing with exit 0', async () => {
     const h = harness(readRouterOutcomes);
     expect(await cmdRouterOutcomes(['--json', '--runs-dir', runsDir()], h.readFn)).toBe(0);
