@@ -3,7 +3,7 @@ import type { DriveNodes, NodeView } from '../core/drive/nodes/index.js';
 import { localPhmVersion, planNodeSelfUpdate } from '../core/drive/nodes/phm-version.js';
 import type { SelfUpdateTopology } from '../core/drive/nodes/phm-version.js';
 import { validId } from '../core/drive/nodes/state.js';
-import { UsageError, knownOwnerScopes } from '../core/drive/nodes/commands.js';
+import { UsageError, joinHintCommand, knownOwnerScopes } from '../core/drive/nodes/commands.js';
 
 export const SELF_UPDATE_USAGE = 'Usage: phm node self-update [--owner <scope>] [--target <x.y.z>] [--json]\n' +
   'Plan only: reports which nodes run a different phm build than --target (default: this machine). Never updates anything.\n' +
@@ -85,7 +85,13 @@ export async function cmdNodeSelfUpdate(args: string[], deps: SelfUpdateDeps = {
     const resolved = deps.nodes
       ? { nodes: await deps.nodes(owner), topology: deps.topology ?? 'pool' }
       : await defaultNodes(owner, deps);
-    const plan = planNodeSelfUpdate(resolved.nodes, target, resolved.topology);
+    // The standalone rejoin steps name each drifted node's profile-restoring
+    // join — joinHintCommand keeps the owners, caps and slots the node last
+    // advertised (and filters the phm-<version> cap join re-derives). --watch
+    // is the standalone keep-alive every other rejoin hint prints; only the
+    // standalone branch reads it, so pool plans ignore the callback.
+    const plan = planNodeSelfUpdate(resolved.nodes, target, resolved.topology,
+      { rejoin: n => joinHintCommand(n.nodeId, n, { watch: true }) });
     if (json) console.log(JSON.stringify({ command: 'self-update', ...plan }));
     else {
       console.log(`target: ${plan.target ?? 'unknown'} (plan only)`);
