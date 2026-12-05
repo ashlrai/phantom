@@ -724,6 +724,36 @@ recurring reverted merges). Cells sort by jobs descending then
 `area` and cap at 64; the block covers the whole retained window,
 not just the `--limit` page, and stays empty when no retained
 outcome carried a recorded area.
+The report's `cross_reviews` block is the same rollup for the
+standing pull request's newest recorded cross-model review verdict:
+`foldCrossReviewOutcomes`
+(`src/core/router/cross-review-outcomes.ts`) tallies every
+retained-window outcome per recorded `cross_review.outcome` word —
+an outcome joins a cell when `cross_review` is non-null — reporting
+jobs, resolved, held and reverted merges, the held-merge rate, CI
+first-pass rate, mean `cost_usd` and mean `wall_s` figures, plus the
+recorded empty-finish verdict, each over its own stated denominator.
+`cross_review` is the fleet's independent second opinion on the
+diff: `<ashlr>/fleet/cross-review.jsonl` journals one `kind:'review'`
+row per cross-model review in the producer's closed
+`approve`/`reject`/`failed`/`skipped` vocabulary, and the outcome
+fold joins each job's newest recorded verdict through its
+unambiguous canonical PR claim, bounded by the standing merge or
+close verdict's own timestamp so a review recorded after the verdict
+never joins. This is the calibration verdict the per-job
+`cross_review=` label and the weight fold's per-group verdict counts
+cannot show: whether the recorded verdicts actually separate merge
+outcomes — do rejected PRs merge less, do approved ones merge more,
+and what do the gate's own `failed`/`skipped` infrastructure
+verdicts correlate with. The tally is correlational evidence, never
+a causal claim: a review recorded before later head changes still
+stands as the PR's newest verdict. Only outcomes whose standing PR
+recorded a review verdict join a cell; unreviewed work — unclaimed
+PRs, PRs the gate never reviewed inside the retained window, or a
+cut cross-review tail — joins none. Cells sort by jobs descending
+then verdict and cap at 8; the block covers the whole retained
+window, not just the `--limit` page, and stays empty when no
+retained outcome carried a recorded review verdict.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
