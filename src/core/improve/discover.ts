@@ -4000,6 +4000,29 @@
  *     emit only for the fleet's own repository since the journal
  *     describes this install's queue machinery and carries no repo
  *     column;
+ *   - the batch source-area outcome evidence the outcome fold now
+ *     carries: dispatchd's batch_claim rows stamp the shared batch's
+ *     batcher.area_of label (`src/<a>/<b>`, `<top>/<a>`, `test/<a>`
+ *     or `family:<PFX>`) on every member's claim receipt in
+ *     metrics/jobs.jsonl, and the fold keeps the newest claim's
+ *     usable label as router.outcome.v1 `area` — until now the only
+ *     consumer was pr-lifecycle's telemetry pr.areas stamp, so no
+ *     tally, eval group, weight proposal or feed ever joined
+ *     area → verdict and "which source areas' batched jobs produce
+ *     held merges and diffs — and which keep finishing empty or
+ *     coming back reverted" stayed unanswerable as recorded evidence
+ *     (batchAreaBacklogItems below). A cell emits only at the feed's
+ *     recurring-and-material bars — at least three recorded no-diff
+ *     finishes making up at least half of at least four known finish
+ *     verdicts, or at least two standing reverts covering at least a
+ *     third of at least six resolved merge verdicts — unbatched work
+ *     records no area and joins no cell, merged:null unknowns never
+ *     count, every rate and mean stays null on a zero denominator,
+ *     truncated tails and degraded side ledgers are named as
+ *     recorded floors, item ids hash the (area, signal) identity so
+ *     refreshes re-derive rather than twin, and items emit only for
+ *     the fleet's own repository since the ledgers describe this
+ *     install's dispatch machinery;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -4258,6 +4281,7 @@ import { ideaVerdictBacklogItems } from './idea-verdict-backlog.js';
 import { loopHintsBacklogItems } from './loop-hints-backlog.js';
 import { frictionItemBacklogItems } from './friction-item-backlog.js';
 import { routerWeightBacklogItems } from './router-weights-backlog.js';
+import { batchAreaBacklogItems } from './batch-area-backlog.js';
 import { promptVariantBacklogItems } from './prompt-variant-backlog.js';
 import { stewardBacklogItems } from './steward-backlog.js';
 import { modelRadarRunBacklogItems } from './model-radar-run-backlog.js';
@@ -8358,6 +8382,26 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // bounds; items emit only for the fleet's own repository since the
   // ledgers describe this install's routing machinery.
   await feed('routerWeightBacklogItems', () => routerWeightBacklogItems({ repo }));
+
+  // Batch source-area outcome evidence (batchAreaBacklogItems below):
+  // dispatchd's batch_claim rows stamp the shared batch's area_of
+  // label on every member's claim receipt and the outcome fold now
+  // carries it as router.outcome.v1 `area` — but until now no tally,
+  // eval group, weight proposal or feed ever joined area → verdict,
+  // so "which source areas' batched jobs produce held merges and
+  // diffs — and which keep finishing empty or coming back reverted"
+  // stayed unanswerable as recorded evidence. A cell emits only at
+  // the feed's recurring-and-material bars (>=3 no-diff finishes
+  // making up at least half of >=4 known finish verdicts, or >=2
+  // standing reverts covering at least a third of >=6 resolved merge
+  // verdicts); unbatched work records no area and joins no cell,
+  // merged:null unknowns never count, every rate stays null on a
+  // zero denominator, truncated tails and degraded side ledgers are
+  // named as recorded floors, item ids hash the (area, signal)
+  // identity so refreshes re-derive rather than twin, and items emit
+  // only for the fleet's own repository since the ledgers describe
+  // this install's dispatch machinery.
+  await feed('batchAreaBacklogItems', () => batchAreaBacklogItems({ repo }));
 
   // Prompt-variant promotion registry (~/.ashlr/eval/prompts/
   // promotions.json): gate-passed prompt-variant winners that

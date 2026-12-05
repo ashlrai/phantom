@@ -421,7 +421,16 @@ repo name on its queue rows, joining only in the bounded
 bare-name-or-`owner/repo` shape with the newest recognized value
 winning like `lane`/`model`/`tier`; absolute paths, whitespace and
 deeper paths are skipped, never recorded raw, and the field stays
-`null` when no retained row recorded one), the finish-row
+`null` when no retained row recorded one), the batch's recorded
+source-area label (`area` — the `batch_claim` row's stamp of the
+shared batch's `batcher.area_of` output, `src/<a>/<b>`, `<top>/<a>`,
+`test/<a>` or the `family:<PFX>` job-id fallback, joining on the
+newest `claim`/`batch_claim` row under the same newest-claim-stands
+rule as the lane override so a later solo claim clears it; solo
+claims record none, rows of every other event never touch it, and
+the value validates through the telemetry channel's `pr.areas`
+label shape — it stays `null` for unbatched work, unknown not
+"no area"), the finish-row
 productivity verdicts (`empty`,
 `exit_code`, `failure_class` — the recorded failure
 classification, resolved `failure_class` → `failure_reason` →

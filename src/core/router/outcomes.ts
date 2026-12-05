@@ -10,6 +10,7 @@ import { readLaneScores, type LaneScoresRead } from '../eval/passk.js';
 import { parseEmptyTagReceipt } from '../fleet/empty-tag-receipt.js';
 import { ledgerEventTs } from '../fleet/jobs-ledger-dialect.js';
 import { parseLedgerTs } from '../metrics/loop.js';
+import { prAreaLabel } from '../metrics/telemetry.js';
 
 // Read-only recorded job outcomes from the newest ROUTER_OUTCOME_LEDGER_LIMIT
 // bytes of <runs>/metrics/jobs.jsonl, joined with the per-call spend ledger
@@ -31,7 +32,16 @@ import { parseLedgerTs } from '../metrics/loop.js';
 // owner/repo pair), which folds as `repo` newest-explicit-wins in the
 // bounded repo-label shape: the repo the job targeted reaches
 // router.outcome.v1 instead of stopping at the ledger, so per-repo
-// outcome mixes can be read beside the per-lane and per-class ones. The
+// outcome mixes can be read beside the per-lane and per-class ones.
+// `batch_claim` rows additionally carry the shared batch's recorded
+// source-area label (`area` — batcher.area_of's output: `src/<a>/<b>`,
+// `<top>/<a>`, `test/<a>` or `family:<PFX>`), which folds as `area`
+// under the same newest-claim-stands rule the lane-override pair
+// follows: the standing claim's usable label wins, a solo `claim`
+// records none and clears it, and rows of every other event never
+// touch it — the batch's code-area grouping reaches
+// router.outcome.v1 so per-area outcome mixes can be read beside the
+// per-repo ones. The
 // ledgers are append-only and unbounded, so each
 // read retains a tail window: an oversized ledger reports truncated:true (or
 // spend_truncated/market_truncated for the joined sources) and folds only
@@ -314,6 +324,22 @@ export interface RouterOutcome {
    * fills it when the jobs fold left it null (same bounded shape).
    */
   repo: string | null;
+  /**
+   * The batch's recorded source-area label — the `area` a `batch_claim`
+   * row writes for each member: batcher.area_of's output naming the
+   * source directory the shared batch's prompts pointed at most
+   * (`src/<a>/<b>`, `<top>/<a>`, `test/<a>`) or the job-id family
+   * fallback (`family:<PFX>`). Solo `claim` rows record no area, so
+   * the label joins only on the newest `claim`/`batch_claim` row under
+   * the same newest-claim-stands rule the lane-override pair follows:
+   * a later solo claim clears an earlier batch's label, a row of every
+   * other event never touches it, and the value validates through the
+   * same bounded label shape the telemetry channel's pr.areas stamp
+   * applies (prAreaLabel) — a malformed value drops to null, never
+   * recorded raw. Null when the standing claim recorded no usable
+   * area — unknown, not "no area": unbatched work carries no label.
+   */
+  area: string | null;
   /**
    * The dispatch claim's recorded lane override — the pair a `claim` or
    * `batch_claim` row writes when the launch left its hinted lane.
@@ -2192,7 +2218,7 @@ function foldRouterOutcomesWithCiCoverage(
     if (rowPrKey !== null) jobPrKeys.set(j, rowPrKey);
     const o: RouterOutcome = outcomes.get(j) ?? {
       schema: 'router.outcome.v1', job_id: j, lane: null, model: null, tier: null, work_class: null,
-      repo: null,
+      repo: null, area: null,
       lane_hint: null, lane_override: null,
       sublane: null, ab: null, arm: null,
       merged: null, reverted: null, ci_first_pass: null, cost_usd: null, pool_pct_used: null, wall_s: null,
@@ -2258,6 +2284,15 @@ function foldRouterOutcomesWithCiCoverage(
           o.lane_hint = hint;
         }
       }
+      // The batch claim's recorded source-area label competes on the
+      // same newest-claim-stands rule: `batch_claim` rows carry the
+      // shared batch's area_of label for every member while solo
+      // `claim` rows record none, so the standing claim's usable label
+      // wins and a later solo claim clears it. The value validates
+      // through the telemetry channel's own area-label shape — a
+      // malformed or absent label drops to null, never recorded raw —
+      // and rows of every other event leave it alone.
+      o.area = prAreaLabel(r['area']);
     }
     const verdictSince = opts.verdictSinceMsFor?.(j);
     const state = mergePhase(r);
