@@ -26,6 +26,19 @@ export const COORDINATION_MAX_ROWS = 1024;
  * team leases, message claims — answered 'full' or 'unavailable' forever. */
 export const COORDINATION_STATUS_MAX_ROWS = 512;
 const MAX_BYTES = 512 * 1024;
+/**
+ * Bounded wait every coordination mutation gives a live writer-lock holder
+ * before answering `unavailable`. The critical section is one bounded
+ * read-mutate-atomic-write, so an ordinary multi-writer burst — several
+ * agents claiming, releasing or posting statuses at once — queues briefly
+ * for the current holder instead of failing the write on first contention,
+ * the same transient-hiccup coverage the v1 claim journal and the identity
+ * registry already give lock contention. Only a holder still verified live
+ * past the whole window answers `unavailable`, so a real outage is never
+ * waited into a guessed write and `claim-next` walks and bounded waits ride
+ * out momentary collisions rather than dying on the first one.
+ */
+const COORDINATION_LOCK_WAIT_MS = 2_000;
 const TEAM_MAX_LEASE_MS = 24 * 60 * 60 * 1000;
 const RESOURCE_MAX_LEASE_MS = 3_600_000;
 const LABEL = /^[\x21-\x7e]{1,256}$/;
@@ -410,7 +423,7 @@ function withStore<T>(root: string | undefined, now: number, work: (data: StoreF
   let lock: ReturnType<typeof acquireLocalStoreLockWithOutcome> | undefined;
   try {
     const opened = readStore(resolved);
-    lock = acquireLocalStoreLockWithOutcome(join(opened.directory, 'writer.lock'), 0, { anchorPath: resolved, exactPrivateStorage: true });
+    lock = acquireLocalStoreLockWithOutcome(join(opened.directory, 'writer.lock'), COORDINATION_LOCK_WAIT_MS, { anchorPath: resolved, exactPrivateStorage: true });
     if (lock.state !== 'acquired') return { status: lock.state === 'contended' ? 'unavailable' : 'unavailable' };
     const fresh = readStore(resolved);
     const result = work(fresh.data);

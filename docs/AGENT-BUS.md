@@ -3578,9 +3578,19 @@ conflict (with `holder`, never the token) or `mismatched-token`/`expired`,
 `404` lost, `400` invalid, `507` full, `503` unavailable. Claim operations do
 not append to the inbox; the coordination table row keyed by the envelope id
 (`sourceId` `agentbus:<id>:<key-hash>`) is the record, so a retried acquire on
-the same key replaces its own lease. That row is bound to its owner: the same
-operation id presented by a different owner conflicts with the live holder
-instead of replacing the lease and killing its fencing token. Renew `leaseMs` is the new lease length
+the same key replaces its own lease. Every mutation — acquire, renew,
+release, settle, the board and team lease upserts, message claims and the
+work-status registry write — takes the table's `writer.lock` with a bounded
+wait before answering `unavailable`: an ordinary multi-writer burst queues
+briefly for the live holder instead of failing the write on first
+contention, the same transient-hiccup coverage the v1 claim journal and the
+identity registry already give lock contention, and only a holder still
+verified live past the whole window reports `503` — a momentary collision
+never reads as a store outage, and `claim-next` walks and bounded waits ride
+it out rather than dying on the first collided acquire. That row is bound to
+its owner: the same operation id presented by a different owner conflicts
+with the live holder instead of replacing the lease and killing its fencing
+token. Renew `leaseMs` is the new lease length
 from now and may not exceed the acquired length. `phm agents bus claim
 acquire|renew|release` runs the same core path locally with `--key`,
 `--lease-ms`, `--owner` (defaults to `PHM_AGENT_ID`), `--token`, `--outcome`
