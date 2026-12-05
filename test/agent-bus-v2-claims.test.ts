@@ -248,6 +248,46 @@ describe('executeBusClaimBody', () => {
       .toMatchObject({ status: 'conflict' });
   });
 
+  it('conflicts between team leases whose wildcard path scopes intersect', () => {
+    // A team path is a prefix claim read as a glob on top — the same scope
+    // rule the table applies team-vs-bus — so two team leases must reach the
+    // verdict the bus side already reaches: `src/*` covers `src/foo` and
+    // everything beneath it, including `src/foo/bar`.
+    const teamLease = (root: string, path: string, owner: string, sourceId: string, branch?: string) =>
+      acquireCoordination({ root, origin: 'team',
+        key: teamClaimKey({ repo: 'ashlrai/phantom', ...(branch ? { branch } : {}), path }), owner,
+        leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId,
+        teamTarget: { repo: 'ashlrai/phantom', ...(branch ? { branch } : {}), path }, now: NOW });
+    const root = tempDir('v2claim-');
+    expect(teamLease(root, 'src/*', 'agent:team-a', 'team-ev-wa').status).toBe('acquired');
+    expect(teamLease(root, 'src/foo/bar', 'agent:team-b', 'team-ev-wb'))
+      .toMatchObject({ status: 'conflict', holder: { owner: 'agent:team-a' } });
+    // The reverse order conflicts the same way.
+    const root2 = tempDir('v2claim-');
+    expect(teamLease(root2, 'src/foo/bar', 'agent:team-b', 'team-ev-wc').status).toBe('acquired');
+    expect(teamLease(root2, 'src/*', 'agent:team-a', 'team-ev-wd').status).toBe('conflict');
+    // Two wildcard leases intersect through glob scope, not literal prefix:
+    // `src/*/foo` covers `src/x/foo` and its subtree.
+    const root3 = tempDir('v2claim-');
+    expect(teamLease(root3, 'src/*/foo', 'agent:team-a', 'team-ev-we').status).toBe('acquired');
+    expect(teamLease(root3, 'src/x/foo/bar', 'agent:team-b', 'team-ev-wf').status).toBe('conflict');
+    // Provably disjoint scopes still coordinate independently.
+    const root4 = tempDir('v2claim-');
+    expect(teamLease(root4, 'src/*', 'agent:team-a', 'team-ev-wg').status).toBe('acquired');
+    expect(teamLease(root4, 'docs/**', 'agent:team-b', 'team-ev-wh').status).toBe('acquired');
+    expect(teamLease(root4, 'src2/*', 'agent:team-c', 'team-ev-wi').status).toBe('acquired');
+    // Branch narrowing still applies before path scopes are compared.
+    const root5 = tempDir('v2claim-');
+    expect(teamLease(root5, 'src/*', 'agent:team-a', 'team-ev-wj', 'main').status).toBe('acquired');
+    expect(teamLease(root5, 'src/foo/bar', 'agent:team-b', 'team-ev-wk', 'dev').status).toBe('acquired');
+    expect(teamLease(root5, 'src/foo/bar', 'agent:team-c', 'team-ev-wl', 'main').status).toBe('conflict');
+    // The same owner's team leases stay exempt — soft coordination never
+    // self-conflicts, wildcard scopes included.
+    const root6 = tempDir('v2claim-');
+    expect(teamLease(root6, 'src/*', 'agent:team-a', 'team-ev-wm').status).toBe('acquired');
+    expect(teamLease(root6, 'src/foo/bar', 'agent:team-a', 'team-ev-wn').status).toBe('acquired');
+  });
+
   it('exempts same-owner team leases in both acquisition orders', () => {
     // A team lease is the soft coordination class: the same owner's other
     // claims never block it and it never blocks the same owner's claims.

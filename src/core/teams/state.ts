@@ -3,12 +3,12 @@
  * approvals) that need a consistent read-then-append under the team lock.
  */
 import {
-  CONSEQUENTIAL_ACTIONS, REPO_NAME_RE, claimsOverlap, isAdminRole, isHumanRole,
+  CONSEQUENTIAL_ACTIONS, REPO_NAME_RE, isAdminRole, isHumanRole,
   parseAccessRequestAction, stringList, validId,
   type AccessRequestAction, type ClaimTarget, type ConsequentialAction, type TeamActor, type TeamEvent, type TeamRole,
 } from './protocol.js';
 import { appendUnlocked, readEvents, withTeamLock } from './store.js';
-import { acquireCoordination, releaseCoordinationBySource, teamClaimKey } from '../agents/claim-store.js';
+import { acquireCoordination, releaseCoordinationBySource, teamClaimKey, teamTargetsOverlap } from '../agents/claim-store.js';
 
 export const PRESENCE_WINDOW_MS = 5 * 60_000;
 const DEFAULT_CLAIM_TTL_MS = 2 * 60 * 60_000;
@@ -162,7 +162,7 @@ export function acquireClaim(team: string, actor: TeamActor, target: ClaimTarget
   const ttl = Math.min(Math.max(ttlMs, 60_000), 24 * 60 * 60_000);
   return withTeamLock(team, () => {
     const state = teamState(team);
-    const conflicts = state.claims.filter((c) => c.holder !== actor.id && claimsOverlap(c.target, target));
+    const conflicts = state.claims.filter((c) => c.holder !== actor.id && teamTargetsOverlap(c.target, target));
     if (conflicts.length) return { ok: false as const, conflicts };
     const now = Date.now();
     const expiresAt = new Date(now + ttl).toISOString();

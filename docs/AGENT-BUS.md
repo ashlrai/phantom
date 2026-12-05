@@ -4605,7 +4605,10 @@ never wildcards, so a team path like `src/[id]` stays a concrete prefix claim.
 `*` and `?` are the glob wildcards but also legal filename characters: a team
 path carrying them keeps the same prefix coverage, and the overlap check reads
 the path as a glob on top of that, so the answer can err toward a conflict,
-never toward a miss. A team path that canonicalizes to nothing (`.`, `/`,
+never toward a miss. Team-vs-team pairs get the same reading — the table's
+`teamTargetsOverlap` decides them and the team log's acquire pre-check shares
+that predicate — so `src/*` conflicts with `src/foo/bar` whichever claim
+class holds the lease. A team path that canonicalizes to nothing (`.`, `/`,
 `./`) is the repo root — `claimsOverlap` scopes an empty normalized path
 across the whole repo — so it overlaps every `path:` glob in the repo. A team
 path carrying `..` segments cannot be resolved against the bus side (claim
