@@ -261,6 +261,16 @@ export function commandChord(id: string): KeyChord | undefined {
   return keyBinding(id)?.keys[0];
 }
 
+/**
+ * The printed shortcut for command `id` on this platform ("⌘K" on macOS,
+ * "Ctrl+K" elsewhere); undefined when it has no key. Copy that names a key
+ * uses this instead of a literal "⌘", which is wrong on Windows and Linux.
+ */
+export function commandShortcut(id: string, platform: KeyPlatform = detectKeyPlatform()): string | undefined {
+  const chord = commandChord(id);
+  return chord ? formatChord(chord, platform) : undefined;
+}
+
 // ===========================================================================
 // The window event (units that are not on the command bus)
 // ===========================================================================

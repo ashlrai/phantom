@@ -30,6 +30,7 @@ describe('preserved resource sidebar from #6585', () => {
       unit: field('percent'), burnRate: field(1), resetAt: field(new Date(NOW + 180_000).toISOString()),
     }] } };
     const { unmount } = render(<WorldLaneRows expanded snapshot={snapshot} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Show \d+ lanes with no usage reading yet$/ }));
     const provider = screen.getByRole('group', { name: 'Claude resources' });
     const row = within(provider).getByRole('button', { name: /Claude subscription/ });
     expect(within(provider).getAllByRole('button')).toHaveLength(2);
