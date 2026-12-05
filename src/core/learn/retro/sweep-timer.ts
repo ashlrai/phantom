@@ -26,8 +26,11 @@
  *     writes into a HOME that is about to go away.
  *   - OFF IN TESTS unless explicitly enabled (retroSweepTimerEnabled): vitest
  *     sets VITEST in every worker and every child it spawns.
- *   - NOT IN THE DAEMON. The daemon is Tier-1 and already busy; the sweep only
- *     reads what the daemon records, and Verse is where its output is read.
+ *   - VERSE-ONLY HERE. This timer stays in the console process (the daemon
+ *     is Tier-1 and already busy); the daemon schedules the same sweep
+ *     through learn/retro/sweep-sync.ts on the self-improvement off-tick
+ *     cadence, and the two coordinate through the shared retro-sweep.json
+ *     sweptAt freshness gate so they never double up.
  *
  * Kill switch: ASHLR_RETRO_SWEEP_TIMER=0. Budgets are the sweep's own
  * (≤ RETRO_SWEEP_MAX_NEW retros per sweep, RETRO_MODEL_CALLS_PER_DAY model

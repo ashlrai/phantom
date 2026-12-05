@@ -230,6 +230,7 @@ import {
   TICK_PHASE_SWAPOUT_SYNC_MS,
   TICK_PHASE_CI_BOUNDARY_SYNC_MS,
   TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS,
+  TICK_PHASE_RETRO_SWEEP_SYNC_MS,
   TICK_BUDGET_MS,
 } from './tick-phases.js';
 import { launchOffTickJob, cancelOffTickJobs, offTickJobsSnapshot } from './off-tick-jobs.js';
@@ -4959,6 +4960,23 @@ export async function tick(
           await syncJudgePlaybookLessons({ signal });
         }, { deadlineMs: TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       }
+      // Retro sweep + nightly retro producer: the sweep's only schedulers
+      // were the Verse console's hourly timer and the Lessons endpoints —
+      // all inside the console process — while the daemon is where its
+      // output is consumed (withApprovedKnowledge injects approved
+      // knowledge into every dispatched prompt). On a headless install
+      // nothing ran a sweep, so the learning pipeline starved behind a
+      // healthy-looking injection channel. The sync shares the sweep's
+      // freshness gate — a completed sweep under the hourly interval old,
+      // from any caller — so this job and the Verse timer coordinate
+      // through retro-sweep.json instead of doubling up; the nightly retro
+      // self-gates once per UTC night, the same ASHLR_RETRO_SWEEP_TIMER
+      // kill switch and test-runner default apply. Best-effort;
+      // launchOffTickJob keeps it single-flight.
+      launchOffTickJob('retro-sweep-sync', async signal => {
+        const { runRetroSweepSync } = await import('../learn/retro/sweep-sync.js');
+        await runRetroSweepSync({ cfg: liveCfg, signal });
+      }, { deadlineMs: TICK_PHASE_RETRO_SWEEP_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
     } else {
       await runPhase('reflection', TICK_PHASE_REFLECTION_MS, run);
     }

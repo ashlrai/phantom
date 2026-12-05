@@ -202,6 +202,17 @@ applies) gate each lesson, `addDelta`'s near-duplicate dedupe bumps hits
 on re-derived lessons, and the same pass runs the only `curate('judge')`
 call. It is best-effort, never throws, and writes only under the user's
 `~/.ashlr/vision` playbook store.
+A `retro-sweep-sync` off-tick job on the same `selfImprove` cadence runs the
+retro sweep and the nightly retro (`src/core/learn/retro/sweep-sync.ts`) —
+the producers whose only schedulers were the Verse console's hourly timer and
+the Lessons endpoints, all inside the console process, while the daemon is
+where approved knowledge is consumed at dispatch. The sync shares the sweep's
+freshness gate — a completed sweep younger than the hourly interval, stamped
+in `retro-sweep.json` by any caller — so it and the Verse timer interleave
+rather than double up, attempts the self-gated nightly retro every pass, and
+honors the same `ASHLR_RETRO_SWEEP_TIMER` kill switch and test-runner
+default. It is best-effort, never throws, and writes only under
+`~/.ashlr/learn/`.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;
@@ -287,6 +298,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `swapout-sync`   | 1 min            | `TICK_PHASE_SWAPOUT_SYNC_MS`; resident off-tick memstat → swapout-rate ledger feed |
 | `ci-boundary-sync` | 2 min          | `TICK_PHASE_CI_BOUNDARY_SYNC_MS`; resident off-tick gh → jobs.jsonl CI-boundary feed |
 | `judge-playbook-sync` | 1 min       | `TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS`; resident off-tick judge-trace → playbook lesson feed, acePlaybook-gated |
+| `retro-sweep-sync` | 5 min           | `TICK_PHASE_RETRO_SWEEP_SYNC_MS`; resident off-tick retro sweep + nightly retro, freshness-gated |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |
 | `capacity`       | 30 s             | `TICK_PHASE_CAPACITY_MS`; internally probed             |

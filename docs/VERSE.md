@@ -1207,8 +1207,11 @@ same numbers.
 **When sweeps run.** `ashlr verse` sweeps in the background: first 5 minutes
 after start, then hourly, skipping a tick while a sweep is running or when the
 last one is under 10 minutes old. It runs only on the live console (not with
-`--no-accounts`) and never in the daemon. `ASHLR_RETRO_SWEEP_TIMER=0` in the
-server's environment turns the timer off. Opening Lessons also starts a sweep
+`--no-accounts`). The daemon also schedules the same sweep on its
+self-improvement cadence (`retro-sweep-sync`), so headless installs learn too;
+the two share the `retro-sweep.json` freshness stamp and never double up.
+`ASHLR_RETRO_SWEEP_TIMER=0` in the environment turns background sweeping off
+everywhere. Opening Lessons also starts a sweep
 when the last one is over 10 minutes old, and **Sweep now** runs one
 immediately. Everything is stored under `~/.ashlr/learn/` (0700/0600), scrubbed
 of secrets, home paths and emails.
