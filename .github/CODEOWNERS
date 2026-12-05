@@ -902,6 +902,7 @@
 /test/improve-stuck-fixes-backlog.test.ts @masonwyatt23
 /test/improve-stuck-job-backlog.test.ts @masonwyatt23
 /test/improve-superseded-close-backlog.test.ts @masonwyatt23
+/test/improve-task-churn-backlog.test.ts @masonwyatt23
 /test/improve-teammate-inbox-backlog.test.ts @masonwyatt23
 /test/improve-telemetry-capture-backlog.test.ts @masonwyatt23
 /test/improve-telemetry-field-backlog.test.ts @masonwyatt23

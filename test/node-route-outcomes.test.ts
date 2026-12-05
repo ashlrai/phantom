@@ -32,6 +32,7 @@ const outcome = (job: string, lane: string | null, merged: boolean | null, rever
   spawned_recovery: null, spawned_recovery_child: null,
   merge_queue: null, cross_review: null, review_load: null,
   launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
+  task_hash: null, prompt_hash: null, base_sha: null, rebase_hash: null,
   passk: null,
 });
 

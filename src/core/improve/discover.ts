@@ -4045,6 +4045,29 @@
  *     signal identity so refreshes re-derive rather than twin, and
  *     items emit only for the fleet's own repository since the
  *     ledgers describe this install's dispatch machinery;
+ *   - the task-attempt churn evidence the outcome fold now carries:
+ *     dispatchd's claim_identity spreads launch_precheck's attempt
+ *     identity onto `claim` rows and empty-gate `skipped_empty`
+ *     declines — `task_hash` names the normalized task text alone
+ *     (job id, attrs, case and whitespace excluded), so re-cuts
+ *     under new job ids, re-routes across lanes and retries on newer
+ *     bases share one identity — and the fold keeps the newest
+ *     recognized value as router.outcome.v1
+ *     `task_hash`/`prompt_hash`/`base_sha`/`rebase_hash`, so "which
+ *     tasks keep consuming dispatch attempts without shipping"
+ *     finally has recorded evidence (taskChurnBacklogItems below).
+ *     A cell emits only at the feed's bars — >=4 recorded attempts
+ *     of one task_hash with >=3 recorded verdicts and no merge ever
+ *     produced (held or reverted), or >=2 standing reverts with no
+ *     held merge — jobs claimed only through a batch session record
+ *     no identity and join no cell (a recorded floor, never a
+ *     guessed grouping), merged:null unknowns never count, every
+ *     rate and mean stays null on a zero denominator, truncated
+ *     tails and degraded side ledgers are named as recorded floors,
+ *     item ids hash the (signal, task_hash) identity so refreshes
+ *     re-derive rather than twin, and items emit only for the
+ *     fleet's own repository since the ledgers describe this
+ *     install's dispatch machinery;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -4305,6 +4328,7 @@ import { frictionItemBacklogItems } from './friction-item-backlog.js';
 import { routerWeightBacklogItems } from './router-weights-backlog.js';
 import { batchAreaBacklogItems } from './batch-area-backlog.js';
 import { batchCohortBacklogItems } from './batch-cohort-backlog.js';
+import { taskChurnBacklogItems } from './task-churn-backlog.js';
 import { promptVariantBacklogItems } from './prompt-variant-backlog.js';
 import { stewardBacklogItems } from './steward-backlog.js';
 import { modelRadarRunBacklogItems } from './model-radar-run-backlog.js';
@@ -8449,6 +8473,30 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository since the ledgers describe this
   // install's dispatch machinery.
   await feed('batchCohortBacklogItems', () => batchCohortBacklogItems({ repo }));
+
+  // Task-attempt churn evidence (taskChurnBacklogItems below):
+  // dispatchd's claim_identity spreads launch_precheck's attempt
+  // identity onto claim rows and empty-gate skipped_empty declines —
+  // task_hash names the normalized task text alone, so re-cuts under
+  // new job ids, re-routes across lanes and retries on newer bases
+  // share one identity — and the outcome fold now carries it as
+  // router.outcome.v1 task_hash/prompt_hash/base_sha/rebase_hash,
+  // but until now no tally or feed ever grouped attempts by the task
+  // they were attempting, so "which tasks keep consuming dispatch
+  // attempts without shipping — legitimate hard work or machinery
+  // churn" stayed unanswerable as recorded evidence. A cell emits
+  // only at the feed's bars (>=4 attempts with >=3 recorded verdicts
+  // and no merge ever produced — held or reverted — or >=2 standing
+  // reverts with no held merge); jobs claimed only through a batch
+  // session record no identity and join no cell — a recorded floor,
+  // never a guessed grouping — merged:null unknowns never count,
+  // every rate and mean stays null on a zero denominator, truncated
+  // tails and degraded side ledgers are named as recorded floors,
+  // item ids hash the (signal, task_hash) identity so refreshes
+  // re-derive rather than twin, and items emit only for the fleet's
+  // own repository since the ledgers describe this install's
+  // dispatch machinery.
+  await feed('taskChurnBacklogItems', () => taskChurnBacklogItems({ repo }));
 
   // Prompt-variant promotion registry (~/.ashlr/eval/prompts/
   // promotions.json): gate-passed prompt-variant winners that

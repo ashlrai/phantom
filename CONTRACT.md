@@ -1072,7 +1072,30 @@ bounded `RQ-BATCH-`-prefixed identifier shape — a malformed value is
 skipped, never recorded raw. It stays `null` when no retained row
 tied the job to a batch session — unknown, not "no batch": unbatched
 work carries no receipt, and a member whose batch evidence aged out
-of the tail window reads the same. `sublane`, `ab` and `arm` are the
+of the tail window reads the same. `task_hash`, `prompt_hash`,
+`base_sha` and `rebase_hash` are the job's recorded attempt identity:
+dispatchd's `claim_identity` spreads launch_precheck's
+`attempt_identity`/`with_prompt` digests onto the job's `claim` row
+and the empty gate's `skipped_empty` decline (restock's own
+`skipped_empty` receipts and every other event carry none).
+`task_hash` is the sha256 of the normalized task text alone — job
+id, scheduling attrs, case and whitespace excluded — so a re-cut
+under a new job id, a re-route to another lane or a retry on a newer
+base keeps the same identity (the same key the empty gate's
+`task_empty_repeat_24h` count uses); `prompt_hash` is the whole
+prompt file's sha256; `base_sha` is the upstream base commit the
+identity was computed against; and `rebase_hash` is
+launch_precheck.request_hash's digest, recorded only on phantom
+`RQ-DRAIN-PHX-REB-*` rebase jobs. Each joins only in its bounded
+lowercase hex shape — exactly 64 hex chars for the three sha256
+digests, 40-64 for the object id — with the newest recognized value
+winning like `model`/`tier`: a row without the field or with a value
+outside the shape leaves the standing record, never recorded raw.
+Batch members' `batch_claim`/`task_outcome` rows carry no identity
+spread, so a job claimed only through its batch session reads null
+here — a recorded floor, never a guessed identity. All four stay
+`null` when no retained row recorded a bounded value — unknown,
+never "no task". `sublane`, `ab` and `arm` are the
 job's recorded dispatch-side labels: contrib/mac/dispatchd.py's
 `metric()` stamps them on every jobs.jsonl row it writes for the job —
 `sublane` the fleet's recorded sublane word (`fable` when the job's

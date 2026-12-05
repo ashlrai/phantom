@@ -50,7 +50,18 @@ import { prAreaLabel } from '../metrics/telemetry.js';
 // newest-explicit-wins: a solo `claim` or a null-bundle finish clears
 // an earlier membership, and the value joins only in the bounded
 // prefix-locked session-id shape, so batched and solo outcome mixes
-// can finally be compared on the same verdicts. The
+// can finally be compared on the same verdicts. The same claim-side
+// rows also carry the job's recorded attempt identity — dispatchd's
+// claim_identity spreads launch_precheck's `attempt_identity`/
+// `with_prompt` digests onto `claim` rows and the empty gate's
+// `skipped_empty` declines — which folds as task_hash/prompt_hash/
+// base_sha/rebase_hash newest-recognized-wins in bounded lowercase
+// hex shapes: task_hash names the normalized task text alone (job
+// id, attrs, case and whitespace excluded), so re-cuts under new job
+// ids and re-routes across lanes share one identity — the same key
+// the empty gate's task_empty_repeat_24h count uses — and the per-task
+// attempt history reaches router.outcome.v1 instead of stopping at
+// the per-job rows. The
 // ledgers are append-only and unbounded, so each
 // read retains a tail window: an oversized ledger reports truncated:true (or
 // spend_truncated/market_truncated for the joined sources) and folds only
@@ -1174,6 +1185,37 @@ export interface RouterOutcome {
   launch_peak_processes: number | null;
   launch_mean_cpu_pct: number | null;
   launch_peak_cpu_pct: number | null;
+  /**
+   * The job's recorded attempt identity — the `attempt_identity`/
+   * `with_prompt` spread contrib/mac/dispatchd.py's `claim_identity`
+   * stamps on the job's `claim` row and on the empty gate's
+   * `skipped_empty` decline (restock's own `skipped_empty` receipts
+   * and every other event carry none): `task_hash` is
+   * launch_precheck.task_hash's sha256 of the normalized task text —
+   * job id, scheduling attrs, case and whitespace excluded, so a
+   * re-cut under a new job id or a re-route to another lane keeps the
+   * same identity (the same key the empty gate's
+   * `task_empty_repeat_24h` count uses); `prompt_hash` is the whole
+   * prompt file's sha256; `base_sha` is the upstream base commit the
+   * identity was computed against (a git object id); and
+   * `rebase_hash` is launch_precheck.request_hash's digest, recorded
+   * only on phantom `RQ-DRAIN-PHX-REB-*` rebase jobs whose durable
+   * retry cap counts resolved claims under it. Each joins only in
+   * its bounded lowercase hex shape — exactly 64 hex chars for the
+   * three sha256 digests, 40-64 for the object id — with the newest
+   * recognized value winning like `model`/`tier`: a row without the
+   * field or with a value outside the shape leaves the standing
+   * record, never recorded raw. Batch members' `batch_claim`/
+   * `task_outcome` rows carry no identity spread, so a job claimed
+   * only through its batch session reads null here — a recorded
+   * floor, never a guessed identity. All four stay null when no
+   * retained row recorded a bounded value — unknown, never "no
+   * task".
+   */
+  task_hash: string | null;
+  prompt_hash: string | null;
+  base_sha: string | null;
+  rebase_hash: string | null;
   /** The lane+model's pass^k (passPowK) from the latest eval.lane-scores.v1 projection; null when unknown. */
   passk: number | null;
 }
@@ -1431,6 +1473,22 @@ const JOB_TAG = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const jobTag = (r: Row, key: string): string | null => {
   const v = str(r, key);
   return v !== null && JOB_TAG.test(v) ? v : null;
+};
+
+/**
+ * The recorded attempt-identity values — launch_precheck's sha256
+ * hexdigests (`task_hash`/`prompt_hash`/`rebase_hash`, exactly 64
+ * lowercase hex chars) and the git base object id (`base_sha`,
+ * 40-64 lowercase hex — sha1 or sha256 object ids). dispatchd's
+ * claim_identity spreads them onto claim and empty-gate
+ * skipped_empty rows; anything outside the shape is skipped, never
+ * recorded raw.
+ */
+const HEX_DIGEST = /^[0-9a-f]{64}$/;
+const GIT_OBJECT_ID = /^[0-9a-f]{40,64}$/;
+const hexField = (r: Row, key: string, shape: RegExp): string | null => {
+  const v = str(r, key);
+  return v !== null && shape.test(v) ? v : null;
 };
 
 function rewardForOutcome(
@@ -2287,6 +2345,7 @@ function foldRouterOutcomesWithCiCoverage(
       spawned_recovery: null, spawned_recovery_child: null,
       merge_queue: null, cross_review: null, review_load: null,
       launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
+      task_hash: null, prompt_hash: null, base_sha: null, rebase_hash: null,
       passk: null,
     };
     const lane = str(r, 'lane', 'pool', 'arm');
@@ -2298,6 +2357,15 @@ function foldRouterOutcomesWithCiCoverage(
     o.tier = str(r, 'tier') ?? o.tier;
     o.work_class = recordedWorkClass(str(r, 'work_class')) ?? o.work_class;
     o.repo = repoLabel(r) ?? o.repo;
+    // The claim's recorded attempt identity joins like the other
+    // newest-recognized scalars: claim and empty-gate skipped_empty
+    // rows carry the launch_precheck digests, every other event leaves
+    // the standing record, and a malformed value is skipped rather
+    // than recorded raw.
+    o.task_hash = hexField(r, 'task_hash', HEX_DIGEST) ?? o.task_hash;
+    o.prompt_hash = hexField(r, 'prompt_hash', HEX_DIGEST) ?? o.prompt_hash;
+    o.base_sha = hexField(r, 'base_sha', GIT_OBJECT_ID) ?? o.base_sha;
+    o.rebase_hash = hexField(r, 'rebase_hash', HEX_DIGEST) ?? o.rebase_hash;
     o.sublane = jobTag(r, 'sublane') ?? o.sublane;
     o.ab = jobTag(r, 'ab') ?? o.ab;
     // `arm` doubles as a lane alias in this dialect — the lane read tries
