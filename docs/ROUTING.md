@@ -762,6 +762,54 @@ retained window, not just the `--limit` page, and stays empty when
 no retained outcome carried a recorded tag — including when the
 tags ledger was not read, which leaves every `empty_tag` null
 (`empty_tag_state`/`empty_tag_truncated` report that coverage).
+The report's `provider_walls` block is the same rollup for the
+fleet's recorded provider-wall lane holds: `foldProviderWallOutcomes`
+(`src/core/router/provider-wall-outcomes.ts`) tallies every
+retained-window outcome per recorded (trigger, pattern) pair — an
+outcome joins a cell when `provider_wall_pattern` is non-null —
+reporting jobs, resolved, held and reverted merges, the held-merge
+rate, CI first-pass rate, mean `cost_usd` and mean `wall_s` figures,
+the recorded empty-finish verdict and `lane_known`, the count of
+holds whose recorded `provider_wall_lane` joined in the bounded
+lane-id shape, each rate over its own stated denominator. The wall
+is dispatchd's confirmed provider-wall verdict: the usage/quota and
+auth backoff scanners append one `autobackoff_hold` receipt through
+`metric()` when a finished run's log tail matched a provider error
+pattern and the lane was held — covering the auth walls the
+session-handoff advisory never sees and the usage walls whose hold
+landed where no advisory did. The fold derives `trigger` from the
+producer's mirrored pattern tables (`usage-limit` for the
+usage/quota family, `auth-failure` for the auth family, a recorded
+`auth_failures` count marking the auth streak holds outright), keeps
+the receipt's bounded `pattern` id as the signature and the held
+lane in the bounded lane-id shape; the newest recognized hold row
+replaces the triple wholesale, the helper-unavailable
+`autobackoff_skip`/`authbackoff_skip` receipts never join, and a
+pattern outside both tables still records its bounded id with
+trigger null — that cell's family reads null, unknown, never
+guessed. Cells key on the recorded (trigger, pattern) pair rather
+than the trigger alone because the same pattern id can record under
+either family (`claude_oauth_expired` sits in the producer's usage
+table yet a row carrying `auth_failures` derives `auth-failure`), so
+a dual-family pattern honestly occupies two cells. This is the
+per-wall outcome verdict no other surface shows: the per-job
+`provider_wall_*=` labels answer one job at a time, the weight
+fold's `provider_wall_triggers` tallies triggers only as per-group
+diagnostics and `unknown_provider_walls`/
+`unknown_provider_wall_triggers` count holds inside its
+unknown-outcome cohort, and the backoff backlogs turn recurring
+holds into queue items without joining outcomes — so which recorded
+provider walls precede held merges and first-pass CI, which precede
+work that never resolves or still finishes empty, and whether auth
+walls and usage walls carry different outcome profiles were
+unanswerable until now. The receipt is attempt evidence, not a
+terminal verdict, and a hold describes the job's newest recognized
+receipt — a job that recovered and merged still tallies, so
+`merge_rate` is the walled cohort's yield, correlation never a
+causal claim. Cells sort by jobs descending, then trigger
+(unresolved families last), then pattern and cap at 24; the block
+covers the whole retained window, not just the `--limit` page, and
+stays empty when no retained outcome carried a recorded hold.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
