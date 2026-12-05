@@ -126,6 +126,21 @@ describe('team protocol', () => {
     expect(acquireClaim(T, grok, { repo: 'ashlrai/phantom', branch: 'feat/x' }, 'docs').ok).toBe(true);
   });
 
+  it('wildcard team claim paths conflict through glob scope, not just literal prefix', () => {
+    // The coordination table reads a team path as a glob on top of its prefix
+    // coverage — `src/*` covers `src/foo` and everything beneath it — so the
+    // event-log check must reach the same verdict a bus `path:` glob would.
+    const a = acquireClaim(T, codex, { repo: 'ashlrai/phantom', branch: 'main', path: 'src/*' }, 'wildcard scope');
+    expect(a.ok).toBe(true);
+    const b = acquireClaim(T, grok, { repo: 'ashlrai/phantom', branch: 'main', path: 'src/foo/bar' }, 'nested path');
+    expect(b.ok).toBe(false);
+    if (!b.ok) expect(b.conflicts.map((c) => c.holder)).toContain(codex.id);
+    // A different branch narrows the claim away before paths are compared.
+    expect(acquireClaim(T, grok, { repo: 'ashlrai/phantom', branch: 'feat/x', path: 'src/foo/bar' }, 'other branch').ok).toBe(true);
+    // Disjoint wildcard scopes still coordinate independently.
+    expect(acquireClaim(T, grok, { repo: 'ashlrai/phantom', branch: 'main', path: 'docs/**' }, 'docs').ok).toBe(true);
+  });
+
   it('releases an acquired team claim by its owner', () => {
     const claim = acquireClaim(T, codex, { repo: 'ashlrai/phantom', branch: 'feat/release' }, 'round-trip');
     expect(claim.ok).toBe(true);

@@ -7,7 +7,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { lstatSync, mkdirSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
-import { claimsOverlap, type ClaimTarget } from '../teams/protocol.js';
+import type { ClaimTarget } from '../teams/protocol.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
@@ -165,6 +165,9 @@ function pathsOverlap(teamPath: string, glob: string): boolean {
   const sampleRepo = 'o/n';
   const leftKey = `path:${sampleRepo}:${left}`;
   const rightKey = `path:${sampleRepo}:${right}`;
+  // A team path claim keys cannot express — control characters or a glob
+  // over the 256-char bound — has unprovable coverage: err toward conflict.
+  if (!parseClaimKey(leftKey)) return true;
   // A team path is a prefix claim — `claimsOverlap` covers the path itself
   // and everything beneath it — whether or not it carries `*`/`?` filename
   // characters. The pair overlaps when the bus glob matches the bare path
@@ -184,12 +187,46 @@ function teamHitsKey(target: ClaimTarget, key: string): boolean {
   return false;
 }
 
+/**
+ * Team-vs-team overlap under the same scope rule the table applies
+ * team-vs-bus. A team path is a prefix claim that also reads `*`/`?` as glob
+ * wildcards — the reading `pathsOverlap` gives the team side against bus
+ * `path:` globs — so `src/*` conflicts with `src/foo/bar` exactly as it
+ * conflicts with `path:<repo>:src/foo/bar`. The literal prefix check runs
+ * first: it is the deterministic answer for wildcard-free paths and for
+ * prefix-related spellings, and its verdict is kept verbatim. Only when it
+ * clears and a wildcard remains does the glob scope check run — each side's
+ * scope is its glob matches plus each match's subtree, `path:<repo>:<path>`
+ * and `path:<repo>:<path>/**` under a sample repo, so the pair conflicts
+ * when any of the four glob intersections is non-empty. `..` segments make
+ * claim keys unparseable — coverage is unprovable — and an unparseable scope
+ * errs toward conflict, never toward a miss.
+ */
+export function teamTargetsOverlap(a: ClaimTarget, b: ClaimTarget): boolean {
+  if (a.repo.toLowerCase() !== b.repo.toLowerCase()) return false;
+  if (a.branch && b.branch && a.branch !== b.branch) return false;
+  if (!a.path || !b.path) return true;
+  const pa = normPath(a.path);
+  const pb = normPath(b.path);
+  if (pa === pb || pa.startsWith(`${pb}/`) || pb.startsWith(`${pa}/`) || pa === '' || pb === '') return true;
+  if (!/[*?]/.test(pa) && !/[*?]/.test(pb)) return false;
+  if (pa.split('/').includes('..') || pb.split('/').includes('..')) return true;
+  const sampleRepo = 'o/n';
+  const ka = `path:${sampleRepo}:${pa}`;
+  const kb = `path:${sampleRepo}:${pb}`;
+  if (!parseClaimKey(ka) || !parseClaimKey(kb)) return true;
+  return claimKeysOverlap(ka, kb) ||
+    claimKeysOverlap(ka, `${kb}/**`) ||
+    claimKeysOverlap(`${ka}/**`, kb) ||
+    claimKeysOverlap(`${ka}/**`, `${kb}/**`);
+}
+
 function overlapRows(a: OverlapRow, b: OverlapRow): boolean {
   if (!a.live || !b.live) return false;
   if (a.origin === 'team' && b.origin === 'team') {
     const left = teamTargetOf(a);
     const right = teamTargetOf(b);
-    return Boolean(left && right && claimsOverlap(left, right));
+    return Boolean(left && right && teamTargetsOverlap(left, right));
   }
   if (a.origin === 'team') {
     const target = teamTargetOf(a);

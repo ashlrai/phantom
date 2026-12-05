@@ -69,7 +69,10 @@ interface TeamEvent { v: 1; id: string /* <ms36>-<rand> */; ts: string; team: st
 | `context.added` | `{title, text, source, scope, tags}` | shared context entry with provenance |
 
 Claim overlap: same repo, and branches not different, and paths equal or
-prefix-related (a repo-wide claim blocks everything in that repo).
+prefix-related (a repo-wide claim blocks everything in that repo). A path
+carrying `*`/`?` keeps that prefix coverage and is also read as a glob — the
+same rule the coordination table applies against bus `path:` claims — so the
+answer can err toward a conflict, never toward a miss.
 
 Consequential actions (sandbox-first: everything else runs freely in the task worktree): `push-main, deploy, release, merge, rotate-secret,
 external-message, delete, spend`. Agents can request them; nobody can accept
