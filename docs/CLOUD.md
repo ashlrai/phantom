@@ -2440,7 +2440,13 @@ There are two ways to launch backlog items:
   `ci.medianDailyTtgSeconds` fields read stale or missing evidence between
   operator runs. The sync gates on the saved `generatedAt` stamp — a fresh
   file costs one small file read per tick and the full `gh` sweep runs
-  about once a day. The jobs never overlap themselves, and each
+  about once a day. `phm improve discover` also folds the same document
+  into self-improvement backlog items — a fleet repo whose recorded
+  red→green pairs show no measured recovery or a recovery past a day of
+  scheduled cycles, and a `generatedAt` stamp frozen past the sync's own
+  freshness floor — see
+  [core/improve/ci-metrics-backlog.ts](../src/core/improve/ci-metrics-backlog.ts).
+  The jobs never overlap themselves, and each
   distinct error is logged once.
 
 ---

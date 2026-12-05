@@ -169,6 +169,18 @@
  *     wrong, a rerun loop that cannot fire, and passes that keep dying
  *     mid-call become work instead of sitting in `phm ci reruns`, a
  *     report someone had to run;
+ *   - the CI turn-time metrics document: the
+ *     ~/.ashlr/ci-metrics.json CiMetrics record computeDailyTtgS and
+ *     mergeCiMetrics rebuild from each fleet repo's red→green 'CI'
+ *     schedule-run pairs — a repo whose reds never produced a measured
+ *     recovery, a newest pair that took over a day of scheduled cycles,
+ *     and a generatedAt stamp frozen past the sync's own freshness
+ *     floor (ciMetricsBacklogItems below). Until now the file's only
+ *     consumers were point-in-time surfaces — the world model's
+ *     ci.repos / ci.medianDailyTtgSeconds projection and the
+ *     `phm ci-metrics` report — so master CI that keeps failing to
+ *     return to green, or a sync that stopped refreshing, never became
+ *     work;
  *   - the lost-launch report's corroborated losses: launches whose
  *     <ID>.launch first line records the launcher dying, or launches with
  *     no finish/publish row and no open run marker once the grace passed,
@@ -4046,6 +4058,7 @@ import { cutoffCaptureBacklogItems } from './cutoff-capture-backlog.js';
 import { ideationOutcomeBacklogItems } from './ideation-outcome-backlog.js';
 import { ideationTickBacklogItems } from './ideation-tick-backlog.js';
 import { ciRerunBacklogItems } from './ci-rerun-backlog.js';
+import { ciMetricsBacklogItems } from './ci-metrics-backlog.js';
 import { lostLaunchBacklogItems } from './lost-launch-backlog.js';
 import { claudeRecoveryBacklogItems } from './claude-recovery-backlog.js';
 import { memoryBacklogItems } from './memory-backlog.js';
@@ -4704,6 +4717,26 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the recurring bar inside the journal's own 7-day window and only for
   // the repository the rows name.
   await feed('ciRerunBacklogItems', () => ciRerunBacklogItems({ repo }));
+
+  // CI turn-time metrics document: the ~/.ashlr/ci-metrics.json
+  // CiMetrics record the scheduled syncCiMetrics leg and the manual
+  // `phm ci-metrics` verb keep fresh — per fleet repo the newest
+  // measured red→green daily-CI pair's seconds, the newest red and
+  // green run ids, and the document's own generatedAt stamp. Until now
+  // the file's only consumers were point-in-time surfaces — the world
+  // model's ci.repos / ci.medianDailyTtgSeconds projection and the
+  // `phm ci-metrics` report — so a repo whose scheduled daily CI reds
+  // never produced a measured recovery (daily_ttg_s null beside a
+  // recorded lastRedRunId), a newest pair that took over a day of
+  // scheduled cycles, and a generatedAt frozen past the sync's own
+  // freshness floor never became work. The feed reads the document
+  // once through the writer's own capped contract-checked reader; a
+  // missing or off-contract file is unknown and yields no items, a
+  // stale or future-dated stamp suppresses the per-repo cells and
+  // emits only the stale item, entries fold only for current
+  // FLEET_REPOS members, and every cell emits only for the fleet's own
+  // repository.
+  await feed('ciMetricsBacklogItems', () => ciMetricsBacklogItems({ repo }));
 
   // Lost launches: the `phm jobs lost` report's corroborated losses —
   // launches whose .launch first line records the launcher dying, or
