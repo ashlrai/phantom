@@ -724,6 +724,44 @@ recurring reverted merges). Cells sort by jobs descending then
 `area` and cap at 64; the block covers the whole retained window,
 not just the `--limit` page, and stays empty when no retained
 outcome carried a recorded area.
+The report's `empty_tags` block is the same rollup for the fleet's
+recorded empty-job WHY tag: `foldEmptyTagOutcomes`
+(`src/core/router/empty-tag-outcomes.ts`) tallies every
+retained-window outcome per recorded `empty_tag` — an outcome joins
+a cell when `empty_tag` is non-null — reporting jobs, resolved,
+held and reverted merges, the held-merge rate, CI first-pass rate,
+mean `cost_usd` and mean `wall_s` figures, plus the recorded
+empty-finish verdict, each over its own stated denominator. The tag
+is the fleet's post-hoc diagnosis of an empty episode the job
+experienced: the daemon's `empty-tag-sync` off-tick job and `phm
+jobs empty --record` append `job.empty-tag.v1` rows to
+`metrics/empty-tags.jsonl` classifying each job's newest in-window
+empty finish from its log tail into the closed five-tag vocabulary
+(`already_done` — the work was already on master or a duplicate,
+`pool_cap` — a model limit or quota wall, `blocked` — a missing
+file, tool or permission, `no_change_needed`, `unknown` — the
+classifier's own could-not-classify bucket;
+src/core/fleet/empty-tags.ts). The tag attaches regardless of the
+job's standing finish verdict and is written once per job, never
+removed — so a job tagged `pool_cap` that later retried into a
+merge still tallies, `merge_rate` carrying the diagnosed-episode
+cohort's realized yield while `empty_rate` carries the share still
+standing empty. This is the classifier-calibration verdict no
+other surface shows: the per-job `empty_tag=` label answers one
+job at a time, the weight fold's `unknown_empty_tags` diagnostic
+tallies tags only inside its unknown-outcome cohort to explain
+unresolved jobs rather than score the classifier, and the
+empty-tag improvement backlog turns recurring tags into queue
+items over a 72-hour window without joining outcomes — so which
+diagnosed empty causes precede held merges and first-pass CI,
+which precede work that never resolves or stays empty, and
+whether the `unknown` bucket hides the same outcome profile as
+the named causes were unanswerable until now. Cells sort by jobs
+descending then tag and cap at 16; the block covers the whole
+retained window, not just the `--limit` page, and stays empty when
+no retained outcome carried a recorded tag — including when the
+tags ledger was not read, which leaves every `empty_tag` null
+(`empty_tag_state`/`empty_tag_truncated` report that coverage).
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
