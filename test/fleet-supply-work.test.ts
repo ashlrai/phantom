@@ -202,6 +202,7 @@ describe('fleet supply work', () => {
       inFlight: { issue: number; prs: number[]; claimActivity?: string }[];
       mergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
       mergedRefsUnknown: number[];
+      flagged: { issue: number; assigned?: true; locked?: true; triageHold?: string[]; notWorkable?: string[] }[];
     } };
   };
 
@@ -833,6 +834,168 @@ describe('fleet supply work', () => {
       // timeline read returned, so the marks are a lower bound, not a miss.
       expect(text).toContain('timelines: 1 (partial)');
       expect(text).toContain('landed-work marks and demotions are a lower bound');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('ranks tracker-flagged candidates behind clean and landed supply and notes emitted flagged lines', () => {
+    // The same vetting marks --contributor reports: an assigned, locked,
+    // triage-held or not-workable-labelled issue is weaker supply — the
+    // marks can be stale, so planSupply demotes rather than drops, trailing
+    // even possibly-landed work, and an emitted flagged line carries the
+    // verify-first note naming the marks.
+    const { lines, promoted } = planSupply([
+      { title: 'Flagged starter work', source: 'GitHub issue #1', labels: ['good first issue'], assigned: true },
+      { title: 'Clean ordinary work', source: 'GitHub issue #2' },
+      { title: 'Landed ordinary work', source: 'GitHub issue #3', landedRefs: [9001] },
+      { title: 'Clean starter work', source: 'GitHub issue #4', labels: ['good first issue'] },
+      { title: 'Flagged held work', source: 'GitHub issue #5', labels: ['agent-ready', 'needs-info'] },
+      { title: 'Flagged unworkable work', source: 'GitHub issue #6', labels: ['wontfix'] },
+      { title: 'Flagged landed work', source: 'GitHub issue #7', locked: true, landedRefs: [9002] },
+    ], '', 'codex-personal', 7);
+    expect(lines).toHaveLength(7);
+    // Clean tier keeps starter-first order, then landed, then flagged —
+    // and a flagged+landed candidate lands in the flagged tier, the
+    // strongest doubt winning the partition.
+    const order = ['Clean starter work', 'Clean ordinary work', 'Landed ordinary work',
+      'Flagged starter work', 'Flagged held work', 'Flagged unworkable work', 'Flagged landed work'];
+    const positions = order.map(title => lines.findIndex(l => l.includes(title)));
+    expect(positions.every((p, i) => p >= 0 && (i === 0 || p > positions[i - 1]!))).toBe(true);
+    // Both emitted starter lines count as promoted — the mark still reached
+    // the page inside its tier.
+    expect(promoted).toBe(2);
+    // Only flagged lines carry the vetting note, naming the marks to verify.
+    expect(lines[0]).not.toContain('vetting marks');
+    expect(lines[1]).not.toContain('vetting marks');
+    expect(lines[2]).not.toContain('vetting marks');
+    expect(lines[3]).toContain('tracker vetting marks (assigned on the tracker)');
+    expect(lines[3]).toContain('verify the issue is still open, unowned and workable');
+    expect(lines[4]).toContain('triage hold: needs-info');
+    expect(lines[5]).toContain('not workable: wontfix');
+    // A flagged+landed line carries both notes — the merged-PR evidence and
+    // the vetting marks are independent doubts.
+    expect(lines[6]).toContain('merged pull request #9002 referenced this issue');
+    expect(lines[6]).toContain('conversation locked');
+    // The bound applies after the flagged demotion: flagged supply fills
+    // the page only once clean and landed candidates are exhausted.
+    const bounded = planSupply([
+      { title: 'Flagged work', source: 'GitHub issue #8', assigned: true },
+      { title: 'First clean', source: 'GitHub issue #9' },
+      { title: 'Second clean', source: 'GitHub issue #10' },
+    ], '', 'codex-personal', 2);
+    expect(bounded.lines).toHaveLength(2);
+    expect(bounded.lines.some(l => l.includes('Flagged work'))).toBe(false);
+    // Absent or negative-only fields flag nothing: a candidate with no
+    // marks stays clean and unnoted, the same unknown-stays-unknown rule.
+    const clean = planSupply([
+      { title: 'No marks', source: 'GitHub issue #11' },
+      { title: 'Negative marks', source: 'GitHub issue #12', assigned: false, locked: false, labels: ['agent-ready'] },
+    ], '', 'codex-personal', 5);
+    expect(clean.lines.join('\n')).not.toContain('vetting marks');
+  });
+
+  it('demotes tracker-flagged issue candidates and names them under flagged', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const issueCandidate = (n: number, title: string, extra?: { assigned?: boolean; locked?: boolean; labels?: string[] }) => ({
+        title, source: `GitHub issue #${n}`, dataClass: 'public' as const, ...extra,
+        guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+      });
+      const { code, report } = await runSupply({
+        ...supplyDeps(root),
+        // No checkout-local candidates: the five issue candidates alone
+        // fill the page, so every flagged line emits with its note.
+        readRoadmap: async () => [],
+        readIssues: async () => [
+          issueCandidate(8582, 'Assigned work', { assigned: true }),
+          issueCandidate(8583, 'Clean ordinary work'),
+          issueCandidate(8584, 'Held work', { labels: ['agent-ready', 'needs-triage'] }),
+          issueCandidate(8585, 'Unworkable work', { labels: ['question'] }),
+          issueCandidate(8586, 'Locked work', { locked: true }),
+        ],
+      });
+      expect(code).toBe(0);
+      // Every checked issue candidate's marks are named under flagged —
+      // sorted by issue, in the contributor items' field vocabulary —
+      // whether or not the page bound kept its line off the list.
+      expect(report.flagged).toEqual([
+        { issue: 8582, assigned: true },
+        { issue: 8584, triageHold: ['needs-triage'] },
+        { issue: 8585, notWorkable: ['question'] },
+        { issue: 8586, locked: true },
+      ]);
+      // The flagged candidates demote behind the clean one: the clean line
+      // emits first and every flagged line carries its verify-first note —
+      // suggested, never dropped.
+      const cleanAt = report.lines.findIndex(l => l.includes('Clean ordinary work'));
+      expect(cleanAt).toBe(0);
+      for (const title of ['Assigned work', 'Held work', 'Unworkable work', 'Locked work']) {
+        const at = report.lines.findIndex(l => l.includes(title));
+        expect(at).toBeGreaterThan(cleanAt);
+        expect(report.lines[at]).toContain('tracker vetting marks');
+        expect(report.lines[at]).toContain('verify the issue is still open, unowned and workable');
+      }
+      expect(report.lines.find(l => l.includes('Assigned work'))).toContain('assigned on the tracker');
+      expect(report.lines.find(l => l.includes('Held work'))).toContain('triage hold: needs-triage');
+      expect(report.lines.find(l => l.includes('Unworkable work'))).toContain('not workable: question');
+      expect(report.lines.find(l => l.includes('Locked work'))).toContain('conversation locked');
+      // The clean line carries no note.
+      expect(report.lines[cleanAt]).not.toContain('vetting marks');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('keeps an in-flight claim ahead of the flagged demotion and never double-names it', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const { code, report } = await runSupply({
+        ...supplyDeps(root),
+        readIssues: async () => [
+          { title: 'Claimed and assigned work', source: 'GitHub issue #8585', dataClass: 'public' as const, assigned: true,
+            guidance: 'Reference "Fixes #8585" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+          { title: 'Held work', source: 'GitHub issue #8586', dataClass: 'public' as const, labels: ['needs-info'],
+            guidance: 'Reference "Fixes #8586" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+        ],
+        readPrRefs: async () => ({ scanned: 1, refs: new Map<number, readonly number[]>([[8585, [12001]]]) }),
+      });
+      expect(code).toBe(0);
+      // The open-PR claim excludes the candidate before the flagged check
+      // runs: it is named under inFlight only, never suggested and never
+      // double-reported as flagged — claimed work is not open supply.
+      expect(report.inFlight).toEqual([{ issue: 8585, prs: [12001] }]);
+      expect(report.flagged).toEqual([{ issue: 8586, triageHold: ['needs-info'] }]);
+      expect(report.lines.some(l => l.includes('Claimed and assigned work'))).toBe(false);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('prints the flagged demotion notice once in text mode', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const out: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+      expect(await cmdFleetSupplyWork(['--lane', 'codex-personal', '--n', '5'], {
+        ...supplyDeps(root),
+        readIssues: async () => [
+          { title: 'Assigned work', source: 'GitHub issue #8582', dataClass: 'public' as const, assigned: true,
+            guidance: 'Reference "Fixes #8582" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+          { title: 'Unworkable work', source: 'GitHub issue #8583', dataClass: 'public' as const, labels: ['wontfix'],
+            guidance: 'Reference "Fixes #8583" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+        ],
+      })).toBe(0);
+      const text = out.join('\n');
+      // The flagged candidate's own line carries the verify-first note
+      // naming the marks — the instruction reaches the worker in-band.
+      expect(text).toContain('tracker vetting marks (assigned on the tracker)');
+      expect(text).toContain('not workable: wontfix');
+      // The demotion is named once, like the other vetting notices, with
+      // each issue's marks spelled out.
+      expect(text.match(/Tracker-flagged supply ranks last/g)).toHaveLength(1);
+      expect(text).toContain('issue #8582 (assigned on the tracker)');
+      expect(text).toContain('issue #8583 (not workable: wontfix)');
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 

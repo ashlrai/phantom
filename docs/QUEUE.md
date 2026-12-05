@@ -1835,6 +1835,24 @@ checked issues whose timeline did not complete, so an absent `mergedRefs`
 entry is an unrun check, never a verified-clean one. Text mode names the
 landed set once when the check finds merged references and the incomplete
 checks once, beside the in-flight skip notice.
+The same tracker vetting marks `--contributor` reports also vet the lane
+suggestions, here as a ranking verdict rather than a per-item caveat: an
+issue the tracker has assigned, whose conversation is locked, or that
+carries a triage-hold label (`needs-info`, `needs-triage`) or a
+not-workable label (`duplicate`, `invalid`, `question`, `wontfix`) beside
+its supply label may be owned, frozen, not ready or already judged
+unpickable — possibly-stale marks, so flagged candidates demote rather
+than drop, trailing even possibly-landed supply as the strongest doubt
+the scan carries short of an open closing claim. An emitted flagged line
+appends a verify-first note naming the marks to check — the issue may
+have been assigned, re-triaged or closed-out since the labels were read —
+and the report's `flagged` names every checked issue candidate carrying
+marks as `{issue, assigned?, locked?, triageHold?, notWorkable?}` entries,
+the same field vocabulary the contributor items use, sorted by issue, so
+the held-back doubt stays visible for candidates the page bound kept off
+the list. Text mode names the flagged set once beside the other vetting
+notices. Checkout-local candidates never flag — they carry no tracker
+row.
 Lines suggested from open issues carry `data_class=public` in their attrs:
 the issue text is public tracker data, so the suggestion arrives classified
 for the public contributor path, which fails closed on unclassified work.
@@ -1848,13 +1866,15 @@ improve loop's issue prompts already use — so a merged pull request closes
 the issue on merge instead of leaving completed work listed as open supply.
 The suggestion order is ranked before the bound: landed candidates —
 issue work the timeline check found a merged pull request referencing —
-trail every verified-clean candidate regardless of marks, and within each
-of those two tiers a candidate whose issue carries the maintainer's
+trail every verified-clean candidate regardless of marks, tracker-flagged
+candidates trail both tiers, and within each of those three tiers a
+candidate whose issue carries the maintainer's
 `good first issue` label — the small, well-scoped starter mark — is
 suggested ahead of the tier's other candidates, which keep scan order
 behind it, so bounded starter work is not crowded off the page by tracker
-rank and possibly-landed work never leads it; text mode names the landed
-ranking once when the check finds merged references and the starter
+rank and possibly-landed or tracker-flagged work never leads it; text mode names the landed
+ranking once when the check finds merged references, the flagged set
+once when any candidate carries vetting marks, and the starter
 ranking once when an emitted line carries the mark, and the JSON report
 counts the starter lines under `promoted` (zero when every marked
 candidate was already queued or deduped away). Checkout-local suggestions
