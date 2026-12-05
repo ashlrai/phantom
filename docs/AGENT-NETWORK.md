@@ -431,8 +431,10 @@ are refused. Spending stays with each member; nothing here changes billing.
   the leader fix when the host likely changed. The
   record lands in `~/.ashlr/org/joins/`; copy another machine's record there to count it.
   The reply's `next` (and the text output's last line) names that copy step with the
-  record file's path, so a `--json` consumer gets the delivery instruction without
-  re-running in text mode. A record that does not match the join schema is ignored — it opts nothing in.
+  record file's path and the leader's declared machine(s) — resolved from org.toml,
+  host included when declared — so a `--json` consumer gets the delivery instruction,
+  destination computer included, without re-running in text mode or looking the
+  leader's machine ids up in the file. A record that does not match the join schema is ignored — it opts nothing in.
   Re-running join replaces the machine's whole record, so a lane you stop naming drops
   to zero — the output lists each dropped lane (`droppedLanes` under `--json`) and how
   to restore it, so a share tweak never silently starves a lane. The reply also lists
