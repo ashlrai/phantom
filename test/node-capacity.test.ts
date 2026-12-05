@@ -4,7 +4,7 @@ import { platform, tmpdir, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { assessNodeCapacity, availableMemoryBytes, nodeRamSlots, packRamBytes, readNodeCapacity, sampleHostStats, shareNodeCapacity } from '../src/core/drive/nodes/capacity.js';
+import { allocatableMemoryHeadroom, allocatableMemoryPercent, assessNodeCapacity, availableMemoryBytes, nodeRamSlots, packRamBytes, readNodeCapacity, sampleHostStats, shareNodeCapacity } from '../src/core/drive/nodes/capacity.js';
 import { isHostStats } from '../src/core/drive/nodes/state.js';
 import { HostSlots } from '../src/core/drive/nodes/host-slots.js';
 import { readMacHostHeadroom, type HostHeadroom } from '../src/core/run/host-headroom.js';
@@ -243,6 +243,49 @@ describe('host stats available memory', () => {
     expect(isHostStats(stats)).toBe(true);
     const expected = availableMemoryBytes(os, stats.ramTotal, deps);
     if (expected !== null) expect(stats.ramTotal - stats.ramUsed).toBe(expected);
+  });
+});
+
+describe('allocatable memory share for contributor reporting', () => {
+  it('reports the macOS memory_pressure percentage, not the unallocated page count', () => {
+    // The admission headroom reading's freePercent counts only unallocated +
+    // speculative vm_stat pages — near zero on a healthy Mac — while the
+    // allocatable share memory_pressure reports counts reclaimable pages. The
+    // contributor surfaces must publish the latter, the same figure
+    // `phm node capacity` writes as mem_free.free_percent.
+    const readCommand = vi.fn(() => 'System-wide memory free percentage: 49%\n');
+    expect(allocatableMemoryPercent('darwin', 8 * GIB, { readCommand })).toBeCloseTo(49, 5);
+    expect(readCommand).toHaveBeenCalledWith('/usr/bin/memory_pressure', ['-Q']);
+  });
+  it('reads the Linux MemAvailable share and stays unknown without a reader', () => {
+    const meminfo = 'MemTotal:        8388608 kB\nMemAvailable:   4194304 kB\nSwapTotal:        1048576 kB\nSwapFree:          524288 kB\n';
+    expect(allocatableMemoryPercent('linux', 8 * GIB, { readFile: () => meminfo })).toBeCloseTo(50, 5);
+    for (const os of ['win32', 'freebsd']) expect(allocatableMemoryPercent(os, 8 * GIB)).toBeNull();
+    for (const total of [0, -1, NaN]) expect(allocatableMemoryPercent('darwin', total)).toBeNull();
+    expect(allocatableMemoryPercent('darwin', 8 * GIB, { readCommand: () => { throw new Error('x'); } })).toBeNull();
+  });
+  it('re-sources a headroom reading freePercent to the allocatable share', () => {
+    // Admission telemetry says 8% unallocated+speculative at normal pressure;
+    // the allocatable share probe says 49%. The reported reading keeps the
+    // pressure level and swap but publishes the allocatable figure — the
+    // verdict still gates on pressureLevel, never this percentage.
+    const headroom: HostHeadroom = { freePercent: 8, swapGb: 1.5, pressureLevel: 1 };
+    const read = vi.fn(() => headroom);
+    const out = allocatableMemoryHeadroom(read, 'darwin', 8 * GIB,
+      { readCommand: () => 'System-wide memory free percentage: 49%\n' });
+    expect(out).not.toBeNull();
+    expect(out!.freePercent).toBeCloseTo(49, 5);
+    expect(out!.swapGb).toBe(1.5);
+    expect(out!.pressureLevel).toBe(1);
+    expect(read).toHaveBeenCalledOnce();
+  });
+  it('keeps the headroom freePercent when no allocatable reader exists', () => {
+    // Windows has no allocatableMemoryBytes reader, but its headroom
+    // freePercent already is the AvailableMBytes allocatable share — the
+    // reading passes through unchanged rather than fabricating a share.
+    const headroom: HostHeadroom = { freePercent: 61, swapGb: 0, pressureLevel: 1 };
+    expect(allocatableMemoryHeadroom(() => headroom, 'win32', 8 * GIB)).toEqual(headroom);
+    expect(allocatableMemoryHeadroom(() => null, 'darwin', 8 * GIB)).toBeNull();
   });
 });
 

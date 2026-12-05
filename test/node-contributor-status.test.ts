@@ -1687,7 +1687,7 @@ describe('phm node contributor status reads the local registry', () => {
 
   it('defaults memory to the real platform headroom probe on status', async () => {
     // No memory seam: probeMemoryHeadroom reads this host's real telemetry
-    // through readPlatformHostHeadroom — relocated HOME does not move it,
+    // through allocatableMemoryHeadroom — relocated HOME does not move it,
     // so the verdict is always present, never an 'unknown' the field
     // cannot carry: a real reading or the measured-unknown nulls.
     const lines: string[] = [];

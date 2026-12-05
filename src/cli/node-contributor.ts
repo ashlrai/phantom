@@ -5,7 +5,8 @@ import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalNodes, contributorMemory, contributorNextStep, contributorNodeDrift, contributorOriginSync, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorPnpmVerdict, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
-import { readPlatformHostHeadroom, type HostHeadroom } from '../core/run/host-headroom.js';
+import type { HostHeadroom } from '../core/run/host-headroom.js';
+import { allocatableMemoryHeadroom } from '../core/drive/nodes/capacity.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
@@ -383,8 +384,8 @@ export interface ContributorDeps {
    *  could not be read; contributorMemory projects it through the pool's
    *  own assessHostHeadroom floor to the {freePercent, pressureLevel,
    *  verdict} field. Default: probeMemoryHeadroom —
-   *  readPlatformHostHeadroom, the same reader `phm node capacity`'s
-   *  memory leg pays. Status-only: join and leave never run it. */
+   *  allocatableMemoryHeadroom, the allocatable-share reading `phm node
+   *  capacity` publishes. Status-only: join and leave never run it. */
   memory?: () => HostHeadroom | null;
 }
 
@@ -1618,21 +1619,22 @@ function probeDiskFree(): number | null {
 }
 
 /** status's memory probe: the platform memory-headroom reading — the
- *  allocatable share, used swap and the pressure level — from the same
- *  readPlatformHostHeadroom reader `phm node capacity`'s memory leg pays
+ *  allocatable share, used swap and the pressure level — reported through
+ *  allocatableMemoryHeadroom, which re-sources freePercent to the same
+ *  allocatable figure `phm node capacity` publishes (the admission reading's
+ *  own freePercent counts only unallocated+speculative pages on macOS and
+ *  reads near zero on a healthy Mac). pressureLevel, swapGb and the
+ *  assessHostHeadroom verdict are unchanged — admission gates on the kernel
+ *  pressure level, never this percentage. The platform readers
  *  (macOS vm_stat + memorystatus pressure level, Linux /proc/meminfo +
  *  /proc/pressure/memory, Windows CIM commit telemetry; a platform with no
- *  reader returns null). Every other status verdict can pass on a machine
- *  whose RAM is exhausted, and above the pool's admission floor a joined
- *  node would hold 'memory-pressure' on its next capacity sample anyway —
- *  the readiness read names the headroom before `npm ci`, a test run or
- *  verify-changed.mjs thrashes or dies. Each platform reader already
- *  degrades its own failures to null — telemetry that cannot be read is
+ *  reader returns null) each degrade their own failures to null — telemetry
+ *  that cannot be read is
  *  unknown, never a guessed verdict; the outer catch keeps a reader that
  *  throws inside the same contract. Status-only: join and leave never run
  *  it. */
 function probeMemoryHeadroom(): HostHeadroom | null {
-  try { return readPlatformHostHeadroom(); } catch { return null; }
+  try { return allocatableMemoryHeadroom(); } catch { return null; }
 }
 
 /** status's runtime clause: the Node.js floor is the one prerequisite no

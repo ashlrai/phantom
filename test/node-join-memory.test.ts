@@ -6,7 +6,8 @@
  * capacity` already name and a joined node would otherwise discover only when
  * its next capacity sample held 'memory-pressure'. The reply now carries
  * `memory` — the same {freePercent, pressureLevel, verdict} shape contributor
- * status emits — measured once at join through readPlatformHostHeadroom,
+ * status emits — measured once at join through allocatableMemoryHeadroom (the
+ * allocatable share `phm node capacity` publishes),
  * projected through contributorMemory (the pool's own assessHostHeadroom
  * floor) so unreadable telemetry reports 'unknown', never a guessed number.
  */
@@ -97,7 +98,7 @@ describe('standalone join memory verdict', () => {
     const lines = capture();
     try {
       const store = new MemoryStore();
-      // No memoryHeadroom: the reply pays the same readPlatformHostHeadroom
+      // No memoryHeadroom: the reply pays the same allocatableMemoryHeadroom
       // read contributor status runs. The verdict is machine-dependent —
       // assert only that the field is present with a well-formed verdict,
       // never a specific number.

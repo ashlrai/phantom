@@ -1341,11 +1341,16 @@ export function contributorDisk(freeBytes: number | null): ContributorDisk {
  *  pays before advertising slots — pressureLevel 1 (normal) admits, 2
  *  (warning) and 4 (critical) hold, and a reading the platform cannot
  *  supply or that fails validation is 'unmeasured', never wrongly ready.
- *  `freePercent` is the allocatable share the platform reports (macOS
- *  unallocated-plus-speculative, Linux MemAvailable, Windows
+ *  `freePercent` is the allocatable share of physical RAM the platform
+ *  reports — the same figure `phm node capacity` publishes as
+ *  `mem_free.free_percent`: macOS `memory_pressure`'s free percentage
+ *  (which counts reclaimable pages), Linux MemAvailable, Windows
  *  AvailableMBytes — each the honest "available to new work" figure its
- *  OS defines) and
- *  `pressureLevel` the held level verbatim; both are null when the
+ *  OS defines. It is deliberately NOT the admission headroom reading's own
+ *  `freePercent`, which on macOS counts only unallocated+speculative pages
+ *  and reads near zero on a healthy Mac; the CLI's allocatable headroom
+ *  probe re-sources it before this projection runs. `pressureLevel` is the
+ *  held level verbatim; both are null when the
  *  measurement could not run — unknown stays unknown, never a guessed
  *  verdict and never a fabricated percentage. */
 export type ContributorMemoryVerdict = 'ok' | 'pressure' | 'unknown';
@@ -1356,7 +1361,7 @@ export interface ContributorMemory {
 }
 
 /** Project a platform headroom reading to status's memory verdict. Pure —
- *  the CLI supplies the readPlatformHostHeadroom reading (or null when the
+ *  the CLI supplies the allocatable headroom reading (or null when the
  *  platform has no reader or the probe could not run); assessHostHeadroom
  *  applies the pool's own validation and admission floor so the verdict
  *  can never drift from what a joined node's capacity sample would hold. */
