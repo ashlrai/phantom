@@ -1043,6 +1043,10 @@ export function agentDocsText(): string {
   lines.push('`imessage-acks` fixed-code path states and bounded ack tail');
   lines.push('over MCP; read-only, server-owned runs root, acks take only');
   lines.push('limit, receipts never prove delivery.');
+  lines.push('Comms Slack evidence: ashlr_comms_slack_evidence — the durable');
+  lines.push('per-thread Slack evidence bundle (`phm fleet slack-evidence`/');
+  lines.push('`fleet_slack_evidence`) over MCP; read-only, server-owned roots,');
+  lines.push('sent receipts never prove delivery.');
   lines.push('Comms status: ashlr_comms_status — the owner comms status read');
   lines.push('(`phm comms status`/`fleet_comms_status`) over MCP; read-only,');
   lines.push('no arguments, unknown stays unknown.');

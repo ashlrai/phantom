@@ -417,6 +417,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_comms_slack_evidence",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_forum",
       "safety": "read",
     },
@@ -3214,6 +3218,38 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_comms_imessage_acks",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "channelId": {
+          "description": "<description>",
+          "pattern": "^[CDG][A-Z0-9]{2,32}$",
+          "type": "string",
+        },
+        "maxAgeSeconds": {
+          "description": "<description>",
+          "minimum": 1,
+          "type": "integer",
+        },
+        "messageTs": {
+          "description": "<description>",
+          "pattern": "^\\d{1,20}\\.\\d{1,10}$",
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "pattern": "^\\d{1,20}\\.\\d{1,10}$",
+          "type": "string",
+        },
+      },
+      "required": [
+        "thread",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_comms_slack_evidence",
   },
   {
     "inputSchema": {
