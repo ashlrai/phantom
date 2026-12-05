@@ -24,15 +24,18 @@ export function significance(pr: PrRef): number {
 /**
  * 0..1. Lightweight and non-blocking: only real regressions lower it
  * (follow-up fixes, reverts). CI retries and review comments are normal
- * iteration and are not penalized; first-try green and coverage gains add a
- * small bonus. Ratings (async, sampled) blend in when present.
+ * iteration and are not penalized; first-try green adds a small bonus.
+ * Ratings (async, sampled) blend in when present. coverageDelta stays an
+ * accepted optional PrRef field but carries no scored term: no coverage
+ * evidence source feeds the journal, so a term here could never fire —
+ * the dead scored schema the field-level backlog feed documented was
+ * retired rather than left waiting on a producer that cannot exist.
  */
 export function quality(pr: PrRef, ratings: number[] = [], reverted = false): number {
   if (reverted) return 0;
   let q = 0.75;
   if (pr.ciPassedFirstTry === true) q += 0.1;
   q -= Math.min(0.5, (pr.followUpFixes ?? 0) * 0.15);
-  q += Math.max(0, Math.min(0.1, (pr.coverageDelta ?? 0) / 20));
   q = Math.max(0, Math.min(1, q));
   if (ratings.length) q = 0.7 * q + 0.3 * ((ratings.reduce((a, b) => a + b, 0) / ratings.length - 1) / 4);
   return Math.round(q * 1000) / 1000;

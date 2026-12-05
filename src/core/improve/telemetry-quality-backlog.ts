@@ -9,7 +9,7 @@
  * reverted/rated; every row carries agent attribution (agent required,
  * model/resource/strategy/process/taskType/repo/owner optional) and pr.*
  * rows carry the PrRef quality fields — ciPassedFirstTry, reviewFindings,
- * followUpFixes, coverageDelta, risk, deployedToProduction — that
+ * followUpFixes, risk, deployedToProduction — that
  * scoring.ts's quality() turns into the 0..1 score rollup() averages into
  * per-agent stats.
  *
