@@ -15,7 +15,7 @@ function bars(points: { label: string; v: number }[], w = 640, h = 140): string 
   return `<svg viewBox="0 0 ${w} ${h + 18}" role="img">${points.map((p, i) => { const bh = (p.v / max) * h; return `<rect x="${i * bw + 2}" y="${h - bh}" width="${Math.max(1, bw - 4)}" height="${bh}" rx="2"><title>${esc(p.label)}: ${fmt(p.v)}</title></rect>`; }).join('')}<text x="0" y="${h + 14}">${esc(points[0]!.label)}</text><text x="${w}" y="${h + 14}" text-anchor="end">${esc(points.at(-1)!.label)}</text></svg>`;
 }
 function board(title: string, rows: ArmStats[]): string {
-  return `<section><h2>${esc(title)}</h2><table><tr><th></th><th>Value / 1M tok</th><th>Value / hr</th><th>Value / $</th><th>PRs</th><th>Quality</th></tr>${rows.slice(0, 8).map((r) => `<tr><td>${esc(r.key)}</td><td>${fmt(r.valuePerMTok)}</td><td>${fmt(r.valuePerHour)}</td><td>${fmt(r.valuePerUsd)}</td><td>${r.prsShipped}</td><td>${fmt(r.avgQuality, 3)}</td></tr>`).join('')}</table></section>`;
+  return `<section><h2>${esc(title)}</h2><table><tr><th></th><th>Value / 1M tok</th><th>Value / hr</th><th>Value / $</th><th>PRs</th><th>Quality</th><th>Open→merge p50 (min)</th></tr>${rows.slice(0, 8).map((r) => `<tr><td>${esc(r.key)}</td><td>${fmt(r.valuePerMTok)}</td><td>${fmt(r.valuePerHour)}</td><td>${fmt(r.valuePerUsd)}</td><td>${r.prsShipped}</td><td>${fmt(r.avgQuality, 3)}</td><td>${fmt(r.openToMergeP50Minutes, 1)}</td></tr>`).join('')}</table></section>`;
 }
 
 export function renderDashboard(r: Rollup, steward?: StewardReport, generatedAt = new Date().toISOString(), leverage?: LeverageMix): string {
