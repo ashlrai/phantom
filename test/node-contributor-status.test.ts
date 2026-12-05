@@ -61,7 +61,7 @@
  * `/latest` packument, and no test walks the real filesystem for a
  * phantom checkout.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1149,7 +1149,7 @@ describe('phm node contributor status reads the local registry', () => {
     // deps rides the checkout object verbatim: a present checkout reports
     // the dependency state the probe measured, an absent one has nothing
     // to install into so the field stays off rather than guessing.
-    for (const deps of ['installed', 'missing', 'unknown'] as const) {
+    for (const deps of ['installed', 'stale', 'missing', 'unknown'] as const) {
       const { out } = await statusJson({ checkout: async () => ({ present: true, root: '/work/phantom', deps }) });
       expect(out).toMatchObject({ checkout: { present: true, root: '/work/phantom', deps } });
     }
@@ -1163,7 +1163,7 @@ describe('phm node contributor status reads the local registry', () => {
   });
 
   it('prints the checkout deps clause per verdict in text mode', async () => {
-    const run = async (checkout: { present: boolean; root: string | null; deps?: 'installed' | 'missing' | 'unknown' } | null) => {
+    const run = async (checkout: { present: boolean; root: string | null; deps?: 'installed' | 'stale' | 'missing' | 'unknown' } | null) => {
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
@@ -1178,6 +1178,9 @@ describe('phm node contributor status reads the local registry', () => {
     const missing = await run({ present: true, root: '/work/phantom', deps: 'missing' });
     expect(missing).toContain('Dependencies are not installed');
     expect(missing).toContain('npm ci');
+    const stale = await run({ present: true, root: '/work/phantom', deps: 'stale' });
+    expect(stale).toContain('lockfile changed after the last install');
+    expect(stale).toContain('npm ci');
     const unknown = await run({ present: true, root: '/work/phantom', deps: 'unknown' });
     expect(unknown).toContain('could not be verified');
     // A present checkout whose probe reported no deps state keeps the
@@ -1835,6 +1838,56 @@ describe('checkoutDepsState reads the checkout dependency markers', () => {
     mkdirSync(root, { recursive: true });
     writeFileSync(join(root, 'node_modules'), 'not a dir');
     await expect(checkoutDepsState(root)).resolves.toBe('unknown');
+  });
+
+  it('answers stale when the lockfile postdates the install marker', async () => {
+    // A `git pull`/rebase that moved package-lock.json (or pnpm-lock.yaml,
+    // yarn.lock) past the last install leaves every other probe green while
+    // `npm test` dies on packages node_modules no longer matches — the
+    // freshness half of the deps verdict. utimesSync backdates the marker
+    // to before the lockfile write, the same ordering a pull produces.
+    const backdate = (file: string, msAgo: number) => {
+      const t = new Date(Date.now() - msAgo);
+      utimesSync(file, t, t);
+    };
+    for (const [nm, lockfile] of [
+      ['npm-stale', 'package-lock.json'],
+      ['pnpm-stale', 'pnpm-lock.yaml'],
+      ['yarn-stale', 'yarn.lock'],
+    ] as const) {
+      const root = checkout(nm.startsWith('npm') ? 'npm' : nm.startsWith('pnpm') ? 'pnpm' : 'yarn');
+      writeFileSync(join(root, lockfile), '{}');
+      backdate(join(root, 'node_modules', nm.startsWith('npm') ? '.package-lock.json' : nm.startsWith('pnpm') ? '.modules.yaml' : '.yarn-integrity'), 60_000);
+      await expect(checkoutDepsState(root)).resolves.toBe('stale');
+    }
+  });
+
+  it('answers installed when the lockfile is not newer than the marker', async () => {
+    // The package manager writes its lockfile BEFORE the install marker,
+    // so an install that just ran reads installed — the freshness check
+    // must not flag npm's own write order. Backdate the lockfile to
+    // reproduce that ordering: a lockfile older than the marker is the
+    // ordinary fresh-install case.
+    const root = checkout('npm');
+    writeFileSync(join(root, 'package-lock.json'), '{}');
+    const past = new Date(Date.now() - 60_000);
+    utimesSync(join(root, 'package-lock.json'), past, past);
+    await expect(checkoutDepsState(root)).resolves.toBe('installed');
+    // Equal mtimes prove nothing either way, so they stay installed,
+    // never a guessed stale.
+    const same = new Date();
+    utimesSync(join(root, 'package-lock.json'), same, same);
+    utimesSync(join(root, 'node_modules', '.package-lock.json'), same, same);
+    await expect(checkoutDepsState(root)).resolves.toBe('installed');
+  });
+
+  it('answers installed when no lockfile exists to compare', async () => {
+    // The existing marker fixtures carry no lockfile at the checkout
+    // root — an absent manifest cannot prove staleness, so the proven
+    // install verdict stands rather than guessing stale.
+    await expect(checkoutDepsState(checkout('npm'))).resolves.toBe('installed');
+    await expect(checkoutDepsState(checkout('pnpm'))).resolves.toBe('installed');
+    await expect(checkoutDepsState(checkout('yarn'))).resolves.toBe('installed');
   });
 });
 
@@ -3474,6 +3527,8 @@ describe('phm node contributor status nextStep', () => {
       .toContain('Clone https://github.com/ashlrai/phantom.git');
     expect((await statusJson({ checkout: async () => ({ present: true, root: '/co', deps: 'missing' }) })).out['nextStep'])
       .toContain('npm ci');
+    expect((await statusJson({ checkout: async () => ({ present: true, root: '/co', deps: 'stale' }) })).out['nextStep'])
+      .toContain('lockfile changed after the last install');
     expect((await statusJson({ gitIdentity: () => 'missing' })).out['nextStep'])
       .toContain('git config --global user.name');
     expect((await statusJson({ ghAuth: () => 'absent' })).out['nextStep'])

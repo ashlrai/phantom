@@ -657,10 +657,14 @@ inside a phantom clone — `{present, root}` naming the resolved checkout,
 --contributor` uses for its checkout-local sources, so the verdict answers
 "would those sources resolve from here"; a present checkout also carries
 `deps`, its dependency-install state — `installed` on a recognized
-`node_modules` marker, `missing` when no `node_modules` exists (the `npm
-ci` fix text names), `unknown` when none can be proven — since the clone
-is necessary but not sufficient before `npm test` or `npm run dev` run;
-absent names the `git clone` fix), `gitRepo` (whether git can run
+`node_modules` marker whose lockfile is not newer, `stale` when the
+lockfile (package-lock.json, pnpm-lock.yaml or yarn.lock) postdates the
+install marker — the `git pull`/rebase case where `npm test` dies on
+packages node_modules no longer matches, fix text names the re-install —
+`missing` when no `node_modules` exists (the `npm ci` fix text names),
+`unknown` when none can be proven — since the clone is necessary but not
+sufficient before `npm test` or `npm run dev` run; absent names the
+`git clone` fix), `gitRepo` (whether git can run
 repository commands inside that checkout — `ok`, `unsafe`, `no-repo`,
 `blocked` or `unknown`, emitted only beside a present checkout since
 there is no repository to probe otherwise; `unsafe` is the "detected

@@ -1026,14 +1026,23 @@ export function contributorPhm(running: string | null, checkout: string | null, 
  *  install marker sits inside the checkout's node_modules — npm's
  *  `.package-lock.json`, pnpm's `.modules.yaml` or yarn's
  *  `.yarn-integrity`, the markers `npm ci` and `npm run install:worktree`
- *  leave — 'missing' means no node_modules exists at the checkout root at
- *  all, so no install has completed there, and 'unknown' means node_modules
- *  exists but no recognized marker proves an install finished — a partial
- *  or foreign install the check cannot vouch for, never a guessed verdict.
- *  Reported only alongside `checkout.present:true`: with no checkout there
- *  is nothing to install into, so the field stays absent rather than
- *  claiming a verdict about a tree that is not there. */
-export type ContributorDepsVerdict = 'installed' | 'missing' | 'unknown';
+ *  leave — and the package manager's lockfile at the checkout root is not
+ *  newer than that marker, 'missing' means no node_modules exists at the
+ *  checkout root at all, so no install has completed there, 'stale' means
+ *  an install marker exists but the lockfile's mtime postdates it — a
+ *  `git pull` or rebase onto origin/master that moved package-lock.json or
+ *  pnpm-lock.yaml past what node_modules holds, the state where every
+ *  other probe stays green and `npm test` still dies on packages the
+ *  lockfile moved past — and 'unknown' means node_modules exists but no
+ *  recognized marker proves an install finished — a partial or foreign
+ *  install the check cannot vouch for, never a guessed verdict. The
+ *  freshness half rides only a proven install: a lockfile that is absent
+ *  or unreadable cannot prove staleness, so it degrades to 'installed',
+ *  never a guessed 'stale'. Reported only alongside
+ *  `checkout.present:true`: with no checkout there is nothing to install
+ *  into, so the field stays absent rather than claiming a verdict about a
+ *  tree that is not there. */
+export type ContributorDepsVerdict = 'installed' | 'stale' | 'missing' | 'unknown';
 
 /** status's phantom-checkout verdict — whether the directory the command ran
  *  from sits inside a phantom clone, the tree every "works today" code path
@@ -1051,16 +1060,17 @@ export type ContributorDepsVerdict = 'installed' | 'missing' | 'unknown';
  *  ran, not of the machine: the same box reads present inside the clone and
  *  absent from the home directory, which is exactly the split the fix
  *  clause names. `deps` rides only a present verdict — the checkout's
- *  dependency-install state, the prerequisite every mutating step after the
- *  clone shares; absent means the producing probe never computed it (an
- *  injected seam or a caller that only asked location), never a guessed
- *  "not installed". `foundElsewhere` rides only an absent verdict: when the
- *  ancestor walk finds no checkout but the probe located a phantom clone at
- *  a conventional path — a `phantom` directory under the home folder's
- *  usual project parents, or beside the directory status ran from — this
- *  names the first match sorted by path, so the fix is `cd` into the clone
- *  that already exists rather than a second `git clone`. Absent means the
- *  probe found none (or never ran), never a guessed path. */
+ *  dependency-install state and freshness, the prerequisite every mutating
+ *  step after the clone shares; absent means the producing probe never
+ *  computed it (an injected seam or a caller that only asked location),
+ *  never a guessed "not installed". `foundElsewhere` rides only an absent
+ *  verdict: when the ancestor walk finds no checkout but the probe located
+ *  a phantom clone at a conventional path — a `phantom` directory under
+ *  the home folder's usual project parents, or beside the directory status
+ *  ran from — this names the first match sorted by path, so the fix is
+ *  `cd` into the clone that already exists rather than a second
+ *  `git clone`. Absent means the probe found none (or never ran), never a
+ *  guessed path. */
 export interface ContributorCheckout {
   present: boolean;
   root: string | null;
@@ -1494,6 +1504,15 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   }
   if (v.checkout?.present === true && v.checkout.deps === 'missing') {
     return 'Run `npm ci` inside the checkout — dependencies are not installed, so `npm test`, `npm run dev` and `npx tsx` cannot resolve packages yet.';
+  }
+  // The freshness half of the same install verdict: an install marker
+  // exists but the lockfile moved past it — `git pull` or the doc's
+  // rebase-onto-origin/master advice both do this — so the packages
+  // node_modules holds answer the OLD lockfile while every other probe
+  // stays green. The fix names both documented installs since the verdict
+  // does not say which package manager laid down the marker.
+  if (v.checkout?.present === true && v.checkout.deps === 'stale') {
+    return 'Re-run the dependency install inside the checkout — `npm ci`, or `npm run install:worktree` when the install was a pnpm worktree install — the lockfile changed after the last install (a `git pull` or rebase onto origin/master does this), so `npm test`, `npm run dev` and `node scripts/verify-changed.mjs` can fail on packages the install no longer matches.';
   }
   if (v.gitIdentity === 'missing') {
     return 'Set the git author identity once — `git config --global user.name` and `git config --global user.email` — so the first `git commit` attributes to your account instead of failing or authoring an unattributed ident.';
