@@ -32,6 +32,7 @@ function setup(at = 1_000): UnifiedBusStatusOptions & { clock: { now: number }; 
   const clock = { now: at };
   return { root: join(base, 'fleet'), runsRoot: join(base, 'runs'), now: () => clock.now, clock,
     seats: { home: join(base, 'seat-home') },
+    forum: { root: join(base, 'forum') },
     // The fleet coordination ledger never derives from `root` — its own
     // locator or this override — so every test gets a per-test ledger path
     // instead of sharing the worker home's default one.
@@ -69,6 +70,9 @@ describe('readUnifiedBusStatus', () => {
       pendingDeliveries: 0, claims: 'readable' });
     // A verifiably absent seat store holds no roster, states or records.
     expect(status.seats).toEqual({ source: 'missing', seats: 0, states: 0, handoffs: 0, notices: 0 });
+    // A verifiably absent forum store holds no posts, threads, channels or
+    // wake rows: 0 is the real count.
+    expect(status.forum).toEqual({ source: 'missing', posts: 0, threads: 0, channels: 0, wakes: 0 });
     // A verifiably absent dispatch journal holds no receipts: 0 is proven.
     expect(status.peerDispatch).toEqual({ source: 'missing', receipts: 0, unpublished: 0 });
     // A verifiably absent coordination ledger holds no live rows: 0 is proven.
@@ -582,6 +586,67 @@ describe('seats section', () => {
     writeFileSync(join(dir, 'handoff-notices.json'), '{not json', { mode: 0o600 });
     expect(readUnifiedBusStatus(options).seats)
       .toEqual({ source: 'unavailable', seats: 1, states: 0, handoffs: 0, notices: null });
+  });
+});
+
+describe('forum section', () => {
+  const forumFile = (options: UnifiedBusStatusOptions) => join(options.forum!.root!, 'forum.json');
+  const forumState = (over: Record<string, unknown> = {}) => ({
+    v: 1,
+    channels: [{ id: 'goals', title: '#goals', purpose: 'p', createdAt: '2026-01-01T00:00:00.000Z' }],
+    threads: [{ id: 't-1', channelId: 'goals', title: 's', createdAt: '2026-01-01T00:00:00.000Z', createdBy: 'agt_a' }],
+    posts: [{ id: 'p-1', threadId: 't-1', channelId: 'goals', parentId: null, authorId: 'agt_a',
+      authorKind: 'agent', kind: 'note', body: 'b', payload: { kind: 'note' },
+      createdAt: '2026-01-01T00:00:00.000Z', clientId: null, mentions: [], wakes: [] }],
+    invites: [], principals: [], bridges: [],
+    wakes: [{ from: 'agt_a', to: 'agt_b', at: 1, status: 'sent' }],
+    postTimes: [], lastStandupAt: null, ...over,
+  });
+
+  it('reports a verified-missing store with real zeros and never creates it', () => {
+    const options = setup();
+    expect(readUnifiedBusStatus(options).forum)
+      .toEqual({ source: 'missing', posts: 0, threads: 0, channels: 0, wakes: 0 });
+    expect(existsSync(forumFile(options))).toBe(false);
+    expect(existsSync(options.forum!.root!)).toBe(false);
+  });
+
+  it('counts the retained collections on a valid store', () => {
+    const options = setup();
+    mkdirSync(options.forum!.root!, { recursive: true });
+    writeFileSync(forumFile(options), JSON.stringify(forumState()), { mode: 0o600 });
+    expect(readUnifiedBusStatus(options).forum)
+      .toEqual({ source: 'available', posts: 1, threads: 1, channels: 1, wakes: 1 });
+  });
+
+  it('nulls only the fields readState does not validate', () => {
+    const options = setup();
+    mkdirSync(options.forum!.root!, { recursive: true });
+    // posts/channels pass readState's check; threads and wakes are not
+    // arrays, so their counts are unknown — never a guessed number.
+    writeFileSync(forumFile(options), JSON.stringify(forumState({ threads: 'x', wakes: 7 })), { mode: 0o600 });
+    expect(readUnifiedBusStatus(options).forum)
+      .toEqual({ source: 'available', posts: 1, threads: null, channels: 1, wakes: null });
+  });
+
+  it('reports unavailable with null counts on every readState failure', () => {
+    const options = setup();
+    mkdirSync(options.forum!.root!, { recursive: true });
+    for (const bad of ['{not json', 'null', '42',
+      JSON.stringify(forumState({ v: 2 })),
+      JSON.stringify(forumState({ posts: {} })),
+      JSON.stringify(forumState({ channels: 'x' }))]) {
+      writeFileSync(forumFile(options), bad, { mode: 0o600 });
+      expect(readUnifiedBusStatus(options).forum)
+        .toEqual({ source: 'unavailable', posts: null, threads: null, channels: null, wakes: null });
+    }
+  });
+
+  it('refuses a relative root override rather than guessing a cwd-relative store', () => {
+    const options = setup();
+    options.forum = { root: 'relative/forum' };
+    expect(readUnifiedBusStatus(options).forum)
+      .toEqual({ source: 'unavailable', posts: null, threads: null, channels: null, wakes: null });
   });
 });
 
