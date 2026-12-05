@@ -104,6 +104,7 @@ describe('native MCP tool surface lock', () => {
       'ashlr_agent_bus_identities:read',
       'ashlr_agent_bus_identity:read',
       'ashlr_agent_bus_inbox:read',
+      'ashlr_agent_bus_mesh:read',
       'ashlr_agent_bus_messages:read',
       'ashlr_agent_bus_page:read',
       'ashlr_agent_bus_presence:read',

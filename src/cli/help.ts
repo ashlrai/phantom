@@ -1035,6 +1035,9 @@ export function agentDocsText(): string {
   lines.push('Agent bus status: ashlr_agent_bus_status — the `phm agents bus status`/');
   lines.push('`fleet_bus_status` unified health probe over MCP; read-only, no');
   lines.push('arguments, per-section unavailable stays honest.');
+  lines.push('Agent bus mesh: ashlr_agent_bus_mesh — the `phm agents mesh status`/');
+  lines.push('`fleet_agent_mesh` flat agent-mesh observation read over MCP;');
+  lines.push('read-only, no arguments, missing-vs-unavailable stays honest.');
   lines.push('Fleet coordination ledger: ashlr_fleet_coordination_board,');
   lines.push('ashlr_fleet_coordination_inbox, ashlr_fleet_coordination_claims');
   lines.push('and ashlr_fleet_coordination_returns — the `phm fleet coordination`');
