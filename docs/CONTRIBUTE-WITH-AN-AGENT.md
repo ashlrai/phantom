@@ -700,7 +700,14 @@ filesystem — `{freeBytes, verdict}` where `verdict` is `ok` at or above
 the 20 GB floor the node pool holds jobs under, `low` below it and
 `unknown` when the measurement could not run; every other probe can pass
 on a nearly-full disk that still dead-ends at `npm ci` or a clone, so
-`low` names the free-space fix in text) and `nextStep` (the single
+`low` names the free-space fix in text), `memory` (the platform
+memory-headroom verdict — `{freePercent, pressureLevel, verdict}`
+projected through the node pool's own `assessHostHeadroom` floor, the
+same admission `phm node capacity` pays, so `ok` at pressure level 1,
+`pressure` at the held levels 2 and 4 and `unknown` when telemetry
+cannot be read; every other probe can pass on a thrashing machine that
+still dead-ends at `npm ci`, a test run or `verify-changed.mjs`, so
+`pressure` names the close-apps fix in text) and `nextStep` (the single
 highest-priority missing prerequisite the same verdicts imply, in the
 order the fork pull-request path hits them — a fix string, or `null`
 when no reported verdict names a blocker and text mode stays silent;

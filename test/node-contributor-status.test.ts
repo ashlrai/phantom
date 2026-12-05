@@ -40,8 +40,10 @@
  * checkout's fork-remote verdict
  * (`git -C <root> remote -v` classified for the github.com/<owner>/phantom
  * push shape) through the forkRemote seam — emitted only beside a present
- * checkout root whose gitRepo read 'ok' — and `disk`, the
- * home filesystem's free-space verdict through the disk seam — the probes
+ * checkout root whose gitRepo read 'ok' — `disk`, the
+ * home filesystem's free-space verdict through the disk seam, and
+ * `memory`, the platform memory-headroom verdict through the memory seam —
+ * the probes
  * are injected everywhere they run so no
  * test spawns a real `git --version`, `git config --get`, `git -C <root>
  * rev-parse`, `git -C <root> remote -v`, `npm --version`,
@@ -84,14 +86,16 @@ const statusJson = async (deps: ContributorDeps = {}) => {
     // reason — a present checkout with a fork remote would otherwise spawn
     // a real `git credential fill`/`ssh -T`; disk defaults to a fixed
     // above-floor reading so no status call statfs's the real home
-    // filesystem; a test exercising a probe passes its own. fork stays
+    // filesystem; memory defaults to a fixed normal-pressure reading so no
+    // status call reads the real host's memory telemetry; a test
+    // exercising a probe passes its own. fork stays
     // 'unknown' — the check could not complete — since ghAuth's 'ok'
     // default would otherwise let the real gh api probe run. phmPublished
     // defaults to null — the published-release read could not resolve one —
     // so no status call fetches the real registry.npmjs.org /latest
     // packument; a test exercising the published drift leg passes its own.
     const code = await cmdNodeContributor(['status', '--json'],
-      { git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', disk: () => 80_000_000_000, ...deps });
+      { git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', disk: () => 80_000_000_000, memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), ...deps });
     return { code, out: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
   } finally { vi.restoreAllMocks(); }
 };
@@ -1397,6 +1401,84 @@ describe('phm node contributor status reads the local registry', () => {
     try {
       expect(await cmdNodeContributor(['join', '--json'], { disk: boom })).toBe(1);
       expect(await cmdNodeContributor(['leave', '--json'], { disk: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('reports memory — the host memory-headroom verdict — on status --json', async () => {
+    // The dep seam owns the platform reading; contributorMemory projects it
+    // through the pool's own assessHostHeadroom floor — pressureLevel 1
+    // admits, 2 and 4 hold — so 'pressure' names the headroom before
+    // `npm ci`, a test run or verify-changed.mjs thrashes on an otherwise
+    // all-green machine.
+    const ok = await statusJson({ memory: () => ({ freePercent: 55.4, swapGb: 0.5, pressureLevel: 1 }) });
+    expect(ok.out).toMatchObject({ verb: 'status', memory: { freePercent: 55.4, pressureLevel: 1, verdict: 'ok' } });
+    const warning = await statusJson({ memory: () => ({ freePercent: 12.2, swapGb: 4, pressureLevel: 2 }) });
+    expect(warning.out).toMatchObject({ memory: { freePercent: 12.2, pressureLevel: 2, verdict: 'pressure' } });
+    const critical = await statusJson({ memory: () => ({ freePercent: 3, swapGb: 18, pressureLevel: 4 }) });
+    expect(critical.out).toMatchObject({ memory: { freePercent: 3, pressureLevel: 4, verdict: 'pressure' } });
+    const unknown = await statusJson({ memory: () => null });
+    expect(unknown.out).toMatchObject({ memory: { freePercent: null, pressureLevel: null, verdict: 'unknown' } });
+  });
+
+  it('defaults memory to the real platform headroom probe on status', async () => {
+    // No memory seam: probeMemoryHeadroom reads this host's real telemetry
+    // through readPlatformHostHeadroom — relocated HOME does not move it,
+    // so the verdict is always present, never an 'unknown' the field
+    // cannot carry: a real reading or the measured-unknown nulls.
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status', '--json'],
+        { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, disk: () => 80_000_000_000 })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const memory = (JSON.parse(lines.at(-1)!) as Record<string, unknown>)['memory'] as Record<string, unknown>;
+    expect(['ok', 'pressure', 'unknown']).toContain(memory['verdict']);
+    if (memory['verdict'] === 'unknown') {
+      expect(memory['freePercent']).toBeNull();
+      expect(memory['pressureLevel']).toBeNull();
+    } else {
+      expect(memory['freePercent']).toEqual(expect.any(Number));
+      expect([1, 2, 4]).toContain(memory['pressureLevel']);
+    }
+  });
+
+  it('prints the memory clause per verdict in text mode', async () => {
+    const run = async (memory: { freePercent: number; swapGb: number; pressureLevel: 1 | 2 | 4 } | null) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], {
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}),
+          checkout: async () => null, phmPublished: () => null, disk: () => 80_000_000_000, memory: () => memory,
+        })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const ok = await run({ freePercent: 55.4, swapGb: 0, pressureLevel: 1 });
+    expect(ok).toContain('Memory headroom on this machine is normal');
+    expect(ok).toContain('55% of RAM allocatable');
+    expect(ok).toContain('pressure level 1');
+    const pressure = await run({ freePercent: 12.2, swapGb: 4, pressureLevel: 2 });
+    expect(pressure).toContain('Memory pressure on this machine is high');
+    expect(pressure).toContain('level 2');
+    expect(pressure).toContain('close memory-heavy apps');
+    expect(pressure).toContain('memory-pressure');
+    const critical = await run({ freePercent: 3, swapGb: 18, pressureLevel: 4 });
+    expect(critical).toContain('level 4');
+    const unknown = await run(null);
+    expect(unknown).toContain('could not be measured');
+    expect(unknown).toContain('verify-changed.mjs');
+  });
+
+  it('does not run the memory probe on join or leave', async () => {
+    // memory is a status-only read: the public-session verbs never read the
+    // host's memory telemetry, so a throwing seam would surface if either
+    // reached.
+    const boom = () => { throw new Error('memory must not run on join/leave'); };
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { memory: boom })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { memory: boom })).toBe(0);
     } finally { vi.restoreAllMocks(); }
   });
 });
@@ -3034,7 +3116,7 @@ describe('phm node contributor status nextStep', () => {
   it('names the first missing prerequisite in fork-path order', async () => {
     // Each blocker on its own names its fix; the order is the documented
     // flow's — runtime, git, npm, checkout, deps, git identity, gh sign-in,
-    // fork, disk, phm drift.
+    // fork, memory, disk, phm drift.
     expect((await statusJson({ nodeVersion: () => 'v16.0.0' })).out['nextStep'])
       .toContain('Upgrade Node.js');
     expect((await statusJson({ git: () => 'missing' })).out['nextStep'])
@@ -3057,6 +3139,8 @@ describe('phm node contributor status nextStep', () => {
       .toContain('gh repo fork ashlrai/phantom');
     expect((await statusJson({ disk: () => 5_000_000_000 })).out['nextStep'])
       .toContain('Free disk space');
+    expect((await statusJson({ memory: () => ({ freePercent: 10, swapGb: 5, pressureLevel: 2 }) })).out['nextStep'])
+      .toContain('Relieve memory pressure');
     expect((await statusJson({ phm: () => ({ running: '1.0.0', checkout: '2.0.0', drift: 'behind' }) })).out['nextStep'])
       .toContain('Update @ashlr/phantom');
   });
@@ -3345,6 +3429,31 @@ describe('phm node contributor status nextStep', () => {
     expect(out['nextStep']).not.toContain('npm run dev');
   });
 
+  it('names the memory-pressure fix in fork-path order', async () => {
+    // memory is ungated — every status reports it — and 'pressure' is its
+    // only blocking verdict: the fix slots after push auth and before disk,
+    // the two machine-headroom checks `npm ci` and the test suites
+    // consume, with the transient pressure named first since closing an
+    // app relieves it in seconds while freeing gigabytes takes longer.
+    const pressured = { freePercent: 10, swapGb: 5, pressureLevel: 2 as const };
+    expect((await statusJson({ memory: () => pressured })).out['nextStep'])
+      .toContain('Relieve memory pressure');
+    // It leads the disk fix: with BOTH headroom verdicts blocking, the
+    // quicker environmental unblock names first.
+    const both = (await statusJson({ memory: () => pressured, disk: () => 5_000_000_000 })).out['nextStep'];
+    expect(both).toContain('Relieve memory pressure');
+    expect(both).not.toContain('Free disk space');
+    // Earlier journey steps still win: a missing gh sign-in precedes the
+    // machine-headroom tier.
+    expect((await statusJson({ ghAuth: () => 'missing', memory: () => pressured })).out['nextStep'])
+      .toContain('gh auth login');
+    // 'ok' and 'unknown' name no blocker — normal headroom or a check
+    // that could not complete never invents a fix, and an unreported
+    // field behaves the same.
+    expect((await statusJson({ memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }) })).out['nextStep']).toBeNull();
+    expect((await statusJson({ memory: () => null })).out['nextStep']).toBeNull();
+  });
+
   it('lets the earliest blocker win over later ones', async () => {
     // git missing and npm missing both block, but git is the clone's first
     // step, so nextStep names git — the contributor fixes prerequisites in
@@ -3446,7 +3555,7 @@ describe('phm node contributor status --json verdict coverage in the contributor
     expect(verdicts).toEqual([
       'checkout', 'disk', 'forkRemote', 'ghAuth', 'ghFork', 'ghScopes',
       'git', 'gitIdentity', 'gitRepo', 'gitSigning', 'gitVersion', 'githubApi', 'githubGit',
-      'installedClis', 'localNodes', 'nextStep', 'npm', 'npmRegistry',
+      'installedClis', 'localNodes', 'memory', 'nextStep', 'npm', 'npmRegistry',
       'phm', 'providerSignIn', 'pushAuth', 'runtime', 'upstreamRemote',
     ]);
     for (const doc of ['add-a-computer.md', 'CONTRIBUTE-WITH-AN-AGENT.md']) {

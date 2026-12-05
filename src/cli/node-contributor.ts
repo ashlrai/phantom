@@ -1,10 +1,11 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, git presence, author-identity and commit-signing verdicts, npm verdict, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the gh credential's repo-scope verdict, the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether its `origin` remote fetches the canonical repository, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, and free disk space on the home filesystem. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, git presence, author-identity and commit-signing verdicts, npm verdict, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the gh credential's repo-scope verdict, the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether its `origin` remote fetches the canonical repository, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, memory headroom on this machine and free disk space on the home filesystem. */
 import { spawnSync } from 'node:child_process';
 import { statfsSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalNodes, contributorMemory, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { readPlatformHostHeadroom, type HostHeadroom } from '../core/run/host-headroom.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
@@ -41,8 +42,9 @@ deployed yet, so the surface is a plan, not a service:
                 git can run repository commands inside that checkout,
                 whether its origin remote fetches the canonical
                 repository, whether a configured remote pushes to a
-                GitHub fork of it
-                and free disk space on the home filesystem — and nextStep,
+                GitHub fork of it,
+                memory headroom on this machine and free disk space on the
+                home filesystem — and nextStep,
                 the single
                 highest-priority missing prerequisite those verdicts imply
                 (exit 0).
@@ -325,6 +327,14 @@ export interface ContributorDeps {
    *  the same reader `phm node capacity` and `phm nodes doctor` pay.
    *  Status-only: join and leave never run it. */
   disk?: () => number | null;
+  /** Test seam for status's memory probe — the platform memory-headroom
+   *  reading (freePercent, swapGb, pressureLevel) or null when telemetry
+   *  could not be read; contributorMemory projects it through the pool's
+   *  own assessHostHeadroom floor to the {freePercent, pressureLevel,
+   *  verdict} field. Default: probeMemoryHeadroom —
+   *  readPlatformHostHeadroom, the same reader `phm node capacity`'s
+   *  memory leg pays. Status-only: join and leave never run it. */
+  memory?: () => HostHeadroom | null;
 }
 
 /** The live file-presence verdict `phm node status` prints as
@@ -1391,6 +1401,24 @@ function probeDiskFree(): number | null {
   } catch { return null; }
 }
 
+/** status's memory probe: the platform memory-headroom reading — the
+ *  allocatable share, used swap and the pressure level — from the same
+ *  readPlatformHostHeadroom reader `phm node capacity`'s memory leg pays
+ *  (macOS vm_stat + memorystatus pressure level, Linux /proc/meminfo +
+ *  /proc/pressure/memory, Windows CIM commit telemetry; a platform with no
+ *  reader returns null). Every other status verdict can pass on a machine
+ *  whose RAM is exhausted, and above the pool's admission floor a joined
+ *  node would hold 'memory-pressure' on its next capacity sample anyway —
+ *  the readiness read names the headroom before `npm ci`, a test run or
+ *  verify-changed.mjs thrashes or dies. Each platform reader already
+ *  degrades its own failures to null — telemetry that cannot be read is
+ *  unknown, never a guessed verdict; the outer catch keeps a reader that
+ *  throws inside the same contract. Status-only: join and leave never run
+ *  it. */
+function probeMemoryHeadroom(): HostHeadroom | null {
+  try { return readPlatformHostHeadroom(); } catch { return null; }
+}
+
 /** status's runtime clause: the Node.js floor is the one prerequisite no
  *  spawn probe can miss — `npm ci` warns below it, the test suites assume
  *  it and `phm node join` refuses under it — so an all-green status on an
@@ -1829,6 +1857,30 @@ function diskLine(disk: ContributorDisk | undefined): string {
   return ' Free disk on this machine\'s home filesystem could not be measured — if `npm ci`, a clone or a test run fails with ENOSPC, free space and re-run status.';
 }
 
+/** status's memory clause: the headroom every "works today" path consumes —
+ *  `npm ci`, the test suites and verify-changed.mjs all allocate against the
+ *  same RAM the probe read — and the one resource every other verdict can
+ *  pass without: git, gh, sign-ins, runtime, the checkout and its deps all
+ *  verify tools and trees, not memory, so an all-green status on a
+ *  thrashing machine still dead-ends at a slow or killed run. 'ok' reports
+ *  the measured allocatable share at pressure level 1 — the same floor the
+ *  node pool's capacity admission holds jobs under; 'pressure' names the
+ *  held level and the close-apps fix outright and notes a joined node
+ *  would hold memory-pressure on its next capacity sample anyway;
+ *  'unknown' is a measurement that could not run — a platform with no
+ *  reader included — never a verdict either way. */
+function memoryLine(memory: ContributorMemory | undefined): string {
+  if (memory === undefined) return '';
+  const pct = memory.freePercent === null ? null : Math.round(memory.freePercent);
+  if (memory.verdict === 'ok') {
+    return ` Memory headroom on this machine is normal — about ${pct}% of RAM allocatable to new work at pressure level ${memory.pressureLevel}, the same floor the node pool holds jobs under, so \`npm ci\` and the test suites have room.`;
+  }
+  if (memory.verdict === 'pressure') {
+    return ` Memory pressure on this machine is high — level ${memory.pressureLevel} of the scale the node pool holds jobs under, with about ${pct}% of RAM allocatable to new work; \`npm ci\`, the test suites and verify-changed.mjs can thrash or be killed, so close memory-heavy apps and re-run status (a joined node would hold memory-pressure on its next capacity sample anyway).`;
+  }
+  return ' Memory headroom on this machine could not be measured — if `npm ci`, a test run or verify-changed.mjs is killed or thrashes, close memory-heavy apps and re-run status.';
+}
+
 /** status's next-step clause: the single highest-priority missing prerequisite
  *  contributorNextStep names from the same verdicts the clauses above report —
  *  the "fix this first" a first-time contributor's agent would otherwise have
@@ -1867,7 +1919,8 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // phm version and its drift against the checkout, local-registry nodes,
   // installed agent CLIs, git presence and author identity, npm verdict,
   // gh sign-in, provider sign-ins,
-  // phantom-checkout presence and free disk space: join and leave are
+  // phantom-checkout presence, memory headroom and free disk space: join
+  // and leave are
   // about the public session, which does not exist — but "what compute does
   // this machine already contribute, and what could it offer" is exactly what
   // status answers, and the standalone registry plus the local probes are
@@ -1916,7 +1969,11 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // target to authenticate. disk is the
   // home filesystem's free
   // space — the resource every path consumes and the one verdict that can
-  // pass every tool and tree check on a nearly-full disk.
+  // pass every tool and tree check on a nearly-full disk. memory is the
+  // platform headroom reading projected through the pool's own
+  // assessHostHeadroom floor — the RAM `npm ci` and the test suites
+  // allocate against, the other resource every tool and tree check can
+  // pass without on a thrashing machine.
   const localNodes = v === 'status' ? await (deps.localNodes ?? (() => readLocalNodes(deps.cliBinaryDeps ?? {})))() : undefined;
   const installedClis = v === 'status'
     ? (deps.installedClis ?? (() => installedAgentClis(deps.cliBinaryDeps ?? {})))()
@@ -2192,6 +2249,19 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const disk = v === 'status'
     ? contributorDisk((deps.disk ?? probeDiskFree)())
     : undefined;
+  // status alone also pays the memory probe: RAM headroom is the other
+  // resource every "works today" path consumes — `npm ci`, the test
+  // suites and verify-changed.mjs all allocate against it — yet every
+  // other verdict (git, gh, sign-ins, runtime, the checkout and its deps)
+  // can pass on a machine whose memory is exhausted, and above the pool's
+  // admission floor a joined node would hold memory-pressure on its next
+  // capacity sample anyway. The platform reader cannot spawn-fail the way
+  // the tool probes can; a platform with no reader or telemetry that
+  // cannot be read degrades to null — the field's unknown state, never a
+  // guessed verdict. join and leave never run it.
+  const memory = v === 'status'
+    ? contributorMemory((deps.memory ?? probeMemoryHeadroom)())
+    : undefined;
   // status alone also derives the next step: the single highest-priority
   // missing prerequisite contributorNextStep names from the same verdicts the
   // clauses report, in the order the documented fork pull-request path hits
@@ -2215,6 +2285,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
         ...(upstreamRemote === undefined ? {} : { upstreamRemote }),
         ...(forkRemote === undefined ? {} : { forkRemote }),
         ...(pushAuth === undefined ? {} : { pushAuth }),
+        ...(memory === undefined ? {} : { memory }),
         ...(disk === undefined ? {} : { disk }),
         ...(phm === undefined ? {} : { phm }),
       } satisfies ContributorReadiness)
@@ -2241,9 +2312,10 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(upstreamRemote === undefined ? {} : { upstreamRemote }),
     ...(forkRemote === undefined ? {} : { forkRemote }),
     ...(pushAuth === undefined ? {} : { pushAuth }),
+    ...(memory === undefined ? {} : { memory }),
     ...(disk === undefined ? {} : { disk }),
     ...(nextStep === undefined ? {} : { nextStep }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown', gitVersion)}${gitIdentityLine(gitIdentity ?? 'unknown')}${gitSigningLine(gitSigning ?? 'unknown')}${npmLine(npm)}${npmRegistryLine(npmRegistry)}${githubGitLine(githubGit)}${githubApiLine(githubApi)}${ghAuthLine(ghAuth ?? 'unknown')}${ghScopesLine(ghScopes)}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${upstreamRemoteLine(upstreamRemote)}${forkRemoteLine(forkRemote)}${pushAuthLine(pushAuth)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown', gitVersion)}${gitIdentityLine(gitIdentity ?? 'unknown')}${gitSigningLine(gitSigning ?? 'unknown')}${npmLine(npm)}${npmRegistryLine(npmRegistry)}${githubGitLine(githubGit)}${githubApiLine(githubApi)}${ghAuthLine(ghAuth ?? 'unknown')}${ghScopesLine(ghScopes)}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${upstreamRemoteLine(upstreamRemote)}${forkRemoteLine(forkRemote)}${pushAuthLine(pushAuth)}${memoryLine(memory)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }
