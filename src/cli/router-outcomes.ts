@@ -81,7 +81,12 @@
  * first-pass rate, mean cost, mean wall and empty-finish figures —
  * the per-repo outcome verdict the work market's repo_share attention
  * allocation and the per-job `repo=` label alone could not answer,
- * folded by foldRepoOutcomes over the whole retained window.
+ * folded by foldRepoOutcomes over the whole retained window. The
+ * report's `classes` block rolls the recorded work_class label up per
+ * class — the same figures — the per-class outcome verdict the weight
+ * fold's (work_class, lane) pairs, lane-auto-score's fused index and
+ * the market's per-decision classification alone could not answer,
+ * folded by foldWorkClassOutcomes over the whole retained window.
  * RQ-BATCH-* session rows are infrastructure evidence counted in
  * session_rows, never outcomes. Never writes; a missing ledger reports
  * `missing`, an unreadable or non-file one exits 1. Each read retains the
@@ -118,10 +123,14 @@ import {
   foldRepoOutcomes,
   type RepoOutcomeTally,
 } from '../core/router/repo-outcomes.js';
+import {
+  foldWorkClassOutcomes,
+  type WorkClassOutcomeTally,
+} from '../core/router/work-class-outcomes.js';
 
 export const ROUTER_OUTCOMES_USAGE =
   'Usage: ashlr router outcomes [--json] [--runs-dir <dir>] [--lane <lane>] [--limit <1..1000>]\n' +
-  'Reads the newest bounded tail of <runs-dir>/metrics/jobs.jsonl (default ASHLR_RUNS_DIR, then ~/.ashlr-runs) joined with metrics/api-spend.jsonl for cost_usd, metrics/merge-events.jsonl for merge_queue, metrics/launch-cost.jsonl for the recorded launch resource probe, plus <ashlr>/metrics/reward-signals.jsonl fills unresolved merged/ttm_s/ci_wall_s/cost_usd/repo and supplies pool_pct_used, <ashlr>/fleet/cross-review.jsonl supplies the standing PR\'s newest cross-model review verdict (cross_review), <ashlr>/devin/review-signals.jsonl supplies the standing PR\'s newest Devin review-gate observation (review_load); one router.outcome.v1 row per job in the retained window, newest first, truncated=true when older rows were not read. passk is advisory eval evidence, null when unknown. The arms block tallies the recorded ab/arm experiment labels per pair over the retained window; the models block tallies the recorded per-job model per (lane, model) pair the same way; the tiers block tallies the recorded queue tier per tier — jobs, resolved, held and reverted merges, the held-merge rate, CI first-pass rate, mean cost, mean wall and the recorded empty-finish rate — the scope-budget verdict the per-job tier= label alone could not answer; the repos block tallies the recorded repo cell per repo — the same figures — the per-repo outcome verdict the market\'s repo_share attention allocation cannot show. Exit 0 report (a missing ledger reports state=missing, not an error), 1 unreadable/non-file ledger, 2 usage.';
+  'Reads the newest bounded tail of <runs-dir>/metrics/jobs.jsonl (default ASHLR_RUNS_DIR, then ~/.ashlr-runs) joined with metrics/api-spend.jsonl for cost_usd, metrics/merge-events.jsonl for merge_queue, metrics/launch-cost.jsonl for the recorded launch resource probe, plus <ashlr>/metrics/reward-signals.jsonl fills unresolved merged/ttm_s/ci_wall_s/cost_usd/repo and supplies pool_pct_used, <ashlr>/fleet/cross-review.jsonl supplies the standing PR\'s newest cross-model review verdict (cross_review), <ashlr>/devin/review-signals.jsonl supplies the standing PR\'s newest Devin review-gate observation (review_load); one router.outcome.v1 row per job in the retained window, newest first, truncated=true when older rows were not read. passk is advisory eval evidence, null when unknown. The arms block tallies the recorded ab/arm experiment labels per pair over the retained window; the models block tallies the recorded per-job model per (lane, model) pair the same way; the tiers block tallies the recorded queue tier per tier — jobs, resolved, held and reverted merges, the held-merge rate, CI first-pass rate, mean cost, mean wall and the recorded empty-finish rate — the scope-budget verdict the per-job tier= label alone could not answer; the repos block tallies the recorded repo cell per repo — the same figures — the per-repo outcome verdict the market\'s repo_share attention allocation cannot show; the classes block tallies the recorded work_class label per class — the same figures — the per-class outcome verdict the weight fold\'s (work_class, lane) pairs cannot show. Exit 0 report (a missing ledger reports state=missing, not an error), 1 unreadable/non-file ledger, 2 usage.';
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 1000;
@@ -261,6 +270,22 @@ export interface RouterOutcomesReport {
    * retained outcome carried a recorded repo.
    */
   repos: RepoOutcomeTally[];
+  /**
+   * Per-work-class execution tallies folded from every outcome in the
+   * retained window — not just the returned page — by
+   * foldWorkClassOutcomes (src/core/router/work-class-outcomes.ts):
+   * the recorded work_class label (the market's task-type
+   * classification or an explicit jobs-row class, verbatim)
+   * aggregated into the held-merge rate, CI first-pass rate, mean
+   * cost, mean wall and recorded empty-finish rate each class cell
+   * recorded — the per-class outcome verdict the weight fold's
+   * (work_class, lane) pairs and lane-auto-score's fused index cannot
+   * show. Class joins ride the market ledger's newest route_decision
+   * row, so a cut market tail leaves the cells covering only the
+   * newest bytes (market_truncated). Empty when no retained outcome
+   * carried a recorded class.
+   */
+  classes: WorkClassOutcomeTally[];
 }
 
 /** Wraps the core fold in the command's report shape; the page is the newest `limit` rows. */
@@ -302,6 +327,7 @@ export function buildRouterOutcomesReport(read: RouterOutcomeRead, limit: number
     models: foldModelOutcomes(read.outcomes),
     tiers: foldTierOutcomes(read.outcomes),
     repos: foldRepoOutcomes(read.outcomes),
+    classes: foldWorkClassOutcomes(read.outcomes),
   };
 }
 
@@ -350,6 +376,18 @@ function repoLine(r: RepoOutcomeTally): string {
     `cost_usd_mean=${text(r.cost_usd_mean)}`,
     `wall_s_mean=${text(r.wall_s_mean)}`,
     `empty=${r.empty_rate === null ? 'unknown' : `${r.empty_rate} (${r.empty_known} known)`}`,
+  ].join(' ');
+}
+
+function classLine(c: WorkClassOutcomeTally): string {
+  return [
+    `work_class=${text(c.work_class)}`,
+    `jobs=${c.jobs}`, `resolved=${c.resolved}`, `held=${c.held}`, `reverted=${c.reverted}`,
+    `merge_rate=${text(c.merge_rate)}`,
+    `ci_first_pass=${c.ci_first_pass_rate === null ? 'unknown' : `${c.ci_first_pass_rate} (${c.ci_first_pass_known} known)`}`,
+    `cost_usd_mean=${text(c.cost_usd_mean)}`,
+    `wall_s_mean=${text(c.wall_s_mean)}`,
+    `empty=${c.empty_rate === null ? 'unknown' : `${c.empty_rate} (${c.empty_known} known)`}`,
   ].join(' ');
 }
 
@@ -416,6 +454,7 @@ export function routerOutcomeLines(report: RouterOutcomesReport): string[] {
     ...report.models.map(modelLine),
     ...report.tiers.map(tierLine),
     ...report.repos.map(repoLine),
+    ...report.classes.map(classLine),
     ...report.outcomes.map(outcomeLine),
   ];
 }
