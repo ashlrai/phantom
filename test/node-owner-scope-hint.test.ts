@@ -245,7 +245,7 @@ describe('an --owner the store does not know names the scopes it does', () => {
     try {
       expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], { store })).toBe(0);
       const parsed = JSON.parse(lines.at(-1)!);
-      expect(Object.keys(parsed).sort()).toEqual(['asOf', 'command', 'jobs', 'nodes', 'owners', 'routes', 'schemaVersion']);
+      expect(Object.keys(parsed).sort()).toEqual(['asOf', 'command', 'hostLatency', 'jobs', 'nodes', 'owners', 'routes', 'schemaVersion']);
       expect(parsed.nodes).toEqual([]);
       expect(parsed.jobs).toEqual([]);
     } finally { vi.restoreAllMocks(); }
@@ -294,10 +294,13 @@ describe('plan on an empty queue names the scopes the store knows', () => {
     expect(out).toBe('No jobs queued in any owner scope. This store knows: ops. Enqueue one: phm node enqueue --job <id> --owner ops');
   });
 
-  it('an empty store and the --json view stay unchanged', async () => {
+  it('an empty store leads with the join a node-less scope needs; --json stays the bare routes array', async () => {
     const store = new MemoryStore();
+    // No node belongs to 'acme' yet, so enqueued work would have nothing to
+    // route to: the note names the join first, then keeps the enqueue line
+    // for work meant to wait pending — the same join-first step status gives.
     const bare = await planText(store, ['--owner', 'acme']);
-    expect(bare).toBe("No jobs queued in owner 'acme'. Enqueue one: phm node enqueue --job <id> --owner acme");
+    expect(bare).toBe("No jobs queued in owner 'acme'. No node belongs to owner 'acme' yet — join this computer first: phm node join --owner acme --watch. Enqueue one: phm node enqueue --job <id> --owner acme");
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
@@ -307,6 +310,21 @@ describe('plan on an empty queue names the scopes the store knows', () => {
       expect(await cmdNodeFleet('plan', ['--owner', 'typo', '--json'], { store: populated })).toBe(0);
       expect(JSON.parse(lines.at(-1)!)).toEqual({ schemaVersion: 1, command: 'plan', routes: [] });
     } finally { vi.restoreAllMocks(); }
+  });
+
+  it('a scope with no node of its own leads with join even when another scope has nodes', async () => {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    // 'ops' owns the only joined computer; 'acme' is a scope nothing serves,
+    // so plan --owner acme must not read the ops node as its capacity. The
+    // store-knows line still names ops for a possible typo correction.
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    const out = await planText(store, ['--owner', 'acme']);
+    expect(out).toContain("No jobs queued in owner 'acme'.");
+    expect(out).toContain('This store knows: ops.');
+    expect(out).toContain("No node belongs to owner 'acme' yet");
+    expect(out).toContain('phm node join --owner acme --watch');
+    expect(out).toContain('phm node enqueue --job <id> --owner acme');
   });
 });
 

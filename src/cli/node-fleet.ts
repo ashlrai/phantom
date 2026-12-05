@@ -275,6 +275,20 @@ function planEmptyNote(getState: () => NodesState | null, owner: string | undefi
     const hint = known.length > 0 && (owner === undefined || !known.includes(owner))
       ? ` This store knows: ${known.join(', ')}.` : '';
     const target = owner ?? (known.length === 1 ? known[0]! : '<scope>');
+    // A scope no node record belongs to is the first-run dead end status
+    // already names ("Join this computer"): work enqueued under it has nothing
+    // to route to until a computer joins, so the note leads with the join —
+    // the standalone --watch keep-alive, bare on a pool witness — and keeps
+    // the enqueue line for work meant to wait pending. Belonging mirrors
+    // view(): a node serves a scope when its owners list names it, and a bare
+    // plan counts every joined node as capacity somewhere.
+    const nodeLess = owner === undefined
+      ? state.nodes.length === 0
+      : !state.nodes.some(n => n.owners?.includes(owner));
+    if (nodeLess) {
+      const watch = state.pool === undefined ? ' --watch' : '';
+      return `No jobs queued in ${scope}.${hint} No node belongs to ${scope} yet — join this computer first: phm node join --owner ${target}${watch}. Enqueue one: phm node enqueue --job <id> --owner ${target}`;
+    }
     return `No jobs queued in ${scope}.${hint} Enqueue one: phm node enqueue --job <id> --owner ${target}`;
   }
   const counts = { pending: 0, running: 0, completed: 0 };

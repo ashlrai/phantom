@@ -242,8 +242,10 @@ scopes the store does know first when the requested `--owner` is not one of
 them (a mistyped scope) or when `plan` runs bare on a store that knows any,
 so the correction is visible instead of an invitation to enqueue into a scope
 no node serves; a scope that owns a node but has no jobs keeps the plain
-enqueue line, and a bare `plan` with exactly one known scope prints it as the
-enqueue target instead of `<scope>`. Otherwise the note counts the scope's
+enqueue line, while a scope no joined node belongs to leads with the
+`phm node join` command — work enqueued under it would sit pending until a
+computer joins — and a bare `plan` with exactly one known scope prints it as
+the enqueue target instead of `<scope>`. Otherwise the note counts the scope's
 jobs by state (`pending`, `running`, `completed`) — claimed or finished work
 is not routable, and the note says so instead of implying the queue is empty.
 A routed job that declares secret names carries a parenthetical naming them
