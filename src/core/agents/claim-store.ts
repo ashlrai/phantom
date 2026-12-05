@@ -222,8 +222,11 @@ export function teamTargetsOverlap(a: ClaimTarget, b: ClaimTarget): boolean {
   const pa = normPath(a.path);
   const pb = normPath(b.path);
   if (pa === pb || pa.startsWith(`${pb}/`) || pb.startsWith(`${pa}/`) || pa === '' || pb === '') return true;
-  if (!/[*?]/.test(pa) && !/[*?]/.test(pb)) return false;
+  // `..` segments make claim keys unparseable — coverage is unprovable — so
+  // the pair errs toward conflict before the wildcard-free fast path can
+  // call it disjoint, the same order `pathsOverlap` applies team-vs-bus.
   if (pa.split('/').includes('..') || pb.split('/').includes('..')) return true;
+  if (!/[*?]/.test(pa) && !/[*?]/.test(pb)) return false;
   const sampleRepo = 'o/n';
   const ka = `path:${sampleRepo}:${pa}`;
   const kb = `path:${sampleRepo}:${pb}`;

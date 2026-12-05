@@ -200,9 +200,14 @@ function pathGlobsOverlap(a: string, b: string): boolean {
   // two claim globs differing only by them cover identical file scopes.
   const ca = canonClaimPath(a), cb = canonClaimPath(b);
   if (ca === cb) return true;
+  // A glob canonicalizing to nothing names only the root entry `.` — the
+  // concrete subject a wildcard-free side is tested against is `.`, never
+  // the empty string no spelled path equals, or globs covering `.` (like
+  // `?` or `.*`) would read as disjoint from it.
+  const subject = (canon: string) => canon === '' ? '.' : canon;
   // A wildcard-free side is one concrete subject: a single globMatches decides.
-  if (!/[*?]/.test(ca)) return globMatches(cb, ca);
-  if (!/[*?]/.test(cb)) return globMatches(ca, cb);
+  if (!/[*?]/.test(ca)) return globMatches(cb, subject(ca));
+  if (!/[*?]/.test(cb)) return globMatches(ca, subject(cb));
   return globLanguagesIntersect(ca, cb);
 }
 

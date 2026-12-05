@@ -248,6 +248,36 @@ describe('executeBusClaimBody', () => {
       .toMatchObject({ status: 'conflict' });
   });
 
+  it('errs toward conflict between team leases when either path carries dot-dot segments', () => {
+    // Team-vs-bus conflicts on `..` because pathsOverlap checks it before its
+    // wildcard-free return; team-vs-team must reach the same verdict —
+    // 'a/../b' vs 'x/y' is wildcard-free on both sides but its coverage is
+    // unprovable, so the pair conflicts rather than slipping through as
+    // disjoint.
+    const teamLease = (root: string, path: string, owner: string, sourceId: string) =>
+      acquireCoordination({ root, origin: 'team',
+        key: teamClaimKey({ repo: 'ashlrai/phantom', path }), owner,
+        leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId,
+        teamTarget: { repo: 'ashlrai/phantom', path }, now: NOW });
+    const root = tempDir('v2claim-');
+    expect(teamLease(root, 'a/../b', 'agent:team-a', 'team-ev-dd1').status).toBe('acquired');
+    expect(teamLease(root, 'x/y', 'agent:team-b', 'team-ev-dd2'))
+      .toMatchObject({ status: 'conflict', holder: { owner: 'agent:team-a' } });
+    // The reverse order conflicts the same way.
+    const root2 = tempDir('v2claim-');
+    expect(teamLease(root2, 'x/y', 'agent:team-b', 'team-ev-dd3').status).toBe('acquired');
+    expect(teamLease(root2, 'a/../b', 'agent:team-a', 'team-ev-dd4').status).toBe('conflict');
+    // `..` on either side errs toward conflict — wildcard-free or not.
+    const root3 = tempDir('v2claim-');
+    expect(teamLease(root3, 'a/../b', 'agent:team-a', 'team-ev-dd5').status).toBe('acquired');
+    expect(teamLease(root3, 'x/../y', 'agent:team-b', 'team-ev-dd6').status).toBe('conflict');
+    expect(teamLease(root3, 'x/*', 'agent:team-c', 'team-ev-dd7').status).toBe('conflict');
+    // Provably disjoint wildcard-free paths still coordinate independently.
+    const root4 = tempDir('v2claim-');
+    expect(teamLease(root4, 'docs/a.md', 'agent:team-a', 'team-ev-dd8').status).toBe('acquired');
+    expect(teamLease(root4, 'src/b.ts', 'agent:team-b', 'team-ev-dd9').status).toBe('acquired');
+  });
+
   it('conflicts between team leases whose wildcard path scopes intersect', () => {
     // A team path is a prefix claim read as a glob on top — the same scope
     // rule the table applies team-vs-bus — so two team leases must reach the

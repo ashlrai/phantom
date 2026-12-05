@@ -93,6 +93,15 @@ describe('claim keys and overlap', () => {
     ['path:a/b:src/core/./x.ts', 'path:a/b:src/core/*.ts', true],
     ['path:a/b:src//*.ts', 'path:a/b:src/*.ts', true],
     ['path:a/b:src/./docs/**', 'path:a/b:src/core/**', false],
+    // A glob canonicalizing to nothing names only the root entry `.` — a
+    // wildcard-free side must be tested against `.`, not the empty string,
+    // or globs covering `.` (like `?` or `.*`) would read as disjoint.
+    ['path:a/b:.', 'path:a/b:?', true],
+    ['path:a/b:./', 'path:a/b:.*', true],
+    ['path:a/b:.', 'path:a/b:*', true],
+    ['path:a/b:.', 'path:a/b:**', true],
+    ['path:a/b:.', 'path:a/b:x', false],
+    ['path:a/b:.', 'path:a/b:src/**', false],
     ['queue:q1', 'queue:q1', true],
     ['queue:q1', 'queue:q2', false],
     ['pr:a/b#1', 'pr:a/b#1', true],
