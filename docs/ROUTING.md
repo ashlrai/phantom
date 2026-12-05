@@ -505,7 +505,26 @@ copies which are merge evidence, never a second publish, and
 `publish_inferred` is `true` only when the standing verdict was
 reaper-inferred, `false` on any other recorded verdict and `null`
 whenever `publish_class` is; both stay `null` when no retained
-publish row recorded a bounded class — unknown, not "no publish")
+publish row recorded a bounded class — unknown, not "no publish"),
+the fleet's recorded launch-retry receipt
+(`launch_fail_reason`/`launch_fail_class`/`launch_fail_action`/
+`launch_fail_attempt` — the `reason`/`class`/`action`/`attempt`
+fields of dispatchd's `launch_failed` receipts, the
+launch_precheck.launch_failure vocabulary: `reason` the fixed
+cause label joining only in the bounded identifier-label shape
+`failure_class` uses, `class` the retryability verdict
+(`retryable`/`permanent`), `action` the recorded
+`retry`/`give_up` decision and `attempt` the cumulative failure
+count under the job+prompt key joining only as a positive safe
+integer; the row counts only on the `launch_failed` event name
+with a bounded `reason`, class/action/attempt join independently
+so a malformed value drops to `null` without discarding the
+recorded reason, the newest recognized row replaces the quad
+wholesale — attempt evidence that competes with nothing, so a
+retried-then-relaunched job keeps its failure history — and rows
+of every other event never touch it; all four stay `null` when no
+retained launch_failed row named the job — unknown, not "every
+launch succeeded")
 and the
 advisory `passk` join from
 `eval.lane-scores.v1`. The report's `arms` block is the experiment
@@ -649,6 +668,35 @@ count ascending — the size ladder — then jobs descending, capped at
 32 keeping the best-evidenced cells; the block covers the whole
 retained window, not just the `--limit` page, and stays empty when
 no retained outcome's batch session recorded a member count.
+The report's `launch_failures` block is the same rollup for the
+launch_failed receipt's recorded reason: `foldLaunchFailureOutcomes`
+(`src/core/router/launch-failure-outcomes.ts`) tallies every
+retained-window outcome per recorded `launch_fail_reason` — an
+outcome joins a cell when `launch_fail_reason` is non-null —
+reporting jobs, the standing receipt's `gave_up`/`retried` action
+counts (`give_up` the line was dropped — budget spent or failure
+permanent — `retry` it went back to ready.tsv under backoff; the
+action describes the last recorded failure, not the job's final
+state), the `permanent`/`retryable` class counts (the fleet's own
+verdict on whether another attempt could succeed), the mean
+recorded `attempt` over its own known count (retry-budget depth),
+resolved, held and reverted merges, the held-merge rate, CI
+first-pass rate, mean `cost_usd` and mean `wall_s` figures, plus
+the recorded empty-finish verdict — each over its own stated
+denominator. The launch side of the fleet's churn story is what
+this answers: `failure_class` borrows only the give_up row's
+`reason` as a job's terminal cause, so a job that burned retries
+and then launched read identically to one that never failed, and
+a session-lifecycle abandoned count sees the row but keeps none of
+its classification. Which classified launch causes recur
+fleet-wide, how often the bounded budget is spent versus
+recovered, and what the jobs behind each cause went on to produce
+— a `gave_up` cell's resolved count is the recorded leak, merges
+there meaning the job was requeued under a new key or landed
+anyway. Cells sort by jobs descending then `reason` and cap at
+32; the block covers the whole retained window, not just the
+`--limit` page, and stays empty when no retained outcome carried
+a recorded launch failure.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the

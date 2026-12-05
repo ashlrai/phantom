@@ -1714,6 +1714,47 @@ work reads `null` here — a recorded floor, never a guessed
 posture. Both stay `null` when no launch row named the job: the
 retained window recorded no dispatch, which is unknown, not
 "never launched under pressure".
+`launch_fail_reason`/`launch_fail_class`/`launch_fail_action`/
+`launch_fail_attempt` are the fleet's recorded launch-retry receipt
+for the job — dispatchd's `launch_failed` rows (jobs.jsonl receipts
+appended through `metric()` when a launch attempt dies before the
+agent starts; the contrib/mac/dispatchd.py producer backed by
+launch_precheck.launch_failure's receipt, mirrored in the fold).
+`launch_fail_reason` joins the row's `reason` — the producer's
+fixed cause labels (`launch_timeout`, `launch_interrupted`,
+`local_backend_unavailable`, `authentication`,
+`resource_exhausted`, `provider_unavailable`,
+`launch_script_error`) — only in the bounded identifier-label
+shape `failure_class` uses; `launch_fail_class` the receipt's
+`class` in the producer's closed two-value vocabulary
+(`retryable` — a later attempt can succeed — or `permanent` —
+retrying cannot help until someone changes credentials or the
+job); `launch_fail_action` the receipt's `action` in the closed
+two-value vocabulary (`retry` — the line went back to ready.tsv
+under backoff — or `give_up` — the bounded budget is spent or the
+failure permanent and the line was dropped); and
+`launch_fail_attempt` the receipt's recorded `attempt`, the
+cumulative failure count under the job+prompt key, joining only
+as a positive safe integer. This is the launch-side churn
+evidence `failure_class` cannot carry: that field borrows only
+the give_up row's `reason` as the job's terminal cause, so a job
+that burned retries and then launched read identically to one
+that never failed. The row counts only on the `launch_failed`
+event name (the `event`/`type`/`kind` alias set, case-folded like
+the sibling verdict folds) with a bounded `reason` — a row
+without one is skipped entirely, never recorded raw — while
+class, action and attempt join independently so a malformed
+value drops to `null` without discarding the recorded reason.
+The receipt is attempt evidence, not a launch or terminal
+verdict: it competes with nothing, the newest recognized
+launch_failed row replaces the quad wholesale — a
+retried-then-relaunched job keeps its failure history, the churn
+is the evidence — and rows of every other event leave it alone.
+The row's `lane` already joins through the generic lane read;
+`max_attempts`/`retry_at` are producer bookkeeping and never
+join. All four stay `null` when no retained launch_failed row
+named the job — the window recorded no classified launch
+failure, which is unknown, not "every launch succeeded".
 `recovery_parent`/`recovery_reason` and
 `spawned_recovery`/`spawned_recovery_child` are the fleet's recorded
 claude-recovery spawn link — dispatchd's `claude_recovery` receipts

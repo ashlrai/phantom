@@ -63,6 +63,7 @@ function outcome(job_id: string, over: Partial<RouterOutcome> = {}): RouterOutco
     provider_wall_trigger: null, provider_wall_pattern: null, provider_wall_lane: null,
     pool_kind: null, pool_mem_free_pct: null, pool_swap_gb: null,
     launch_mem_free_pct: null, launch_swap_gb: null,
+    launch_fail_reason: null, launch_fail_class: null, launch_fail_action: null, launch_fail_attempt: null,
     node_outcome: null, node_id: null, node_pack: null,
     recovery_parent: null, recovery_reason: null,
     spawned_recovery: null, spawned_recovery_child: null,
