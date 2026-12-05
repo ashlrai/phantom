@@ -1006,6 +1006,10 @@ export function agentDocsText(): string {
   lines.push('Agent bus channels: ashlr_agent_bus_channels — the `phm agents bus');
   lines.push('channel list [--agent]`/`fleet_agent_channels` channel roster over MCP;');
   lines.push('read-only, optional agent ref, unknown-agent stays unknown.');
+  lines.push('Agent bus channel: ashlr_agent_bus_channel — the `phm agents bus');
+  lines.push('channel read <name>`/`fleet_bus_channel` registered-channel');
+  lines.push('transcript over MCP; read-only, required channel, unknown-channel');
+  lines.push('stays honest.');
   lines.push('Agent bus bot seats: ashlr_agent_bus_bot_seats — the `phm bots seats`/');
   lines.push('`fleet_bot_seats` seat roster over MCP; read-only, no arguments,');
   lines.push('persisted stays false and unavailable stays honest.');
@@ -1081,6 +1085,15 @@ export function agentDocsText(): string {
   lines.push('(`phm drafts list|show`/`fleet_drafts`) over MCP; read-only, only');
   lines.push('status and id, server-owned runs root, metadata-only rows (never');
   lines.push('the body), honest total/matched and unavailable stays honest.');
+  lines.push('Comms Gmail triage: ashlr_comms_gmail_triage_latest — the last saved');
+  lines.push('Gmail triage result (`fleet_gmail_triage_latest`) over MCP; read-only,');
+  lines.push('no arguments, server-owned runs root, missing stays an honest verdict');
+  lines.push('and saved sample counts never prove live inbox health or archiving.');
+  lines.push('Comms Gmail archive plan: ashlr_comms_gmail_archive_plan_latest — the');
+  lines.push('latest saved per-inbox archive plan (`fleet_gmail_archive_plan_latest`)');
+  lines.push('over MCP; read-only, only the optional inbox filter, server-owned runs');
+  lines.push('root and a saved plan never proves live inbox health or that');
+  lines.push('archiving happened.');
   lines.push('Wiki tools (commit-pinned repo knowledge, read-only): phm_wiki_map reads a');
   lines.push('source map for one enrolled repo, phm_wiki_ecosystem reads relationships across');
   lines.push('the signed repository scope, and phm_wiki_brain reads system-map evidence and');
