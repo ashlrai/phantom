@@ -920,7 +920,10 @@ claim in the node view, matched on the embedded `ready:<job>:<attempt>`
 router id the claim bridge assigns — because placed work is not queued
 supply: `phm nodes offload` names it in `stays` as already running, and
 `phm nodes plan` neither assigns it again nor counts it unassigned, saying
-in `reasons` how many rows it skipped.
+in `reasons` how many rows it skipped. `unassigned_reasons` groups the
+waiting rows by lane *and* reason, so one lane's host-bound, code-writing
+and read-only rows each report the count and plain reason that actually
+applies to them — `jobs` never counts rows a different `why` explains.
 
 ## Measured capacity and (node, provider, model) routing
 
