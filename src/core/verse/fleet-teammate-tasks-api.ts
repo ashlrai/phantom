@@ -6,15 +6,15 @@ import { join } from 'node:path';
 import { listTeammateTasks, teammateTaskLedgerMatch,
   TEAMMATE_TASK_KINDS, TEAMMATE_TASK_PEERS, TEAMMATE_TASK_STATES,
   type TeammateTaskKind, type TeammateTaskLedgerFilter, type TeammateTaskPeer, type TeammateTaskState } from '../comms/imessage-teammate-tasks.js';
-import { readFleetImessageTasks, type FleetImessageTaskReceipt } from '../../mcp/fleet-imessage-tasks.js';
+import { readCommsImessageTasks, type CommsImessageTaskReceipt } from '../comms/imessage-tasks-mcp.js';
 
 const MAX_ROWS = 50;
 type Raw = ReturnType<typeof listTeammateTasks>;
 type RawTask = Raw['tasks'][number];
 const COUNT_KEYS = ['queued', 'sending', 'pending', 'replied', 'expired', 'cancelled'] as const;
 
-/** Queue-binding evidence reused verbatim from the fleet MCP reader (the single claim matcher). */
-export interface TeammateBinding { queueBinding: FleetImessageTaskReceipt['queueBinding']; queueClaim: FleetImessageTaskReceipt['queueClaim'] }
+/** Queue-binding evidence reused verbatim from the shared comms iMessage-tasks reader (the single claim matcher). */
+export interface TeammateBinding { queueBinding: CommsImessageTaskReceipt['queueBinding']; queueClaim: CommsImessageTaskReceipt['queueClaim'] }
 export type TeammateBindings = ReadonlyMap<string, TeammateBinding>;
 const UNAVAILABLE: TeammateBinding = { queueBinding: 'unavailable', queueClaim: null };
 
@@ -59,7 +59,7 @@ export function projectTeammateTasks(raw: Raw, nowIso: string, filter?: Teammate
 /** Default binding read: the MCP reader joined by exact selectors over the same snapshot; unreadable evidence is 'unavailable'. */
 async function readBindings(raw: Raw, filter?: TeammateTaskLedgerFilter): Promise<TeammateBindings> {
   const runsDir = process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
-  const report = await readFleetImessageTasks({ ...(filter ?? {}), limit: Math.max(raw.tasks.length, 1) },
+  const report = await readCommsImessageTasks({ ...(filter ?? {}), limit: Math.max(raw.tasks.length, 1) },
     { runsDir, listTasks: () => raw });
   return new Map((report.tasks ?? []).map(t => [t.jobId, { queueBinding: t.queueBinding, queueClaim: t.queueClaim }]));
 }

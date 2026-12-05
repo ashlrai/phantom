@@ -1060,7 +1060,11 @@ export function agentDocsText(): string {
   lines.push('ashlr_comms_imessage_acks — the `phm fleet imessage-path`/');
   lines.push('`imessage-acks` fixed-code path states and bounded ack tail');
   lines.push('over MCP; read-only, server-owned runs root, acks take only');
-  lines.push('limit, receipts never prove delivery.');
+  lines.push('limit, receipts never prove delivery. Comms iMessage tasks:');
+  lines.push('ashlr_comms_imessage_tasks — the `phm fleet imessage-tasks`');
+  lines.push('teammate task ledger (`fleet_imessage_tasks`) over MCP;');
+  lines.push('read-only, jobId/peer/state/kind selectors, limit 1-100,');
+  lines.push('peer-reported results stay unverified.');
   lines.push('Comms Slack evidence: ashlr_comms_slack_evidence — the durable');
   lines.push('per-thread Slack evidence bundle (`phm fleet slack-evidence`/');
   lines.push('`fleet_slack_evidence`) over MCP; read-only, server-owned roots,');
