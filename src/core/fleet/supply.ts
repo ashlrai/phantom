@@ -1,9 +1,11 @@
 import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readdir, readFile, realpath } from 'node:fs/promises';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { binaryCandidates, executableFile, type ProviderBinaryDeps } from '../drive/nodes/provider-binary.js';
+
+const execFileAsync = promisify(execFile);
 
 export interface SupplyCandidate {
   title: string;
@@ -352,21 +354,62 @@ export async function readRoadmap(root: string): Promise<SupplyCandidate[]> {
   });
 }
 
+/** Bound on the marker prefilter's git call: it returns file names only —
+ *  a few hundred bytes even on a tree where every source file carries the
+ *  marker — so the same 8 MiB ceiling the gh transport uses is generous,
+ *  and the 10 s spawn bound keeps a wedged git from holding the scan. */
+const TODO_GREP_TIMEOUT_MS = 10_000;
+const TODO_GREP_MAX_BUFFER = 8 * 1024 * 1024;
+
+/** readTodos' file prefilter: one bounded `git grep -l` names every file
+ *  under src/ that even contains the literal `TODO(` — a necessary
+ *  substring of the TODO(owner) line pattern, so a file it does not list
+ *  can never match — collapsing the ~80 MB tree read to the handful of
+ *  files worth opening. `--untracked --no-exclude-standard` keeps the
+ *  candidate set equal to the directory walk's file set (committed, new
+ *  and ignored files alike), and `-z` keeps unusual filenames unquoted.
+ *  Returns the candidates as root-relative '/'-separated paths — the
+ *  spelling relative() produces once separators normalize — or null when
+ *  git cannot answer (no binary, a checkout outside any worktree, a grep
+ *  error), whereupon the caller reads every file exactly as before. An
+ *  empty set is a positive "no file holds the marker" read: git grep's
+ *  no-match exit arrives as a rejection carrying code 1, told apart from
+ *  real failures (fatal repo errors exit 128, spawn failures carry an
+ *  errno string) which all degrade to the full walk. */
+async function todoMarkerFiles(root: string): Promise<Set<string> | null> {
+  try {
+    const { stdout } = await execFileAsync('git', ['-C', root, 'grep', '-l', '-z', '--untracked', '--no-exclude-standard', '-F', 'TODO(', '--', 'src/'],
+      { timeout: TODO_GREP_TIMEOUT_MS, maxBuffer: TODO_GREP_MAX_BUFFER });
+    const files = new Set<string>();
+    for (const path of stdout.split('\0')) if (path !== '') files.add(path);
+    return files;
+  } catch (error) {
+    return (error as { code?: unknown }).code === 1 ? new Set<string>() : null;
+  }
+}
+
 export async function readTodos(root: string): Promise<SupplyCandidate[]> {
   const results: SupplyCandidate[] = [];
+  // The marker prefilter names the only files that can match; null means
+  // git could not answer and every file is read — the scan this function
+  // ran before the prefilter existed.
+  const markers = await todoMarkerFiles(root);
   async function visit(dir: string): Promise<void> {
     const entries = await readdir(dir, { withFileTypes: true });
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       const path = join(dir, entry.name);
-      if (entry.isDirectory()) await visit(path);
-      else if (entry.isFile() && /\.[cm]?[jt]sx?$/.test(entry.name)) {
-        const text = await readFile(path, 'utf8');
-        text.split(/\r?\n/).forEach((line, i) => {
-          const match = line.match(/^\s*\/\/\s*TODO\([^)]+\)\s*:?\s*(.+?)\s*$/);
-          if (match) results.push({ title: match[1]!, source: `${relative(root, path)}:${i + 1}` });
-        });
-      }
+      if (entry.isDirectory()) { await visit(path); continue; }
+      if (!entry.isFile() || !/\.[cm]?[jt]sx?$/.test(entry.name)) continue;
+      // A file the marker set does not name cannot contain the TODO(
+      // substring the line pattern requires, so its read is skipped. The
+      // traversal itself is unchanged — same order, same candidates.
+      if (markers !== null && !markers.has(relative(root, path).split(sep).join('/'))) continue;
+      const text = await readFile(path, 'utf8');
+      text.split(/\r?\n/).forEach((line, i) => {
+        const match = line.match(/^\s*\/\/\s*TODO\([^)]+\)\s*:?\s*(.+?)\s*$/);
+        if (match) results.push({ title: match[1]!, source: `${relative(root, path)}:${i + 1}` });
+      });
     }
   }
   await visit(join(root, 'src'));
@@ -969,7 +1012,6 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number,
 
 const GH_TIMEOUT_MS = 15_000;
 const GH_MAX_BUFFER = 8 * 1024 * 1024;
-const execFileAsync = promisify(execFile);
 
 /**
  * Transport seams for the open-issue scan. Tests substitute both; production

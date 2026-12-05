@@ -86,4 +86,8 @@ export const KNOWN_FAST_SPAWN_FILES = [
   // (8s ceiling each, ~0.1s in practice after the scratch-dir fix keeps a
   // host-installed codex from being spawned); the rest is in-process.
   'test/node-task-transport-615s.test.ts', // <0.5s file total
+  // 2026-12-01: two `git init -q` fixtures in temp dirs (no commits, no
+  // network); each readTodos case then runs one bounded `git grep -l`.
+  // 0.24s file total.
+  'test/fleet-supply-todos.test.ts', // <0.5s file total
 ];
