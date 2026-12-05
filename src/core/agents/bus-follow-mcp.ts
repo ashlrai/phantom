@@ -21,7 +21,8 @@
  * the message records it emitted inside the call: the `readAgentInbox`
  * projection plus its scrubbed one-line `summary`, delivery kind,
  * resolved sender and the live `held`/`holder`/`job` evidence — with
- * `outcome` the follower's own terminal status (`expired`, `cancelled`,
+ * `outcome` the follower's own terminal status (`expired`, `replied`,
+ * `cancelled`,
  * `source-unavailable`, `output-unavailable`, `invalid`,
  * `unknown-agent`) or `limit` when the 200-record bound stopped
  * collection, `cursor` the safe at-least-once resume point to pass back
@@ -38,7 +39,11 @@
  * receivedAt window, `channel`, `topic`, `contains`, `inReplyTo`, `id`,
  * `bodyKind` and `result` — the shared `AgentBusInboxFilters` vocabulary,
  * so an MCP client can never disagree with the CLI or the page read
- * about what a value means. Checkpoint records stay cursor bookkeeping —
+ * about what a value means. `untilReply` is the one non-filter key — the
+ * bounded wait-for-reply `phm agents bus follow --until-reply` and the raw
+ * bus watches share: it requires `inReplyTo`, ends the watch `replied` on
+ * the first page that emits a match instead of riding the full
+ * `durationMs`, and every other terminal status stays the follower's own. Checkpoint records stay cursor bookkeeping —
  * the `cursor` field already reports them — never payload. Read-only: no
  * caller root, path or cwd is accepted — the store, registry, hold table
  * and feed roots stay server-owned — and the tool never claims, acks,
@@ -73,7 +78,7 @@ export const AGENT_BUS_FOLLOW_MAX_RECORDS = 200;
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
 const FOLLOW_KEYS = new Set([
-  'agent', 'after', 'durationMs', 'intervalMs',
+  'agent', 'after', 'durationMs', 'intervalMs', 'untilReply',
   'thread', 'from', 'excludeFrom', 'with', 'priority', 'kind', 'job', 'since', 'before', 'channel', 'topic', 'contains', 'inReplyTo', 'id', 'bodyKind', 'result',
 ]);
 const LABEL_KEYS = ['thread', 'from', 'excludeFrom', 'with', 'job', 'inReplyTo', 'id', 'bodyKind'] as const;
@@ -87,6 +92,8 @@ export interface AgentBusFollowArgs {
   durationMs: number;
   /** Poll interval in milliseconds; the follower's own 100..60000 bound applies when omitted. */
   intervalMs?: number;
+  /** Bounded wait-for-reply: ends the watch `replied` on the first page that emits a match — requires `inReplyTo`, the same rule `phm agents bus follow --until-reply` and the raw bus watches apply. */
+  untilReply?: boolean;
   /** The same page filters `ashlr_agent_bus_inbox` takes — the shared `AgentBusInboxFilters` vocabulary. */
   filters: AgentBusInboxFilters;
 }
@@ -166,10 +173,17 @@ export function parseAgentBusFollowArgs(args: Record<string, unknown>): AgentBus
   const contains = busReadContains(args.contains);
   if (contains === null) return null;
   if (contains !== undefined) filters.contains = contains;
+  const untilReply = args.untilReply;
+  if (untilReply !== undefined && typeof untilReply !== 'boolean') return null;
+  // --until-reply only means something scoped to the awaited reply's
+  // citation — the same inReplyTo requirement the CLI flag and both raw
+  // bus watches enforce before any store is touched.
+  if (untilReply === true && filters.inReplyTo === undefined) return null;
 
   return {
     agent, after, durationMs,
     ...(intervalMs === undefined ? {} : { intervalMs: intervalMs as number }),
+    ...(untilReply === true ? { untilReply: true } : {}),
     filters,
   };
 }
@@ -221,8 +235,8 @@ const NOTE = 'Bounded addressed-inbox watch only: the message records followAgen
  * accepted-message count, so under `limit` it can exceed `records.length`
  * — the honest "this many were emitted, this bounded slice is what fits".
  * The result keeps the follower's own terminal status — `expired`,
- * `cancelled`, `source-unavailable`, `output-unavailable`, `invalid`,
- * `unknown-agent` — never an invented empty watch.
+ * `replied`, `cancelled`, `source-unavailable`, `output-unavailable`,
+ * `invalid`, `unknown-agent` — never an invented empty watch.
  */
 export async function readAgentBusFollow(
   input: AgentBusFollowArgs,
@@ -246,6 +260,7 @@ export async function readAgentBusFollow(
   const request: AgentBusFollowRequest = {
     agent: input.agent, after: input.after, durationMs: input.durationMs,
     ...(input.intervalMs === undefined ? {} : { intervalMs: input.intervalMs }),
+    ...(input.untilReply === true ? { untilReply: true } : {}),
     ...input.filters,
   };
   let result: AgentBusFollowResult;

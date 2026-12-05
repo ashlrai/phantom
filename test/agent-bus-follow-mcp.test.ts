@@ -116,6 +116,7 @@ describe('ashlr_agent_bus_follow registration', () => {
         after: { type: 'integer', minimum: 0, default: 0 },
         durationMs: { type: 'integer', minimum: 1, maximum: 60000 },
         intervalMs: { type: 'integer', minimum: 100, maximum: 60000 },
+        untilReply: { type: 'boolean' },
         thread: { type: 'string' },
         from: { type: 'string' },
         excludeFrom: { type: 'string' },
@@ -183,6 +184,20 @@ describe('parseAgentBusFollowArgs', () => {
         inReplyTo: 'm-0', id: 'm-9', bodyKind: 'work.result', result: 'failed',
       },
     });
+  });
+
+  it('parses untilReply only beside inReplyTo — the bounded wait-for-reply', () => {
+    expect(parseAgentBusFollowArgs({ agent: 'a', durationMs: 1_000, untilReply: true, inReplyTo: 'm-0' }))
+      .toMatchObject({ untilReply: true, filters: { inReplyTo: 'm-0' } });
+    // `false` is a valid explicit no — it parses and never reaches the follower as true.
+    expect(parseAgentBusFollowArgs({ agent: 'a', durationMs: 1_000, untilReply: false }))
+      .not.toHaveProperty('untilReply');
+    // Without the citation the flag is meaningless — refused before any store read.
+    expect(parseAgentBusFollowArgs({ agent: 'a', durationMs: 1_000, untilReply: true })).toBeNull();
+    for (const bad of [
+      { agent: 'a', durationMs: 1_000, untilReply: 'yes' }, { agent: 'a', durationMs: 1_000, untilReply: 1 },
+      { agent: 'a', durationMs: 1_000, untilReply: null },
+    ]) expect(parseAgentBusFollowArgs(bad)).toBeNull();
   });
 
   it('rejects unknown keys, caller roots and malformed filter values', () => {
@@ -266,8 +281,22 @@ describe('readAgentBusFollow', () => {
     expect(result.cursor).toBe(205);
   });
 
+  it('forwards untilReply into the follower request beside its inReplyTo filter', async () => {
+    let seenRequest: AgentBusFollowRequest | undefined;
+    const follow: typeof followAgentBus = async (request, _options, deps) => {
+      seenRequest = request;
+      await deps.emit(checkpoint(3));
+      return { status: 'replied', cursor: 3, delivered: 1, elapsedMs: 2 };
+    };
+    const result = await readAgentBusFollow(
+      parseAgentBusFollowArgs({ agent: 'planner', durationMs: 5_000, inReplyTo: 'm-0', untilReply: true })!,
+      { follow });
+    expect(seenRequest).toMatchObject({ agent: 'planner', inReplyTo: 'm-0', untilReply: true });
+    expect(result.outcome).toBe('replied');
+  });
+
   it.each([
-    'expired', 'cancelled', 'source-unavailable', 'output-unavailable', 'invalid', 'unknown-agent',
+    'expired', 'replied', 'cancelled', 'source-unavailable', 'output-unavailable', 'invalid', 'unknown-agent',
   ] as const)('passes the follower terminal status through as outcome: %s', async status => {
     const result = await readAgentBusFollow(
       parseAgentBusFollowArgs({ agent: 'ghost', durationMs: 1_000 })!,
@@ -315,6 +344,7 @@ describe('ashlr_agent_bus_follow argument gates', () => {
       { agent: 'a', durationMs: 1, channel: 'Bad Channel!' }, { agent: 'a', durationMs: 1, topic: 'Bad Topic' },
       { agent: 'a', durationMs: 1, since: 'never' }, { agent: 'a', durationMs: 1, before: 'never' },
       { agent: 'a', durationMs: 1, contains: '' }, { agent: 'a', durationMs: 1, id: 'has space' },
+      { agent: 'a', durationMs: 1, untilReply: true }, { agent: 'a', durationMs: 1, untilReply: 'yes' },
     ]) {
       const result = await callNativeTool(NAME, args);
       expect(result.isError, JSON.stringify(args)).toBe(true);

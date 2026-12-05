@@ -110,6 +110,48 @@ it('applies the group-topic filter to the stream', async () => {
   expect((await bad.pending).status).toBe('invalid');
 });
 
+it('ends --until-reply \'replied\' on the first page that emits the awaited reply', async () => {
+  const options = setup();
+  register(options, 'atlas', 'nova');
+  await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'the request', id: 'dm-req' }, options);
+  await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'unrelated ack', id: 'dm-noise', replyTo: 'other' }, options);
+  await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'the answer', id: 'dm-reply', replyTo: 'dm-req' }, options);
+  const { records, pending } = follow({ agent: 'nova', inReplyTo: 'dm-req', untilReply: true }, {}, options);
+  const result = await pending;
+  expect(result.status).toBe('replied');
+  // Only the citation match delivers — the request and the noise stay out.
+  expect(result.delivered).toBe(1);
+  expect(messages(records).map(row => row.envelope.id)).toEqual(['dm-reply']);
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: result.cursor, skipped: 0 });
+});
+
+it('expires --until-reply when the awaited reply never arrives inside the window', async () => {
+  const options = setup();
+  register(options, 'atlas', 'nova');
+  await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'the request', id: 'dm-req' }, options);
+  await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'unrelated ack', id: 'dm-noise', replyTo: 'other' }, options);
+  const { records, pending, expire } = follow({ agent: 'nova', inReplyTo: 'dm-req', untilReply: true }, {}, options);
+  expire();
+  const result = await pending;
+  expect(result.status).toBe('expired');
+  expect(result.delivered).toBe(0);
+  expect(messages(records)).toHaveLength(0);
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: result.cursor, skipped: 0 });
+});
+
+it('rejects --until-reply without --in-reply-to as an invalid request', async () => {
+  const options = setup();
+  register(options, 'atlas', 'nova');
+  await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'the answer', id: 'dm-reply', replyTo: 'dm-req' }, options);
+  const { records, pending } = follow({ agent: 'nova', untilReply: true }, {}, options);
+  const result = await pending;
+  expect(result.status).toBe('invalid');
+  expect(records).toHaveLength(0);
+  expect(validAgentBusFollowRequest({ agent: 'nova', durationMs: 1000, untilReply: true })).toBe(false);
+  expect(validAgentBusFollowRequest({ agent: 'nova', durationMs: 1000, untilReply: true, inReplyTo: 'dm-req' })).toBe(true);
+  expect(validAgentBusFollowRequest({ agent: 'nova', durationMs: 1000, untilReply: false })).toBe(true);
+});
+
 it('resumes after a persisted cursor without replaying shown rows', async () => {
   const options = setup();
   register(options, 'atlas', 'nova');
@@ -309,5 +351,42 @@ describe('agents bus follow CLI', () => {
     const options = cliSetup();
     const { code } = await cli(['follow', 'ghost', '--json', '--duration-ms', '100', '--root', options.root!]);
     expect(code).toBe(1);
+  });
+
+  it('requires --in-reply-to with --until-reply', async () => {
+    const options = cliSetup();
+    register(options, 'nova');
+    const { code, err } = await cli(['follow', 'nova', '--json', '--duration-ms', '100',
+      '--until-reply', '--root', options.root!]);
+    expect(code).toBe(2);
+    expect(err.join('\n')).toContain('--until-reply requires --in-reply-to');
+  });
+
+  it('ends --until-reply \'replied\' with exit 0 on the awaited reply', async () => {
+    const options = cliSetup();
+    register(options, 'atlas', 'nova');
+    await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'the request', id: 'dm-req' }, options);
+    await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'unrelated', id: 'dm-noise', replyTo: 'other' }, options);
+    await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'the answer', id: 'dm-reply', replyTo: 'dm-req' }, options);
+    const { code, out } = await cli(['follow', 'nova', '--json', '--duration-ms', '5000', '--interval-ms', '100',
+      '--in-reply-to', 'dm-req', '--until-reply', '--root', options.root!]);
+    expect(code).toBe(0);
+    const lines = out.join('\n').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+    const row = lines.find(record => record.type === 'message');
+    expect(row).toMatchObject({ envelope: { id: 'dm-reply' }, summary: expect.stringContaining('the answer') });
+    expect(lines.at(-1)).toMatchObject({ type: 'checkpoint' });
+    expect(lines.filter(record => record.type === 'message')).toHaveLength(1);
+  });
+
+  it('exits 1 when --until-reply closes its window without the awaited reply', async () => {
+    const options = cliSetup();
+    register(options, 'atlas', 'nova');
+    await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'the request', id: 'dm-req' }, options);
+    const { code, out } = await cli(['follow', 'nova', '--json', '--duration-ms', '250', '--interval-ms', '100',
+      '--in-reply-to', 'dm-req', '--until-reply', '--root', options.root!]);
+    expect(code).toBe(1);
+    const lines = out.join('\n').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+    expect(lines.filter(record => record.type === 'message')).toHaveLength(0);
+    expect(lines.at(-1)).toMatchObject({ type: 'checkpoint' });
   });
 });

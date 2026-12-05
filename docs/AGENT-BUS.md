@@ -1034,8 +1034,9 @@ compact `job=<id>:<state>` marker rides inside the frame's bracket and on
 the human line the same way `held` does, and `work mine`'s inbox section
 carries the same field.
 **Follow.** `phm agents bus follow [<agent>] [--after <cursor>]
---duration-ms <1..3600000> [--interval-ms <100..60000>]` plus every inbox
-filter above streams the same `readAgentInbox` projection as JSONL —
+--duration-ms <1..3600000> [--interval-ms <100..60000>] [--until-reply]`
+plus every inbox filter above streams the same `readAgentInbox` projection
+as JSONL —
 each accepted row emits one `{type:'message', ...}` record carrying the
 inbox row's fields and the same scrubbed `summary` the `--frame` read
 renders, and every advance of the scan position emits a
@@ -1052,9 +1053,22 @@ as its `skipped` field. `--duration-ms` is required and bounds the stream's life
 `fleet bus-follow`). A page that fills its 100-row cap re-polls without
 sleeping so a retained backlog drains inside the same deadline, while a
 short page waits one interval — the stream never spins on an empty
-store. `SIGINT`/`SIGTERM` cancel cleanly at the next poll boundary, and
+store. `--until-reply` is the bounded wait-for-reply `fleet bus-follow
+--until-reply` and `comms bus watch --until-reply` already provide: it
+requires `--in-reply-to <id>` (usage error `2` without it), and the
+stream ends `replied` on the first page that emits a match — under the
+citation filter every delivered row already names the awaited id, so one
+accepted message is the answer arriving. The `--duration-ms` deadline
+still bounds a reply that never comes: the stream then ends `expired`
+exactly like an unflagged follow, and both terminal states emit the final
+resume checkpoint — a reply a scan finishes past the deadline stays
+behind the cursor for the next consumer rather than reporting an answer
+the stream never delivered. `SIGINT`/`SIGTERM` cancel cleanly at the next poll boundary, and
 an expired stream emits one final checkpoint so the last accepted cursor
-is always on the wire. Exit status is `0` on `expired`/`cancelled`, `2` on `invalid`
+is always on the wire. Exit status is `0` on `expired`/`cancelled` —
+or on `replied` under `--until-reply`, where an `expired` or `cancelled`
+window without the awaited reply exits `1` the same way `fleet
+bus-follow --until-reply` reports a timed-out wait — `2` on `invalid`
 arguments, `1` on `unknown-agent`, `source-unavailable` or
 `output-unavailable` — an output failure ends the stream rather than
 silently skipping rows. Unlike `fleet bus-follow`, which streams raw
@@ -1067,8 +1081,9 @@ polling `inbox` in a loop or dropping to the raw-envelope stream.
 `ashlr_agent_bus_follow` (the native `phm mcp` gateway tool — the same
 `followAgentBus` projection served off the one shared adapter, so the two
 surfaces validate identically) serve the same bounded call — `agent` and
-a required `durationMs` capped at 60000 with the same inbox filters —
-collecting the emitted message records into a single response with the
+a required `durationMs` capped at 60000 with the same inbox filters plus
+`untilReply` — collecting the emitted message records into a single
+response with the
 follower's terminal `outcome`, the safe `cursor` resume point and a
 200-record bound reported as `limit`, so an MCP-connected agent waits for
 mail without a poll loop or a stdio stream.
