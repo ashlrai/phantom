@@ -87,6 +87,16 @@ describe('probeProviderStates', () => {
     const states = probeProviderStates(run, { ...deps, executable });
     expect(states.map(s => s.signIn)).toEqual(['ok', 'failed']);
   });
+
+  it('probes only the providers asked for — the node status check pays for its caps alone', () => {
+    const run = vi.fn((command: string) => ({ status: command.endsWith('/codex') ? 0 : 1 })) as unknown as typeof spawnSync;
+    const executable = (path: string) => path.endsWith('/codex') || path.endsWith('/claude');
+    const states = probeProviderStates(run, { ...deps, executable }, ['codex']);
+    expect(states).toEqual([{ provider: 'codex', binary: expect.stringContaining('/codex'), signIn: 'ok' }]);
+    // claude's binary exists but was never spawned — one status check, not two.
+    expect(vi.mocked(run).mock.calls).toHaveLength(1);
+    expect(String(vi.mocked(run).mock.calls[0]![0])).toContain('/codex');
+  });
 });
 
 describe('join providerSignIn reply', () => {

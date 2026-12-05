@@ -52,7 +52,7 @@ describe('status/list job spec words', () => {
       executeNodeFleet('enqueue', ['--job', 'req-only', '--owner', 'acme', '--requires', 'build'], nodes);
       executeNodeFleet('enqueue', ['--job', 'bare', '--owner', 'acme'], nodes);
       lines.length = 0;
-      expect(await cmdNodeFleet('status', ['--owner', 'acme'], { store })).toBe(0);
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], { store, providerStates: () => [] })).toBe(0);
       const text = lines.at(-1)!;
       expect(jobLine(text, 'full')).toContain('pending requires=codex,gh pack=codex-file secrets=DEPLOY_KEY');
       expect(jobLine(text, 'req-only')).toContain('pending requires=build');
@@ -63,7 +63,7 @@ describe('status/list job spec words', () => {
       expect(jobLine(text, 'bare')).toBe('job bare pending -> box');
       // list renders the same lines.
       lines.length = 0;
-      expect(await cmdNodeFleet('list', ['--owner', 'acme'], { store })).toBe(0);
+      expect(await cmdNodeFleet('list', ['--owner', 'acme'], { store, providerStates: () => [] })).toBe(0);
       const listed = lines.at(-1)!;
       expect(jobLine(listed, 'full')).toContain('requires=codex,gh pack=codex-file secrets=DEPLOY_KEY');
       expect(jobLine(listed, 'bare')).toBe('job bare pending -> box');
@@ -83,11 +83,11 @@ describe('status/list job spec words', () => {
       const lease = ['--job', 'work', '--node', 'box', '--session', session,
         '--token', String(claim.token), '--leader-token', String(claim.leaderToken)];
       lines.length = 0;
-      expect(await cmdNodeFleet('status', ['--owner', 'acme'], { store })).toBe(0);
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], { store, providerStates: () => [] })).toBe(0);
       expect(jobLine(lines.at(-1)!, 'work')).toContain('running (claimed by box) requires=codex secrets=API_KEY');
       executeNodeFleet('complete', [...lease, '--result', 'done'], nodes);
       lines.length = 0;
-      expect(await cmdNodeFleet('status', ['--owner', 'acme'], { store })).toBe(0);
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], { store, providerStates: () => [] })).toBe(0);
       expect(jobLine(lines.at(-1)!, 'work')).toContain('completed by box requires=codex secrets=API_KEY');
     } finally { vi.restoreAllMocks(); }
   });
@@ -100,7 +100,7 @@ describe('status/list job spec words', () => {
       executeNodeFleet('join', ['--node', 'box', '--owner', 'acme', '--caps', 'codex'], nodes);
       executeNodeFleet('enqueue', ['--job', 'j', '--owner', 'acme', '--requires', 'codex', '--secrets', 'API_KEY'], nodes);
       lines.length = 0;
-      expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], { store })).toBe(0);
+      expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], { store, providerStates: () => [] })).toBe(0);
       const parsed = JSON.parse(lines.at(-1)!);
       expect(parsed.jobs[0]).toMatchObject({ id: 'j', state: 'pending', requires: ['codex'], secrets: ['API_KEY'] });
       // The spec fields are structured data, not the text `requires=` rendering.

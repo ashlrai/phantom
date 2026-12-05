@@ -2,7 +2,7 @@ import { nodeRuntimeSupported } from '../../util/node-runtime.js';
 import { assessHostHeadroom, type HostHeadroom } from '../../run/host-headroom.js';
 import { compareReleaseVersions, isVersionCap, type DriftStatus } from './phm-version.js';
 import { joinHintCommand } from './commands.js';
-import { providerLaneCap } from './provider-binary.js';
+import { NODE_PROVIDERS, signedOutProviderCaps, type NodeProvider } from './provider-binary.js';
 import { actionableClaim, nodeCanAcceptWork, openJobsForNode } from './router.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
 import type { ProviderProbe } from './worker.js';
@@ -364,12 +364,14 @@ export function contributorSignedOutLanes(
   providerSignIn: Readonly<Record<string, ContributorProviderVerdict>> | undefined,
 ): ContributorLocalNode[] {
   if (providerSignIn === undefined) return [...nodes];
+  const signedOut = new Set<NodeProvider>();
+  for (const provider of NODE_PROVIDERS) {
+    if (providerSignIn[provider] === 'signed-out') signedOut.add(provider);
+  }
+  if (signedOut.size === 0) return [...nodes];
   return nodes.map(n => {
-    const signedOut = [...new Set(n.lanes.filter(cap => {
-      const provider = providerLaneCap(cap);
-      return provider !== null && providerSignIn[provider] === 'signed-out';
-    }))].sort();
-    return signedOut.length === 0 ? n : { ...n, signedOutLanes: signedOut };
+    const signedOutLanes = signedOutProviderCaps(n.lanes, signedOut);
+    return signedOutLanes.length === 0 ? n : { ...n, signedOutLanes };
   });
 }
 
