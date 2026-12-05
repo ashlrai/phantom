@@ -430,7 +430,17 @@ rule as the lane override so a later solo claim clears it; solo
 claims record none, rows of every other event never touch it, and
 the value validates through the telemetry channel's `pr.areas`
 label shape — it stays `null` for unbatched work, unknown not
-"no area"), the finish-row
+"no area"), the batch session the
+job's work ran inside (`batch` — the `RQ-BATCH-*` session id
+`batch_claim`/`task_outcome` rows stamp in `batch` and a handed-off
+member's `finish` row carries in `bundle`, the publish-time
+`.bundled-in` link that is an explicit null on every other finish;
+joining newest-explicit-wins like the lane override so a later solo
+`claim` or a null-bundle finish clears an earlier membership, rows
+of every other event never touch it, and the value validates
+through the bounded `RQ-BATCH-`-prefixed identifier shape — it
+stays `null` when no retained row tied the job to a batch session,
+unknown not "no batch"), the finish-row
 productivity verdicts (`empty`,
 `exit_code`, `failure_class` — the recorded failure
 classification, resolved `failure_class` → `failure_reason` →

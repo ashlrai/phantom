@@ -1056,7 +1056,23 @@ and the value validates through the same bounded label shape the
 telemetry channel's `pr.areas` stamp applies — a malformed or absent
 label drops to null, never recorded raw. It stays `null` when the
 standing claim recorded no usable area — unknown, not "no area":
-unbatched work carries no label. `sublane`, `ab` and `arm` are the
+unbatched work carries no label. `batch` is the batch session the
+job's work ran inside, recorded on jobs rows three ways:
+`batch_claim` and `task_outcome` rows carry the shared `RQ-BATCH-*`
+session id in `batch` (batcher.batch_id's output — the batch's
+repo/area/digest slug naming the one session every member worked
+inside), and a `finish` row's `bundle` carries the member's
+`.bundled-in` handoff link — dispatchd writes the batch id for
+done/skipped members handed to their own publish and an explicit
+null for every other finish. The newest receipt wins like the claim
+override pair: a later solo `claim` or a null-bundle finish clears
+an earlier membership, a recognized id replaces it, and rows of
+every other event never touch it. The value validates through the
+bounded `RQ-BATCH-`-prefixed identifier shape — a malformed value is
+skipped, never recorded raw. It stays `null` when no retained row
+tied the job to a batch session — unknown, not "no batch": unbatched
+work carries no receipt, and a member whose batch evidence aged out
+of the tail window reads the same. `sublane`, `ab` and `arm` are the
 job's recorded dispatch-side labels: contrib/mac/dispatchd.py's
 `metric()` stamps them on every jobs.jsonl row it writes for the job —
 `sublane` the fleet's recorded sublane word (`fable` when the job's

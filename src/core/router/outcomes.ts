@@ -41,7 +41,16 @@ import { prAreaLabel } from '../metrics/telemetry.js';
 // records none and clears it, and rows of every other event never
 // touch it — the batch's code-area grouping reaches
 // router.outcome.v1 so per-area outcome mixes can be read beside the
-// per-repo ones. The
+// per-repo ones.
+// The same rows also record WHICH batch session a member's work ran
+// inside — `batch_claim`/`task_outcome` carry the shared RQ-BATCH-*
+// id in `batch` and a member's `finish` row carries its `.bundled-in`
+// handoff link in `bundle` (the id for done/skipped members, an
+// explicit null for every other finish) — which folds as `batch`
+// newest-explicit-wins: a solo `claim` or a null-bundle finish clears
+// an earlier membership, and the value joins only in the bounded
+// prefix-locked session-id shape, so batched and solo outcome mixes
+// can finally be compared on the same verdicts. The
 // ledgers are append-only and unbounded, so each
 // read retains a tail window: an oversized ledger reports truncated:true (or
 // spend_truncated/market_truncated for the joined sources) and folds only
@@ -340,6 +349,27 @@ export interface RouterOutcome {
    * area — unknown, not "no area": unbatched work carries no label.
    */
   area: string | null;
+  /**
+   * The batch session the job's work ran inside, recorded on
+   * jobs.jsonl rows under three receipts: `batch_claim` and
+   * `task_outcome` rows carry the shared `RQ-BATCH-*` session id in
+   * `batch` (batcher.batch_id's output — the batch's repo/area/digest
+   * slug naming the one session every member worked inside), and a
+   * `finish` row's `bundle` carries the member's `.bundled-in`
+   * handoff link — dispatchd writes the batch id for done/skipped
+   * members handed to their own publish and an explicit null for
+   * every other finish. A solo `claim` row records no batch, so the
+   * newest receipt decides like the claim override pair: a later
+   * solo claim or a null-bundle finish clears an earlier membership,
+   * a recognized `batch`/`bundle` id replaces it, and rows of every
+   * other event never touch it. The value validates through the
+   * bounded `RQ-BATCH-`-prefixed identifier shape — a malformed
+   * value is skipped, never recorded raw. Null when no retained row
+   * tied the job to a batch session — unknown, not "no batch":
+   * unbatched work carries no receipt, and a member whose batch
+   * evidence aged out of the tail window reads the same.
+   */
+  batch: string | null;
   /**
    * The dispatch claim's recorded lane override — the pair a `claim` or
    * `batch_claim` row writes when the launch left its hinted lane.
@@ -1446,6 +1476,20 @@ const emptyClass = (r: Row): string | null => {
  */
 const BATCH_SESSION_PREFIX = 'RQ-BATCH-';
 /**
+ * The recorded batch-session id shape — batcher.batch_id's output:
+ * `RQ-BATCH-` plus the repo/area slugs and the manifest digest
+ * (`RQ-BATCH-<REPO24>-<AREA24>-<hex8>`, uppercase slug segments with
+ * the lowercase digest tail). The `batch`/`bundle` fields a member's
+ * `batch_claim`, `task_outcome` and `finish` rows carry join only in
+ * this bounded prefix-locked shape; a malformed value is skipped,
+ * never recorded raw.
+ */
+const BATCH_SESSION_ID = /^RQ-BATCH-[A-Za-z0-9][A-Za-z0-9-]{0,120}$/;
+const batchSessionId = (r: Row, key: string): string | null => {
+  const v = str(r, key);
+  return v !== null && BATCH_SESSION_ID.test(v) ? v : null;
+};
+/**
  * The node session pool's ledger schema (src/core/fleet/session-pool.ts,
  * CONTRACT.md RQ-CMP-ORG-RUNTIME-1). Its task rows carry two ids under the
  * producer's own contract: `job` is the unique per-attempt id
@@ -2218,7 +2262,7 @@ function foldRouterOutcomesWithCiCoverage(
     if (rowPrKey !== null) jobPrKeys.set(j, rowPrKey);
     const o: RouterOutcome = outcomes.get(j) ?? {
       schema: 'router.outcome.v1', job_id: j, lane: null, model: null, tier: null, work_class: null,
-      repo: null, area: null,
+      repo: null, area: null, batch: null,
       lane_hint: null, lane_override: null,
       sublane: null, ab: null, arm: null,
       merged: null, reverted: null, ci_first_pass: null, cost_usd: null, pool_pct_used: null, wall_s: null,
@@ -2361,6 +2405,32 @@ function foldRouterOutcomesWithCiCoverage(
         if (blockedHint === null || LANE_BLOCKED_HINT.test(blockedHint)) {
           o.lane_hint_blocked_by = laneHintBlockedBy(r);
         }
+      }
+    }
+    // The batch session the job's work ran inside joins from the
+    // receipts that record it, newest-explicit-wins like the claim
+    // override pair: `batch_claim` and `task_outcome` rows carry the
+    // shared RQ-BATCH-* session id in `batch` (the member's claim and
+    // end-of-session receipts — the outcome row preserves membership
+    // when the claim aged out of the tail window), a `finish` row's
+    // `bundle` is the publish-time `.bundled-in` handoff link — the
+    // batch id for a member handed to its own publish, an explicit
+    // null for every other finish — and a solo `claim` records none,
+    // so a later solo dispatch clears an earlier membership. Every
+    // other event leaves the field alone, and the value validates
+    // through the bounded RQ-BATCH-*-prefixed shape: a malformed id
+    // is skipped, never recorded raw.
+    const batchEvent = str(r, ...EVENT_NAME_KEYS)?.toLowerCase();
+    if (batchEvent === 'batch_claim' || batchEvent === 'task_outcome') {
+      const bid = batchSessionId(r, 'batch');
+      if (bid !== null) o.batch = bid;
+    } else if (batchEvent === 'claim') {
+      o.batch = null;
+    } else if (batchEvent === 'finish' && r['bundle'] !== undefined) {
+      if (r['bundle'] === null) o.batch = null;
+      else {
+        const bid = batchSessionId(r, 'bundle');
+        if (bid !== null) o.batch = bid;
       }
     }
     // The skip-gate's launch-decline receipts compete with the dispatch

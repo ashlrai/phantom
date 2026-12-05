@@ -30,7 +30,7 @@ afterEach(() => {
 
 function outcome(over: Partial<RouterOutcome> = {}): RouterOutcome {
   return {
-    schema: 'router.outcome.v1', job_id: 'RQ-X', lane: 'alpha', model: null, tier: 'work', work_class: null, repo: null, area: null,
+    schema: 'router.outcome.v1', job_id: 'RQ-X', lane: 'alpha', model: null, tier: 'work', work_class: null, repo: null, area: null, batch: null,
     lane_hint: null, lane_override: null,
     sublane: null, ab: null, arm: null,
     merged: null, reverted: null, ci_first_pass: null, cost_usd: null, pool_pct_used: null, wall_s: null,
