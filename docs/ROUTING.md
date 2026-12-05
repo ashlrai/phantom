@@ -470,7 +470,23 @@ first-pass rate over its own known count, and the mean recorded
 stated, unknown never zero-filled. Cells sort by jobs descending then
 ab/arm and cap at 200; the block covers the whole retained window,
 not just the `--limit` page, and stays empty when no retained outcome
-carried an experiment label. Batch sessions fold per member like the sibling
+carried an experiment label. The report's `models` block is the same
+rollup for the recorded execution model: `foldModelOutcomes`
+(`src/core/router/model-outcomes.ts`) tallies every retained-window
+outcome per recorded `(lane, model)` pair — an outcome joins a cell
+when `model` is non-null, keyed on the pair so the same recorded model
+running under two lanes (or an outcome whose lane stayed unknown)
+tallies under its own honest cell rather than blending — reporting
+the same jobs, resolved, held, reverted, held-merge rate, CI
+first-pass rate, mean `cost_usd` and mean `wall_s` figures the arms
+block reports, each over its own stated denominator. This is the
+model-level verdict the per-job `model=` label alone could not answer:
+the weight fold's `(work_class, lane)` groups and the seat penalty's
+per-resource pool both blend every model a lane ran into one figure.
+Cells sort by jobs descending then lane/model and cap at 200; the
+block covers the whole retained window, not just the `--limit` page,
+and stays empty when no retained outcome carried a recorded model.
+Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
 report's `session_rows`, never outcomes and never PR-URL claims, while

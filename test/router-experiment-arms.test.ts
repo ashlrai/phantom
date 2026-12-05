@@ -169,9 +169,9 @@ describe('router outcomes arms block', () => {
     expect(armLines).toEqual([
       'ab=EXP-1 arm=control jobs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=0.5 (2 known) cost_usd_mean=1.75 wall_s_mean=450',
     ]);
-    // Arm lines precede the per-job outcome rows (header, ledger, arms, outcomes).
+    // Arm and model lines precede the per-job outcome rows (header, ledger, arms, models, outcomes).
     expect(lines[2]).toBe(armLines[0]);
-    expect(lines[3]).toContain('merged=');
+    expect(lines[4]).toContain('merged=');
     // Arm summary lines are the only lines starting with 'ab=' (outcome rows lead with the job id).
     expect(lines.filter((l) => l.startsWith('ab='))).toHaveLength(1);
   });
