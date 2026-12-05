@@ -740,6 +740,7 @@
     "src/core/comms/director.ts",
     "src/core/comms/email-diagnosis.ts",
     "src/core/comms/email-drop-config.ts",
+    "src/core/comms/email-outbox-mcp.ts",
     "src/core/comms/email-outbox.ts",
     "src/core/comms/events.ts",
     "src/core/comms/gmail-archive-plan-latest.ts",

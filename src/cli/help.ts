@@ -1062,6 +1062,10 @@ export function agentDocsText(): string {
   lines.push('Comms status: ashlr_comms_status — the owner comms status read');
   lines.push('(`phm comms status`/`fleet_comms_status`) over MCP; read-only,');
   lines.push('no arguments, unknown stays unknown.');
+  lines.push('Comms email outbox: ashlr_comms_email_outbox — the reply-outbox');
+  lines.push('census (`phm fleet email-outbox --metadata-only`/`fleet_email_outbox`)');
+  lines.push('over MCP; read-only, only limit, server-owned runs root, honest');
+  lines.push('sourceState and no recipients, subjects, bodies or paths.');
   lines.push('Wiki tools (commit-pinned repo knowledge, read-only): phm_wiki_map reads a');
   lines.push('source map for one enrolled repo, phm_wiki_ecosystem reads relationships across');
   lines.push('the signed repository scope, and phm_wiki_brain reads system-map evidence and');
