@@ -457,6 +457,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_comms_readiness",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_forum",
       "safety": "read",
     },
@@ -3605,6 +3609,14 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
   {
     "inputSchema": {
       "additionalProperties": false,
+      "properties": {},
+      "type": "object",
+    },
+    "name": "ashlr_comms_readiness",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
       "properties": {
         "author": {
           "description": "<description>",
@@ -4591,6 +4603,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
           "type": "string",
+        },
+        "untilReply": {
+          "description": "<description>",
+          "type": "boolean",
         },
         "with": {
           "description": "<description>",

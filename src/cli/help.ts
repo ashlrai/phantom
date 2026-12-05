@@ -1105,6 +1105,11 @@ export function agentDocsText(): string {
   lines.push('over MCP; read-only, only the optional inbox filter, server-owned runs');
   lines.push('root and a saved plan never proves live inbox health or that');
   lines.push('archiving happened.');
+  lines.push('Comms readiness: ashlr_comms_readiness — the email/iMessage');
+  lines.push('cutover readiness report (`phm fleet comms-readiness`/');
+  lines.push('`fleet_comms_readiness`) over MCP; read-only, no arguments,');
+  lines.push('per-capability states and local evidence never retires');
+  lines.push('Commsbot.');
   lines.push('Wiki tools (commit-pinned repo knowledge, read-only): phm_wiki_map reads a');
   lines.push('source map for one enrolled repo, phm_wiki_ecosystem reads relationships across');
   lines.push('the signed repository scope, and phm_wiki_brain reads system-map evidence and');
