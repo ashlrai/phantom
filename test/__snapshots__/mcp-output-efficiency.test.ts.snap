@@ -441,6 +441,14 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_comms_gmail_triage_latest",
+      "safety": "read",
+    },
+    {
+      "name": "ashlr_comms_gmail_archive_plan_latest",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_forum",
       "safety": "read",
     },
@@ -550,6 +558,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
     },
     {
       "name": "ashlr_agent_bus_edges",
+      "safety": "read",
+    },
+    {
+      "name": "ashlr_agent_bus_status",
       "safety": "read",
     },
     {
@@ -3468,6 +3480,28 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
   {
     "inputSchema": {
       "additionalProperties": false,
+      "properties": {},
+      "type": "object",
+    },
+    "name": "ashlr_comms_gmail_triage_latest",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "inbox": {
+          "description": "<description>",
+          "maxLength": 64,
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "ashlr_comms_gmail_archive_plan_latest",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
       "properties": {
         "author": {
           "description": "<description>",
@@ -5753,6 +5787,14 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_edges",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_status",
   },
   {
     "inputSchema": {

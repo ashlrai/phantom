@@ -135,11 +135,12 @@ describe('fleet_bus_status reader', () => {
     });
     const status: typeof readUnifiedBusStatus = () => degraded;
     const result = await readFleetBusStatus({ status });
-    expect(result.store.retainedCount).toBeNull();
-    expect(result.registry.identities).toBeNull();
-    expect(result.claimDrift).toMatchObject({ state: 'UNKNOWN', matched: null, busOnly: null });
-    expect(result.feed).toMatchObject({ status: 'unavailable', jobs: null });
-    expect(result.sendGate.state).toBe('unknown');
+    const probe_result = result as UnifiedBusStatus;
+    expect(probe_result.store.retainedCount).toBeNull();
+    expect(probe_result.registry.identities).toBeNull();
+    expect(probe_result.claimDrift).toMatchObject({ state: 'UNKNOWN', matched: null, busOnly: null });
+    expect(probe_result.feed).toMatchObject({ status: 'unavailable', jobs: null });
+    expect(probe_result.sendGate.state).toBe('unknown');
   });
 });
 

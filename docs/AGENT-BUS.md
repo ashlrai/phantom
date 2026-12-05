@@ -3168,9 +3168,11 @@ section reports its own real
 state — a store that cannot be read reports `unavailable` with null counts,
 never zero, and the probe never throws, writes or takes a lock. Use it before a
 session assumes the bus is healthy. `fleet_bus_status` (the isolated fleet
-MCP tool) serves the same probe with no arguments — every store root stays
-server-owned — so an MCP-connected agent reads the same per-section states
-and the `sendGate` verdict without shelling out to `phm`.
+MCP tool) and `ashlr_agent_bus_status` (the native `phm mcp` gateway tool)
+serve the same probe through the one shared adapter with no arguments —
+every store root stays server-owned — so an MCP-connected agent reads the
+same per-section states and the `sendGate` verdict without shelling out to
+`phm`.
 `--frame <cli>` prints the same probe lines as one bounded block marked
 untrusted under BEGIN/END UNTRUSTED AGENT BUS STATUS markers — the channel
 adapter ids, receipt ids and owner labels the lines carry are registered
