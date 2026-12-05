@@ -12,7 +12,6 @@ import { readFleetRunsDirState } from '../core/fleet/runs-dir-state.js';
 import { defaultTailnetPeersDeps, readTailnetPeers } from '../core/fleet/tailnet-peers.js';
 import { defaultPoolReachDeps, readPoolReach } from '../core/fleet/pool-reach.js';
 import type { CoordinationClaimsFilters } from '../core/fleet/coordination-claims-view.js';
-import { readClaimNoticeView } from '../core/fleet/claim-notice-view.js';
 import { defaultRuntimeIdentityDeps, readRuntimeIdentity } from '../core/fleet/runtime-identity.js';
 import { scrubPrivateText } from '../core/util/scrub.js';
 import { MAX_FLEET_TICKS, MAX_FLEET_BUS_HOPS, readFleetLoop, readFleetStatus, readFleetBusHops,
@@ -80,6 +79,7 @@ import { NOTE as PEER_LEDGER_NOTE, parseFleetPeerLedgerArgs, readFleetPeerLedger
 import { NOTE as BRIDGE_CHECK_NOTE, parseFleetBridgeCheckArgs, readFleetBridgeCheck } from './fleet-bridge-check.js';
 import { parseFleetSurfaceOwnerArgs, readFleetSurfaceOwner } from './fleet-surface-owner.js';
 import { parseFleetClaimExecutionArgs, readFleetClaimExecution } from './fleet-claim-execution.js';
+import { parseFleetClaimNoticesArgs, readFleetClaimNotices } from './fleet-claim-notices.js';
 import { readFleetLanes } from './fleet-lanes.js';
 import { parseFleetSelfTickLastArgs, readFleetSelfTickLast } from './fleet-self-tick.js';
 import { parseFleetUnfedArgs, readFleetUnfed, type FleetUnfedArgs } from './fleet-unfed.js';
@@ -245,26 +245,6 @@ const readFleetTailnetPeers = (read: () => Promise<unknown> = async () => readTa
 /** Pool reachability join (reader never throws; deps are fixed, no caller input). */
 const readFleetPoolReach = (read: () => Promise<unknown> = async () => readPoolReach(defaultPoolReachDeps()), timeoutMs?: number) =>
   readBounded(read, 'pool-reach', timeoutMs);
-
-/** Read the desktop claim-notice evidence without exposing reader failures. */
-async function readFleetClaimNotices(
-  read: () => Promise<unknown> = () => readClaimNoticeView(),
-): Promise<unknown> {
-  const timeout = Symbol('claim-notices-timeout');
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      read(),
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(timeout), 5_000);
-      }),
-    ]);
-  } catch (error) {
-    return { status: 'unknown', reason: error === timeout ? 'claim-notices-timeout' : 'claim-notices-unavailable' };
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
 
 export interface FleetReaders {
   stagingScanner?: StagingScanner;
@@ -2117,6 +2097,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     const imessageAcks = name === 'fleet_imessage_acks' ? parseFleetImessageAcksArgs(args) : null;
     const imessageTasks = name === 'fleet_imessage_tasks' ? parseFleetImessageTasksArgs(args) : null;
     const slackEvidenceArgs = name === 'fleet_slack_evidence' ? parseFleetSlackEvidenceArgs(args) : null;
+    const claimNoticesArgs = name === 'fleet_claim_notices' ? parseFleetClaimNoticesArgs(args) : null;
     const ciResumeInputs = name === 'fleet_ci_resume_inputs' ? parseFleetCiResumeInputsArgs(args) : null;
     const ciReceiptAwait = name === 'fleet_ci_receipt_await' ? parseFleetCiReceiptAwaitArgs(args) : null;
     const ciReceiptAwaitBatch = name === 'fleet_ci_receipt_await_batch' ? parseFleetCiReceiptAwaitBatchArgs(args) : null;
@@ -2163,6 +2144,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         name === 'fleet_imessage_acks' ? imessageAcks === null :
         name === 'fleet_imessage_tasks' ? imessageTasks === null :
         name === 'fleet_slack_evidence' ? slackEvidenceArgs === null :
+        name === 'fleet_claim_notices' ? claimNoticesArgs === null :
         name === 'fleet_email_diagnosis' ? emailDiagnosisArgs === null :
         name === 'fleet_gmail_triage_latest' ? gmailTriageLatestArgs === null :
         name === 'fleet_disk_forecast' ? diskForecastArgs === null :
