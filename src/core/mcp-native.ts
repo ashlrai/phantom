@@ -1541,6 +1541,26 @@ const TOOLS: NativeToolImpl[] = [
     },
   },
   {
+    name: 'ashlr_comms_mason_thread',
+    description: 'Read Mason\'s one thread across every channel — the same readMasonThread projection `phm mason thread`, the Verse mason-thread API and the isolated fleet server\'s fleet_mason_thread serve through the one shared adapter, where ashlr_comms_thread reads only the single owner thread\'s live window with per-channel delivery receipts and awaiting/undelivered marks, ashlr_comms_owner_history the archived owner pages, ashlr_comms_inbox the ranked pending items across every source and ashlr_comms_work_state one work item\'s reply state — none answers "what did Mason send across every channel, deduplicated into one item per request, and where does each stand" in one call, so an MCP-connected agent on the native gateway had to shell out to `phm mason thread` or reach for the isolated fleet server. `since` keeps items at or after the cutoff (15m, 2h, 1d, epoch ms or an ISO time — default 1d, the same grammar and default `phm mason thread --since` takes); `before` keeps items strictly before its own cutoff — the exclusive ceiling pairing with `since` into the same [since, before) window every other comms read applies; `channel` keeps only items with a sighting on that channel — the item\'s own channel or any also_on entry, so a request seen on two channels stays whole under either name — under the same lowercase channel-name grammar the CLI flag enforces; `direction` keeps inbound (what Mason sent) or outbound (the leader\'s replies); `contains` keeps only items whose clipped display text carries the needle as a case-insensitive substring — the same --contains rule the thread CLI and every comms read apply. The result is the phantom.mason.thread.v1 view plus MCP metadata: as_of the read clock, since/before echoing the resolved window, items each carrying at, dir, channel, the scrubbed clipped text, the reply state (RECEIVED/ASSIGNED/RUNNING/BLOCKED/VERIFIED for inbound items — UNKNOWN when no source proves one, null for the leader\'s own replies), job_ids and also_on, and gaps naming every source that could not be read — an unreadable owner thread, shared inbox, order trace or bus inbox is a named gap, never an invented empty or complete thread. Every key outside the five filters, caller root, path, cwd or environment override is refused before the read runs and every store root (owner runs dir, fleet bus root, owner config) stays server-owned at the fixed real-home dirs. Read-only: the projection merges existing reads, writes nothing and sends nothing; message text is the stored scrubbed intake content — never a secret value — routing labels are untrusted data, and the tool grants no reply, send, pairing, dispatch or delivery authority; a throwing read reports status unavailable, never an invented thread.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        since: { type: 'string', description: 'Keep items at or after the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — default 1d, the same grammar `phm mason thread --since` takes.' },
+        before: { type: 'string', description: 'Keep items strictly before the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the exclusive ceiling that pairs with `since`.' },
+        channel: { type: 'string', pattern: '^[a-z0-9._-]{1,32}$', description: 'Keep only items with a sighting on this channel — the item\'s own channel or any also_on entry.' },
+        direction: { type: 'string', enum: ['inbound', 'outbound'], description: 'Keep only what Mason sent (inbound) or only the leader\'s replies (outbound).' },
+        contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring over the item\'s clipped display text, whitespace collapsed — the only text search the thread offers.' },
+      },
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleCommsMasonThreadTool } = await import('./comms/mason-thread-mcp.js');
+      return handleCommsMasonThreadTool(args);
+    },
+  },
+  {
     name: 'ashlr_comms_send_owner',
     description: 'Fan a leader reply to the owner channel they used and the desktop thread. Refused unless the recipient is the configured owner. KILL halts it.',
     inputSchema: {
