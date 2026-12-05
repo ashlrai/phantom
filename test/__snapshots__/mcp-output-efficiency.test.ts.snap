@@ -417,6 +417,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_comms_imessage_tasks",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_comms_slack_evidence",
       "safety": "read",
     },
@@ -3278,6 +3282,57 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_comms_imessage_acks",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "jobId": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$",
+          "type": "string",
+        },
+        "kind": {
+          "description": "<description>",
+          "enum": [
+            "research",
+            "triage",
+            "report",
+            "rebase",
+          ],
+          "type": "string",
+        },
+        "limit": {
+          "default": 20,
+          "description": "<description>",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "peer": {
+          "description": "<description>",
+          "enum": [
+            "dot",
+            "instinct",
+          ],
+          "type": "string",
+        },
+        "state": {
+          "description": "<description>",
+          "enum": [
+            "queued",
+            "sending",
+            "pending",
+            "replied",
+            "expired",
+            "cancelled",
+          ],
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "ashlr_comms_imessage_tasks",
   },
   {
     "inputSchema": {

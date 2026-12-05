@@ -237,7 +237,8 @@ dot|instinct`, `--state queued|sending|pending|replied|expired|cancelled` and
 match the stored row, and the report echoes the selection with `matched`,
 the true filtered total the selectors admit (0 on an honest miss, null when
 the read is unfiltered or unavailable). The MCP `fleet_imessage_tasks` tool (`jobId`, `peer`,
-`state`, `kind`, `limit`) and the
+`state`, `kind`, `limit`) — also served on the native `phm mcp` gateway as
+`ashlr_comms_imessage_tasks` through the same shared adapter — and the
 `/api/verse/fleet/control/teammate-tasks` read (`?job=`, `?peer=`, `?state=`,
 `?kind=`) apply the same ANDed selectors; the MCP tool's `limit` page also
 reports `omitted`, the collected rows beyond the shown page (0 when the page
