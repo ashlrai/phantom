@@ -1,8 +1,8 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { readRouteMoves, type RouteMovesReport } from '../core/fleet/route-moves.js';
+import { FLEET_ROUTE_MOVES_SCHEMA, readRouteMoves, type RouteMovesReport } from '../core/fleet/route-moves.js';
 
-const usage = 'Usage: phm fleet route-moves [--hours N] [--json]\nShow dispatcher route moves and refusals in the last N hours (default 6).';
+const usage = 'Usage: phm fleet route-moves [--hours N] [--json]\nShow dispatcher route moves and refusals in the last N hours (default 6).\nExit 0 when the journal reads (zero moves is a valid report), 2 when it cannot be read.';
 
 export async function cmdFleetRouteMoves(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
@@ -23,9 +23,23 @@ export async function cmdFleetRouteMoves(args: string[]): Promise<number> {
     hours = value;
     seenHours = true;
   }
+  // The journal lives at the runs root (dispatchd.py's ev() stream), a
+  // different file from queue/dispatch-events.log's planner events. A failed
+  // read is a report-unavailable verdict, not a crash: like fleet unfed,
+  // starved and idle-lanes it prints one line — the schema'd error envelope
+  // under --json so scripted readers never see empty stdout — and exits 2.
+  const logPath = join(process.env.ASHLR_RUNS_DIR || join(homedir(), '.ashlr-runs'), 'dispatch-events.log');
   let report: RouteMovesReport;
-  try { report = await readRouteMoves(join(process.env.ASHLR_RUNS_DIR || join(homedir(), '.ashlr-runs'), 'dispatch-events.log'), hours); }
-  catch { console.error('Unable to read dispatch-events.log'); return 1; }
+  try { report = await readRouteMoves(logPath, hours); }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    const message = code === 'ENOENT' || code === 'ENOTDIR'
+      ? `No dispatch-events.log at ${logPath}: this machine has no fleet publishing the runs-root dispatch journal. `
+        + 'phm fleet route-moves reads the local dispatcher\'s route ledger — run it on a node running the fleet, or set ASHLR_RUNS_DIR to a runs root that has one.'
+      : `${logPath} exists but cannot be read.`;
+    console.log(json ? JSON.stringify({ schema: FLEET_ROUTE_MOVES_SCHEMA, readOnly: true, error: message }) : message);
+    return 2;
+  }
   console.log(json ? JSON.stringify(report) : [
     `Last ${hours} hours: ${report.moves} moves, ${report.refused} refused`,
     'By route (moves, refused):', ...report.pairs.map(p => `  ${p.from} -> ${p.to}: ${p.moves}, ${p.refused}`),
