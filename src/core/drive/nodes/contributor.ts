@@ -446,6 +446,39 @@ export function contributorForkRepo(repo: unknown, upstream: string = CONTRIBUTO
  *  the probe: only the verdict is reported. */
 export type ContributorForkRemoteVerdict = 'ok' | 'missing' | 'unknown';
 
+/** The github.com/<owner>/<repo> segments a git remote url addresses —
+ *  https, ssh://, git:// and scp-like spellings alike — or null when the
+ *  url does not parse to exactly that shape: local paths, other hosts,
+ *  deeper paths and missing segments are simply not GitHub repo urls,
+ *  never an error. Host and path comparisons are the caller's — GitHub
+ *  names are case-insensitive — so the segments return verbatim. */
+function githubRepoUrlParts(url: string): { owner: string; repo: string } | null {
+  const trimmed = url.trim();
+  if (trimmed.length === 0) return null;
+  let host: string | null = null;
+  let path: string | null = null;
+  const scheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.exec(trimmed);
+  if (scheme !== null) {
+    try {
+      const parsed = new URL(trimmed);
+      host = parsed.hostname;
+      path = parsed.pathname;
+    } catch { return null; }
+  } else {
+    // scp-like `[user@]host:path` — the host segment cannot contain '/'
+    // (a leading '/' or a second ':' before it means a local path, not a
+    // remote), and the path is everything after the first ':'.
+    const scp = /^(?:[^\s/@:]+@)?([^\s/@:]+):([^\s].*)$/.exec(trimmed);
+    if (scp === null) return null;
+    host = scp[1]!;
+    path = `/${scp[2]}`;
+  }
+  if (host === null || path === null || host.toLowerCase() !== 'github.com') return null;
+  const segments = path.replace(/\/+$/, '').replace(/\.git$/i, '').split('/').filter(s => s.length > 0);
+  if (segments.length !== 2) return null;
+  return { owner: segments[0]!, repo: segments[1]! };
+}
+
 /** True when `url` addresses github.com/<owner>/<repo> where <repo> is
  *  the canonical repository's name and <owner> is not the upstream
  *  owner — the push-target shape a fork remote carries, in every git
@@ -459,31 +492,25 @@ export type ContributorForkRemoteVerdict = 'ok' | 'missing' | 'unknown';
  *  local paths, other hosts, missing segments — is simply not a fork
  *  remote, never an error. */
 function isForkRemoteUrl(url: string, owner: string, repo: string): boolean {
-  const trimmed = url.trim();
-  if (trimmed.length === 0) return false;
-  let host: string | null = null;
-  let path: string | null = null;
-  const scheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.exec(trimmed);
-  if (scheme !== null) {
-    try {
-      const parsed = new URL(trimmed);
-      host = parsed.hostname;
-      path = parsed.pathname;
-    } catch { return false; }
-  } else {
-    // scp-like `[user@]host:path` — the host segment cannot contain '/'
-    // (a leading '/' or a second ':' before it means a local path, not a
-    // remote), and the path is everything after the first ':'.
-    const scp = /^(?:[^\s/@:]+@)?([^\s/@:]+):([^\s].*)$/.exec(trimmed);
-    if (scp === null) return false;
-    host = scp[1]!;
-    path = `/${scp[2]}`;
-  }
-  if (host === null || path === null || host.toLowerCase() !== 'github.com') return false;
-  const segments = path.replace(/\/+$/, '').replace(/\.git$/i, '').split('/').filter(s => s.length > 0);
-  if (segments.length !== 2) return false;
-  const [remoteOwner, remoteRepo] = segments;
-  return remoteRepo!.toLowerCase() === repo.toLowerCase() && remoteOwner!.toLowerCase() !== owner.toLowerCase();
+  const parts = githubRepoUrlParts(url);
+  return parts !== null
+    && parts.repo.toLowerCase() === repo.toLowerCase()
+    && parts.owner.toLowerCase() !== owner.toLowerCase();
+}
+
+/** True when `url` addresses github.com/<owner>/<repo> where BOTH
+ *  segments are the canonical repository's — the fetch-target shape the
+ *  documented `origin` remote carries (`git clone
+ *  https://github.com/ashlrai/phantom.git`), in every spelling
+ *  githubRepoUrlParts accepts, matched case-insensitively since GitHub
+ *  names are. The exact-name match is what separates upstream from a
+ *  fork: a fork's owner differs, a renamed or sibling repository's repo
+ *  segment differs, and either way the url is not the canonical remote. */
+function isUpstreamRemoteUrl(url: string, owner: string, repo: string): boolean {
+  const parts = githubRepoUrlParts(url);
+  return parts !== null
+    && parts.repo.toLowerCase() === repo.toLowerCase()
+    && parts.owner.toLowerCase() === owner.toLowerCase();
 }
 
 /** Project `git remote -v` output to status's fork-remote verdict.
@@ -538,6 +565,76 @@ export function contributorForkPushUrl(remoteV: string): string | null {
     if (isForkRemoteUrl(match[2]!, upstreamOwner, upstreamRepo)) return match[2]!;
   }
   return null;
+}
+
+/** status's upstream-remote verdict — whether the resolved phantom
+ *  checkout's `origin` remote FETCHES the canonical repository, the
+ *  fetch half of the remote pair forkRemote's push half complements:
+ *  the documented layout (`git clone https://github.com/ashlrai/phantom.git`
+ *  as `origin`, the fork as a second remote) exists because
+ *  `node scripts/verify-changed.mjs` diffs against `origin/master` — a
+ *  ref only the remote NAMED `origin` writes — and every `git fetch`/
+ *  `git pull`/`git rebase origin/master` sync reads the same remote, so
+ *  `origin` must be ashlrai/phantom, not the fork. The trap this verdict
+ *  names is real: GitHub's fork flow clones the fork as `origin`, and
+ *  the sibling repositories' contribution guides teach exactly that
+ *  layout (fork as `origin`, canonical as `upstream`) — a contributor
+ *  carrying it over passes forkRemote (`origin`'s push url IS the fork
+ *  shape), pushAuth and every tool check, yet `git fetch upstream`
+ *  answers a remote `verify-changed.mjs` never reads and `origin/master`
+ *  stays the fork's stale master. 'ok' means a parsed `(fetch)` line
+ *  names `origin` with a url isUpstreamRemoteUrl proves canonical;
+ *  'missing' means the read completed and no origin fetch line carried
+ *  that shape — a fork-first clone, the sibling layout's fork `origin`
+ *  (its canonical remote under another name still leaves `origin/master`
+ *  the fork's), an unrelated or absent `origin`, and a remote-less
+ *  checkout all land here; 'unknown' means the check itself could not
+ *  complete — a non-blank line that fails to parse as
+ *  `<name>\t<url> (fetch|push)` before a canonical origin fetch line
+ *  proved 'ok', since the remote set cannot be fully accounted — never
+ *  a verdict either way. Only `(fetch)` lines count: `remote.origin.url`
+ *  is what `git fetch origin` reads, while a `(push)` line may carry a
+ *  `pushurl` override pointing elsewhere — the set-url --push layout
+ *  (fetch upstream, push fork through `origin`) reads 'ok' here exactly
+ *  as it should. Url-shape evidence, not access proof: insteadOf
+ *  rewrites and a renamed-on-GitHub canonical repo degrade honestly, and
+ *  remote names and urls never leave the probe — only the verdict is
+ *  reported. */
+export type ContributorUpstreamRemoteVerdict = 'ok' | 'missing' | 'unknown';
+
+/** Project `git remote -v` output to status's upstream-remote verdict.
+ *  Pure — the CLI's probe supplies the stdout of a completed
+ *  `git -C <root> remote -v`. Only `(fetch)` lines for the remote named
+ *  exactly `origin` count: `git fetch origin`, `git pull` on an
+ *  origin-tracking branch and `verify-changed.mjs`'s `origin/master`
+ *  all read that one remote's fetch url, so a canonical url under any
+ *  other remote name — the sibling repos' `upstream` layout — does not
+ *  satisfy the check. A canonical origin fetch url proves 'ok' the
+ *  moment it parses — later lines cannot un-prove it — while a
+ *  non-blank line that fails to parse as
+ *  `<name>\t<url> (fetch|push)` first means the remote set cannot be
+ *  fully accounted, honestly 'unknown' rather than a guessed 'missing'.
+ *  Every line parsed and none naming a canonical origin fetch target —
+ *  fork-shaped or unrelated origin urls, canonical urls under other
+ *  remote names, fetch-only or push-only output and a remote-less
+ *  checkout (no lines at all) — is the positive 'missing': git
+ *  completed the read and `origin` does not fetch upstream. The
+ *  canonical owner/repo come from CONTRIBUTOR_REPO so a repo rename
+ *  follows the constant. */
+export function contributorUpstreamRemote(remoteV: string): ContributorUpstreamRemoteVerdict {
+  const [upstreamOwner, upstreamRepo] = CONTRIBUTOR_REPO.split('/');
+  if (upstreamOwner === undefined || upstreamRepo === undefined) return 'unknown';
+  for (const line of remoteV.split('\n')) {
+    if (line.trim().length === 0) continue;
+    const match = /^(.*?)\t(.*?) \((fetch|push)\)\r?$/.exec(line);
+    if (match === null) return 'unknown';
+    if (match[1] !== 'origin' || match[3] !== 'fetch') continue;
+    if (isUpstreamRemoteUrl(match[2]!, upstreamOwner, upstreamRepo)) return 'ok';
+  }
+  // Every line parsed and none proved a canonical origin fetch target —
+  // the remote-less checkout's empty output lands here too: git
+  // completed the read and there is no upstream fetch remote.
+  return 'missing';
 }
 
 /** The transport a fork push url speaks, for the push-auth probe's choice
@@ -944,6 +1041,11 @@ export interface ContributorReadiness {
    *  verdict. */
   ghScopes?: ContributorGhScopesVerdict;
   ghFork?: ContributorForkVerdict;
+  /** The checkout's upstream-remote verdict — emitted only when the
+   *  checkout resolved a present root AND gitRepo read 'ok', so an
+   *  absent field means "no repository git will operate in, or the
+   *  check never ran", never a verdict. */
+  upstreamRemote?: ContributorUpstreamRemoteVerdict;
   /** The checkout's fork-remote verdict — emitted only when the checkout
    *  resolved a present root AND gitRepo read 'ok', so an absent field
    *  means "no repository git will operate in, or the check never ran",
@@ -1002,7 +1104,10 @@ export interface ContributorReadiness {
  *  'unknown', which never blocks — gh sign-in, its credential's repo
  *  scope and the fork are what push and `gh pr create` need (the scope
  *  leads the fork because `gh repo fork` itself is a scoped write), the
- *  fork remote is the local half of
+ *  upstream remote is the fetch half the clone should have carried —
+ *  `git fetch`/`git pull` and verify-changed's `origin/master` diff
+ *  base read the remote named `origin`, which must be ashlrai/phantom,
+ *  not a fork — the fork remote is the local half of
  *  that push — the remote
  *  `git push fork` names — push auth is the credential half of the same
  *  push, disk is the room `npm ci` and clones consume, and phm drift —
@@ -1079,6 +1184,15 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   // `gh auth login` cannot help while GH_TOKEN/GITHUB_TOKEN overrides it.
   if (v.ghScopes === 'missing') return 'The credential gh resolves for github.com lacks the `repo` scope `gh repo fork` and `gh pr create` need — if GH_TOKEN or GITHUB_TOKEN is set it shadows the stored login, so replace it or unset it; otherwise re-run `gh auth login` and grant repo scope (docs/CONTRIBUTE-WITH-AN-AGENT.md).';
   if (v.ghFork === 'absent') return `Run \`gh repo fork ${CONTRIBUTOR_REPO} --clone=false\` — the fork is what \`git remote add fork\`, \`git push fork\` and \`gh pr create\` all need (if a private fork already exists, check the token's repo scope).`;
+  // The fetch half of the same remote pair, established at clone time —
+  // before `git remote add fork` in the doc — so it leads the push-side
+  // remote verdicts: forkRemote proves a push target exists, but
+  // `git fetch`/`git pull` and verify-changed's `origin/master` diff
+  // base all read the remote NAMED `origin`, which a fork-first clone
+  // (GitHub's default, and the sibling repos' taught layout) leaves
+  // fetching the fork's stale master while every push-side verdict
+  // stays green.
+  if (v.upstreamRemote === 'missing') return 'Point the checkout\'s `origin` remote at upstream — `git fetch`/`git pull` and `verify-changed.mjs`\'s `origin/master` diff base read it, and it must be ashlrai/phantom, not a fork: inside the checkout run `git remote rename origin fork && git remote add origin https://github.com/ashlrai/phantom.git` when `origin` is your fork (the fork keeps its `fork` name for `git push fork`), per docs/CONTRIBUTE-WITH-AN-AGENT.md step 2.';
   // The remote half of the same push path: the tracker-side fork can
   // exist while the checkout has no remote that pushes to it — the
   // documented `git remote add fork` step skipped, or a clone whose only

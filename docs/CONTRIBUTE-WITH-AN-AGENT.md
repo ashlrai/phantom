@@ -650,8 +650,19 @@ repository commands inside that checkout — `ok`, `unsafe`, `no-repo`,
 there is no repository to probe otherwise; `unsafe` is the "detected
 dubious ownership" refusal container and multi-user filesystems raise
 and names the scoped `git config --global --add safe.directory
-<path>` fix in text, `no-repo` a checkout tree with no `.git`) and
-`forkRemote` (whether a configured remote in that checkout pushes to a
+<path>` fix in text, `no-repo` a checkout tree with no `.git`),
+`upstreamRemote` (whether the checkout's `origin` remote fetches the
+canonical repository — the fetch half of the remote pair `forkRemote`'s
+push half complements, and the one remote `git fetch`/`git pull` and
+`verify-changed.mjs`'s `origin/master` diff base all read, which is why
+step 2 makes `origin` ashlrai/phantom rather than the fork — `ok`,
+`missing` or `unknown`, emitted only beside a present checkout whose
+`gitRepo` reads `ok`; `missing` covers a fork-first clone — GitHub's
+default — the sibling repositories' taught fork-`origin` layout (their
+canonical remote sits under `upstream`, which still leaves `origin/master`
+the fork's) and a remote-less checkout alike, and names the
+`git remote rename origin fork && git remote add origin
+https://github.com/ashlrai/phantom.git` fix in text), `forkRemote` (whether a configured remote in that checkout pushes to a
 GitHub fork of ashlrai/phantom — the local half of the artifact `ghFork`
 proves tracker-side, and the remote `git push fork` names — `ok`,
 `missing` or `unknown`, emitted only beside a present checkout whose
