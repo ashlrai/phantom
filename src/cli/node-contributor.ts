@@ -9,7 +9,7 @@ import { readPlatformHostHeadroom, type HostHeadroom } from '../core/run/host-he
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
-import { probeGhAuth, probeGhScopes, type GhAuthVerdict } from '../core/drive/nodes/auth-probe.js';
+import { probeGhAuth, probeGhAuthScopes, probeGhScopes, type GhAuthScopesReport, type GhAuthVerdict } from '../core/drive/nodes/auth-probe.js';
 
 export const CONTRIBUTOR_USAGE = `Usage: phm node contributor [join|status|leave] [--json]
 
@@ -209,6 +209,17 @@ export interface ContributorDeps {
    *  probe that cannot run degrading to 'unknown'. Status-only: join and
    *  leave never spawn it. */
   ghAuth?: () => GhAuthVerdict;
+  /** Test seam for status's combined gh read — the one `gh auth status
+   *  --json hosts` spawn answering BOTH the ghAuth sign-in verdict and the
+   *  ghScopes credential-scope verdict, paid once where the per-verdict
+   *  defaults would spawn gh twice: `gh auth status` validates the
+   *  credential against GitHub's API on every call. Consulted only when
+   *  neither ghAuth nor ghScopes is stubbed — a stubbed side keeps its own
+   *  seam (and its own probe for the unstubbed sibling) exactly as before.
+   *  Default: probeGhAuthScopes over cliBinaryDeps, with a probe that
+   *  cannot run degrading both verdicts to 'unknown'. Status-only: join
+   *  and leave never spawn it. */
+  ghAuthScopes?: () => { auth: GhAuthVerdict; scopes: ContributorGhScopesVerdict } | Promise<{ auth: GhAuthVerdict; scopes: ContributorGhScopesVerdict }>;
   /** Test seam for status's GitHub-fork read — whether the gh-signed-in
    *  account already holds the fork of ashlrai/phantom the documented
    *  `gh repo fork` step creates, the artifact `git remote add fork` and
@@ -2207,8 +2218,20 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // the install fix outright instead of 'unknown's could-not-check. A probe
   // that cannot run degrades to 'unknown', never a crash: status reports, it
   // does not gate. join and leave never spawn it.
+  // `gh auth status` validates the credential against GitHub's API on every
+  // call, and the ghScopes read below parses the same `--json hosts` body —
+  // so when neither per-verdict seam is stubbed, ONE combined spawn answers
+  // both instead of paying the API-validating call twice per status. A
+  // stubbed ghAuth or ghScopes keeps its own seam (and its own probe for
+  // the unstubbed sibling), exactly as before; the combined report's
+  // scopes half is emitted only under the same ghAuth 'ok' gate ghScopes
+  // always followed, so the fields and their gating are unchanged.
+  const ghReport: GhAuthScopesReport | undefined = v === 'status' && deps.ghAuth === undefined && deps.ghScopes === undefined
+    ? await (deps.ghAuthScopes ?? (async (): Promise<GhAuthScopesReport> => { try { return probeGhAuthScopes(spawnSync, deps.cliBinaryDeps ?? {}); } catch { return { auth: 'unknown' as GhAuthVerdict, scopes: 'unknown' as ContributorGhScopesVerdict }; } }))()
+    : undefined;
   const ghAuth = v === 'status'
-    ? (deps.ghAuth ?? (() => { try { return probeGhAuth(); } catch { return 'unknown' as GhAuthVerdict; } }))()
+    ? ghReport !== undefined ? ghReport.auth
+    : (deps.ghAuth ?? (() => { try { return probeGhAuth(); } catch { return 'unknown' as GhAuthVerdict; } }))()
     : undefined;
   // status alone also pays the fork read, gated on the gh verdict it just
   // reported: `gh repo fork ashlrai/phantom --clone=false` is the documented
@@ -2232,13 +2255,16 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // GH_TOKEN/GITHUB_TOKEN environment token shadows the stored login
   // whose scopes a naive read would report. probeGhScopes parses the
   // same `gh auth status --json hosts` document for the `active`
-  // entry's scope list. Only 'ok' lets gh answer what its credential
-  // may do: any other gh verdict means gh cannot answer the question,
-  // so the field stays absent — the same gate ghFork follows; a probe
-  // that cannot run degrades to 'unknown', never a crash: status
+  // entry's scope list — the document the combined ghReport already read
+  // once, so the default path emits its scopes half here rather than
+  // spawning gh a second time. Only 'ok' lets gh answer what its
+  // credential may do: any other gh verdict means gh cannot answer the
+  // question, so the field stays absent — the same gate ghFork follows; a
+  // probe that cannot run degrades to 'unknown', never a crash: status
   // reports, it does not gate. join and leave never spawn it.
   const ghScopes = v === 'status' && ghAuth === 'ok'
-    ? await (deps.ghScopes ?? (() => { try { return probeGhScopes(spawnSync, deps.cliBinaryDeps ?? {}); } catch { return 'unknown' as ContributorGhScopesVerdict; } }))()
+    ? ghReport !== undefined ? ghReport.scopes
+    : await (deps.ghScopes ?? (() => { try { return probeGhScopes(spawnSync, deps.cliBinaryDeps ?? {}); } catch { return 'unknown' as ContributorGhScopesVerdict; } }))()
     : undefined;
   // status alone also pays the provider sign-in probe a bare join runs to
   // auto-advertise codex/claude lanes: a contributor previews which provider

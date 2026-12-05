@@ -68,6 +68,28 @@ function ghAuthHostsVerdict(stdout: unknown): GhAuthVerdict {
   return unproven ? 'unknown' : 'missing';
 }
 
+/** The one `gh auth status --json hosts` read every gh verdict shares:
+ *  binary resolution through the same allowlisted install locations the
+ *  provider CLIs use (a PATH-stripped agent session or launchd context
+ *  still finds an installed `gh`), then a single bounded spawn. When no
+ *  allowlisted binary exists the bare name is spawned, so a `gh` installed
+ *  somewhere PATH-only keeps working exactly as before. No token is ever
+ *  requested: --show-token is never passed and only the verdicts leave.
+ *  Returns the resolved binary (undefined when the bare name was spawned —
+ *  the one case a spawn ENOENT proves absence) beside gh's raw result for
+ *  the caller's classifier. */
+function ghAuthStatus(run: typeof spawnSync, deps: ProviderBinaryDeps) {
+  const executable = deps.executable ?? executableFile;
+  const binary = binaryCandidates('gh', deps).find(path => executable(path));
+  const result = run(binary ?? 'gh', ['auth', 'status', '--json', 'hosts'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: 5_000,
+    maxBuffer: GH_AUTH_MAX_BUFFER,
+  });
+  return { binary, result };
+}
+
 /** Ask this machine's own GitHub CLI whether it is logged in, and whether a
  * gh binary resolved at all. `gh auth status` validates every configured
  * account's token against the API, so its verdict lives in the --json
@@ -93,14 +115,7 @@ function ghAuthHostsVerdict(stdout: unknown): GhAuthVerdict {
  * status null — keeps the check unproven and stays 'unknown', never a
  * guessed verdict either way. */
 export function probeGhAuth(run: typeof spawnSync = spawnSync, deps: ProviderBinaryDeps = {}): GhAuthVerdict {
-  const executable = deps.executable ?? executableFile;
-  const binary = binaryCandidates('gh', deps).find(path => executable(path));
-  const result = run(binary ?? 'gh', ['auth', 'status', '--json', 'hosts'], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-    timeout: 5_000,
-    maxBuffer: GH_AUTH_MAX_BUFFER,
-  });
+  const { binary, result } = ghAuthStatus(run, deps);
   if (result.error === undefined && result.status !== null) {
     // A clean exit's body carries the verdict; a non-zero exit is a fatal
     // gh error (or a gh too old for --json), never an auth state.
@@ -194,17 +209,42 @@ function ghScopesHostsVerdict(stdout: unknown): GhScopesVerdict {
  * -token case it usually is. */
 export function probeGhScopes(run: typeof spawnSync = spawnSync, deps: ProviderBinaryDeps = {}): GhScopesVerdict {
   try {
-    const executable = deps.executable ?? executableFile;
-    const binary = binaryCandidates('gh', deps).find(path => executable(path));
-    const result = run(binary ?? 'gh', ['auth', 'status', '--json', 'hosts'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 5_000,
-      maxBuffer: GH_AUTH_MAX_BUFFER,
-    });
+    const { result } = ghAuthStatus(run, deps);
     if (result.error !== undefined || result.status !== 0) return 'unknown';
     return ghScopesHostsVerdict(result.stdout);
   } catch { return 'unknown'; }
+}
+
+/** status's one-read gh report: the sign-in verdict and the credential's
+ *  scope verdict answered by ONE `gh auth status --json hosts` spawn.
+ *  `gh auth status` validates the resolved credential against GitHub's API
+ *  on every invocation — the per-verdict probes pay that call twice per
+ *  status run when gh is signed in — and both classifiers read the same
+ *  `--json hosts` body, so one spawn loses nothing: `auth` keeps
+ *  probeGhAuth's classification verbatim (including 'absent' when no gh
+ *  binary resolved and PATH found none) and `scopes` keeps probeGhScopes'
+ *  (ok/missing only from a successful body, every failure 'unknown'). A
+ *  spawn that throws propagates exactly like probeGhAuth — the caller
+ *  degrades each field to 'unknown' — while the scope half of a failed
+ *  read is 'unknown' by construction, matching probeGhScopes. */
+export interface GhAuthScopesReport {
+  auth: GhAuthVerdict;
+  scopes: GhScopesVerdict;
+}
+
+export function probeGhAuthScopes(run: typeof spawnSync = spawnSync, deps: ProviderBinaryDeps = {}): GhAuthScopesReport {
+  const { binary, result } = ghAuthStatus(run, deps);
+  let auth: GhAuthVerdict;
+  if (result.error === undefined && result.status !== null) {
+    auth = result.status === 0 ? ghAuthHostsVerdict(result.stdout) : 'unknown';
+  } else {
+    const enoent = result.error !== undefined && (result.error as NodeJS.ErrnoException).code === 'ENOENT';
+    auth = binary === undefined && enoent ? 'absent' : 'unknown';
+  }
+  const scopes: GhScopesVerdict = result.error === undefined && result.status === 0
+    ? ghScopesHostsVerdict(result.stdout)
+    : 'unknown';
+  return { auth, scopes };
 }
 
 /** Ask this machine's own GitHub CLI whether it is logged in. The --json

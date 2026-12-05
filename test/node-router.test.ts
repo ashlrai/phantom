@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DriveNodes, LocalNodesStore, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
 import { initializePool } from '../src/core/drive/nodes/pool.js';
-import { probeGhAuth, probeGhScopes, probeLocalAuth } from '../src/core/drive/nodes/auth-probe.js';
+import { probeGhAuth, probeGhAuthScopes, probeGhScopes, probeLocalAuth } from '../src/core/drive/nodes/auth-probe.js';
 import { emptyState, parseState } from '../src/core/drive/nodes/state.js';
 import { localPhmVersion, versionCap } from '../src/core/drive/nodes/phm-version.js';
 import { cmdNode } from '../src/cli/node.js';
@@ -1076,6 +1076,71 @@ describe('gh scopes probe', () => {
     const d = { home: '/nonexistent-home', execPath: '/nonexistent-node',
       executable: (path: string) => path === '/opt/homebrew/bin/gh' };
     expect(probeGhScopes(run as never, d)).toBe('ok');
+    expect(run).toHaveBeenCalledWith('/opt/homebrew/bin/gh', ['auth', 'status', '--json', 'hosts'],
+      expect.objectContaining({ stdio: ['ignore', 'pipe', 'ignore'] }));
+  });
+});
+
+describe('combined gh auth+scopes probe', () => {
+  const enoent = () => Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' });
+  const hostsJson = (hosts: Record<string, unknown>) => JSON.stringify({ hosts });
+  const ghRun = (stdout: string) => (() => ({ status: 0, error: undefined, stdout })) as never;
+  const deps = { executable: () => false };
+
+  it('answers both verdicts from ONE gh auth status spawn', () => {
+    // `gh auth status` validates the credential against GitHub's API on
+    // every call, so status pays it once: the sign-in verdict and the
+    // credential's scope verdict classify the same --json hosts body.
+    const run = vi.fn().mockReturnValue({ status: 0, error: undefined,
+      stdout: hostsJson({ 'github.com': [{ state: 'success', active: true, scopes: 'repo, gist' }] }) });
+    expect(probeGhAuthScopes(run as never, deps)).toEqual({ auth: 'ok', scopes: 'ok' });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith('gh', ['auth', 'status', '--json', 'hosts'],
+      expect.objectContaining({ stdio: ['ignore', 'pipe', 'ignore'] }));
+  });
+
+  it('keeps each classifier\'s own verdict on the shared body', () => {
+    // Signed in but scopeless: auth 'ok', scopes 'missing' — the same
+    // pair the per-verdict probes would each have read.
+    expect(probeGhAuthScopes(ghRun(hostsJson({ 'github.com': [{ state: 'success', active: true, scopes: 'gist' }] })), deps))
+      .toEqual({ auth: 'ok', scopes: 'missing' });
+    // A proven-dead credential reads missing on the auth half while the
+    // scopes half stays 'unknown' — its deciding entry never succeeded.
+    expect(probeGhAuthScopes(ghRun(hostsJson({ 'github.com': [{ state: 'error', error: 'HTTP 401: Bad credentials' }] })), deps))
+      .toEqual({ auth: 'missing', scopes: 'unknown' });
+    // gh's empty-hosts body proves signed-out; scopes has no deciding
+    // credential to prove anything about, so it stays 'unknown'.
+    expect(probeGhAuthScopes(ghRun('{"hosts":{}}'), deps)).toEqual({ auth: 'missing', scopes: 'unknown' });
+    // A transport failure proves nothing about sign-in or scopes.
+    expect(probeGhAuthScopes(ghRun(hostsJson({ 'github.com': [{ state: 'error', error: 'lookup api.github.com: no such host' }] })), deps))
+      .toEqual({ auth: 'unknown', scopes: 'unknown' });
+  });
+
+  it('keeps the absent/unknown split on spawn failures exactly like probeGhAuth', () => {
+    // No allowlisted binary and a PATH ENOENT: absence is provable on the
+    // auth half; the scopes half has no gh to ask, 'unknown' like
+    // probeGhScopes' every-failure rule.
+    expect(probeGhAuthScopes((() => ({ error: enoent() })) as never, { executable: () => false }))
+      .toEqual({ auth: 'absent', scopes: 'unknown' });
+    // A resolved allowlisted binary whose spawn failed is a check that
+    // could not complete, never a guessed absence.
+    const installed = { home: '/nonexistent-home', execPath: '/nonexistent-node',
+      executable: (path: string) => path === '/opt/homebrew/bin/gh' };
+    expect(probeGhAuthScopes((() => ({ error: enoent() })) as never, installed))
+      .toEqual({ auth: 'unknown', scopes: 'unknown' });
+    // A fatal exit or a killed probe leaves both halves unproven.
+    expect(probeGhAuthScopes((() => ({ status: 1, stdout: '' })) as never, deps))
+      .toEqual({ auth: 'unknown', scopes: 'unknown' });
+    expect(probeGhAuthScopes((() => ({ status: null, signal: 'SIGTERM' })) as never, deps))
+      .toEqual({ auth: 'unknown', scopes: 'unknown' });
+  });
+
+  it('spawns the same allowlisted gh binary the per-verdict probes resolve', () => {
+    const run = vi.fn().mockReturnValue({ status: 0, error: undefined,
+      stdout: hostsJson({ 'github.com': [{ state: 'success', active: true, scopes: 'repo' }] }) });
+    const d = { home: '/nonexistent-home', execPath: '/nonexistent-node',
+      executable: (path: string) => path === '/opt/homebrew/bin/gh' };
+    expect(probeGhAuthScopes(run as never, d)).toEqual({ auth: 'ok', scopes: 'ok' });
     expect(run).toHaveBeenCalledWith('/opt/homebrew/bin/gh', ['auth', 'status', '--json', 'hosts'],
       expect.objectContaining({ stdio: ['ignore', 'pipe', 'ignore'] }));
   });
