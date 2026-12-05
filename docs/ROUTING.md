@@ -810,6 +810,48 @@ causal claim. Cells sort by jobs descending, then trigger
 (unresolved families last), then pattern and cap at 24; the block
 covers the whole retained window, not just the `--limit` page, and
 stays empty when no retained outcome carried a recorded hold.
+The report's `defers` block is the same rollup for the fleet's
+recorded keep-queued launch verdict: `foldDeferOutcomes`
+(`src/core/router/defer-outcomes.ts`) tallies every retained-window
+outcome per recorded `defer_reason` — an outcome joins a cell when
+`deferred === true` — reporting jobs, `covered` (the count of holds
+whose row recorded a covering job in `defer_repeat_of`), resolved,
+held and reverted merges, the held-merge rate, CI first-pass rate,
+mean `cost_usd` and mean `wall_s` figures and the recorded
+empty-finish verdict, each rate over its own stated denominator.
+The hold is dispatchd's recorded "evaluated this ready line, kept it
+queued" decision: `dispatch_deferred` when the job's request digest
+is already covered (`duplicate-request` naming the earlier claim's
+owner, `active-attempt` naming the job's own in-flight attempt),
+`recut_admission` rows whose `action` is `defer` (`recut-in-flight`,
+the loop identity's owner still running — `ready`/`skip` resolve the
+blocker instead), and `precheck_parked` when the precheck parks the
+line for a bounded retry (`files_and_tests_exist`,
+`symbols_defined`, `unproven_completion`,
+`invalid_or_unknown_receipt`). The fold keeps the newest
+keep-queued receipt standing until a later
+`claim`/`batch_claim`/`launch` dispatch, a skip-gate decline or a
+recut `ready`/`skip` verdict supersedes it to `false`. The cell key
+is the weight fold's `unknown_defer_reasons` vocabulary verbatim —
+the bounded `defer_reason` label or `unlabeled` when the hold
+recorded no reason — so the two surfaces share vocabulary. This is
+the hold-precision verdict no other surface shows: the per-job
+`deferred=`/`defer_reason=`/`defer_repeat_of=` labels answer one job
+at a time, the precheck-park and ready-skip backlogs turn recurring
+holds into queue items without joining outcomes, and the weight
+fold's `unknown_deferred`/`unknown_defer_reasons` count holds only
+inside its unknown-outcome cohort — so which recorded keep-queued
+reasons precede held merges (work the fleet held for a covering
+attempt or a bounded retry that landed anyway) and which precede
+work that never resolves were unanswerable until now. A standing
+hold is a launch decision, not a terminal verdict: merge and
+outcome rows never supersede the defer verdict, so a job held and
+later merged through the covering attempt or a requeue still
+tallies, `merge_rate` carrying the hold cohort's realized yield.
+Cells sort by jobs descending then reason and cap at 32; the block
+covers the whole retained window, not just the `--limit` page, and
+stays empty when no retained outcome's standing verdict is a
+recorded keep-queued hold.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
