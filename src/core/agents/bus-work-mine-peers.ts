@@ -13,10 +13,16 @@
  * mail; an agent denoting no enrolled callsign has a verified-empty section,
  * never an unknown one. Peer `to`/`from` labels are callsigns and mapped
  * topics, not registry agent identities, so the section applies the body,
- * time, citation and band filters every bus read shares and leaves the
- * agent-addressed dims (`channel`, `topic`, `from`, `excludeFrom`, `with`,
- * `thread`) whole — the same "unsupported dims stay unfiltered" rule the
- * `seats` and `forum` sections follow, never a widened or guessed match.
+ * time, citation and band filters every bus read shares — including
+ * `thread`, matched through the same `peerBodyThread` rule `phm agentnet
+ * peers read --thread` applies (a `note`/`context` body's v2 `thread` or a
+ * `peer.message` payload's `threadId`, the label `peers send --thread`
+ * stamps) — and leaves the agent-addressed dims (`channel`, `topic`,
+ * `from`, `excludeFrom`, `with`) whole — the same "unsupported dims stay
+ * unfiltered" rule the `seats` and `forum` sections follow, never a
+ * widened or guessed match. `thread` is a body citation, not an address
+ * dim, so it filters here exactly like it does on every other
+ * work-mine envelope section.
  * Feed-owned body kinds (`work.post`/`work.status`/`work.claim`/
  * `work.release`/`wake`, claimable work and worker-handoff assignments)
  * stay under their own sections, so one pending thing lists once.
@@ -42,6 +48,7 @@ import { isWorkerHandoffBody } from '../fleet/handoff-body.js';
 import { scanBusInbox } from '../fleet/bus-inbox.js';
 import { agentnetPaths, readPeerBindings } from '../agentnet/slack-identities.js';
 import { readPeerLedgerRows } from '../agentnet/peer-ledger.js';
+import { peerBodyThread } from '../agentnet/peer-inbox.js';
 import { readWorkDispatchJournal, workDispatchResultBody } from '../agentnet/work-dispatch-journal.js';
 import {
   buildPeerInboxAdmission, peerInboxAdmittedCallsigns, peerInboxLiveCallsigns,
@@ -181,6 +188,11 @@ export function readBusWorkMinePeers(agent: string, options: BusWorkMineOptions 
     if (options.inReplyTo !== undefined && !busBodyInReplyToMatch(body, options.inReplyTo)) continue;
     if (options.bodyKind !== undefined && kind !== options.bodyKind) continue;
     if (options.result !== undefined && busBodyResultOutcome(body) !== options.result) continue;
+    // `--thread` matches the peer-aware label `peers read --thread` applies —
+    // a note/context body's v2 `thread` or a peer.message payload's
+    // `threadId` — never the bus-only `busBodyThread`, which would miss the
+    // peer.message stamp and disagree with the peer read it complements.
+    if (options.thread !== undefined && peerBodyThread(body) !== options.thread) continue;
     if (options.since !== undefined && row.receivedAt < options.since) continue;
     if (options.before !== undefined && row.receivedAt >= options.before) continue;
     if (options.priority !== undefined && original.priority !== options.priority) continue;
