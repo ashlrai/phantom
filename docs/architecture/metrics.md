@@ -280,11 +280,14 @@ it tallies which consumed optional `PrRef` fields appear on at least
 one scored merge and emits an item naming the consumed fields with
 zero stamps. Every field is stamped conditionally on its own evidence
 fold, so a kind being wired says nothing about whether its scored
-fields arrive; `coverageDelta` is the standing example — no producer
-anywhere stamps it, so `quality()`'s coverage-gain term is dead scored
-schema until an honest coverage-delta producer lands or the term is
-retired. `files` is deliberately outside the tracked set: producers
-stamp it but no scoring or fold reader consumes the count.
+fields arrive; `coverageDelta` was the standing example — no producer
+anywhere stamped it and no coverage evidence source fed the journal, so
+`quality()`'s coverage-gain term was dead scored schema and has been
+retired; the field stays accepted optional telemetry an operator can
+still record, consumed by nothing — `files` is the same unconsumed
+standing minus the automatic producer. `files` is deliberately outside
+the tracked set: producers stamp it but no scoring or fold reader
+consumes the count.
 
 ## 3. PR scoring (lightweight, non-constraining)
 
@@ -295,11 +298,15 @@ configured by this feature. Risk tolerance is high:
 * **Significance (0–10), upside-weighted:** log size (no penalty cap) +
   boldness (risk 0.3/1/2 is a *bonus*) + user-facing (0.5/2.5) + critical
   area (security, auth, secrets, release, billing, core, infra: 1.5, else 0.5).
-* **Quality (0–1):** starts at 0.75; +0.1 CI green first try; up to +0.1 for
-  coverage gains; **only real regressions subtract** (−0.15 per follow-up fix,
+* **Quality (0–1):** starts at 0.75; +0.1 CI green first try;
+  **only real regressions subtract** (−0.15 per follow-up fix,
   max −0.5); a revert sets it to 0. CI retries and review comments are normal
   iteration and are not penalized. When sampled ratings exist, quality =
-  0.7 × quantitative + 0.3 × mean rating.
+  0.7 × quantitative + 0.3 × mean rating. `coverageDelta` stays an accepted
+  optional `pr` field — recordable through `phm metrics record` — but carries
+  no scored term: no coverage evidence source feeds the journal, so the
+  +0.1 coverage-gain bonus was retired as dead scored schema rather than
+  left waiting on a producer that cannot exist.
 
 **Scale:** built for hundreds of PRs a day per person and thousands or more
 per team. Scoring is O(1) per PR from metadata. Ratings use deterministic

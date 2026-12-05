@@ -37,7 +37,9 @@ const ev = (kind: string, daysAgo: number, over: Record<string, unknown> = {}): 
   ...over,
 });
 
-/** Every consumed optional PrRef field stamped — the full-coverage row. */
+/** Every consumed optional PrRef field stamped — the full-coverage row.
+ * coverageDelta rides along as accepted-but-untracked schema: no reader
+ * consumes it since quality()'s coverage term was retired. */
 const FULL_PR = {
   repo: 'ashlrai/phantom', deployedToProduction: true,
   additions: 12, deletions: 3, diffLines: 15,
@@ -75,12 +77,16 @@ describe('telemetryFieldBacklogItems', () => {
     expect(item).toMatchObject({ priority: 3, repo: REPO, area: 'agent-quality' });
     expect(item.id).toMatch(/^telemetry-field-[0-9a-f]{16}$/);
     expect(item.prompt).toContain('events.jsonl');
-    expect(item.prompt).toContain('coverageDelta');
+    expect(item.prompt).toContain('reviewFindings');
     expect(item.prompt).toContain('significance()');
     expect(item.prompt).toContain('quality()');
     expect(item.prompt).toContain('pr-lifecycle.ts');
     expect(item.prompt).toContain('outside-pr-lifecycle.ts');
     expect(item.prompt).toContain('dead scored schema');
+    // coverageDelta left the consumed set when its dead scored term was
+    // retired — the prompt may name it in the resolved-case prose but it
+    // is never reported as an absent scored field.
+    expect(item.prompt).not.toContain('- coverageDelta (');
     expect(item.prompt).toContain('no-change');
   });
 
@@ -107,14 +113,15 @@ describe('telemetryFieldBacklogItems', () => {
     // present somewhere, so nothing emits.
     writeJournal([...scoredRows(TELEMETRY_FIELD_MIN_SCORED - 1), scoredMerge(99, 1, FULL_PR)]);
     expect(await telemetryFieldBacklogItems({ repo: REPO })).toEqual([]);
-    // Drop coverageDelta from the stamped row: it is the only absent field.
-    const { coverageDelta: _drop, ...withoutCoverage } = FULL_PR;
-    writeJournal([...scoredRows(TELEMETRY_FIELD_MIN_SCORED - 1), scoredMerge(99, 1, withoutCoverage)]);
+    // Drop diffLines from the stamped row: it is the only absent field.
+    const { diffLines: _drop, ...withoutDiffLines } = FULL_PR;
+    writeJournal([...scoredRows(TELEMETRY_FIELD_MIN_SCORED - 1), scoredMerge(99, 1, withoutDiffLines)]);
     const items = await telemetryFieldBacklogItems({ repo: REPO });
     expect(items).toHaveLength(1);
-    expect(items[0]!.prompt).toContain('coverageDelta');
+    expect(items[0]!.prompt).toContain('- diffLines (');
     expect(items[0]!.prompt).not.toContain('- additions (');
     expect(items[0]!.prompt).not.toContain('- risk (');
+    expect(items[0]!.prompt).not.toContain('- coverageDelta (');
   });
 
   it('dedupes replayed merge receipts per PR toward the scored bar', async () => {
@@ -191,8 +198,8 @@ describe('telemetryFieldBacklogItems', () => {
     const second = await telemetryFieldBacklogItems({ repo: REPO });
     expect(first).toHaveLength(1);
     expect(second.map((i) => i.id)).toEqual(first.map((i) => i.id));
-    const { coverageDelta: _c, ...withoutCoverage } = FULL_PR;
-    writeJournal([...scoredRows(TELEMETRY_FIELD_MIN_SCORED - 1), scoredMerge(99, 1, withoutCoverage)]);
+    const { diffLines: _d, ...withoutDiffLines } = FULL_PR;
+    writeJournal([...scoredRows(TELEMETRY_FIELD_MIN_SCORED - 1), scoredMerge(99, 1, withoutDiffLines)]);
     const third = await telemetryFieldBacklogItems({ repo: REPO });
     expect(third).toHaveLength(1);
     expect(third[0]!.id).not.toBe(first[0]!.id);

@@ -139,7 +139,11 @@ describe('metrics scoring evidence', () => {
   it('retains the original upside-weighted scoring formula', () => {
     expect(significance({ repo: 'a/b', number: 1 })).toBe(1.3);
     expect(quality(pr)).toBe(0.75);
-    expect(quality({ ...pr, ciPassedFirstTry: true, coverageDelta: 2 })).toBe(0.95);
+    expect(quality({ ...pr, ciPassedFirstTry: true, coverageDelta: 2 })).toBe(0.85);
+    // coverageDelta stays an accepted optional field but carries no scored
+    // term: no coverage evidence source feeds the journal, so the retired
+    // +0.1 coverage-gain bonus can never move quality.
+    expect(quality({ ...pr, coverageDelta: 50 })).toBe(quality(pr));
   });
 
   it('scores open→merge minutes per shipped PR and per arm when both stamps are recorded', () => {

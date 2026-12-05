@@ -20,22 +20,25 @@
  * whether the scored fields inside it do.
  *
  * The gap this feed covers is the field level of the same journal:
- * scoring.ts consumes eleven optional PrRef fields on the deployed
+ * scoring.ts consumes ten optional PrRef fields on the deployed
  * pr.merged population — significance() reads the churn triple
  * (additions/deletions, diffLines fallback), areas, userFacing and
- * risk; quality() reads ciPassedFirstTry, followUpFixes and
- * coverageDelta; rollup()'s shipped gate reads deployedToProduction
+ * risk; quality() reads ciPassedFirstTry and followUpFixes;
+ * rollup()'s shipped gate reads deployedToProduction
  * (definitionally present on the measured rows, so it is never a gap);
  * and the telemetry-quality fold tallies reviewFindings into its
- * adverse evidence — yet coverageDelta has no stamping producer
- * anywhere in src/ at all, so quality()'s +0.1 coverage term is dead
- * scored schema that no journal row can ever satisfy, and the
- * evidence-conditional fields stand or fall on whether their source
- * journals ever recorded matching evidence on this install. A field
- * at zero stamps is indistinguishable in the journal whether its
- * producer was never wired, its evidence source never fired, or a
- * wired producer stopped emitting — and no reader folded that
- * distinction.
+ * adverse evidence. coverageDelta is the resolved counter-example:
+ * quality()'s +0.1 coverage-gain term was dead scored schema — no
+ * coverage evidence source feeds the journal and no producer anywhere
+ * in src/ could ever stamp it — so the term was retired and the field
+ * left this inventory; it stays an accepted optional PrRef value an
+ * operator can still record through `phm metrics record`, unconsumed
+ * the way files' recorded count is. The evidence-conditional fields
+ * stand or fall on whether their source journals ever recorded
+ * matching evidence on this install. A field at zero stamps is
+ * indistinguishable in the journal whether its producer was never
+ * wired, its evidence source never fired, or a wired producer stopped
+ * emitting — and no reader folded that distinction.
  *
  * telemetryFieldBacklogItems carries the retained-tail field tally
  * into discoverBacklog: over the scored population — contract-valid
@@ -87,7 +90,9 @@
  *    inventory only when a reader consumes it and this feed names it.
  *    `files` is deliberately absent: producers stamp it but no
  *    scoring or fold reader consumes the count, so its coverage is
- *    not a scored-signal question.
+ *    not a scored-signal question — and `coverageDelta` is absent for
+ *    the same reason after its dead scored term was retired: no
+ *    reader consumes the recorded value.
  *  - Fleet machinery only. The journal describes this install's
  *    agents, so items emit only for the fleet's own repository
  *    ('phantom' last-segment match, the same rule the sibling
@@ -129,7 +134,9 @@ const FLEET_REPO_NAME = 'phantom';
  * (deployed pr.merged) population, with the consumer each feeds.
  * `deployedToProduction` is excluded on purpose: it is the population
  * gate itself, so it is present on every measured row by construction.
- * `files` is excluded because no reader consumes the recorded count.
+ * `files` is excluded because no reader consumes the recorded count,
+ * and `coverageDelta` because its only consumer — quality()'s coverage
+ * term — was retired as dead scored schema.
  */
 const SCORED_PR_FIELDS: ReadonlyArray<{ name: keyof Omit<PrRef, 'repo' | 'number' | 'deployedToProduction' | 'files'>; consumer: string }> = [
   { name: 'additions', consumer: "significance()'s churn term" },
@@ -140,7 +147,6 @@ const SCORED_PR_FIELDS: ReadonlyArray<{ name: keyof Omit<PrRef, 'repo' | 'number
   { name: 'risk', consumer: "significance()'s boldness term" },
   { name: 'ciPassedFirstTry', consumer: "quality()'s +0.1 first-try-CI term and the quality fold's ciNotFirstTry cell" },
   { name: 'followUpFixes', consumer: "quality()'s −0.15-per-fix term and the quality fold's followUpFixes cell" },
-  { name: 'coverageDelta', consumer: "quality()'s +0.1 coverage-gain term" },
   { name: 'reviewFindings', consumer: "the quality fold's reviewFindings adverse tally" },
 ];
 
@@ -201,7 +207,7 @@ function fieldPrompt(
   return [
     `Phantom's agent-quality telemetry journal keeps ${events} contract-valid retained row(s), of which ${scored} are production-deployed merged PR(s) — yet ${absent.length} scored PrRef field(s) never appear on any scored merge: ${fieldList}.`,
     '',
-    `The evidence is ${journalLabel} — the append-only telemetry journal recordEvent (src/core/metrics/telemetry.ts) writes one v1 row per session/usage/tool/decision/pr event under $ASHLR_HOME/metrics (ashlrHome()'s resolution: $ASHLR_HOME when absolute, else ~/.ashlr). scoring.ts's significance() and quality() score every deployed pr.merged row rollup() credits, and the telemetry-quality fold tallies the same rows per agent — but each optional PrRef field is stamped conditionally by the lifecycle producers (src/core/metrics/pr-lifecycle.ts folding jobs.jsonl, src/core/metrics/outside-pr-lifecycle.ts folding the outside-PR outcomes journal), which emit a field only when its own evidence fold recorded matching data for that PR: ciPassedFirstTry from merge-events check evidence, risk/additions/deletions/files from the authority ledger's merge:landed diff scope, reviewFindings from the Devin review-signals journal, followUpFixes from the red-master incident journal, areas/userFacing from the jobs ledger's recorded area. coverageDelta is the exception that proves the rule: no producer anywhere in src/ stamps it, so quality()'s coverage-gain term is dead scored schema today. This feed exists because a scored field at zero stamps is indistinguishable in the journal whether its producer was never wired, its evidence source never fired on this install, or a wired producer stopped emitting.${noteText}`,
+    `The evidence is ${journalLabel} — the append-only telemetry journal recordEvent (src/core/metrics/telemetry.ts) writes one v1 row per session/usage/tool/decision/pr event under $ASHLR_HOME/metrics (ashlrHome()'s resolution: $ASHLR_HOME when absolute, else ~/.ashlr). scoring.ts's significance() and quality() score every deployed pr.merged row rollup() credits, and the telemetry-quality fold tallies the same rows per agent — but each optional PrRef field is stamped conditionally by the lifecycle producers (src/core/metrics/pr-lifecycle.ts folding jobs.jsonl, src/core/metrics/outside-pr-lifecycle.ts folding the outside-PR outcomes journal), which emit a field only when its own evidence fold recorded matching data for that PR: ciPassedFirstTry from merge-events check evidence, risk/additions/deletions/files from the authority ledger's merge:landed diff scope, reviewFindings from the Devin review-signals journal, followUpFixes from the red-master incident journal, areas/userFacing from the jobs ledger's recorded area. coverageDelta shows the resolved case: its +0.1 term was dead scored schema — no producer anywhere in src/ stamped it and no coverage evidence source feeds the journal — so the term was retired and the field left the consumed set; it stays an accepted optional value recordable through phm metrics record, just unscored. This feed exists because a scored field at zero stamps is indistinguishable in the journal whether its producer was never wired, its evidence source never fired on this install, or a wired producer stopped emitting.${noteText}`,
     '',
     `For each absent field, first decide which case it is — a field whose evidence journal is absent or legitimately silent on this install is coverage reality, not a bug; a field with no stamping site in src/ is dead scored schema the scoring function can never reward:${guidance}`,
     '',

@@ -8718,9 +8718,11 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // PrRef field is stamped conditionally on its own evidence fold, so
   // "pr.merged rows exist" says nothing about whether the fields
   // scoring.ts's significance()/quality() and rollup()'s shipped gate
-  // consume ever appear — and coverageDelta has no stamping producer
-  // anywhere in src/, leaving quality()'s coverage term as dead scored
-  // schema (telemetryFieldBacklogItems below). The feed tallies the
+  // consume ever appear (telemetryFieldBacklogItems below). coverageDelta
+  // was the standing dead-schema case — no stamping producer and no
+  // coverage evidence source — resolved by retiring quality()'s
+  // coverage term, which moved the field out of the consumed set. The
+  // feed tallies the
   // consumed optional fields across the scored population — deployed
   // pr.merged rows deduped per owner/repo#number exactly as rollup()'s
   // shipped set applies them — and emits one item naming the consumed
