@@ -1038,6 +1038,11 @@ export function agentDocsText(): string {
   lines.push('iMessage bridge health read (`phm fleet channel-health`/');
   lines.push('`fleet_channel_health`) over MCP; read-only, no arguments,');
   lines.push('proof blocks intact and unknown stays unknown.');
+  lines.push('Comms iMessage evidence: ashlr_comms_imessage_path and');
+  lines.push('ashlr_comms_imessage_acks — the `phm fleet imessage-path`/');
+  lines.push('`imessage-acks` fixed-code path states and bounded ack tail');
+  lines.push('over MCP; read-only, server-owned runs root, acks take only');
+  lines.push('limit, receipts never prove delivery.');
   lines.push('Comms status: ashlr_comms_status — the owner comms status read');
   lines.push('(`phm comms status`/`fleet_comms_status`) over MCP; read-only,');
   lines.push('no arguments, unknown stays unknown.');

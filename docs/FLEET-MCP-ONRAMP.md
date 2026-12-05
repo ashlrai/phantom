@@ -108,7 +108,12 @@ before truncation, and the page reports `matched` (the filtered total) and
 `omitted` (the collected rows beyond the shown page). These tools return local
 metadata without message bodies, handles or task correlation tokens.
 Acknowledgement records do not establish delivery, and peer-reported results
-remain unverified. See [iMessage](IMESSAGE.md) and
+remain unverified. The same two reads are also served to agents on the native
+`phm mcp` gateway as `ashlr_comms_imessage_path` and
+`ashlr_comms_imessage_acks` — one shared
+`src/core/comms/imessage-evidence-mcp.ts` adapter backs both surfaces, so the
+argument rule, the fixed-code states, the coverage markers and the honest
+verdicts can never diverge. See [iMessage](IMESSAGE.md) and
 [fleet coordination](FLEET-COORDINATION.md).
 
 ## Interpret the evidence
