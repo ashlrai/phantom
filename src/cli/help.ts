@@ -1028,6 +1028,9 @@ export function agentDocsText(): string {
   lines.push('Agent bus edges: ashlr_agent_bus_edges — the `phm fleet edges`/');
   lines.push('`fleet_agent_edges` agent-to-agent link projection over MCP;');
   lines.push('read-only, the shared filter set, missing-vs-unavailable stays honest.');
+  lines.push('Agent bus status: ashlr_agent_bus_status — the `phm agents bus status`/');
+  lines.push('`fleet_bus_status` unified health probe over MCP; read-only, no');
+  lines.push('arguments, per-section unavailable stays honest.');
   lines.push('Fleet coordination ledger: ashlr_fleet_coordination_board,');
   lines.push('ashlr_fleet_coordination_inbox, ashlr_fleet_coordination_claims');
   lines.push('and ashlr_fleet_coordination_returns — the `phm fleet coordination`');
