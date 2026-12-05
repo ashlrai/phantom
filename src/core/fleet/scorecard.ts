@@ -37,16 +37,20 @@
  *
  * WHAT THIS DOES NOT DO:
  *   - No repo mutation, no network call, no live model invocation.
- *   - Does not touch daemon/loop.ts (see snapshotScorecardIfDue doc comment
- *     for the recommended, NOT-applied, one-line call site).
  *
  * WIRING (V3.10): the Verse server's fleet-history service
  * (core/verse/fleet-history.ts) drives {@link runScorecardHistoryMaintenance}
  * from a worker thread, so snapshots are taken daily while Verse is open even
  * though the resident daemon is dark, and the trend is served to the Growth
- * charts. Both the snapshot (two full scorecards, ~0.5 s of synchronous reads
- * on a real inbox) and the history read (a synchronous helper process) are
- * kept OFF the HTTP event loop that way.
+ * charts. The resident daemon's loop.ts tick also launches
+ * {@link snapshotScorecardIfDue} as the 'scorecard-snapshot' off-tick job on
+ * the self-improvement cadence (foundry.selfImprove, every 20th tick, off-tick
+ * maintenance enabled), so journal freshness no longer depends on someone
+ * viewing the console. Both the snapshot (two full scorecards, ~0.5 s of
+ * synchronous reads on a real inbox) and the history read (a synchronous
+ * helper process) are kept OFF the Verse HTTP event loop by the worker; the
+ * daemon tick runs the same synchronous work inside a detached off-tick job
+ * with its own deadline, so it never extends a tick's measured phases.
  */
 
 import { readFileSync, statSync } from 'node:fs';
@@ -886,18 +890,15 @@ const SNAPSHOT_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
  * IF the last persisted snapshot is missing or older than
  * SNAPSHOT_MIN_INTERVAL_MS. No-ops otherwise. Never throws.
  *
- * WIRED FROM VERSE (V3.10) through {@link runScorecardHistoryMaintenance},
- * which the fleet-history service calls at most hourly while the Verse server
- * is up. The daemon tick remains the better long-term home once the resident
- * daemon runs again — a one-line addition alongside the existing sibling
- * sweeps in loop.ts's tick handler (next to `sweepRejectionLearning(liveCfg)`
- * and `sweepPostMergeCreditReleases()`):
- *
- *   const { snapshotScorecardIfDue } = await import('../fleet/scorecard.js');
- *   snapshotScorecardIfDue();
- *
- * Calling it from both places is safe: it is idempotent and self-throttling
- * against the persisted history, not against in-process state.
+ * WIRED FROM TWO PLACES: the Verse fleet-history service calls
+ * {@link runScorecardHistoryMaintenance} at most hourly while the Verse
+ * server is up (through a worker thread, since one snapshot is ~0.5 s of
+ * synchronous reads), and the resident daemon's loop.ts tick launches this
+ * function as the 'scorecard-snapshot' off-tick job on the
+ * self-improvement cadence, alongside the sibling evidence producers.
+ * Calling it from both places is safe: it is idempotent and
+ * self-throttling against the persisted history, not against in-process
+ * state.
  */
 export function snapshotScorecardIfDue(opts: { nowMs?: number } = {}): { wrote: boolean } {
   try {
