@@ -7015,4 +7015,26 @@ describe('bus work mine peers section', () => {
     expect(readBusWorkMinePeers('atlas', { ...options, job: 'RQ-ANY' }))
       .toEqual({ status: 'ok', matched: 0, items: [], truncated: false, skipped: 0 });
   });
+
+  it('matches --contains on the shared unclipped summary, not the display clip', () => {
+    const options = setup(PEER_AT);
+    register(options, 'atlas');
+    writeBindings([liveBinding()]);
+    // A note body summarizes unclipped: the needle sits past the 200-char
+    // display clip every other bus-envelope section still searches through,
+    // so `inbox`/`next`/the thread sections would list this mail while a
+    // clip-bound peers match would silently drop it.
+    const filler = 'x'.repeat(300);
+    postPeerMail(options, { id: peerId(8),
+      body: { kind: 'note', text: `${filler} needle-word ${filler}` } });
+    postPeerMail(options, { id: peerId(9), text: 'plain peer mail' });
+
+    const hit = readBusWorkMinePeers('atlas', { ...options, contains: 'needle-word' });
+    expect(hit).toMatchObject({ status: 'ok', matched: 1 });
+    if (hit.status !== 'ok') throw new Error('unreachable');
+    expect(hit.items.map(item => item.id)).toEqual([peerId(8)]);
+    // The stored summary stays display-clipped — only the match haystack is full.
+    expect(hit.items[0]!.summary.length).toBeLessThanOrEqual(200);
+    expect(hit.items[0]!.summary).not.toContain('needle-word');
+  });
 });
