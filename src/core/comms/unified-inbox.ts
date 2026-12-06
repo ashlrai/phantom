@@ -1378,6 +1378,45 @@
  *               list passed off as fact), and a clean read 'healthy'
  *               with a real count. Act: `phm fleet main-health`, plus
  *               `phm fleet main-red-age` for a red repo's age detail.
+ *   node-pool  drive.nodes jobs the router cannot place — the same
+ *               `planRoutes` verdict `phm node plan`, `phm node status`
+ *               and `phm node pull` share over the node registry
+ *               (`readNodesRegistry`: `~/.ashlr/nodes/nodes.json`
+ *               standalone, `node-pool/nodes.json` on a pool witness,
+ *               `node-pool/primary-mirror.json` on a pool primary), so
+ *               this source and those surfaces can never disagree.
+ *               Until now a job enqueued on the node pool that no live
+ *               node could take — no node in its owner scope, no node
+ *               advertising a required cap, gh auth missing everywhere,
+ *               every eligible node declining it, or a pending job
+ *               carrying no owner scope at all (the router never assigns
+ *               it and no node can pull it) — sat invisible here: the
+ *               queue sources read the dispatchd ready queue and parked
+ *               rows, the fleet-held fold reads runs-dir launch records,
+ *               and every bus/feed/board read looks at bus work — while
+ *               the stranded node job waited on a `phm node plan` run an
+ *               agent had to already know to make. Each unrouted
+ *               assignment lists once under its own kind — warn
+ *               `node-pool-blocked` when every live node in the job's
+ *               owner scope carries a cap, auth or decline fence (the
+ *               fix is structural: join, rejoin with caps, sign in,
+ *               re-enqueue), info `node-pool-waiting` when at least one
+ *               in-scope node is fence-clean and only capacity blocks
+ *               the job (the fix is the router's own wait-or-recover
+ *               text), warn `node-pool-unscoped` for a pending job with
+ *               no owner scope — with the router's own `fix` sentence as
+ *               the detail (or the unscoped explanation), `since` the
+ *               record's `enqueuedAt` (null when the job predates the
+ *               field — unknown stays unknown) and `expiresAt` null: a
+ *               stranded job waits for a node, a rejoin or a re-enqueue,
+ *               never a guessed deadline. The job id is the item's own
+ *               citation, so `--job` matches. The registry's own states
+ *               apply: a verified-absent standalone store is 'missing',
+ *               a worker role or corrupt store 'unavailable' (the
+ *               pending set is unknown, never an empty list), and a pool
+ *               mirror older than the view's freshness bound
+ *               'unavailable' too — a stale snapshot cannot prove which
+ *               jobs still wait. Act: `phm node plan`, `phm node status`.
  *
  * Ordering is the same deterministic contract the Needs-you surfaces use
  * (decide/needs-you.ts): severity band first, then the pure priority
@@ -1476,6 +1515,8 @@ import { isDependencyParkedReason, readFleetQueue, type FleetQueueV1, type Parke
 import { readFleetRunsDirState, type FleetRunsDirState } from '../fleet/runs-dir-state.js';
 import type { NotRunningRow } from '../fleet/fleet-held.js';
 import { readFleetMainHealth, type FleetMainHealthV1 } from '../fleet/main-health.js';
+import { readNodesRegistry, type NodesRegistry } from '../fleet/nodes-view.js';
+import { jobBlockers, liveNodes, planRoutes, routable } from '../drive/nodes/router.js';
 import { readChannelHealth } from '../fleet/channel-health.js';
 import { readTelegramHealth, telegramEnabled } from '../integrations/telegram.js';
 import { readAppsRecoveryInvocations } from '../fleet/apps-recovery-invocations.js';
@@ -1516,7 +1557,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked',
   'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
-  'job-control', 'fleet-live', 'fleet-held', 'main-health',
+  'job-control', 'fleet-live', 'fleet-held', 'main-health', 'node-pool',
 ] as const;
 export type UnifiedInboxSource = (typeof UNIFIED_INBOX_SOURCES)[number];
 export const isUnifiedInboxSource = (value: string): value is UnifiedInboxSource =>
@@ -1565,6 +1606,7 @@ export const UNIFIED_INBOX_KINDS = [
   'owner-hold', 'quarantine', 'revert', 'owner-lane-pr',
   'held-launch', 'idle-lane', 'launched-no-finish', 'finished-no-publish',
   'main-red', 'main-guardian-off', 'main-guardian-stale',
+  'node-pool-blocked', 'node-pool-waiting', 'node-pool-unscoped',
 ] as const;
 export type UnifiedInboxKind = (typeof UNIFIED_INBOX_KINDS)[number];
 export const isUnifiedInboxKind = (value: string): value is UnifiedInboxKind =>
@@ -1600,7 +1642,7 @@ export interface UnifiedInboxItem extends AttentionItem {
    * id, a trail marker's own jobId, a
    * job-control request's own job id, a dispatch-stuck row's own job id,
    * or a fleet-held job row's own job id (its idle-lane rows name a lane,
-   * never a job).
+   * never a job), or a node-pool row's own drive.nodes job id.
    * Absent when the item names no job — unknown stays out of a
    * `--job` match rather than being guessed in.
    */
@@ -1911,6 +1953,40 @@ export interface FleetHeldSourceRead {
  * partially-known read may list. */
 export type MainHealthSourceRead = FleetMainHealthV1;
 
+/** One drive.nodes job the router cannot place, already classified by the
+ * read — the item builder maps rows onto kinds, never re-derives the
+ * verdict. `kind` is the router's own placement outcome folded for the
+ * inbox: 'blocked' every live node in the owner scope carries a cap, auth
+ * or decline fence (or no live node is in scope at all), 'waiting' at
+ * least one in-scope node is fence-clean and only capacity blocks the
+ * job, 'unscoped' a routable job with no owner scope — planRoutes never
+ * assigns those, so no node can ever pull them. `fix` is the router's
+ * own fix sentence for an unrouted job, null on unscoped rows (no route
+ * exists to explain). `enqueuedAt` is the record's witness-clock enqueue
+ * time in epoch ms, null when the job predates the field — unknown stays
+ * unknown, never a guessed clock. */
+export interface NodePoolJobRow {
+  jobId: string;
+  kind: 'blocked' | 'waiting' | 'unscoped';
+  fix: string | null;
+  enqueuedAt: number | null;
+}
+
+/** The resolved node-pool read: the drive.nodes registry's unrouted and
+ * unscoped pending jobs mapped onto the unified source states — 'missing'
+ * a verified-absent standalone registry (`~/.ashlr/nodes/nodes.json`:
+ * no node store exists, so no job can be queued), 'unavailable' a worker
+ * role (the authoritative state lives on the pool primary/backup this
+ * host cannot read), a corrupt or unreadable store, or a pool mirror
+ * older than the view's freshness bound (a stale snapshot cannot prove
+ * which jobs still wait — the pending set is unknown, never an empty
+ * list), 'healthy' the full read. `rows` stays empty whenever the state
+ * is 'missing'/'unavailable'. */
+export interface NodePoolSourceRead {
+  state: UnifiedInboxSourceState;
+  rows: readonly NodePoolJobRow[];
+}
+
 /** The resolved shared-board read: `BusBoard.pendingAll`'s fleet-wide digest
  * when the store could be read — 'missing' is a verified-empty board (no
  * `state.json` ever written), 'unavailable' an unreadable one, never an
@@ -2174,6 +2250,11 @@ export interface UnifiedInboxOptions {
    * the Verse needs-you drawer share, so the surfaces can never
    * disagree. */
   readMainHealth?: (options: { runsDir?: string; now?: () => number }) => Promise<MainHealthSourceRead>;
+  /** Node-pool seam; default reads the drive.nodes registry through
+   * `readNodesRegistry` and routes it through `planRoutes` — the same
+   * placement verdict `phm node plan`, `phm node status` and `phm node
+   * pull` share, so the surfaces can never disagree. */
+  readNodePool?: (options: { now?: () => number }) => NodePoolSourceRead | Promise<NodePoolSourceRead>;
   /** Channel-health seam; default reads `readChannelHealth` — the same
    * slack/imessage bridge projection `phm fleet channel-health` and
    * `phm channels` serve. */
@@ -6648,6 +6729,148 @@ async function mainHealthItems(read: NonNullable<UnifiedInboxOptions['readMainHe
   return { report: { state: 'healthy', pending: pendingCount('healthy', items.length) }, items };
 }
 
+/** The freshness bound a pool-primary mirror snapshot must stay inside
+ * for this read to trust it — the same 120-second `MIRROR_FRESH_MS`
+ * nodes-view applies before it treats `primary-mirror.json` evidence as
+ * current: older than this, the snapshot cannot prove which jobs still
+ * wait, so the read reports 'unavailable' rather than listing stale
+ * pending work as if it were live. */
+const NODE_POOL_MIRROR_FRESH_MS = 120_000;
+
+/** `enqueuedAt` as an ISO `since`, or null when the record's stamp is
+ * absent or outside the safe Date range — unknown stays unknown, never a
+ * guessed clock. */
+function nodePoolSince(enqueuedAt: number | null): string | null {
+  return enqueuedAt !== null && Number.isSafeInteger(enqueuedAt) && enqueuedAt >= 0 &&
+    enqueuedAt <= 8_640_000_000_000_000 ? iso(enqueuedAt) : null;
+}
+
+/**
+ * The node-pool source: the drive.nodes registry's unrouted and unscoped
+ * pending jobs mapped onto the unified source states — the same
+ * `planRoutes` verdict `phm node plan`, `phm node status` and `phm node
+ * pull` share, so this source and those surfaces can never disagree.
+ * Each row lists once under its own kind — warn `node-pool-blocked`
+ * naming the structural fix the router printed (join, rejoin with caps,
+ * sign in, re-enqueue), info `node-pool-waiting` for a job only
+ * capacity blocks (the router's own wait-or-recover text), warn
+ * `node-pool-unscoped` for a pending job with no owner scope. `since`
+ * is the record's `enqueuedAt`, null when the job predates the field;
+ * `expiresAt` stays null throughout — a stranded job waits for a node,
+ * a rejoin or a re-enqueue, never a guessed deadline; no item is
+ * Mason-blocking. The job id is the item's own citation, so `--job`
+ * matches, and item ids keep the class in the ref
+ * (`node-pool:blocked:<job>`, `node-pool:waiting:<job>`,
+ * `node-pool:unscoped:<job>`). A throwing or unverifiable read reports
+ * 'unavailable' — the pending set is unknown, never an empty list
+ * passed off as fact.
+ */
+async function nodePoolItems(read: NonNullable<UnifiedInboxOptions['readNodePool']>,
+  options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  let result: NodePoolSourceRead;
+  try { result = await read({ now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const degraded = result.state === 'degraded'
+    ? ' · registry read degraded — the unrouted set may be incomplete' : '';
+  const items = result.rows.map((row): Omit<UnifiedInboxItem, 'priority'> => {
+    const since = nodePoolSince(row.enqueuedAt);
+    const job = { jobIds: [row.jobId] };
+    if (row.kind === 'unscoped') {
+      return {
+        id: `node-pool:unscoped:${row.jobId}`, source: 'node-pool', kind: 'node-pool-unscoped',
+        severity: 'warn', blocking: false,
+        title: oneLine(`Node-pool job ${row.jobId} has no owner scope`, TITLE_MAX),
+        detail: oneLine(`pending with no owner scope — the router never assigns it and no node can pull it; re-enqueue it with --owner${degraded}`, DETAIL_MAX) || null,
+        since, expiresAt: null, ...job,
+        act: ['phm node plan', 'phm node status'],
+      };
+    }
+    if (row.kind === 'waiting') {
+      return {
+        id: `node-pool:waiting:${row.jobId}`, source: 'node-pool', kind: 'node-pool-waiting',
+        severity: 'info', blocking: false,
+        title: oneLine(`Node-pool job ${row.jobId} is waiting for capacity`, TITLE_MAX),
+        detail: oneLine(`${row.fix ?? 'no live node has a free slot for it'}${degraded}`, DETAIL_MAX) || null,
+        since, expiresAt: null, ...job,
+        act: ['phm node plan', 'phm node status'],
+      };
+    }
+    return {
+      id: `node-pool:blocked:${row.jobId}`, source: 'node-pool', kind: 'node-pool-blocked',
+      severity: 'warn', blocking: false,
+      title: oneLine(`Node-pool job ${row.jobId} has no node that can take it`, TITLE_MAX),
+      detail: oneLine(`${row.fix ?? 'no live node can take it'}${degraded}`, DETAIL_MAX) || null,
+      since, expiresAt: null, ...job,
+      act: ['phm node plan', 'phm node status'],
+    };
+  });
+  return { report: { state: result.state, pending: pendingCount(result.state, items.length) }, items };
+}
+
+/**
+ * The real node-pool read: `readNodesRegistry` for the drive.nodes
+ * snapshot, then `planRoutes` — the same placement verdict `phm node
+ * plan`, `phm node status` and `phm node pull` apply, so this source and
+ * those surfaces can never disagree. The registry's own states map
+ * through: a verified-absent standalone store is 'missing' (no node
+ * store exists, so no job can be queued), a worker role — whose
+ * authoritative state lives on the pool primary/backup this host cannot
+ * read — a corrupt or unreadable store, and a pool mirror older than
+ * NODE_POOL_MIRROR_FRESH_MS are 'unavailable' (the pending set is
+ * unknown, never an empty list). Unrouted assignments classify by the
+ * same fences the router applies: a job with no live node in its owner
+ * scope, or whose every in-scope node carries a `jobBlockers` entry, is
+ * 'blocked'; a job with at least one fence-clean in-scope node is only
+ * capacity-blocked and lists 'waiting'. Routable jobs with no owner
+ * scope never reach planRoutes — the router skips them by design — so
+ * they list 'unscoped' from the state rows directly. Never throws.
+ */
+function readNodePoolSource(options: { now?: () => number } = {}): NodePoolSourceRead {
+  const nowMs = (options.now ?? Date.now)();
+  if (!Number.isSafeInteger(nowMs) || nowMs < 0) return { state: 'unavailable', rows: [] };
+  let registry: NodesRegistry;
+  try { registry = readNodesRegistry(); }
+  catch { return { state: 'unavailable', rows: [] }; }
+  if (registry.source === 'none') return { state: 'missing', rows: [] };
+  // 'elsewhere' is a pool worker: the authoritative jobs live on the
+  // primary/backup this host cannot read, so the pending set is unknown
+  // here — never an empty list passed off as fact.
+  if (registry.source === 'elsewhere' || registry.state === null) {
+    return { state: 'unavailable', rows: [] };
+  }
+  const state = registry.state;
+  // A pool mirror is evidence, not authority: only a snapshot inside the
+  // view's freshness bound can prove which jobs still wait.
+  if (registry.source === 'pool-mirror' &&
+      (state.observedAt > nowMs || nowMs - state.observedAt > NODE_POOL_MIRROR_FRESH_MS)) {
+    return { state: 'unavailable', rows: [] };
+  }
+  const plan = planRoutes(state, nowMs);
+  const live = liveNodes(state, nowMs);
+  const jobsById = new Map(state.jobs.map(job => [job.id, job]));
+  const rows: NodePoolJobRow[] = [];
+  for (const assignment of plan) {
+    if (assignment.nodeId !== null) continue;
+    const job = jobsById.get(assignment.jobId);
+    if (job === undefined || job.owner === undefined) continue;
+    const inScope = live.filter(node => node.owners?.includes(job.owner!) === true);
+    const fenceClean = inScope.some(node => jobBlockers(node, job).length === 0);
+    rows.push({
+      jobId: job.id,
+      kind: inScope.length === 0 || !fenceClean ? 'blocked' : 'waiting',
+      fix: assignment.fix ?? null,
+      enqueuedAt: job.enqueuedAt ?? null,
+    });
+  }
+  for (const job of state.jobs) {
+    if (!routable(job, nowMs) || job.owner !== undefined) continue;
+    rows.push({ jobId: job.id, kind: 'unscoped', fix: null, enqueuedAt: job.enqueuedAt ?? null });
+  }
+  return { state: 'healthy', rows };
+}
+
 /** The freshness bound a live invocation's verdict is judged against — the
  * same 30-minute `maxAgeMs` `phm fleet apps-recovery-check` callers and the
  * operator glance pass by convention: older than this with no terminal
@@ -7628,6 +7851,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const fleetLive = await fleetLiveItems(options.readFleetLive ?? readFleetLiveSource, options);
   const fleetHeld = await fleetHeldItems(options.readFleetHeld ?? readFleetHeldSource, options);
   const mainHealth = await mainHealthItems(options.readMainHealth ?? readFleetMainHealth, options);
+  const nodePool = await nodePoolItems(options.readNodePool ?? readNodePoolSource, options);
 
   const sources: UnifiedInbox['sources'] = {
     'needs-you': needs.report,
@@ -7687,8 +7911,9 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'fleet-live': fleetLive.report,
     'fleet-held': fleetHeld.report,
     'main-health': mainHealth.report,
+    'node-pool': nodePool.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...nodePool.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };
