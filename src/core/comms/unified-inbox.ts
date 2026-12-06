@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates forty-seven local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates forty-eight local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -1030,6 +1030,34 @@
  *               `phm forum read --kind review-request`, `phm forum reply
  *               --author <reviewer> --channel <channel> --kind note
  *               --body "<review>" --thread <id>`.
+ *   trail       expired stigmergy trail markers — the environment-claim
+ *               store the `phm trail claim|beat|release|save|list|show|
+ *               resume|sweep` verbs maintain under `<ashlr home>/stigmergy`
+ *               (one `claims/<sha256(key)>.json` marker per claim key plus
+ *               deterministic checkpoint slots). The bus, board, feed,
+ *               coordination and forum reads can never see this store: an
+ *               agent that claimed a repo, path, queue or PR key and
+ *               stalled left a marker — and possibly a saved resumable
+ *               checkpoint — that no pending-work surface listed, so the
+ *               pickup `phm trail resume` exists for stayed invisible.
+ *               `readTrailClaims` probes the claims dir before trusting a
+ *               marker — a verified-absent dir is 'missing', a dir failing
+ *               the private-storage gate or one that cannot be listed is
+ *               'unavailable' — and only `expired` markers list, as info
+ *               `trail-claim`: a live claim is held work, never pending,
+ *               and markers coordinate the machine's environment without
+ *               granting execution authority, so nothing here is
+ *               Mason-blocking. `since` is the marker's `leaseUntil` —
+ *               the instant the claim stopped being held and became
+ *               pickup-able, never `createdAt` held time — `expiresAt`
+ *               stays null (an expired marker waits for a claimant or
+ *               `phm trail sweep`, never a guessed deadline), and the
+ *               marker's own `jobId` is the item's `--job` citation.
+ *               Damaged markers (`unreadable`) or a scan capped at
+ *               TRAIL_MAX_CLAIMS (`truncated`) degrade the source —
+ *               pending stays a stated floor, never a complete count.
+ *               Act: `phm trail resume <key>`, `phm trail claim <key>
+ *               --owner <agent>`, `phm trail list --json`.
  *
  * Ordering is the same deterministic contract the Needs-you surfaces use
  * (decide/needs-you.ts): severity band first, then the pure priority
@@ -1128,6 +1156,7 @@ import { pendingForumPosts, unansweredForumMentions, unansweredReviewRequests, t
 import { readState as readForumState } from '../fleet/forum/store.js';
 import { FORUM_CHANNEL_IDS, type ForumPost } from '../fleet/forum/types.js';
 import { forumRoot } from '../fleet/forum/view.js';
+import { readTrailClaims, type TrailClaimsRead, type TrailClaimView } from '../stigmergy.js';
 
 export const UNIFIED_INBOX_MAX_ITEMS = 200;
 /** Longest `--contains` needle the unified view accepts; the title/detail text it matches is already bounded far shorter. */
@@ -1149,7 +1178,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift',
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked',
-  'stuck-fixes', 'stranded-work', 'dispatch-stuck', 'apps-recovery', 'forum',
+  'stuck-fixes', 'stranded-work', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
 ] as const;
 export type UnifiedInboxSource = (typeof UNIFIED_INBOX_SOURCES)[number];
 export const isUnifiedInboxSource = (value: string): value is UnifiedInboxSource =>
@@ -1191,6 +1220,7 @@ export const UNIFIED_INBOX_KINDS = [
   'parked-dep-waiting', 'parked-dep-stale', 'parked-group', 'stuck-fix',
   'stranded-worktree', 'dispatch-stuck',
   'apps-recovery-retrying', 'apps-recovery-silent', 'apps-recovery-failed',
+  'trail-claim',
 ] as const;
 export type UnifiedInboxKind = (typeof UNIFIED_INBOX_KINDS)[number];
 export const isUnifiedInboxKind = (value: string): value is UnifiedInboxKind =>
@@ -1222,7 +1252,8 @@ export interface UnifiedInboxItem extends AttentionItem {
    * session-handoff journal's job id, a router-queue row's own READY id, a
    * jobs-stuck marker's own job id, a queue-parked row's own job id plus
    * the gate ids it names, a stuck-fix row's own job id, a
-   * stranded-work row's own job id, or a dispatch-stuck row's own job id.
+   * stranded-work row's own job id, a trail marker's own jobId, or a
+   * dispatch-stuck row's own job id.
    * Absent when the item names no job — unknown stays out of a
    * `--job` match rather than being guessed in.
    */
@@ -1682,6 +1713,14 @@ export interface UnifiedInboxOptions {
    * review-requests via `unansweredReviewRequests` and unanswered body
    * `@`-mentions via `unansweredForumMentions`. */
   readForumPending?: (options: { now?: () => number }) => Promise<ForumPendingRead>;
+  /** Trail seam; default reads `trailDir()` — `$ASHLR_HOME/stigmergy` or
+   * `~/.ashlr/stigmergy`, the same root `phm trail` resolves — through
+   * `readTrailClaims`, the state-classified marker scan `phm trail list`
+   * shares. */
+  readTrail?: (options: { dir?: string; now?: number }) => TrailClaimsRead;
+  /** Trail-store directory override for the default read; default
+   * `trailDir()`'s `<ashlr home>/stigmergy`. */
+  trailDir?: string;
   /** Channel-health seam; default reads `readChannelHealth` — the same
    * slack/imessage bridge projection `phm fleet channel-health` and
    * `phm channels` serve. */
@@ -6141,6 +6180,89 @@ async function readForumPendingSource(options: { now?: () => number } = {}): Pro
   return { state: 'available', posts: cut.posts, reviewRequests: requests.posts, mentions: mentions.mentions, skipped: cut.skipped + requests.skipped + mentions.skipped };
 }
 
+/** Date's representable ceiling in epoch ms — a marker timestamp beyond it
+ * cannot ISO-format, so `since` reports null (unknown stays unknown) rather
+ * than throwing inside the never-throws read. */
+const TRAIL_TIME_MAX_MS = 8_640_000_000_000_000;
+
+/**
+ * One expired trail marker as an inbox item — the stalled-work pickup the
+ * stigmergy trail exists for: `phm trail resume` returns the marker's saved
+ * checkpoint so the next agent continues instead of restarting. Only
+ * `expired` markers reach this builder — `trailItems` filters — because a
+ * live claim is held work, never pending. Info severity, non-blocking:
+ * markers coordinate the machine's environment and grant no execution
+ * authority, so nothing here blocks Mason or any agent. `since` is
+ * `leaseUntil` — the instant the claim stopped being held and became
+ * pickup-able — never `createdAt`, which would count held time as pending
+ * time; `expiresAt` stays null: an expired marker waits for a claimant or
+ * `phm trail sweep`, never a guessed deadline. The marker's own `jobId`
+ * field is the item's `--job` citation — agent-supplied like a forum
+ * commitment's, real only as far as the claimant wrote it. The item id is
+ * the claim key's SHA-256 — the same digest `claims/<hash>.json` filenames
+ * carry — because a `path:` claim key can exceed the item-id bound; the
+ * full key still leads the title and every act command.
+ */
+function trailClaimItem(claim: TrailClaimView, nowMs: number): Omit<UnifiedInboxItem, 'priority'> {
+  const facts = [
+    `held by ${claim.owner}`,
+    `expired ${plainAge(Math.max(0, nowMs - claim.leaseUntil))} ago`,
+    `last heartbeat ${plainAge(claim.heartbeatAgeMs)} ago`,
+  ];
+  if (claim.jobId !== undefined) facts.push(`job ${claim.jobId}`);
+  if (claim.checkpoint !== undefined) facts.push('checkpoint saved');
+  if (claim.worktree !== undefined) facts.push(`worktree ${claim.worktree}`);
+  if (claim.note !== undefined) facts.push(`note ${claim.note}`);
+  return {
+    id: `trail:${createHash('sha256').update(claim.claimKey, 'utf8').digest('hex')}`,
+    source: 'trail',
+    kind: 'trail-claim',
+    severity: 'info',
+    blocking: false,
+    title: oneLine(`Trail claim expired · ${claim.claimKey}`, TITLE_MAX),
+    detail: oneLine(facts.join(' · '), DETAIL_MAX) || null,
+    since: claim.leaseUntil <= TRAIL_TIME_MAX_MS ? iso(claim.leaseUntil) : null,
+    expiresAt: null,
+    ...jobIdsField(claim.jobId === undefined ? [] : [claim.jobId]),
+    act: [
+      `phm trail resume ${claim.claimKey}`,
+      `phm trail claim ${claim.claimKey} --owner <agent>`,
+      'phm trail list --json',
+    ],
+  };
+}
+
+/**
+ * Expired stigmergy trail markers — the stalled-work pickup surface for
+ * the environment-claim store `phm trail` verbs write under
+ * `<ashlr home>/stigmergy`. Until now the only way to see them was
+ * `phm trail list`: an agent that claimed a path, repo, queue or PR key
+ * and stalled left a marker — and possibly a saved resumable checkpoint —
+ * that no bus, board, feed, coordination or forum read could see, so the
+ * pickup stayed invisible exactly when another agent needed it. The read
+ * is the same `readTrailClaims` scan `phm trail list` shares, so the two
+ * surfaces can never disagree; each expired marker lists once as an info
+ * `trail-claim` and live markers never list. `unreadable` damaged markers
+ * or a scan capped at TRAIL_MAX_CLAIMS degrade the source — pending stays
+ * a stated floor — a verified-absent claims dir is 'missing' and any
+ * store that cannot prove its marker set 'unavailable', never an empty
+ * list passed off as fact.
+ */
+function trailItems(read: NonNullable<UnifiedInboxOptions['readTrail']>,
+  options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  const nowMs = (options.now ?? Date.now)();
+  let result: TrailClaimsRead;
+  try { result = read({ dir: options.trailDir, now: nowMs }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  const items = result.claims
+    .filter(claim => claim.status === 'expired')
+    .map(claim => trailClaimItem(claim, nowMs));
+  const degraded = result.unreadable > 0 || result.truncated;
+  return { report: { state: degraded ? 'degraded' : 'healthy', pending: items.length }, items };
+}
+
 /**
  * One read-only pass over every pending comms source. Never throws; a failed
  * source reports its state and the rest still list.
@@ -6200,6 +6322,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const dispatchStuck = await dispatchStuckItems(options.readDispatchStuck ?? readDispatchStuckSource, options);
   const appsRecovery = appsRecoveryItems(options.readAppsRecovery ?? readAppsRecoverySource, options);
   const forum = await forumItems(options.readForumPending ?? readForumPendingSource, now, bus.covered.mentionWakes);
+  const trail = trailItems(options.readTrail ?? readTrailClaims, options);
 
   const sources: UnifiedInbox['sources'] = {
     'needs-you': needs.report,
@@ -6249,8 +6372,9 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'dispatch-stuck': dispatchStuck.report,
     'apps-recovery': appsRecovery.report,
     forum: forum.report,
+    trail: trail.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };

@@ -1110,7 +1110,32 @@ as fact —
 a verified-absent `forum.json` is `missing` (a real zero: the board
 was never written) and an unreadable store or unresolvable root
 `unavailable`, never an empty board passed off as fact; no item is
-Mason-blocking) — and each
+Mason-blocking) — and expired stigmergy trail markers (the same
+`<ASHLR_HOME>/stigmergy` claims store `phm trail list|show|resume|
+claim|sweep` serves, read through `readTrailClaims` — the
+state-classified marker scan the trail verbs share — so the surfaces
+can never disagree: an agent that claimed a repo, path, queue or PR
+key and stalled left a marker — and possibly a saved resumable
+checkpoint — that no bus, board, feed, coordination or forum read
+could see, so the pickup `phm trail resume` exists for stayed
+invisible until now; the claims dir is probed before a marker is
+trusted — a verified-absent dir is `missing` (no marker can exist
+without it), a dir failing the private-storage gate or one that
+cannot be listed is `unavailable` — and only `expired` markers list
+as info `trail-claim`, a live claim being held work, never pending;
+`since` is the marker's `leaseUntil` — the instant the claim stopped
+being held and became pickup-able, never `createdAt` held time —
+`expiresAt` stays null since an expired marker waits for a claimant
+or `phm trail sweep`, never a guessed deadline, and the marker's own
+`jobId` is the item's `--job` citation; damaged markers (`unreadable`)
+or a scan capped at the marker bound (`truncated`) degrade the source
+with pending a stated floor, never a complete count; info,
+non-blocking — markers coordinate the machine's environment and
+grant no execution authority, so nothing here is Mason-blocking —
+each item deep-linking `phm trail resume <key>` (the marker plus its
+saved checkpoint), `phm trail claim <key> --owner <agent>` (the
+takeover once the stale marker is confirmed) and `phm trail list
+--json`) — and each
 item carries `act` deep-link commands (`phm fleet
 needs-resolve`, `phm fleet teammate-texts --answered`, `phm fleet
 imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms thread`,
@@ -1139,7 +1164,8 @@ fleet parked`, `phm fleet autopilot --once`, `phm fleet stuck-fixes`,
 `phm fleet main-health`, `phm fleet stranded`, `phm fleet republish`,
 `phm fleet kept-worktrees`, `phm fleet stuck`, `phm queue lane`, `phm
 fleet worktrees`, `phm fleet dispatch-events`, `phm fleet
-apps-recovery-check`, `phm fleet apps-recovery-state`). It never claims, replies, or mutates; a source
+apps-recovery-check`, `phm fleet apps-recovery-state`, `phm trail
+resume`, `phm trail claim`, `phm trail list`). It never claims, replies, or mutates; a source
 that cannot be read reports `missing`, `degraded`, or `unavailable` in
 `sources` instead of pretending to be empty, and the list is capped at 200
 items with the remainder counted in `omitted`. The bare view also narrows:
@@ -1175,8 +1201,8 @@ router-queue row's own READY id, a jobs-stuck marker's own job id, a
 queue-parked row's own job id, one of the gate ids its detail names, or
 one of a parked group's listed job ids, a stuck-fix row's own
 FIXUP-MAIN job id, a stranded-work row's own job id, a forum
-commitment's `jobId`/`reassignedJobId`, or a
-dispatch-stuck row's own job id —
+commitment's `jobId`/`reassignedJobId`, a trail marker's own `jobId`,
+or a dispatch-stuck row's own job id —
 and `--since <15m|2h|1d|ISO>` only items whose recorded `since` appearance
 time reaches the cutoff, the same inclusive `>=` match every bus read
 `--since` applies; `--before <15m|2h|1d|ISO>` is the exclusive upper bound

@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
   TrailError, beatTrail, claimTrail, listTrailClaims, parseTrailClaim,
-  releaseTrail, resumeTrail, saveTrailCheckpoint, showTrailClaim, sweepTrail,
-  TRAIL_DEFAULT_LEASE_MS,
+  readTrailClaims, releaseTrail, resumeTrail, saveTrailCheckpoint, showTrailClaim, sweepTrail,
+  TRAIL_DEFAULT_LEASE_MS, TRAIL_MAX_CLAIMS,
 } from '../src/core/stigmergy.js';
 import { cmdTrail } from '../src/cli/trail.js';
 
@@ -147,6 +147,59 @@ describe('stigmergic trail', () => {
     expect(list.unreadable).toBe(1);
     const later = listTrailClaims({ dir, now: 100 + TRAIL_DEFAULT_LEASE_MS + 1 });
     expect(later.claims.map(c => c.status)).toEqual(['live', 'expired']);
+  });
+
+  it('readTrailClaims reports missing, available and degraded store states', async () => {
+    const dir = await scratch();
+    const absent = readTrailClaims({ dir: join(dir, 'never-made'), now: 2_000 });
+    expect(absent).toEqual({ state: 'missing', claims: [], unreadable: 0, truncated: false });
+
+    claimTrail({ claimKey: 'repo:example/live', owner: 'job-1', jobId: 'J-1', dir, now: 1_000 });
+    claimTrail({ claimKey: 'repo:example/dead', owner: 'job-2', note: 'stalled mid-pass', leaseMs: 1, dir, now: 1_000 });
+    await writeFile(join(dir, 'claims', `${'b'.repeat(64)}.json`), '{broken');
+    const read = readTrailClaims({ dir, now: 2_000 });
+    expect(read.state).toBe('available');
+    expect(read.unreadable).toBe(1);
+    expect(read.truncated).toBe(false);
+    expect(read.claims.map(c => `${c.claimKey}:${c.status}`))
+      .toEqual(['repo:example/live:live', 'repo:example/dead:expired']);
+    const dead = read.claims.find(c => c.claimKey === 'repo:example/dead')!;
+    expect(dead.owner).toBe('job-2');
+    expect(dead.note).toBe('stalled mid-pass');
+    expect(dead.leaseUntil).toBe(1_001);
+    const live = read.claims.find(c => c.claimKey === 'repo:example/live')!;
+    expect(live.jobId).toBe('J-1');
+    expect(JSON.stringify(read)).not.toContain('tokenHash');
+  });
+
+  it('readTrailClaims reports unavailable for a claims path that is not a private directory', async () => {
+    const dir = await scratch();
+    await writeFile(join(dir, 'claims'), 'not a directory');
+    expect(readTrailClaims({ dir, now: 2_000 }).state).toBe('unavailable');
+    if (process.platform !== 'win32') {
+      const open = await scratch();
+      claimTrail({ claimKey: KEY, owner: 'job-1', dir: open, now: 1_000 });
+      await chmod(join(open, 'claims'), 0o777);
+      const read = readTrailClaims({ dir: open, now: 2_000 });
+      expect(read.state).toBe('unavailable');
+      expect(read.claims).toEqual([]);
+    }
+  });
+
+  it('readTrailClaims marks a scan past the marker cap as truncated', async () => {
+    const dir = await scratch();
+    claimTrail({ claimKey: KEY, owner: 'job-1', dir, now: 1_000 });
+    const claimsDir = join(dir, 'claims');
+    const record = JSON.parse(await readFile(join(claimsDir, (await readdir(claimsDir))[0]!), 'utf8'));
+    const writes: Promise<void>[] = [];
+    for (let i = 0; i < TRAIL_MAX_CLAIMS; i++) {
+      writes.push(writeFile(join(claimsDir, i.toString(16).padStart(64, '0') + '.json'), JSON.stringify(record)));
+    }
+    await Promise.all(writes);
+    const read = readTrailClaims({ dir, now: 2_000 });
+    expect(read.state).toBe('available');
+    expect(read.truncated).toBe(true);
+    expect(read.claims).toHaveLength(TRAIL_MAX_CLAIMS);
   });
 
   it('sweeps expired markers and old orphaned checkpoints, keeping live claims', async () => {

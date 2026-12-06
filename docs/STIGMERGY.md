@@ -112,7 +112,12 @@ it is: live work with fresh heartbeats, stale work whose `heartbeatAgeMs`
 has outgrown its lease, and expired markers awaiting pickup. `resume` on an
 expired key returns the last saved goal, done/next lists and evidence —
 including the worktree path and its recorded Git state — so the agent
-inspects the tree and continues instead of restarting. Claims are advisory
+inspects the tree and continues instead of restarting. Expired markers
+also surface in the unified comms inbox (`phm comms inbox`, the
+`trail` source, kind `trail-claim`) alongside every other pending-work
+item, so an agent scanning one roll-up sees stalled claims awaiting
+pickup without knowing this store exists; live markers never list there —
+held work is not pending work. Claims are advisory
 between cooperating agents, exactly as in the bus contract: nothing here
 blocks a merge, a publish, or a force of will.
 
