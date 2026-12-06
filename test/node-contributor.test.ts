@@ -335,7 +335,13 @@ describe('node contributor verbs while the broker is absent', () => {
     expect(await cmdNodeContributor(['status'], { localNodes: async () => [] })).toBe(0);
     const out = log.mock.calls.map(([line]) => line).join('\n');
     expect(out).toContain('no local-registry nodes');
-    expect(out).toContain('phm node join --owner');
+    // The hint names the keep-alive `join --watch` spelling every other
+    // standalone compute-join suggestion prints: a bare join's session dies
+    // 30 s after its last beat, so the node it "adds" would already be
+    // expired — the compute this line offers — before the next status read.
+    // The clause only prints on the standalone path (a pool Mac's
+    // localNodes read is null), where `join --watch` is never refused.
+    expect(out).toContain('phm node join --owner <scope> --watch');
   });
 
   it('status text stays silent about local nodes when the registry is unreported', async () => {

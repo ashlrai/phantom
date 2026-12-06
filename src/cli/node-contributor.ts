@@ -1693,7 +1693,16 @@ function phmLine(phm: ContributorPhm | undefined): string {
 function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): string {
   if (localNodes === null) return '';
   if (localNodes.length === 0) {
-    return ' This machine has no local-registry nodes — `phm node join --owner <scope>` adds one (docs/add-a-computer.md).';
+    // The hint names `join --watch`, the standalone keep-alive every other
+    // compute-join suggestion prints (joinHintCommand's watch option,
+    // self-update's owner fix, `phm nodes plan`/`doctor`): a bare join's
+    // session dies 30 s after its last beat, so "adds one" would leave a
+    // node that is expired before the next status read — the compute this
+    // line offers never actually serves. This clause only prints when
+    // localNodes resolved to a real empty list, which readLocalNodes
+    // returns only with no node-pool config and no pool witness store —
+    // the standalone case where `join --watch` is never refused.
+    return ' This machine has no local-registry nodes — `phm node join --owner <scope> --watch` adds one and keeps its session live (docs/add-a-computer.md).';
   }
   const nodes = localNodes.map(n => {
     const session = `session ${n.session} ${n.sessionLive ? (n.routingLive ? 'live' : 'live (heartbeat stale)') : 'expired'}`;
