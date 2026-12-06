@@ -66,11 +66,21 @@ describe('laneMark', () => {
     expect(laneMark(1, 4, 99)).toBeNull();
   });
 
-  it('marks full when running equals target, and starved wins when both are true', () => {
+  it('marks full when running equals a positive target, and starved wins when both are true', () => {
     expect(laneMark(4, 4, 0)).toBe('full');
     expect(laneMark(4, 4, 30)).toBe('full');
     expect(laneMark(3, 4, 0)).toBeNull();
-    expect(laneMark(0, 0, 30)).toBe('starved');
+    // A zero launch target is parked, not full: there is no room to be full of.
+    expect(laneMark(0, 0, 30)).toBeNull();
+    expect(laneMark(0, 0, 3)).toBeNull();
+  });
+
+  it('never marks a held lane starved — parked work is not starving', () => {
+    expect(laneMark(0, 4, 30, true)).toBeNull();
+    expect(laneMark(0, 4, FLEET_LANE_SHARE_STARVED_QUEUED, true)).toBeNull();
+    // A held lane still at its launch target reads full: the hold does not
+    // change that there is no phantom room.
+    expect(laneMark(4, 4, 0, true)).toBe('full');
   });
 });
 
@@ -117,6 +127,42 @@ describe('explainFleetLaneShare', () => {
     expect(load.lanes[0]).toMatchObject({ mark: 'starved', starvedAtCap: false });
     const held = explainFleetLaneShare(status({ reason: 'paused', lanes: { codex: lane(0, 4, 12) } }));
     expect(held.status).toBe('ok');
+  });
+
+  it('never marks a held or shed-to-zero lane starved, even at the cap', () => {
+    // fleet trim's starved rule — the case the red verdict points at —
+    // requires launch room above zero and no hold; a lane parked by either
+    // is not starving, so lane-share must not go red naming it.
+    const view = explainFleetLaneShare(status({
+      reason: 'at_cap running 18 >= cap 18',
+      lanes: {
+        shed: { ...lane(0, 4, 15), effective_target: 0 },
+        heldLane: { ...lane(0, 4, 15), held: true },
+        open: lane(0, 4, 15),
+      },
+    }));
+    expect(view.status).toBe('red');
+    expect(view.lanes.map(row => [row.lane, row.target, row.mark, row.starvedAtCap])).toEqual([
+      ['shed', 0, null, false],
+      ['heldLane', 4, null, false],
+      ['open', 4, 'starved', true],
+    ]);
+    // With only parked lanes queued, the same snapshot stays ok.
+    const parked = explainFleetLaneShare(status({
+      reason: 'at_cap running 18 >= cap 18',
+      lanes: {
+        shed: { ...lane(0, 4, 15), effective_target: 0 },
+        heldLane: { ...lane(0, 4, 15), held: true },
+      },
+    }));
+    expect(parked.status).toBe('ok');
+    expect(parked.lanes.every(row => row.mark === null && !row.starvedAtCap)).toBe(true);
+  });
+
+  it('rejects a lane record whose hold flag is not a boolean', () => {
+    for (const bad of [{ ...lane(0, 4, 1), held: 'yes' }, { running: 0, target: 4, queued: 1 }]) {
+      expect(() => explainFleetLaneShare(status({ lanes: { codex: bad } }))).toThrow('Invalid hold');
+    }
   });
 });
 

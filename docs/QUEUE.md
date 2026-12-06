@@ -1480,7 +1480,9 @@ published state, flagged never live, and exits 2.
 
 `ashlr fleet lane-share [--json]` reads the same file and prints each lane's share
 of the fleet: one line per lane with running of launch target and queued, marked `starved`
-(10 or more queued and none running) or `full` (running equals launch target), then one
+(10 or more queued, none running, launch room above zero and no hold — a lane the
+controller shed to a zero launch target or an operator held is parked, not starved)
+or `full` (running equals a positive launch target), then one
 line with fleet running against the admission cap. It exits 1 when a lane is
 starved while the admission reason starts with `at_cap` — queued work parked
 because the whole fleet is full, the case `ashlr fleet trim` suggests a slot move for.
