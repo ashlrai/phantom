@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -146,9 +146,11 @@ describe('host-only fleet coordination ledger', () => {
     expect(readFleetBoard(options)).toMatchObject({ state: 'known', claims: [] });
     expect(readFleetBoard(options).messages).toHaveLength(19_999);
   });
-  it('returns unknown and refuses changes for malformed, truncated, unsafe and symlinked ledgers', () => {
+  it('reads a verified-absent ledger as a known-empty board, then unknown for malformed, truncated, unsafe and symlinked ledgers', () => {
     const options = fixture();
-    expect(readFleetBoard(options).state).toBe('unknown');
+    expect(readFleetBoard(options)).toMatchObject({ state: 'known', claims: [], messages: [], proposals: [], expiredClaims: 0 });
+    expect(readFleetBoard({ ...options, path: join(options.path, '..', 'absent-dir', 'coordination.jsonl') }))
+      .toMatchObject({ state: 'known', claims: [], expiredClaims: 0 });
     for (const content of ['not-json\n', '{}\n', '{}']) {
       writeFileSync(options.path, content, { mode: 0o600 });
       expect(readFleetBoard(options).state).toBe('unknown');
@@ -194,7 +196,8 @@ describe('fleet coordination CLI', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {}); vi.spyOn(console, 'error').mockImplementation(() => {});
     for (const args of [['--typo'], ['unexpected'], ['--agent'], ['--agent', 'a', '--agent', 'b'], ['--ttl-seconds', '1.5']]) expect(await cmdFleetCoordination(['claim', ...args])).toBe(2);
     expect(await cmdFleetCoordination(['claim', '--help'])).toBe(0);
-    expect(readFleetBoard(options).state).toBe('unknown');
+    expect(existsSync(options.path)).toBe(false);
+    expect(readFleetBoard(options)).toMatchObject({ state: 'known', claims: [] });
   });
   it('offers claim, inbox and proposal-only assignment as structured JSON', async () => {
     const options = fixture(); vi.stubEnv('PHANTOM_FLEET_LEDGER_PATH', options.path);

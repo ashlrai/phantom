@@ -45,8 +45,8 @@ it('observes durable claims, return, release, and ledger recovery through one MC
       expect(report).toMatchObject({ authority: 'none', asOf: new Date(NOW).toISOString() });
       return report;
     };
-    const unavailable = await read();
-    expect(unavailable).toMatchObject({ ledger: 'unavailable', rows: [], counts: { running: 0, claimedNoWorker: 0, unknown: 0 } });
+    const missing = await read();
+    expect(missing).toMatchObject({ ledger: 'known', rows: [], counts: { running: 0, claimedNoWorker: 0, unknown: 0 } });
 
     const running = claimFleetWork({ repo: 'fake-owner/fake-repo', task: `RQ-PHX-FAKEJOB1 ${PRIVATE}`, agent: 'fake-agent', ttlMs: 86_400_000 }, { path, now: NOW - 1000 });
     const waiting = claimFleetWork({ repo: 'fake-owner/fake-repo', task: `RQ-PHX-FAKEJOB2 ${PRIVATE}`, agent: 'fake-agent-2', ttlMs: 86_400_000 }, { path, now: NOW - 1000 });
@@ -70,7 +70,7 @@ it('observes durable claims, return, release, and ledger recovery through one MC
     expect(await read()).toMatchObject({ ledger: 'known', rows: [], counts: { running: 0, claimedNoWorker: 0, unknown: 0 } });
 
     renameSync(path, saved);
-    expect(await read()).toMatchObject({ ledger: 'unavailable', rows: [] });
+    expect(await read()).toMatchObject({ ledger: 'known', rows: [] });
     writeFileSync(path, 'invalid ledger\n');
     expect(await read()).toMatchObject({ ledger: 'unavailable', rows: [] });
     rmSync(path);

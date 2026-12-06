@@ -216,7 +216,13 @@ function boardMessages(state: State, now: number, includeExpiredReturns = false)
 export function readFleetBoard(options: FleetCoordinationOptions = {}): FleetBoard {
   const now = options.now ?? Date.now();
   try {
-    let state = replay(readEvents(options.path ?? fleetCoordinationPath()).events);
+    const ledger = readEvents(options.path ?? fleetCoordinationPath(), true);
+    // A verified-absent ledger is a known-empty board: replay of zero events,
+    // and the write path creates the file on the first event, so no file means
+    // no claims, messages or proposals. 'unknown' stays for a ledger that
+    // exists but cannot be read safely — corrupt, torn, oversized or unsafe.
+    if (ledger.stat === null) return { schema: 'fleet.coordination.v1', state: 'known', claims: [], messages: [], proposals: [], expiredClaims: 0 };
+    let state = replay(ledger.events);
     const claims = [...state.claims.values()];
     // The board command records expiry. A caller that only projects evidence
     // (bridge check) passes reap: false so a read does not append a ledger row.

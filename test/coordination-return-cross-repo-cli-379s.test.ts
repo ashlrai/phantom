@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -71,7 +71,10 @@ describe('cross-repository coordination returns', () => {
     expect((await publicView('returns')).returns).toEqual(projection.returns);
   });
 
-  it('reports a missing ledger as unknown', async () => {
+  it('reports a missing ledger as a known-empty board and a corrupt one as unknown', async () => {
+    expect(await run(['board'])).toMatchObject({ state: 'known', claims: [], messages: [] });
+    expect(await run(['returns'])).toMatchObject({ state: 'known', returns: [] });
+    writeFileSync(ledger, 'not-json\n', { mode: 0o600 });
     expect(await run(['board'], 1)).toMatchObject({ state: 'unknown', claims: [], messages: [] });
     expect(await run(['returns'], 1)).toMatchObject({ state: 'unknown', returns: [] });
   });

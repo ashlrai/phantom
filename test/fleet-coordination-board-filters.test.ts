@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -216,6 +216,7 @@ describe('fleet coordination board read filters', () => {
   });
 
   it('keeps an unavailable board unknown when filters are supplied', async () => {
+    writeFileSync(ledgerPath, 'not-json\n', { mode: 0o600 });
     const unavailable = await board(['--agent', 'alice']);
     expect(unavailable.code).toBe(1);
     expect(unavailable.json).toMatchObject({ state: 'unknown', claims: [], messages: [], proposals: [], expiredClaims: null });

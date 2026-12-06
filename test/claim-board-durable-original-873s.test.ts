@@ -1,7 +1,7 @@
 /** Real producer → disk → recheck proof; no host fleet state or messages. */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
 import { cmdFleetClaimItem } from '../src/cli/fleet-claim-item.js';
 import { parseBoardRef } from '../src/core/fleet/claim-board-ref.js';
@@ -76,7 +76,11 @@ it('preserves the named owner and exact board binding across a real ledger rerea
     expect(staleTask.task?.ledgerClaim).toBeNull();
     expect(staleTask.task?.coordinationClaim ?? null).toBeNull();
 
+    // A verified-absent ledger is a known-empty board; the unverifiable case
+    // this tail pins needs a ledger that exists but cannot be read safely.
     const absentPath = join(root, 'missing', 'ledger.jsonl');
+    mkdirSync(dirname(absentPath), { recursive: true });
+    writeFileSync(absentPath, 'not-json\n', { mode: 0o600 });
     expect(readFleetBoard({ path: absentPath, now: NOW, reap: false }).state).toBe('unknown');
     const missing = (await readFleetRecheck(recheckDeps(absentPath, root, NOW))).sections.task;
     expect(missing.state).toBe('UNKNOWN');

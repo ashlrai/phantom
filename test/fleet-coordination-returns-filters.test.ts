@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -148,7 +148,7 @@ describe('fleet coordination returns filters', () => {
   });
 
   it('reports an unreadable ledger as unknown under filters, never a fabricated empty', async () => {
-    ledgerPath = join(dir, 'missing', 'coordination.jsonl');
+    writeFileSync(ledgerPath, 'not-json\n', { mode: 0o600 });
     const result = await returnsRead(['--claim', 'c1']);
     expect(result.code).toBe(1);
     expect(result.json).toMatchObject({ state: 'unknown', returns: [], unparsed: 0 });

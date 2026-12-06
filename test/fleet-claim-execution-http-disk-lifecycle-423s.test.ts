@@ -74,7 +74,7 @@ describe('claim-execution HTTP durable ledger lifecycle', () => {
     try {
       const missing = await read();
       expect(missing.body.report).toMatchObject({
-        ledger: 'unavailable', processes: 'healthy', rows: [],
+        ledger: 'known', processes: 'healthy', rows: [],
         counts: { running: 0, claimedNoWorker: 0, unknown: 0 },
       });
 
@@ -132,7 +132,7 @@ describe('claim-execution HTTP durable ledger lifecycle', () => {
       });
 
       renameSync(path, saved);
-      expect((await read()).body.report).toMatchObject({ ledger: 'unavailable', rows: [] });
+      expect((await read()).body.report).toMatchObject({ ledger: 'known', rows: [] });
       writeFileSync(path, 'invalid ledger\n');
       expect((await read()).body.report).toMatchObject({ ledger: 'unavailable', rows: [] });
       rmSync(path);

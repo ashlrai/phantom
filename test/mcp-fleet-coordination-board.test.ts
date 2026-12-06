@@ -71,7 +71,7 @@ describe('fleet coordination board real MCP handler', () => {
     expect(Object.keys((tool?.inputSchema as { properties?: Record<string, unknown> }).properties ?? {}).sort())
       .toEqual(['agent', 'before', 'contains', 'excludeFrom', 'from', 'id', 'repo', 'since', 'to']);
     expect((await read()).value).toMatchObject({ v: 1, source: 'coordination-ledger',
-      schema: 'fleet.coordination.v1', state: 'unknown', claims: [], messages: [], proposals: [], expiredClaims: null });
+      schema: 'fleet.coordination.v1', state: 'known', claims: [], messages: [], proposals: [], expiredClaims: 0 });
     const claim = coordination.claimFleetWork({ repo: 'ashlrai/phantom', task: 'board work', agent: 'dot-board' });
     expect(claim.ok).toBe(true);
     if (!claim.ok) throw new Error('fixture claim failed');

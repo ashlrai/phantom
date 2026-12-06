@@ -192,16 +192,27 @@ describe('ashlr_comms_claim_notices read', () => {
     expect(recent.recent[1]).toMatchObject({ state: 'ASSIGNED', claimId: 'claim-fake-1', delivery: 'unknown' });
     // No send-store proof exists under the hermetic home — every word stays unknown.
     expect(page['delivery']).toEqual({ sendStore: 'missing', slackSent: 0, noReceipt: 0, unknown: 2 });
-    // No coordination ledger exists either — the board cannot be proven,
-    // so the dry-run plan and unbound list report unknown, never an
-    // invented empty plan or zero live claims.
-    expect(page['pendingObservation']).toEqual({ state: 'unknown', reason: 'board-unavailable' });
-    expect(page['unbound']).toEqual({ state: 'unknown', total: 0, rows: [] });
+    // No coordination ledger exists — a verified-absent board is known-empty,
+    // so the dry-run plan is honestly empty and the unbound list knows there
+    // are zero live claims, never an invented unknown.
+    expect(page['pendingObservation']).toEqual({ state: 'known' });
+    expect(page['unbound']).toEqual({ state: 'known', total: 0, rows: [] });
     expect(page['slackConfigured']).toBe(false);
     const serialized = JSON.stringify(page);
     for (const forbidden of [home, ashlarHome, runsDir]) {
       expect(serialized).not.toContain(forbidden);
     }
+  });
+
+  it('reports an unreadable coordination ledger as board-unavailable, never an invented plan', async () => {
+    writeRunsFixture();
+    mkdirSync(join(ashlarHome, 'fleet'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(ashlarHome, 'fleet', 'coordination.jsonl'), 'not-json\n', { mode: 0o600 });
+    const page = payload(await callNativeTool(TOOL_NAME, {}));
+    expect(page['source']).toBe('ok');
+    expect(page['pendingObservation']).toEqual({ state: 'unknown', reason: 'board-unavailable' });
+    expect(page['unbound']).toEqual({ state: 'unknown', total: 0, rows: [] });
+    expect(page['pending']).toEqual([]);
   });
 });
 
