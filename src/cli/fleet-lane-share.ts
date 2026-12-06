@@ -36,7 +36,7 @@ export type FleetLaneShareReader = (path: string) => Promise<string>;
 
 const USAGE = `Usage: ashlr fleet lane-share [--json]
 Read queue/status.json and print each lane's share of the fleet: one line per lane with running of target and queued, then fleet running against the admission cap. Read-only.
-A lane is marked starved when it has ${FLEET_LANE_SHARE_STARVED_QUEUED} or more queued and none running, full when its running equals its launch target (the configured target tightened by the controller's effective_target shed); starved wins when both are true.
+A lane is marked starved when it has ${FLEET_LANE_SHARE_STARVED_QUEUED} or more queued, none running, launch room above zero and no hold — a lane the controller shed to a zero launch target or an operator held is parked, not starved; full when its running equals a positive launch target (the configured target tightened by the controller's effective_target shed); starved wins when both are true.
 Exits 1 when a lane is starved while the admission reason starts with at_cap (queued work parked because the whole fleet is full). Missing, unreadable or invalid status exits 2.
 Related: ashlr fleet admission, ashlr fleet trim.`;
 
@@ -71,9 +71,15 @@ function admitReason(value: unknown): string | null {
   return plain(value) || null;
 }
 
-/** Starved outranks full: a lane parked with heavy backlog matters more than its bookkeeping target. */
-export function laneMark(running: number, target: number, queued: number): FleetLaneShareMark | null {
-  if (queued >= FLEET_LANE_SHARE_STARVED_QUEUED && running === 0) return 'starved';
+/** Starved outranks full: a lane parked with heavy backlog matters more than its bookkeeping target.
+ * Starved needs room the lane may actually launch into and no hold — the same
+ * parked-not-starved rule `fleet trim` applies: a lane the controller shed to a
+ * zero launch target, or one an operator or autobackoff held, is parked by
+ * decision, so its queued rows are backlog, not starvation. `full` needs a
+ * positive target too: a zero-target lane has no room to be full of. */
+export function laneMark(running: number, target: number, queued: number, held = false): FleetLaneShareMark | null {
+  if (target <= 0) return null;
+  if (!held && queued >= FLEET_LANE_SHARE_STARVED_QUEUED && running === 0) return 'starved';
   if (running === target) return 'full';
   return null;
 }
@@ -94,7 +100,8 @@ export function explainFleetLaneShare(value: unknown): FleetLaneShareView {
     // phantom room between running and its configured target.
     const target = laneLaunchTarget(count(fields.target), maybeCount(fields.effective_target));
     const queued = count(fields.queued);
-    const mark = laneMark(running, target, queued);
+    if (typeof fields.held !== 'boolean') throw new Error('Invalid hold');
+    const mark = laneMark(running, target, queued, fields.held);
     return { lane, running, target, queued, mark, starvedAtCap: mark === 'starved' && atCap };
   });
   return {
