@@ -1252,6 +1252,50 @@
  *               never a proven subset passed off as the whole — and a
  *               clean read of verified-empty stores is 'healthy' with a
  *               real 0.
+ *   fleet-held  jobs and lanes that count as launched or staffed but are
+ *               not actually running — the same `fleetNotRunning` fold
+ *               `readFleetRunsDirState` carries as `notRunning`, which
+ *               `phm fleet held`, the fleet API's runs view and the
+ *               desktop share, so this source and those surfaces can
+ *               never disagree. Until now the fold's rows had no
+ *               item-level surface here: the jobs-stuck source reads run
+ *               markers for jobs still claiming a lane slot, the
+ *               stranded sources need a kept worktree or a pushed
+ *               branch, and every bus/feed/board read looks at work not
+ *               yet claimed — while a launch the launcher
+ *               HELD/PAUSED/REFUSED/SKIPPED, a launch that went quiet
+ *               past the 60-minute finish bound, a finish that never
+ *               produced a publish record, or a lane sitting at target
+ *               with nothing running and nothing queued waited on a
+ *               `phm fleet held` run an agent had to already know to
+ *               make. Each row lists once under its own kind — warn
+ *               `held-launch`, warn `launched-no-finish`, warn
+ *               `finished-no-publish`, info `idle-lane` — naming the
+ *               job id or lane, the fold's own reason and its one
+ *               unblock step in the detail, `since` the row's recorded
+ *               start (null when unknown — never a guessed clock) and
+ *               `expiresAt` null: each waits for its unblock step or a
+ *               queue edit, never a guessed deadline. The three job
+ *               kinds carry the job id as the item's own citation, so
+ *               `--job` matches; an idle lane names no job and carries
+ *               none. Item ids keep the fold's own kind in the ref
+ *               (`fleet-held:<kind>:<job-or-lane>`) because one job can
+ *               hold rows of two kinds at once — a stale
+ *               finished-no-publish beside a fresh held relaunch.
+ *               `phm fleet held`'s own verdicts apply through the state
+ *               read: a runs dir that cannot be listed is 'missing'
+ *               (verified-absent: no launch record can exist), a
+ *               throwing read 'unavailable' — the not-running set is
+ *               unknown, never an empty list passed off as fact — and a
+ *               read whose status or metrics source is not 'healthy'
+ *               'degraded' with `pending` the listed rows as a floor,
+ *               since the lane roster and the finish/publish evidence
+ *               feed only part of the fold (launch records are always
+ *               scanned, and a degraded claimed/events/drop/switches
+ *               source changes no row, only detail text). No item is
+ *               Mason-blocking. Act: `phm fleet held`, plus `phm queue`
+ *               for an idle lane, `phm job show <id>` for a silent
+ *               launch and `phm fleet republish` for a missing publish.
  *
  * Ordering is the same deterministic contract the Needs-you surfaces use
  * (decide/needs-you.ts): severity band first, then the pure priority
@@ -1345,6 +1389,8 @@ import { readStrandedBranches, type StrandedBranch } from '../fleet/stranded-bra
 import { readDispatchStuckJobs, type DispatchStuckRead } from '../fleet/dispatch-stuck.js';
 import type { StuckJob as DispatchStuckJob } from '../fleet/stuck-jobs.js';
 import { isDependencyParkedReason, readFleetQueue, type FleetQueueV1, type ParkedGroup, type ParkedMetDep, type ParkedUnmetDep } from '../fleet/runs-parked-queue.js';
+import { readFleetRunsDirState, type FleetRunsDirState } from '../fleet/runs-dir-state.js';
+import type { NotRunningRow } from '../fleet/fleet-held.js';
 import { readChannelHealth } from '../fleet/channel-health.js';
 import { readTelegramHealth, telegramEnabled } from '../integrations/telegram.js';
 import { readAppsRecoveryInvocations } from '../fleet/apps-recovery-invocations.js';
@@ -1385,7 +1431,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked',
   'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
-  'job-control', 'fleet-live',
+  'job-control', 'fleet-live', 'fleet-held',
 ] as const;
 export type UnifiedInboxSource = (typeof UNIFIED_INBOX_SOURCES)[number];
 export const isUnifiedInboxSource = (value: string): value is UnifiedInboxSource =>
@@ -1406,7 +1452,8 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * states and `claim-drift` into its three row
  * classes, the `queue-parked` source into its dependency-gate
  * waiting/stale split plus one `parked-group` item per non-dependency
- * parked reason and lane, and `forum-mention` is shared by two sources —
+ * parked reason and lane, the `fleet-held` source into the fold's four
+ * not-running classes, and `forum-mention` is shared by two sources —
  * the `bus` source's live `forum.mention` wake and the `forum` source's
  * durable unanswered-mention post — so `kind` is the finer classification
  * `--kind` filters on. */
@@ -1430,6 +1477,7 @@ export const UNIFIED_INBOX_KINDS = [
   'apps-recovery-retrying', 'apps-recovery-silent', 'apps-recovery-failed',
   'trail-claim', 'job-control-request',
   'owner-hold', 'quarantine', 'revert', 'owner-lane-pr',
+  'held-launch', 'idle-lane', 'launched-no-finish', 'finished-no-publish',
 ] as const;
 export type UnifiedInboxKind = (typeof UNIFIED_INBOX_KINDS)[number];
 export const isUnifiedInboxKind = (value: string): value is UnifiedInboxKind =>
@@ -1463,7 +1511,9 @@ export interface UnifiedInboxItem extends AttentionItem {
    * the gate ids it names, a stuck-fix row's own job id, a
    * stranded-work row's own job id, a stranded-branches row's own job
    * id, a trail marker's own jobId, a
-   * job-control request's own job id, or a dispatch-stuck row's own job id.
+   * job-control request's own job id, a dispatch-stuck row's own job id,
+   * or a fleet-held job row's own job id (its idle-lane rows name a lane,
+   * never a job).
    * Absent when the item names no job — unknown stays out of a
    * `--job` match rather than being guessed in.
    */
@@ -1747,6 +1797,22 @@ export interface FleetLiveSourceRead {
   items: readonly NeedsYouItem[];
 }
 
+/** The resolved fleet-held read: `readFleetRunsDirState`'s `notRunning`
+ * fold mapped onto the unified source states — 'missing' a
+ * verified-absent runs dir (no launch record can exist, so the
+ * not-running set is verified-empty), 'unavailable' a throwing read
+ * (the set is unknown, never an empty list), 'degraded' a read whose
+ * status or metrics source is not 'healthy' — the lane roster and the
+ * finish/publish evidence feed only part of the fold, so the listed
+ * rows are a floor — 'healthy' the full read. `rows` stays the fold's
+ * own `NotRunningRow` set so the item builder, not the seam, decides
+ * which rows list as pending; it stays empty whenever the state is
+ * 'missing'/'unavailable'. */
+export interface FleetHeldSourceRead {
+  state: UnifiedInboxSourceState;
+  rows: readonly NotRunningRow[];
+}
+
 /** The resolved shared-board read: `BusBoard.pendingAll`'s fleet-wide digest
  * when the store could be read — 'missing' is a verified-empty board (no
  * `state.json` ever written), 'unavailable' an unreadable one, never an
@@ -1995,6 +2061,11 @@ export interface UnifiedInboxOptions {
    * and stores the Verse fleet-live strip's Needs-you drawer serves, so
    * the surfaces can never disagree. */
   readFleetLive?: (options: { now?: () => number }) => Promise<FleetLiveSourceRead>;
+  /** Fleet-held seam; default reads `<runsDir>` through
+   * `readFleetRunsDirState` — the same `fleetNotRunning` fold `phm fleet
+   * held`, the fleet API's runs view and the desktop share, so the
+   * surfaces can never disagree. */
+  readFleetHeld?: (options: { runsDir?: string; now?: () => number }) => Promise<FleetHeldSourceRead>;
   /** Channel-health seam; default reads `readChannelHealth` — the same
    * slack/imessage bridge projection `phm fleet channel-health` and
    * `phm channels` serve. */
@@ -6121,6 +6192,112 @@ async function readDispatchStuckSource(options: { runsDir?: string; now?: () => 
   }
 }
 
+/**
+ * Jobs and lanes that count as launched or staffed but are not actually
+ * running — the same `fleetNotRunning` fold `readFleetRunsDirState`
+ * carries as `notRunning`, which `phm fleet held`, the fleet API's runs
+ * view and the desktop share, so this source and those surfaces can
+ * never disagree. Each row lists once under its own kind — warn
+ * `held-launch` for a `<job>.launch` verdict that is not `launched`,
+ * warn `launched-no-finish` for a launch quiet past the 60-minute
+ * finish bound, warn `finished-no-publish` for a finish with no publish
+ * record inside the fold's grace/window, info `idle-lane` for a lane at
+ * launch target with nothing running and nothing queued — naming the
+ * job id or lane, the fold's own reason and its one unblock step in
+ * the detail. `since` is the row's recorded start, null when the fold
+ * kept none (unknown stays unknown — an unparseable stamp degrades to
+ * null, never a guessed clock); `expiresAt` stays null throughout: a
+ * held launch, a silent job, a missing publish and an idle lane each
+ * wait for their unblock step or a queue edit, never a guessed
+ * deadline; no item is Mason-blocking. The three job kinds carry the
+ * job id as the item's own citation, so `--job` matches; an idle lane
+ * names a lane, never a job, and cites none. Item ids keep the fold's
+ * kind in the ref (`fleet-held:<kind>:<job-or-lane>`) because one job
+ * can hold rows of two kinds at once — a stale finished-no-publish
+ * beside a fresh held relaunch — so the kind is part of the stable
+ * identity, not decoration. A degraded read still lists every row the
+ * fold proved but marks the source 'degraded' and says so in the
+ * detail: the lane roster and the finish/publish evidence feed only
+ * part of the fold, so the listed rows are a floor, never a complete
+ * set.
+ */
+async function fleetHeldItems(read: NonNullable<UnifiedInboxOptions['readFleetHeld']>,
+  options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let result: FleetHeldSourceRead;
+  try { result = await read({ runsDir: dir, now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const degraded = result.state === 'degraded'
+    ? ' · status or metrics read degraded — the not-running set may be incomplete' : '';
+  const items = result.rows.map((row): Omit<UnifiedInboxItem, 'priority'> => {
+    const name = row.job_or_lane;
+    const since = row.since !== null && !Number.isNaN(Date.parse(row.since)) ? row.since : null;
+    const detail = oneLine(`${row.reason} — next: ${row.unblock}${degraded}`, DETAIL_MAX) || null;
+    if (row.kind === 'idle_lane') {
+      return {
+        id: `fleet-held:idle-lane:${name}`, source: 'fleet-held', kind: 'idle-lane',
+        severity: 'info', blocking: false,
+        title: oneLine(`Lane ${name} has nothing running or queued`, TITLE_MAX),
+        detail, since, expiresAt: null,
+        act: ['phm fleet held', 'phm queue'],
+      };
+    }
+    const job = { jobIds: [name] };
+    if (row.kind === 'held_launch') {
+      return {
+        id: `fleet-held:held-launch:${name}`, source: 'fleet-held', kind: 'held-launch',
+        severity: 'warn', blocking: false,
+        title: oneLine(`Job ${name} held at launch`, TITLE_MAX),
+        detail, since, expiresAt: null, ...job,
+        act: ['phm fleet held'],
+      };
+    }
+    if (row.kind === 'launched_no_finish') {
+      return {
+        id: `fleet-held:launched-no-finish:${name}`, source: 'fleet-held', kind: 'launched-no-finish',
+        severity: 'warn', blocking: false,
+        title: oneLine(`Job ${name} launched but never finished`, TITLE_MAX),
+        detail, since, expiresAt: null, ...job,
+        act: ['phm fleet held', `phm job show ${name}`],
+      };
+    }
+    return {
+      id: `fleet-held:finished-no-publish:${name}`, source: 'fleet-held', kind: 'finished-no-publish',
+      severity: 'warn', blocking: false,
+      title: oneLine(`Job ${name} finished but nothing published`, TITLE_MAX),
+      detail, since, expiresAt: null, ...job,
+      act: ['phm fleet held', 'phm fleet republish'],
+    };
+  });
+  return { report: { state: result.state, pending: pendingCount(result.state, items.length) }, items };
+}
+
+/** The real fleet-held read: `readFleetRunsDirState` on the shared runs
+ * dir — the same bounded projection `phm fleet held`, the fleet API's
+ * runs view and the desktop serve. The state read never throws on
+ * missing files; each source fails independently. A runs dir that
+ * cannot be listed reports 'missing' (verified-absent: no launch record
+ * can exist, so the not-running set is verified-empty); any other
+ * failure is 'unavailable' — the set is unknown, never an empty list
+ * passed off as fact. The fold draws on three witnesses — the launch
+ * records (always scanned), the `queue/status.json` lane roster and the
+ * `metrics/jobs.jsonl` tail — so a read whose status or metrics source
+ * is not 'healthy' leaves part of the set unproven: 'degraded', the
+ * listed rows a floor. A degraded claimed/events/drop/switches/
+ * claudeLane source changes no row — only detail text — so it stays
+ * 'healthy'. */
+async function readFleetHeldSource(options: { runsDir?: string; now?: () => number }): Promise<FleetHeldSourceRead> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let state: FleetRunsDirState;
+  try { state = await readFleetRunsDirState({ runsDir: dir, now: options.now }); }
+  catch { return { state: 'unavailable', rows: [] }; }
+  if (state.sourceState === 'missing') return { state: 'missing', rows: [] };
+  const partial = state.sources.status !== 'healthy' || state.sources.metrics !== 'healthy';
+  return { state: partial ? 'degraded' : 'healthy', rows: state.notRunning ?? [] };
+}
+
 /** The freshness bound a live invocation's verdict is judged against — the
  * same 30-minute `maxAgeMs` `phm fleet apps-recovery-check` callers and the
  * operator glance pass by convention: older than this with no terminal
@@ -7097,6 +7274,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const trail = trailItems(options.readTrail ?? readTrailClaims, options);
   const jobControl = await jobControlItems(options.readJobControl ?? readJobControlSource, options);
   const fleetLive = await fleetLiveItems(options.readFleetLive ?? readFleetLiveSource, options);
+  const fleetHeld = await fleetHeldItems(options.readFleetHeld ?? readFleetHeldSource, options);
 
   const sources: UnifiedInbox['sources'] = {
     'needs-you': needs.report,
@@ -7153,8 +7331,9 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     trail: trail.report,
     'job-control': jobControl.report,
     'fleet-live': fleetLive.report,
+    'fleet-held': fleetHeld.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };
