@@ -559,6 +559,49 @@ describe('phm router outcomes', () => {
     expect(outcomeIdx).toBeGreaterThan(blockIdx);
   });
 
+  it('tallies the recorded recovery spawn links into the recoveries block', async () => {
+    const report = buildRouterOutcomesReport(read({
+      outcomes: [
+        outcome('C1', { recovery_parent: 'P1', recovery_reason: 'claude_exit_1_empty_repeated', merged: true, reverted: false, empty: true }),
+        outcome('P1', { merged: false, reverted: null }),
+        outcome('C2', { recovery_parent: 'P2', recovery_reason: 'claude_exit_1_empty_repeated', merged: false }),
+        outcome('P2', { merged: true, reverted: null }),
+        // A recorded link with no usable cause tallies under unlabeled.
+        outcome('C3', { recovery_parent: 'P9', recovery_reason: null, merged: null, empty: null }),
+        // Solo work records no link and joins no cell.
+        outcome('S1', { recovery_parent: null }),
+      ],
+    }), 100);
+    expect(report.recoveries).toEqual([
+      {
+        reason: 'claude_exit_1_empty_repeated', jobs: 2,
+        resolved: 2, held: 1, reverted: 0, merge_rate: 0.5,
+        ci_first_pass_known: 2, ci_first_pass_rate: 1,
+        cost_known: 2, cost_usd_mean: 1.5, wall_known: 2, wall_s_mean: 600,
+        empty_known: 1, empty: 1, empty_rate: 1,
+        parents_known: 2, parent_resolved: 2, parent_held: 1, parent_reverted: 0,
+        parent_merge_rate: 0.5,
+      },
+      {
+        reason: 'unlabeled', jobs: 1,
+        resolved: 0, held: 0, reverted: 0, merge_rate: null,
+        ci_first_pass_known: 1, ci_first_pass_rate: 1,
+        cost_known: 1, cost_usd_mean: 1.5, wall_known: 1, wall_s_mean: 600,
+        empty_known: 0, empty: 0, empty_rate: null,
+        parents_known: 0, parent_resolved: 0, parent_held: 0, parent_reverted: 0,
+        parent_merge_rate: null,
+      },
+    ]);
+    const lines = routerOutcomeLines(report);
+    expect(lines).toContain('recovery_reason=claude_exit_1_empty_repeated jobs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=1 (2 known) cost_usd_mean=1.5 wall_s_mean=600 empty=1 (1 known) parents_known=2 parent_resolved=2 parent_held=1 parent_reverted=0 parent_merge_rate=0.5');
+    expect(lines).toContain('recovery_reason=unlabeled jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown parents_known=0 parent_resolved=0 parent_held=0 parent_reverted=0 parent_merge_rate=unknown');
+    // The recovery cells render after the other tally blocks and before the outcome rows.
+    const recoveryIdx = lines.findIndex(l => l.startsWith('recovery_reason='));
+    const outcomeIdx = lines.findIndex(l => l.startsWith('S1 '));
+    expect(recoveryIdx).toBeGreaterThan(-1);
+    expect(outcomeIdx).toBeGreaterThan(recoveryIdx);
+  });
+
   it('reports a missing ledger as state=missing with exit 0', async () => {
     const h = harness(readRouterOutcomes);
     expect(await cmdRouterOutcomes(['--json', '--runs-dir', runsDir()], h.readFn)).toBe(0);

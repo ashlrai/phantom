@@ -1604,6 +1604,7 @@
 /test/router-queue-recut.test.ts @masonwyatt23
 /test/router-queue-utf8-input-31k7.test.ts @masonwyatt23
 /test/router-queue.test.ts @masonwyatt23
+/test/router-recovery-outcomes.test.ts @masonwyatt23
 /test/router-repo-outcomes.test.ts @masonwyatt23
 /test/router-shadow-policy.test.ts @masonwyatt23
 /test/router-shared-helpers.test.ts @masonwyatt23
