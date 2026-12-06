@@ -171,17 +171,20 @@ describe('router outcomes models block', () => {
       ],
     }), 100);
     const lines = routerOutcomeLines(report);
-    const modelLines = lines.filter((l) => l.startsWith('lane='));
+    // Model cells lead with 'lane=' but carry a ' model=' token; the lanes
+    // block's own 'lane=' lines do not, so the compound filter isolates them.
+    const modelLines = lines.filter((l) => l.startsWith('lane=') && l.includes(' model='));
     expect(modelLines).toEqual([
       'lane=alpha model=m1 jobs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=0.5 (2 known) cost_usd_mean=1.75 wall_s_mean=450',
       'lane=unknown model=m2 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600',
     ]);
-    // Model, tier, wall-time and cost lines precede the per-job outcome rows (header, ledger, models, tiers, merge_signals, wall_times, costs, outcomes — no arms here).
+    // Model, lane, tier, wall-time and cost lines precede the per-job outcome rows (header, ledger, models, lanes, tiers, merge_signals, wall_times, costs, outcomes — no arms here).
     expect(lines[2]).toBe(modelLines[0]);
     expect(lines[3]).toBe(modelLines[1]);
-    expect(lines[7]).toContain('merged=');
-    // Model summary lines are the only lines starting with 'lane=' (outcome rows lead with the job id).
-    expect(lines.filter((l) => l.startsWith('lane='))).toHaveLength(2);
+    expect(lines[8]).toContain('merged=');
+    // Model summary lines are the only 'lane=' lines carrying a model token
+    // (outcome rows lead with the job id and print lane= mid-line).
+    expect(lines.filter((l) => l.startsWith('lane=') && l.includes(' model='))).toHaveLength(2);
   });
 
   it('stays empty when no retained outcome carried a recorded model', () => {
@@ -189,6 +192,6 @@ describe('router outcomes models block', () => {
       outcomes: [outcome('A', { model: null }), outcome('B', { model: null })],
     }), 100);
     expect(report.models).toEqual([]);
-    expect(routerOutcomeLines(report).some((l) => l.startsWith('lane='))).toBe(false);
+    expect(routerOutcomeLines(report).some((l) => l.startsWith('lane=') && l.includes(' model='))).toBe(false);
   });
 });
