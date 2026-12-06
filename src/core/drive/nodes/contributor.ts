@@ -513,22 +513,25 @@ export type ContributorNpmVerdict = 'ok' | 'missing' | 'unknown';
  *  either way. The same ok/missing/unknown vocabulary npm reports. */
 export type ContributorPnpmVerdict = 'ok' | 'missing' | 'unknown';
 
-/** status's git-identity verdict — whether this machine has the author
- *  identity `git commit` needs, the step after `git --version`'s presence
- *  check every contribution path shares: clone, branch and push all pass on
- *  a machine whose git has no `user.name`/`user.email`, and the first commit
- *  either dies with "Author identity unknown" (where git's auto-detect
- *  cannot guess) or authors an auto-detected `user@host` ident GitHub
- *  cannot attribute to the contributor's account — either way the
- *  pull-request path's commits do not land on their profile. 'ok' means
- *  `git config --get` resolved both keys to non-empty values — explicit
- *  identity across whatever scopes apply — 'missing' means git completed
- *  both reads and either key is unset or empty (an empty `user.name ""`
- *  shadows the global value and git still refuses the commit), and
- *  'unknown' means the check itself could not complete, never a verdict
- *  either way. Only presence decides the verdict: the name and email
- *  values themselves never leave the probe. The same ok/missing/unknown
- *  vocabulary git reports. */
+/** status's git-identity verdict — whether this machine has the commit
+ *  identity `git commit` needs for BOTH the author and the committer,
+ *  the step after `git --version`'s presence check every contribution
+ *  path shares: clone, branch and push all pass on a machine whose git
+ *  has no identity configured, and the first commit either dies with
+ *  "Author identity unknown" (where git's auto-detect cannot guess) or
+ *  writes an auto-detected `user@host` ident GitHub cannot attribute to
+ *  the contributor's account — either way the pull-request path's
+ *  commits do not land on their profile. Git resolves each of the four
+ *  fields — author name/email, committer name/email — through the role's
+ *  `GIT_AUTHOR_*`/`GIT_COMMITTER_*` env pair first, then `user.name`/
+ *  `user.email` config (the `EMAIL` env var covers either email field),
+ *  then auto-detect; 'ok' means every field resolves explicitly — env or
+ *  config — 'missing' means the completed reads leave any field to
+ *  auto-detect (an empty `user.name ""` shadows the global value and git
+ *  still refuses the commit), and 'unknown' means the check itself could
+ *  not complete, never a verdict either way. Only presence decides the
+ *  verdict: the name and email values themselves never leave the probe.
+ *  The same ok/missing/unknown vocabulary git reports. */
 export type ContributorGitIdentityVerdict = 'ok' | 'missing' | 'unknown';
 
 /** status's git-signing verdict — whether this machine's git can complete
@@ -1653,7 +1656,7 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   // verify-time freshness read: identity proves who authors the commit,
   // signing proves git can produce the signature `commit.gpgsign` demands.
   if (v.gitIdentity === 'missing') {
-    return 'Set the git author identity once — `git config --global user.name` and `git config --global user.email` — so the first `git commit` attributes to your account instead of failing or authoring an unattributed ident.';
+    return 'Set the git author identity once — `git config --global user.name` and `git config --global user.email`, or export the GIT_AUTHOR_NAME/GIT_AUTHOR_EMAIL and GIT_COMMITTER_NAME/GIT_COMMITTER_EMAIL pairs — so the first `git commit` writes explicit author and committer idents that attribute to your account instead of failing or authoring an unattributed ident.';
   }
   // Signing is the same first commit's second prerequisite: identity
   // proves who authors it, this proves git can produce the signature
