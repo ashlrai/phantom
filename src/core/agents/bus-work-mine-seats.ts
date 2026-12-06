@@ -18,7 +18,10 @@
  * are read by `bus-work-mine-peers.ts`/`bus-work-mine-peer-dispatch.ts`
  * through the same peer-plane resolutions `phm agentnet peers read`,
  * `agents bus status`'s peer probes and the unified inbox's peer
- * sources share.
+ * sources share. `trail` — the expired stigmergy trail markers any agent
+ * may claim or resume — is read by `bus-work-mine-trail.ts` through the
+ * same `readTrailClaims` scan `phm trail list` and the unified inbox's
+ * trail source serve.
  *
  * These sections are async where the rest of the digest is synchronous:
  * the seat plan reads quota evidence (which can consult a custody
@@ -32,6 +35,7 @@ import { agentLabels, readAgentRegistry, resolveAgent } from './bus-identity.js'
 import { readBusWorkMineForum } from './bus-work-mine-forum.js';
 import { readBusWorkMinePeerDispatch } from './bus-work-mine-peer-dispatch.js';
 import { readBusWorkMinePeers } from './bus-work-mine-peers.js';
+import { readBusWorkMineTrail } from './bus-work-mine-trail.js';
 import { planSeatHandoffs, seatHandoffFeedCitation, seatHandoffRecordMatch, type SeatHandoffsPlan, type SeatOptions } from '../bots/seats.js';
 import { readBusWorkMine, type BusWorkMineOptions, type BusWorkMineResult, type BusWorkMineSeat, type BusWorkMineSeats } from './bus-work-mine.js';
 
@@ -119,10 +123,12 @@ export async function readBusWorkMineSeats(agent: string, options: BusWorkMineOp
 
 /**
  * The full `work mine` digest: every synchronous section plus the async
- * seat-handoff plan and fleet-forum pending read, merged into one
+ * seat-handoff plan and fleet-forum pending read and the synchronous
+ * peer/trail store reads, merged into one
  * `BusWorkMineResult`. An invalid agent or job ref fails fast through
  * `readBusWorkMine` before any async section read runs. The forum read is
- * a single store file and always runs; `options.includeSeats === false`
+ * a single store file and always runs; the peer and trail reads are
+ * bounded store scans and always run; `options.includeSeats === false`
  * skips only the seat plan — its roster/coordination/quota reads are the
  * expensive part — and returns the result with `seats` absent, the same
  * shape the synchronous `readBusWorkMine` returns for that section, for
@@ -135,7 +141,8 @@ export async function readBusWorkMineWithSeats(agent: string, options: BusWorkMi
   const forum = await readBusWorkMineForum(agent, options);
   const peers = readBusWorkMinePeers(agent, options);
   const peerDispatch = readBusWorkMinePeerDispatch(agent, options);
-  if (options.includeSeats === false) return { ...base, forum, peers, peerDispatch };
+  const trail = readBusWorkMineTrail(agent, options);
+  if (options.includeSeats === false) return { ...base, forum, peers, peerDispatch, trail };
   const seats = await readBusWorkMineSeats(agent, options);
-  return { ...base, seats, forum, peers, peerDispatch };
+  return { ...base, seats, forum, peers, peerDispatch, trail };
 }

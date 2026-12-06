@@ -2278,6 +2278,53 @@ and like `forum`/`peers` it is not gated by `--no-seats`, the journal
 being one store file far cheaper than the seat plan's quota evidence.
 An unpublished result grants no execution, dispatch, claim or send
 authority — `phm agentnet peers dispatch --apply` owns the publish.
+The `trail` section is the digest's window into the expired stigmergy
+trail markers — the stalled-work pickup surface the environment-claim
+store (`phm trail` verbs, [STIGMERGY.md](STIGMERGY.md)) exists for, which
+until now an agent polling `work mine` never saw: it had to know to run
+`phm trail list` or read the owner-facing unified inbox's `trail`
+source separately. The read is the same `readTrailClaims` scan those
+surfaces share, so they can never disagree; only `expired` markers list
+— a live marker is held work the `claims` section already carries
+through its coordination-table row — and every expired marker lists
+regardless of owner, because `phm trail resume` returns any expired
+claim's saved checkpoint to any caller: all of them are pickup work.
+Each item carries the `claimKey` — the `phm trail resume <key>` /
+`phm trail claim <key> --owner <agent>` act handle — the last holder's
+`owner` claim label (never an authenticated identity), a `mine` flag
+marking the markers whose owner denotes the agent under the digest's
+label rule (its own stalled claims), the agent-supplied `jobId`
+citation, `leaseUntil` — the instant the claim stopped being held, the
+item's pending-since the unified inbox's `since` also reports —
+`heartbeatAt`/`heartbeatAgeMs`, the claimant's scrubbed `note` and
+`worktree`, a `checkpoint` flag when a resumable slot exists, and the
+marker `createdAt`/`updatedAt` stamps, freshest heartbeat first. The
+section takes the filters a marker can honestly answer — `job` on the
+`jobId` citation (a marker naming none never matches), `contains` on
+the scrubbed note/worktree text (never the claimKey, owner or jobId,
+which keep their own fields and filters), `since`/`before` on
+`leaseUntil`, `id` on the claimKey — the item's act handle, this
+store's analog of an envelope wire id — and `from`/`excludeFrom` on
+the owner label — while `channel`, `topic`, `priority`, `with`,
+`inReplyTo`, `bodyKind`, `result` and `thread` stay whole: a trail
+marker is not a bus envelope and carries no wire band, room, topic,
+exchange peer, reply citation, body kind, result outcome or thread
+label. `matched` counts expired markers matching the filters inside
+the bounded scan, `source` is `missing` on a verified-absent claims
+dir, `unreadable` counts damaged marker files skipped and `truncated`
+marks both the display cap and the scan's own `TRAIL_MAX_CLAIMS` bound,
+so a capped store never passes a partial set off as complete — an
+unreadable or throwing store read reports `unavailable`, never an
+empty backlog. The trail store is host-enrolled under
+`$ASHLR_HOME/stigmergy` like the peer plane and never relocated by the
+digest's `root` override; `options.trail.dir` is the scratch-root seam.
+Like `seats`, `forum`, `peers` and `peerDispatch` the section rides the
+async digest read; the synchronous `readBusWorkMine` leaves it absent —
+and like them it is not gated by `--no-seats`, the marker scan being a
+single bounded directory read. Read-only like every section: markers
+coordinate the machine's environment and grant no execution, claim,
+merge, push or dispatch authority — `phm trail claim`/`resume` own the
+pickup.
 The `workBoard` section is the digest's window into the coordination
 work board — the same `listWorkBoard`/`classifyWorkItem` projection
 `phm fleet work-board`, `fleet_work_board` and the unified inbox's
