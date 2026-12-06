@@ -2278,6 +2278,14 @@ describe('checkoutElsewhereCandidates and probeCheckoutElsewhere find a conventi
     expect(candidates).toContain(join(probeHome, 'github', 'phantom'));
     expect(candidates).toContain(join(probeHome, 'workspace', 'ashlrai', 'phantom'));
     expect(candidates).toContain(join(probeHome, 'opensource', 'phantom'));
+    // The OS-default clone roots a flat project-dir list cannot spell:
+    // Visual Studio's Windows source/repos and GitHub Desktop's
+    // Documents/GitHub — each contributes the same phantom and
+    // org-nested phantom children every other parent does.
+    expect(candidates).toContain(join(probeHome, 'source', 'repos', 'phantom'));
+    expect(candidates).toContain(join(probeHome, 'source', 'repos', 'ashlrai', 'phantom'));
+    expect(candidates).toContain(join(probeHome, 'Documents', 'GitHub', 'phantom'));
+    expect(candidates).toContain(join(probeHome, 'Documents', 'GitHub', 'ashlrai', 'phantom'));
     expect(candidates).toContain(join(dir, 'phantom')); // dirname(cwd) sibling
     expect(new Set(candidates).size).toBe(candidates.length);
   });
@@ -2307,6 +2315,20 @@ describe('checkoutElsewhereCandidates and probeCheckoutElsewhere find a conventi
     // hint the capitalized and project-dir spellings already give.
     const probeHome = join(dir, 'probehome');
     for (const parent of ['github', 'workspace', 'opensource']) {
+      rmSync(probeHome, { recursive: true, force: true });
+      const found = join(probeHome, parent, 'phantom');
+      phantomPkg(found);
+      await expect(probeCheckoutElsewhere(probeHome, cwd())).resolves.toBe(realpathSync(found));
+    }
+  });
+
+  it('finds a clone under the nested OS-default roots source/repos and Documents/GitHub', async () => {
+    // Visual Studio clones under source/repos and GitHub Desktop under
+    // Documents/GitHub on Windows — the two-level parents a flat project-dir
+    // list never spelled, so a contributor whose only clone sits in either
+    // standard spot used to get the clone-again fix instead of the cd hint.
+    const probeHome = join(dir, 'probehome');
+    for (const parent of [join('source', 'repos'), join('Documents', 'GitHub')]) {
       rmSync(probeHome, { recursive: true, force: true });
       const found = join(probeHome, parent, 'phantom');
       phantomPkg(found);
