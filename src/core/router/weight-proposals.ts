@@ -475,7 +475,14 @@ export interface RouterWeightProposalSet {
    * node-pack jobs produce artifacts, not pull requests, so the
    * verdict is the job's own answer to "did the work run" and explains
    * the missing merge verdict the same way — and `unknown_node_verdicts`
-   * tallies the recorded verdict words. `unknown_unresolved`
+   * tallies the recorded verdict words. `unknown_publish_verdicts`
+   * counts jobs whose standing publish-station verdict is a recorded
+   * non-PR disposition (`empty`/`archived`/`denied`/`abort_*`) — the
+   * publish gate's own answer to "did a pull request get produced" —
+   * and `unknown_publish_classes` tallies every recorded publish_class
+   * word in the cohort, the explaining dispositions beside the
+   * awaiting-merge `pr` cells and the unclassifiable `unknown` cells.
+   * `unknown_unresolved`
    * is the remainder with no recorded failure signal — finished cleanly and
    * awaiting a merge verdict, still in flight, or only transient launch
    * receipts; the ledger simply records no terminal productivity outcome
@@ -671,6 +678,24 @@ export interface RouterWeightProposalSet {
    */
   unknown_cross_reviews: number;
   unknown_cross_review_verdicts: { verdict: string; jobs: number }[];
+  /**
+   * Jobs inside the unknown cohort whose standing publish-station
+   * verdict is a recorded non-PR disposition — `publish_class` joined
+   * from the publish/published rows as `empty`/`archived`/`denied`/
+   * `abort_*`. The publish gate rendered a verdict that produced no
+   * pull request, so the missing merge verdict is explained the same
+   * way a failure classification is and these jobs leave
+   * `unknown_unresolved`. A `pr` verdict means a PR opened and the
+   * merge verdict is legitimately pending; `unknown` and unrecognized
+   * labels carry no recorded disposition and stay unresolved.
+   * `unknown_publish_classes` tallies every recorded publish_class
+   * word in the cohort — the explaining dispositions beside the
+   * awaiting-merge `pr` cells and the unclassifiable `unknown` cells —
+   * most jobs first. Reads jobs-ledger rows only, so the tallies are
+   * real whenever the jobs read succeeded.
+   */
+  unknown_publish_verdicts: number;
+  unknown_publish_classes: { publish_class: string; jobs: number }[];
   unknown_unresolved: number;
   /**
    * Top recorded `usage_missing` labels across every folded outcome —
@@ -810,6 +835,20 @@ const MAX_MERGE_QUEUE_REASONS = 8;
  */
 const TASK_OUTCOME_RETRY: ReadonlySet<string> = new Set(['failed', 'deferred', 'unreported']);
 
+/**
+ * The publish-station class words that end the job without a pull
+ * request — reap-one.sh's non-PR RESULT dispositions (`empty`,
+ * `archived`, `denied`) plus the `abort_<word>` gate refusals
+ * (`abort_secret_shape` and kin). `pr` means a PR opened and the
+ * merge verdict is legitimately pending; `unknown` and any other
+ * bounded label carry no recorded disposition, so they stay
+ * unresolved — the same fail-toward-unexplained rule the rest of the
+ * cohort applies.
+ */
+const PUBLISH_VERDICT_EXPLAINS: ReadonlySet<string> = new Set(['empty', 'archived', 'denied']);
+const publishVerdictExplains = (publishClass: string): boolean =>
+  PUBLISH_VERDICT_EXPLAINS.has(publishClass) || publishClass.startsWith('abort_');
+
 const MAX_OVERRIDE_REASONS = 8;
 /** Top recorded handoff trigger labels kept per group and in the unknown cohort, most jobs first. */
 const MAX_HANDOFF_TRIGGERS = 8;
@@ -825,6 +864,8 @@ const MAX_NODE_VERDICTS = 8;
 const MAX_RECOVERY_REASONS = 8;
 /** Top recorded cross-review verdict words kept in the unknown cohort, most jobs first. */
 const MAX_CROSS_REVIEW_VERDICTS = 8;
+/** Top recorded publish_class words kept in the unknown cohort, most jobs first. */
+const MAX_PUBLISH_CLASSES = 8;
 
 const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   ci_first_pass_known: t.ciKnown,
@@ -964,6 +1005,7 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   const nodeVerdictsUnknown = new Map<string, number>();
   const crossReviewVerdictsUnknown = new Map<string, number>();
   const mergeQueueBlockedReasonsUnknown = new Map<string, number>();
+  const publishClassesUnknown = new Map<string, number>();
   const usageMissing = new Map<string, number>();
   const usageSources = new Map<string, number>();
   const repos = new Map<string, number>();
@@ -982,6 +1024,7 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   let unknownMergeQueueConflicts = 0;
   let unknownMergeQueueRetries = 0;
   let unknownMergeQueueRecuts = 0;
+  let unknownPublishVerdicts = 0;
   for (const o of outcomes) {
     // Usage provenance is capture evidence, not merge evidence: every folded
     // outcome tallies its recorded labels — classified or not.
@@ -1022,6 +1065,7 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
       const declined = o.skipped === true;
       const deferred = o.deferred === true;
       const noop = o.noop === true;
+      const publishExplains = o.publish_class !== null && publishVerdictExplains(o.publish_class);
       if (empty) unknownEmpty++;
       if (nonzeroExit) unknownNonzeroExit++;
       if (o.failure_class !== null) failureClasses.set(o.failure_class, (failureClasses.get(o.failure_class) ?? 0) + 1);
@@ -1153,7 +1197,21 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
         unknownCrossReviews++;
         crossReviewVerdictsUnknown.set(o.cross_review.outcome, (crossReviewVerdictsUnknown.get(o.cross_review.outcome) ?? 0) + 1);
       }
-      if (!empty && !nonzeroExit && o.failure_class === null && !requeued && !declined && !deferred && !noop && o.handoff_trigger !== 'rate-limit' && o.provider_wall_pattern === null && o.node_outcome === null) unknownUnresolved++;
+      // The publish station's recorded verdict is the job's own answer
+      // to "did a pull request get produced": `empty`/`archived`/
+      // `denied`/`abort_*` are recorded non-PR dispositions — the
+      // publish gate rendered a verdict that produced no pull request,
+      // so the missing merge verdict is explained the same way a
+      // failure classification is. `pr` means a PR opened and the
+      // merge verdict is legitimately pending; `unknown` and
+      // unrecognized labels carry no recorded disposition. Every
+      // recorded class tallies diagnostically; only the explaining
+      // subset leaves unknown_unresolved.
+      if (o.publish_class !== null) {
+        publishClassesUnknown.set(o.publish_class, (publishClassesUnknown.get(o.publish_class) ?? 0) + 1);
+        if (publishExplains) unknownPublishVerdicts++;
+      }
+      if (!empty && !nonzeroExit && o.failure_class === null && !requeued && !declined && !deferred && !noop && o.handoff_trigger !== 'rate-limit' && o.provider_wall_pattern === null && o.node_outcome === null && !publishExplains) unknownUnresolved++;
       continue;
     }
     const key = JSON.stringify([o.work_class, o.lane]);
@@ -1347,6 +1405,7 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   const topNodeVerdicts = topJobs(nodeVerdictsUnknown, 'verdict', MAX_NODE_VERDICTS);
   const topCrossReviewVerdicts = topJobs(crossReviewVerdictsUnknown, 'verdict', MAX_CROSS_REVIEW_VERDICTS);
   const topMergeQueueBlockedReasons = topJobs(mergeQueueBlockedReasonsUnknown, 'reason');
+  const topPublishClasses = topJobs(publishClassesUnknown, 'publish_class', MAX_PUBLISH_CLASSES);
   const topUsageMissing = topJobs(usageMissing, 'usage_missing');
   const topUsageSources = topJobs(usageSources, 'usage_source');
   const topRepos = topJobs(repos, 'repo', MAX_REPOS);
@@ -1377,6 +1436,8 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     unknown_merge_queue_conflicts: unknownMergeQueueConflicts,
     unknown_merge_queue_retries: unknownMergeQueueRetries,
     unknown_merge_queue_recuts: unknownMergeQueueRecuts,
+    unknown_publish_verdicts: unknownPublishVerdicts,
+    unknown_publish_classes: topPublishClasses,
     unknown_unresolved: unknownUnresolved,
     usage_missing: topUsageMissing, usage_sources: topUsageSources,
     repos: topRepos };
@@ -1702,6 +1763,22 @@ export interface RouterWeightProposalReport {
   unknown_merge_queue_retries: number | null;
   /** Of unknown_merge_queue, jobs whose PR recorded at least one recut request. */
   unknown_merge_queue_recuts: number | null;
+  /**
+   * Jobs inside the unknown cohort whose standing publish-station
+   * verdict is a recorded non-PR disposition — see
+   * RouterWeightProposalSet. Reads jobs-ledger rows only, so the
+   * tally is real whenever the jobs read succeeded. Null when the
+   * ledger was not read; 0 is a real measurement.
+   */
+  unknown_publish_verdicts: number | null;
+  /**
+   * Top recorded publish_class words inside the unknown cohort, by
+   * jobs — every recorded verdict (`empty`/`archived`/`denied`/
+   * `abort_*`/`pr`/`unknown`/bounded drift), most jobs first (see
+   * RouterWeightProposalSet). Null when the ledger was not read;
+   * empty when none recorded.
+   */
+  unknown_publish_classes: { publish_class: string; jobs: number }[] | null;
   unknown_unresolved: number | null;
   /**
    * Top recorded `usage_missing` labels across every folded outcome —
@@ -1842,6 +1919,7 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
       unknown_merge_queue_blocked_reasons: null,
       unknown_merge_queue_check_failures: null, unknown_merge_queue_conflicts: null,
       unknown_merge_queue_retries: null, unknown_merge_queue_recuts: null,
+      unknown_publish_verdicts: null, unknown_publish_classes: null,
       unknown_unresolved: null,
       usage_missing: null, usage_sources: null, repos: null, proposals: [] };
   }
@@ -1908,6 +1986,12 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
     unknown_merge_queue_conflicts: read.merge_events_state === 'read' ? set.unknown_merge_queue_conflicts : null,
     unknown_merge_queue_retries: read.merge_events_state === 'read' ? set.unknown_merge_queue_retries : null,
     unknown_merge_queue_recuts: read.merge_events_state === 'read' ? set.unknown_merge_queue_recuts : null,
+    // Publish verdicts are jobs-ledger rows like the skip, keep-queued,
+    // no-op, handoff, provider-wall, pool and node verdicts — no
+    // side-ledger join — so the tallies are real whenever the jobs
+    // read succeeded.
+    unknown_publish_verdicts: set.unknown_publish_verdicts,
+    unknown_publish_classes: set.unknown_publish_classes,
     unknown_unresolved: set.unknown_unresolved,
     usage_missing: set.usage_missing, usage_sources: set.usage_sources,
     repos: set.repos,

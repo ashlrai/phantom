@@ -1104,7 +1104,7 @@ describe('unknown-outcome resolution', () => {
       ],
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('unknown resolution: empty=3 nonzero_exit=5 skipped=0 deferred=0 noop=0 handoffs=0 provider_walls=0 node_outcomes=0 unresolved=4');
+    expect(out).toContain('unknown resolution: empty=3 nonzero_exit=5 skipped=0 deferred=0 noop=0 handoffs=0 provider_walls=0 node_outcomes=0 publish_verdicts=0 unresolved=4');
     expect(out).toContain('failure_classes=quota:3,authentication:1');
   });
 
@@ -1354,7 +1354,7 @@ describe('unknown-outcome resolution', () => {
       unknown_unresolved: 4,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('skipped=3 deferred=0 noop=0 handoffs=0 provider_walls=0 node_outcomes=0 unresolved=4');
+    expect(out).toContain('skipped=3 deferred=0 noop=0 handoffs=0 provider_walls=0 node_outcomes=0 publish_verdicts=0 unresolved=4');
     expect(out).toContain('skip_reasons=prompt_empty_same_base_24h:2,code:13:1');
   });
 
@@ -1442,7 +1442,7 @@ describe('unknown-outcome resolution', () => {
       unknown_unresolved: 3,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('deferred=4 noop=0 handoffs=0 provider_walls=0 node_outcomes=0 unresolved=3');
+    expect(out).toContain('deferred=4 noop=0 handoffs=0 provider_walls=0 node_outcomes=0 publish_verdicts=0 unresolved=3');
     expect(out).toContain('defer_reasons=duplicate-request:2,files_and_tests_exist:1,recut-in-flight:1');
   });
 
@@ -1509,7 +1509,7 @@ describe('unknown-outcome resolution', () => {
       unknown_unresolved: 3,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('skipped=1 deferred=1 noop=6 handoffs=0 provider_walls=0 node_outcomes=0 unresolved=3');
+    expect(out).toContain('skipped=1 deferred=1 noop=6 handoffs=0 provider_walls=0 node_outcomes=0 publish_verdicts=0 unresolved=3');
     expect(out).toContain('noop_reasons=already-merged:1,recut-already-merged:1,target_pr_closed:1,target_pr_conflicts_resolved:1,target_pr_merged:1,unlabeled:1');
   });
 
@@ -1792,7 +1792,7 @@ describe('session-handoff advisory evidence', () => {
       unknown_unresolved: 2,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('handoffs=2 provider_walls=0 node_outcomes=0 unresolved=2 handoff_triggers=rate-limit:2,quota-exhausted:1');
+    expect(out).toContain('handoffs=2 provider_walls=0 node_outcomes=0 publish_verdicts=0 unresolved=2 handoff_triggers=rate-limit:2,quota-exhausted:1');
   });
 
   it('keeps handoff tallies real whenever the jobs read succeeded and null when it did not', async () => {
@@ -1881,7 +1881,7 @@ describe('provider-wall hold evidence', () => {
       unknown_unresolved: 1,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('provider_walls=3 node_outcomes=0 unresolved=1');
+    expect(out).toContain('provider_walls=3 node_outcomes=0 publish_verdicts=0 unresolved=1');
     expect(out).toContain('provider_wall_triggers=auth-failure:1,usage-limit:1');
   });
 
@@ -2037,7 +2037,7 @@ describe('node-runner verdict evidence', () => {
       unknown_unresolved: 1,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('node_outcomes=3 unresolved=1');
+    expect(out).toContain('node_outcomes=3 publish_verdicts=0 unresolved=1');
     expect(out).toContain('node_verdicts=failed:1,fenced:1,succeeded:1');
   });
 
@@ -2110,6 +2110,86 @@ describe('node-runner verdict evidence', () => {
       unclassified_outcomes: 1,
       unknown_node_outcomes: 0, unknown_node_verdicts: [],
       unknown_unresolved: 4,
+    });
+  });
+});
+
+describe('publish-station verdict evidence', () => {
+  /** A jobs.jsonl publish-station row in reap-one.sh's own shape: the
+   *  publish/published event carries the station's recorded `class`
+   *  verdict — `pr`/`archived`/`empty`/`denied`/`unknown`/`abort_<word>`.
+   *  The job's work_class/lane classification comes from its own event
+   *  row, like the node-runner verdicts. */
+  const publishRow = (jobId: string, publishClass: string): object => ({
+    job: jobId, event: 'publish', phase: 'PUBLISHED', class: publishClass,
+  });
+
+  it('explains the missing merge verdict for recorded non-PR publish dispositions', async () => {
+    // The publish station's verdict is the job's own answer to "did a
+    // pull request get produced": empty/archived/denied/abort_* are
+    // recorded dispositions that produced no PR, so they explain the
+    // missing merge verdict the same way a failure classification
+    // does and leave unknown_unresolved. `pr` means a PR opened and
+    // the merge verdict is legitimately pending; `unknown` and an
+    // unrecognized bounded label carry no recorded disposition — both
+    // stay unresolved however the class tallies.
+    writeLedger([
+      ...merged(20),
+      event('synthetic-pub-empty', 'alpha', 'code', 'VERIFIED'),
+      publishRow('synthetic-pub-empty', 'empty'),
+      event('synthetic-pub-arch', 'alpha', 'code', 'VERIFIED'),
+      publishRow('synthetic-pub-arch', 'archived'),
+      event('synthetic-pub-deny', 'alpha', 'code', 'VERIFIED'),
+      publishRow('synthetic-pub-deny', 'denied'),
+      event('synthetic-pub-abort', 'alpha', 'code', 'VERIFIED'),
+      publishRow('synthetic-pub-abort', 'abort_secret_shape'),
+      event('synthetic-pub-pr', 'alpha', 'code', 'VERIFIED'),
+      publishRow('synthetic-pub-pr', 'pr'),
+      event('synthetic-pub-unk', 'alpha', 'code', 'VERIFIED'),
+      publishRow('synthetic-pub-unk', 'unknown'),
+      event('synthetic-pub-drift', 'alpha', 'code', 'VERIFIED'),
+      publishRow('synthetic-pub-drift', 'pending'),
+      // A plain in-flight job with no publish verdict stays unresolved.
+      event('synthetic-pub-open', 'alpha', 'code', 'VERIFIED'),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report).toMatchObject({
+      known_outcomes: 20, unknown_outcomes: 8, unclassified_outcomes: 0,
+      unknown_publish_verdicts: 4,
+      unknown_publish_classes: [
+        { publish_class: 'abort_secret_shape', jobs: 1 },
+        { publish_class: 'archived', jobs: 1 },
+        { publish_class: 'denied', jobs: 1 },
+        { publish_class: 'empty', jobs: 1 },
+        { publish_class: 'pending', jobs: 1 },
+        { publish_class: 'pr', jobs: 1 },
+        { publish_class: 'unknown', jobs: 1 },
+      ],
+      unknown_unresolved: 4,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('publish_verdicts=4 unresolved=4');
+    expect(out).toContain('publish_classes=abort_secret_shape:1,archived:1,denied:1,empty:1,pending:1,pr:1,unknown:1');
+  });
+
+  it('keeps publish tallies real whenever the jobs read succeeded and null when it did not', async () => {
+    // Publish verdicts are jobs-ledger rows like the skip, keep-queued
+    // and node verdicts — no side-ledger join — so a readable jobs
+    // ledger with no publish rows reports zero tallies, while an
+    // unreadable one reports null, never an empty list claiming no
+    // verdicts were recorded.
+    writeLedger(merged(20));
+    const { report } = await runJson();
+    expect(report).toMatchObject({
+      unknown_publish_verdicts: 0, unknown_publish_classes: [], unknown_unresolved: 0,
+    });
+
+    rmSync(ledgerPath());
+    const missing = await runJson();
+    expect(missing.code).toBe(1);
+    expect(missing.report).toMatchObject({
+      unknown_publish_verdicts: null, unknown_publish_classes: null, unknown_unresolved: null,
     });
   });
 });

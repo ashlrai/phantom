@@ -261,6 +261,7 @@ function resolutionText(set: RouterWeightProposalSet, read: RouterOutcomeRead): 
     `handoffs=${set.unknown_handoffs}`,
     `provider_walls=${set.unknown_provider_walls}`,
     `node_outcomes=${set.unknown_node_outcomes}`,
+    `publish_verdicts=${set.unknown_publish_verdicts}`,
     `unresolved=${set.unknown_unresolved}`,
   ];
   const add = (name: string, value: string): void => {
@@ -292,6 +293,7 @@ function resolutionText(set: RouterWeightProposalSet, read: RouterOutcomeRead): 
     parts.push(`pool_throttles=${set.unknown_pool_throttles}` + (kinds === '' ? '' : `(${kinds})`));
   }
   add('node_verdicts', tallyText(set.unknown_node_verdicts, (r) => r.verdict));
+  add('publish_classes', tallyText(set.unknown_publish_classes, (r) => r.publish_class));
   if (read.merge_events_state === 'read' && set.unknown_merge_queue > 0) {
     const queue = `check_failures:${set.unknown_merge_queue_check_failures},conflicts:${set.unknown_merge_queue_conflicts},` +
       `retries:${set.unknown_merge_queue_retries},recuts:${set.unknown_merge_queue_recuts}`;
