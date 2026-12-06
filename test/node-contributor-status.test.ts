@@ -2965,10 +2965,10 @@ describe('probeCheckoutTree reads the checkout source-tree verdict', () => {
   const errRun = (code: string) => (() => ({ status: null, stdout: '', stderr: '', error: Object.assign(new Error(`spawn git ${code}`), { code }) })) as never;
   const failRun = (status: number | null, stderr = '', stdout = '') =>
     (() => ({ status, stdout, stderr, error: undefined })) as never;
-  // A checkout root carrying all six required directories and the seven
+  // A checkout root carrying all six required directories and the nine
   // required root files; `with_` drops the named directories and `without`
   // drops the named files so the probe sees a partial tree.
-  const TREE_FILES = ['package.json', 'package-lock.json', 'tsconfig.json', 'vitest.config.ts', 'vitest.config.mock-compat.ts', 'eslint.config.js', '.mcp.json'];
+  const TREE_FILES = ['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'vitest.config.ts', 'vitest.config.mock-compat.ts', 'eslint.config.js', '.mcp.json'];
   const checkout = (with_: string[] = ['src', 'test', 'scripts', 'docs', 'site', 'queue'], without: string[] = []): string => {
     const root = mkdtempSync(join(tmpdir(), 'phm-tree-'));
     for (const dir of with_) mkdirSync(join(root, dir), { recursive: true });
@@ -3013,6 +3013,22 @@ describe('probeCheckoutTree reads the checkout source-tree verdict', () => {
     expect(probeCheckoutTree(root, notSparseRun, noBinary)).toBe('partial');
     const run = (() => ({ status: 0, stdout: '/package.json\n/src/\n', stderr: '', error: undefined })) as never;
     expect(probeCheckoutTree(root, run, noBinary)).toBe('sparse');
+  });
+
+  it('flags a full-directory checkout missing either pnpm file — install:worktree refuses without them', () => {
+    // `npm run install:worktree`, the documented install for parallel
+    // trusted worktrees, runs `pnpm install --frozen-lockfile`: it
+    // refuses without pnpm-lock.yaml and fails
+    // ERR_PNPM_LOCKFILE_CONFIG_MISMATCH when pnpm-workspace.yaml — the
+    // manifest carrying the `overrides` the lockfile records — is
+    // absent. A sparse pattern set covering the JSON/TS/JS configs but
+    // not the YAML manifests keeps every previously required file and
+    // still dead-ends the documented install, so both take the same
+    // missing-entry verdict package-lock.json does.
+    expect(probeCheckoutTree(checkout(undefined, ['pnpm-lock.yaml']), notSparseRun, noBinary)).toBe('partial');
+    expect(probeCheckoutTree(checkout(undefined, ['pnpm-workspace.yaml']), notSparseRun, noBinary)).toBe('partial');
+    const run = (() => ({ status: 0, stdout: '/package.json\n/src/\n', stderr: '', error: undefined })) as never;
+    expect(probeCheckoutTree(checkout(undefined, ['pnpm-lock.yaml']), run, noBinary)).toBe('sparse');
   });
 
   it('flags a full-directory checkout missing the vitest configs — npm test loses its hermetic setup', () => {

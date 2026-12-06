@@ -1303,7 +1303,8 @@ export type ContributorGitRepoVerdict = 'ok' | 'unsafe' | 'no-repo' | 'blocked' 
  *  `npm ci` installs node_modules but cannot produce the src/, test/,
  *  scripts/, docs/, site/ and queue/ directories the commands actually
  *  execute, and non-cone sparse patterns or partial copies can drop a
- *  required root file — package.json, package-lock.json, tsconfig.json,
+ *  required root file — package.json, package-lock.json, the pnpm
+ *  lockfile and workspace manifest, tsconfig.json,
  *  the vitest configs, eslint.config.js or .mcp.json — while keeping
  *  every directory, dead-ending `npm ci`, `npm test` or verify-changed's
  *  typecheck/lint/doc-facts legs just the same. 'complete' means the
