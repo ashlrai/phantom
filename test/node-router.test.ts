@@ -129,7 +129,7 @@ describe('node router', () => {
     f.box.enqueue('j-plain', { owner: 'o' });
     const plan = f.box.plan();
     expect(plan.find(r => r.jobId === 'j-caps')).toMatchObject({ nodeId: null,
-      fix: "No live node belongs to owner 'o'. Run: phm node join --owner o --caps build,gh" });
+      fix: "No live node belongs to owner 'o'. gh jobs also need a working gh login on that machine — run 'gh auth login' there; the join probes it once and a missing login stays fenced until a --probe-auth beat reports ok. Run: phm node join --owner o --caps build,gh" });
     expect(plan.find(r => r.jobId === 'j-plain')).toMatchObject({ nodeId: null,
       fix: "No live node belongs to owner 'o'. Run: phm node join --owner o" });
   });
@@ -265,6 +265,38 @@ describe('node router', () => {
     expect(only.nodeId).toBeNull();
     expect(only.fix).toContain('names a phm build, not a --caps choice');
     expect(only.fix).toMatch(/Run: phm node join --owner acme$/);
+  });
+
+  it('the caps fix for a gh job names the gh-login follow-up the rejoin cannot supply', () => {
+    const f = fixture();
+    const a = f.box.join('node-a', { owners: ['acme'], caps: ['build'] })!;
+    f.box.heartbeat(a);
+    f.box.enqueue('job-1', { owner: 'acme', requires: ['gh'] });
+    const route = f.box.plan().find(r => r.jobId === 'job-1')!;
+    expect(route.nodeId).toBeNull();
+    // Advertising gh is only half the unblock: routing still fences on the
+    // machine's own gh login, so the fix names 'gh auth login' and the
+    // --probe-auth beat up front rather than after a rejoin that changes
+    // nothing. The fix still ends in the rejoin — the --watch shape.
+    expect(route.fix).toContain('gh jobs also need a working gh login');
+    expect(route.fix).toContain("'gh auth login'");
+    expect(route.fix).toContain('--probe-auth');
+    expect(route.fix).toMatch(/rejoin with: phm node join --node node-a --owner acme --caps build,gh$/);
+  });
+
+  it('the first-join fix for a gh job names the same gh-login follow-up', () => {
+    const f = fixture();
+    f.box.enqueue('job-1', { owner: 'acme', requires: ['gh'] });
+    const route = f.box.plan().find(r => r.jobId === 'job-1')!;
+    expect(route.nodeId).toBeNull();
+    expect(route.fix).toContain('gh jobs also need a working gh login');
+    expect(route.fix).toContain('--probe-auth');
+    expect(route.fix).toMatch(/Run: phm node join --owner acme --caps gh$/);
+    // A job needing no gh carries no caveat — the join alone is the fix.
+    f.box.enqueue('job-2', { owner: 'acme', requires: ['build'] });
+    const plain = f.box.plan().find(r => r.jobId === 'job-2')!;
+    expect(plain.fix).not.toContain('gh auth login');
+    expect(plain.fix).toMatch(/Run: phm node join --owner acme --caps build$/);
   });
 
   it('prefers the auth fix over all-declined when another node merely lacks gh auth', () => {
@@ -1690,6 +1722,11 @@ describe('carried G02 plan behavior', () => {
       const auth = plan.find(r => r.jobId === 'j-auth')!;
       expect(caps.nodeId).toBeNull();
       expect(caps.fix).toContain('On mac-1, rejoin with: phm node join --node mac-1');
+      // The caps fix names the gh-login prerequisite too — but on a pool
+      // witness no --probe-auth beat is runnable from here, so the caveat
+      // stays guidance, the same boundary the auth fix draws.
+      expect(caps.fix).toContain('gh auth login');
+      expect(caps.fix).not.toContain('--probe-auth');
       expect(auth.nodeId).toBeNull();
       expect(auth.fix).toContain('gh auth login');
       // A witness must not probe auth: that beat would read this machine, not the node's.

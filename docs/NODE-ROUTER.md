@@ -547,7 +547,12 @@ job unrun keeps the all-declined fix. The auth fix follows what those nodes
 reported: `gh auth login` plus the runnable `--probe-auth` beat when gh is
 installed but signed out or was never probed, and installing the GitHub CLI
 first when the probe reported that gh is missing. The caps rejoin prefers a
-node that would not still refuse on `gh` auth after the rejoin. A capacity block names what actually refuses the job: a
+node that would not still refuse on `gh` auth after the rejoin. When the job
+itself requires `gh`, the caps rejoin and first-join fixes also name the
+login follow-up — `gh auth login` on that machine, then the `--probe-auth`
+beat on the standalone registry (a pool worker's own beats report the login) —
+because the advertised cap alone cannot supply it and the join's one auth
+probe can still read missing. A capacity block names what actually refuses the job: a
 measured-full host says it has no free job slots; a measured hold names the
 hold the node's last capacity sample reported (memory or disk pressure,
 unmeasured) — the same last-measured verdict its beat replies, an empty

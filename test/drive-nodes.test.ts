@@ -1736,7 +1736,7 @@ describe('result: read-only owner-scoped outcome', () => {
     f.a.enqueue('stuck', { owner: 'o', requires: ['gh'] });
     expect(executeNodeFleet('result', resultArgs('stuck', 'o'), f.a))
       .toEqual({ jobId: 'stuck', state: 'pending', asOf: 1000, enqueuedAt: 1000,
-        fix: "No node owned by 'o' advertises every required cap (gh). On worker, rejoin with: phm node join --node worker --owner o --caps build,gh" });
+        fix: "No node owned by 'o' advertises every required cap (gh). gh jobs also need a working gh login on that machine — run 'gh auth login' there; the join probes it once and a missing login stays fenced until a --probe-auth beat reports ok. On worker, rejoin with: phm node join --node worker --owner o --caps build,gh" });
     // A job the node can take stays bare — its node will pull it.
     f.a.enqueue('ready', { owner: 'o' });
     expect(executeNodeFleet('result', resultArgs('ready', 'o'), f.a))
@@ -2219,7 +2219,7 @@ describe('text output names outcomes in plain words', () => {
       // silent enqueue; a job it can take names the node it routes to.
       executeNodeFleet('join', ['--node', 'box', '--owner', 'acme', '--caps', 'build'], nodes());
       expect(await cmdNodeFleet('enqueue', ['--job', 'j3', '--owner', 'acme', '--requires', 'gh'], deps)).toBe(0);
-      expect(last(lines)).toBe("Enqueued j3. No node owned by 'acme' advertises every required cap (gh). On box, rejoin with: phm node join --node box --owner acme --caps build,gh --watch");
+      expect(last(lines)).toBe("Enqueued j3. No node owned by 'acme' advertises every required cap (gh). gh jobs also need a working gh login on that machine — run 'gh auth login' there; the join probes it once and a missing login stays fenced until a --probe-auth beat reports ok. On box, rejoin with: phm node join --node box --owner acme --caps build,gh --watch");
       expect(await cmdNodeFleet('enqueue', ['--job', 'j4', '--owner', 'acme', '--requires', 'build'], deps)).toBe(0);
       expect(last(lines)).toBe('Enqueued j4. Routes to box.');
       expect(await cmdNodeFleet('enqueue', ['--job', 'j5', '--owner', 'acme', '--requires', 'build', '--json'], deps)).toBe(0);
@@ -2321,7 +2321,7 @@ describe('text output names outcomes in plain words', () => {
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
       const jobLines = last(lines).split('\n').filter(l => l.startsWith('job '));
       expect(jobLines).toContain('job j1 pending -> box');
-      expect(jobLines).toContain("job j2 pending requires=gh — No node owned by 'acme' advertises every required cap (gh). On box, rejoin with: phm node join --node box --owner acme --caps build,gh --watch");
+      expect(jobLines).toContain("job j2 pending requires=gh — No node owned by 'acme' advertises every required cap (gh). gh jobs also need a working gh login on that machine — run 'gh auth login' there; the join probes it once and a missing login stays fenced until a --probe-auth beat reports ok. On box, rejoin with: phm node join --node box --owner acme --caps build,gh --watch");
       expect(jobLines).toContain('job j3 pending requires=build -> box');
       // list renders the same annotations.
       expect(await cmdNodeFleet('list', ['--owner', 'acme'], deps)).toBe(0);

@@ -131,6 +131,23 @@ function versionCapNote(versioned: string[]): string {
     ` ${versioned.join(',')} names a phm build, not a --caps choice — join cannot advertise it; the node must run that version (phm node self-update).`;
 }
 
+/** gh is the one required cap routing also fences on the node's own login
+ * verdict: a join or rejoin that advertises it still leaves gh jobs refused
+ * while the machine's gh login is missing or unverified, so every join fix
+ * for a gh job carries this caveat — the same login-then-beat pair authFix
+ * prints once a node does advertise gh — instead of letting the rejoin run
+ * and surfacing the auth fence only on the next plan. The standalone join
+ * probes the login once when the advertised caps include gh (they always do
+ * here — the fix adds the cap); a pool worker's auth is self-reported on its
+ * own beats, so the pool caveat names no beat command — the same boundary
+ * authFix draws. */
+function ghAuthNote(requires: string[], pooled: boolean): string {
+  if (!requires.includes('gh')) return '';
+  return pooled
+    ? ' gh jobs also need a working gh login on that machine — run \'gh auth login\' there; the worker\'s own beats report the login.'
+    : ' gh jobs also need a working gh login on that machine — run \'gh auth login\' there; the join probes it once and a missing login stays fenced until a --probe-auth beat reports ok.';
+}
+
 /** The caps fix names one concrete rejoin instead of "a node": the in-scope
  * candidate missing the fewest required caps (candidates arrive in router
  * order — lowest node id first — and ties keep it), rejoining with its whole
@@ -140,11 +157,13 @@ function versionCapNote(versioned: string[]): string {
  * one may already cover a subset. Version-report caps stay out of the hint —
  * join re-derives the build marker itself — and a required `phm-<version>`
  * cap is called out separately, because no `--caps` list can advertise a build
- * the node does not run. Every inlined value comes from a parseState-validated
- * record, so the command is paste-safe. The fix ends in the join command, so
- * the standalone path's routesWithJoinWatch adds --watch exactly as it does
- * for the owner fix. */
-function capsRejoinFix(job: QueueJobV1, candidates: NodeRecord[]): string {
+ * the node does not run. A gh-required job also carries ghAuthNote: the
+ * rejoin advertises the cap but cannot supply the machine's gh login, so the
+ * fix names that follow-up up front. Every inlined value comes from a
+ * parseState-validated record, so the command is paste-safe. The fix ends in
+ * the join command, so the standalone path's routesWithJoinWatch adds
+ * --watch exactly as it does for the owner fix. */
+function capsRejoinFix(job: QueueJobV1, candidates: NodeRecord[], pooled: boolean): string {
   const requires = job.requires ?? [];
   const needsGh = requires.includes('gh');
   const missing = (n: NodeRecord) => requires.filter(c => !(n.caps ?? []).includes(c)).length;
@@ -163,7 +182,7 @@ function capsRejoinFix(job: QueueJobV1, candidates: NodeRecord[]): string {
   const rejoin = `phm node join --node ${best.nodeId} --owner ${owners}${capsArg}${slots}`;
   // The caveat precedes the command so the fix still ends in the join — the
   // shape routesWithJoinWatch rewrites with --watch on the standalone path.
-  return `No node owned by '${job.owner}' advertises every required cap (${requires.join(',')}).${versionCapNote(versioned)} On ${best.nodeId}, rejoin with: ${rejoin}`;
+  return `No node owned by '${job.owner}' advertises every required cap (${requires.join(',')}).${versionCapNote(versioned)}${ghAuthNote(requires, pooled)} On ${best.nodeId}, rejoin with: ${rejoin}`;
 }
 
 /** The fix when no live node belongs to the job's owner scope at all: a first
@@ -171,13 +190,15 @@ function capsRejoinFix(job: QueueJobV1, candidates: NodeRecord[]): string {
  * version-report caps, which join re-derives from the running build and can
  * never be passed through --caps (the same rule capsRejoinFix follows, with
  * the caveat carried here too). With nothing left to advertise the bare join
- * is the command: it auto-detects this machine's sign-in lanes. The caveat
- * precedes the command so the fix still ends in the join — the shape
- * routesWithJoinWatch rewrites with --watch on the standalone path. */
-function firstJoinFix(job: QueueJobV1, requires: string[]): string {
+ * is the command: it auto-detects this machine's sign-in lanes. A gh-required
+ * job also carries ghAuthNote — the advertised cap alone does not supply the
+ * machine's gh login. The caveats precede the command so the fix still ends
+ * in the join — the shape routesWithJoinWatch rewrites with --watch on the
+ * standalone path. */
+function firstJoinFix(job: QueueJobV1, requires: string[], pooled: boolean): string {
   const caps = requires.filter(c => !isVersionCap(c));
   const capsArg = caps.length ? ` --caps ${caps.join(',')}` : '';
-  return `No live node belongs to owner '${job.owner}'.${versionCapNote(requires.filter(isVersionCap))} Run: phm node join --owner ${job.owner}${capsArg}`;
+  return `No live node belongs to owner '${job.owner}'.${versionCapNote(requires.filter(isVersionCap))}${ghAuthNote(requires, pooled)} Run: phm node join --owner ${job.owner}${capsArg}`;
 }
 
 /** The fix when no routing-live node belongs to the job's owner scope but a
@@ -490,13 +511,13 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
     // capacity-blocked nodes passed every fence and stay the fallback once a
     // slot frees, so naming auth first loses nothing and hides no real wait.
     const fix = inScope.length === 0
-      ? staleBeatFix(job, state, now) ?? firstJoinFix(job, requires)
+      ? staleBeatFix(job, state, now) ?? firstJoinFix(job, requires, state.pool !== undefined)
       : reasons.has('auth')
         ? authFix(job, nodes, state, authStates)
         : reasons.has('capacity')
           ? capacityFix(job.owner, capacityBlocks, heldWhys)
           : capsReady.length === 0
-            ? capsRejoinFix(job, inScope)
+            ? capsRejoinFix(job, inScope, state.pool !== undefined)
             : reasons.has('declined')
               ? `Every eligible node released '${job.id}' unrun (it cannot execute the job). Enqueue a new job id with --requires naming a cap an eligible node advertises.`
               : authFix(job, nodes, state, authStates);
