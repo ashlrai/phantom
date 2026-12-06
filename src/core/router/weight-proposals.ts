@@ -482,6 +482,23 @@ export interface RouterWeightProposalSet {
    * and `unknown_publish_classes` tallies every recorded publish_class
    * word in the cohort, the explaining dispositions beside the
    * awaiting-merge `pr` cells and the unclassifiable `unknown` cells.
+   * `unknown_launch_failures` counts jobs carrying the fleet's recorded
+   * classified launch-death receipt — dispatchd's `launch_failed` rows
+   * joined as `launch_fail_reason`/`launch_fail_class`/
+   * `launch_fail_action`/`launch_fail_attempt` — with
+   * `unknown_launch_fail_reasons`, `unknown_launch_fail_classes` and
+   * `unknown_launch_fail_actions` tallying the recorded reason, class
+   * and action words over the same cohort, most jobs first. The
+   * receipt is attempt evidence, not a standing verdict: the fold
+   * keeps the newest recognized `launch_failed` row and a later
+   * successful launch does not supersede it, so a `retry` receipt is
+   * transient backoff — the job requeued and its next attempt's
+   * outcome is still unrecorded — and even a `give_up` receipt only
+   * explains through its reason already counted in
+   * `unknown_failure_classes`. Like `unknown_pool_throttles` the
+   * tallies are queue-side diagnostic context: they name which
+   * unexplained jobs carry a recorded launch death and what killed
+   * the launch, and never reduce `unknown_unresolved`.
    * `unknown_unresolved`
    * is the remainder with no recorded failure signal — finished cleanly and
    * awaiting a merge verdict, still in flight, or only transient launch
@@ -696,6 +713,47 @@ export interface RouterWeightProposalSet {
    */
   unknown_publish_verdicts: number;
   unknown_publish_classes: { publish_class: string; jobs: number }[];
+  /**
+   * Jobs inside the unknown cohort carrying the fleet's recorded
+   * classified launch-death receipt — see the family comment above.
+   * Reads jobs-ledger rows only, so the tally is real whenever the
+   * jobs read succeeded. Diagnostic context only: a `retry` receipt
+   * is transient backoff whose next attempt is still unrecorded and
+   * a `give_up` receipt explains only through the failure_class its
+   * reason already feeds, so neither reduces `unknown_unresolved`.
+   */
+  unknown_launch_failures: number;
+  /**
+   * Top recorded launch_failed `reason` labels inside the unknown
+   * cohort, by jobs — dispatchd's launch_precheck vocabulary
+   * (`launch_timeout`, `launch_interrupted`,
+   * `local_backend_unavailable`, `authentication`,
+   * `resource_exhausted`, `provider_unavailable`,
+   * `launch_script_error`) plus whatever bounded label a producer
+   * wrote. Diagnostic context only; never a reduction of
+   * `unknown_unresolved`.
+   */
+  unknown_launch_fail_reasons: { reason: string; jobs: number }[];
+  /**
+   * Top recorded launch_failed `class` words inside the unknown
+   * cohort, by jobs — the receipt's retryability verdict
+   * (`retryable`/`permanent`) over the jobs whose receipt recorded
+   * one; a receipt whose class field was missing or outside the
+   * closed vocabulary contributes to `unknown_launch_failures` and
+   * the reason tally but no cell here. Diagnostic context only;
+   * never a reduction of `unknown_unresolved`.
+   */
+  unknown_launch_fail_classes: { class: string; jobs: number }[];
+  /**
+   * Top recorded launch_failed `action` words inside the unknown
+   * cohort, by jobs — `retry` (the line went back to ready.tsv under
+   * backoff; the job's next attempt is still unrecorded) beside
+   * `give_up` (the bounded budget was spent or the failure
+   * permanent; the give_up reason already explains through
+   * `unknown_failure_classes`). Diagnostic context only; never a
+   * reduction of `unknown_unresolved`.
+   */
+  unknown_launch_fail_actions: { action: string; jobs: number }[];
   unknown_unresolved: number;
   /**
    * Top recorded `usage_missing` labels across every folded outcome —
@@ -1006,6 +1064,9 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   const crossReviewVerdictsUnknown = new Map<string, number>();
   const mergeQueueBlockedReasonsUnknown = new Map<string, number>();
   const publishClassesUnknown = new Map<string, number>();
+  const launchFailReasonsUnknown = new Map<string, number>();
+  const launchFailClassesUnknown = new Map<string, number>();
+  const launchFailActionsUnknown = new Map<string, number>();
   const usageMissing = new Map<string, number>();
   const usageSources = new Map<string, number>();
   const repos = new Map<string, number>();
@@ -1025,6 +1086,7 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   let unknownMergeQueueRetries = 0;
   let unknownMergeQueueRecuts = 0;
   let unknownPublishVerdicts = 0;
+  let unknownLaunchFailures = 0;
   for (const o of outcomes) {
     // Usage provenance is capture evidence, not merge evidence: every folded
     // outcome tallies its recorded labels — classified or not.
@@ -1210,6 +1272,29 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
       if (o.publish_class !== null) {
         publishClassesUnknown.set(o.publish_class, (publishClassesUnknown.get(o.publish_class) ?? 0) + 1);
         if (publishExplains) unknownPublishVerdicts++;
+      }
+      // The launch_failed receipt is attempt evidence like the pool and
+      // provider-wall joins, not a standing verdict: the fold keeps the
+      // newest recognized row and a later successful launch does not
+      // supersede it. A `retry` receipt is transient backoff — the job
+      // requeued and its next attempt's outcome is still unrecorded —
+      // and a `give_up` receipt explains only through the reason its
+      // failure_class already feeds. Like the slot-throttle detection
+      // the tallies are queue-side diagnostic — they name which
+      // unexplained jobs carry a recorded launch death and what killed
+      // the launch — and never feed the unresolved remainder. Each
+      // recorded word tallies once per job; class and action join only
+      // inside their closed vocabularies, so a receipt missing either
+      // contributes to the count and reason tally alone.
+      if (o.launch_fail_reason !== null) {
+        unknownLaunchFailures++;
+        launchFailReasonsUnknown.set(o.launch_fail_reason, (launchFailReasonsUnknown.get(o.launch_fail_reason) ?? 0) + 1);
+        if (o.launch_fail_class !== null) {
+          launchFailClassesUnknown.set(o.launch_fail_class, (launchFailClassesUnknown.get(o.launch_fail_class) ?? 0) + 1);
+        }
+        if (o.launch_fail_action !== null) {
+          launchFailActionsUnknown.set(o.launch_fail_action, (launchFailActionsUnknown.get(o.launch_fail_action) ?? 0) + 1);
+        }
       }
       if (!empty && !nonzeroExit && o.failure_class === null && !requeued && !declined && !deferred && !noop && o.handoff_trigger !== 'rate-limit' && o.provider_wall_pattern === null && o.node_outcome === null && !publishExplains) unknownUnresolved++;
       continue;
@@ -1406,6 +1491,9 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   const topCrossReviewVerdicts = topJobs(crossReviewVerdictsUnknown, 'verdict', MAX_CROSS_REVIEW_VERDICTS);
   const topMergeQueueBlockedReasons = topJobs(mergeQueueBlockedReasonsUnknown, 'reason');
   const topPublishClasses = topJobs(publishClassesUnknown, 'publish_class', MAX_PUBLISH_CLASSES);
+  const topLaunchFailReasons = topJobs(launchFailReasonsUnknown, 'reason');
+  const topLaunchFailClasses = topJobs(launchFailClassesUnknown, 'class');
+  const topLaunchFailActions = topJobs(launchFailActionsUnknown, 'action');
   const topUsageMissing = topJobs(usageMissing, 'usage_missing');
   const topUsageSources = topJobs(usageSources, 'usage_source');
   const topRepos = topJobs(repos, 'repo', MAX_REPOS);
@@ -1438,6 +1526,10 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     unknown_merge_queue_recuts: unknownMergeQueueRecuts,
     unknown_publish_verdicts: unknownPublishVerdicts,
     unknown_publish_classes: topPublishClasses,
+    unknown_launch_failures: unknownLaunchFailures,
+    unknown_launch_fail_reasons: topLaunchFailReasons,
+    unknown_launch_fail_classes: topLaunchFailClasses,
+    unknown_launch_fail_actions: topLaunchFailActions,
     unknown_unresolved: unknownUnresolved,
     usage_missing: topUsageMissing, usage_sources: topUsageSources,
     repos: topRepos };
@@ -1779,6 +1871,39 @@ export interface RouterWeightProposalReport {
    * empty when none recorded.
    */
   unknown_publish_classes: { publish_class: string; jobs: number }[] | null;
+  /**
+   * Jobs inside the unknown cohort carrying the fleet's recorded
+   * classified launch-death receipt — see RouterWeightProposalSet.
+   * Reads jobs-ledger rows only, so the tally is real whenever the
+   * jobs read succeeded. Diagnostic context only: it never reduces
+   * unknown_unresolved. Null when the ledger was not read; 0 is a
+   * real measurement.
+   */
+  unknown_launch_failures: number | null;
+  /**
+   * Top recorded launch_failed `reason` labels inside the unknown
+   * cohort, by jobs — most jobs first (see RouterWeightProposalSet).
+   * Diagnostic context only; never a reduction of
+   * unknown_unresolved. Null when the ledger was not read; empty
+   * when none recorded.
+   */
+  unknown_launch_fail_reasons: { reason: string; jobs: number }[] | null;
+  /**
+   * Top recorded launch_failed `class` words inside the unknown
+   * cohort, by jobs — `retryable`/`permanent` over the receipts that
+   * recorded one (see RouterWeightProposalSet). Diagnostic context
+   * only; never a reduction of unknown_unresolved. Null when the
+   * ledger was not read; empty when none recorded.
+   */
+  unknown_launch_fail_classes: { class: string; jobs: number }[] | null;
+  /**
+   * Top recorded launch_failed `action` words inside the unknown
+   * cohort, by jobs — `retry` beside `give_up` (see
+   * RouterWeightProposalSet). Diagnostic context only; never a
+   * reduction of unknown_unresolved. Null when the ledger was not
+   * read; empty when none recorded.
+   */
+  unknown_launch_fail_actions: { action: string; jobs: number }[] | null;
   unknown_unresolved: number | null;
   /**
    * Top recorded `usage_missing` labels across every folded outcome —
@@ -1920,6 +2045,8 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
       unknown_merge_queue_check_failures: null, unknown_merge_queue_conflicts: null,
       unknown_merge_queue_retries: null, unknown_merge_queue_recuts: null,
       unknown_publish_verdicts: null, unknown_publish_classes: null,
+      unknown_launch_failures: null, unknown_launch_fail_reasons: null,
+      unknown_launch_fail_classes: null, unknown_launch_fail_actions: null,
       unknown_unresolved: null,
       usage_missing: null, usage_sources: null, repos: null, proposals: [] };
   }
@@ -1992,6 +2119,14 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
     // read succeeded.
     unknown_publish_verdicts: set.unknown_publish_verdicts,
     unknown_publish_classes: set.unknown_publish_classes,
+    // Launch-failed receipts are jobs-ledger rows like the skip,
+    // keep-queued, no-op, handoff, provider-wall, pool, node and
+    // publish verdicts — no side-ledger join — so the tallies are real
+    // whenever the jobs read succeeded.
+    unknown_launch_failures: set.unknown_launch_failures,
+    unknown_launch_fail_reasons: set.unknown_launch_fail_reasons,
+    unknown_launch_fail_classes: set.unknown_launch_fail_classes,
+    unknown_launch_fail_actions: set.unknown_launch_fail_actions,
     unknown_unresolved: set.unknown_unresolved,
     usage_missing: set.usage_missing, usage_sources: set.usage_sources,
     repos: set.repos,

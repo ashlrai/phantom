@@ -3014,7 +3014,23 @@ over the same cohort (most jobs first) — the explaining dispositions
 beside the awaiting-merge `pr` cells and the unclassifiable `unknown`
 cells; a `pr` verdict means a PR opened and the merge verdict is
 legitimately pending, and `unknown` or an unrecognized bounded label
-carries no recorded disposition, so both stay unresolved — and
+carries no recorded disposition, so both stay unresolved —
+`unknown_launch_failures` counts the unknown-cohort jobs carrying the
+fleet's recorded classified launch-death receipt (dispatchd's
+`launch_failed` rows joined as `launch_fail_reason`/
+`launch_fail_class`/`launch_fail_action`/`launch_fail_attempt`) with
+`unknown_launch_fail_reasons`, `unknown_launch_fail_classes` and
+`unknown_launch_fail_actions` tallying the recorded reason, class
+(`retryable`/`permanent`) and action (`retry`/`give_up`) words over
+the same cohort (most jobs first) — attempt evidence like the
+slot-throttle detection rather than a standing verdict: the fold
+keeps the newest recognized receipt and a later successful launch
+does not supersede it, so a `retry` receipt is transient backoff
+whose next attempt is still unrecorded and a `give_up` receipt
+explains only through the reason its `failure_class` already feeds,
+meaning the tallies name which unexplained jobs carry a recorded
+launch death and what killed the launch without ever reducing the
+remainder — and
 `unknown_unresolved` is
 the remainder with no
 recorded failure signal, no requeue word, no standing skip
@@ -3034,8 +3050,8 @@ tallies are `null` whenever the merge-events ledger itself was not
 read, `unknown_cross_reviews`/`unknown_cross_review_verdicts` are
 `null` whenever the cross-review ledger itself was not read
 (`unknown_noop`/`unknown_noop_reasons` and the handoff,
-provider-wall, pool-throttle, node-runner and publish-verdict
-tallies read jobs-ledger rows
+provider-wall, pool-throttle, node-runner, publish-verdict and
+launch-failure tallies read jobs-ledger rows
 only, so they are real
 whenever the jobs read succeeded). When the ledger exceeds the retained tail the
 report carries `truncated: true` and every count covers the newest bytes
