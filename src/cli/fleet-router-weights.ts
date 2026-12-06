@@ -20,6 +20,7 @@ import {
 } from '../core/router/community-seats.js';
 import { readControllerQuality, type ControllerQualityRead, type ControllerQualityReceipt } from '../core/router/controller-quality.js';
 import { readRouterOutcomes, type RouterOutcomeRead } from '../core/router/outcomes.js';
+import { readLatestWeightReplay, type WeightReplayJournalRead, type WeightReplayRow } from '../core/router/weight-replay-sync.js';
 import { buildRouterWeightProposalReport, type RouterWeightEvidence, type RouterWeightProposalReport } from '../core/router/weight-proposals.js';
 
 export const FLEET_ROUTER_WEIGHTS_USAGE =
@@ -252,6 +253,37 @@ function communitySeatLines(report: RouterWeightProposalReport): string[] {
   return lines;
 }
 
+/**
+ * The recorded weight-replay verdict beside the proposals it evaluates:
+ * `phm fleet router-weights` prints the newest router.weight-replay.v1 row
+ * the daemon's weight-replay-sync job journaled — the in-sample comparison
+ * of the learned weight table against the logged routing on the same
+ * outcome fold. Null-valued metrics print 'unknown', never 0.
+ */
+function replayLine(row: WeightReplayRow): string {
+  const num = (v: number | null): string => v === null ? 'unknown' : String(v);
+  const w = row.policies.weights;
+  const l = row.policies.logged;
+  const coverage = `changed=${w.coverage.changed} unobserved=${w.coverage.unobserved} observed=${w.coverage.observed} held=${w.coverage.held} pending=${w.coverage.pending}`;
+  return `replay ${row.at}: dataset jobs=${row.dataset.jobs} outcomes=${JSON.stringify(row.dataset.outcomes)} ` +
+    `weight_table=${row.proposals.weight_table.length} — ` +
+    `weights mergeRate=${num(w.mergeRate.value)}(n=${w.mergeRate.n}) cost/merge=${num(w.costPerMergedPrUsd.value)} ` +
+    `vs logged mergeRate=${num(l.mergeRate.value)}(n=${l.mergeRate.n}) cost/merge=${num(l.costPerMergedPrUsd.value)}; ` +
+    `${coverage}; in-sample evidence_sha=${row.evidence_sha.slice(0, 12)} (weights fit the same window they were computed from — an upper bound, not held-out proof)`;
+}
+
+/** Text coverage lines for the replay journal's read state; silent on a clean read with a row. */
+function replayCoverageLines(read: WeightReplayJournalRead): string[] {
+  if (read.state === 'missing') return [];
+  if (read.state !== 'read') {
+    return [`replay coverage: router-weight-replay.jsonl ${read.state}; no recorded replay verdict`];
+  }
+  if (read.row === null) {
+    return ['replay coverage: router-weight-replay.jsonl read but no valid router.weight-replay.v1 rows'];
+  }
+  return [replayLine(read.row)];
+}
+
 function proposalLines(report: RouterWeightProposalReport): string[] {
   const header = `router weight proposals status=${report.status} ledger=${report.ledger.state} eval=${report.eval_state} spend=${report.spend_state} market=${report.market_state} empty_tags=${report.empty_tag_state} merge_events=${report.merge_events_state} reward=${report.reward_state} launch_cost=${report.launch_cost_state} cross_review=${report.cross_review_state} review_signal=${report.review_signal_state} controller_quality=${report.controller_quality_state} community_seats=${report.community_seats_state} truncated=${report.truncated} as_of=${report.as_of} ` +
     'advisory-only: not applied to routing or weights.json';
@@ -448,6 +480,17 @@ export async function cmdFleetRouterWeights(
       areas: { cells: [], unknown: null, empty: null }, coverage: null,
     }));
   const report = buildRouterWeightProposalReport(result, now(), { controllerQuality: controller, communitySeats });
-  console.log(parsed.json ? JSON.stringify(report) : proposalLines(report).join('\n'));
+  // The recorded replay verdict is advisory context like the community-seat
+  // read: a journal problem degrades to a coverage line, never a command
+  // failure. `latest_replay` carries the newest router.weight-replay.v1 row
+  // the daemon's weight-replay-sync job journaled (null when none exists);
+  // `replay_state` reports the journal read behind it.
+  const replay = await readLatestWeightReplay(runsOpts).catch(
+    (): WeightReplayJournalRead => ({ state: 'unreadable', path: '', truncated: false, row: null, invalidRows: 0 }));
+  if (parsed.json) {
+    console.log(JSON.stringify({ ...report, latest_replay: replay.row, replay_state: replay.state }));
+  } else {
+    console.log([...proposalLines(report), ...replayCoverageLines(replay)].join('\n'));
+  }
   return result.state === 'read' ? 0 : 1;
 }

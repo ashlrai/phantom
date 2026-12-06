@@ -191,6 +191,19 @@ describe('foldRouterEvalDataset', () => {
     expect(ds.jobs).toHaveLength(2);
     expect(ds.jobs.map((j) => j.outcome)).toEqual(['merged', 'held']);
   });
+
+  it('round-trips a held job no lane evidence names — empty candidates is a valid record', () => {
+    const computation = foldRouterEvalDataset([
+      outcome({ job_id: 'RQ-H', lane: null, market_lane: null }),
+    ]);
+    const line = computation.jobs[0]!;
+    expect(line.outcome).toBe('held');
+    expect(line.chosen).toBeNull();
+    expect(line.candidates).toEqual([]);
+    const ds = parseRouterEvalDataset(routerEvalDatasetText(computation, new Date('2026-11-02T00:00:00Z')));
+    expect(ds.jobs).toHaveLength(1);
+    expect(ds.jobs[0]!.candidates).toEqual([]);
+  });
 });
 
 describe('cmdEvalDataset', () => {

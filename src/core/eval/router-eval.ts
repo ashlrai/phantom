@@ -171,7 +171,9 @@ export function parseRouterEvalDataset(text: string, file = 'jobs.jsonl'): Route
     seen.add(id);
     let candidates: string[] | undefined;
     if (rec.candidates !== undefined) {
-      if (!Array.isArray(rec.candidates) || rec.candidates.length === 0
+      // An empty array records "no eligible lanes" — identical to an absent
+      // field (the live fold emits it for held jobs no lane evidence names).
+      if (!Array.isArray(rec.candidates)
         || rec.candidates.some((c) => typeof c !== 'string' || c === '')) {
         fail(file, line, 'bad candidates');
       }

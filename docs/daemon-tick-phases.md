@@ -204,6 +204,21 @@ applies) gate each lesson, `addDelta`'s near-duplicate dedupe bumps hits
 on re-derived lessons, and the same pass runs the only `curate('judge')`
 call. It is best-effort, never throws, and writes only under the user's
 `~/.ashlr/vision` playbook store.
+A `weight-replay-sync` off-tick job on the same `selfImprove` cadence
+folds the same bounded outcome projection `phm eval dataset` uses into a
+router-eval.v1 dataset, replays both the learned weight table
+`phm fleet router-weights` proposes and the `logged` baseline policy
+through the eval harness, and appends one `router.weight-replay.v1` row
+to `<runs>/metrics/router-weight-replay.jsonl`
+(`src/core/router/weight-replay-sync.ts`) — the counterfactual verdict
+those commands could only produce by hand, now recorded on real traffic.
+The comparison is in-sample evidence (the weights were computed from the
+same window — an upper bound on fit, never held-out proof), changed
+decisions replay `unobserved` since live folds carry no counterfactual
+arms, dedup is by content hash rather than clock so an unchanged evidence
+window appends nothing, and `phm fleet router-weights` surfaces the
+newest row as `latest_replay`. It is best-effort, never throws, and
+writes only under the runs dir.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;
@@ -289,6 +304,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `swapout-sync`   | 1 min            | `TICK_PHASE_SWAPOUT_SYNC_MS`; resident off-tick memstat → swapout-rate ledger feed |
 | `ci-boundary-sync` | 2 min          | `TICK_PHASE_CI_BOUNDARY_SYNC_MS`; resident off-tick gh → jobs.jsonl CI-boundary feed |
 | `judge-playbook-sync` | 1 min       | `TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS`; resident off-tick judge-trace → playbook lesson feed, acePlaybook-gated |
+| `weight-replay-sync` | 2 min        | `TICK_PHASE_WEIGHT_REPLAY_SYNC_MS`; resident off-tick learned-weight replay feed |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |
 | `capacity`       | 30 s             | `TICK_PHASE_CAPACITY_MS`; internally probed             |
