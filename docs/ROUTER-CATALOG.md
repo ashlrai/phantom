@@ -59,6 +59,14 @@ with `--apply`.
 `phm router catalog schedule --hour 3` prints weekly Monday launchd or systemd
 user units. Add `--install` to install them as a regular user with a built CLI.
 
+`phm router catalog status [--json]` reads the applied catalog state back:
+tier counts, the unassigned models that route nowhere, and each unseen mark
+with its age, the mode tier routing assigns it today, and the instants it
+crosses the 30-day deprecation and 90-day proposed-removal horizons. It also
+reports catalog consistency issues (an unseen mark on a model no longer in
+the catalog, a model both tiered and unassigned, or a duplicated unassigned
+entry). It is read-only and writes nothing.
+
 For official provider documentation (rather than installed CLI discovery),
 `phm models radar --fetch --propose --json` reports fresh model candidates,
 retirements, renames and configured lane retirements, and files each finding
