@@ -1106,6 +1106,51 @@ partition the cohort. Cells sort by jobs descending then verdict
 and cap at 8; the block covers the whole retained window, not
 just the `--limit` page, and stays empty when no retained
 outcome's standing PR claim carried a recorded review verdict.
+The report's `market_reasons` block is the same rollup for the
+work market's own routing verdict:
+`foldMarketReasonOutcomes` (`src/core/router/market-reason-outcomes.ts`)
+tallies every retained-window outcome per recorded
+`route_decision` reason code — an outcome joins a cell for each
+distinct code its standing decision's `reason_codes` list carries
+(the same newest-decision collapse that fills `market_reasons`,
+under the same `market_state` health), reporting jobs, `chosen`
+(the count whose decision also recorded a `chosen_lane` — a
+coverage count, never a rate), resolved, held and reverted merges,
+the held-merge rate, CI first-pass rate, mean `cost_usd` and mean
+`wall_s` figures and the recorded empty-finish verdict. This is
+the decision-code verdict no other surface shows: the per-job
+`market_reasons=[...]` label prints the list but never aggregates
+it, the weight fold tallies the codes only inside its
+unknown-cohort `unknown_market_reasons` diagnostic — queue-side
+context never joined to realized outcomes — and the
+market-ranking backlog folds the decision rows' `ranking_inputs`
+quality signals into recurrence items without touching outcomes
+at all. The vocabulary is the dispatcher's own bounded reason-code
+table — `preferred_lane`/`healthy_capacity` behind a chosen lane,
+the `resource_fit`/`unknown_preference`/`preferred_lane_fallback`
+override causes, the `hysteresis_*` residency and move-cap holds,
+`hard_down`/`residency_elapsed` prior-pool switches and the
+`no_runnable_lane`/`global_admission`/`invalid_requirements`
+unrouted verdicts — so the block answers which recorded routing
+causes precede held merges and first-pass CI, which precede work
+that never resolves or still finishes empty, and whether a
+capacity-driven or hysteresis-held routing yields the same as a
+hint-honored one. Cells overlap by design — a decision citing
+several causes honestly evidences each — and the unrouted codes
+read `chosen` near zero by construction, which the count makes
+visible rather than implied. Outcomes whose standing decision
+recorded no usable code list — `market_reasons` null (no
+decision row, an unread market tail, a conflicting newest
+timestamp) or a recorded empty list — join no cell: the untallied
+remainder is the no-recorded-reason cohort, never guessed onto a
+code. The codes describe the job's newest recorded routing
+decision — correlation, never a causal claim that the cited
+cause produced the outcome. Cells sort by jobs descending then
+code and cap at 32 — well above the bounded vocabulary, the cap
+only guards a pathological ledger or future code growth; the
+block covers the whole retained window, not just the `--limit`
+page, and stays empty when no retained outcome's standing
+decision recorded a reason code.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
