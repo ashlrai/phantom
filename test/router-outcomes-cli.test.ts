@@ -876,6 +876,44 @@ describe('phm router outcomes', () => {
     expect(outcomeIdx).toBeGreaterThan(moveIdx);
   });
 
+  it('tallies the recorded pass^k scores into the passk_bands block', async () => {
+    const report = buildRouterOutcomesReport(read({
+      outcomes: [
+        outcome('P1', { passk: 0.9, model: 'm2', merged: true, reverted: null }),
+        outcome('P2', { passk: 0.8, model: 'm3', merged: false, reverted: null }),
+        outcome('P3', { passk: 0.1, lane: 'beta', merged: true, reverted: true }),
+        // No recorded score joins no cell.
+        outcome('S1', { passk: null }),
+      ],
+    }), 100);
+    expect(report.passk_bands).toEqual([
+      {
+        band: 'score_0_0_25', jobs: 1, pairs: 1,
+        resolved: 1, held: 0, reverted: 1, merge_rate: 0,
+        ci_first_pass_known: 1, ci_first_pass_rate: 1,
+        cost_known: 1, cost_usd_mean: 1.5, wall_known: 1, wall_s_mean: 600,
+        empty_known: 0, empty: 0, empty_rate: null,
+        passk_mean: 0.1,
+      },
+      {
+        band: 'score_0_75_1_00', jobs: 2, pairs: 2,
+        resolved: 2, held: 1, reverted: 0, merge_rate: 0.5,
+        ci_first_pass_known: 2, ci_first_pass_rate: 1,
+        cost_known: 2, cost_usd_mean: 1.5, wall_known: 2, wall_s_mean: 600,
+        empty_known: 0, empty: 0, empty_rate: null,
+        passk_mean: 0.85,
+      },
+    ]);
+    const lines = routerOutcomeLines(report);
+    expect(lines).toContain('passk_band=score_0_0_25 jobs=1 pairs=1 resolved=1 held=0 reverted=1 merge_rate=0 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown passk_mean=0.1');
+    expect(lines).toContain('passk_band=score_0_75_1_00 jobs=2 pairs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=1 (2 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown passk_mean=0.85');
+    // The score-band cells render after the other tally blocks and before the outcome rows.
+    const blockIdx = lines.findIndex(l => l.startsWith('passk_band='));
+    const outcomeIdx = lines.findIndex(l => l.startsWith('S1 '));
+    expect(blockIdx).toBeGreaterThan(-1);
+    expect(outcomeIdx).toBeGreaterThan(blockIdx);
+  });
+
   it('reports a missing ledger as state=missing with exit 0', async () => {
     const h = harness(readRouterOutcomes);
     expect(await cmdRouterOutcomes(['--json', '--runs-dir', runsDir()], h.readFn)).toBe(0);

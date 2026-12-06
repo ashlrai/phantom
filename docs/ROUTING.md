@@ -1299,6 +1299,52 @@ on pathological growth — the vocabulary is closed at six);
 the block covers the whole retained window, not just the
 `--limit` page, and stays empty when no retained outcome
 carried a recorded wall time.
+The report's `passk_bands` block is the same rollup for the
+advisory pass^k eval score:
+`foldPasskOutcomes` (`src/core/router/passk-outcomes.ts`)
+tallies every retained-window outcome per recorded score band —
+the standing `passk` the outcome fold joined from the latest
+`eval.lane-scores.v1` projection (the (lane, model) pair's
+passPowK, the offline suite's estimate that all k recorded trials
+pass) banded on the fold's fixed ladder over the producer's
+[0, 1] range: `score_0` the recorded floor of zero trial passes,
+then `score_0_0_25`, `score_0_25_0_50`, `score_0_50_0_75` and
+`score_0_75_1_00` quartiles — the floor split out because zero
+trial passes is categorically different evidence from a pair
+that passed some trials but never swept all k. Each cell reports
+jobs, `pairs` — the count of distinct recorded (lane, model)
+pairs the cell's scores were looked up under, the band's breadth:
+a one-pair cell is that pair's models-block row re-banded, not
+independent fleet evidence — resolved, held and reverted merges,
+the held-merge rate, CI first-pass rate, mean `cost_usd`, mean
+`wall_s`, the recorded empty-finish verdict and `passk_mean`, the
+exact in-band mean of the recorded scores, each rate and mean
+over its own stated denominator. This is the eval-calibration
+verdict no other surface shows: the per-job `passk=` label
+prints the raw score without context, the models block answers
+"how did THIS pair end" without reference to its eval score, the
+weight fold reports `passk_known`/`passk_mean` only as
+proposal-group evidence, and lane-rank surfaces the score
+advisory-only as `evalScore` — none joins the score against
+realized per-band outcomes, so whether pairs the eval scored
+high actually precede held merges and first-pass CI in
+production, or read as noise the router would be wrong to
+trust, had no aggregate answer. The score is a snapshot, not a
+history: every outcome resolves against the LATEST published
+projection, so a pair re-scored by a newer eval moves its whole
+job history to the new band at once — the block is a
+standing-score calibration, never a point-in-time claim.
+Outcomes whose standing `passk` is null — missing or degraded
+projection, an unlisted or ambiguous pair, a pair whose row
+recorded no score — or outside the producer's [0, 1] range join
+no cell: the untallied remainder is the no-recorded-score
+cohort, never zero. Cells present ascending on the score
+ladder — the dose-response read the block exists for — and cap
+at `PASSK_OUTCOMES_MAX_CELLS` (16 — the vocabulary is the
+closed five-cell ladder, the cap only bounds a pathological
+ledger or future band growth); the block covers the whole
+retained window, not just the `--limit` page, and stays empty
+when no retained outcome carried a recorded score.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the

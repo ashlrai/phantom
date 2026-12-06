@@ -1602,6 +1602,7 @@
 /test/router-model-outcomes.test.ts @masonwyatt23
 /test/router-node-outcomes.test.ts @masonwyatt23
 /test/router-outcomes-cli.test.ts @masonwyatt23
+/test/router-passk-outcomes.test.ts @masonwyatt23
 /test/router-provider-wall-outcomes.test.ts @masonwyatt23
 /test/router-publish-outcomes.test.ts @masonwyatt23
 /test/router-queue-conflict-owner-297s.test.ts @masonwyatt23
