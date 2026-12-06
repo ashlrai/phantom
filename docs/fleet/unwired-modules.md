@@ -23,4 +23,3 @@ deleting it, and keep its tests green either way.
 | `kept-landed.ts` | Read-only `fleet.kept-landed.v1` report: which kept worktrees already landed, with evidence (`post-image`, `patch-id`, `none`, `unknown`), change sizes and byte totals. |
 | `process-vitals.ts` | Process-vitals IO seam: ps-based owner and process sampling behind an injectable interface (home, uid, clock, run, read, signal). |
 | `signed-queue-scope.ts` | Pure: derives the signed queue's repo scope (sorted, deduped `owner/name` entries for propose/merge-stage `ashlrai/*` repos from effective repo policy, the namespace the Mac worktree launcher maps); scripts/queuegen.mjs reads it for the queuegen repo scope and freshness jobs — no src/ importer yet. |
-| `status-grade.ts` | Pure grader for the status-reply contract: a reply may say RECEIVED, ASSIGNED, RUNNING, BLOCKED or VERIFIED only when structured evidence proves it; every grade carries an as-of timestamp and the evidence source. |
