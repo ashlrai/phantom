@@ -355,7 +355,7 @@ describe('router outcome ledger (612S preservation)', () => {
       deferred: null, defer_reason: null, defer_repeat_of: null,
       noop: null, noop_reason: null, noop_repeat_of: null,
       market_lane: null, market_preferred: null, market_override: null, market_reasons: null,
-      market_rejected: null,
+      market_rejected: null, market_view: null,
       handoff_trigger: null, handoff_lane: null, handoff_target: null,
       provider_wall_trigger: null, provider_wall_pattern: null, provider_wall_lane: null,
       pool_kind: null, pool_mem_free_pct: null, pool_swap_gb: null, pool_pct_used: null,
@@ -1941,15 +1941,15 @@ describe('router outcome market decision join', () => {
     ].join('\n'));
     expect(decisions.get('J1')).toEqual({
       lane: 'gamma', preferred: null, override: null,
-      reasons: ['no_runnable_lane'], rejected: [],
+      reasons: ['no_runnable_lane'], rejected: [], views: null,
     });
     // A recorded empty reason_codes/rejected_lanes list stays []; chosen/preferred null inside a real decision.
-    expect(decisions.get('J2')).toEqual({ lane: null, preferred: null, override: null, reasons: [], rejected: [] });
+    expect(decisions.get('J2')).toEqual({ lane: null, preferred: null, override: null, reasons: [], rejected: [], views: null });
     // Malformed lane and all-unrecognizable codes read as unrecorded, never raw.
-    expect(decisions.get('J3')).toEqual({ lane: null, preferred: 'alpha', override: null, reasons: null, rejected: [] });
+    expect(decisions.get('J3')).toEqual({ lane: null, preferred: 'alpha', override: null, reasons: null, rejected: [], views: null });
     // Minimal rows still record what parses; absent fields and bad ts/wrong schema skip or stay null.
     // J4 wrote no rejected_lanes member at all: unrecorded (null), distinct from J2's recorded [].
-    expect(decisions.get('J4')).toEqual({ lane: 'alpha', preferred: null, override: null, reasons: null, rejected: null });
+    expect(decisions.get('J4')).toEqual({ lane: 'alpha', preferred: null, override: null, reasons: null, rejected: null, views: null });
     expect(decisions.has('J5')).toBe(false);
     expect(decisions.has('J6')).toBe(false);
     expect(decisions.size).toBe(4);

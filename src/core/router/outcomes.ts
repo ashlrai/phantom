@@ -943,6 +943,25 @@ export interface RouterOutcome {
    */
   market_rejected: { lane: string; reasons: string[] | null }[] | null;
   /**
+   * The market's recorded view of the lane that ran the job — the
+   * newest route_decision row's `ranking_inputs` entry for the
+   * outcome's standing lane (`o.lane`): the lane_view() snapshot
+   * choose() sorted the eligible lanes on at that instant —
+   * `empty_rate`/`yield_rate` (recorded 0..1 fractions),
+   * `latency_s` (recorded model-latency seconds), `cost_class` and
+   * `posture` (bounded labels) and the derived `utilization`
+   * (recorded running/target). This is decision-time market
+   * evidence about the executor, not the launch record: it joins
+   * only when a route_decision resolved for the job, the outcome
+   * recorded a standing lane and that lane's entry parsed —
+   * `market_view.lane` records which lane the view describes.
+   * Unlaunched outcomes (no standing lane), jobs whose lane the
+   * decision never named, rows without ranking_inputs and an
+   * unread market tail all keep `market_view` null — unknown,
+   * never a guessed market reading.
+   */
+  market_view: MarketViewEvidence | null;
+  /**
    * The fleet's recorded session-handoff advisory verdict for the job —
    * dispatchd's `session_handoff_advisory` rows (`session-failover.v1`,
    * the contrib/mac/session_handoff.py producer mirrored here). The
@@ -2570,7 +2589,7 @@ function foldRouterOutcomesWithCiCoverage(
       deferred: null, defer_reason: null, defer_repeat_of: null,
       noop: null, noop_reason: null, noop_repeat_of: null,
       market_lane: null, market_preferred: null, market_override: null, market_reasons: null,
-      market_rejected: null,
+      market_rejected: null, market_view: null,
       handoff_trigger: null, handoff_lane: null, handoff_target: null,
       provider_wall_trigger: null, provider_wall_pattern: null, provider_wall_lane: null,
       pool_kind: null, pool_mem_free_pct: null, pool_swap_gb: null,
@@ -3322,13 +3341,56 @@ export interface MarketRejectedLane {
 }
 
 /**
+ * One lane's recorded market view inside a route_decision row's
+ * `ranking_inputs` — the lane_view() snapshot choose() sorted the
+ * eligible lanes on at that instant (contrib/mac/work_market.py).
+ * Only the bounded quality and capacity signals the outcome join
+ * consumes are kept; quota stays out because the producer's figure
+ * mixes percentage and credit units under one min(), and the
+ * provenance/fit/spend-down fields describe the sort, not the lane.
+ * Every field stays null when the row recorded none — unknown,
+ * never a guessed market reading. `utilization` is derived, not
+ * recorded: the row's `running`/`target` pair under the market's own
+ * `max(1, target)` clamp when both parse, else null — the same
+ * ratio the ranking sort reads, `running >= target` landing >= 1.
+ */
+export interface MarketLaneView {
+  /** ranking_inputs[lane].empty_rate — the lane's recorded empty-finish fraction in [0, 1]. */
+  empty_rate: number | null;
+  /** ranking_inputs[lane].yield_rate — the lane's recorded yield estimate in [0, 1]. */
+  yield_rate: number | null;
+  /** ranking_inputs[lane].latency_s — the lane's recorded model-latency estimate in seconds. */
+  latency_s: number | null;
+  /** ranking_inputs[lane].cost_class — the lane's recorded cost-class label. */
+  cost_class: string | null;
+  /** ranking_inputs[lane].posture — the lane's recorded resource posture. */
+  posture: string | null;
+  /** Derived running/max(1, target) utilization — the ratio the market's own ranking sort reads; null when either figure was unrecorded or malformed. */
+  utilization: number | null;
+}
+
+/**
+ * The market's recorded view of the lane that ran the job — the
+ * newest route_decision row's `ranking_inputs` entry for the
+ * outcome's standing lane, carried on `o.market_view`. `lane`
+ * records which lane the view describes (the outcome's own lane at
+ * join time) so the label never guesses; the six signals stay null
+ * individually when the decision recorded none for that lane.
+ */
+export interface MarketViewEvidence extends MarketLaneView {
+  /** The lane the view describes — the outcome's standing lane when the join ran. */
+  lane: string;
+}
+
+/**
  * One job's newest work-market route_decision verdict — the decision-side
  * routing record the outcome's market_* fields carry. `lane` is the
  * market's `chosen_lane` (null inside a recorded decision when it routed
  * nowhere), `preferred` its `preferred_lane` hint, `override` the
  * `override.reason` code when the market picked off-hint, `reasons` its
- * `reason_codes` list, and `rejected` its `rejected_lanes` per-lane
- * rejection record. Every field stays null when the row recorded none —
+ * `reason_codes` list, `rejected` its `rejected_lanes` per-lane
+ * rejection record and `views` its `ranking_inputs` per-lane market
+ * snapshot. Every field stays null when the row recorded none —
  * unknown, never guessed.
  */
 export interface MarketRouteDecision {
@@ -3337,10 +3399,87 @@ export interface MarketRouteDecision {
   override: string | null;
   reasons: string[] | null;
   rejected: MarketRejectedLane[] | null;
+  /**
+   * The decision row's `ranking_inputs` — every lane's recorded
+   * market view at that instant, keyed by bounded lane id. `null`
+   * when the row carried no ranking_inputs record (the
+   * invalid_requirements verdict writes none, and pre-fields rows
+   * predating the snapshot lack it); an empty object means the
+   * record was present but no lane entry parsed — recorded, not
+   * unrecorded.
+   */
+  views: Record<string, MarketLaneView> | null;
 }
 
 /** Bound on recorded rejected lanes per decision — the dispatcher's lane set never approaches it. */
 const MARKET_REJECTED_MAX = 32;
+/** Bound on recorded ranking-input lanes per decision — same dispatcher lane set. */
+const MARKET_VIEW_MAX_LANES = 64;
+/** Bounded label shape for the recorded cost_class/posture words (the producer's lowercase vocabulary). */
+const MARKET_VIEW_LABEL = /^[a-z][a-z0-9_-]{0,31}$/;
+
+/** A recorded rate figure in the producer's bounded [0, 1] shape; anything else reads unrecorded. */
+const marketViewRate = (v: unknown): number | null =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1 ? v : null;
+/** A recorded latency figure in seconds; negative or non-finite reads unrecorded. */
+const marketViewLatency = (v: unknown): number | null =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
+/** A recorded bounded label (cost_class/posture); anything outside the shape reads unrecorded. */
+const marketViewLabel = (v: unknown): string | null =>
+  typeof v === 'string' && MARKET_VIEW_LABEL.test(v) ? v : null;
+/**
+ * The derived utilization figure — the same ratio the market's own
+ * ranking sort reads: the row's recorded `running` over
+ * `max(1, target)` when both parse as non-negative finite figures
+ * (target clamped at 1 exactly as work_market.py's sort key does,
+ * so a zero-target lane reads its running count — the market's own
+ * `running >= target` saturation verdict). Anything else reads
+ * unrecorded.
+ */
+const marketViewUtilization = (entry: Record<string, unknown>): number | null => {
+  const running = entry['running'];
+  const target = entry['target'];
+  return typeof running === 'number' && Number.isFinite(running) && running >= 0
+    && typeof target === 'number' && Number.isFinite(target) && target >= 0
+    ? running / Math.max(1, target) : null;
+};
+/**
+ * One ranking_inputs lane entry under the bounded field shapes. The
+ * entry joins as a record — a lane whose every field reads unrecorded
+ * still yields an all-null view (recorded lane, unmeasured signals),
+ * distinct from a lane the row never named.
+ */
+const marketLaneView = (v: unknown): MarketLaneView | null => {
+  if (!isLedgerRecord(v)) return null;
+  return {
+    empty_rate: marketViewRate(v['empty_rate']),
+    yield_rate: marketViewRate(v['yield_rate']),
+    latency_s: marketViewLatency(v['latency_s']),
+    cost_class: marketViewLabel(v['cost_class']),
+    posture: marketViewLabel(v['posture']),
+    utilization: marketViewUtilization(v),
+  };
+};
+/**
+ * The decision row's `ranking_inputs` record — every lane's market
+ * view at that instant. `null` when the value is not a record (the
+ * field absent on invalid_requirements and pre-fields rows); a
+ * present record yields the parsed lane map even when every entry
+ * drops — recorded, not unrecorded. Lane keys join only in the
+ * bounded lane-id shape and entries only as records; malformed
+ * entries skip entry-by-entry, never guessed.
+ */
+const marketLaneViews = (v: unknown): Record<string, MarketLaneView> | null => {
+  if (!isLedgerRecord(v)) return null;
+  const views: Record<string, MarketLaneView> = {};
+  for (const [lane, entry] of Object.entries(v)) {
+    if (Object.keys(views).length >= MARKET_VIEW_MAX_LANES) break;
+    if (!LANE_BLOCKED_HINT.test(lane)) continue;
+    const view = marketLaneView(entry);
+    if (view !== null) views[lane] = view;
+  }
+  return views;
+};
 
 /**
  * A recorded reason-code list under the bounded reason-code shape:
@@ -3405,7 +3544,12 @@ const marketRejectedLanes = (v: unknown): MarketRejectedLane[] | null => {
  * `rejected_lanes` entries joining per lane under the same shapes: a
  * recorded empty list stays `[]`, a missing or all-unrecognizable
  * list reads as unrecorded (`null`), and a non-empty list whose every
- * entry is malformed reads as unrecorded too. Rows with a missing or
+ * entry is malformed reads as unrecorded too. `ranking_inputs` folds
+ * under the same newest-decision rule into `views` — each lane's
+ * recorded market view (empty_rate, yield_rate, latency_s, cost_class,
+ * posture and the derived running/target utilization) under the
+ * bounded field shapes, so the outcome join can attach the market's
+ * recorded view of the lane that ran each job. Rows with a missing or
  * non-finite ts, a wrong schema/event, or a malformed job id are
  * skipped. Conflicting verdicts at the newest timestamp leave the job
  * absent from the map, so every market verdict field stays null.
@@ -3430,12 +3574,14 @@ export function foldRouteDecisions(text: string, throughEpochSeconds = Infinity)
     const overrideReason = isLedgerRecord(override) ? override['reason'] : undefined;
     const reasons = boundedReasonList(row['reason_codes']);
     const rejected = marketRejectedLanes(row['rejected_lanes']);
+    const views = marketLaneViews(row['ranking_inputs']);
     const decision: MarketRouteDecision = {
       lane: typeof lane === 'string' && LANE_BLOCKED_HINT.test(lane) ? lane : null,
       preferred: typeof preferred === 'string' && LANE_BLOCKED_HINT.test(preferred) ? preferred : null,
       override: typeof overrideReason === 'string' && LANE_BLOCKED_CODE.test(overrideReason) ? overrideReason : null,
       reasons,
       rejected,
+      views,
     };
     if (prev?.ts === ts) {
       if (!isDeepStrictEqual(prev.decision, decision)) prev.decision = null;
@@ -4772,6 +4918,15 @@ export async function readRouterOutcomes(opts: {
         o.market_override = decision.override;
         o.market_reasons = decision.reasons;
         o.market_rejected = decision.rejected;
+        // The market's recorded view of the lane that ran the job:
+        // the same newest decision's ranking_inputs entry for the
+        // outcome's standing lane. No standing lane (unlaunched
+        // outcomes), a lane the decision never named, or a decision
+        // without ranking_inputs all keep market_view null.
+        if (o.lane !== null && decision.views !== null) {
+          const view = decision.views[o.lane];
+          if (view !== undefined) o.market_view = { lane: o.lane, ...view };
+        }
       }
       // The market-side session-handoff advisory is the same recorded
       // verdict stream's quota-exhausted copy: it supersedes the

@@ -1011,16 +1011,27 @@ market receipts cannot supply evidence or displace an eligible verdict.
 The same newest-decision collapse also supplies the market's
 recorded routing verdict: `foldRouteDecisions` returns each job's
 latest `route_decision` row as `{lane, preferred, override, reasons,
-rejected}` and the read joins it under the same `market_state` health as
+rejected, views}` and the read joins it under the same `market_state` health as
 `work_class` — `market_lane` is the recorded `chosen_lane`,
 `market_preferred` the recorded `preferred_lane`, `market_override`
 the override's recorded reason (`override.reason`), `market_reasons`
 the recorded `reason_codes` list (deduplicated,
-bounded reason-code shape, capped), and `market_rejected` the recorded
+bounded reason-code shape, capped), `market_rejected` the recorded
 `rejected_lanes` list — each entry `{lane, reasons}` where `lane` is
 the rejected lane's bounded identifier and `reasons` its recorded
 `reason_codes` under the same dedup/bound/cap rules (`null` when
-missing or all-unrecognizable, `[]` when recorded empty). A missing
+missing or all-unrecognizable, `[]` when recorded empty) — and
+`views` the recorded `ranking_inputs` snapshot keyed by bounded lane
+id, each entry `{empty_rate, yield_rate, latency_s, cost_class,
+posture, utilization}` under the bounded field shapes (`utilization`
+the derived running/max(1, target) ratio the market's own ranking
+sort reads, `null` when either figure is unrecorded or malformed;
+`views` itself `null` when the
+row carried no ranking_inputs record). The join also sets
+`market_view` — the `views` entry for the outcome's standing lane,
+`{lane, ...view}` — only when a decision resolved, the outcome
+recorded a lane and that lane's entry parsed; every field stays
+`null` individually when unrecorded. A missing
 field stays `null`;
 a non-array or all-unrecognizable `reason_codes` reads as unrecorded
 (`null`), while a recorded empty list stays `[]`; a `rejected_lanes`
