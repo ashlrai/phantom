@@ -180,8 +180,12 @@ function expiredRejoinHints(getState: () => NodesState | null, out: Record<strin
     const rec = state?.nodes.find(r => r.nodeId === nodeId);
     // nodeProfile's exact projection — a record the snapshot cannot find
     // degrades to the generic rejoin hint rather than failing the report.
+    // slotsBound is the join/rejoin --slots the profile advertised; the live
+    // `slots` is the measured-capped effective bound, so restoring it would
+    // pin a beat sample's number (a hold's zero included) as if the operator
+    // had chosen it — checkedProfile writes profile.slots back into both.
     const profile = rec === undefined ? null : { owners: [...(rec.owners ?? [])], caps: [...(rec.caps ?? [])],
-      ...(rec.slots === undefined ? {} : { slots: rec.slots }) };
+      ...(rec.slotsBound === undefined ? {} : { slots: rec.slotsBound }) };
     // The standalone keep-alive is `join --watch`: a bare join's session dies
     // 30 s after its last beat, so the hint that restores "Phantom running"
     // must also hold the session. This view only renders for the local store —

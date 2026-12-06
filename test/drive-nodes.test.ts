@@ -2439,6 +2439,38 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).not.toContain('rejoin:');
     } finally { vi.restoreAllMocks(); }
   });
+  it('status rejoin hints restore the joined --slots bound, not a measured beat sample', async () => {
+    const { deps, nodes, lines, advance } = harness();
+    try {
+      // 'old' joined --slots 4; 'new' joined unbounded. A measured capacity
+      // beat then advertises what each machine can really run — a memory
+      // hold on 'old' (slots 0) and a 3-slot offer on 'new' — moving the
+      // live `slots` away from the durable bound the rejoin must restore.
+      const oldJoin = executeNodeFleet('join', ['--node', 'old', '--owner', 'acme', '--slots', '4'], nodes());
+      const newJoin = executeNodeFleet('join', ['--node', 'new', '--owner', 'acme'], nodes());
+      const sample = (hostId: string, slots: number, held: string | null) => JSON.stringify(
+        { hostId, ramBytes: 17_179_869_184, slots, held, sampledAtMs: 1_000_000 });
+      executeNodeFleet('beat', ['--node', 'old', '--session', String(oldJoin['session']),
+        '--capacity', sample('old.local', 0, 'memory-pressure')], nodes());
+      executeNodeFleet('beat', ['--node', 'new', '--session', String(newJoin['session']),
+        '--capacity', sample('new.local', 3, null)], nodes());
+      advance(31_000);
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      const out = last(lines);
+      // The status line still reports each node's live effective slots — the
+      // hold's zero and the measured three — but the rejoin command restores
+      // the profile join advertised: the operator's --slots 4, and no --slots
+      // at all for the unbounded join. A sample's number must never be pinned
+      // as if the operator had chosen it.
+      expect(out).toContain('node old expired');
+      expect(out).toContain('slots=0');
+      expect(out).toContain('rejoin: phm node join --node old --owner acme --slots 4 --watch');
+      expect(out).toContain('node new expired');
+      expect(out).toContain('rejoin: phm node join --node new --owner acme --watch');
+      expect(out).not.toContain('rejoin: phm node join --node new --owner acme --slots');
+      expect(out).not.toContain('rejoin: phm node join --node old --owner acme --slots 0');
+    } finally { vi.restoreAllMocks(); }
+  });
   it('an empty pull names this node\'s own hold in plain words', async () => {
     const { deps, nodes, lines } = harness();
     try {
