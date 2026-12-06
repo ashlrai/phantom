@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'smol-toml';
-import { droppedJoinLanes, initOrg, joinDeliveryDestination, joinDeliveryNote, joinOrg, loadOrg, parseQueue, planOrg, readJoins, validateOrg, type JoinRecord } from '../src/core/org/org.js';
+import { droppedJoinLanes, initOrg, joinDeliveryDestination, joinDeliveryNote, joinOrg, joinRecordPath, leaveOrg, loadOrg, parseQueue, planOrg, readJoins, validateOrg, type JoinRecord } from '../src/core/org/org.js';
 import { cmdOrg } from '../src/cli/org.js';
 import { buildResourceView } from '../src/core/fabric/resource-view.js';
 
@@ -277,6 +277,64 @@ describe('join', () => {
     expect(leaderOther).toContain('Already counted on this machine');
     expect(leaderOther).toContain('mason-mac');
     expect(leaderOther).not.toContain('mason-laptop (mason-laptop.local)');
+  });
+});
+
+describe('leave', () => {
+  const org = () => validateOrg(example());
+
+  it('removes the machine\'s record and reports the lanes it opted into', () => {
+    const dir = tmp();
+    joinOrg(org(), { member: 'mason-wyatt', machine: 'mason-mac', optIn: [{ lane: 'claude', share: 40 }, { lane: 'codex-personal' }] }, { dir });
+    expect(readJoins(dir)).toHaveLength(1);
+    const r = leaveOrg({ member: 'mason-wyatt', machine: 'mason-mac' }, { dir });
+    expect(r.left).toBe(true);
+    expect(r.member).toBe('mason-wyatt');
+    expect(r.machine).toBe('mason-mac');
+    expect(r.lanes).toEqual([{ lane: 'claude', share: 40 }, { lane: 'codex-personal', share: 100 }]);
+    expect(readJoins(dir)).toHaveLength(0);
+    expect(existsSync(joinRecordPath('mason-wyatt', 'mason-mac', dir))).toBe(false);
+  });
+
+  it('is a no-op, not a failure, when this computer holds no record', () => {
+    const dir = tmp();
+    const r = leaveOrg({ member: 'mason-wyatt', machine: 'mason-mac' }, { dir });
+    expect(r.left).toBe(false);
+    expect(r.lanes).toEqual([]);
+    expect(r.recordFile).toBe(joinRecordPath('mason-wyatt', 'mason-mac', dir));
+  });
+
+  it('removes a record org.toml no longer declares — the stale opt-in still counts', () => {
+    const dir = tmp();
+    // planOrg matches joins by member id alone, so a record copied here for a
+    // member the file dropped still feeds budgets; leave is the only CLI that
+    // removes it, so it must not require the pair to be declared.
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(joinRecordPath('ghost', 'mac', dir), JSON.stringify({
+      v: 1, member: 'ghost', machine: 'mac', joinedAt: '2026-11-09T00:00:00.000Z',
+      lanes: [{ lane: 'claude', share: 50 }] }));
+    const r = leaveOrg({ member: 'ghost', machine: 'mac' }, { dir });
+    expect(r.left).toBe(true);
+    expect(r.lanes).toEqual([{ lane: 'claude', share: 50 }]);
+    expect(readJoins(dir)).toHaveLength(0);
+  });
+
+  it('still removes a malformed record, reporting no lanes', () => {
+    const dir = tmp();
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(joinRecordPath('mason-wyatt', 'mason-mac', dir), '{not json');
+    const r = leaveOrg({ member: 'mason-wyatt', machine: 'mason-mac' }, { dir });
+    expect(r.left).toBe(true);
+    expect(r.lanes).toEqual([]);
+    expect(existsSync(joinRecordPath('mason-wyatt', 'mason-mac', dir))).toBe(false);
+  });
+
+  it('refuses ids that could escape the joins directory', () => {
+    const dir = tmp();
+    expect(() => leaveOrg({ member: '../x', machine: 'mac' }, { dir })).toThrow(/member id/);
+    expect(() => leaveOrg({ member: 'mason-wyatt', machine: 'a/b' }, { dir })).toThrow(/machine id/);
+    expect(() => leaveOrg({ member: 'Bad', machine: 'mac' }, { dir })).toThrow(/member id/);
+    expect(() => leaveOrg({ member: 'mason-wyatt', machine: 'MAC' }, { dir })).toThrow(/machine id/);
   });
 });
 
@@ -1288,6 +1346,59 @@ describe('cmdOrg', () => {
     const reply = JSON.parse(logs.pop()!);
     expect(reply.record.lanes).toEqual([{ lane: 'codex-personal', share: 10 }]);
     expect(reply.droppedLanes).toEqual([]);
+    vi.unstubAllEnvs();
+  });
+
+  it('leave removes this computer\'s opt-in so show and plan stop counting it', async () => {
+    const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s) => { logs.push(String(s)); });
+    const file = 'docs/examples/org.toml';
+    expect(await cmdOrg(['join', '--file', file, '--member', 'mason-scofield', '--machine', 'sco-mac', '--lane', 'codex-personal=20', '--json'])).toBe(0);
+    logs.pop();
+    expect(await cmdOrg(['show', '--file', file])).toBe(0);
+    expect(logs.pop()!).toContain('opted in on sco-mac');
+    // The revoke: the record file is gone and the lane reads not opted in.
+    expect(await cmdOrg(['leave', '--member', 'mason-scofield', '--machine', 'sco-mac', '--json'])).toBe(0);
+    const left = JSON.parse(logs.pop()!);
+    expect(left).toMatchObject({ schema: 'org.leave.v1', member: 'mason-scofield', machine: 'sco-mac', left: true });
+    expect(left.lanes).toEqual([{ lane: 'codex-personal', share: 20 }]);
+    expect(left.next).toContain('phm org join --member mason-scofield --machine sco-mac --lane codex-personal=20');
+    expect(existsSync(joinRecordPath('mason-scofield', 'sco-mac', join(home, 'org', 'joins')))).toBe(false);
+    expect(await cmdOrg(['show', '--file', file])).toBe(0);
+    expect(logs.pop()!).toContain('not opted in');
+    // Leaving again is a no-op, not a failure — and names no rejoin.
+    expect(await cmdOrg(['leave', '--member', 'mason-scofield', '--machine', 'sco-mac', '--json'])).toBe(0);
+    expect(JSON.parse(logs.pop()!)).toMatchObject({ left: false, lanes: [] });
+    vi.unstubAllEnvs();
+  });
+
+  it('leave works without org.toml and names the held records when args are missing', async () => {
+    const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s) => { logs.push(String(s)); });
+    const errs: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((s) => { errs.push(String(s)); });
+    // Seed a record directly: no org.toml exists, and leave must still revoke it.
+    const dir = join(home, 'org', 'joins');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(joinRecordPath('bob', 'mac2', dir), JSON.stringify({
+      v: 1, member: 'bob', machine: 'mac2', joinedAt: '2026-11-09T00:00:00.000Z',
+      lanes: [{ lane: 'codex', share: 25 }] }));
+    expect(await cmdOrg(['leave', '--member', 'bob', '--machine', 'mac2', '--json'])).toBe(0);
+    expect(JSON.parse(logs.pop()!)).toMatchObject({ left: true, lanes: [{ lane: 'codex', share: 25 }] });
+    expect(existsSync(joinRecordPath('bob', 'mac2', dir))).toBe(false);
+    // A missing flag lists the records this computer actually holds.
+    writeFileSync(joinRecordPath('bob', 'mac2', dir), JSON.stringify({
+      v: 1, member: 'bob', machine: 'mac2', joinedAt: '2026-11-09T00:00:00.000Z', lanes: [] }));
+    expect(await cmdOrg(['leave', '--member', 'bob', '--json'])).toBe(1);
+    const failure = JSON.parse(logs.pop()!);
+    expect(failure).toMatchObject({ schema: 'org.error.v1', command: 'leave', error: { code: 'rejected' } });
+    expect(failure.error.message).toContain('leave needs --machine');
+    expect(failure.error.message).toContain('bob.mac2');
+    // Unsafe ids are refused before any path is built.
+    expect(await cmdOrg(['leave', '--member', '../x', '--machine', 'mac2', '--json'])).toBe(1);
+    expect(JSON.parse(logs.pop()!).error.message).toContain('member id');
     vi.unstubAllEnvs();
   });
 });

@@ -8,6 +8,7 @@ import {
   joinOrg,
   joinRecordPath,
   joinsDir,
+  leaveOrg,
   loadOrg,
   loadQueue,
   openJoinLanes,
@@ -22,7 +23,7 @@ import {
 } from '../core/org/org.js';
 
 const ORG_USAGE = `Usage: phm org [--json] [--text] [--minutes N]
-       phm org <show|join|plan|init> [--file <org.toml>] [--json]
+       phm org <show|join|plan|init|leave> [--file <org.toml>] [--json]
   (no verb)                     The live organization as a fleet.org.v1 JSON tree: the leader, its planners (executor,
                                 Core orchestrator, main guardian, comms), each lane, each job with tier, age and goal.
                                 Every node has a provider, a model, a state (running, idle, held, done, unknown) and what it
@@ -50,6 +51,12 @@ const ORG_USAGE = `Usage: phm org [--json] [--text] [--minutes N]
                                 can assign nothing. Refuses to overwrite an existing file. Add
                                 members, agents and lanes by editing the file; nothing is sent
                                 and no auth is read.
+  leave --member <id> --machine <id>
+                                Run on the computer holding the join record (or the leader's, for a
+                                copied one). Removes this computer's <member>.<machine>.json opt-in so
+                                phm org show/plan here stop counting it; works without org.toml. If
+                                the record was already delivered to another joins directory, run the same
+                                leave there too. Re-joining later starts a fresh record.
 Default file: ~/.ashlr/org.toml (create one with init, or use a copy of the leader's file). Guide: docs/AGENT-NETWORK.md#team-org
 
   With --json every failure prints {"schema":"org.error.v1","command","error":{"code","message"}}
@@ -212,7 +219,7 @@ export async function cmdOrg(argv: string[]): Promise<number> {
   try {
     file = one(args, '--file') ?? orgFile();
     const [sub, ...rest] = args;
-    if (sub !== 'show' && sub !== 'join' && sub !== 'plan' && sub !== 'init') {
+    if (sub !== 'show' && sub !== 'join' && sub !== 'plan' && sub !== 'init' && sub !== 'leave') {
       return orgUsage(json, 'org', typeof sub === 'string' && !sub.startsWith('-') ? `Unknown org command '${sub}'` : undefined);
     }
     command = sub;
@@ -239,6 +246,35 @@ export async function cmdOrg(argv: string[]): Promise<number> {
       // get the runnable command instead of having to re-run in text mode.
       return print({ schema: 'org.init.v1', file: r.file, leader: r.org.leader, member: m.id, machine: m.machines[0]!.id, lanes: m.contributions, agents: m.agents, next: joinHint },
         `Wrote ${r.file}: ${r.org.leader} leads ${m.name} on ${m.machines[0]!.id} with lanes ${laneText}${agentText}.\nEdit the file to add members, agents and lanes. Each machine opts in with:\n  ${joinHint}\nThe leader plans with: phm org plan --json`);
+    }
+    if (sub === 'leave') {
+      const member = one(rest, '--member'), machine = one(rest, '--machine');
+      noLeftovers(rest);
+      if (member === undefined || machine === undefined) {
+        // The record file is <member>.<machine>.json under this computer's joins
+        // directory, so the records it already holds are exactly the ids leave can
+        // act on — name them rather than sending a first run to org.toml for ids
+        // this verb never reads (leaveOrg works without a configured org).
+        const held = readJoins().map((j) => `${j.member}.${j.machine}`);
+        const missing = member === undefined && machine === undefined ? '--member and --machine'
+          : member === undefined ? '--member' : '--machine';
+        const hint = held.length ? ` This computer's joins directory holds: ${held.join(', ')}.` : ' This computer\'s joins directory holds no join records.';
+        throw new OrgError(`leave needs ${missing}.${hint} Run: phm org leave --member <id> --machine <id>`);
+      }
+      const r = leaveOrg({ member, machine });
+      const laneText = r.lanes.length ? ` (was opted into ${r.lanes.map((l) => `${l.lane} ${l.share}%`).join(', ')})` : '';
+      // The record is per-computer: removing this copy stops `phm org show`/`plan`
+      // run HERE from counting it, but a copy already delivered into another
+      // joins directory still counts there until the same leave runs on that
+      // computer (or the file is deleted). joinDeliveryNote names the forward
+      // copy step; leave names the reverse so a --json consumer is not left
+      // believing one removal revoked every copy.
+      const rejoin = formatOrgJoinCommand(r.member, r.machine, r.lanes);
+      const text = r.left
+        ? `${r.member} left on ${r.machine}${laneText} — removed ${r.recordFile}.\nThis removes the record on this computer only. If it was already copied into a joins directory the leader reads, run the same leave there (or delete ${r.member}.${r.machine}.json) for the org to stop counting this machine.\nRe-join later with: ${rejoin}`
+        : `No join record for ${r.member}/${r.machine} on this computer (${r.recordFile} absent) — nothing to leave.`;
+      return print({ schema: 'org.leave.v1', member: r.member, machine: r.machine, recordFile: r.recordFile, left: r.left, lanes: r.lanes,
+        ...(r.left ? { next: `Re-join later with: ${rejoin}` } : {}) }, text);
     }
     const queueFile = sub === 'plan' ? one(rest, '--queue') : undefined;
     if (sub === 'plan') noLeftovers(rest);

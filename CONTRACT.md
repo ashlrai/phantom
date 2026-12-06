@@ -3900,6 +3900,18 @@ org.toml path probed (the `--file` override when given), the same fields
 `org.plan.v1`'s `state: "not-configured"` answer exposes. A present but
 invalid or unreadable file keeps `code: "rejected"`.
 
+**Org leave.** `phm org leave --member <id> --machine <id>` revokes this
+computer's opt-in by removing the `<member>.<machine>.json` join record from
+the joins directory, so `phm org show`/`plan` run here stop counting it. It
+reads no org.toml and does not require the pair to be declared — a record for
+a member or machine the file dropped still counts and leave is the only CLI
+that removes it. `--member`/`--machine` must be org-id shaped or the record
+path could escape the joins directory. Success prints `org.leave.v1` with
+`left: true`, the removed `lanes`, `recordFile` and a `next` re-join at the
+recorded shares; no record prints `left: false` (exit 0, no `next`). Removal
+is per-computer: a copy already delivered to another joins directory keeps
+counting there until the same leave runs on that computer.
+
 **Org tree states (RQ-ORGVIEWN18BQ8).** `fleet.org.v1` gains `version: 1` and,
 on the leader, every lane and every job, `state` (`OrgState`: `running`,
 `idle`, `held`, `done`, `unknown`) and `doing` (plain words). The leader gains

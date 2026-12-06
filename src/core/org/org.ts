@@ -3,7 +3,7 @@
  * they contribute. Metadata only: no credential, mail or message content lives here or in the
  * join record, and nothing in this module sends anything or reads provider auth.
  */
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parse, stringify, TomlError } from 'smol-toml';
@@ -397,6 +397,43 @@ export function joinDeliveryNote(org: Org, record: JoinRecord, recordFile: strin
   const elsewhere = siblings.length === 0 ? '' :
     ` If the leader runs \`phm org show\`/\`phm org plan\` on a different declared machine, copy ${recordFile} into that machine's joins directory (${siblings.join(', ')}).`;
   return `Already counted on this machine: ${recordFile} sits in this computer's joins directory — \`phm org show\` and \`phm org plan\` run here see the opt-in.${elsewhere}`;
+}
+
+export interface LeaveResult {
+  member: string;
+  machine: string;
+  recordFile: string;
+  /** False when this computer's joins directory holds no record for the pair — leaving is then a no-op, not a failure. */
+  left: boolean;
+  /** The removed record's opted-in lanes, so the reply can name what stopped being contributed; empty when nothing was removed or the record was unreadable. */
+  lanes: { lane: string; share: number }[];
+}
+
+/**
+ * Revoke one member+machine's opt-in by removing its join record — the counterpart
+ * `join` has no other way to express (a re-join with fewer lanes still leaves the
+ * record, and nothing else deletes it). The record file `<member>.<machine>.json`
+ * is the source of truth for the opt-in, so leave needs only the two ids: they must
+ * parse as orgIdSchema or `joinRecordPath` could escape the joins directory. org.toml
+ * declaration is deliberately NOT required — a record copied here for a member or
+ * machine the file no longer declares still counts in `phm org show`/`plan`
+ * (`planOrg` matches joins by member id alone), and leave is the only CLI that
+ * removes it. Reading the record back before unlinking lets the reply name the lanes
+ * that stopped being contributed; a malformed record is still removed (it opts
+ * nothing in) but reports no lanes.
+ */
+export function leaveOrg(req: { member: string; machine: string }, opts: { dir?: string } = {}): LeaveResult {
+  if (!declarableOrgId(req.member)) fail(`--member must be a member id (lowercase letters, digits and dashes, like "bob").`);
+  if (!declarableOrgId(req.machine)) fail(`--machine must be a machine id (lowercase letters, digits and dashes, like "mac2").`);
+  const file = joinRecordPath(req.member, req.machine, opts.dir ?? joinsDir());
+  if (!existsSync(file)) return { member: req.member, machine: req.machine, recordFile: file, left: false, lanes: [] };
+  let lanes: { lane: string; share: number }[] = [];
+  try {
+    const parsed = orgJoinRecordSchema.safeParse(JSON.parse(readFileSync(file, 'utf8')));
+    if (parsed.success) lanes = parsed.data.lanes;
+  } catch { /* an unreadable record is still removed below; it just names no lanes */ }
+  try { unlinkSync(file); } catch { fail(`Could not remove ${file}.`); }
+  return { member: req.member, machine: req.machine, recordFile: file, left: true, lanes };
 }
 
 export interface QueueJob { id: string; title?: string; priority?: number; lane?: string; costPct?: number }
