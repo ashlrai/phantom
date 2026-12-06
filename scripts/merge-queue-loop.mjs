@@ -3,10 +3,16 @@
 //
 //   node scripts/merge-queue-loop.mjs cycle [--dry-run] [--queue PATH]
 //        [--hold-file PATH] [--state-file PATH] [--via-locus]
-//        [--events PATH] [--no-events]
+//        [--events PATH] [--no-events] [--no-resolve]
 //     One enqueue/rebase/conflict pass over the seven approved repos
 //     (src/core/drive/merge-queue-loop.ts). `gh` must already be authorized;
 //     --via-locus runs it as `locus exec -- gh`. Prints the JSON summary.
+//     A conflicting PR first gets one mechanical-resolution attempt
+//     (scripts/merge-queue-resolve.mjs → src/core/fleet/merge-queue-resolve.ts):
+//     lockfile, generated-doc and append-only changelog conflicts are merged
+//     and pushed in a throwaway worktree, so they never cost an agent lane;
+//     anything else — or any failure — falls back to the drain line exactly
+//     as before. --no-resolve skips the attempt (the pre-hook behavior).
 //     Each real cycle also appends the merge-queue state transitions it
 //     sampled to the merge-events ledger (default
 //     ~/.ashlr-runs/metrics/merge-events.jsonl, the file `phm fleet
@@ -50,11 +56,15 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const USAGE = [
-  'node scripts/merge-queue-loop.mjs cycle [--dry-run] [--queue PATH] [--hold-file PATH] [--state-file PATH] [--via-locus] [--events PATH] [--no-events]',
+  'node scripts/merge-queue-loop.mjs cycle [--dry-run] [--queue PATH] [--hold-file PATH] [--state-file PATH] [--via-locus] [--events PATH] [--no-events] [--no-resolve]',
   'node scripts/merge-queue-loop.mjs metrics --repo OWNER/NAME=CLONE_DIR ... [--ref REF] [--day YYYY-MM-DD] [--out PATH]',
 ].join('\n');
 const RUNS = join(homedir(), '.ashlr-runs');
 const GH_TIMEOUT_MS = 90_000;
+// One mechanical-resolution attempt clones (once), fetches, merges and maybe
+// pushes; generators are bounded inside the runner at 5 minutes each, so a
+// hung attempt is killed here well past the worst honest case.
+const RESOLVE_TIMEOUT_MS = 20 * 60_000;
 const REPO = /^ashlrai\/[a-z0-9][a-z0-9._-]{0,99}$/;
 
 const SNAPSHOT_QUERY = `query($name: String!, $cursor: String) {
@@ -187,6 +197,34 @@ function makeGhRest(viaLocus) {
 }
 
 /**
+ * The loop's synchronous `resolveConflict` hook, bridged to the async core
+ * through scripts/merge-queue-resolve.mjs: one child process per attempt,
+ * verdict read from its single JSON stdout line. Every failure — timeout,
+ * non-zero exit, malformed output, a 'real' verdict — maps to 'real', which
+ * is exactly the pre-hook behavior (the conflict drains to the agent lane).
+ * Bare caches and worktrees live under ~/.ashlr-runs/mergeq.
+ */
+function makeResolver(viaLocus) {
+  const script = fileURLToPath(new URL('./merge-queue-resolve.mjs', import.meta.url));
+  const root = join(RUNS, 'mergeq');
+  return (repo, pr) => {
+    try {
+      const out = execFileSync(process.execPath, [
+        script, 'resolve', '--repo', repo, '--pr', String(pr.number), '--root', root,
+        ...(viaLocus ? ['--via-locus'] : []),
+      ], {
+        encoding: 'utf8', timeout: RESOLVE_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', NO_COLOR: '1' },
+      });
+      return JSON.parse(out)?.verdict === 'resolved' ? 'resolved' : 'real';
+    } catch {
+      return 'real';
+    }
+  };
+}
+
+/**
  * One bounded merge-retry sweep over the merge-events ledger: invokes the
  * same `phm fleet merge-retry` command the CLI exposes, so dropped
  * auto-merges attributed to a transient queue failure are re-armed through
@@ -296,7 +334,7 @@ export function readSnapshot(gh, repo, claims = []) {
 
 async function cycle(args) {
   const flags = parseFlags(args, {
-    '--dry-run': 'bool', '--via-locus': 'bool', '--no-events': 'bool',
+    '--dry-run': 'bool', '--via-locus': 'bool', '--no-events': 'bool', '--no-resolve': 'bool',
     '--queue': 'value', '--hold-file': 'value', '--state-file': 'value', '--events': 'value',
   });
   const queue = resolve(flags['--queue'] ?? join(RUNS, 'queue', 'router-queue.md'));
@@ -319,6 +357,9 @@ async function cycle(args) {
     enqueue: (repo, pr) => enqueueMergeQueuePr(gh, repo, pr),
     dequeue: (repo, pr) => dequeueMergeQueuePr(gh, repo, pr),
     updateBranch: (_repo, pr) => ensureOk(run(UPDATE, pr)),
+    // Mechanical conflict resolution before the drain lane; --no-resolve
+    // (or a dry run, which never reaches the hook) keeps the old behavior.
+    ...(flags['--no-resolve'] === true ? {} : { resolveConflict: makeResolver(flags['--via-locus'] === true) }),
     readQueueIds: () => readQueueIds(queue),
     appendQueueLine: (line) => {
       mkdirSync(dirname(queue), { recursive: true, mode: 0o700 });
