@@ -558,6 +558,31 @@ per-resource pool both blend every model a lane ran into one figure.
 Cells sort by jobs descending then lane/model and cap at 200; the
 block covers the whole retained window, not just the `--limit` page,
 and stays empty when no retained outcome carried a recorded model.
+The report's `lanes` block is the same rollup for the recorded
+executor lane: `foldLaneOutcomes`
+(`src/core/router/lane-outcomes.ts`) tallies every retained-window
+outcome per recorded `lane` — the jobs.jsonl `lane` cell or its
+`pool`/`arm` dialect alias the outcome fold resolved — reporting the
+same jobs, resolved, held, reverted, held-merge rate, CI first-pass
+rate, mean `cost_usd` and mean `wall_s` figures, plus the recorded
+empty-finish verdict. The lane is the fleet's primary routing
+dimension — the dispatch claim picks the executor and every routing
+label (sublane, ab, arm, lane_hint/lane_override, the market's
+preferred/chosen lanes) hangs off it — so this is the per-lane
+outcome verdict the per-job `lane=` label, the `models` block's
+(lane, model) split, the launch-window lane-yield weight
+(`lanes.yield.v1`'s last-50-launches merge yield feeding the
+admission ranker), the lane-yield empty-rate verdict, `phm lanes
+health`'s operational tallies, the weight fold's (work_class, lane)
+proposals and lane-auto-score's fused index cannot show: which lanes
+actually produce held merges, first-pass CI and diffs at what cost
+and wall over the whole retained window — pooling every recorded
+outcome for the lane even when its model, tier, repo or class stayed
+unrecorded — and which lanes keep finishing empty while the market
+keeps routing them work. Cells sort by jobs descending then lane and
+cap at 64; the block covers the whole retained window, not just the
+`--limit` page, and stays empty when no retained outcome carried a
+recorded lane.
 The report's `tiers` block is the same rollup for the recorded queue
 tier: `foldTierOutcomes` (`src/core/router/tier-outcomes.ts`) tallies
 every retained-window outcome per recorded `tier` — an outcome joins a

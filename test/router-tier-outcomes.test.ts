@@ -194,8 +194,10 @@ describe('router outcomes tiers block', () => {
       'tier=fast jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown',
     ]);
     // Tier lines precede the per-job outcome rows and follow the model
-    // lines; the merge_signals and wall_times blocks may render between them and the rows.
-    const modelLines = lines.filter((l) => l.startsWith('lane='));
+    // and lane lines; the merge_signals and wall_times blocks may render
+    // between them and the rows. Model cells are the 'lane=' lines
+    // carrying a ' model=' token — the lanes block's own lines do not.
+    const modelLines = lines.filter((l) => l.startsWith('lane=') && l.includes(' model='));
     expect(lines.indexOf(tierLines[0]!)).toBeGreaterThan(lines.indexOf(modelLines[modelLines.length - 1] ?? ''));
     expect(lines[lines.indexOf(tierLines[0]!) + 1]).toBe(tierLines[1]);
     const afterTiers = lines.slice(lines.indexOf(tierLines[1]!) + 1);
