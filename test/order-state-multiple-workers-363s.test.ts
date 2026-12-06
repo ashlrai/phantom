@@ -1,10 +1,11 @@
 /** RQ-PHX-ORDERMULTIJOBLIVE363S: an order with several dispatched jobs must
  * report the job that is actually executing. A published (stopped) sibling
  * used to outrank a launched live sibling in mostAdvancedJob, so the order
- * read ASSIGNED while a worker was really running. orderEvidence now keeps
- * valid merged-artifact precedence, otherwise takes live evidence from any
- * eligible launched/published job — owner and claim receipt bound to that
- * same job — and falls back to mostAdvancedJob when nothing is live.
+ * read ASSIGNED while a worker was really running. Verification requires
+ * merged pull artifacts for every job. While work remains, live evidence
+ * comes from an eligible launched or published job and uses its owner and
+ * claim receipt. Without live evidence, the most advanced unfinished job
+ * supplies the claim.
  *
  * Every read goes through the real cmdFleetOrderState with injected trace,
  * clock and live-snapshot readers only: no process is spawned, no
@@ -98,14 +99,14 @@ describe('order-state with multiple dispatched jobs', () => {
     expect(q.missing).toContain('durable claim receipt');
   });
 
-  it('a valid merged pull url still verifies ahead of live siblings', async () => {
+  it('a partially merged order with a live sibling reads RUNNING', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const t = trace([job(LIVE, 'launched', 'devin'), job(PUB, 'published', 'claude'), job(MERGED, 'merged', 'devin', PR_URL)]);
     expect(await run(t, async () => snapshot([LIVE]))).toBe(0);
     const o = order0(log);
-    expect(o.state).toBe('VERIFIED');
-    expect(o.asOf).toBe(GENERATED);
-    expect(o.evidenceSource).toBe('order-trace');
+    expect(o.state).toBe('RUNNING');
+    expect(o.asOf).toBe(LIVE_AT);
+    expect(o.evidenceSource).toBe(`live-worker ${LIVE}`);
     expect(o.pr).toBe(PR_URL);
   });
 
