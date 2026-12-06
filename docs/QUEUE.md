@@ -1052,9 +1052,18 @@ added to the default branch's GitHub merge queue (`gh pr merge --auto` with
 required check on the merge group. A BEHIND PR gets `updatePullRequestBranch`
 with the MERGE method (a base merge commit, never a rewrite or force-push) only
 where it helps: in a repo without a merge queue, or when its head reports no
-checks at all; the queue tests against the latest base itself. A conflicting PR gets one fix-forward line per head
+checks at all; the queue tests against the latest base itself. A conflicting PR first gets one mechanical-resolution
+attempt (`scripts/merge-queue-resolve.mjs` →
+[`merge-queue-resolve.ts`](../src/core/fleet/merge-queue-resolve.ts) over
+[`conflict-resolve.ts`](../src/core/fleet/conflict-resolve.ts)): the PR head is
+checked out in a throwaway worktree off a bare cache under
+`~/.ashlr-runs/mergeq`, lockfile/generated-doc/changelog conflicts are resolved
+and the merge commit is pushed to the same-repo head branch (fast-forward
+only). Every doubt — a real conflict path, a fork head, a moved head, any git
+or push failure — falls back to the agent lane. Only what stays conflicting
+gets one fix-forward line per head
 under the same `RQ-DRAIN-<repo>-<pr>-<sha7>` id refix-loop uses, so the two
-never double-append. Red checks stay with refix-loop. Repos without a merge
+never double-append; `--no-resolve` skips the attempt. Red checks stay with refix-loop. Repos without a merge
 queue are never auto-enqueued, and PRs touching Security-pinned paths (or with
 a truncated file list) are reported as `pinned`, not enqueued. Each action is
 written ahead, spaced 15 minutes apart, capped at 3 per PR per 24 h and 20
