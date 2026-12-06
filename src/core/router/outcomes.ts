@@ -11,6 +11,7 @@ import { parseEmptyTagReceipt } from '../fleet/empty-tag-receipt.js';
 import { ledgerEventTs } from '../fleet/jobs-ledger-dialect.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { prAreaLabel } from '../metrics/telemetry.js';
+import { foldRouteDecisionWorkClasses, recordedWorkClass } from './market-work-class.js';
 
 // Read-only recorded job outcomes from the newest ROUTER_OUTCOME_LEDGER_LIMIT
 // bytes of <runs>/metrics/jobs.jsonl, joined with the per-call spend ledger
@@ -3346,52 +3347,11 @@ export function foldSpendCalls(text: string, asOfMs = Infinity): Map<string, Job
   return jobs;
 }
 
-/** work_class joins only values shaped like the route identifiers weight proposals group on. */
-const WORK_CLASS_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-
-function recordedWorkClass(value: unknown): string | null {
-  return typeof value === 'string' && WORK_CLASS_ID.test(value) && value.toLowerCase() !== 'unknown'
-    ? value : null;
-}
-
-/**
- * Folds work-market.jsonl route_decision rows into each job's latest recorded
- * decision's work_class. The dispatcher re-decides every waiting job each tick, so rows
- * collapse to the newest timestamp per job — the same latest-decision rule
- * the unfed report applies. Only work-market.v1 route_decision rows with a
- * bounded job id and a finite epoch-seconds ts compete. If the winning row
- * lacks a route-identifier-shaped work_class, or receipts at that timestamp
- * disagree on the class, the job stays unclassified. The class is
- * the market's own classification of the job (declared or derived from its
- * requirements), recorded whether or not a lane was chosen.
- */
-export function foldRouteDecisionWorkClasses(text: string, throughEpochSeconds = Infinity): Map<string, string> {
-  const latest = new Map<string, { workClass: string | null; ts: number }>();
-  for (const line of text.split('\n')) {
-    // Cheap prefilter: route decisions are the bulk of the file.
-    if (!line.includes('"route_decision"')) continue;
-    const row = parseJsonObjectLine(line);
-    if (row === null) continue;
-    if (row['schema'] !== 'work-market.v1' || row['event'] !== 'route_decision') continue;
-    const job = row['job'];
-    if (typeof job !== 'string' || job.length === 0 || job.length > 200) continue;
-    const ts = row['ts'];
-    if (typeof ts !== 'number' || !Number.isFinite(ts) || ts > throughEpochSeconds) continue;
-    const prev = latest.get(job);
-    if (prev !== undefined && prev.ts > ts) continue;
-    const workClass = recordedWorkClass(row['work_class']);
-    if (prev?.ts === ts) {
-      if (prev.workClass !== workClass) prev.workClass = null;
-    } else {
-      latest.set(job, { workClass, ts });
-    }
-  }
-  const classes = new Map<string, string>();
-  for (const [job, { workClass }] of latest) {
-    if (workClass !== null) classes.set(job, workClass);
-  }
-  return classes;
-}
+// foldRouteDecisionWorkClasses lives in ./market-work-class.js — a leaf
+// module report builders outside the router outcomes closure (the fleet
+// eval report's byWorkClass rollup) can import without pulling this file's
+// dependency graph. Re-exported here for existing callers.
+export { foldRouteDecisionWorkClasses };
 
 /**
  * One rejected lane inside a route_decision's `rejected_lanes` record —

@@ -24,6 +24,7 @@ const NOW = Date.parse('2026-11-07T12:00:00Z');
 const FIXTURES = join(__dirname, 'fixtures', 'fleet-eval-report');
 const jobsFixture = () => readFile(join(FIXTURES, 'jobs.jsonl'), 'utf8');
 const prsFixture = () => readFile(join(FIXTURES, 'prs.json'), 'utf8');
+const marketFixture = () => readFile(join(FIXTURES, 'work-market.jsonl'), 'utf8');
 
 const observations = (rows: EvalObservationRow[]): NonNullable<Parameters<typeof buildFleetEvalReport>[0]['observations']> =>
   ({ sourceState: 'healthy', rows });
@@ -80,6 +81,7 @@ const lane = (report: FleetEvalReport, name: string) => report.byLane.find((g) =
 const tier = (report: FleetEvalReport, name: string) => report.byTier.find((g) => g.name === name);
 const repo = (report: FleetEvalReport, name: string) => report.byRepo.find((g) => g.name === name);
 const model = (report: FleetEvalReport, name: string) => report.byModel.find((g) => g.name === name);
+const workClass = (report: FleetEvalReport, name: string) => report.byWorkClass.find((g) => g.name === name);
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
@@ -429,6 +431,60 @@ describe('buildFleetEvalReport', () => {
     const empty = await build({ communitySeats: seatsRead({ seats: [], coverage: null }) });
     expect(empty.communitySeats).toMatchObject({ seats: [], coverage: null });
   });
+
+  it('rolls post-merge durability up by the market-recorded work_class', async () => {
+    const report = await build({ marketText: await marketFixture() });
+    expect(report.sources.market).toEqual({ state: 'healthy', truncated: false, classifiedJobs: 6 });
+    // Per-PR class joins through the producing job's newest in-bound
+    // route_decision; gh-only merges and the classless RQ-F stay null.
+    expect(pr(report, '/pull/100')).toMatchObject({ jobId: 'RQ-A', workClass: 'judgment' });
+    expect(pr(report, '/pull/101')).toMatchObject({ jobId: 'RQ-B', workClass: 'judgment' });
+    expect(pr(report, '/pull/50')).toMatchObject({ jobId: 'RQ-C', workClass: 'bulk' });
+    expect(pr(report, '/pull/103')).toMatchObject({ jobId: 'RQ-E', workClass: 'bulk' });
+    expect(pr(report, '/pull/9')).toMatchObject({ jobId: 'RQ-F', workClass: null });
+    expect(pr(report, '/pull/104')).toMatchObject({ jobId: null, workClass: null });
+    // RQ-A's older 'bulk' decision lost to the newer 'judgment' receipt;
+    // RQ-E's post-window 'standard' receipt (ts after untilMs) never applied.
+    expect(report.byWorkClass.map((g) => g.name)).toEqual(['bulk', 'judgment', 'standard', 'unattributed']);
+    expect(workClass(report, 'judgment')).toMatchObject({
+      launched: 2, finished: 2, failedFinishes: 1, published: 2,
+      merged: 2, reverted: 1, followedUp: 1, pending: 0, unobserved: 0,
+    });
+    expect(workClass(report, 'judgment')!.durability).toMatchObject({ resolved: 2, rate: 0 });
+    expect(workClass(report, 'bulk')).toMatchObject({
+      launched: 2, finished: 0, published: 2,
+      merged: 2, regressed: 1, pending: 1,
+    });
+    expect(workClass(report, 'bulk')!.durability).toMatchObject({ resolved: 1, rate: 0 });
+    // RQ-D closed without merging: its class sees the activity flow but
+    // no merge evidence.
+    expect(workClass(report, 'standard')).toMatchObject({
+      launched: 1, finished: 1, emptyFinishes: 1, published: 1, closed: 1, merged: 0,
+    });
+    expect(workClass(report, 'unattributed')).toMatchObject({
+      launched: 1, published: 1, merged: 1, unobserved: 1,
+    });
+    expect(workClass(report, 'unattributed')!.durability.rate).toBeNull();
+    // The class dimension ranks beside lane/tier/model on resolved merges.
+    expect(report.ranked.filter((r) => r.kind === 'work-class').map((r) => r.name).sort()).toEqual(['bulk', 'judgment']);
+    const text = formatFleetEvalReport(report);
+    expect(text).toContain('By work class:');
+    expect(text).toContain('judgment: 2 merged');
+    expect(text).toContain('market healthy');
+  });
+
+  it('reports the market source honestly when the journal is absent or skipped', async () => {
+    const missing = await build({ marketText: null });
+    expect(missing.sources.market).toEqual({ state: 'missing', truncated: false, classifiedJobs: 0 });
+    expect(missing.byWorkClass.map((g) => g.name)).toEqual(['unattributed']);
+    expect(missing.byWorkClass[0]).toMatchObject({ launched: 6, published: 6, merged: 5 });
+    const unreported = await build();
+    expect(unreported.sources.market).toEqual({ state: 'unreported', truncated: false, classifiedJobs: 0 });
+    expect(unreported.pullRequests.every((p) => p.workClass === null)).toBe(true);
+    const tail = await build({ marketText: { text: await marketFixture(), truncated: true } });
+    expect(tail.sources.market).toEqual({ state: 'healthy', truncated: true, classifiedJobs: 6 });
+    expect(formatFleetEvalReport(tail)).toContain('market healthy (truncated)');
+  });
 });
 
 describe('formatFleetEvalReport', () => {
@@ -646,5 +702,50 @@ describe('cmdFleetEvalReport', () => {
     // Human output names the bounded window.
     expect(await cmdFleetEvalReport(['--jobs', file], deps)).toBe(0);
     expect(String(out.mock.lastCall![0])).toContain('jobs healthy (truncated)');
+  });
+
+  it('reads the work-market journal beside --jobs, honors --market and --no-market', async () => {
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const marketPath = join(homedir(), '.ashlr-runs', 'metrics', 'work-market.jsonl');
+    const deps = {
+      read: async (path: string) => {
+        if (path === join(homedir(), '.ashlr-runs', 'metrics', 'jobs.jsonl')) return jobsFixture();
+        if (path === marketPath) return marketFixture();
+        if (path === 'market.jsonl') return marketFixture();
+        return null;
+      },
+      observations: () => ({ sourceState: 'healthy', observations: [] }) as unknown as PostMergeObservationReadResult,
+      now: () => NOW,
+    };
+    // Default: work-market.jsonl beside the jobs ledger feeds byWorkClass.
+    expect(await cmdFleetEvalReport(['--json'], deps)).toBe(0);
+    const report = JSON.parse(String(out.mock.calls[0]![0])) as FleetEvalReport;
+    expect(report.sources.market).toEqual({ state: 'healthy', truncated: false, classifiedJobs: 6 });
+    expect(report.byWorkClass.map((g) => g.name)).toEqual(['bulk', 'judgment', 'standard', 'unattributed']);
+    // --market overrides the path.
+    expect(await cmdFleetEvalReport(['--json', '--market', 'market.jsonl'], deps)).toBe(0);
+    const overridden = JSON.parse(String(out.mock.lastCall![0])) as FleetEvalReport;
+    expect(overridden.sources.market.state).toBe('healthy');
+    // --no-market skips the read: 'unreported', never 'missing'.
+    expect(await cmdFleetEvalReport(['--json', '--no-market'], deps)).toBe(0);
+    const skipped = JSON.parse(String(out.mock.lastCall![0])) as FleetEvalReport;
+    expect(skipped.sources.market).toEqual({ state: 'unreported', truncated: false, classifiedJobs: 0 });
+    expect(skipped.byWorkClass.map((g) => g.name)).toEqual(['unattributed']);
+    // A --jobs sibling default: the market read follows the jobs directory.
+    const seen: string[] = [];
+    const siblingDeps = {
+      ...deps,
+      read: async (path: string) => {
+        seen.push(path);
+        if (path === '/tmp/queue/jobs.jsonl') return jobsFixture();
+        if (path === '/tmp/queue/work-market.jsonl') return marketFixture();
+        return deps.read(path);
+      },
+    };
+    expect(await cmdFleetEvalReport(['--json', '--jobs', '/tmp/queue/jobs.jsonl'], siblingDeps)).toBe(0);
+    expect(seen).toContain('/tmp/queue/work-market.jsonl');
+    const sibling = JSON.parse(String(out.mock.lastCall![0])) as FleetEvalReport;
+    expect(sibling.sources.market.state).toBe('healthy');
   });
 });

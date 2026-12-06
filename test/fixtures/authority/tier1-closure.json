@@ -2060,6 +2060,7 @@
     "src/core/router-gateway/server.ts",
     "src/core/router/batch-area-outcomes.ts",
     "src/core/router/lane-auto-score.ts",
+    "src/core/router/market-work-class.ts",
     "src/core/router/outcomes.ts",
     "src/core/router/shadow-policy.ts",
     "src/core/router/typed-decisions.ts",

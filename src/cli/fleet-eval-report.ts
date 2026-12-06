@@ -3,13 +3,13 @@
  *
  * Read-only analytics (RQ-SWE3-EVALFLEET-1): folds the metrics jobs ledger,
  * an optional gh-shaped merged-PR export and the signed post-merge
- * observation ledger into per-lane/tier/model revert, follow-up,
+ * observation ledger into per-lane/tier/model/work-class revert, follow-up,
  * CI-correlation and time-to-merge rates. Never merges, routes, requeues
  * or releases credit; unknown evidence is reported, never guessed.
  */
 import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   buildFleetEvalReport,
   formatFleetEvalReport,
@@ -23,16 +23,22 @@ import { readPostMergeObservations, type PostMergeObservationReadResult } from '
 import { readLedgerTail } from '../core/router/outcomes.js';
 import { readOutsidePrCommunitySeats, type OutsidePrCommunitySeatsRead } from '../core/router/community-seats.js';
 
-const usage = `Usage: phm fleet eval-report [--jobs <file>] [--prs <file>]... [--days <n>] [--until <iso>] [--community <file>] [--no-community] [--no-observations] [--json]
+const usage = `Usage: phm fleet eval-report [--jobs <file>] [--market <file>] [--no-market] [--prs <file>]... [--days <n>] [--until <iso>] [--community <file>] [--no-community] [--no-observations] [--json]
 
 Read-only weekly "fleet IQ" report: scores every merged PR for post-merge
 durability (reverted / regressed / followed-up / stable / pending /
 unobserved) and rolls revert, follow-up, CI-correlation and time-to-merge
-rates up by lane, tier, lane+tier, repo and model. A Community seats section folds
-the outside-PR outcome journal — merged non-fleet PRs per recorded agent
-convention — as advisory context; outside PRs never enter the fleet cohort.
+rates up by lane, tier, lane+tier, repo, model and work class. A
+Community seats section folds the outside-PR outcome journal — merged
+non-fleet PRs per recorded agent convention — as advisory context;
+outside PRs never enter the fleet cohort.
 
   --jobs <file>        Metrics jobs ledger. Default: ~/.ashlr-runs/metrics/jobs.jsonl
+  --market <file>      Work-market decision journal (route_decision rows
+                       supply each job's recorded work_class for the
+                       by-work-class rollup). Default: work-market.jsonl
+                       beside the jobs ledger.
+  --no-market          Skip the work-market journal read.
   --prs <file>         gh-shaped merged-PR export; repeatable (JSON array or
                        JSONL). Adds mergeCommit joins, statusCheckRollup CI
                        evidence, and revert/overlapping-fix detection.
@@ -99,6 +105,8 @@ export interface FleetEvalReportDeps {
 interface Parsed {
   json: boolean;
   jobs?: string;
+  market: boolean;
+  marketPath?: string;
   prs: string[];
   days: number;
   until?: number;
@@ -109,7 +117,7 @@ interface Parsed {
 }
 
 function parseArgs(args: string[], allowResultsDir = false): Parsed | null {
-  const parsed: Parsed = { json: false, prs: [], days: DEFAULT_EVAL_DAYS, community: true, observations: true };
+  const parsed: Parsed = { json: false, market: true, prs: [], days: DEFAULT_EVAL_DAYS, community: true, observations: true };
   const seen = new Set<string>();
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -122,6 +130,12 @@ function parseArgs(args: string[], allowResultsDir = false): Parsed | null {
     if (arg === '--json' && !parsed.json) parsed.json = true;
     else if (arg === '--no-observations' && parsed.observations) parsed.observations = false;
     else if (arg === '--no-community' && parsed.community) parsed.community = false;
+    else if (arg === '--no-market' && parsed.market) parsed.market = false;
+    else if (arg === '--market' && parsed.marketPath === undefined) {
+      const value = take('--market');
+      if (value === null) return null;
+      parsed.marketPath = value;
+    }
     else if (arg === '--community' && parsed.communityPath === undefined) {
       const value = take('--community');
       if (value === null) return null;
@@ -202,6 +216,11 @@ async function runEvalReport(
 ): Promise<number> {
   const jobsPath = parsed.jobs ?? join(homedir(), '.ashlr-runs', 'metrics', 'jobs.jsonl');
   const jobsText = await (deps.read ?? readJobsTail)(jobsPath);
+  // The market journal defaults beside the jobs ledger so a --jobs
+  // override keeps its sibling work-market.jsonl; --no-market reports
+  // 'unreported' rather than reading anything.
+  const marketPath = parsed.marketPath ?? join(dirname(jobsPath), 'work-market.jsonl');
+  const marketText = !parsed.market ? undefined : await (deps.read ?? readJobsTail)(marketPath);
   const prsTexts: string[] = [];
   let prsUnreadable = 0;
   for (const path of parsed.prs) {
@@ -248,6 +267,7 @@ async function runEvalReport(
     windowDays: parsed.days,
     untilMs,
     communitySeats,
+    marketText,
   });
   if (prsUnreadable > 0) {
     process.stderr.write(`warning: ${prsUnreadable} --prs file(s) unreadable\n`);

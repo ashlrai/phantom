@@ -1,0 +1,9 @@
+{"schema":"work-market.v1","event":"route_decision","job":"RQ-A","ts":1793491200,"work_class":"bulk","chosen_lane":"devin"}
+{"schema":"work-market.v1","event":"route_decision","job":"RQ-A","ts":1793494800,"work_class":"judgment","chosen_lane":"devin"}
+{"schema":"work-market.v1","event":"route_decision","job":"RQ-B","ts":1793577600,"work_class":"judgment","chosen_lane":"codex"}
+{"schema":"work-market.v1","event":"route_decision","job":"RQ-C","ts":1793923200,"work_class":"bulk","chosen_lane":"devin"}
+{"schema":"work-market.v1","event":"route_decision","job":"RQ-D","ts":1793664000,"work_class":"standard","chosen_lane":"devin"}
+{"schema":"work-market.v1","event":"route_decision","job":"RQ-E","ts":1793491200,"work_class":"bulk","chosen_lane":"claude-api"}
+{"schema":"work-market.v1","event":"route_decision","job":"RQ-E","ts":1794096000,"work_class":"standard","chosen_lane":"devin"}
+{"schema":"work-market.v1","event":"route_decision","job":"RQ-OLD","ts":1793491200,"work_class":"bulk","chosen_lane":"devin"}
+{"schema":"work-market.v1","event":"posture","ts":1793491200,"lanes":{}}

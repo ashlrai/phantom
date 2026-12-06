@@ -949,7 +949,10 @@ decisions only) and `fallback_used` (job receipts). See [gates and inert status]
 `router/outcomes.ts` exports `foldRouterOutcomes(text, {passkFor?, workClassFor?, revertedPrKeys?, mergeEvents?, mergeEventsTruncated?, verdictAsOfMs?, verdictSinceMsFor?})`,
 `authorityRevertedPrKeys(evidence)`, `foldSpendCosts(text, asOfMs?)`,
 `foldSpendCalls(text, asOfMs?)`,
-`foldRouteDecisionWorkClasses(text)`, `foldRouteDecisions(text)`,
+`foldRouteDecisionWorkClasses(text)` (implemented in the dependency-free
+leaf `router/market-work-class.ts`, which report builders outside the
+outcomes closure may import directly; outcomes.ts re-exports it),
+`foldRouteDecisions(text)`,
 `foldMarketHandoffAdvisories(text)`,
 `foldEmptyTags(text, throughMs?)`, `foldMergeEvents(text)`,
 `foldMergeEventsCiFirstPass(text, {truncated?, throughMs?})`, `foldRewardSignals(text)`,
@@ -7623,9 +7626,22 @@ these lanes while retaining their measured utilization and queue counts.
 `followUpRate` use `durability.resolved` as their denominator. Per-merge
 routing and finish attribution uses the latest dated evidence at or before
 the merge. When that evidence is absent, the corresponding fields are null.
-Group rollups cover lane, tier, lane+tier, repo and model; the model
-dimension joins the same routing-row `model` field lane and tier use, with
-'unattributed' for jobs whose routing rows never recorded one.
+Group rollups cover lane, tier, lane+tier, repo, model and work_class; the
+model dimension joins the same routing-row `model` field lane and tier use,
+with 'unattributed' for jobs whose routing rows never recorded one. The
+work_class dimension joins the market-recorded class: jobs.jsonl rows never
+carry it, so the optional `marketText` input (metrics/work-market.jsonl,
+full text or bounded tail) folds route_decision rows per job through
+`foldRouteDecisionWorkClasses` with an inclusive epoch-seconds cutoff at
+`untilMs` — receipts stamped after the window end cannot supply evidence.
+Each `EvalPullRequest.workClass` and the `byWorkClass` group rows carry the
+class ('unattributed' when the job's newest in-bound decision recorded no
+usable class); windowed activity counters attribute through the same
+per-job map, and merges with no producing job never enter the dimension.
+`sources.market` reports `state` ('unreported' when the caller supplies no
+marketText, 'missing' when the ledger read came back null, else 'healthy'),
+`truncated` for a bounded tail and `classifiedJobs` for the folded class-map
+size. Ranked entries gain kind 'work-class'.
 
 Each `ci` bucket (`clean`, `failedChecks`, `jobFinishFailed`) retains its total
 `merged` count and exposes `resolved`, the number of stable or adverse
