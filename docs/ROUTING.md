@@ -896,6 +896,47 @@ only guards a pathological ledger or future vocabulary growth;
 the block covers the whole retained window, not just the
 `--limit` page, and stays empty when no retained outcome carried
 a recorded word.
+The report's `hint_blocks` block is the same rollup for the
+dispatch claim's recorded lane-hint blocking codes:
+`foldHintBlockOutcomes` (`src/core/router/hint-block-outcomes.ts`)
+tallies every retained-window outcome per distinct recorded code —
+an outcome joins a cell for each distinct code its standing claim's
+`lane_hint_blocked_by` list carries, cells overlapping by design —
+reporting jobs, `hinted` (the count of joins whose claim also
+recorded the blocked lane in `lane_hint`), resolved, held and
+reverted merges, the held-merge rate, CI first-pass rate, mean
+`cost_usd` and mean `wall_s` figures and the recorded empty-finish
+verdict, each rate over its own stated denominator. The codes are
+the market's clause-level verdict for why the job's hinted lane
+could not take it: dispatchd spreads the rejected preferred lane's
+`reason_codes` (`quota_exhausted`, `saturated`, `held`,
+`provider_backoff`, `hysteresis_*`, `cost_class_*`,
+`auth_failed_or_zero_quota`, `lower_rank` and kin) onto solo `claim`
+rows as `preferred_lane_blocked_by`, and the outcome fold keeps the
+newest claim's list under the same newest-claim-stands rule the
+lane-override pair follows. A recorded empty list stays `[]` — the
+market's own "nothing blocked it" verdict (the preferred lane was
+unknown to the market or merely outranked rather than rejected) —
+and joins no cell, as does an unrecorded field (`null`) and every
+`batch_claim`, which never carries the record. This is the
+clause-level blocking verdict no other surface shows: the per-job
+`lane_hint_blocked_by=` label answers one job at a time, the weight
+fold's `lane_blocked_known`/`lane_blocked_reasons` tally the codes
+only as per-(work_class, lane) group diagnostics inside its
+proposal evidence alongside its `lane_override_reasons` and
+`market_rejected_reasons` code tallies and `unknown_market_*`
+cohort diagnostics, and the route-journal backlog quotes the field
+inside its hunt text without joining outcomes — so which recorded
+blocking codes precede held merges and first-pass CI, which precede
+work that never resolves or still finishes empty, and whether a
+recorded block is capacity noise or a predictor of bad outcomes were
+unanswerable until now. The codes describe the job's newest
+recorded claim — a job that overrode its hint and then merged still
+tallies, so `merge_rate` is the blocked cohort's realized yield,
+correlation never a causal claim about the block. Cells sort by jobs
+descending then code and cap at 32; the block covers the whole
+retained window, not just the `--limit` page, and stays empty when
+no retained outcome's standing claim recorded a blocking code.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
