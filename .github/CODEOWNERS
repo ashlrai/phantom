@@ -1614,6 +1614,7 @@
 /test/router-merge-signal-outcomes.test.ts @masonwyatt23
 /test/router-model-outcomes.test.ts @masonwyatt23
 /test/router-node-outcomes.test.ts @masonwyatt23
+/test/router-noop-outcomes.test.ts @masonwyatt23
 /test/router-outcomes-cli.test.ts @masonwyatt23
 /test/router-passk-outcomes.test.ts @masonwyatt23
 /test/router-phase-times-outcomes.test.ts @masonwyatt23
