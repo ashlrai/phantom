@@ -1321,6 +1321,57 @@ cap at 64; the block covers the whole retained window, not
 just the `--limit` page, and stays empty when no retained
 outcome's standing decision recorded a lane refusal with a
 usable reason code.
+The report's `market_views` block is the same rollup for the
+work market's recorded per-lane view at decision time:
+`foldMarketViewOutcomes`
+(`src/core/router/market-view-outcomes.ts`) tallies every
+retained-window outcome per recorded (signal, band) pair — the
+`ranking_inputs` snapshot each `route_decision` row carried,
+joined as `market_view` for the lane that actually ran the
+job: the lane's recorded `yield_rate` and `empty_rate`
+([0, 1] fractions on the shared quartile ladder), its
+recorded `latency_s` model-latency estimate (the fleet's
+canonical seconds ladder), the derived `utilization`
+(recorded `running`/`target`, a saturation-aware ladder whose
+top band is the market's own `running >= target` verdict) and
+the recorded `cost_class`/`posture` bounded labels kept
+verbatim — reporting jobs, resolved, held and reverted merges,
+the held-merge rate, CI first-pass rate, mean `cost_usd` and
+mean `wall_s` figures, the recorded empty-finish verdict, the
+count of recorded figures for the signal (`figure_known`) and
+the exact in-band mean of that figure (`figure_mean`; label
+cells carry no figure, so `figure_known` stays 0 there). An
+outcome joins once per recorded view field — up to six cells
+per job, the same overlap rule the market_reasons and
+market_rejected folds keep. This is the market-calibration
+verdict no other surface shows: the per-job `market_view=`
+label answers one job at a time, the market_moves block tallies
+only the chosen side, the market_rejected block tallies only
+the refusal surface, the unfed report counts per-lane
+blocking and utilization fleet-wide without any outcome join,
+and the market-ranking backlog folds the same `ranking_inputs`
+into recurring-adverse lane items without touching realized
+outcomes — so whether the lane-quality and capacity readings
+the market sorted on at decision time predict the merge, CI
+and empty outcomes of the jobs that lane ran had no aggregate
+answer. The view describes the lane that ran the job at its
+newest recorded decision — decision-time market evidence about
+the executor, correlation never a causal claim that the
+reading produced the outcome; a job re-routed after the
+decision keeps the newest decision's view of its standing
+lane. Outcomes with `market_view` null — no resolved decision,
+no standing lane (unlaunched outcomes), a lane the decision
+never named, or a decision without `ranking_inputs` — and
+outcomes whose field stayed null for a given signal join no
+cell for that signal: the untallied remainder is the
+no-reading cohort, never guessed onto a band. Cells present
+signal by signal in declaration order — `yield_rate`,
+`empty_rate`, `latency_s`, `utilization`, `cost_class`,
+`posture` — numeric ladders running low to steep and label
+cells alphabetically, capped at 48; the block covers the whole
+retained window, not just the `--limit` page, and stays empty
+when no retained outcome's standing decision recorded a market
+view for the lane that ran it.
 The report's `merge_signals` block is the same rollup for the
 merge queue's own per-PR signals:
 `foldMergeSignalOutcomes` (`src/core/router/merge-signal-outcomes.ts`)
