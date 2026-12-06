@@ -184,6 +184,7 @@ describe('readUnifiedInbox sources', () => {
       sources: {
         'needs-you': { state: 'missing', pending: 0 },
         'owner-pair': { state: 'missing', pending: 0 },
+        'owner-mirror': { state: 'healthy', pending: 0 },
         'inbox-acks': { state: 'missing', pending: 0 },
         imessage: { state: 'missing', pending: 0 },
         'teammate-tasks': { state: 'missing', pending: 0 },
@@ -1921,6 +1922,113 @@ describe('owner-delivery undelivered replies in the unified inbox', () => {
       expect(inbox.sources['owner-delivery']).toEqual({ state: 'degraded', pending: 1 });
       expect(inbox.items.filter(i => i.source === 'owner-delivery')).toHaveLength(1);
     }
+  });
+});
+
+describe('readUnifiedInbox owner mirror', () => {
+  type MirrorRead = NonNullable<UnifiedInboxOptions['readOwnerMirror']>;
+  const mirrorEntry = (idempotencyKey: string, message: { id: string; channel: 'desktop' | 'telegram'; direction: 'inbound' | 'outbound'; at: string; text: string } | null) =>
+    ({ idempotencyKey, message });
+  const mirrorOk = (entries: ReturnType<typeof mirrorEntry>[]) =>
+    (): ReturnType<MirrorRead> => ({ status: 'ok', entries });
+  const readMirror = (readOwnerMirror: UnifiedInboxOptions['readOwnerMirror'], extra: Partial<UnifiedInboxOptions> = {}) =>
+    read({ readOwnerMirror, ...extra });
+
+  it('lists each owed bus mirror as a warn owner-mirror-pending item with inspect deep links', async () => {
+    const at = new Date(now - 60_000).toISOString();
+    const inbox = await readMirror(mirrorOk([
+      mirrorEntry('desktop-msg-0001', { id: 'm3', channel: 'desktop', direction: 'inbound', at, text: 'owner ping while bus was down' }),
+      mirrorEntry('reply-owner-01', { id: 'm4', channel: 'desktop', direction: 'outbound', at, text: 'leader answer while bus was down' }),
+      mirrorEntry('ghost-msg-0001', null),
+    ]));
+    expect(inbox.sources['owner-mirror']).toEqual({ state: 'healthy', pending: 3 });
+    const live = inbox.items.filter(i => i.source === 'owner-mirror' && i.severity === 'warn');
+    expect(live.map(i => i.id).sort()).toEqual(['owner-mirror:m3', 'owner-mirror:m4']);
+    expect(live.find(i => i.id === 'owner-mirror:m3')).toMatchObject({
+      kind: 'owner-mirror-pending', blocking: false,
+      title: 'Owner desktop message awaiting bus mirror',
+      since: at, expiresAt: null,
+      act: ['phm comms thread', 'phm comms status --json', 'phm agents bus status --json'],
+    });
+    expect(live.find(i => i.id === 'owner-mirror:m3')!.detail).toContain('owner ping while bus was down');
+    expect(live.find(i => i.id === 'owner-mirror:m3')!.detail).toContain('ot-desktop-msg-0001');
+    expect(live.find(i => i.id === 'owner-mirror:m4')!.title).toBe('Leader desktop reply awaiting bus mirror');
+    // A rotated key resolves no live message: the next write drops that debt
+    // unposted, so it lists once as info — never a warn for work that cannot run.
+    const stale = inbox.items.find(i => i.id === 'owner-mirror:ghost-msg-0001')!;
+    expect(stale).toMatchObject({
+      kind: 'owner-mirror-pending', severity: 'info', blocking: false,
+      title: 'Rotated owner-thread message still owes a bus mirror',
+      since: null, expiresAt: null,
+      act: ['phm comms status --json', 'phm comms thread'],
+    });
+    expect(stale.detail).toContain('drops the debt unposted');
+    for (const item of inbox.items.filter(i => i.source === 'owner-mirror')) expect(item.jobIds).toBeUndefined();
+  });
+
+  it('reports a verified-empty debt list healthy at a real zero', async () => {
+    const inbox = await readMirror(mirrorOk([]));
+    expect(inbox.sources['owner-mirror']).toEqual({ state: 'healthy', pending: 0 });
+    expect(inbox.items.filter(i => i.source === 'owner-mirror')).toHaveLength(0);
+  });
+
+  it('reports an unreadable thread unavailable — the debt set is unknown, never an empty list', async () => {
+    const inbox = await readMirror(() => ({ status: 'unavailable' }));
+    expect(inbox.sources['owner-mirror']).toEqual({ state: 'unavailable', pending: null });
+    expect(inbox.items.filter(i => i.source === 'owner-mirror')).toHaveLength(0);
+  });
+
+  it('degrades to unavailable when the read throws', async () => {
+    const inbox = await read({ readOwnerMirror: () => { throw new Error('mirror boom'); } });
+    expect(inbox.sources['owner-mirror']).toEqual({ state: 'unavailable', pending: null });
+    expect(inbox.items.filter(i => i.source === 'owner-mirror')).toHaveLength(0);
+  });
+
+  it('narrows under --source and --kind like every other source', async () => {
+    const pending = mirrorOk([mirrorEntry('desktop-msg-0001',
+      { id: 'm3', channel: 'desktop', direction: 'inbound', at: new Date(now).toISOString(), text: 'ping' })]);
+    const bySource = await readMirror(pending, { filter: { source: 'owner-mirror' } });
+    expect(bySource.items).toHaveLength(1);
+    expect(bySource.items[0]!.source).toBe('owner-mirror');
+    const byKind = await readMirror(pending, { filter: { kind: 'owner-mirror-pending' } });
+    expect(byKind.items.map(i => i.id)).toEqual(['owner-mirror:m3']);
+    // A mirror debt names no job — --job never matches it.
+    const byJob = await readMirror(pending, { filter: { job: 'job-1' } });
+    expect(byJob.items.filter(i => i.source === 'owner-mirror')).toHaveLength(0);
+  });
+
+  it('lists the real pendingMirror debt while the bus is down and clears it on the retrying write', async () => {
+    const ownerSettings: OwnerThreadSettings = {
+      ...emptyOwnerSettings(),
+      owners: { desktop: 'local-owner' },
+      confirmed: true,
+      team: [{ channel: 'bus', id: 'local-owner' }],
+    };
+    const blocker = join(root, 'blocker');
+    writeFileSync(blocker, 'x');
+    const goodBus = join(root, 'bus-good');
+    const ownerOptions = (over: Partial<OwnerThreadOptions> = {}): OwnerThreadOptions => ({
+      runsDir, busRoot: join(blocker, 'bus'), now: () => now, settings: ownerSettings, halted: false, paused: false,
+      mailbox: { async accept() { return { status: 'accepted' as const }; } },
+      ...over,
+    });
+    await acceptOwnerInbound({ channel: 'desktop', senderId: 'local-owner', text: 'ping while bus down', idempotencyKey: 'desktop-msg-0001', at: now }, ownerOptions());
+    // The thread records the inbound fine; only the bus mirror is owed.
+    const inbox = await read();
+    expect(inbox.sources['owner-mirror']).toEqual({ state: 'healthy', pending: 1 });
+    const item = inbox.items.find(i => i.source === 'owner-mirror')!;
+    expect(item).toMatchObject({
+      id: 'owner-mirror:m1', kind: 'owner-mirror-pending', severity: 'warn', blocking: false,
+      title: 'Owner desktop message awaiting bus mirror', since: new Date(now).toISOString(), expiresAt: null,
+    });
+    expect(item.detail).toContain('ping while bus down');
+    expect(item.detail).toContain('ot-desktop-msg-0001');
+    // Recovery: the next thread write retries the owed mirror and the item clears.
+    await acceptOwnerInbound({ channel: 'desktop', senderId: 'local-owner', text: 'again', idempotencyKey: 'desktop-msg-0002', at: now + 1_000 },
+      ownerOptions({ busRoot: goodBus }));
+    const recovered = await read();
+    expect(recovered.sources['owner-mirror']).toEqual({ state: 'healthy', pending: 0 });
+    expect(recovered.items.filter(i => i.source === 'owner-mirror')).toHaveLength(0);
   });
 });
 

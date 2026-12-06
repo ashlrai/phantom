@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { OwnerChannelTransport, OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
-import { acceptOwnerInbound, postOwnerNotice, readOwnerCommsStatus, readOwnerThread, sendOwnerHello, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
+import { acceptOwnerInbound, postOwnerNotice, readOwnerCommsStatus, readOwnerMirrorPending, readOwnerThread, sendOwnerHello, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
 import { listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
 
 const roots: string[] = [];
@@ -139,5 +139,63 @@ describe('owner thread bus mirror', () => {
     }), { mode: 0o600 });
     expect(readOwnerThread(options)).toHaveProperty('unavailable', true);
     expect(readOwnerCommsStatus(options).pendingMirrors).toBeNull();
+  });
+});
+
+describe('readOwnerMirrorPending', () => {
+  it('lists each owed mirror key resolved to its live message, in recorded order', async () => {
+    const { options, badBus } = fixture();
+    options.busRoot = badBus;
+    await acceptOwnerInbound({ channel: 'telegram', senderId: 'telegram:100', text: 'first ping', idempotencyKey: 'telegram-msg-1', at: 1_700_000_000_000 }, options);
+    await postOwnerNotice({ text: 'noted', idempotencyKey: 'notice-key-01' }, options);
+    const read = readOwnerMirrorPending(options);
+    expect(read.status).toBe('ok');
+    if (read.status !== 'ok') return;
+    // The entry count is exactly the pendingMirrors count the status read reports.
+    expect(read.entries).toHaveLength(readOwnerCommsStatus(options).pendingMirrors ?? -1);
+    expect(read.entries.map(entry => entry.idempotencyKey)).toEqual(['telegram-msg-1', 'notice-key-01']);
+    expect(read.entries[0]!.message).toMatchObject({
+      id: 'm1', channel: 'telegram', direction: 'inbound',
+      at: new Date(1_700_000_000_000).toISOString(), text: 'first ping',
+    });
+    expect(read.entries[1]!.message).toMatchObject({
+      id: 'm2', channel: 'desktop', direction: 'outbound', text: 'noted',
+    });
+  });
+
+  it('resolves a key whose message rotated to the archives as message null', async () => {
+    const { options } = fixture();
+    const dir = join(options.runsDir, 'leader');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'owner-thread.json'), JSON.stringify({
+      v: 1, threadId: 'owner',
+      messages: [{
+        seq: 1, id: 'm1', idempotencyKey: 'live-msg-0001', channel: 'desktop',
+        senderId: 'local-owner', direction: 'inbound', at: '2026-11-07T00:00:00.000Z', text: 'still live',
+      }],
+      deliveries: {}, pendingMirror: ['ghost-msg-0001', 'live-msg-0001'],
+    }), { mode: 0o600 });
+    const read = readOwnerMirrorPending(options);
+    expect(read).toEqual({
+      status: 'ok',
+      entries: [
+        { idempotencyKey: 'ghost-msg-0001', message: null },
+        { idempotencyKey: 'live-msg-0001', message: {
+          id: 'm1', channel: 'desktop', direction: 'inbound',
+          at: '2026-11-07T00:00:00.000Z', text: 'still live',
+        } },
+      ],
+    });
+    // Two recorded keys — the count the status read reports, ghost included.
+    expect(readOwnerCommsStatus(options).pendingMirrors).toBe(2);
+  });
+
+  it('reports an empty debt list on a verified-absent thread and unavailable on a corrupt one', async () => {
+    const { options } = fixture();
+    expect(readOwnerMirrorPending(options)).toEqual({ status: 'ok', entries: [] });
+    const dir = join(options.runsDir, 'leader');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'owner-thread.json'), 'not json', { mode: 0o600 });
+    expect(readOwnerMirrorPending(options)).toEqual({ status: 'unavailable' });
   });
 });

@@ -997,6 +997,66 @@ export function readOwnerUndeliveredReplies(options: { runsDir: string }): Owner
   }
 }
 
+/** One recorded bus-mirror debt: an idempotency key whose bus post never confirmed, resolved against the live window. */
+export interface OwnerMirrorPendingEntry {
+  /** The message's idempotency key — `ot-<key>` is the envelope id the mirror posts under. */
+  idempotencyKey: string;
+  /** The live message still carrying this key; null when it already rotated
+   * to the archives — the next thread write drops the debt unposted, so the
+   * bus never saw it and no live message resolves it. */
+  message: {
+    /** Thread message id (`m<seq>`). */
+    id: string;
+    channel: OwnerChannel;
+    direction: 'inbound' | 'outbound';
+    /** ISO time the message was recorded. */
+    at: string;
+    /** Stored message text; scrubbed at intake, never a secret value. */
+    text: string;
+  } | null;
+}
+
+export type OwnerMirrorPendingRead =
+  | { status: 'ok'; entries: OwnerMirrorPendingEntry[] }
+  | { status: 'unavailable' };
+
+/**
+ * The item-level form of the `pendingMirror` mark `readOwnerCommsStatus`
+ * counts: every recorded idempotency key whose bus mirror post never
+ * confirmed — `posted`/`duplicate` clears a key, `invalid`/`conflict` drops
+ * it, and any other outcome (a full, contended or unreadable bus store)
+ * keeps it for the next thread write's `flushPendingMirrors` retry. Entries
+ * come back in the store's own order — the order the debts were recorded —
+ * each resolved to its live message so a surface can name which owner
+ * traffic the fleet's bus reads cannot see; a key whose message already
+ * rotated resolves `message: null`, the residue the next write drops
+ * unposted. The entry count is exactly the `pendingMirrors` count the
+ * status read reports, so the surfaces can never disagree. An unreadable
+ * thread reports `unavailable` — never an empty debt list passed off as
+ * fact.
+ */
+export function readOwnerMirrorPending(options: { runsDir: string }): OwnerMirrorPendingRead {
+  try {
+    const state = readState(options);
+    const live = new Map(state.messages.map(message => [message.idempotencyKey, message]));
+    return {
+      status: 'ok',
+      entries: (state.pendingMirror ?? []).map(idempotencyKey => {
+        const message = live.get(idempotencyKey);
+        return {
+          idempotencyKey,
+          message: message === undefined ? null : {
+            id: message.id, channel: message.channel, direction: message.direction,
+            at: message.at, text: message.text,
+          },
+        };
+      }),
+    };
+  } catch {
+    return { status: 'unavailable' };
+  }
+}
+
 export function readOwnerCommsStatus(options: OwnerThreadOptions): OwnerCommsStatus {
   const kill = halted(options);
   const hold = paused(options);

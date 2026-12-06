@@ -341,6 +341,26 @@ the pairing commands read the same file through `readPairState`, which
 reports a damaged file `unavailable` — `pair`, `unpair` and the self-tick
 refuse rather than reset an unseen pending wait or auto-invite guard, and
 `pair status` answers `unknown`),
+owner-thread messages whose bus mirror still owes a post — the
+`pendingMirror` keys `readOwnerCommsStatus` counts as `pendingMirrors`
+and `phm comms diagnose` flags as the `owner-mirror-debt` blocked leg,
+itemized through the same `readOwnerMirrorPending` read so the count and
+the list can never disagree. Every recorded thread message mirrors onto
+the local bus as a redacted `ot-<key>` envelope — the copy fleet agents
+read — and a transient post failure (a full, contended or unreadable bus
+store) keeps the key until the next thread write's `flushPendingMirrors`
+retries it, so until then the owner traffic is invisible to every
+bus-only read even though the thread records it fine. Each live message
+lists once as a warn `owner-mirror-pending` naming its channel,
+direction and scrubbed text, `since` the recorded time and `expiresAt`
+null — the retry has no deadline of its own; deep links `phm comms
+thread`, `phm comms status --json` (the count) and `phm agents bus
+status --json` (the store the post failed against). A key whose message
+already rotated to the archives resolves no live message — the next
+write drops that debt unposted, so the bus never saw it — and lists once
+as info, never a warn for work that cannot run. An unreadable thread is
+`unavailable` — the debt set is unknown, never an empty list passed off
+as fact,
 MASON-INBOX.md entries still owed a channel ack — the `pending` rows of
 the same bounded read `phm fleet inbox-acks` serves (the 256 KiB inbox
 tail, the `queue/inbox-acks.jsonl` ledger and the MASON-OUTBOX/PLAN-LOG
