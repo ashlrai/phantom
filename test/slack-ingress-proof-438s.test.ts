@@ -60,6 +60,6 @@ describe('Slack ingress proof', () => {
     // A keyed send exists but ingress was never durably recorded: UNCERTAIN, with no replyTs.
     expect(trace.rows[0]).toMatchObject({ ingress: 'unknown', outcome: 'uncertain' });
     expect(trace.rows[0]?.replyTs).toBeUndefined();
-    expect(traceSlackRequests({ entries: [unknown], receipts: [], now }).rows[0]).toMatchObject({ ingress: 'unknown', outcome: 'unanswered' });
+    expect(traceSlackRequests({ entries: [unknown], receipts: [], now }).rows[0]).toMatchObject({ ingress: 'unknown', outcome: 'uncertain' });
   });
 });

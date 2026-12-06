@@ -30,11 +30,11 @@ describe('unknown ingress cannot consume durable Slack reply allocation', () => 
       const result = trace(entries);
       expect(result.rows).toEqual([
         { at: unknown.at, channelId: channel, threadTs: thread, messageTs: unknown.messageTs,
-          ingress: 'unknown', outcome: 'unanswered' },
+          ingress: 'unknown', outcome: 'uncertain' },
         { at: durable.at, channelId: channel, threadTs: thread, messageTs: durable.messageTs,
           ingress: bus, outcome: 'answered', replyTs },
       ]);
-      expect(result.counts).toEqual({ total: 2, answered: 1, uncertain: 0, busFailed: 0, unanswered: 1 });
+      expect(result.counts).toEqual({ total: 2, answered: 1, uncertain: 1, busFailed: 0, unanswered: 0 });
     }
   });
 
@@ -44,7 +44,7 @@ describe('unknown ingress cannot consume durable Slack reply allocation', () => 
     expect(result.rows[0]).toMatchObject({ ingress: 'unknown', outcome: 'uncertain' });
     expect(result.rows[0]?.replyTs).toBeUndefined();
     expect(result.counts).toEqual({ total: 1, answered: 0, uncertain: 1, busFailed: 0, unanswered: 0 });
-    expect(trace([entry(1)], [sent]).rows[0]).toMatchObject({ ingress: 'unknown', outcome: 'unanswered' });
+    expect(trace([entry(1)], [sent]).rows[0]).toMatchObject({ ingress: 'unknown', outcome: 'uncertain' });
     expect(trace([entry(1)], [{ ...sentFor(1), state: 'attempted' }]).rows[0])
       .toMatchObject({ ingress: 'unknown', outcome: 'uncertain' });
   });
@@ -53,10 +53,10 @@ describe('unknown ingress cannot consume durable Slack reply allocation', () => 
     for (const entries of permutations([entry(1), entry(2, 'failed'), entry(3, 'posted'), entry(4, 'duplicate')])) {
       const result = trace(entries, [sentFor(3)]);
       expect(result.rows.map(row => [row.ingress, row.outcome, row.replyTs])).toEqual([
-        ['unknown', 'unanswered', undefined], ['failed', 'bus-failed', undefined],
+        ['unknown', 'uncertain', undefined], ['failed', 'bus-failed', undefined],
         ['posted', 'answered', replyTs], ['duplicate', 'unanswered', undefined],
       ]);
-      expect(result.counts).toEqual({ total: 4, answered: 1, uncertain: 0, busFailed: 1, unanswered: 2 });
+      expect(result.counts).toEqual({ total: 4, answered: 1, uncertain: 1, busFailed: 1, unanswered: 1 });
     }
   });
 
@@ -65,7 +65,7 @@ describe('unknown ingress cannot consume durable Slack reply allocation', () => 
     for (const entries of permutations([entry(1), entry(2, 'posted'), entry(3, 'duplicate', sibling)])) {
       for (const receipts of permutations([sentFor(2), sentFor(3, sibling)])) {
         expect(trace(entries, receipts).rows.map(row => [row.channelId, row.outcome, row.replyTs])).toEqual([
-          [channel, 'unanswered', undefined], [channel, 'answered', replyTs], [sibling, 'answered', replyTs],
+          [channel, 'uncertain', undefined], [channel, 'answered', replyTs], [sibling, 'answered', replyTs],
         ]);
       }
       expect(trace(entries, [sentFor(2)]).rows[2]).toMatchObject({ channelId: sibling, outcome: 'unanswered' });
