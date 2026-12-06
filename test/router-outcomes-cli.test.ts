@@ -214,12 +214,14 @@ describe('phm router outcomes', () => {
     expect(lines[16]).toBe('wall_band=secs_300_899 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown');
     // One cost cell (B's recorded 1.5 USD; A recorded none) renders after the other tally blocks and before the outcome rows.
     expect(lines[17]).toBe('cost_signal=cost_usd cost_band=usd_1_4 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown figure_mean=1.5');
-    expect(lines[18]).toContain('B lane=unknown model=unknown tier=unknown work_class=docs repo=unknown lane_hint=unknown lane_override=unknown sublane=unknown ab=unknown arm=unknown merged=true reverted=unknown');
-    expect(lines[18]).toContain('task_outcome=unknown skipped=unknown skip_reason=unknown skip_code=unknown deferred=unknown defer_reason=unknown defer_repeat_of=unknown noop=unknown noop_reason=unknown noop_repeat_of=unknown lane_hint_blocked_by=unknown market_lane=unknown market_preferred=unknown market_override=unknown market_reasons=unknown market_rejected=unknown handoff_trigger=unknown handoff_lane=unknown handoff_target=unknown provider_wall_trigger=unknown provider_wall_pattern=unknown provider_wall_lane=unknown pool_kind=unknown pool_mem_free_pct=unknown pool_swap_gb=unknown node_outcome=unknown node_id=unknown node_pack=unknown recovery_parent=unknown recovery_reason=unknown spawned_recovery=unknown spawned_recovery_child=unknown launch_cost_status=unknown launch_peak_processes=unknown launch_mean_cpu_pct=unknown launch_peak_cpu_pct=unknown merge_queue=unknown');
-    expect(lines[19]).toContain('work_class=unknown repo=ashlrai/phantom lane_hint=unknown');
-    expect(lines[19]).toContain('lane_hint_blocked_by=[quota_exhausted,saturated] market_lane=beta market_preferred=alpha market_override=resource_fit market_reasons=[no_runnable_lane,global_admission] market_rejected=[alpha:quota_exhausted+held;beta]');
-    expect(lines[19]).toContain('handoff_trigger=rate-limit handoff_lane=codex-personal handoff_target=unknown');
-    expect(lines[19]).toContain('provider_wall_trigger=auth-failure provider_wall_pattern=claude_auth_401 provider_wall_lane=claude');
+    // One token-mix cell (A's recorded 'alpha'; B recorded no lane) renders after the cost cells and before the outcome rows.
+    expect(lines[18]).toContain('mix_lane=alpha jobs=1');
+    expect(lines[19]).toContain('B lane=unknown model=unknown tier=unknown work_class=docs repo=unknown lane_hint=unknown lane_override=unknown sublane=unknown ab=unknown arm=unknown merged=true reverted=unknown');
+    expect(lines[19]).toContain('task_outcome=unknown skipped=unknown skip_reason=unknown skip_code=unknown deferred=unknown defer_reason=unknown defer_repeat_of=unknown noop=unknown noop_reason=unknown noop_repeat_of=unknown lane_hint_blocked_by=unknown market_lane=unknown market_preferred=unknown market_override=unknown market_reasons=unknown market_rejected=unknown handoff_trigger=unknown handoff_lane=unknown handoff_target=unknown provider_wall_trigger=unknown provider_wall_pattern=unknown provider_wall_lane=unknown pool_kind=unknown pool_mem_free_pct=unknown pool_swap_gb=unknown node_outcome=unknown node_id=unknown node_pack=unknown recovery_parent=unknown recovery_reason=unknown spawned_recovery=unknown spawned_recovery_child=unknown launch_cost_status=unknown launch_peak_processes=unknown launch_mean_cpu_pct=unknown launch_peak_cpu_pct=unknown merge_queue=unknown');
+    expect(lines[20]).toContain('work_class=unknown repo=ashlrai/phantom lane_hint=unknown');
+    expect(lines[20]).toContain('lane_hint_blocked_by=[quota_exhausted,saturated] market_lane=beta market_preferred=alpha market_override=resource_fit market_reasons=[no_runnable_lane,global_admission] market_rejected=[alpha:quota_exhausted+held;beta]');
+    expect(lines[20]).toContain('handoff_trigger=rate-limit handoff_lane=codex-personal handoff_target=unknown');
+    expect(lines[20]).toContain('provider_wall_trigger=auth-failure provider_wall_pattern=claude_auth_401 provider_wall_lane=claude');
   });
 
   it('renders merge_queue evidence and reports merge-events ledger health', async () => {
@@ -252,7 +254,7 @@ describe('phm router outcomes', () => {
     ]);
     expect(lines[14]).toBe('wall_band=secs_300_899 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown');
     expect(lines[15]).toBe('cost_signal=cost_usd cost_band=usd_1_4 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown figure_mean=1.5');
-    expect(lines[16]).toContain('merge_queue=events:5,blocked:[required_checks,conflict],conflicts:1,check_failures:2,required_check_failures:1,checks_passed:1,check_observations:4,retries:1,retry_failures:0,recuts:0,auto_merge:enabled');
+    expect(lines[17]).toContain('merge_queue=events:5,blocked:[required_checks,conflict],conflicts:1,check_failures:2,required_check_failures:1,checks_passed:1,check_observations:4,retries:1,retry_failures:0,recuts:0,auto_merge:enabled');
 
     const h = harness(canned(read({ outcomes: [outcome('A')], merge_events_state: 'unreadable' })));
     expect(await cmdRouterOutcomes(['--json'], h.readFn)).toBe(0);
@@ -310,7 +312,7 @@ describe('phm router outcomes', () => {
     // A's two recorded cost figures each render a cell before the outcome row.
     expect(lines[7]).toBe('cost_signal=cost_usd cost_band=usd_1_4 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown figure_mean=1.5');
     expect(lines[8]).toBe('cost_signal=pool_pct_used cost_band=pct_1_4 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown figure_mean=2.5');
-    expect(lines[9]).toContain('pool_pct_used=2.5');
+    expect(lines[10]).toContain('pool_pct_used=2.5');
 
     const h = harness(canned(read({ outcomes: [outcome('A')], reward_state: 'unreadable' })));
     expect(await cmdRouterOutcomes(['--json'], h.readFn)).toBe(0);

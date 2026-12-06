@@ -178,10 +178,10 @@ describe('router outcomes models block', () => {
       'lane=alpha model=m1 jobs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=0.5 (2 known) cost_usd_mean=1.75 wall_s_mean=450',
       'lane=unknown model=m2 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600',
     ]);
-    // Model, lane, tier, wall-time and cost lines precede the per-job outcome rows (header, ledger, models, lanes, tiers, merge_signals, wall_times, costs, outcomes — no arms here).
+    // Model, lane, tier, wall-time, cost and token-mix lines precede the per-job outcome rows (header, ledger, models, lanes, tiers, merge_signals, wall_times, costs, token_mix, outcomes — no arms here).
     expect(lines[2]).toBe(modelLines[0]);
     expect(lines[3]).toBe(modelLines[1]);
-    expect(lines[8]).toContain('merged=');
+    expect(lines[9]).toContain('merged=');
     // Model summary lines are the only 'lane=' lines carrying a model token
     // (outcome rows lead with the job id and print lane= mid-line).
     expect(lines.filter((l) => l.startsWith('lane=') && l.includes(' model='))).toHaveLength(2);
