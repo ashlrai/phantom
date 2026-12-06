@@ -2114,6 +2114,51 @@ classification — including finishes that produced a diff,
 pre-field rows and evidence that aged out of the tail, whose
 untallied remainder is the no-recorded-classification cohort,
 never guessed onto a class.
+The report's `sublanes` block is the same rollup for the
+dispatch-stamped sublane label: `foldSublaneOutcomes`
+(`src/core/router/sublane-outcomes.ts`) tallies every
+retained-window outcome per recorded `sublane` — an outcome
+joins a cell when `sublane` is non-null — reporting jobs,
+resolved, held and reverted merges, the held-merge rate, CI
+first-pass rate, mean `cost_usd` and mean `wall_s` figures and
+the recorded empty-finish verdict, each over its own stated
+denominator. The label is dispatchd's own broker-share marker:
+`metric()` writes `sublane` on every jobs.jsonl row for a
+`claude`-lane job whose `.base.meta` declares
+`SUBLANE claude:fable` — the Fable orchestrator's share of the
+claude pool spent on planning and orchestration rather than
+catalog-model coding
+(docs/FABLE-ORCHESTRATOR.md) — and the outcome fold keeps the
+newest recognized value in the bounded mixed-case identifier
+shape `ab`/`arm` share, so a later row without the field leaves
+the standing record and a malformed value is skipped, never
+recorded raw. Until now the standing label reached only the
+per-job `sublane=` label, the `fleet.session-pool` and
+resource-plan readers that flag the fable share, and
+lane-auto-score — which deliberately excludes every sublane row
+from its model cells, because dispatchd stamps the lane's
+configured launch label as `model` on a broker-share pick, not
+the model that ran, so the row is never a catalog-model sample.
+Excluding the cohort kept the model cells honest but left the
+cohort itself unmeasured: which recorded sublane shares precede
+held merges and first-pass CI at what cost and wall, and which
+precede work that never resolves or still finishes empty, had
+no aggregate answer. The cohort is episode evidence — a job
+whose sublane label was stamped on one attempt still tallies
+after a later unlabeled attempt resolves it — so `merge_rate`
+is the recorded-sublane cohort's realized yield, correlation
+never a causal claim; the untallied remainder is the
+unlabeled cohort — catalog-model work, pre-field rows and
+evidence that aged out of the tail — never guessed onto a
+sublane. The producer's vocabulary is open (the fold records
+whatever bounded label a producer wrote — `fable` today), so
+cells are not restricted to a closed list. Cells sort by jobs
+descending then sublane and cap at
+`SUBLANE_OUTCOMES_MAX_CELLS` (32); the block covers the whole
+retained window, not just the `--limit` page, renders one
+`sublane=` text line per cell before the outcome rows, and
+stays empty when no retained outcome carried a recorded
+sublane.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
