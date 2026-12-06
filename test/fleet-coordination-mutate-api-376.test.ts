@@ -109,10 +109,10 @@ describe('coordination-claims claim/return over HTTP (real ledger)', () => {
     expect(listed.body.claims.map((c: { id: string }) => c.id)).toEqual([id]);
   });
 
-  it('missing claim → 404 on an existing ledger (a never-created ledger reads as unknown → 503)', async () => {
+  it('missing claim → 404 on an existing or verified-absent ledger', async () => {
     const absent = await post(createFleetCoordinationClaimsApi(), RETURN,
       { claimId: 'claim-missing-example', agent: AGENT, lease: 'lease-example', result: { artifact: 'out.txt' } });
-    expect(absent.status).toBe(503);
+    expect(absent.status).toBe(404);
     writeFileSync(process.env['PHANTOM_FLEET_LEDGER_PATH']!, '', { mode: 0o600 });
     const r = await post(createFleetCoordinationClaimsApi(), RETURN,
       { claimId: 'claim-missing-example', agent: AGENT, lease: 'lease-example', result: { artifact: 'out.txt' } });

@@ -1,4 +1,4 @@
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,7 +23,7 @@ it('reads durable claim returns through the desktop HTTP boundary without retain
     let workers: LiveWorker[] = [];
     const deps: FleetRuntimeDeps = {
       now: () => now, home: () => home, stateRoot: () => home, host: () => 'fake-host',
-      platform: () => 'fakeos', arch: () => 'fakearch', pid: () => 123, uptime: () => 10,
+      platform: () => 'fakeos' as NodeJS.Platform, arch: () => 'fakearch' as NodeJS.Architecture, pid: () => 123, uptime: () => 10,
       installedVersion: () => '1.2.3', sourceVersion: () => '1.2.3', tailnet: () => 'fake-net', board,
       execution: () => readClaimExecution({ board, now: () => now, workers: async () => ({
         v: 1, generatedAt: new Date(now).toISOString(), sourceState: 'healthy', workers, leaders: [], orchestratorAgents: 0,
@@ -50,10 +50,11 @@ it('reads durable claim returns through the desktop HTTP boundary without retain
     workers = [{ pid: 4242, job: 'RQ-FAKE-HTTP428S', repo: 'fake-repo', lane: 'fake', tier: 'work', ageSeconds: 1 }];
     now += 1000;
     expect(await read()).toMatchObject({ coordination: { activeClaims: 1 }, execution: { state: 'known', running: 1, claimedNoWorker: 0 } });
-    renameSync(path, `${path}.away`);
+    const savedLedger = readFileSync(path);
+    writeFileSync(path, 'not-json\n', { mode: 0o600 });
     now += 1000;
     expect(await read()).toMatchObject({ coordination: { state: 'UNKNOWN', activeClaims: 'UNKNOWN' }, execution: { state: 'UNKNOWN', running: 0 } });
-    renameSync(`${path}.away`, path);
+    writeFileSync(path, savedLedger, { mode: 0o600 });
     now += 1000;
     expect(await read()).toMatchObject({ coordination: { activeClaims: 1 }, execution: { state: 'known', running: 1 } });
     const input = { id: claim.value.claim.id, agent: 'fake-agent', lease: claim.value.lease, tests: 'fake tests' };

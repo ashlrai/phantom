@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -247,8 +247,15 @@ describe('fleet coordination inbox read filters', () => {
     expect(filtered.json.coverage.messages).toEqual({ matched: 1, omitted: 0 });
   });
 
+  it('reads a verified-absent ledger as a known-empty board instead of fabricating rows', async () => {
+    const { code, json } = await inbox('bob', ['--from', 'alice', '--contains', 'deploy']);
+    expect(code).toBe(0);
+    expect(json).toMatchObject({ schema: 'fleet.coordination.v1', state: 'known', messages: [], proposals: [],
+      coverage: { messages: { matched: 0, omitted: 0 }, proposals: { matched: 0, omitted: 0 } } });
+  });
+
   it('keeps an unreadable ledger unknown instead of fabricating rows', async () => {
-    vi.stubEnv('PHANTOM_FLEET_LEDGER_PATH', join(dir, 'missing', 'coordination.jsonl'));
+    writeFileSync(ledgerPath, 'not-json\n', { mode: 0o600 });
     const { code, json } = await inbox('bob', ['--from', 'alice', '--contains', 'deploy']);
     expect(code).toBe(1);
     expect(json).toMatchObject({ schema: 'fleet.coordination.v1', state: 'unknown', messages: [], proposals: [],

@@ -110,7 +110,7 @@ describe('MCP coordination observations over a real isolated ledger', () => {
     ]);
   });
 
-  it.each(['malformed', 'unreadable', 'missing'])('degrades %s evidence without leaking details or changing disk', async kind => {
+  it.each(['malformed', 'unreadable'])('degrades %s evidence without leaking details or changing disk', async kind => {
     if (kind === 'malformed') writeFileSync(path, `${privateText}\n`, { mode: 0o600 });
     // A directory cannot be read as a private ledger, even under privileged test users.
     if (kind === 'unreadable') mkdirSync(path);
@@ -123,6 +123,17 @@ describe('MCP coordination observations over a real isolated ledger', () => {
       expect(Number.isFinite(Date.parse(value.asOf))).toBe(true);
     }
     expect(kind === 'malformed' ? snapshot() : statSync(root, { bigint: true })).toEqual(before);
+    expect(readdirSync(root)).toEqual(entries);
+  });
+
+  it('reports a verified-absent ledger as known-empty without creating it', async () => {
+    const entries = readdirSync(root);
+    for (const name of names) {
+      const value = await read(name);
+      expect(value).toMatchObject({ state: 'known', source: 'coordination-ledger' });
+      expect(value[name.endsWith('claims') ? 'claims' : 'returns']).toEqual([]);
+      expect(Number.isFinite(Date.parse(value.asOf))).toBe(true);
+    }
     expect(readdirSync(root)).toEqual(entries);
   });
 

@@ -11,13 +11,17 @@ it('rechecks disconnected and recovered evidence on each MCP runtime read', asyn
   const home = mkdtempSync(join(tmpdir(), 'fleet-runtime-recovery-474s-'));
   try {
     const ledger = join(home, 'ledger.jsonl');
+    // A verified-absent ledger is a known-empty board; unavailable evidence
+    // needs a ledger that exists but cannot be read safely.
+    const corrupt = join(home, 'corrupt.jsonl');
+    writeFileSync(corrupt, 'not-json\n', { mode: 0o600 });
     writeFileSync(join(home, 'state.json'), '{}');
     let now = Date.parse('2026-11-13T14:00:00Z');
     const claim = { id: 'fake-claim', repo: 'fake/repo', task: 'RQ-FAKE-474 synthetic task', agent: 'fake-agent',
       claimedAt: now - 1000, expiresAt: now + 60_000, leaseHash: 'a'.repeat(64) };
     writeFileSync(ledger, JSON.stringify({ version: 1, kind: 'claim', at: claim.claimedAt, claim }) + '\n', { mode: 0o600 });
     let available = false;
-    const board = vi.fn(() => readFleetBoard({ path: available ? ledger : join(home, 'missing', 'ledger'), now }));
+    const board = vi.fn(() => readFleetBoard({ path: available ? ledger : corrupt, now }));
     const workers = vi.fn(async () => ({
       v: 1 as const, generatedAt: new Date(now).toISOString(),
       sourceState: available ? 'healthy' as const : 'unavailable' as const,
@@ -26,7 +30,7 @@ it('rechecks disconnected and recovered evidence on each MCP runtime read', asyn
     }));
     const deps: FleetRuntimeDeps = {
       now: () => now, home: () => home, stateRoot: () => home, host: () => 'synthetic-host',
-      tailnet: () => 'synthetic-tailnet', platform: () => 'fakeos', arch: () => 'fakearch',
+      tailnet: () => 'synthetic-tailnet', platform: () => 'fakeos' as NodeJS.Platform, arch: () => 'fakearch' as NodeJS.Architecture,
       pid: () => 123, uptime: () => 10, installedVersion: () => '1.2.3', sourceVersion: () => '1.2.3', board,
       execution: () => readClaimExecution({ board, now: () => now, workers }),
     };

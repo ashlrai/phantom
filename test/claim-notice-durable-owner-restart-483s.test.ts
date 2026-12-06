@@ -86,22 +86,20 @@ describe('claim notice durable owner restart (RQ-PHX-CLAIMNOTICEDURABLERESTART48
   it('assignment, handoff and verified return post exactly once across file-backed restarts', async () => {
     const f = fixture();
 
-    // A missing board manufactures nothing and advances nothing trusted:
-    // readFleetBoard reports 'unknown' for an absent ledger, so the pass
-    // refuses before the snapshot or ledger are even consulted.
+    // A verified-absent ledger reads as a known-empty board, so the first
+    // pass baselines silently — nothing to plan, nothing sent.
     const missing = await f.pass();
-    expect(missing).toMatchObject({ status: 'board-unavailable', planned: 0, sent: 0 });
+    expect(missing).toMatchObject({ status: 'completed', baselined: true, planned: 0, sent: 0 });
     expect(f.sends).toHaveLength(0);
-    expect(existsSync(f.paths.prev)).toBe(false);
+    expect(existsSync(f.paths.prev)).toBe(true);
     expect(existsSync(f.paths.sent)).toBe(false);
 
-    // A real (expired) ledger event makes the board read 'known'-empty; the
-    // first trusted pass baselines silently.
+    // A real (expired) ledger event keeps the board 'known'-empty; the next
+    // pass sees an unchanged board and plans nothing.
     must(postFleetMessage(
       { from: 'setup', to: 'all', body: 'fake seed marker', ttlMs: 1 }, f.options()));
     const first = await f.pass();
-    expect(first).toMatchObject({ status: 'completed', baselined: true, planned: 0, sent: 0 });
-    expect(existsSync(f.paths.prev)).toBe(true);
+    expect(first).toMatchObject({ status: 'completed', baselined: false, planned: 0, sent: 0 });
     expect(existsSync(f.paths.sent)).toBe(false);
     const baselinePrev = readFileSync(f.paths.prev);
 

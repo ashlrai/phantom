@@ -70,9 +70,9 @@ describe('durable ownership in the existing owners answer', () => {
     expect(f.log).toHaveBeenCalled();
   });
 
-  it('reports missing and corrupt evidence as UNKNOWN, then recovers and expires', async () => {
+  it('reports an absent ledger as an empty board and corrupt evidence as UNKNOWN, then recovers and expires', async () => {
     const f = fixture();
-    expect(await f.answer([A])).toContain('slack-bridge: UNKNOWN (coordination ledger: missing or unreadable)');
+    expect(await f.answer([A])).toContain('slack-bridge: no live owner');
     const claim = must(claimFleetWork({ repo: 'ashlrai/phantom', task: TASK, agent: A, ttlMs: 60_000 }, f.options()));
     const valid = readFileSync(f.path);
     expect(await f.answer([claim.lease])).toContain(`slack-bridge: ${A} (advisory claim`);

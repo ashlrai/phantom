@@ -35,7 +35,7 @@ beforeEach(() => {
   ].map(row => JSON.stringify(row) + '\n').join(''), { mode: 0o600 });
   deps = {
     now: () => NOW, home: () => home, stateRoot: () => root,
-    host: () => 'fake-host', platform: () => 'fakeos', arch: () => 'fakearch',
+    host: () => 'fake-host', platform: () => 'fakeos' as NodeJS.Platform, arch: () => 'fakearch' as NodeJS.Architecture,
     pid: () => 123, uptime: () => 120.5, installedVersion: () => '1.2.3', sourceVersion: () => '1.2.4',
     tailnet: () => 'fake-tailnet', board: options => readFleetBoard({ ...options, path: ledger }),
     execution: () => readClaimExecution({
@@ -64,8 +64,7 @@ describe('fleet runtime', () => {
       pid: 123, uptimeSeconds: 120.5, platform: 'fakeos', arch: 'fakearch', stateRoot: '~/.ashlr-runs',
       lastFleetStateRead: { mtime: '2026-11-13T13:59:30.000Z', ageSeconds: 30 },
       coordination: { state: 'known', activeClaims: 1, newestReturnAgeSeconds: 45 },
-      execution: { state: 'UNKNOWN', running: 0, claimedNoWorker: 0, unknown: 0,
-        reason: 'execution: ledger unavailable' },
+      execution: { state: 'known', running: 0, claimedNoWorker: 0, unknown: 0 },
       asOf: '2026-11-13T14:00:00.000Z', reasons: [],
     });
     expect(output[0]).not.toContain(home);

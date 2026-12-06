@@ -50,7 +50,7 @@ it('requires current ledger receipts despite merged-at-head GitHub evidence', as
     await run(3_000, ['current', 'expired'], 1);
     await run(3_000, ['current', 'expired'], 1, ['--json', '--limit', '1']);
     expect(gh).toHaveBeenCalled();
-    rmSync(path);
+    writeFileSync(path, 'not-json\n', { mode: 0o600 });
     gh.mockClear();
     expect(await cmdFleetReturnsCheck(['--json'], { gh, now: () => 3_000 })).toBe(1);
     expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toMatchObject({ returnsState: 'unknown', checked: [] });

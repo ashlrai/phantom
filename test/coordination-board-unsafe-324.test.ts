@@ -1,6 +1,6 @@
 /** RQ-PHX-COORDBOARDUNSAFETEST324 — readFleetBoard() reports state 'unknown'
- * for unsafe ledger conditions (missing file, loose permissions, symlink,
- * torn tail) and 'known' for a valid or fully-expired ledger. */
+ * for unsafe ledger conditions (loose permissions, symlink, torn tail) and
+ * 'known' for a valid, fully-expired or verified-absent ledger. */
 import { chmodSync, closeSync, mkdtempSync, openSync, rmSync, symlinkSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,11 +21,13 @@ const claim = (path: string) =>
   claimFleetWork({ repo: 'example/repo', task: 'fake task', agent: 'fake-agent' }, { path });
 
 describe('readFleetBoard unsafe ledger states', () => {
-  it('reports unknown for a missing ledger file', () => {
+  it('reports known-empty for a verified-absent ledger file', () => {
     const result = readFleetBoard({ path: join(dir, 'missing.jsonl') });
-    expect(result.state).toBe('unknown');
+    expect(result.state).toBe('known');
     expect(result.claims).toEqual([]);
-    expect(result.expiredClaims).toBeNull();
+    expect(result.messages).toEqual([]);
+    expect(result.proposals).toEqual([]);
+    expect(result.expiredClaims).toBe(0);
   });
 
   it('reports known with one claim and no leaseHash for a valid ledger', () => {

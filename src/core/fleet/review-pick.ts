@@ -189,8 +189,8 @@ function collectClaims(input: ReviewPickClaims, nowMs: number, repo: string):
   const states: Record<ReviewPickSourceId, ReviewPickSourceState> = {
     'claimed-tsv': input.claimedTsv.state === 'healthy' ? 'read' : input.claimedTsv.state === 'missing' ? 'missing' : 'unavailable',
     'bus-work-claims': busState(input.busWork.source),
-    // readFleetBoard folds a missing ledger and an unreadable one into the same
-    // 'unknown' — neither is evidence, so 'unavailable' is the honest label.
+    // A verified-absent ledger reads 'known' with no claims — real evidence of
+    // an empty board; only an unreadable one folds into 'unavailable'.
     'coordination': input.board.state === 'known' ? 'read' : 'unavailable',
     'live-workers': input.liveWorkers.sourceState === 'healthy' ? 'read' : 'unavailable',
   };

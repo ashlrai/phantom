@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -43,7 +43,11 @@ describe('lease-fenced claim return', () => {
     const before = readFileSync(options.path, 'utf8');
     expect(returnFleetClaim({ ...input, id: 'missing', tests: 'passed' }, options).outcome).toBe('not-found');
     expect(readFileSync(options.path, 'utf8')).toBe(before);
-    expect(returnFleetClaim({ ...input, tests: 'passed' }, { ...options, path: join(dirs.at(-1)!, 'missing') }).outcome).toBe('unavailable');
+    const corrupt = join(dirs.at(-1)!, 'corrupt');
+    writeFileSync(corrupt, 'not-json\n', { mode: 0o600 });
+    expect(returnFleetClaim({ ...input, tests: 'passed' }, { ...options, path: corrupt }).outcome).toBe('unavailable');
+    // A verified-absent ledger is a known-empty board: the claim reads not-found.
+    expect(returnFleetClaim({ ...input, tests: 'passed' }, { ...options, path: join(dirs.at(-1)!, 'missing') }).outcome).toBe('not-found');
   });
   it.each([
     [{ blocked: 'upstream\nchange\u0000needed' }, 'BLOCKED', 'dependency upstream change needed'],

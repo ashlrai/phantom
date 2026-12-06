@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -36,7 +36,8 @@ describe('fleet coordination returns CLI', () => {
     expect(text).not.toContain('lease');
   });
   it('returns exit 1 and an honest unknown when the reader fails', async () => {
-    fixture();
+    const { path } = fixture();
+    writeFileSync(path, 'not-json\n', { mode: 0o600 });
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await cmdFleetCoordination(['returns', '--json'])).toBe(1);
     expect(JSON.parse(log.mock.calls[0]![0] as string)).toMatchObject({ state: 'unknown', returns: [], reason: expect.any(String) });

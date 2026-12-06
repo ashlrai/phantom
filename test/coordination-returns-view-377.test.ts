@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -62,6 +62,7 @@ describe('coordination RESULT projection', () => {
   });
   it('reports reader failures as unknown, including an unavailable ledger', () => {
     const { options } = fixture();
+    writeFileSync(options.path, 'not-json\n', { mode: 0o600 });
     for (const board of [null, readFleetBoard(options)]) {
       const output = projectCoordinationReturns(board, 1000);
       expect(output).toMatchObject({ state: 'unknown', returns: [], unparsed: 0, reason: expect.stringContaining('reader failed') });

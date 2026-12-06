@@ -41,7 +41,7 @@ describe('fleet coordination claims real MCP handler (376)', () => {
     expect(tool?.inputSchema).toMatchObject({ type: 'object', additionalProperties: false });
     expect(Object.keys((tool?.inputSchema as { properties?: Record<string, unknown> }).properties ?? {}).sort())
       .toEqual(['agent', 'before', 'claim', 'contains', 'id', 'repo', 'since']);
-    expect((await read()).value).toMatchObject({ state: 'unknown', expiredClaims: null });
+    expect((await read()).value).toMatchObject({ state: 'known', expiredClaims: 0 });
     const result = claimFleetWork({ repo: 'ashlrai/phantom', task: 'example work', agent: 'dot-example' });
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error('fixture claim failed');

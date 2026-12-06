@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -152,7 +152,8 @@ describe('ashlr fleet returns-check', () => {
       checked: [{ repo: 'example/demo', pr: 396, verdict: 'open' }] });
   });
   it('exits 1 with an honest unknown when the ledger cannot be read', async () => {
-    fixture();
+    const { path } = fixture();
+    writeFileSync(path, 'not-json\n', { mode: 0o600 });
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const gh: Gh = async () => { throw new Error('gh must not be called'); };
     expect(await cmdFleetReturnsCheck(['--json'], { gh })).toBe(1);
