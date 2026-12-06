@@ -1742,6 +1742,51 @@ vocabulary is closed at twenty cells, the cap only bounds a
 pathological ledger or future band growth); the block covers the
 whole retained window, not just the `--limit` page, and stays
 empty when no retained outcome carried a recorded cost figure.
+The report's `token_mix` block is the same rollup for the
+finish row's recorded token breakdown: `foldTokenMixOutcomes`
+(`src/core/router/token-mix-outcomes.ts`) tallies every
+retained-window outcome per recorded lane — the outcome's
+standing merge, CI first-pass, cost, wall and empty-finish
+figures exactly as the sibling per-key blocks report them, plus
+`tokens_total_known`/`tokens_total_mean` over every recorded
+total and `mix_known` with the four composition shares. The
+breakdown itself — `tokens_in` (input-side tokens, uncached
+input plus the cache read/write subsets), `tokens_out`,
+`tokens_cache_read`, `tokens_cache_write` — is recorded by
+dispatchd's job_usage spread beside `tokens_total` on the
+metered lanes (the claude and devin usage paths); the
+tokens-line fallback records the total alone, so a lane whose
+jobs carry only `tokens_total` joins the cell's `jobs` count
+but contributes no mix evidence — coverage, never failure.
+`tokens_total` is input plus output by producer construction,
+so the breakdown partitions it: fresh input is
+`tokens_in - tokens_cache_read - tokens_cache_write`, and the
+four shares — `fresh_input_share_mean`,
+`cache_read_share_mean`, `cache_write_share_mean`,
+`output_share_mean` — each divide `mix_known` and stay null
+when it is zero. An outcome joins `mix_known` only with all
+four component figures recorded, non-negative, against a
+positive `tokens_total` and the producer's own consistency
+(`cache_read + cache_write <= tokens_in`) holding — a partial,
+non-positive or inconsistent breakdown joins the cell's job
+count but never its mix evidence, and outcomes whose lane
+stayed unrecorded join no cell at all. This is the per-lane
+composition verdict no other surface shows: `phm router
+outcomes` prints `tokens_total=` per job; the `costs` block
+bands the total on its `tok_*` ladder as a volume signal; the
+weight fold reads only `tokens_total_mean` per (work_class,
+lane) group — none of them can show that two lanes' equal
+token totals are not equal bills, cache reads billing at a
+fraction of fresh input on the metered lanes, so a
+cache-read-dominated lane spends its token figure
+differently than one burning fresh context. Cells sort by
+jobs descending then lane and cap at
+`TOKEN_MIX_OUTCOMES_MAX_CELLS` (64); the block covers the
+whole retained window, not just the `--limit` page, renders
+one `mix_lane=` text line per cell before the outcome rows
+(the qualified key keeps it distinct from the `lane=` model
+cells), and stays empty when no retained outcome carried a
+recorded lane.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
