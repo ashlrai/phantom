@@ -237,6 +237,11 @@ other verdict stays absent: 'success' shows each check's latest state
 only, so a failed-then-rerun check reads identical to a first-try
 pass and the journal records no retry evidence; 'pending' and 'none'
 record no pass and no failure; null is evidence never captured.
+At the first write of an outside `pr.merged` row, the same bounded
+red-master incident fold used by the fleet sync can stamp
+`followUpFixes` for the hub repository under either reviewed name.
+It counts recorded, resolved incidents. Missing or unmatched evidence
+leaves the field absent. Fixes recorded later do not backfill existing rows.
 First-write-wins dedup on
 `(kind, sessionId, repo#number)` and the same fail-closed
 unreadable-journal rule apply. The `tool-telemetry-sync` off-tick job

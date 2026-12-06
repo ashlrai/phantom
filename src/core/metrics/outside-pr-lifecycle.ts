@@ -110,6 +110,9 @@ import {
   type OutsidePrOutcomeJournalRow,
 } from '../fleet/outside-pr-outcome-ledger.js';
 import {
+  MERGE_BISECT_TAIL_BYTES, redMasterFollowUpFixCounts, RED_MASTER_JOURNAL_RELATIVE,
+} from '../improve/merge-bisect-backlog.js';
+import {
   readLedgerTail,
   type LedgerReadState, type LedgerTailRead,
 } from '../router/outcomes.js';
@@ -368,6 +371,14 @@ export async function syncOutsidePrLifecycleTelemetry(
       return { ...emptyResult('read', journalPath, path), truncated: journal.truncated };
     }
 
+    const { candidates, folded, ignored, undated, opened } = foldOutsidePrOutcomeJournal(journal.text, nowMs);
+    // Optional evidence for the first merge write. Read it before taking
+    // the dedup snapshot so no await separates that snapshot from appends.
+    const redMaster = candidates.some(({ kind }) => kind === 'pr.merged')
+      ? await readLedgerTail(join(runsDir, RED_MASTER_JOURNAL_RELATIVE), MERGE_BISECT_TAIL_BYTES).catch(() => null)
+      : null;
+    const followUpFixes = redMaster?.state === 'read' ? redMasterFollowUpFixCounts(redMaster.text) : null;
+
     // First-write-wins needs the journal's existing keys. An unreadable or
     // oversized telemetry journal means dedup cannot be proven — fail
     // closed rather than risk double-counting shipped PRs.
@@ -378,7 +389,6 @@ export async function syncOutsidePrLifecycleTelemetry(
       return { ...emptyResult('read', journalPath, path), state: 'telemetry-unreadable', truncated: journal.truncated };
     }
 
-    const { candidates, folded, ignored, undated, opened } = foldOutsidePrOutcomeJournal(journal.text, nowMs);
     const result: OutsidePrLifecycleSyncResult = {
       ...emptyResult('read', journalPath, path),
       truncated: journal.truncated, folded, ignored, undated, opened,
@@ -396,6 +406,9 @@ export async function syncOutsidePrLifecycleTelemetry(
         ...(candidate.model !== null ? { model: candidate.model } : {}),
         ts: candidate.ts,
       };
+      const fixes = candidate.kind === 'pr.merged'
+        ? followUpFixes?.get(`${pr.repo}#${pr.number}`)
+        : undefined;
       const prRef = {
         repo: pr.repo,
         number: pr.number,
@@ -406,6 +419,7 @@ export async function syncOutsidePrLifecycleTelemetry(
         ...(pr.areas !== undefined ? { areas: pr.areas } : {}),
         ...(pr.userFacing !== undefined ? { userFacing: pr.userFacing } : {}),
         ...(pr.ciPassedFirstTry !== undefined ? { ciPassedFirstTry: pr.ciPassedFirstTry } : {}),
+        ...(fixes !== undefined ? { followUpFixes: fixes } : {}),
       };
       // The kind literal must narrow per branch for TelemetryInput's
       // discriminated union.
