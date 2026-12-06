@@ -8,8 +8,9 @@
  * Status also reports `installedClis`, the community agent CLIs --caps could
  * advertise, through the installedClis/cliBinaryDeps seams, `git`, this
  * machine's git verdict through the git seam, `gitIdentity`, this
- * machine's git author-identity verdict (`git config --get user.name`/
- * `user.email`) through the gitIdentity seam, `gitSigning`, this
+ * machine's git commit-identity verdict (the `GIT_AUTHOR_*`/
+ * `GIT_COMMITTER_*` env pairs and `EMAIL`, then `git config --get
+ * user.name`/`user.email`) through the gitIdentity seam, `gitSigning`, this
  * machine's commit-signing verdict (`commit.gpgsign` → gpg/ssh-keygen)
  * through the gitSigning seam, `npm`, this machine's npm
  * verdict through the npm seam, `npmRegistry`, the configured registry's
@@ -65,7 +66,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeForkRemote, probeGhFork, probeGitRepo, probeGitSigning, probeGithubApi, probeGithubGit, probeNpm, probeNpmRegistry, probeOriginSync, probePushAuth, probeUpstreamRemote, type ContributorDeps } from '../src/cli/node-contributor.js';
+import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeForkRemote, probeGhFork, probeGitIdentity, probeGitRepo, probeGitSigning, probeGithubApi, probeGithubGit, probeNpm, probeNpmRegistry, probeOriginSync, probePushAuth, probeUpstreamRemote, type ContributorDeps } from '../src/cli/node-contributor.js';
 import { checkoutElsewhereCandidates, probeCheckoutElsewhere } from '../src/core/fleet/supply.js';
 import { contributorCheckout, contributorForkPushUrl, contributorForkRemote, contributorGitSigningVerdict, contributorGitVersion, contributorOriginSync, contributorPushTransport, contributorUpstreamRemote, type ContributorGitSigningRead } from '../src/core/drive/nodes/contributor.js';
 import type { LocalLaneProbeDeps } from '../src/core/drive/nodes/local-model-caps.js';
@@ -2782,6 +2783,122 @@ describe('probeGitSigning reads the commit-signing verdict through git config an
     }) as never;
     expect(verdict(run, deps)).toBe('ok');
     expect(calls.filter(b => b === '/opt/homebrew/bin/gpg')).toHaveLength(2);
+  });
+});
+
+describe('probeGitIdentity reads the commit-identity verdict through the GIT_* env pairs and git config', () => {
+  const noBinary = { executable: () => false };
+  type SpawnResult = { status: number | null; stdout: string; stderr: string; error?: NodeJS.ErrnoException };
+  const ok = (stdout = ''): SpawnResult => ({ status: 0, stdout, stderr: '', error: undefined });
+  const enoent = (): SpawnResult => ({ status: null, stdout: '', stderr: '', error: Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' }) });
+
+  /** A `git config --get` fake: `config` maps each key to its value (an
+   *  absent key answers exit 1, unset); every other spawn ENOENTs. */
+  const fixture = (config: Record<string, string>) => {
+    const calls: { bin: string; args: string[] }[] = [];
+    const run = ((bin: string, args: string[]) => {
+      calls.push({ bin, args: [...args] });
+      if (bin === 'git' && args[0] === 'config') {
+        const key = args[args.length - 1]!;
+        const v = config[key];
+        if (v === undefined) return { status: 1, stdout: '', stderr: '', error: undefined };
+        return { status: 0, stdout: `${v}\n`, stderr: '', error: undefined };
+      }
+      return enoent();
+    }) as never;
+    return { run, calls };
+  };
+  const verdict = (run: never, env: NodeJS.ProcessEnv = {}, deps = noBinary) =>
+    probeGitIdentity(run, deps, env);
+
+  it('answers ok when user.name and user.email resolve — config covers author and committer', () => {
+    // The pre-env behavior, preserved: both config keys non-empty resolve
+    // all four commit fields since each role falls back to them.
+    const { run, calls } = fixture({ 'user.name': 'A U', 'user.email': 'a@x.com' });
+    expect(verdict(run)).toBe('ok');
+    expect(calls.map(c => c.args.at(-1))).toEqual(['user.name', 'user.email']);
+  });
+
+  it('answers ok on the GIT_AUTHOR_*/GIT_COMMITTER_* env pairs without spawning git', () => {
+    // The documented env fix the old probe could not see: all four pairs
+    // set means every commit field resolves explicitly, so the verdict
+    // decides before a single `git config` spawn — a PATH-stripped agent
+    // session exporting them still gets 'ok'.
+    const { run, calls } = fixture({});
+    const env = {
+      GIT_AUTHOR_NAME: 'A', GIT_AUTHOR_EMAIL: 'a@x.com',
+      GIT_COMMITTER_NAME: 'C', GIT_COMMITTER_EMAIL: 'c@x.com',
+    };
+    expect(verdict(run, env)).toBe('ok');
+    expect(calls).toEqual([]);
+  });
+
+  it('answers missing when only the author env pair is set — the committer ident would auto-detect', () => {
+    // GIT_AUTHOR_* covers only the author fields; with no config the
+    // committer name/email fall to git's auto-detect `user@host` ident.
+    const { run } = fixture({});
+    expect(verdict(run, { GIT_AUTHOR_NAME: 'A', GIT_AUTHOR_EMAIL: 'a@x.com' })).toBe('missing');
+  });
+
+  it('combines env pairs with config per field — env names plus config email still resolves', () => {
+    // Git resolves each field independently: env name, config email —
+    // every field explicit means 'ok' even with no single complete pair.
+    const { run } = fixture({ 'user.email': 'a@x.com' });
+    expect(verdict(run, {
+      GIT_AUTHOR_NAME: 'A', GIT_COMMITTER_NAME: 'C', GIT_COMMITTER_EMAIL: 'c@x.com',
+    })).toBe('ok');
+  });
+
+  it('lets the EMAIL env var cover both email fields like git does', () => {
+    // git's ident fallback reads EMAIL for either role's email when the
+    // role pair and user.email are unset — name fields still need their
+    // own env or config.
+    const { run, calls } = fixture({});
+    expect(verdict(run, { GIT_AUTHOR_NAME: 'A', GIT_COMMITTER_NAME: 'C', EMAIL: 'e@x.com' })).toBe('ok');
+    expect(calls).toEqual([]);
+  });
+
+  it('counts empty env values as unset, the same convention the config reads keep', () => {
+    const { run } = fixture({ 'user.name': 'A', 'user.email': 'a@x.com' });
+    expect(verdict(run, {
+      GIT_AUTHOR_NAME: '  ', GIT_AUTHOR_EMAIL: '',
+      GIT_COMMITTER_NAME: '', GIT_COMMITTER_EMAIL: '', EMAIL: '',
+    })).toBe('ok');
+    expect(verdict(fixture({}).run, {
+      GIT_AUTHOR_NAME: '', GIT_AUTHOR_EMAIL: ' ',
+      GIT_COMMITTER_NAME: '', GIT_COMMITTER_EMAIL: '', EMAIL: '',
+    })).toBe('missing');
+  });
+
+  it('answers unknown when a config read cannot complete — never a verdict', () => {
+    // A killed spawn and an ENOENT with nothing resolvable on the
+    // allowlist are both checks that could not run; env pairs covering
+    // only part of the identity cannot decide the rest.
+    const killed = (() => ({ status: null, stdout: '', stderr: '', error: undefined })) as never;
+    expect(verdict(killed)).toBe('unknown');
+    expect(verdict((() => enoent()) as never)).toBe('unknown');
+    expect(verdict(killed, { GIT_AUTHOR_NAME: 'A', GIT_AUTHOR_EMAIL: 'a@x.com' })).toBe('unknown');
+  });
+
+  it('falls back to an allowlisted git when PATH found none', () => {
+    // The same PATH-stripped-session fallback probeGit gives git: the
+    // bare name ENOENTs once, the allowlisted install path answers both
+    // config reads.
+    const deps = { executable: (path: string) => path === '/opt/homebrew/bin/git' };
+    const calls: string[] = [];
+    const run = ((bin: string, args: string[]) => {
+      calls.push(bin);
+      if (bin === 'git') return enoent();
+      if (args[0] === 'config') {
+        const key = args[args.length - 1]!;
+        if (key === 'user.name') return ok('A U\n');
+        if (key === 'user.email') return ok('a@x.com\n');
+        return { status: 1, stdout: '', stderr: '', error: undefined };
+      }
+      return enoent();
+    }) as never;
+    expect(probeGitIdentity(run, deps, {})).toBe('ok');
+    expect(calls).toEqual(['git', '/opt/homebrew/bin/git', '/opt/homebrew/bin/git']);
   });
 });
 

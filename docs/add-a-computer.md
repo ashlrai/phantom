@@ -486,8 +486,12 @@ switch` floor of 2.23; `false` means the flow's `git switch -c`
 spelling fails on this install and `git checkout -b` — the doc's
 named equivalent — is the branch command to use, informational and
 never a blocker), `gitIdentity` (the
-git author-identity verdict the first `git commit` needs — `missing`
-names the `git config --global user.name`/`user.email` fix in text),
+git commit-identity verdict the first `git commit` needs — every
+author and committer name/email field must resolve explicitly through
+the `GIT_AUTHOR_*`/`GIT_COMMITTER_*` env pairs or
+`user.name`/`user.email` config, else the commit dies at "Author
+identity unknown" or writes an auto-detected `user@host` ident GitHub
+cannot attribute; `missing` names the fix in text),
 `gitSigning` (the commit-signing verdict the same first `git commit`
 needs when `commit.gpgsign` requires a signature — the effective config
 can demand gpg or ssh-keygen signing on a machine whose program or key

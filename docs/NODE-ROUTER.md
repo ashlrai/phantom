@@ -1241,23 +1241,29 @@ No public broker is deployed, so the command is a plan, not a service:
   — install git before any code path works — and `unknown` means the check
   itself could not complete, never a verdict either way. This probe spawns
   on `status` only. `status` also
-  reports `gitIdentity`: this machine's git author-identity verdict —
-  whether `git config --get` resolves `user.name` and `user.email` to
-  non-empty values across whatever scopes apply, the identity `git commit`
-  needs that clone, branch and push never check. Every other probe can pass
-  on a machine whose first commit dies at "Author identity unknown" (where
-  git's auto-detect cannot guess) or authors an auto-detected `user@host`
-  ident GitHub cannot attribute to the contributor's account. `ok` means
-  both keys resolved non-empty — explicit identity, correctly attributed
-  commits; `missing` means git completed both reads with either unset or
-  empty — an empty `user.name ""` shadows the global value and git still
-  refuses the commit — and the fix is `git config --global user.name` and
+  reports `gitIdentity`: this machine's git commit-identity verdict —
+  whether every field `git commit` writes resolves explicitly. Git
+  resolves each of the four fields — author name/email, committer
+  name/email — through the role's `GIT_AUTHOR_*`/`GIT_COMMITTER_*` env
+  pair first, then `user.name`/`user.email` config across whatever scopes
+  apply (the `EMAIL` env var covers either email field), then
+  auto-detect — the identity clone, branch and push never check. Every
+  other probe can pass on a machine whose first commit dies at "Author
+  identity unknown" (where git's auto-detect cannot guess) or writes an
+  auto-detected `user@host` ident GitHub cannot attribute to the
+  contributor's account. `ok` means all four fields resolve — env or
+  config — explicit identity, correctly attributed commits; env pairs
+  covering every field decide `ok` without a spawn, so a PATH-stripped
+  agent session exporting them still gets the verdict; `missing` means
+  the completed reads leave any field to auto-detect — an empty
+  `user.name ""` shadows the global value and git still refuses the
+  commit — and the fix is `git config --global user.name` and
   `git config --global user.email` once, or the `GIT_AUTHOR_*`/
   `GIT_COMMITTER_*` env pairs; `unknown` means the check could not
-  complete — no git binary resolved, a spawn failure or a config read git
-  itself rejected — never a verdict either way. Only presence decides the
-  verdict: the name and email values never leave the probe. This probe too
-  spawns on `status` only; `join` and `leave` never touch it. `status` also
+  complete — a spawn failure or a config read git itself rejected — never
+  a verdict either way. Only presence decides the verdict: the name and
+  email values never leave the probe. This probe too spawns on `status`
+  only; `join` and `leave` never touch it. `status` also
   reports `gitSigning`: this machine's commit-signing verdict — whether
   the first `git commit` can produce the signature `commit.gpgsign`
   demands, the second first-commit prerequisite the identity read does

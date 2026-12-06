@@ -606,25 +606,46 @@ function probeGit(deps: ProviderBinaryDeps): ContributorGitProbe {
 }
 
 /** status's git-identity probe: `git --version` proves the binary runs, but
- *  the first `git commit` needs an author identity — `user.name` and
- *  `user.email` — that clone, branch and push never check, so a machine can
- *  pass every other probe and still die at "Author identity unknown" (where
- *  git's auto-detect cannot guess) or author an auto-detected `user@host`
- *  ident GitHub cannot attribute to the contributor's account. The check is
- *  `git config --get` for both keys — the effective value across system,
- *  global, local and env-injected (GIT_CONFIG_*) config — with an empty
- *  value counting as unset, since `user.name ""` shadows the global value
- *  and git still refuses the commit. 'ok' needs both non-empty; 'missing'
- *  is the completed read with either unset; 'unknown' is a check that could
- *  not complete — no git binary resolved, a spawn failure or a config read
- *  git itself rejected — never a verdict either way. Only presence decides
- *  the verdict: the name and email values themselves are never read out, so
- *  no personal data reaches the report. The spawn resolves git through this
- *  process's PATH like probeGit, falling back to the allowlisted install
- *  paths on ENOENT so a PATH-stripped agent session still gets a verdict.
- *  Status-only: join and leave never spawn it. */
-function probeGitIdentity(deps: ProviderBinaryDeps): ContributorGitIdentityVerdict {
+ *  the first `git commit` needs an identity for BOTH the author and the
+ *  committer — four fields git resolves per-field through the role's
+ *  `GIT_AUTHOR_*`/`GIT_COMMITTER_*` env pair first, then `user.name`/
+ *  `user.email` config (the `EMAIL` env var covers either email field),
+ *  then auto-detect — that clone, branch and push never check, so a
+ *  machine can pass every other probe and still die at "Author identity
+ *  unknown" (where git's auto-detect cannot guess) or write an
+ *  auto-detected `user@host` ident GitHub cannot attribute to the
+ *  contributor's account. The config half is `git config --get` for both
+ *  keys — the effective value across system, global, local and
+ *  env-injected (GIT_CONFIG_*) config — with an empty value counting as
+ *  unset, since `user.name ""` shadows the global value and git still
+ *  refuses the commit. 'ok' needs every one of the four fields explicit —
+ *  role env, shared config or the EMAIL fallback; env pairs covering all
+ *  four decide 'ok' without a spawn, so a PATH-stripped agent session
+ *  exporting them still gets the verdict. 'missing' is the completed read
+ *  with any field left to auto-detect; 'unknown' is a check that could not
+ *  complete — a spawn failure or a config read git itself rejected — never
+ *  a verdict either way. Only presence decides the verdict: the name and
+ *  email values themselves are never read out, so no personal data reaches
+ *  the report. The spawn resolves git through this process's PATH like
+ *  probeGit, falling back to the allowlisted install paths on ENOENT so a
+ *  PATH-stripped agent session still gets a verdict. Status-only: join and
+ *  leave never spawn it. Exported for the suite's fake-run checks. */
+export function probeGitIdentity(
+  run: typeof spawnSync = spawnSync,
+  deps: ProviderBinaryDeps = {},
+  env: NodeJS.ProcessEnv = process.env,
+): ContributorGitIdentityVerdict {
   try {
+    // Git's ident order per field: the role's env pair, then user.name/
+    // user.email config, then (email fields only) the EMAIL env var,
+    // then auto-detect. An empty or whitespace env value counts as unset,
+    // the same convention the config reads keep.
+    const set = (key: string): boolean => (env[key] ?? '').trim().length > 0;
+    const authorName = set('GIT_AUTHOR_NAME');
+    const authorEmail = set('GIT_AUTHOR_EMAIL') || set('EMAIL');
+    const committerName = set('GIT_COMMITTER_NAME');
+    const committerEmail = set('GIT_COMMITTER_EMAIL') || set('EMAIL');
+    if (authorName && authorEmail && committerName && committerEmail) return 'ok';
     const executable = deps.executable ?? executableFile;
     let bin = 'git';
     // true: git resolved the key to a non-empty value; false: the read
@@ -632,7 +653,7 @@ function probeGitIdentity(deps: ProviderBinaryDeps): ContributorGitIdentityVerdi
     // could not complete.
     const configured = (key: string): boolean | undefined => {
       for (;;) {
-        const r = spawnSync(bin, ['config', '--get', key],
+        const r = run(bin, ['config', '--get', key],
           { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 });
         if (r.error === undefined) {
           if (r.status === 0) return (r.stdout ?? '').trim().length > 0;
@@ -647,7 +668,8 @@ function probeGitIdentity(deps: ProviderBinaryDeps): ContributorGitIdentityVerdi
     const name = configured('user.name');
     const email = configured('user.email');
     if (name === undefined || email === undefined) return 'unknown';
-    return name && email ? 'ok' : 'missing';
+    return (authorName || name) && (authorEmail || email)
+      && (committerName || name) && (committerEmail || email) ? 'ok' : 'missing';
   } catch { return 'unknown'; }
 }
 
@@ -1811,18 +1833,19 @@ function gitLine(git: ContributorGitVerdict, gitVersion?: ContributorGitVersion)
 }
 
 /** status's git-identity clause: `git --version` proves the binary runs,
- *  but the first `git commit` needs `user.name`/`user.email` — the one
- *  prerequisite clone, branch and push never check — so a machine can pass
- *  every other probe and still die at "Author identity unknown" or author
- *  an auto-detected `user@host` ident GitHub cannot attribute to the
- *  contributor's account. 'missing' names the one-time `git config
- *  --global` fix (the GIT_AUTHOR_* and GIT_COMMITTER_* env pairs are the
- *  session-scoped alternative); 'unknown' is a check that could not
- *  complete, never a verdict either way. */
+ *  but the first `git commit` needs explicit author AND committer
+ *  identity — the fields the role's `GIT_AUTHOR_*`/`GIT_COMMITTER_*` env
+ *  pairs or `user.name`/`user.email` config resolve, the one prerequisite clone,
+ *  branch and push never check — so a machine can pass every other probe
+ *  and still die at "Author identity unknown" or write an auto-detected
+ *  `user@host` ident GitHub cannot attribute to the contributor's account.
+ *  'missing' names the one-time `git config --global` fix (the env pairs
+ *  are the session-scoped alternative); 'unknown' is a check that could
+ *  not complete, never a verdict either way. */
 function gitIdentityLine(gitIdentity: ContributorGitIdentityVerdict): string {
-  if (gitIdentity === 'ok') return ' Git author identity is configured — commits attribute to it, so the pull-request path is ready end to end.';
-  if (gitIdentity === 'missing') return ' Git has no author identity configured (`user.name`/`user.email`) — the first `git commit` can fail with "Author identity unknown" or author an auto-detected ident GitHub cannot attribute; run `git config --global user.name` and `git config --global user.email` once here (or export GIT_AUTHOR_*/GIT_COMMITTER_*).';
-  return ' Git author identity could not be checked — if `git commit` fails with "Author identity unknown", set `git config --global user.name` and `git config --global user.email`.';
+  if (gitIdentity === 'ok') return ' Git author identity is configured for author and committer — commits attribute to your account, so the pull-request path is ready end to end.';
+  if (gitIdentity === 'missing') return ' Git has no author identity configured for every commit field — the first `git commit` can fail with "Author identity unknown" or write an auto-detected `user@host` ident GitHub cannot attribute; run `git config --global user.name` and `git config --global user.email` once here, or export the GIT_AUTHOR_NAME/GIT_AUTHOR_EMAIL and GIT_COMMITTER_NAME/GIT_COMMITTER_EMAIL pairs.';
+  return ' Git author identity could not be checked — if `git commit` fails with "Author identity unknown", set `git config --global user.name` and `git config --global user.email` or export the GIT_AUTHOR_*/GIT_COMMITTER_* env pairs.';
 }
 
 /** status's git-signing clause: the author identity is not the only thing
@@ -2355,15 +2378,16 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     : gitProbe.verdict;
   const gitVersion = gitProbe !== undefined && typeof gitProbe === 'object' ? (gitProbe.version ?? undefined) : undefined;
   // status alone also pays the git-identity probe: presence is not
-  // readiness — `git config --get user.name`/`user.email` is the identity
-  // the first `git commit` needs, the one prerequisite clone, branch and
-  // push never check, so every other probe can pass on a machine whose
-  // commits die at "Author identity unknown" or attribute to an
-  // auto-detected `user@host` ident. A probe that cannot run degrades to
-  // 'unknown', never a crash: status reports, it does not gate. join and
-  // leave never spawn it.
+  // readiness — the author and committer name/email fields `git commit`
+  // writes must each resolve explicitly, through the role's
+  // GIT_AUTHOR_*/GIT_COMMITTER_* env pair or `user.name`/`user.email`
+  // config, the identity clone, branch and push never check, so every
+  // other probe can pass on a machine whose commits die at "Author
+  // identity unknown" or attribute to an auto-detected `user@host` ident.
+  // A probe that cannot run degrades to 'unknown', never a crash: status
+  // reports, it does not gate. join and leave never spawn it.
   const gitIdentity = v === 'status'
-    ? (deps.gitIdentity ?? (() => probeGitIdentity(deps.cliBinaryDeps ?? {})))()
+    ? (deps.gitIdentity ?? (() => probeGitIdentity(spawnSync, deps.cliBinaryDeps ?? {})))()
     : undefined;
   // status alone also pays the git-signing probe: the author identity is
   // not the only thing the first `git commit` needs — a `commit.gpgsign`
