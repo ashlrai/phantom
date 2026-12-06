@@ -101,6 +101,7 @@ import { displayStandingPolicy } from './display-standing-policy.js';
 import { readRunningCommit } from '../fleet/build-commit.js';
 import { readLedger } from '../authority/ledger.js';
 import { listRepoHolds, setRepoHold } from '../fleet/quarantine.js';
+import { needsYouFrom } from '../fleet/fleet-needs-you.js';
 import { listPostMergeWatches, type PostMergeWatchView } from '../fleet/post-merge-watch.js';
 import { listTasks, type TaskQueueRead } from '../fleet/task-source.js';
 import { readJournalSince, readTickState, type FleetJournalRecord, type FleetTickStateV1 } from '../fleet/fleet-runtime-journal.js';
@@ -121,6 +122,10 @@ import { audit } from '../sandbox/audit.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { startOfDayInZone } from '../fleet/fleet-truth.js';
 
+// The needs-you fold moved to core/fleet/fleet-needs-you.ts (shared with the
+// unified comms inbox); re-exported so this module's public surface is unchanged.
+export { needsYouFrom };
+
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
 /** A GET serves a snapshot at most this old; older ones are rebuilt first. */
@@ -132,7 +137,6 @@ export const NEEDS_YOU_MAX_AGE_MS = 2 * 60_000;
 /** A dispatch start with no terminal row is only "producing" this long (a crash leaves orphans). */
 const IN_FLIGHT_MAX_AGE_MS = 3 * HOUR_MS;
 const MAX_RUNS = 200;
-const REVERT_NEEDS_YOU_MS = DAY_MS;
 
 // ---------------------------------------------------------------------------
 // Dependencies (injectable for tests)
@@ -1501,125 +1505,14 @@ export async function buildFleetLiveSnapshot(d: FleetLiveDeps = deps): Promise<B
 }
 
 // ---------------------------------------------------------------------------
-// Needs-you items
+// Needs-you items — the fold itself lives in core/fleet/fleet-needs-you.ts so
+// the unified comms inbox serves the identical items from the identical
+// stores; this module re-exports it unchanged.
 // ---------------------------------------------------------------------------
 
 function clip(text: string, max: number): string {
   const clean = scrubSecrets(text).replace(/\s+/g, ' ').trim();
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
-}
-
-function prUrl(repo: string, number: number): string {
-  return `https://github.com/${repo}/pull/${number}`;
-}
-
-function resumeAction(repo: string, kind: RepoHoldKind, label: string, body: string): NeedsYouItem['actions'][number] {
-  return {
-    kind: 'resume',
-    label,
-    request: { method: 'POST', path: VERSE_FLEET_LIVE_PATH, body: { action: 'resume-repo', repo, kind } },
-    confirm: { title: `Resume ${repo}?`, body, confirmLabel: 'Resume' },
-    destructive: false,
-  };
-}
-
-/** Pure: the fleet's Needs-you items from holds and ledger rows. */
-export function needsYouFrom(holds: readonly RepoHold[], rows: readonly LedgerEntry[], nowMs: number): NeedsYouItem[] {
-  const items: NeedsYouItem[] = [];
-  const subject = (repo: string, pr: number | null = null): NeedsYouItem['subject'] => ({
-    repo,
-    pr,
-    seatId: null,
-    sessionId: null,
-    engine: null,
-  });
-  for (const hold of holds) {
-    if (hold.kind === 'owner-hold') {
-      items.push({
-        id: `fleet:owner-hold:${hold.repo}`,
-        source: 'fleet',
-        kind: 'owner-hold',
-        severity: 'high',
-        title: clip(`${hold.repo} is on owner-hold — the fleet will not touch it until you resume it`, 120),
-        detail: clip(hold.reason, 400),
-        since: hold.since,
-        expiresAt: hold.until,
-        subject: subject(hold.repo),
-        target: { kind: 'section', section: 'fleet', anchor: `repo:${hold.repo}` },
-        actions: [resumeAction(hold.repo, 'owner-hold', 'Resume repo',
-          'Clears the owner-hold. The fleet may produce and merge there again, within the grant.')],
-      });
-    } else if (hold.kind === 'quarantine') {
-      items.push({
-        id: `fleet:quarantine:${hold.repo}`,
-        source: 'fleet',
-        kind: 'quarantine',
-        severity: 'warn',
-        title: clip(`${hold.repo} is quarantined after a red post-merge check${hold.until ? ` (until ${new Date(msOf(hold.until)).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })})` : ''}`, 120),
-        detail: clip(hold.reason, 400),
-        since: hold.since,
-        expiresAt: hold.until,
-        subject: subject(hold.repo),
-        target: { kind: 'section', section: 'fleet', anchor: `repo:${hold.repo}` },
-        actions: [resumeAction(hold.repo, 'quarantine', 'Resume early',
-          'Ends the quarantine now instead of at its expiry. Do this only if you know the red check is fixed.')],
-      });
-    }
-  }
-  // Reverts in the last 24 h, with the verdict that caused them when known.
-  const resultByLanding = new Map<string, string>();
-  for (const row of rows) {
-    if (row.kind === 'post-merge:result' && row.data.verdict === 'red') resultByLanding.set(row.data.landingId, row.data.detail);
-  }
-  for (const row of rows) {
-    if (row.kind !== 'revert:landed') continue;
-    const r = row.data;
-    const at = msOf(r.landedAt);
-    if (!(nowMs - at <= REVERT_NEEDS_YOU_MS)) continue;
-    const why = r.revertsLandingId ? resultByLanding.get(r.revertsLandingId) ?? null : null;
-    items.push({
-      id: `fleet:revert:${r.id}`,
-      source: 'fleet',
-      kind: 'revert',
-      severity: 'warn',
-      title: clip(`A fleet merge on ${r.repo} was reverted (revert PR #${r.prNumber})`, 120),
-      detail: why ? clip(why, 400) : null,
-      since: r.landedAt,
-      expiresAt: iso(at + REVERT_NEEDS_YOU_MS),
-      subject: subject(r.repo, r.prNumber),
-      target: { kind: 'url', url: prUrl(r.repo, r.prNumber) },
-      actions: [],
-    });
-  }
-  // Open owner-lane PRs.
-  const open = new Map<string, { repo: string; number: number; at: string; ownerLane: boolean }>();
-  for (const row of rows) {
-    if (row.kind === 'pr:opened' && row.data.kind === 'change') {
-      open.set(`${row.data.repo.toLowerCase()}#${row.data.number}`, { repo: row.data.repo, number: row.data.number, at: row.data.at, ownerLane: row.data.ownerLane });
-    } else if (row.kind === 'pr:closed') {
-      open.delete(`${row.data.repo.toLowerCase()}#${row.data.number}`);
-    } else if (row.kind === 'merge:landed' || row.kind === 'revert:landed') {
-      open.delete(`${row.data.repo.toLowerCase()}#${row.data.prNumber}`);
-    }
-  }
-  for (const pr of open.values()) {
-    if (!pr.ownerLane) continue;
-    items.push({
-      id: `fleet:owner-lane-pr:${pr.repo}#${pr.number}`,
-      source: 'fleet',
-      kind: 'owner-lane-pr',
-      severity: 'info',
-      title: clip(`Owner-lane PR #${pr.number} on ${pr.repo} waits for your review`, 120),
-      detail: 'It touches a protected path, so the fleet will never merge it — only you can.',
-      since: pr.at,
-      expiresAt: null,
-      subject: subject(pr.repo, pr.number),
-      target: { kind: 'url', url: prUrl(pr.repo, pr.number) },
-      actions: [],
-    });
-  }
-  const rank = { high: 0, warn: 1, info: 2 } as const;
-  return items.sort((a, b) => rank[a.severity] - rank[b.severity] || msOf(b.since) - msOf(a.since));
 }
 
 // ---------------------------------------------------------------------------

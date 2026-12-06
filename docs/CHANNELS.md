@@ -1191,7 +1191,31 @@ operator re-steer, never a guessed deadline, and the request's own job
 id the item's `--job` citation; each item deep-linking `phm sessions
 thread <job>` (the job's full control ledger) and `phm job show <job>`
 — inspect only, since re-requesting returns the standing row
-unchanged, so nothing here mutates) — and each
+unchanged, so nothing here mutates) — and the fleet decisions only
+Mason can clear (the same `needsYouFrom` fold the Verse fleet-live
+strip's Needs-you drawer serves —
+[`fleet-needs-you.ts`](../src/core/fleet/fleet-needs-you.ts) — over
+`listRepoHolds` and `readLedger`'s needs-you kinds
+(`FLEET_NEEDS_YOU_LEDGER_KINDS`) over the same 30-day window the
+snapshot reads, so this source and that strip can never disagree:
+an owner-hold only Mason's resume clears with the repo frozen
+meanwhile — high, blocking — a repo quarantined after a red
+post-merge check — warn, self-expiring at the hold's `until` — a
+fleet merge reverted in the last 24 h — warn, `expiresAt` the fold's
+bound — and an open owner-lane PR the fleet will never merge — info
+review backlog, `expiresAt` null; until now the fold's items had no
+pending-work surface outside the Verse drawer, so `phm comms inbox`,
+the MCP read and every agent checking what needs attention saw none
+of them; each item's stable `<source>:<kind>:<ref>` id kept verbatim
+under the `fleet-live:` namespace so an agent can correlate the inbox
+row with the drawer's item; resume is a Verse-route action
+(`POST /api/verse/fleet/live` `resume-repo`) no CLI verb wraps, so
+the read never writes and each item deep-links this source's own
+filtered read; either store unreadable or a broken ledger chain is
+`unavailable` with pending null — the same all-or-nothing verdict the
+strip's `needsYouProblem` applies, the complete pending set unknown
+rather than a proven subset passed off as the whole — and a clean
+read of verified-empty stores is `healthy` with a real 0) — and each
 item carries `act` deep-link commands (`phm fleet
 needs-resolve`, `phm fleet teammate-texts --answered`, `phm fleet
 imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms thread`,
@@ -1223,7 +1247,7 @@ fleet parked`, `phm fleet autopilot --once`, `phm fleet stuck-fixes`,
 fleet worktrees`, `phm fleet dispatch-events`, `phm fleet
 apps-recovery-check`, `phm fleet apps-recovery-state`, `phm trail
 resume`, `phm trail claim`, `phm trail list`, `phm sessions thread`,
-`phm job show`). It never claims, replies, or mutates; a source
+`phm job show`, `phm comms inbox --source fleet-live`). It never claims, replies, or mutates; a source
 that cannot be read reports `missing`, `degraded`, or `unavailable` in
 `sources` instead of pretending to be empty, and the list is capped at 200
 items with the remainder counted in `omitted`. The bare view also narrows:

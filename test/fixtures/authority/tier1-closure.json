@@ -1141,6 +1141,7 @@
     "src/core/fleet/fleet-edges.ts",
     "src/core/fleet/fleet-held.ts",
     "src/core/fleet/fleet-merge-state.ts",
+    "src/core/fleet/fleet-needs-you.ts",
     "src/core/fleet/fleet-runtime-journal.ts",
     "src/core/fleet/fleet-truth.ts",
     "src/core/fleet/fleet-types.ts",

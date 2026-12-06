@@ -16,7 +16,8 @@ import { appendDraft as appendCommsDraft, writeInbox as writeCommsInbox, type Co
 import { acquireCoordination } from '../src/core/agents/claim-store.js';
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
-import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type QueueParkedRead, type RouterQueueStuckRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
+import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type QueueParkedRead, type RouterQueueStuckRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
+import type { NeedsYouItem } from '../src/core/verse/workbench-types.js';
 import { writeSubagentRecord } from '../src/core/subagent/spawn.js';
 import type { ParkedGroup, ParkedMetDep, ParkedUnmetDep } from '../src/core/fleet/runs-parked-queue.js';
 import type { StuckFixRow } from '../src/core/fleet/stuck-fixes.js';
@@ -202,6 +203,7 @@ describe('readUnifiedInbox sources', () => {
         'team-approvals': { state: 'healthy', pending: 0 },
         proposals: { state: 'healthy', pending: 0 },
         forum: { state: 'missing', pending: 0 },
+        'fleet-live': { state: 'healthy', pending: 0 },
       },
     });
   });
@@ -8195,5 +8197,112 @@ describe('job-control requests in the unified inbox', () => {
     expect(bySince.items.filter(i => i.source === 'job-control').map(i => i.id)).toEqual(['job-control:jc-aaa111bbb222']);
     const byId = await read({ ...base, filter: { id: 'job-control:jc-move000001' } });
     expect(byId.items.filter(i => i.source === 'job-control').map(i => i.id)).toEqual(['job-control:jc-move000001']);
+  });
+});
+
+describe('fleet-live needs-you in the unified inbox', () => {
+  const nyItem = (over: Partial<NeedsYouItem> & Pick<NeedsYouItem, 'id' | 'kind'>): NeedsYouItem => ({
+    source: 'fleet', severity: 'warn', title: `fake fleet item ${over.id}`,
+    detail: null, since: '2026-11-07T10:00:00.000Z', expiresAt: null,
+    subject: { repo: null, pr: null, seatId: null, sessionId: null, engine: null },
+    target: { kind: 'section', section: 'fleet', anchor: null },
+    actions: [],
+    ...over,
+  });
+  const seam = (items: NeedsYouItem[], over: Partial<FleetLiveSourceRead> = {}) =>
+    ({ readFleetLive: async () => ({ state: 'healthy' as const, items, ...over }) });
+
+  it('lists each fold item once under its own kind, severity, blocking and times', async () => {
+    const hold = nyItem({ id: 'fleet:owner-hold:ashlrai/binshield', kind: 'owner-hold', severity: 'high',
+      title: 'ashlrai/binshield is on owner-hold — the fleet will not touch it until you resume it',
+      detail: 'Mason said hands off', since: '2026-11-07T09:00:00.000Z', expiresAt: null });
+    const quarantine = nyItem({ id: 'fleet:quarantine:ashlrai/phantom', kind: 'quarantine',
+      title: 'ashlrai/phantom is quarantined after a red post-merge check',
+      since: '2026-11-07T09:30:00.000Z', expiresAt: '2026-11-07T21:30:00.000Z' });
+    const revert = nyItem({ id: 'fleet:revert:land-1', kind: 'revert',
+      title: 'A fleet merge on ashlrai/phantom was reverted (revert PR #42)', detail: 'post-merge red: typecheck',
+      since: '2026-11-07T08:00:00.000Z', expiresAt: '2026-11-08T08:00:00.000Z' });
+    const pr = nyItem({ id: 'fleet:owner-lane-pr:ashlrai/phantom#77', kind: 'owner-lane-pr', severity: 'info',
+      title: 'Owner-lane PR #77 on ashlrai/phantom waits for your review',
+      since: '2026-11-06T12:00:00.000Z', expiresAt: null });
+    const inbox = await read(seam([hold, quarantine, revert, pr]));
+    expect(inbox.sources['fleet-live']).toEqual({ state: 'healthy', pending: 4 });
+    const items = inbox.items.filter(i => i.source === 'fleet-live');
+    expect(items).toHaveLength(4);
+    const byId = new Map(items.map(i => [i.id, i]));
+    // The producer's stable <source>:<kind>:<ref> id stays verbatim under the
+    // fleet-live: namespace so an agent can correlate the row with the drawer.
+    expect(byId.get('fleet-live:fleet:owner-hold:ashlrai/binshield')).toMatchObject({
+      kind: 'owner-hold', severity: 'high', blocking: true, priority: 'now',
+      title: 'ashlrai/binshield is on owner-hold — the fleet will not touch it until you resume it',
+      detail: 'Mason said hands off',
+      since: '2026-11-07T09:00:00.000Z', expiresAt: null,
+      act: ['phm comms inbox --source fleet-live --json'],
+    });
+    expect(byId.get('fleet-live:fleet:quarantine:ashlrai/phantom')).toMatchObject({
+      kind: 'quarantine', severity: 'warn', blocking: false, priority: 'today',
+      expiresAt: '2026-11-07T21:30:00.000Z',
+    });
+    expect(byId.get('fleet-live:fleet:revert:land-1')).toMatchObject({
+      kind: 'revert', severity: 'warn', blocking: false, priority: 'today',
+      detail: 'post-merge red: typecheck', expiresAt: '2026-11-08T08:00:00.000Z',
+    });
+    expect(byId.get('fleet-live:fleet:owner-lane-pr:ashlrai/phantom#77')).toMatchObject({
+      kind: 'owner-lane-pr', severity: 'info', blocking: false, priority: 'this-week', expiresAt: null,
+    });
+  });
+
+  it('skips fold kinds this source does not own and keeps unparseable times null', async () => {
+    // 'grant' is a valid NeedsYouKind but not one of the fleet fold's four —
+    // a seam returning it is outside this source's contract and never lists.
+    const grant = nyItem({ id: 'fleet:grant:renewal-1', kind: 'grant', severity: 'high' });
+    const odd = nyItem({ id: 'fleet:revert:land-2', kind: 'revert', since: 'not a timestamp', expiresAt: 'also bad' });
+    const inbox = await read(seam([grant, odd]));
+    expect(inbox.sources['fleet-live']).toEqual({ state: 'healthy', pending: 1 });
+    const item = inbox.items.find(i => i.source === 'fleet-live')!;
+    expect(item.id).toBe('fleet-live:fleet:revert:land-2');
+    expect(item.since).toBeNull();
+    expect(item.expiresAt).toBeNull();
+  });
+
+  it('maps missing, unavailable, degraded and throwing reads to honest source states', async () => {
+    const missing = await read(seam([], { state: 'missing' }));
+    expect(missing.sources['fleet-live']).toEqual({ state: 'missing', pending: 0 });
+    const unavailable = await read(seam([], { state: 'unavailable' }));
+    expect(unavailable.sources['fleet-live']).toEqual({ state: 'unavailable', pending: null });
+    expect(unavailable.items.filter(i => i.source === 'fleet-live')).toHaveLength(0);
+    const throwing = await read({ readFleetLive: async () => { throw new Error('boom'); } });
+    expect(throwing.sources['fleet-live']).toEqual({ state: 'unavailable', pending: null });
+    // A degraded read still lists the proven items as a stated floor.
+    const degraded = await read(seam([nyItem({ id: 'fleet:revert:land-3', kind: 'revert' })], { state: 'degraded' }));
+    expect(degraded.sources['fleet-live']).toEqual({ state: 'degraded', pending: 1 });
+    expect(degraded.items.filter(i => i.source === 'fleet-live')).toHaveLength(1);
+    // A healthy fold over verified-empty stores is a real zero.
+    const empty = await read(seam([]));
+    expect(empty.sources['fleet-live']).toEqual({ state: 'healthy', pending: 0 });
+    expect(empty.items.filter(i => i.source === 'fleet-live')).toHaveLength(0);
+  });
+
+  it('reads the real stores through the default seam: verified-empty authority state is a healthy zero', async () => {
+    // `undefined` overrides so the default reader resolves listRepoHolds +
+    // readLedger under the relocated HOME — no holds.json, no ledger rows.
+    const inbox = await read({ readFleetLive: undefined });
+    expect(inbox.sources['fleet-live']).toEqual({ state: 'healthy', pending: 0 });
+    expect(inbox.items.filter(i => i.source === 'fleet-live')).toHaveLength(0);
+  });
+
+  it('honours the shared filters: source, kind, blocking and id', async () => {
+    const hold = nyItem({ id: 'fleet:owner-hold:ashlrai/binshield', kind: 'owner-hold', severity: 'high' });
+    const pr = nyItem({ id: 'fleet:owner-lane-pr:ashlrai/phantom#77', kind: 'owner-lane-pr', severity: 'info' });
+    const base = seam([hold, pr]);
+    const bySource = await read({ ...base, filter: { source: 'fleet-live' } });
+    expect(bySource.items.every(i => i.source === 'fleet-live')).toBe(true);
+    expect(bySource.items).toHaveLength(2);
+    const byKind = await read({ ...base, filter: { kind: 'owner-hold' } });
+    expect(byKind.items.filter(i => i.source === 'fleet-live').map(i => i.id)).toEqual(['fleet-live:fleet:owner-hold:ashlrai/binshield']);
+    const byBlocking = await read({ ...base, filter: { blocking: true } });
+    expect(byBlocking.items.filter(i => i.source === 'fleet-live').map(i => i.id)).toEqual(['fleet-live:fleet:owner-hold:ashlrai/binshield']);
+    const byId = await read({ ...base, filter: { id: 'fleet-live:fleet:owner-lane-pr:ashlrai/phantom#77' } });
+    expect(byId.items.filter(i => i.source === 'fleet-live').map(i => i.id)).toEqual(['fleet-live:fleet:owner-lane-pr:ashlrai/phantom#77']);
   });
 });
