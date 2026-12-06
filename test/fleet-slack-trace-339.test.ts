@@ -115,14 +115,14 @@ describe('fleet slack-trace (339)', () => {
 
   it('a top-level sent post never answers a threaded request, and an inconsistent keyed one is only UNCERTAIN', async () => {
     const p = setup();
-    ingest(p.runsDir, AT1, MSG1, T1);
+    ingest(p.runsDir, AT1, MSG1, T1, { bus: 'posted' });
     writeStore(p.stateRoot, [{ channel: CH, state: 'sent', ts: REPLY }]);
     const { code, lines } = await run([], p);
     expect(code).toBe(1);
-    expect(lines[1]).toContain(`msg=${MSG1} ingress=unknown -> UNANSWERED`);
+    expect(lines[1]).toContain(`msg=${MSG1} ingress=posted -> UNANSWERED`);
     writeStore(p.stateRoot, [{ channel: CH, state: 'sent', ts: REPLY, for: MSG1 }]);
     const keyed = await run([], p);
-    expect(keyed.lines[1]).toContain(`msg=${MSG1} ingress=unknown -> UNCERTAIN`);
+    expect(keyed.lines[1]).toContain(`msg=${MSG1} ingress=posted -> UNCERTAIN`);
     expect(keyed.lines[1]).not.toContain('reply=');
   });
 

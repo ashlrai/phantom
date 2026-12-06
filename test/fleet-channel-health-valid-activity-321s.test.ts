@@ -27,7 +27,7 @@ describe('valid channel activity', () => {
     const result = await report(source([future, 'invalid'], [future, 'invalid']));
     for (const channel of result.channels) {
       expect(channel).toMatchObject({ lastInboundAt: null, lastReplyAt: null, unansweredCount: 0,
-        state: 'UNKNOWN', proof: { requestCoverage: 'idle', futureDatedCount: 2 } });
+        state: 'UNKNOWN', proof: { requestCoverage: 'unproven', futureDatedCount: 2 } });
     }
   });
 
