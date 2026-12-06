@@ -722,6 +722,56 @@ anyway. Cells sort by jobs descending then `reason` and cap at
 32; the block covers the whole retained window, not just the
 `--limit` page, and stays empty when no retained outcome carried
 a recorded launch failure.
+The report's `failure_classes` block is the same rollup for the
+job's standing recorded failure classification:
+`foldFailureClassOutcomes`
+(`src/core/router/failure-class-outcomes.ts`) tallies every
+retained-window outcome per recorded `failure_class` — an
+outcome joins a cell when `failure_class` is non-null —
+reporting jobs, resolved, held and reverted merges, the
+held-merge rate, CI first-pass rate, mean `cost_usd` and mean
+`wall_s` figures, plus the recorded empty-finish verdict, each
+over its own stated denominator. The class is the fleet's
+recorded answer to "why did this job's work fail": the finish
+row's `failure_class` (the devin lane's `devin_failure` labels —
+`authentication`, `quota`, `failed_with_work`,
+`failed_diff_unknown`, `failed_empty_unknown`), then
+`failure_reason` (launch_precheck's `classify_empty_failure`
+labels every lane shares — `launch_timeout`,
+`provider_<pool_error>`, `agent_exit_nonzero`,
+`exit_status_missing`) and `pool_error` (the slot-throttle
+detector's closed CLS classes — `credits_exhausted`,
+`usage_limit`, `model_capacity`, `rate_limit`), or a
+`launch_failed` row's `reason` when its `action` is `give_up`;
+the newest recognized row wins, so the field is the job's
+standing recorded failure cause — kept even when a later
+finish produced a diff, since a row without a recognized label
+never clears it. The label mixes evidence kinds by design: a
+finish classification and a launch give_up reason share one
+vocabulary and the standing field does not record which receipt
+supplied it — the cell is the job's newest recorded failure
+cause, whichever side recorded it. This is the
+transient-versus-terminal verdict no other surface shows: the
+per-job `failure_class=` label answers one job at a time, the
+`launch_failures` block keys on `launch_fail_reason` — every
+classified launch death with its retry depth, blind to the
+run-side finish classifications a launched-cleanly job records
+— and the weight fold's `unknown_failure_classes` tallies the
+same field only inside its unresolved-outcome cohort to
+explain jobs that never landed. Which recorded failure causes
+precede held merges and first-pass CI — failures a retry
+recovered — and which precede work that never resolves or still
+finishes empty, and whether the provider-side labels and the
+agent-side labels carry different outcome profiles, were
+unanswerable until now. The classification is attempt evidence,
+not a terminal verdict: it stays recorded after a later attempt
+succeeds, so a job that failed, retried and merged still
+tallies — `merge_rate` is the recorded-failure cohort's
+realized yield, correlation never a causal claim. Cells sort by
+jobs descending then class and cap at 32; the block covers the
+whole retained window, not just the `--limit` page, and stays
+empty when no retained outcome carried a recorded failure
+classification.
 The report's `areas` block is the same rollup for the batch
 claim's recorded source-area label: `foldBatchAreaOutcomes`
 (`src/core/router/batch-area-outcomes.ts`) tallies every
