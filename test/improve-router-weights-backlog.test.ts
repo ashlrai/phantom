@@ -118,6 +118,15 @@ describe('routerWeightBacklogItems', () => {
       // the unexplained job was dispatched off-hint with the refused
       // lane's blocking codes beside it, still awaiting its verdict.
       J({ event: 'claim', job: 'ev-u-cursor-judgment-0', lane: 'cursor', lane_hint: 'codex', lane_override: 'resource_fit', lane_hint_blocked_by: ['quota_exhausted'] }),
+      // A quota-exhausted handoff advisory and an autobackoff hold on
+      // two more unexplained jobs: the advisory's lane/target and the
+      // hold's lane/pattern ride the resolution line beside their
+      // trigger tallies. The quota verdict is queue-side context and
+      // stays unresolved; the hold explains its job's missing verdict.
+      J({ job: 'ev-u-handoff', lane: 'cursor', model: 'synthetic-model', tier: 'work', work_class: 'judgment', phase: 'VERIFIED' }),
+      J({ schema: 'session-failover.v1', event: 'session_handoff_advisory', advisory: true, job: 'ev-u-handoff', trigger: 'quota-exhausted', lane: 'cursor', target: 'codex' }),
+      J({ job: 'ev-u-wall', lane: 'cursor', model: 'synthetic-model', tier: 'work', work_class: 'judgment', phase: 'VERIFIED' }),
+      J({ event: 'autobackoff_hold', job: 'ev-u-wall', lane: 'cursor', pattern: 'claude_usage_limit', until: '2026-12-06T00:00:00Z', src: 'default' }),
       // Bare verified rows carry no recorded explanation: the unresolved remainder.
       ...unknownRows(3, 'cursor', 'judgment', 'ev-u'),
     ]);
@@ -133,7 +142,7 @@ describe('routerWeightBacklogItems', () => {
     }
     // The set-level unknown-cohort resolution rides every item: the
     // explained families tally their recorded reasons, the bare
-    // verified rows stay the unresolved remainder.
+    // verified rows and the queue-side verdicts stay unresolved.
     expect(up!.prompt).toContain('unknown resolution:');
     expect(up!.prompt).toContain('nonzero_exit=1');
     expect(up!.prompt).toContain('skipped=1');
@@ -150,7 +159,17 @@ describe('routerWeightBacklogItems', () => {
     expect(up!.prompt).toContain('launch_fail_actions=retry:1');
     expect(up!.prompt).toContain('lane_overrides=1(resource_fit:1)');
     expect(up!.prompt).toContain('lane_blocked=1(quota_exhausted:1)');
-    expect(up!.prompt).toContain('unresolved=4');
+    // The advisory's lane/target and the hold's lane/pattern ride
+    // beside their trigger tallies; the quota verdict stays
+    // unresolved so the remainder is the bare verified rows, the
+    // launch retry and the advised job.
+    expect(up!.prompt).toContain('handoff_triggers=quota-exhausted:1');
+    expect(up!.prompt).toContain('handoff_lanes=cursor:1');
+    expect(up!.prompt).toContain('handoff_targets=codex:1');
+    expect(up!.prompt).toContain('provider_wall_triggers=usage-limit:1');
+    expect(up!.prompt).toContain('provider_wall_lanes=cursor:1');
+    expect(up!.prompt).toContain('provider_wall_patterns=claude_usage_limit:1');
+    expect(up!.prompt).toContain('unresolved=5');
     // Every side ledger is absent in this hermetic run: their tallies
     // are withheld and the coverage clause names each unread ledger, so
     // an absent group never reads as "none recorded".

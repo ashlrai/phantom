@@ -872,7 +872,13 @@ per-wall outcome verdict no other surface shows: the per-job
 fold's `provider_wall_triggers` tallies triggers only as per-group
 diagnostics and `unknown_provider_walls`/
 `unknown_provider_wall_triggers` count holds inside its
-unknown-outcome cohort, and the backoff backlogs turn recurring
+unknown-outcome cohort, with
+`unknown_provider_wall_lanes`/`unknown_provider_wall_patterns`
+tallying the receipt's own recorded held lane and bounded
+`pattern` signature over the same cohort (the pattern tallies even
+when its id sat outside the mirrored trigger tables, its trigger
+staying null while the signature still records), and the backoff
+backlogs turn recurring
 holds into queue items without joining outcomes — so which recorded
 provider walls precede held merges and first-pass CI, which precede
 work that never resolves or still finishes empty, and whether auth
@@ -2101,7 +2107,12 @@ verdict no other surface shows: the per-job `handoff_*=` labels
 answer one job at a time, the weight fold's `handoff_known`/
 `handoff_triggers` tallies triggers only as per-group diagnostics
 and `unknown_handoffs`/`unknown_handoff_triggers` count advisories
-inside its unknown-outcome cohort — a `rate-limit` verdict
+inside its unknown-outcome cohort, with
+`unknown_handoff_lanes`/`unknown_handoff_targets` tallying the
+advisory's own recorded lane and reroute target over the same
+cohort (a target cell only when the advisory recorded one — a
+`rate-limit` advisory makes no routing decision and tallies no
+target) — a `rate-limit` verdict
 counting there because it explains a missing merge verdict — the
 session-failover backlog turns recurring advisories into queue
 items without joining outcomes, and the sibling `provider_walls`
@@ -3074,7 +3085,11 @@ hold (the confirmed provider-wall verdict — it only lands on a
 failed or no-work run, so like a `rate-limit` handoff it explains
 the missing merge verdict for both trigger families) and
 `unknown_provider_wall_triggers` tallies the recorded
-`usage-limit`/`auth-failure` families over the same cohort,
+`usage-limit`/`auth-failure` families over the same cohort with
+`unknown_provider_wall_lanes`/`unknown_provider_wall_patterns`
+tallying the receipt's own recorded held lane and bounded
+`pattern` signature (the pattern tallies even outside the mirrored
+trigger tables, its trigger staying null),
 `unknown_pool_throttles` counts the unknown-cohort jobs carrying a
 recorded slot-throttle detection (dispatchd's `pool` receipts —
 the per-tick `ratelimited()` scan's provider-limit class for the
@@ -3103,7 +3118,12 @@ and `quota-exhausted` pending-lane verdicts — the producer's other
 closed-vocabulary trigger, which dispatchd writes to the market
 ledger and this fold accepts if it lands in the jobs window; like
 `unknown_market_reasons` it is queue-side context, never a
-reduction of the remainder) — `unknown_merge_queue` counts the
+reduction of the remainder) with
+`unknown_handoff_lanes`/`unknown_handoff_targets` tallying the
+advisory's own recorded lane and reroute target over the same
+cohort (a target cell only when the advisory recorded one — a
+`rate-limit` advisory makes no routing decision and tallies no
+target) — `unknown_merge_queue` counts the
 unknown-cohort jobs whose standing PR carried recorded
 merge-events observations (joined as `merge_queue` — the merge
 queue's blocked reasons, check failures, conflicts, retries and

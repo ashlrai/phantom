@@ -1948,6 +1948,53 @@ describe('session-handoff advisory evidence', () => {
     expect(out).toContain('handoffs=2 provider_walls=0 node_outcomes=0 publish_verdicts=0 launch_failures=0 unresolved=2 handoff_triggers=rate-limit:2,quota-exhausted:1');
   });
 
+  it('tallies the advisory lane and reroute target inside the unknown cohort', async () => {
+    // The trigger tally names the wall family; the advisory's own
+    // lane and target name which lane walled and where the market
+    // chose to reroute — the unknown cohort's per-lane wall
+    // breakdown. A rate-limit advisory records no target; a
+    // quota-exhausted one carries the market's chosen lane.
+    writeLedger([
+      ...merged(20),
+      event('synthetic-ho-lane-rate', 'codex-personal', 'code', 'VERIFIED'),
+      advisory('synthetic-ho-lane-rate', 'rate-limit', { lane: 'codex-personal' }),
+      event('synthetic-ho-lane-quota-a', 'alpha', 'code', 'VERIFIED'),
+      advisory('synthetic-ho-lane-quota-a', 'quota-exhausted', { lane: 'alpha', target: 'devin' }),
+      event('synthetic-ho-lane-quota-b', 'alpha', 'code', 'VERIFIED'),
+      advisory('synthetic-ho-lane-quota-b', 'quota-exhausted', { lane: 'alpha', target: 'devin' }),
+      // A quota verdict whose target stayed unrecorded contributes
+      // its lane but no target cell — missing evidence never guesses.
+      event('synthetic-ho-lane-quota-c', 'beta', 'code', 'VERIFIED'),
+      advisory('synthetic-ho-lane-quota-c', 'quota-exhausted', { lane: 'beta', target: null }),
+      event('synthetic-ho-lane-open', 'alpha', 'code', 'VERIFIED'),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report).toMatchObject({
+      known_outcomes: 20, unknown_outcomes: 5, unclassified_outcomes: 0,
+      unknown_handoffs: 1,
+      unknown_handoff_triggers: [
+        { trigger: 'quota-exhausted', jobs: 3 },
+        { trigger: 'rate-limit', jobs: 1 },
+      ],
+      unknown_handoff_lanes: [
+        { lane: 'alpha', jobs: 2 },
+        { lane: 'beta', jobs: 1 },
+        { lane: 'codex-personal', jobs: 1 },
+      ],
+      unknown_handoff_targets: [
+        { target: 'devin', jobs: 2 },
+      ],
+      // The rate-limit job explains its verdict; the three quota
+      // verdicts and the open job stay unresolved however the
+      // market rerouted them.
+      unknown_unresolved: 4,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('handoff_lanes=alpha:2,beta:1,codex-personal:1');
+    expect(out).toContain('handoff_targets=devin:2');
+  });
+
   it('keeps handoff tallies real whenever the jobs read succeeded and null when it did not', async () => {
     // Jobs-ledger rows need no side-ledger join: a readable jobs ledger
     // with no advisories reports zero tallies, while an unreadable one
@@ -1955,7 +2002,9 @@ describe('session-handoff advisory evidence', () => {
     writeLedger(merged(20));
     const { report } = await runJson();
     expect(report).toMatchObject({
-      unknown_handoffs: 0, unknown_handoff_triggers: [], unknown_unresolved: 0,
+      unknown_handoffs: 0, unknown_handoff_triggers: [],
+      unknown_handoff_lanes: [], unknown_handoff_targets: [],
+      unknown_unresolved: 0,
     });
     expect(report.proposals[0].evidence).toMatchObject({ handoff_known: 0, handoff_triggers: null });
 
@@ -1963,7 +2012,9 @@ describe('session-handoff advisory evidence', () => {
     const missing = await runJson();
     expect(missing.code).toBe(1);
     expect(missing.report).toMatchObject({
-      unknown_handoffs: null, unknown_handoff_triggers: null, unknown_unresolved: null,
+      unknown_handoffs: null, unknown_handoff_triggers: null,
+      unknown_handoff_lanes: null, unknown_handoff_targets: null,
+      unknown_unresolved: null,
     });
   });
 });
@@ -2038,6 +2089,52 @@ describe('provider-wall hold evidence', () => {
     expect(out).toContain('provider_wall_triggers=auth-failure:1,usage-limit:1');
   });
 
+  it('tallies the held lane and wall pattern inside the unknown cohort', async () => {
+    // The trigger tally names the derived family; the receipt's own
+    // pattern id and held lane name which provider wall fired and
+    // which lane it held — finer than the family split, and the
+    // pattern tallies even when the id sat outside the mirrored
+    // trigger tables (its trigger stays null, its signature still
+    // recorded).
+    writeLedger([
+      ...merged(20),
+      event('synthetic-pw-lane-usage', 'alpha', 'code', 'VERIFIED'),
+      hold('synthetic-pw-lane-usage', 'claude_usage_limit', 'alpha'),
+      event('synthetic-pw-lane-auth', 'codex-personal', 'code', 'VERIFIED'),
+      hold('synthetic-pw-lane-auth', 'codex_auth_failure', 'codex-personal', { auth_failures: 2, src: 'default' }),
+      event('synthetic-pw-lane-new', 'beta', 'code', 'VERIFIED'),
+      hold('synthetic-pw-lane-new', 'future_wall_pattern', 'beta'),
+      // A plain in-flight job with no hold stays unresolved.
+      event('synthetic-pw-lane-open', 'alpha', 'code', 'VERIFIED'),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report).toMatchObject({
+      known_outcomes: 20, unknown_outcomes: 4, unclassified_outcomes: 0,
+      unknown_provider_walls: 3,
+      unknown_provider_wall_triggers: [
+        { trigger: 'auth-failure', jobs: 1 },
+        { trigger: 'usage-limit', jobs: 1 },
+      ],
+      unknown_provider_wall_lanes: [
+        { lane: 'alpha', jobs: 1 },
+        { lane: 'beta', jobs: 1 },
+        { lane: 'codex-personal', jobs: 1 },
+      ],
+      unknown_provider_wall_patterns: [
+        { pattern: 'claude_usage_limit', jobs: 1 },
+        { pattern: 'codex_auth_failure', jobs: 1 },
+        { pattern: 'future_wall_pattern', jobs: 1 },
+      ],
+      // Every hold explains its job's missing merge verdict; only
+      // the open job remains unexplained.
+      unknown_unresolved: 1,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('provider_wall_lanes=alpha:1,beta:1,codex-personal:1');
+    expect(out).toContain('provider_wall_patterns=claude_usage_limit:1,codex_auth_failure:1,future_wall_pattern:1');
+  });
+
   it('keeps provider-wall tallies real whenever the jobs read succeeded and null when it did not', async () => {
     // Jobs-ledger rows need no side-ledger join: a readable jobs ledger
     // with no holds reports zero tallies, while an unreadable one
@@ -2045,7 +2142,9 @@ describe('provider-wall hold evidence', () => {
     writeLedger(merged(20));
     const { report } = await runJson();
     expect(report).toMatchObject({
-      unknown_provider_walls: 0, unknown_provider_wall_triggers: [], unknown_unresolved: 0,
+      unknown_provider_walls: 0, unknown_provider_wall_triggers: [],
+      unknown_provider_wall_lanes: [], unknown_provider_wall_patterns: [],
+      unknown_unresolved: 0,
     });
     expect(report.proposals[0].evidence).toMatchObject({ provider_wall_known: 0, provider_wall_triggers: null });
 
@@ -2053,7 +2152,9 @@ describe('provider-wall hold evidence', () => {
     const missing = await runJson();
     expect(missing.code).toBe(1);
     expect(missing.report).toMatchObject({
-      unknown_provider_walls: null, unknown_provider_wall_triggers: null, unknown_unresolved: null,
+      unknown_provider_walls: null, unknown_provider_wall_triggers: null,
+      unknown_provider_wall_lanes: null, unknown_provider_wall_patterns: null,
+      unknown_unresolved: null,
     });
   });
 });

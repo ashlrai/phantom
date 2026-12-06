@@ -299,8 +299,20 @@ function proposalLines(report: RouterWeightProposalReport): string[] {
       (report.unknown_handoff_triggers !== null && report.unknown_handoff_triggers.length > 0
         ? ` handoff_triggers=${report.unknown_handoff_triggers.map(c => `${c.trigger}:${c.jobs}`).join(',')}`
         : '') +
+      (report.unknown_handoff_lanes !== null && report.unknown_handoff_lanes.length > 0
+        ? ` handoff_lanes=${report.unknown_handoff_lanes.map(c => `${c.lane}:${c.jobs}`).join(',')}`
+        : '') +
+      (report.unknown_handoff_targets !== null && report.unknown_handoff_targets.length > 0
+        ? ` handoff_targets=${report.unknown_handoff_targets.map(c => `${c.target}:${c.jobs}`).join(',')}`
+        : '') +
       (report.unknown_provider_wall_triggers !== null && report.unknown_provider_wall_triggers.length > 0
         ? ` provider_wall_triggers=${report.unknown_provider_wall_triggers.map(c => `${c.trigger}:${c.jobs}`).join(',')}`
+        : '') +
+      (report.unknown_provider_wall_lanes !== null && report.unknown_provider_wall_lanes.length > 0
+        ? ` provider_wall_lanes=${report.unknown_provider_wall_lanes.map(c => `${c.lane}:${c.jobs}`).join(',')}`
+        : '') +
+      (report.unknown_provider_wall_patterns !== null && report.unknown_provider_wall_patterns.length > 0
+        ? ` provider_wall_patterns=${report.unknown_provider_wall_patterns.map(c => `${c.pattern}:${c.jobs}`).join(',')}`
         : '') +
       (report.unknown_pool_throttles !== null && report.unknown_pool_throttles > 0
         ? ` pool_throttles=${report.unknown_pool_throttles}` +
