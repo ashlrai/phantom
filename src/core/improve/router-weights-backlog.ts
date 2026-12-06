@@ -262,6 +262,7 @@ function resolutionText(set: RouterWeightProposalSet, read: RouterOutcomeRead): 
     `provider_walls=${set.unknown_provider_walls}`,
     `node_outcomes=${set.unknown_node_outcomes}`,
     `publish_verdicts=${set.unknown_publish_verdicts}`,
+    `launch_failures=${set.unknown_launch_failures}`,
     `unresolved=${set.unknown_unresolved}`,
   ];
   const add = (name: string, value: string): void => {
@@ -294,6 +295,11 @@ function resolutionText(set: RouterWeightProposalSet, read: RouterOutcomeRead): 
   }
   add('node_verdicts', tallyText(set.unknown_node_verdicts, (r) => r.verdict));
   add('publish_classes', tallyText(set.unknown_publish_classes, (r) => r.publish_class));
+  // Launch-failed receipts are jobs-ledger rows like the verdicts
+  // above — no side-ledger join — so their tallies ride unconditionally.
+  add('launch_fail_reasons', tallyText(set.unknown_launch_fail_reasons, (r) => r.reason));
+  add('launch_fail_classes', tallyText(set.unknown_launch_fail_classes, (r) => r.class));
+  add('launch_fail_actions', tallyText(set.unknown_launch_fail_actions, (r) => r.action));
   if (read.merge_events_state === 'read' && set.unknown_merge_queue > 0) {
     const queue = `check_failures:${set.unknown_merge_queue_check_failures},conflicts:${set.unknown_merge_queue_conflicts},` +
       `retries:${set.unknown_merge_queue_retries},recuts:${set.unknown_merge_queue_recuts}`;

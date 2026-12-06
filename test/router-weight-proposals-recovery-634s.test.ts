@@ -1104,7 +1104,7 @@ describe('unknown-outcome resolution', () => {
       ],
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('unknown resolution: empty=3 nonzero_exit=5 skipped=0 deferred=0 noop=0 handoffs=0 provider_walls=0 node_outcomes=0 publish_verdicts=0 unresolved=4');
+    expect(out).toContain('unknown resolution: empty=3 nonzero_exit=5 skipped=0 deferred=0 noop=0 handoffs=0 provider_walls=0 node_outcomes=0 publish_verdicts=0 launch_failures=0 unresolved=4');
     expect(out).toContain('failure_classes=quota:3,authentication:1');
   });
 
@@ -1354,7 +1354,7 @@ describe('unknown-outcome resolution', () => {
       unknown_unresolved: 4,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('skipped=3 deferred=0 noop=0 handoffs=0 provider_walls=0 node_outcomes=0 publish_verdicts=0 unresolved=4');
+    expect(out).toContain('skipped=3 deferred=0 noop=0 handoffs=0 provider_walls=0 node_outcomes=0 publish_verdicts=0 launch_failures=0 unresolved=4');
     expect(out).toContain('skip_reasons=prompt_empty_same_base_24h:2,code:13:1');
   });
 
@@ -1386,10 +1386,28 @@ describe('unknown-outcome resolution', () => {
         { failure_class: 'launch_timeout', jobs: 1 },
         { failure_class: 'provider_unavailable', jobs: 1 },
       ],
+      // Every recognized launch_failed receipt tallies diagnostically —
+      // give_up and transient retry alike — while only the give_up
+      // reasons explain through failure_class.
+      unknown_launch_failures: 4,
+      unknown_launch_fail_reasons: [
+        { reason: 'provider_unavailable', jobs: 2 },
+        { reason: 'authentication', jobs: 1 },
+        { reason: 'launch_timeout', jobs: 1 },
+      ],
+      unknown_launch_fail_classes: [{ class: 'permanent', jobs: 2 }],
+      unknown_launch_fail_actions: [
+        { action: 'give_up', jobs: 3 },
+        { action: 'retry', jobs: 1 },
+      ],
       unknown_unresolved: 3,
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('unresolved=3');
+    expect(out).toContain('launch_failures=4');
+    expect(out).toContain('launch_fail_reasons=provider_unavailable:2,authentication:1,launch_timeout:1');
+    expect(out).toContain('launch_fail_classes=permanent:2');
+    expect(out).toContain('launch_fail_actions=give_up:3,retry:1');
     expect(out).toContain('failure_classes=authentication:1,launch_timeout:1,provider_unavailable:1');
   });
 
@@ -1442,7 +1460,7 @@ describe('unknown-outcome resolution', () => {
       unknown_unresolved: 3,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('deferred=4 noop=0 handoffs=0 provider_walls=0 node_outcomes=0 publish_verdicts=0 unresolved=3');
+    expect(out).toContain('deferred=4 noop=0 handoffs=0 provider_walls=0 node_outcomes=0 publish_verdicts=0 launch_failures=0 unresolved=3');
     expect(out).toContain('defer_reasons=duplicate-request:2,files_and_tests_exist:1,recut-in-flight:1');
   });
 
@@ -1509,7 +1527,7 @@ describe('unknown-outcome resolution', () => {
       unknown_unresolved: 3,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('skipped=1 deferred=1 noop=6 handoffs=0 provider_walls=0 node_outcomes=0 publish_verdicts=0 unresolved=3');
+    expect(out).toContain('skipped=1 deferred=1 noop=6 handoffs=0 provider_walls=0 node_outcomes=0 publish_verdicts=0 launch_failures=0 unresolved=3');
     expect(out).toContain('noop_reasons=already-merged:1,recut-already-merged:1,target_pr_closed:1,target_pr_conflicts_resolved:1,target_pr_merged:1,unlabeled:1');
   });
 
@@ -1792,7 +1810,7 @@ describe('session-handoff advisory evidence', () => {
       unknown_unresolved: 2,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('handoffs=2 provider_walls=0 node_outcomes=0 publish_verdicts=0 unresolved=2 handoff_triggers=rate-limit:2,quota-exhausted:1');
+    expect(out).toContain('handoffs=2 provider_walls=0 node_outcomes=0 publish_verdicts=0 launch_failures=0 unresolved=2 handoff_triggers=rate-limit:2,quota-exhausted:1');
   });
 
   it('keeps handoff tallies real whenever the jobs read succeeded and null when it did not', async () => {
@@ -1881,7 +1899,7 @@ describe('provider-wall hold evidence', () => {
       unknown_unresolved: 1,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('provider_walls=3 node_outcomes=0 publish_verdicts=0 unresolved=1');
+    expect(out).toContain('provider_walls=3 node_outcomes=0 publish_verdicts=0 launch_failures=0 unresolved=1');
     expect(out).toContain('provider_wall_triggers=auth-failure:1,usage-limit:1');
   });
 
@@ -2037,7 +2055,7 @@ describe('node-runner verdict evidence', () => {
       unknown_unresolved: 1,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('node_outcomes=3 publish_verdicts=0 unresolved=1');
+    expect(out).toContain('node_outcomes=3 publish_verdicts=0 launch_failures=0 unresolved=1');
     expect(out).toContain('node_verdicts=failed:1,fenced:1,succeeded:1');
   });
 
@@ -2169,7 +2187,7 @@ describe('publish-station verdict evidence', () => {
       unknown_unresolved: 4,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('publish_verdicts=4 unresolved=4');
+    expect(out).toContain('publish_verdicts=4 launch_failures=0 unresolved=4');
     expect(out).toContain('publish_classes=abort_secret_shape:1,archived:1,denied:1,empty:1,pending:1,pr:1,unknown:1');
   });
 
@@ -2190,6 +2208,112 @@ describe('publish-station verdict evidence', () => {
     expect(missing.code).toBe(1);
     expect(missing.report).toMatchObject({
       unknown_publish_verdicts: null, unknown_publish_classes: null, unknown_unresolved: null,
+    });
+  });
+});
+
+describe('launch-failure receipt evidence', () => {
+  /** A jobs.jsonl launch_failed row in dispatchd's own shape
+   *  (contrib/mac/dispatchd.py launch_failed()): the fixed `reason`
+   *  label, the retryability `class`, the `action` (`retry` requeues
+   *  the line under backoff, `give_up` drops it) and the cumulative
+   *  `attempt` count. The job's work_class/lane classification comes
+   *  from its own event row, like the publish verdicts. */
+  const launchFailRow = (job: string, extra: Record<string, unknown>): object =>
+    ({ job, lane: 'alpha', work_class: 'code', event: 'launch_failed', ...extra });
+
+  it('tallies recorded launch deaths inside the unknown cohort without resolving them', async () => {
+    // The launch_failed receipt is attempt evidence, not a standing
+    // verdict: the fold keeps the newest recognized row and a later
+    // successful launch does not supersede it, so a `retry` receipt is
+    // transient backoff — the job requeued and its next attempt's
+    // outcome is still unrecorded — and the tallies are diagnostic
+    // context like the slot-throttle detection, never a reduction of
+    // unknown_unresolved. A `give_up` receipt explains only through
+    // the reason its failure_class already feeds. Class and action
+    // join only inside their closed vocabularies.
+    writeLedger([
+      ...merged(20),
+      // A merged job's own launch death never enters the unknown cohort.
+      launchFailRow('synthetic-MERGED-alpha-code-0', { reason: 'launch_timeout', class: 'retryable', action: 'retry', attempt: 1 }),
+      // Two transient retry receipts: classified launch deaths the
+      // fleet requeued — both stay unresolved however the receipt tallies.
+      launchFailRow('synthetic-lf-retry-0', { reason: 'launch_timeout', class: 'retryable', action: 'retry', attempt: 1 }),
+      launchFailRow('synthetic-lf-retry-1', { reason: 'provider_unavailable', class: 'retryable', action: 'retry', attempt: 2 }),
+      // A give_up receipt: the reason joins failure_class, so the job
+      // is explained the same way every dead launch is — and it still
+      // tallies here as recorded launch-death evidence.
+      launchFailRow('synthetic-lf-giveup', { reason: 'authentication', class: 'permanent', action: 'give_up', attempt: 1 }),
+      // A receipt missing class/action joins the count and reason
+      // tally alone — the fold's closed vocabularies drop the rest.
+      launchFailRow('synthetic-lf-bare', { reason: 'resource_exhausted' }),
+      // Rows that never mint a receipt: launch_terminal is not
+      // launch_failed, an unbounded reason skips the row entirely,
+      // and out-of-vocabulary class/action words drop to null without
+      // discarding the recorded reason.
+      { job: 'synthetic-lf-terminal', lane: 'alpha', work_class: 'code', event: 'launch_terminal', reason: 'launcher-exited' },
+      launchFailRow('synthetic-lf-drift', { reason: 'has space', class: 'retryable', action: 'retry' }),
+      launchFailRow('synthetic-lf-weird', { reason: 'launch_timeout', class: 'sideways', action: 'maybe' }),
+      // A plain in-flight job stays unresolved with no receipt tallies.
+      event('synthetic-lf-open', 'alpha', 'code', 'VERIFIED'),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report).toMatchObject({
+      known_outcomes: 20, unknown_outcomes: 8, unclassified_outcomes: 0,
+      unknown_launch_failures: 5,
+      unknown_launch_fail_reasons: [
+        { reason: 'launch_timeout', jobs: 2 },
+        { reason: 'authentication', jobs: 1 },
+        { reason: 'provider_unavailable', jobs: 1 },
+        { reason: 'resource_exhausted', jobs: 1 },
+      ],
+      unknown_launch_fail_classes: [
+        { class: 'retryable', jobs: 2 },
+        { class: 'permanent', jobs: 1 },
+      ],
+      unknown_launch_fail_actions: [
+        { action: 'retry', jobs: 2 },
+        { action: 'give_up', jobs: 1 },
+      ],
+      // Only the give_up reason explains through failure_class; every
+      // other unexplained job — retry receipts included — stays
+      // unresolved however its launch history reads.
+      unknown_failure_classes: [{ failure_class: 'authentication', jobs: 1 }],
+      unknown_unresolved: 7,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('launch_failures=5 unresolved=7');
+    expect(out).toContain('launch_fail_reasons=launch_timeout:2,authentication:1,provider_unavailable:1,resource_exhausted:1');
+    expect(out).toContain('launch_fail_classes=retryable:2,permanent:1');
+    expect(out).toContain('launch_fail_actions=retry:2,give_up:1');
+  });
+
+  it('keeps launch-failure tallies real whenever the jobs read succeeded and null when it did not', async () => {
+    // Launch-failed receipts are jobs-ledger rows like the skip,
+    // keep-queued, node and publish verdicts — no side-ledger join —
+    // so a readable jobs ledger with no launch_failed rows reports
+    // zero tallies, while an unreadable one reports null, never an
+    // empty list claiming no launch deaths were recorded.
+    writeLedger(merged(20));
+    const { report } = await runJson();
+    expect(report).toMatchObject({
+      unknown_launch_failures: 0,
+      unknown_launch_fail_reasons: [],
+      unknown_launch_fail_classes: [],
+      unknown_launch_fail_actions: [],
+      unknown_unresolved: 0,
+    });
+
+    rmSync(ledgerPath());
+    const missing = await runJson();
+    expect(missing.code).toBe(1);
+    expect(missing.report).toMatchObject({
+      unknown_launch_failures: null,
+      unknown_launch_fail_reasons: null,
+      unknown_launch_fail_classes: null,
+      unknown_launch_fail_actions: null,
+      unknown_unresolved: null,
     });
   });
 });

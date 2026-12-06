@@ -266,7 +266,7 @@ function proposalLines(report: RouterWeightProposalReport): string[] {
   const counts = `known=${report.known_outcomes} unknown=${report.unknown_outcomes} unclassified=${report.unclassified_outcomes} ` +
     `min_samples=${report.bounds.min_samples} max_shift=${report.bounds.max_shift}`;
   const resolution = report.unknown_unresolved === null ? [] : [
-    `unknown resolution: empty=${report.unknown_empty} nonzero_exit=${report.unknown_nonzero_exit} skipped=${report.unknown_skipped} deferred=${report.unknown_deferred} noop=${report.unknown_noop} handoffs=${report.unknown_handoffs} provider_walls=${report.unknown_provider_walls} node_outcomes=${report.unknown_node_outcomes} publish_verdicts=${report.unknown_publish_verdicts} unresolved=${report.unknown_unresolved}` +
+    `unknown resolution: empty=${report.unknown_empty} nonzero_exit=${report.unknown_nonzero_exit} skipped=${report.unknown_skipped} deferred=${report.unknown_deferred} noop=${report.unknown_noop} handoffs=${report.unknown_handoffs} provider_walls=${report.unknown_provider_walls} node_outcomes=${report.unknown_node_outcomes} publish_verdicts=${report.unknown_publish_verdicts} launch_failures=${report.unknown_launch_failures} unresolved=${report.unknown_unresolved}` +
       (report.unknown_failure_classes !== null && report.unknown_failure_classes.length > 0
         ? ` failure_classes=${report.unknown_failure_classes.map(c => `${c.failure_class}:${c.jobs}`).join(',')}`
         : '') +
@@ -328,6 +328,15 @@ function proposalLines(report: RouterWeightProposalReport): string[] {
         : '') +
       (report.unknown_publish_classes !== null && report.unknown_publish_classes.length > 0
         ? ` publish_classes=${report.unknown_publish_classes.map(c => `${c.publish_class}:${c.jobs}`).join(',')}`
+        : '') +
+      (report.unknown_launch_fail_reasons !== null && report.unknown_launch_fail_reasons.length > 0
+        ? ` launch_fail_reasons=${report.unknown_launch_fail_reasons.map(c => `${c.reason}:${c.jobs}`).join(',')}`
+        : '') +
+      (report.unknown_launch_fail_classes !== null && report.unknown_launch_fail_classes.length > 0
+        ? ` launch_fail_classes=${report.unknown_launch_fail_classes.map(c => `${c.class}:${c.jobs}`).join(',')}`
+        : '') +
+      (report.unknown_launch_fail_actions !== null && report.unknown_launch_fail_actions.length > 0
+        ? ` launch_fail_actions=${report.unknown_launch_fail_actions.map(c => `${c.action}:${c.jobs}`).join(',')}`
         : ''),
   ];
   const rows = report.proposals.map(p => {

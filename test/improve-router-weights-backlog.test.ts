@@ -110,6 +110,10 @@ describe('routerWeightBacklogItems', () => {
       J({ event: 'skipped_empty', reason: 'already_done', job: 'ev-u-skip', lane: 'cursor', model: 'synthetic-model', tier: 'work', work_class: 'judgment' }),
       J({ event: 'dispatch_deferred', reason: 'duplicate-request', job: 'ev-u-defer', lane: 'cursor', model: 'synthetic-model', tier: 'work', work_class: 'judgment' }),
       J({ event: 'outcome', state: 'DONE-NOOP', reason: 'already-merged', job: 'ev-u-noop', lane: 'cursor', model: 'synthetic-model', tier: 'work', work_class: 'judgment' }),
+      // A transient launch_failed retry receipt tallies diagnostically
+      // and stays unresolved — the requeued attempt's outcome is
+      // still unrecorded.
+      J({ event: 'launch_failed', reason: 'launch_timeout', class: 'retryable', action: 'retry', attempt: 1, job: 'ev-u-launch', lane: 'cursor', model: 'synthetic-model', tier: 'work', work_class: 'judgment' }),
       // Bare verified rows carry no recorded explanation: the unresolved remainder.
       ...unknownRows(3, 'cursor', 'judgment', 'ev-u'),
     ]);
@@ -136,7 +140,11 @@ describe('routerWeightBacklogItems', () => {
     expect(up!.prompt).toContain('skip_reasons=already_done:1');
     expect(up!.prompt).toContain('defer_reasons=duplicate-request:1');
     expect(up!.prompt).toContain('noop_reasons=already-merged:1');
-    expect(up!.prompt).toContain('unresolved=3');
+    expect(up!.prompt).toContain('launch_failures=1');
+    expect(up!.prompt).toContain('launch_fail_reasons=launch_timeout:1');
+    expect(up!.prompt).toContain('launch_fail_classes=retryable:1');
+    expect(up!.prompt).toContain('launch_fail_actions=retry:1');
+    expect(up!.prompt).toContain('unresolved=4');
     // Every side ledger is absent in this hermetic run: their tallies
     // are withheld and the coverage clause names each unread ledger, so
     // an absent group never reads as "none recorded".
