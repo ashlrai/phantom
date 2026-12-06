@@ -35,7 +35,10 @@ expired stigmergy trail markers (phm trail claims whose lease lapsed —
 stalled work any agent can resume or re-claim), job-control steering
 requests the dispatcher never acknowledged (phm job pause|resume|stop|move
 requests still standing at requested in queue/job-control.jsonl — an
-operator's steer nothing applied) and Slack claim notices the
+operator's steer nothing applied), fleet-live decisions only Mason can
+clear (repo owner-holds and quarantines, fleet merges reverted in the
+last day and open owner-lane PRs — the same needsYouFrom fold the Verse
+fleet-live Needs-you drawer serves) and Slack claim notices the
 claim-notice pass still owes or can never deliver (each live fleet
 claim with no bound Slack thread — runClaimNoticePass drops every
 notice for it — and each dry-run-planned delivery awaiting a pass,

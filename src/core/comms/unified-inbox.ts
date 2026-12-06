@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates fifty local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates fifty-one local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -1140,6 +1140,40 @@
  *               claim-bind <claimId> --repo <repo> --thread <threadKey>`,
  *               `phm fleet coordination board`, `phm channels slack
  *               status`.
+ *   fleet-live  the fleet decisions only Mason can clear — the same
+ *               `needsYouFrom` fold the Verse fleet-live strip's Needs-you
+ *               drawer serves, over `listRepoHolds` (the
+ *               `fleet/quarantine.ts` hold store) and `readLedger`'s
+ *               needs-you kinds (`FLEET_NEEDS_YOU_LEDGER_KINDS` over the
+ *               same 30-day window the snapshot reads), so this source and
+ *               that strip can never disagree. Until now the fold's items
+ *               — an owner-hold only Mason clears, a repo quarantined
+ *               after a red post-merge check, a fleet merge reverted in
+ *               the last 24 h, an open owner-lane PR the fleet will never
+ *               merge — had no pending-work surface outside the Verse
+ *               drawer: `phm comms inbox`, the MCP read and every agent
+ *               checking "what needs attention" saw none of them. Each
+ *               fold item lists once under its own kind — `owner-hold`
+ *               (high, blocking: only Mason's resume clears it and the
+ *               repo is frozen meanwhile), `quarantine` (warn, self-expiring
+ *               at the hold's `until`), `revert` (warn, `expiresAt` the
+ *               fold's 24 h bound) and `owner-lane-pr` (info review
+ *               backlog, `expiresAt` null) — `since`/`expiresAt` the
+ *               item's own ISO times (unparseable `since` stays null,
+ *               never a guessed clock) and the item's stable
+ *               `<source>:<kind>:<ref>` id kept verbatim under the
+ *               `fleet-live:` namespace so an agent can correlate the
+ *               inbox row with the drawer's item. Resume itself is a
+ *               Verse-route action (`POST /api/verse/fleet/live`
+ *               `resume-repo`) no CLI verb wraps, so the read never
+ *               writes and the act links inspect — this source's own
+ *               filtered read. Either store unreadable or a broken ledger
+ *               chain is 'unavailable' with pending null — the same
+ *               all-or-nothing verdict the strip's `needsYouProblem`
+ *               applies, since the complete pending set is then unknown,
+ *               never a proven subset passed off as the whole — and a
+ *               clean read of verified-empty stores is 'healthy' with a
+ *               real 0.
  *
  * Ordering is the same deterministic contract the Needs-you surfaces use
  * (decide/needs-you.ts): severity band first, then the pure priority
@@ -1242,6 +1276,12 @@ import { forumRoot } from '../fleet/forum/view.js';
 import { readTrailClaims, type TrailClaimsRead, type TrailClaimView } from '../stigmergy.js';
 import { readJobControlLedger } from '../fleet/job-control.js';
 import { JOB_CONTROL_FILE, jobControlRecordLabel, type JobControlLedgerRow } from '../fleet/job-control-types.js';
+import { FLEET_NEEDS_YOU_LEDGER_KINDS, FLEET_NEEDS_YOU_LEDGER_WINDOW_MS, needsYouFrom } from '../fleet/fleet-needs-you.js';
+import { listRepoHolds } from '../fleet/quarantine.js';
+import { readLedger } from '../authority/ledger.js';
+import type { LedgerReadResult } from '../authority/types.js';
+import type { RepoHold } from '../fleet/fleet-types.js';
+import type { NeedsYouItem } from '../verse/workbench-types.js';
 
 export const UNIFIED_INBOX_MAX_ITEMS = 200;
 /** Longest `--contains` needle the unified view accepts; the title/detail text it matches is already bounded far shorter. */
@@ -1264,7 +1304,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked',
   'stuck-fixes', 'stranded-work', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
-  'job-control',
+  'job-control', 'fleet-live',
 ] as const;
 export type UnifiedInboxSource = (typeof UNIFIED_INBOX_SOURCES)[number];
 export const isUnifiedInboxSource = (value: string): value is UnifiedInboxSource =>
@@ -1308,6 +1348,7 @@ export const UNIFIED_INBOX_KINDS = [
   'stranded-worktree', 'dispatch-stuck',
   'apps-recovery-retrying', 'apps-recovery-silent', 'apps-recovery-failed',
   'trail-claim', 'job-control-request',
+  'owner-hold', 'quarantine', 'revert', 'owner-lane-pr',
 ] as const;
 export type UnifiedInboxKind = (typeof UNIFIED_INBOX_KINDS)[number];
 export const isUnifiedInboxKind = (value: string): value is UnifiedInboxKind =>
@@ -1596,6 +1637,18 @@ export interface JobControlSourceRead {
   rows: readonly JobControlLedgerRow[];
 }
 
+/** The resolved fleet-live read: the `needsYouFrom` fold's items over
+ * `listRepoHolds` + `readLedger` — 'unavailable' when either store cannot
+ * be read or the ledger chain is broken (the complete pending set is
+ * unknown, the same all-or-nothing verdict the Verse strip's
+ * `needsYouProblem` applies), 'healthy' the full fold — its items may
+ * legitimately be empty when both stores verify empty. `items` stays
+ * empty whenever the state is 'unavailable'. */
+export interface FleetLiveSourceRead {
+  state: UnifiedInboxSourceState;
+  items: readonly NeedsYouItem[];
+}
+
 /** The resolved shared-board read: `BusBoard.pendingAll`'s fleet-wide digest
  * when the store could be read — 'missing' is a verified-empty board (no
  * `state.json` ever written), 'unavailable' an unreadable one, never an
@@ -1828,6 +1881,11 @@ export interface UnifiedInboxOptions {
    * through `readJobControlLedger` — the same fold `phm sessions thread`
    * renders, so the two surfaces can never disagree. */
   readJobControl?: (options: { runsDir?: string; now?: () => number }) => Promise<JobControlSourceRead>;
+  /** Fleet-live seam; default reads `listRepoHolds` plus `readLedger`'s
+   * needs-you kinds and folds both through `needsYouFrom` — the same fold
+   * and stores the Verse fleet-live strip's Needs-you drawer serves, so
+   * the surfaces can never disagree. */
+  readFleetLive?: (options: { now?: () => number }) => Promise<FleetLiveSourceRead>;
   /** Channel-health seam; default reads `readChannelHealth` — the same
    * slack/imessage bridge projection `phm fleet channel-health` and
    * `phm channels` serve. */
@@ -6573,6 +6631,86 @@ async function readJobControlSource(options: { runsDir?: string; now?: () => num
 }
 
 /**
+ * The fleet decisions only Mason can clear — the same `needsYouFrom` fold
+ * the Verse fleet-live strip's Needs-you drawer serves, over
+ * `listRepoHolds` and `readLedger`'s needs-you kinds, so this source and
+ * that strip can never disagree. Until now the fold's items — an
+ * owner-hold only Mason clears, a repo quarantined after a red
+ * post-merge check, a fleet merge reverted in the last 24 h, an open
+ * owner-lane PR the fleet will never merge — had no pending-work surface
+ * outside the Verse drawer: `phm comms inbox`, the MCP read and every
+ * agent checking "what needs attention" saw none of them. Each fold item
+ * lists once under its own kind — `owner-hold` (high, blocking: only
+ * Mason's resume clears it and the repo is frozen meanwhile),
+ * `quarantine` (warn, self-expiring at the hold's `until`), `revert`
+ * (warn, `expiresAt` the fold's 24 h bound) and `owner-lane-pr` (info
+ * review backlog, `expiresAt` null) — `since`/`expiresAt` the item's own
+ * ISO times (unparseable stays null, never a guessed clock) and the
+ * item's stable `<source>:<kind>:<ref>` id kept verbatim under the
+ * `fleet-live:` namespace so an agent can correlate the inbox row with
+ * the drawer's item. Resume itself is a Verse-route action
+ * (`POST /api/verse/fleet/live` `resume-repo`) no CLI verb wraps, so the
+ * read never writes and the act links inspect — this source's own
+ * filtered read. Either store unreadable or a broken ledger chain is
+ * 'unavailable' with pending null — the same all-or-nothing verdict the
+ * strip's `needsYouProblem` applies, since the complete pending set is
+ * then unknown, never a proven subset passed off as the whole — and a
+ * clean read of verified-empty stores is 'healthy' with a real 0.
+ */
+async function fleetLiveItems(read: NonNullable<UnifiedInboxOptions['readFleetLive']>,
+  options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  let result: FleetLiveSourceRead;
+  try { result = await read({ now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const items = result.items.flatMap((item): Omit<UnifiedInboxItem, 'priority'>[] => {
+    const kind = item.kind === 'owner-hold' || item.kind === 'quarantine' || item.kind === 'revert' || item.kind === 'owner-lane-pr'
+      ? item.kind : null;
+    if (kind === null) return [];
+    const sinceMs = Date.parse(item.since);
+    const expiresMs = item.expiresAt === null ? Number.NaN : Date.parse(item.expiresAt);
+    return [{
+      id: `fleet-live:${item.id}`,
+      source: 'fleet-live',
+      kind,
+      severity: item.severity,
+      blocking: kind === 'owner-hold',
+      title: oneLine(item.title, TITLE_MAX),
+      detail: item.detail === null ? null : oneLine(item.detail, DETAIL_MAX) || null,
+      since: Number.isFinite(sinceMs) && sinceMs >= 0 && sinceMs <= 8_640_000_000_000_000 ? iso(sinceMs) : null,
+      expiresAt: Number.isFinite(expiresMs) && expiresMs >= 0 && expiresMs <= 8_640_000_000_000_000 ? iso(expiresMs) : null,
+      act: ['phm comms inbox --source fleet-live --json'],
+    }];
+  });
+  return { report: { state: result.state, pending: pendingCount(result.state, items.length) }, items };
+}
+
+/** The real fleet-live read: `listRepoHolds` + `readLedger`'s needs-you
+ * kinds folded by `needsYouFrom` — the identical stores, window and fold
+ * the Verse fleet-live strip's Needs-you drawer serves. Either store
+ * unreadable or a broken ledger chain is 'unavailable' — the same
+ * all-or-nothing verdict `needsYouProblem` applies — never a proven
+ * subset passed off as the whole pending set; a clean read of
+ * verified-empty stores folds to zero items under 'healthy'. */
+async function readFleetLiveSource(options: { now?: () => number }): Promise<FleetLiveSourceRead> {
+  const nowMs = (options.now ?? Date.now)();
+  let holds: RepoHold[];
+  let read: LedgerReadResult;
+  try {
+    holds = listRepoHolds({ nowMs });
+    read = await readLedger({
+      sinceAt: iso(nowMs - FLEET_NEEDS_YOU_LEDGER_WINDOW_MS),
+      kinds: FLEET_NEEDS_YOU_LEDGER_KINDS,
+    });
+  } catch {
+    return { state: 'unavailable', items: [] };
+  }
+  if (read.chain === 'broken') return { state: 'unavailable', items: [] };
+  return { state: 'healthy', items: needsYouFrom(holds, read.entries, nowMs) };
+}
+
+/**
  * One read-only pass over every pending comms source. Never throws; a failed
  * source reports its state and the rest still list.
  */
@@ -6634,6 +6772,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const forum = await forumItems(options.readForumPending ?? readForumPendingSource, now, bus.covered.mentionWakes);
   const trail = trailItems(options.readTrail ?? readTrailClaims, options);
   const jobControl = await jobControlItems(options.readJobControl ?? readJobControlSource, options);
+  const fleetLive = await fleetLiveItems(options.readFleetLive ?? readFleetLiveSource, options);
 
   const sources: UnifiedInbox['sources'] = {
     'needs-you': needs.report,
@@ -6686,8 +6825,9 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     forum: forum.report,
     trail: trail.report,
     'job-control': jobControl.report,
+    'fleet-live': fleetLive.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };
