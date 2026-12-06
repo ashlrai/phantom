@@ -1252,8 +1252,9 @@ export type ContributorGitRepoVerdict = 'ok' | 'unsafe' | 'no-repo' | 'blocked' 
  *  same clone — or who sparse-clones the full repo to save bandwidth —
  *  gets every tool probe green, a deps verdict that prescribes `npm ci`,
  *  and a nextStep that still cannot run a single documented command:
- *  `npm ci` installs node_modules but cannot produce the src/, test/ and
- *  scripts/ the commands actually execute. 'complete' means the required
+ *  `npm ci` installs node_modules but cannot produce the src/, test/,
+ *  scripts/, docs/, site/ and queue/ directories the commands actually
+ *  execute. 'complete' means the required
  *  directories are all present; 'sparse' means one is absent AND
  *  `git sparse-checkout list` proves sparse-checkout is active — the fix
  *  is `git sparse-checkout disable` inside the checkout, which
@@ -1671,7 +1672,7 @@ function contributorOrderedFixes(v: ContributorReadiness): ContributorBlocker[] 
     fixes.push({ verdict: 'npmRegistry', fix: 'Restore the route to the npm registry — `npm ci`, `npm install -g` and `npx` fail the same way the status read did; check the network, proxy, SSL-inspection settings and any registry override (`.npmrc`, `npm_config_registry`), then re-run status.' });
   }
   // The tree verdict leads the deps verdict it gates: `npm ci` installs
-  // node_modules but cannot produce the src/, test/ and scripts/ a partial
+  // node_modules but cannot produce the directories a partial
   // checkout never materialized, so naming "run npm ci" on a sparse or
   // incomplete tree prescribes a fix that leaves every documented command
   // still unable to run. 'sparse' names the materialize fix outright;

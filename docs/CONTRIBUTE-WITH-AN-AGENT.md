@@ -705,7 +705,8 @@ dubious ownership" refusal container and multi-user filesystems raise
 and names the scoped `git config --global --add safe.directory
 <path>` fix in text, `no-repo` a checkout tree with no `.git`),
 `tree` (whether the checkout's working tree carries the `src/`,
-`test/` and `scripts/` directories the documented commands run from —
+`test/`, `scripts/`, `docs/`, `site/` and `queue/` directories the
+documented commands run from —
 the layer `checkout.deps` sits above, since a sparse or partial clone
 installs dependencies fine but still dead-ends at `npm run dev`/`npx
 tsx`, `npm test` and `node scripts/verify-changed.mjs` — `complete`,

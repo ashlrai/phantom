@@ -97,7 +97,7 @@ const statusJson = async (deps: ContributorDeps = {}) => {
     // 'current' for the same reason — a present checkout with a working
     // repo would otherwise spawn a real `git rev-parse`/`git ls-remote`;
     // tree defaults to 'complete' for the same reason — a present checkout
-    // would otherwise stat the real root's src/, test/ and scripts/ and
+    // would otherwise stat the real root's required directories and
     // spawn a real `git sparse-checkout list`; disk defaults to a fixed
     // above-floor reading so no status call statfs's the real home
     // filesystem; memory defaults to a fixed normal-pressure reading so no
@@ -2883,9 +2883,9 @@ describe('probeCheckoutTree reads the checkout source-tree verdict', () => {
   const errRun = (code: string) => (() => ({ status: null, stdout: '', stderr: '', error: Object.assign(new Error(`spawn git ${code}`), { code }) })) as never;
   const failRun = (status: number | null, stderr = '', stdout = '') =>
     (() => ({ status, stdout, stderr, error: undefined })) as never;
-  // A checkout root carrying all three required directories; `with` drops
+  // A checkout root carrying all six required directories; `with` drops
   // the named ones so the probe sees a partial tree.
-  const checkout = (with_: string[] = ['src', 'test', 'scripts']): string => {
+  const checkout = (with_: string[] = ['src', 'test', 'scripts', 'docs', 'site', 'queue']): string => {
     const root = mkdtempSync(join(tmpdir(), 'phm-tree-'));
     for (const dir of with_) mkdirSync(join(root, dir), { recursive: true });
     return root;
@@ -2896,6 +2896,19 @@ describe('probeCheckoutTree reads the checkout source-tree verdict', () => {
     // subprocess, so a throwing run proves git never runs.
     const boom = () => { throw new Error('git must not run on a complete tree'); };
     expect(probeCheckoutTree(checkout(), boom as never, noBinary)).toBe('complete');
+  });
+
+  it('flags a checkout carrying only src/, test/ and scripts/ — verify-changed also reads docs/, site/ and queue/', () => {
+    // doc-facts scans docs/ and site/ on every src/-touching diff and the
+    // quarantine-ledger check reads queue/ on test diffs, so a sparse
+    // clone of just the original three directories installs dependencies
+    // yet still fails verification — the probe must not call it complete.
+    const root = checkout(['src', 'test', 'scripts']);
+    expect(probeCheckoutTree(root, notSparseRun, noBinary)).toBe('partial');
+    const seen: string[] = [];
+    const run = ((bin: string) => { seen.push(bin); return { status: 0, stdout: '/src/\n/test/\n/scripts/\n', stderr: '', error: undefined }; }) as never;
+    expect(probeCheckoutTree(root, run, noBinary)).toBe('sparse');
+    expect(seen).toEqual(['git']);
   });
 
   it('treats a required path that is not a directory as missing', () => {
@@ -4374,7 +4387,7 @@ describe('phm node contributor status nextStep', () => {
   it('names the source-tree fix in fork-path order', async () => {
     // tree verdicts ride only a present checkout whose gitRepo read 'ok'
     // and lead the deps verdict they gate — `npm ci` installs node_modules
-    // but cannot produce the src/, test/ and scripts/ a partial tree never
+    // but cannot produce the directories a partial tree never
     // materialized, so a sparse or incomplete tree outranks a missing deps
     // verdict: naming "run npm ci" there would prescribe a fix that leaves
     // every documented command still unable to run.
