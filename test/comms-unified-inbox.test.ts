@@ -54,6 +54,7 @@ import type { InboxAcksRead, InboxAckReportRow } from '../src/core/fleet/inbox-a
 import type { WorkItemState } from '../src/core/comms/work-item-state.js';
 import type { ChannelHealth, ChannelHealthReport } from '../src/core/fleet/channel-health.js';
 import { emptyState, writeState } from '../src/core/fleet/forum/store.js';
+import { claimTrail, type TrailClaimView, type TrailClaimsRead } from '../src/core/stigmergy.js';
 import type { ForumMentionAwaiting } from '../src/core/fleet/forum/pending.js';
 import type { ForumPayload, ForumPost } from '../src/core/fleet/forum/types.js';
 import type { BusEnvelope, BusJsonValue } from '../src/core/fleet/bus-envelope.js';
@@ -97,6 +98,11 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
   // The source has its own describe block below — injected readers plus one
   // real-store read through ASHLR_FORUM_ROOT.
   readForumPending: async () => ({ state: 'missing' as const, posts: [], reviewRequests: [], mentions: [], skipped: 0 }),
+  // The trail store resolves under the worker-shared ASHLR_HOME, outside
+  // this file's temp dirs; pin a verified-absent read so the suite stays
+  // hermetic. The source has its own describe block below — injected
+  // readers plus one real-store read through the trailDir seam.
+  readTrail: () => ({ state: 'missing' as const, claims: [], unreadable: 0, truncated: false }),
   ...extra,
 });
 
@@ -7824,5 +7830,111 @@ describe('readUnifiedInbox context replies', () => {
         workerExit: { status: 'returned', exitCode: 0 } } }] }) });
     expect(truncated.sources['context-replies']).toEqual({ state: 'degraded', pending: 1 });
     expect(truncated.items.filter(i => i.source === 'context-replies')).toHaveLength(1);
+  });
+});
+
+describe('trail claims in the unified inbox', () => {
+  const view = (over: Partial<TrailClaimView>): TrailClaimView => ({
+    claimKey: 'repo:example/project', owner: 'job-1', status: 'expired',
+    leaseMs: 600_000, leaseUntil: now - 3_600_000, leaseRemainingMs: 0,
+    heartbeatAt: now - 7_200_000, heartbeatAgeMs: 7_200_000,
+    createdAt: now - 8_000_000, updatedAt: now - 7_200_000, ...over,
+  });
+  const seam = (claims: TrailClaimView[], over: Partial<TrailClaimsRead> = {}) =>
+    ({ readTrail: () => ({ state: 'available' as const, claims, unreadable: 0, truncated: false, ...over }) });
+
+  it('lists each expired marker once as an info trail-claim; live markers never list', async () => {
+    const expired = view({ jobId: 'JOB-9', note: 'halfway done', worktree: '/tmp/wt', checkpoint: '/x/checkpoints/abc.json' });
+    const live = view({ claimKey: 'repo:example/hot', owner: 'job-2', status: 'live', leaseUntil: now + 600_000 });
+    const inbox = await read(seam([expired, live]));
+    expect(inbox.sources.trail).toEqual({ state: 'healthy', pending: 1 });
+    const items = inbox.items.filter(i => i.source === 'trail');
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(item.id).toBe(`trail:${createHash('sha256').update('repo:example/project', 'utf8').digest('hex')}`);
+    expect(item).toMatchObject({
+      kind: 'trail-claim', severity: 'info', blocking: false,
+      title: 'Trail claim expired · repo:example/project',
+      detail: 'held by job-1 · expired 1h 0m ago · last heartbeat 2h 0m ago · job JOB-9 · checkpoint saved · worktree /tmp/wt · note halfway done',
+      since: new Date(now - 3_600_000).toISOString(), expiresAt: null,
+      jobIds: ['JOB-9'],
+      act: [
+        'phm trail resume repo:example/project',
+        'phm trail claim repo:example/project --owner <agent>',
+        'phm trail list --json',
+      ],
+    });
+    expect(item.channels).toBeUndefined();
+    expect(item.topics).toBeUndefined();
+  });
+
+  it('keeps the item id inside the item-id bound for a path claim key longer than it', async () => {
+    const longKey = `path:example/project:${'a/'.repeat(120)}*`;
+    expect(longKey.length).toBeGreaterThan(256);
+    const inbox = await read(seam([view({ claimKey: longKey })]));
+    const item = inbox.items.find(i => i.source === 'trail')!;
+    expect(item.id).toMatch(/^trail:[a-f0-9]{64}$/);
+    expect(item.title).toContain('Trail claim expired · path:example/project:');
+    expect(item.act[0]).toBe(`phm trail resume ${longKey}`);
+  });
+
+  it('reads the real trail store through the trailDir seam', async () => {
+    const trailRoot = join(root, 'stigmergy');
+    const stale = claimTrail({ claimKey: 'repo:example/stale', owner: 'job-9', jobId: 'JOB-7', leaseMs: 1, dir: trailRoot, now: now - 60_000 });
+    expect(stale.status).toBe('claimed');
+    const hot = claimTrail({ claimKey: 'repo:example/hot', owner: 'job-2', dir: trailRoot, now });
+    expect(hot.status).toBe('claimed');
+    // `undefined` overrides the suite's verified-missing pin so the real
+    // default reader resolves options.trailDir like `phm trail` does.
+    const inbox = await read({ trailDir: trailRoot, readTrail: undefined });
+    expect(inbox.sources.trail).toEqual({ state: 'healthy', pending: 1 });
+    const item = inbox.items.find(i => i.source === 'trail')!;
+    expect(item).toMatchObject({ kind: 'trail-claim', title: 'Trail claim expired · repo:example/stale', jobIds: ['JOB-7'] });
+    expect(item.since).toBe(new Date(now - 60_000 + 1).toISOString());
+  });
+
+  it('maps missing, unavailable, degraded and throwing reads to honest source states', async () => {
+    const missing = await read();
+    expect(missing.sources.trail).toEqual({ state: 'missing', pending: 0 });
+    const unavailable = await read(seam([], { state: 'unavailable' }));
+    expect(unavailable.sources.trail).toEqual({ state: 'unavailable', pending: null });
+    expect(unavailable.items.filter(i => i.source === 'trail')).toHaveLength(0);
+    const throwing = await read({ readTrail: () => { throw new Error('boom'); } });
+    expect(throwing.sources.trail).toEqual({ state: 'unavailable', pending: null });
+    // Damaged markers degrade: the proven expired claims still list as a floor.
+    const degraded = await read(seam([view({})], { unreadable: 2 }));
+    expect(degraded.sources.trail).toEqual({ state: 'degraded', pending: 1 });
+    const truncated = await read(seam([view({})], { truncated: true }));
+    expect(truncated.sources.trail).toEqual({ state: 'degraded', pending: 1 });
+    // An available store with only live markers is a verified zero.
+    const liveOnly = await read(seam([view({ status: 'live' })]));
+    expect(liveOnly.sources.trail).toEqual({ state: 'healthy', pending: 0 });
+    expect(liveOnly.items.filter(i => i.source === 'trail')).toHaveLength(0);
+  });
+
+  it('honours the shared filters: source, kind, job, since, before, contains and id', async () => {
+    const expired = view({ jobId: 'JOB-9', note: 'parser half done' });
+    const other = view({ claimKey: 'queue:other-job', owner: 'job-3', leaseUntil: now - 7_200_000, heartbeatAt: now - 7_300_000, heartbeatAgeMs: 7_300_000 });
+    const base = seam([expired, other]);
+    const bySource = await read({ ...base, filter: { source: 'trail' } });
+    expect(bySource.items.every(i => i.source === 'trail')).toBe(true);
+    expect(bySource.items).toHaveLength(2);
+    const byKind = await read({ ...base, filter: { kind: 'trail-claim' } });
+    expect(byKind.items.filter(i => i.source === 'trail')).toHaveLength(2);
+    const byJob = await read({ ...base, filter: { job: 'JOB-9' } });
+    expect(byJob.items.filter(i => i.source === 'trail').map(i => i.title)).toEqual(['Trail claim expired · repo:example/project']);
+    const byJobMiss = await read({ ...base, filter: { job: 'UNRELATED' } });
+    expect(byJobMiss.items.filter(i => i.source === 'trail')).toHaveLength(0);
+    // since is the leaseUntil appearance time: a 90-minute cutoff keeps the
+    // 1h-expired marker and drops the 2h-expired one.
+    const bySince = await read({ ...base, filter: { since: now - 5_400_000 } });
+    expect(bySince.items.filter(i => i.source === 'trail').map(i => i.title)).toEqual(['Trail claim expired · repo:example/project']);
+    const byBefore = await read({ ...base, filter: { before: now - 5_000_000 } });
+    expect(byBefore.items.filter(i => i.source === 'trail').map(i => i.title)).toEqual(['Trail claim expired · queue:other-job']);
+    const byContains = await read({ ...base, filter: { contains: 'parser half' } });
+    expect(byContains.items.filter(i => i.source === 'trail').map(i => i.title)).toEqual(['Trail claim expired · repo:example/project']);
+    const itemId = `trail:${createHash('sha256').update('repo:example/project', 'utf8').digest('hex')}`;
+    const byId = await read({ ...base, filter: { id: itemId } });
+    expect(byId.items.filter(i => i.source === 'trail').map(i => i.id)).toEqual([itemId]);
   });
 });

@@ -85,6 +85,20 @@ export type TrailMutateResult =
   | { status: 'refused'; reason: TrailRefusal };
 
 export interface TrailListResult { claims: TrailClaimView[]; unreadable: number }
+/** The store-level marker read fleet surfaces share: 'missing' a
+ * verified-absent claims dir (no marker can exist without it), 'available'
+ * the classified views, 'unavailable' any read that cannot prove the
+ * marker set — a claims dir that is not a private directory of this user,
+ * or one that cannot be listed — never an empty list passed off as fact.
+ * `unreadable` counts damaged markers skipped (degraded coverage, the set
+ * a floor); `truncated` marks a scan capped at TRAIL_MAX_CLAIMS whose tail
+ * was never read, so `claims` is again a floor, never a complete list. */
+export interface TrailClaimsRead {
+  state: 'missing' | 'available' | 'unavailable';
+  claims: TrailClaimView[];
+  unreadable: number;
+  truncated: boolean;
+}
 export interface TrailSweepResult { removedClaims: number; removedCheckpoints: number; keptClaims: number }
 export type TrailResumeResult =
   | { status: 'ok'; claim: TrailClaimView; checkpoint: AgentCheckpoint | null }
@@ -446,17 +460,63 @@ export async function saveTrailCheckpoint(options: {
   return { status: 'saved', claimKey, checkpoint: slot };
 }
 
+/** Live claims sort ahead of expired ones, freshest heartbeat first. */
+function sortTrailClaimViews(views: TrailClaimView[]): TrailClaimView[] {
+  return views.sort((a, b) => {
+    if (a.status !== b.status) return a.status === 'live' ? -1 : 1;
+    return b.heartbeatAt - a.heartbeatAt;
+  });
+}
+
 /** Read every marker; live claims sort ahead of expired ones, freshest heartbeat first. */
 export function listTrailClaims(options: { dir?: string; now?: number } = {}): TrailListResult {
   const root = trailDir(options.dir);
   const now = options.now ?? Date.now();
   const { records, unreadable } = scanClaims(root);
-  const views = records.map(r => publicView(root, r, now));
-  views.sort((a, b) => {
-    if (a.status !== b.status) return a.status === 'live' ? -1 : 1;
-    return b.heartbeatAt - a.heartbeatAt;
-  });
-  return { claims: views, unreadable };
+  return { claims: sortTrailClaimViews(records.map(r => publicView(root, r, now))), unreadable };
+}
+
+/**
+ * The state-aware marker read the unified inbox's trail source (and any
+ * other fleet surface) consumes: the claims dir is probed before a single
+ * marker is trusted — a verified-absent dir is 'missing', a dir that fails
+ * the private-storage gate `ensurePrivateDirectory` enforces at write time
+ * (symlink, non-directory, other-writable or foreign-owned) or cannot be
+ * listed is 'unavailable', and only a clean private dir scans to
+ * 'available'. The per-file read is the same `readClaimFile` +
+ * `parseTrailClaim` strict validation every other trail read applies, so
+ * `unreadable`/`truncated` degrade coverage exactly as `listTrailClaims`
+ * reports it — a partial marker set is a floor, never a complete list.
+ * Sorting matches `listTrailClaims`: live first, freshest heartbeat first.
+ */
+export function readTrailClaims(options: { dir?: string; now?: number } = {}): TrailClaimsRead {
+  const root = trailDir(options.dir);
+  const now = options.now ?? Date.now();
+  const empty = { claims: [] as TrailClaimView[], unreadable: 0, truncated: false };
+  const claimsDir = join(root, 'claims');
+  let stat;
+  try { stat = lstatSync(claimsDir); }
+  catch (error) {
+    return { state: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unavailable', ...empty };
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory() ||
+      (process.platform !== 'win32' && (stat.mode & 0o022) !== 0) ||
+      (process.getuid !== undefined && stat.uid !== process.getuid())) {
+    return { state: 'unavailable', ...empty };
+  }
+  let names: string[];
+  try {
+    names = readdirSync(claimsDir).filter(name => /^[a-f0-9]{64}\.json$/.test(name));
+  } catch { return { state: 'unavailable', ...empty }; }
+  const truncated = names.length > TRAIL_MAX_CLAIMS;
+  const claims: TrailClaimView[] = [];
+  let unreadable = 0;
+  for (const name of names.slice(0, TRAIL_MAX_CLAIMS)) {
+    const outcome = readClaimFile(join(claimsDir, name));
+    if (outcome.kind === 'record') claims.push(publicView(root, outcome.record, now));
+    else if (outcome.kind === 'corrupt') unreadable++;
+  }
+  return { state: 'available', claims: sortTrailClaimViews(claims), unreadable, truncated };
 }
 
 /** One marker by key; undefined when absent or unreadable. */
