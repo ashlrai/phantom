@@ -112,6 +112,32 @@ export interface RouterWeightEvidence {
   tokens_known: number;
   /** Mean recorded tokens_total over tokens_known; null when no outcome recorded usage. */
   tokens_total_mean: number | null;
+  /**
+   * Group outcomes (the known cohort) carrying a complete recorded
+   * token breakdown — `tokens_in`/`tokens_out`/`tokens_cache_read`/
+   * `tokens_cache_write` all non-null and non-negative against a
+   * positive `tokens_total` with `cache_read + cache_write <=
+   * tokens_in` holding, the same validity rule the token-mix
+   * outcome fold applies. The four share means each divide by this
+   * count and stay null when it is zero — a group whose jobs
+   * recorded only `tokens_total` (the tokens-line meter writes no
+   * breakdown) contributes tokens_known coverage but no mix
+   * evidence. Shares are fractions of the recorded total: fresh
+   * input is `tokens_in - cache_read - cache_write`, so cache reads
+   * bill at a fraction of fresh input on the metered lanes and two
+   * groups' equal token totals can be very different effective
+   * costs — advisory context like every other evidence field,
+   * never the weight.
+   */
+  token_mix_known: number;
+  /** Mean fresh-input share `(tokens_in - tokens_cache_read - tokens_cache_write) / tokens_total` over token_mix_known; null when token_mix_known is zero. */
+  token_fresh_input_share_mean: number | null;
+  /** Mean cache-read share `tokens_cache_read / tokens_total` over token_mix_known; null when token_mix_known is zero. */
+  token_cache_read_share_mean: number | null;
+  /** Mean cache-write share `tokens_cache_write / tokens_total` over token_mix_known; null when token_mix_known is zero. */
+  token_cache_write_share_mean: number | null;
+  /** Mean output share `tokens_out / tokens_total` over token_mix_known; null when token_mix_known is zero. */
+  token_output_share_mean: number | null;
   /** Group outcomes carrying an advisory passk score. */
   passk_known: number;
   /** Mean passk over passk_known; null when no outcome carried a score. */
@@ -692,6 +718,8 @@ interface WeightEvidenceTally {
   publishWaitSum: number; publishWaitKnown: number;
   laneBlocked: number; blockedReasons: Map<string, number>;
   tokensSum: number; tokensKnown: number;
+  tokenMixKnown: number;
+  tokenFreshSum: number; tokenReadSum: number; tokenWriteSum: number; tokenOutSum: number;
   passkSum: number; passkKnown: number;
   acusSum: number; acusKnown: number;
   poolPctSum: number; poolPctKnown: number;
@@ -743,7 +771,9 @@ const freshTally = (): WeightEvidenceTally => ({
   queueWaitSum: 0, queueWaitKnown: 0, ciWallSum: 0, ciWallKnown: 0,
   publishWaitSum: 0, publishWaitKnown: 0,
   laneBlocked: 0, blockedReasons: new Map(),
-  tokensSum: 0, tokensKnown: 0, passkSum: 0, passkKnown: 0,
+  tokensSum: 0, tokensKnown: 0,
+  tokenMixKnown: 0, tokenFreshSum: 0, tokenReadSum: 0, tokenWriteSum: 0, tokenOutSum: 0,
+  passkSum: 0, passkKnown: 0,
   acusSum: 0, acusKnown: 0, poolPctSum: 0, poolPctKnown: 0,
   launchCost: 0, launchCostMeasured: 0,
   launchPeakSum: 0, launchPeakKnown: 0, launchCpuSum: 0, launchCpuKnown: 0,
@@ -822,6 +852,11 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   lane_blocked_reasons: t.laneBlocked === 0 ? null : topJobs(t.blockedReasons, 'reason', MAX_BLOCKED_REASONS),
   tokens_known: t.tokensKnown,
   tokens_total_mean: t.tokensKnown === 0 ? null : round6(t.tokensSum / t.tokensKnown),
+  token_mix_known: t.tokenMixKnown,
+  token_fresh_input_share_mean: t.tokenMixKnown === 0 ? null : round6(t.tokenFreshSum / t.tokenMixKnown),
+  token_cache_read_share_mean: t.tokenMixKnown === 0 ? null : round6(t.tokenReadSum / t.tokenMixKnown),
+  token_cache_write_share_mean: t.tokenMixKnown === 0 ? null : round6(t.tokenWriteSum / t.tokenMixKnown),
+  token_output_share_mean: t.tokenMixKnown === 0 ? null : round6(t.tokenOutSum / t.tokenMixKnown),
   passk_known: t.passkKnown,
   passk_mean: t.passkKnown === 0 ? null : round6(t.passkSum / t.passkKnown),
   acus_known: t.acusKnown,
@@ -877,7 +912,7 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
  * known evidence but never as held merges — capped at maxShift and clamped to [0, 1]. Each proposal
  * also reports the group's other recorded outcome signals (CI verdicts, review load, cost, wall
  * time, merge latency, queue-admission wait, CI wall, publish-station
- * wait, pass^k, dispatch lane
+ * wait, token usage and its recorded breakdown composition, pass^k, dispatch lane
  * overrides, lane-hint blocking codes, market decision fidelity,
  * session-handoff advisories,
  * provider-wall lane holds, slot-throttle detections, node-runner
@@ -1170,6 +1205,25 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
       }
     }
     if (o.tokens_total !== null) { t.tokensKnown++; t.tokensSum += o.tokens_total; }
+    // The token breakdown behind tokens_total — the finish row's
+    // recorded usage block kept newest-explicit-wins as
+    // o.tokens_in/out/cache_read/cache_write. The same validity
+    // rule the token-mix outcome fold applies gates the share
+    // means: all four figures recorded, non-negative, a positive
+    // tokens_total and cache_read + cache_write <= tokens_in so
+    // fresh input cannot go negative. A group whose jobs recorded
+    // only the total (the tokens-line meter writes no breakdown)
+    // keeps its tokens_known coverage but contributes no mix
+    // evidence — coverage, never failure.
+    if (o.tokens_in !== null && o.tokens_out !== null && o.tokens_cache_read !== null && o.tokens_cache_write !== null
+        && o.tokens_in >= 0 && o.tokens_out >= 0 && o.tokens_cache_read >= 0 && o.tokens_cache_write >= 0
+        && o.tokens_total !== null && o.tokens_total > 0 && o.tokens_cache_read + o.tokens_cache_write <= o.tokens_in) {
+      t.tokenMixKnown++;
+      t.tokenFreshSum += (o.tokens_in - o.tokens_cache_read - o.tokens_cache_write) / o.tokens_total;
+      t.tokenReadSum += o.tokens_cache_read / o.tokens_total;
+      t.tokenWriteSum += o.tokens_cache_write / o.tokens_total;
+      t.tokenOutSum += o.tokens_out / o.tokens_total;
+    }
     if (o.passk !== null) { t.passkKnown++; t.passkSum += o.passk; }
     if (o.acus !== null) { t.acusKnown++; t.acusSum += o.acus; }
     if (o.pool_pct_used !== null) { t.poolPctKnown++; t.poolPctSum += o.pool_pct_used; }

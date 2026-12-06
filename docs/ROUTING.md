@@ -2800,7 +2800,20 @@ or with an undated receipt for either event. CI timing in those cases also stays
 fallback), mean
 recorded
 `tokens_total` (token
-usage), mean recorded `diff_files`/`diff_lines` (change size), the count
+usage) with its recorded composition —
+`token_mix_known` counts the same cohort's outcomes carrying a
+complete valid breakdown (`tokens_in`/`tokens_out`/
+`tokens_cache_read`/`tokens_cache_write` all recorded, non-negative,
+against a positive `tokens_total` with `cache_read + cache_write <=
+tokens_in`, the token-mix outcome fold's own validity rule) and
+`token_fresh_input_share_mean`/`token_cache_read_share_mean`/
+`token_cache_write_share_mean`/`token_output_share_mean` report the
+mean shares of the recorded total — fresh input is `tokens_in`
+minus the cache subsets, so cache reads bill at a fraction of fresh
+input and two groups' equal token totals can be very different
+effective costs; a group whose jobs recorded only the total joins
+`tokens_known` coverage but no mix evidence — mean recorded
+`diff_files`/`diff_lines` (change size), the count
 of outcomes carrying a `usage_missing` capture-gap label, mean
 advisory `passk`, the recorded repo mix — `repos_known` counts the
 known-cohort outcomes carrying a recorded `repo` and `repos` breaks

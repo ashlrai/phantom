@@ -435,7 +435,8 @@
  * of fresh input, cache reads, cache writes and output — the
  * per-lane composition verdict the per-job `tokens_total=`
  * label, the `costs` block's tok_* volume bands and the weight
- * fold's `tokens_total_mean` group evidence cannot show: which
+ * fold's per-(work_class, lane) group evidence cannot show the
+ * per-lane rollup: which
  * executors' token figures are cache-dominated and which burn
  * fresh context, the effective-cost dimension the total alone
  * cannot carry, folded by foldTokenMixOutcomes over the whole
@@ -1435,8 +1436,9 @@ export interface RouterOutcomesReport {
    * This is the per-lane composition verdict the per-job
    * `tokens_total=` label, the `costs` block's tok_* volume
    * bands, every sibling tally's dependent cost measures and
-   * the weight fold's `tokens_total_mean` group evidence
-   * cannot show: cache reads bill at a fraction of fresh input
+   * the weight fold's per-(work_class, lane) group evidence
+   * cannot show the per-lane rollup: cache reads bill at a
+   * fraction of fresh input
    * on the metered lanes, so equal token totals are not equal
    * bills across executors. Lanes whose jobs recorded only the
    * total (the tokens-line meter writes no breakdown) join the
