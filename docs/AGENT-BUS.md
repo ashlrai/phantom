@@ -1532,8 +1532,9 @@ poison the projection. Neither verb dispatches, claims or executes anything;
 the bodies remain untrusted contract data until a consumer admits them. A
 `work.status` send also records the job's latest status in the shared
 coordination `statuses` table on a newly-posted envelope — the durable
-per-job registry `claimBoard` returns and `agents bus status` counts beside
-live claims; a duplicate post adds no cursor so it never overwrites a newer
+per-job registry `agents bus work statuses` lists, `claimBoard` returns
+and `agents bus status` counts beside live claims; a duplicate post adds
+no cursor so it never overwrites a newer
 feed status with a stale one, and the send result's `statusRecorded` reports
 the write (`true`/`false`/`null` for written/refused/unknown), a store fault
 never failing the posted send. The registry is itself bounded inside the
@@ -1708,6 +1709,39 @@ only when nonzero — instead of one bad row hiding every announced job the
 way the strict paged read did, and a damaged file header, unsafe path or
 invalid clock still answers `unavailable`, never an invented feed.
 `phm fleet work-feed` accepts the same flags.
+
+`phm agents bus work statuses [--job <id>] [--owner <agent>]
+[--exclude-owner <agent>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>]
+[--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
+[--contains <text>] [--limit <1-512>] [--frame <cli>]` reads the durable
+per-job status registry back — the coordination `statuses` table every
+accepted `work.status` post writes through `setWorkStatus`, one row per
+job id holding the last recorded status, announcer owner, provider, repo
+and declared claim keys. Unlike the feed's retained envelopes the
+registry survives feed retention, so "what status did job X last report"
+stays answerable after the receipts roll off; the feed's `status=` on a
+job line and this table are the same write, and a job the feed no longer
+shows can still answer here. Rows sort newest `updatedAt` first with the
+job id breaking ties. `--job` keeps one exact job id, `--status` one
+`WORK_STATUSES` member, `--repo` the same `owner/name` slug grammar the
+feed's `--repo` applies (case-insensitive against the stored slug), and
+`--owner`/`--exclude-owner` resolve through the identity registry under
+the same label rule `claim list` applies — a ref matching every label of
+one identity, an unresolvable ref or unreadable registry falling back to
+the exact owner label, with the resolution reported on the summary line.
+`--since`/`--before` bound `updatedAt` as the same `[since, before)`
+window every bus read applies, and `--contains` searches the rendered
+row fields — job id, owner, provider, repo, status and each claim key —
+under the shared bus rule, so a match is always visible in the row it
+selects. Every field is structured — no free-text detail ever leaves the
+store — so a secret-shaped value is unfindable by construction. `--limit`
+pages the filtered list (1–512, the registry's own row bound so a page
+can cover the whole table) and reports `matched`/`omitted` honestly, and
+`--frame <cli>` prints the same rows as one bounded block under BEGIN/END
+UNTRUSTED AGENT BUS WORK STATUSES markers, the same scrub and 32 KiB clip
+bound every other bus `--frame` read applies. `source` stays honest —
+`missing` is a verified-empty table, `unavailable` means statuses are
+unknown, never an invented empty registry.
 
 **Job claims.** `phm agents bus work claim --job <id> --lease-ms <1..3600000>
 [--key <claimKey>] [--owner <label>] [--id <opId>] [--frame <cli>]` is the job-level companion
