@@ -4114,6 +4114,24 @@
  *     refreshes re-derive rather than twin, and items emit only for
  *     the fleet's own repository since the ledgers describe this
  *     install's dispatch machinery;
+ *   - the conductor goals' recorded metric drift: the open goals
+ *     ~/.ashlr/goals holds bound to the numbers Phantom already
+ *     measures (bindGoalMetrics — merges-per-hour or open-dirty-prs,
+ *     the same binding the Verse goals pane renders) whose recorded
+ *     trend is worsening become one backlog item each through
+ *     planGoalDriftIdeas (goalDriftBacklogItems below) — a tested pure
+ *     planner that until now had no caller, its module listed in
+ *     docs/fleet/unwired-modules.md awaiting exactly this feed. The
+ *     merges-per-hour reading folds metrics/merge-events.jsonl 'merged'
+ *     stamps into the trailing hour versus the hour about a day
+ *     earlier; a tail that cannot prove the baseline window yields no
+ *     reading (an unproven baseline is unknown, never a guessed zero),
+ *     untimed merged rows are named as lower-bound caveats rather than
+ *     silently folded in, open-dirty-prs has no server-side 24h
+ *     baseline and stays silent, item ids derive from the goal id so
+ *     refreshes re-assert rather than twin, and items emit only for
+ *     the fleet's own repository since goals and the merge journal
+ *     describe this install's fleet;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -4450,6 +4468,7 @@ import { autofillBacklogItems } from './autofill-backlog.js';
 import { queueSteerBacklogItems } from './queue-steer-backlog.js';
 import { restockRunBacklogItems } from './restock-run-backlog.js';
 import { researchIntakeBacklogItems } from './research-intake-backlog.js';
+import { goalDriftBacklogItems } from './goal-drift-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -9848,6 +9867,20 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the corpus describes this
   // install's phantom checkout.
   await feed('researchIntakeBacklogItems', () => researchIntakeBacklogItems({ repo }));
+
+  // Conductor-goal drift: the fleet's own declared objectives bound to
+  // measured numbers (bindGoalMetrics, the same binding the Verse goals
+  // pane renders) whose recorded trend is worsening become backlog items
+  // too. planGoalDriftIdeas (src/core/fleet/goal-drift-ideas.ts) is a
+  // tested pure planner that until now had no caller — the module sat in
+  // docs/fleet/unwired-modules.md awaiting this feed. The merges-per-hour
+  // reading folds metrics/merge-events.jsonl 'merged' stamps into the
+  // trailing hour versus the hour about a day earlier; a tail that cannot
+  // prove the baseline yields no reading, open-dirty-prs has no
+  // server-side 24h baseline and stays silent, and only the fleet's own
+  // repository inherits the items since goals and the merge journal
+  // describe this install's fleet.
+  await feed('goalDriftBacklogItems', () => goalDriftBacklogItems({ repo }));
   return { items, errors };
 }
 
