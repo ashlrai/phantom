@@ -129,6 +129,11 @@ describe('routerWeightBacklogItems', () => {
       J({ event: 'autobackoff_hold', job: 'ev-u-wall', lane: 'cursor', pattern: 'claude_usage_limit', until: '2026-12-06T00:00:00Z', src: 'default' }),
       // Bare verified rows carry no recorded explanation: the unresolved remainder.
       ...unknownRows(3, 'cursor', 'judgment', 'ev-u'),
+      // A batch member inside the known cohort: its batch_claim receipt
+      // plus the session wrapper's batch_size rows ride the group
+      // evidence as batched share and session-size dose.
+      J({ job: 'RQ-BATCH-ev0001', event: 'launch', lane: 'codex', batch_size: 4 }),
+      J({ event: 'batch_claim', job: 'ev-m-codex-judgment-0', batch: 'RQ-BATCH-ev0001' }),
     ]);
     const items = await routerWeightBacklogItems(opts(dir));
     const up = items.find((i) => i.prompt.includes("'judgment'") && i.prompt.includes("'codex'"))!;
@@ -138,6 +143,7 @@ describe('routerWeightBacklogItems', () => {
       'wall_s=', 'ttm_s=', 'tokens_total=', 'diff_files=', 'diff_lines=',
       'cost_usd=', 'acus=', 'ci_first_pass=', 'usage_missing=20', 'repos=',
       'models=20(synthetic-model:20)', 'tiers=20(work:20)',
+      'batch=1(sized:1,size_mean:4)',
     ]) {
       expect(up!.prompt).toContain(signal);
     }

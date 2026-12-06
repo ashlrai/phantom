@@ -3594,7 +3594,23 @@ breaks it down by gate state (`triggered`/`refused`) plus
 observations that recorded one (null when every joined observation's
 fetch failed or refused — producer-side load context like
 `cross_review`: how much automated review the group's PRs attracted,
-never what became of the findings and never the weight). The weight
+never what became of the findings and never the weight). The same
+evidence block also tallies the recorded batch-session membership —
+`batch_members_known` counts the known-cohort outcomes carrying a
+recorded `batch` receipt (the shared `RQ-BATCH-*` session id joined
+from the member's `batch_claim`/`task_outcome` rows or its finish
+row's `bundle` link, cleared by a later solo claim or unbundled
+finish) and `batch_size_known`/`batch_size_mean` report the subset
+whose session recorded its member count and the mean recorded
+session size over it (the wrapper's own launch/finish `batch_size`
+joined through the session id — a member whose session rows aged out
+of the retained tail counts as batched but contributes no size
+cell). Batch members share one session and end through the member
+`task_outcome` word rather than a per-member finish row, so a
+group's held-merge rate built partly on batched work reads
+differently than one built on solo dispatches — the batched share
+and session-size dose behind the merge figure, advisory context
+like every other evidence field, never the weight. The weight
 math
 still moves on
 held-merge rate alone; the evidence is context for whoever applies a
