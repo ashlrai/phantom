@@ -1450,6 +1450,54 @@ pathological ledger or future band growth); the block covers the
 whole retained window, not just the `--limit` page, and stays
 empty when no retained outcome carried a recorded posture
 figure.
+The report's `pool_throttles` block is the same rollup for the
+fleet's recorded slot-throttle detections:
+`foldPoolThrottleOutcomes`
+(`src/core/router/pool-throttle-outcomes.ts`) tallies every
+retained-window outcome per recorded `pool_kind` — the `kind`
+inside the producer's closed CLS vocabulary (`credits_exhausted`,
+`usage_limit`, `model_capacity`, `rate_limit`) that dispatchd's
+per-tick `ratelimited()` scan writes on its `pool` receipts when a
+launched job's recent error-log tail matched a provider-limit
+pattern, the outcome fold keeping the newest recognized detection
+wholesale as `pool_kind`/`pool_mem_free_pct`/`pool_swap_gb`. Each
+cell reports jobs, resolved, held and reverted merges, the
+held-merge rate, CI first-pass rate, mean `cost_usd`, mean
+`wall_s`, the recorded empty-finish verdict and
+`mem_free_pct_mean`/`mem_free_pct_known` plus
+`swap_gb_mean`/`swap_gb_known` — the exact means of the recorded
+detection-time host readings (the `mem()` free percentage inside
+[0, 100] and the `vm.swapusage` used figure in gigabytes), each
+over its own stated denominator — so a detection whose host
+readings came back unmeasured contributes jobs but not posture.
+This is the per-class throttle verdict no other surface shows:
+the per-job `pool_kind=`/`pool_mem_free_pct=`/`pool_swap_gb=`
+labels answer nothing in aggregate, the weight fold tallies kinds
+only as per-group diagnostics (`pool_kinds`) and inside its
+unknown-outcome cohort (`unknown_pool_kinds`), the sibling
+`provider_walls` block covers the later confirmed
+`autobackoff_hold` verdicts — a different evidence family — and
+the `launch_postures` block bands the dispatch-time `launch_*`
+readings, leaving this detection-time triple as its own domain.
+Whether scan-time detections precede held merges and first-pass
+CI at the same rate clean jobs do, and whether the classes fired
+under host memory pressure or calm, had had no aggregate answer.
+Two honesty bounds ride every cell: the detection is scan-time
+evidence, not a terminal verdict — the producer fires once per
+(job, class) on a log-tail match for any job whose `.base` still
+stands, so a recovered run, an in-flight run and a finished run
+whose finish row never recorded `pool_error` all carry the same
+receipt, and a job that recovered and merged still tallies
+(merge_rate is the detected cohort's yield) — and the posture is
+host-level and tick-correlated, every detection in a tick sharing
+that tick's `mem()` reading, describing the dispatching host
+rather than the executor, so consumers judge per lane. Cells sort
+by jobs descending then kind and cap at
+`POOL_THROTTLE_OUTCOMES_MAX_CELLS` (8 — the vocabulary is the
+closed four-class CLS table, the cap only bounds a pathological
+ledger or future vocabulary growth); the block covers the whole
+retained window, not just the `--limit` page, and stays empty
+when no retained outcome carried a recorded detection.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
