@@ -71,6 +71,24 @@ it('reads deterministic inventory and reports heartbeat evidence in JSON and tex
   expect((await run(['--now', new Date(now).toISOString()])).output).toContain('stale  worker  stale  heartbeat 2m');
   expect(readFileSync(file, 'utf8')).toContain('fresh');
 });
+it('names the gh verdict only on nodes that advertise the gh cap', async () => {
+  const file = setup();
+  const at = Date.parse('2026-11-02T12:00:30Z');
+  writeFileSync(file, JSON.stringify({ version: 'drive.nodes.v1', sequence: 1, observedAt: at, leader: null, jobs: [], nodes: [
+    { nodeId: 'gh-node', session: 1, heartbeatAt: at - 30_000, expiresAt: at + 100_000, caps: ['codex', 'gh'], owners: ['team'], auth: 'ok' },
+    { nodeId: 'plain-node', session: 1, heartbeatAt: at - 30_000, expiresAt: at + 100_000, caps: ['codex'], owners: ['team'] },
+  ] }));
+  const { output } = await run(['--now', new Date(at).toISOString()]);
+  const ghLine = output.split('\n').find(line => line.includes('gh-node'))!;
+  const plainLine = output.split('\n').find(line => line.includes('plain-node'))!;
+  // Same gate `phm nodes` and `phm nodes doctor` apply: a node that cannot
+  // take GitHub work does not read "gh-auth unknown" as a caveat.
+  expect(ghLine).toContain('gh-auth ok');
+  expect(plainLine).not.toContain('gh-auth');
+  // The phantom.nodes.v1 document is the contract: ghAuth stays on every row.
+  const json = JSON.parse((await run(['--json', '--now', new Date(at).toISOString()])).output);
+  expect(json.nodes.find((n: { id: string }) => n.id === 'plain-node').ghAuth).toBe('unknown');
+});
 it('distinguishes missing, malformed and empty inventory without writing', async () => {
   const file = setup();
   expect((await run(['--json'])).code).toBe(1);
