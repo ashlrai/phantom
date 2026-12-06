@@ -687,6 +687,32 @@ describe('pull session honesty', () => {
     expect(executeNodeFleet('pull', pullArgs('worker', again.session), f.a))
       .toEqual({ pulled: false, slots: 1 });
   });
+  it('does not report a leader-fenced claim as held on an empty pull', () => {
+    const f = fixture();
+    const leader = f.a.join('leader', { owners: ['o'] })!;
+    const worker = f.b.join('worker', { owners: ['o'], caps: ['build'], slots: 1 })!;
+    const other = f.b.join('other', { owners: ['o'] })!;
+    f.a.heartbeat(leader); // the first heartbeat wins the election
+    f.a.enqueue('job', { owner: 'o', requires: ['build'] });
+    const claim = f.b.pull(worker)!.claim;
+    expect(claim.jobId).toBe('job');
+    // Control: while the issuing leader's epoch still stands, the empty pull
+    // names the claim this session holds.
+    expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
+      .toMatchObject({ pulled: false, heldClaims: [{ jobId: 'job', expiresAt: claim.expiresAt }] });
+    // The leader lease lapses (leaderTtl 20) while the claim (40) and node
+    // sessions (100) still live; another node's heartbeat elects a new
+    // leader, fencing the claim's leaderToken — renew already refuses it.
+    f.advance(25);
+    f.b.heartbeat(other);
+    expect(f.a.snapshot().leader!.token).not.toBe(claim.leaderToken);
+    expect(f.a.renewClaim(claim)).toBeNull();
+    // "Finish what you hold" would name work this session cannot act on: the
+    // fenced claim frees this node's slot at once, so the empty pull must not
+    // call it held even though its own lease has not expired yet.
+    expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
+      .toEqual({ pulled: false, slots: 1 });
+  });
 });
 
 describe('pull open-work count', () => {
