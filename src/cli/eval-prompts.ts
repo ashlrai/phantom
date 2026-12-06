@@ -30,6 +30,7 @@ import {
   type PromptPromotionsRegistry,
 } from '../core/eval/prompt-promotions.js';
 import {
+  PROMPT_AB_DEFAULT_SPEC,
   parsePromptExperimentSpec,
   type PromptExperimentSpec,
 } from '../core/eval/prompt-variants.js';
@@ -72,33 +73,9 @@ function parseArgs(args: string[]): ParsedArgs {
   return { ...values, promote: booleans.promote, json: booleans.json, usageError };
 }
 
-/** The shipped experiment — class matchers and arms for the baked variants.
- * Parsed through parsePromptExperimentSpec so the match.task regexes compile. */
-const DEFAULT_PROMPT_EXPERIMENT: PromptExperimentSpec = parsePromptExperimentSpec({
-  v: 1,
-  id: 'prompt-ab-default',
-  note: 'Builtin spec: docs/test/secrets job classes, plain vs adaptive prompts.',
-  classes: [
-    {
-      id: 'docs',
-      match: { task: 'docs|readme|changelog|copy|freshness|content' },
-      control: 'prompt:plain',
-      challengers: ['prompt:adaptive'],
-    },
-    {
-      id: 'tests',
-      match: { task: 'test|ci|flake|shard|vitest|regression' },
-      control: 'prompt:plain',
-      challengers: ['prompt:adaptive'],
-    },
-    {
-      id: 'secrets',
-      match: { task: 'secrets|rotation|credential|custody|attestation' },
-      control: 'prompt:plain',
-      challengers: ['prompt:adaptive'],
-    },
-  ],
-});
+/** The shipped experiment — the core-owned builtin spec dispatch also
+ * classifies live jobs against (src/core/eval/prompt-dispatch.ts). */
+const DEFAULT_PROMPT_EXPERIMENT: PromptExperimentSpec = PROMPT_AB_DEFAULT_SPEC;
 
 /** Structural drift check against a committed promotions file — compares the
  * promoted/held verdicts and the metric values, not wall-clock fields. */
