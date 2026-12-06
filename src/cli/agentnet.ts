@@ -12,7 +12,7 @@ import { PROVIDERS, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS } from '../c
 const usage = `phm agentnet peers mesh [--json]
 phm agentnet peers work-feed [--claims] [--open] [--claimable] [--status <${WORK_STATUSES.join('|')}>] [--job <id>] [--repo <owner/name>] [--provider <${PROVIDERS.join('|')}>] [--tier <${WORK_TIERS.join('|')}>] [--to <label>] [--with <peer>] [--owner <agent>] [--exclude-owner <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_FEED_LIMIT_MAX}>] [--frame <cli>] [--json]
 phm agentnet peers list [--json]
-phm agentnet peers read [--after <cursor>] [--from <callsign>] [--exclude-from <callsign>] [--to <label>] [--with <peer>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains <text>] [--id <id>] [--kind <kind>] [--body-kind <kind>] [--priority P0..P3] [--peer-kind <task|review|handoff|query|social>] [--thread <id>] [--job <id>] [--result <reserved|admitted|complete|failed>] [--frame <cli>] [--json]
+phm agentnet peers read [--after <cursor>] [--from <callsign>] [--exclude-from <callsign>] [--to <label>] [--with <peer>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains <text>] [--id <id>] [--kind <kind>] [--body-kind <kind>] [--priority P0..P3] [--peer-kind <task|review|handoff|query|social>] [--thread <id>] [--reply-to <id>] [--job <id>] [--result <reserved|admitted|complete|failed>] [--frame <cli>] [--json]
 phm agentnet peers send <to|#channel-id> <task|review|handoff|query|social> <text> [--reply-to <id>] [--thread <id>] [--json]
 phm agentnet peers post <to> <work-json> [--json]
 phm agentnet peers dispatch [--after <cursor>] [--from <callsign>] [--exclude-from <callsign>] [--to <label>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains <text>] [--id <id>] [--priority P0..P3] [--job <id>] [--apply] [--json]
@@ -79,8 +79,9 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
   try {
     let result: unknown;
     if (group === 'peers' && verb === 'read') {
-      // --thread doubles as the read's thread filter; --reply-to stays send-only.
-      if (positional.length !== 2 || apply || replyTo || hasFeedFlags) { console.error(usage); return 2; }
+      // --thread and --reply-to double as the read's thread and reply-citation
+      // filters — the same flags send uses to stamp them on the wire.
+      if (positional.length !== 2 || apply || hasFeedFlags) { console.error(usage); return 2; }
       const cli = frame === undefined ? undefined : frameCli(frame);
       if (frame !== undefined && cli === undefined) { console.error(usage); return 2; }
       const query = parsePeerInboxFilters({
@@ -90,7 +91,7 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
         id: readFilters['--id'], kind: readFilters['--kind'], bodyKind: readFilters['--body-kind'],
         priority: readFilters['--priority'],
         peerKind: readFilters['--peer-kind'],
-        thread: threadId, job: readFilters['--job'], result: readFilters['--result'],
+        thread: threadId, replyTo, job: readFilters['--job'], result: readFilters['--result'],
       }, (options.now ?? Date.now)());
       if (!query.ok) return 2;
       const page = readPeerInbox(session, after ?? 0, options);
