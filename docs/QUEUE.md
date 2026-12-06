@@ -1877,9 +1877,11 @@ behind it, so bounded starter work is not crowded off the page by tracker
 rank and possibly-landed or tracker-flagged work never leads it; text mode names the landed
 ranking once when the check finds merged references, the flagged set
 once when any candidate carries vetting marks, and the starter
-ranking once when an emitted line carries the mark, and the JSON report
-counts the starter lines under `promoted` (zero when every marked
-candidate was already queued or deduped away). Checkout-local suggestions
+ranking once when an emitted line in the leading tier carries the mark —
+a starter that only reached the landed or flagged tiers still counts
+under `promoted` but never leads, so it makes no first-place claim — and
+the JSON report counts the starter lines under `promoted` (zero when
+every marked candidate was already queued or deduped away). Checkout-local suggestions
 (ROADMAP items, TODO comments) stay unclassified
 and keep their `file:line` source as the path evidence: their privacy
 depends on which checkout they were read from.
@@ -1981,8 +1983,9 @@ work never leads the page and a landed starter never outranks clean
 ordinary work; nothing drops, since a merged-PR mention is weaker than an
 open closing claim — when clean supply runs short the landed item still
 lists, last. Text mode names the landed ranking once when the check finds
-merged references and the starter ranking once when the page carries the
-mark. It takes no `--lane` (there is
+merged references and the starter ranking once when an unlanded item on
+the page carries the mark — a marked item that only reached the landed
+tier lists last, so it makes no first-place claim. It takes no `--lane` (there is
 no fleet lane to hint) and never reads `queue/router-queue.md`, so a missing
 or oversized queue file cannot degrade it; `--n` bounds the page and defaults
 to 20. The report also carries `inFlight`: the open pull requests whose title
