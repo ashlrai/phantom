@@ -3002,12 +3002,25 @@ PR carried a recorded cross-model review verdict (joined as
 over the same cohort (most jobs first) — review-gate context like the
 merge-queue join: a `reject` is the recorded reason the PR may never
 merge, but a review verdict is not a merge verdict, so it never
-reduces the remainder — and
+reduces the remainder —
+`unknown_publish_verdicts` counts the unknown-cohort jobs whose
+standing publish-station verdict is a recorded non-PR disposition
+(`publish_class` joined from the publish/published rows as
+`empty`/`archived`/`denied`/`abort_*` — the publish gate's own answer
+to "did a pull request get produced", so it explains the missing
+merge verdict the same way a failure classification does) with
+`unknown_publish_classes` tallying every recorded publish_class word
+over the same cohort (most jobs first) — the explaining dispositions
+beside the awaiting-merge `pr` cells and the unclassifiable `unknown`
+cells; a `pr` verdict means a PR opened and the merge verdict is
+legitimately pending, and `unknown` or an unrecognized bounded label
+carries no recorded disposition, so both stay unresolved — and
 `unknown_unresolved` is
 the remainder with no
 recorded failure signal, no requeue word, no standing skip
 decline, keep-queued verdict, terminal no-op verdict,
-rate-limit handoff verdict or node-runner execution verdict
+rate-limit handoff verdict, node-runner execution verdict or
+non-PR publish-station verdict
 (finished
 cleanly awaiting a
 verdict, still in flight, or carrying only transient launch receipts). These are counts over the retained window; when the ledger was
@@ -3021,8 +3034,8 @@ tallies are `null` whenever the merge-events ledger itself was not
 read, `unknown_cross_reviews`/`unknown_cross_review_verdicts` are
 `null` whenever the cross-review ledger itself was not read
 (`unknown_noop`/`unknown_noop_reasons` and the handoff,
-provider-wall, pool-throttle
-and node-runner tallies read jobs-ledger rows
+provider-wall, pool-throttle, node-runner and publish-verdict
+tallies read jobs-ledger rows
 only, so they are real
 whenever the jobs read succeeded). When the ledger exceeds the retained tail the
 report carries `truncated: true` and every count covers the newest bytes
