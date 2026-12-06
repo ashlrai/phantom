@@ -638,8 +638,21 @@ the same `matched`/`truncated`/`skipped` honesty the wakes reads surface, while 
 unreadable queue, registry or bus store is `unavailable`, never an empty
 page passed off as "no wakes") — plus bot seats whose projected handoff plan still has work to
 move (the same `planSeatHandoffs` read `phm bots handoffs` serves; only
-eligible seats with pending, not yet journaled, handoff records list, each
-item deep-linking `phm bots handoff --seat` and `phm bots handoffs`) — plus
+eligible seats with pending, not yet journaled, handoff records list under
+`seat-handoff`, each item deep-linking `phm bots handoff --seat` and `phm
+bots handoffs`) plus the seat handoff notices that never confirmed delivery
+(the same `readSeatHandoffNotices` ledger `applySeatHandoff` retries
+unconfirmed receipts from: a journaled record whose bus or owner notice
+stayed `failed`, `halted`, `refused`, `unavailable`, `unknown` or never
+attempted lists one warn `seat-notice` item per seat naming the owed
+channels and their last recorded statuses, `since` the newest owed record's
+journaled creation stamp — the next eligible apply is what retries them,
+and until now nothing surfaced the debt. The acts are the apply verbs:
+`phm bots handoff --seat <id> --apply`, `phm bots handoffs --apply`; an
+absent journal is `missing` beside an empty roster, an unreadable journal
+or receipts file degrades the source with the proven side's items as a
+stated floor, both sides failing is `unavailable`, and journal rows that
+cannot name a record count as skipped so pending stays honest) — plus
 unpublished peer work-dispatch results (the private
 `agentnet/work-dispatch.json` journal's `work.result` receipts whose latest
 recorded outcome was never confirmed sent to the proposing peer — the same

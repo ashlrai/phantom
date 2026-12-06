@@ -661,6 +661,124 @@ export async function readSeatHandoffsPlan(filter: SeatHandoffsPlanFilter = {},
     : seatHandoffFeedCitation({ root: fleet(o), now: () => nowMs });
   return filterSeatHandoffsPlan(plan, filter, blockedJobIds);
 }
+/** The receipt statuses that prove a handoff notice reached its store: the
+ * bus note's `posted` (or `duplicate` — the handoff id is the envelope id,
+ * so a dedupe answer still means the note landed) and `accepted`/`sent` a
+ * `busPost` override can report, plus the owner notice's `accepted`,
+ * `duplicate` and `sent`. Everything else — `failed`, `halted`, `refused`,
+ * `unavailable`, `unknown`, a non-string receipt value or no receipt at
+ * all — is unconfirmed debt the next eligible apply retries; both sends
+ * are idempotent, so a retry can never double-post. */
+const SEAT_NOTICE_DELIVERED: ReadonlySet<string> = new Set(['posted', 'accepted', 'sent', 'duplicate']);
+function seatHandoffNoticeDelivered(status: unknown): boolean {
+  return typeof status === 'string' && SEAT_NOTICE_DELIVERED.has(status);
+}
+/** One journaled handoff record whose bus or owner notice never reached a
+ * confirmed receipt status — the debt the next eligible `applySeatHandoff`
+ * retries. */
+export interface SeatHandoffNoticeOwed {
+  handoffId: string;
+  seatId: string;
+  work: { kind: 'node-job' | 'bus-claim'; ref: string };
+  /** The journal's recorded creation stamp; null when the record carried
+   * none or one `Date.parse` cannot read. */
+  createdAt: string | null;
+  /** The channels still owed a confirmed notice. */
+  owed: readonly ('bus' | 'owner')[];
+  /** The recorded receipt status per channel — absent when the channel was
+   * never attempted or its receipt is not a clean bounded status string. */
+  bus?: string;
+  owner?: string;
+}
+export type SeatHandoffNoticesRead =
+  | { status: 'ok'; owed: SeatHandoffNoticeOwed[]; skipped: number }
+  | { status: 'missing' }
+  | { status: 'unavailable' };
+const SEAT_NOTICE_STATUS_MAX = 40;
+/** The per-channel receipt status a notices-map entry records — a clean
+ * bounded string or undefined: an absent channel, a non-string value and an
+ * over-long corrupt one all read the same (unproven, so owed). */
+function seatNoticeChannelStatus(receipt: unknown, channel: 'bus' | 'owner'): string | undefined {
+  if (typeof receipt !== 'object' || receipt === null || Array.isArray(receipt)) return undefined;
+  const status = (receipt as Record<string, unknown>)[channel];
+  return typeof status === 'string' && status.length > 0 && status.length <= SEAT_NOTICE_STATUS_MAX
+    ? status : undefined;
+}
+/** The printable-ASCII label rule `JOURNAL_LABEL` applies to claim rows,
+ * widened for the work ref a `queue:<envelope-id>` claim key carries — every
+ * field a notice joins on (handoff id, seat id, work ref) must stay inside
+ * it so the debt read can never surface a value no `--id`/`--job` grammar
+ * or display field accepts. */
+const SEAT_NOTICE_LABEL = /^[\x21-\x7e]{1,512}$/;
+/** The fields a notice-debt read needs from one journaled handoff record —
+ * the identity `applySeatHandoff` dedupes on plus the work ref its notices
+ * cite. A record missing any of them cannot join a receipt or a job
+ * citation, so it counts as skipped coverage rather than fabricate a debt
+ * row. */
+function seatHandoffNoticeRecord(record: unknown): Pick<SeatHandoffNoticeOwed, 'handoffId' | 'seatId' | 'work' | 'createdAt'> | null {
+  if (typeof record !== 'object' || record === null || Array.isArray(record)) return null;
+  const r = record as Record<string, unknown>;
+  const handoffId = r['handoffId'], seatId = r['seatId'], work = r['work'], createdAt = r['createdAt'];
+  if (typeof handoffId !== 'string' || !SEAT_NOTICE_LABEL.test(handoffId) || handoffId.length > 128) return null;
+  if (typeof seatId !== 'string' || !SEAT_NOTICE_LABEL.test(seatId) || seatId.length > 128) return null;
+  if (typeof work !== 'object' || work === null || Array.isArray(work)) return null;
+  const w = work as Record<string, unknown>;
+  const kind = w['kind'], ref = w['ref'];
+  if ((kind !== 'node-job' && kind !== 'bus-claim') || typeof ref !== 'string' || !SEAT_NOTICE_LABEL.test(ref)) return null;
+  return { handoffId, seatId, work: { kind, ref },
+    createdAt: typeof createdAt === 'string' && createdAt.length <= 64 && Number.isFinite(Date.parse(createdAt)) ? createdAt : null };
+}
+/**
+ * The notice-debt read: every journaled `handoffs.jsonl` record whose bus
+ * or owner notice never reached a confirmed receipt status — exactly the
+ * set `applySeatHandoff` retries on the next eligible apply, since both
+ * sends are idempotent (the handoff id is the bus envelope id and the owner
+ * notice's idempotency key is `seat-handoff:<handoffId>`). Until now that
+ * debt had no surface: a `failed`, `halted`, `refused`, `unavailable`,
+ * `unknown` or absent receipt suppressed both the resend and any listing,
+ * so a notice that never landed was lost silently.
+ *
+ * Read-only like the plan: no locks, no writes. An absent journal is
+ * 'missing' — no handoff was ever applied, so no notice can be owed (a
+ * receipts file alone annotates nothing). An absent receipts file reads as
+ * every journaled record owing both channels; one that is not the plain
+ * object `saveReceipts` writes is 'unavailable', as is any file `safe()`/
+ * `read()` refuses — never an empty debt passed off as fact. Journal lines
+ * that cannot name a record — unparseable, `null`, or missing the fields a
+ * receipt joins on — count in `skipped`, the same verified-damage count
+ * `seatHandoffJournal` reports, so a consumer degrades rather than
+ * under-report the debt.
+ */
+export async function readSeatHandoffNotices(o: SeatOptions = {}): Promise<SeatHandoffNoticesRead> {
+  let journalText: string | null, noticesText: string | null;
+  try {
+    journalText = await read(o, 'handoffs.jsonl');
+    noticesText = await read(o, 'handoff-notices.json');
+  } catch { return { status: 'unavailable' }; }
+  if (journalText === null) return { status: 'missing' };
+  let receipts: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(noticesText ?? '{}');
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return { status: 'unavailable' };
+    receipts = parsed as Record<string, unknown>;
+  } catch { return { status: 'unavailable' }; }
+  const journal = seatHandoffJournal(journalText);
+  const owed: SeatHandoffNoticeOwed[] = [];
+  let skipped = journal.skipped;
+  for (const record of journal.history) {
+    const fields = seatHandoffNoticeRecord(record);
+    if (fields === null) { skipped += 1; continue; }
+    const receipt = receipts[fields.handoffId];
+    const bus = seatNoticeChannelStatus(receipt, 'bus');
+    const owner = seatNoticeChannelStatus(receipt, 'owner');
+    const owedChannels = (['bus', 'owner'] as const)
+      .filter(channel => !seatHandoffNoticeDelivered(channel === 'bus' ? bus : owner));
+    if (owedChannels.length === 0) continue;
+    owed.push({ ...fields, owed: owedChannels,
+      ...(bus === undefined ? {} : { bus }), ...(owner === undefined ? {} : { owner }) });
+  }
+  return { status: 'ok', owed, skipped };
+}
 export type NoticeStatus = 'posted' | 'accepted' | 'sent' | 'duplicate' | 'halted' | 'refused' | 'unavailable' | 'failed' | 'unknown';
 export type NoticeReceipt = { bus?: NoticeStatus; owner?: NoticeStatus };
 /** One journaled handoff record plus its per-channel notification receipts —
@@ -741,7 +859,11 @@ export async function applySeatHandoff(id: string, o: SeatOptions = {}) {
     }
     const pending = [...records];
     for (const old of data.history.filter(h => h.seatId === id)) {
-      if (!pending.some(h => h.handoffId === old.handoffId) && (!receipts[old.handoffId]?.bus || !receipts[old.handoffId]?.owner)) pending.push(old);
+      // A journaled record stays pending while either notice is unconfirmed —
+      // the same delivered-status rule the in-loop resend applies, so a
+      // `failed`/`halted`/absent receipt retries instead of suppressing.
+      if (!pending.some(h => h.handoffId === old.handoffId) &&
+          (!seatHandoffNoticeDelivered(receipts[old.handoffId]?.bus) || !seatHandoffNoticeDelivered(receipts[old.handoffId]?.owner))) pending.push(old);
     }
     const applied: Array<SeatHandoff & { notifications: NoticeReceipt }> = [];
     data.states[id] = row.state;
@@ -784,19 +906,24 @@ export async function applySeatHandoff(id: string, o: SeatOptions = {}) {
           owner: claim.owner, leaseUntil: claim.leaseUntil, now: (o.now ?? Date.now)() });
         if (!['released', 'lost', 'stale', 'expired'].includes(result.status)) throw new Error('Bus claim release refused.');
       }
-      const notifications = receipts[record.handoffId] ?? {};
-      if (existing && notifications.bus && notifications.owner && !held) continue;
+      // The receipts map is JSON-parsed, not schema-checked: a value that is
+      // not a receipt object (a primitive or array a hand edit left) reads as
+      // no receipts at all — both channels owed — rather than crashing the
+      // property writes below or inheriting a status it never recorded.
+      const prior = receipts[record.handoffId];
+      const notifications: NoticeReceipt = prior !== null && typeof prior === 'object' && !Array.isArray(prior) ? prior : {};
+      if (existing && !held && seatHandoffNoticeDelivered(notifications.bus) && seatHandoffNoticeDelivered(notifications.owner)) continue;
       const notice = { text: `Seat ${id} handed off ${record.work.kind} ${record.work.ref}. Done: ${record.done}; left: ${record.left}.`, idempotencyKey: `seat-handoff:${record.handoffId}` };
       receipts[record.handoffId] = notifications;
       const thread = handoffJobThread(record);
-      if (!notifications.bus) {
+      if (!seatHandoffNoticeDelivered(notifications.bus)) {
         notifications.bus = await noticeStatus(() => o.busPost
           ? o.busPost({ from: row.seat.participantId, text: notice.text, id: record.handoffId,
               ...(thread === undefined ? {} : { thread }) })
           : seatHandoffBusNotice({ from: row.seat.participantId, text: notice.text, id: record.handoffId, thread }, o));
         await saveReceipts(receipts, o);
       }
-      if (!notifications.owner) {
+      if (!seatHandoffNoticeDelivered(notifications.owner)) {
         notifications.owner = await noticeStatus(() => o.ownerNotice ? o.ownerNotice(notice) : postOwnerNotice(notice, ownerOptions(o)));
         await saveReceipts(receipts, o);
       }

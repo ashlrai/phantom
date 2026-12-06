@@ -235,7 +235,8 @@ increase above 20%. Refusal leaves the active harness unchanged.
 
 `src/core/bots/seats.ts` exports `BotSeat`, `QuotaEvidence`, `SeatAdapter`,
 `SeatState`, `SeatHandoff`, `SeatHandoffPlanEntry`, `SeatHandoffsPlan`,
-`SeatHandoffsPlanFilter`, `SeatStoreInspection` and `SeatOptions`. The strict on-disk roster schema is
+`SeatHandoffsPlanFilter`, `SeatHandoffNoticeOwed`, `SeatHandoffNoticesRead`,
+`SeatStoreInspection` and `SeatOptions`. The strict on-disk roster schema is
 `phantom-bot-seats.v1` at `~/.phantom/bots/seats.json`; missing means empty.
 Kinds are devin-bot, grok-bot, openai-bot, local and other; other requires a bus
 provider, all others derive it. Secret handles are names only; secret-shaped
@@ -302,8 +303,13 @@ Exports:
   the requested expiry. It returns
   `phantom-bot-handoff-plan.v1` with `apply`, state
   and handoffs; apply handoffs include `notifications: {bus, owner}` statuses.
-  Durable notice receipts suppress repeated attempts; crashes before receipt
-  persistence retry with stable deduplication keys. Notification exceptions are
+  Only a confirmed receipt status — `posted`/`duplicate` on the bus note,
+  `accepted`/`duplicate`/`sent` on the owner thread — suppresses a resend;
+  every other recorded status (`failed`, `halted`, `refused`, `unavailable`,
+  `unknown`) or a missing receipt is retried by the next eligible apply,
+  since both sends dedupe on stable keys (`seat-handoff:<handoffId>` for the
+  owner notice, the handoff id as the bus envelope id). Crashes before
+  receipt persistence retry the same way. Notification exceptions are
   value-free statuses, not post-release exceptions. `applySeatHandoffs(opts?)`
   is the fleet-wide apply: one `planSeatHandoffs` snapshot picks eligible seats,
   then each runs the same `applySeatHandoff` serialized by the shared lock,
@@ -352,6 +358,18 @@ Exports:
   fleet root) runs once, on the first bus-claim ref the filter meets; a
   feed that cannot complete leaves those citations absent — unproven stays
   out. Read-only like the plan: no locks, no writes.
+- `readSeatHandoffNotices(opts?: SeatOptions)` is the notice-debt read:
+  `{status:'ok', owed, skipped}` lists every journaled `handoffs.jsonl`
+  record whose bus or owner notice never reached a confirmed receipt status
+  — exactly the set `applySeatHandoff` retries — each `SeatHandoffNoticeOwed`
+  carrying the record's `handoffId`/`seatId`/`work`/`createdAt`, the `owed`
+  channels and their last recorded statuses; `skipped` is the verified count
+  of journal rows that cannot name a record. An absent journal is
+  `{status:'missing'}` (no handoff was ever applied, so no notice can be
+  owed); an absent receipts file reads as every record owing both channels;
+  a receipts file that is not the plain object `saveReceipts` writes, or any
+  file the shared safe-read refuses, is `{status:'unavailable'}` — never an
+  empty debt passed off as fact. Read-only: no locks, no writes.
 - `sendSeatMessage({from, to, text, kind?, thread?, refs?, replyTo?}, opts?)`
   delegates configured participants to unified bus DMs under the seat's fleet
   root and clock, or owner notices; `from`/`to` accept a seat id or

@@ -205,8 +205,9 @@ This is coordination release, not a promise that another agent has started the
 work, and it does not stop a remote bot.
 
 Each record has a bus note and owner-thread notice with stable deduplication
-keys. Private `handoff-notices.json` receipts suppress repeated attempts; a crash
-between sending and saving a receipt retries with the same key. The bus note
+keys. Private `handoff-notices.json` receipts record each channel's last
+status; a crash between sending and saving a receipt retries with the same
+key. The bus note
 is one `note` envelope appended to the shared bus store addressed to `leaders`
 — a system post from the seat's participant id with `origin_bridge`
 `bot-seats`, not a channel message, so no bus identity registration or channel
@@ -220,8 +221,15 @@ still resolve it to the announced feed jobs its key provably blocks — and a
 ref that cannot form a valid bus label cites nothing. KILL and the comms pause refuse it like every other
 local bus write; an unavailable store reports `unavailable`, never a claimed
 post. Notification failures do not undo release or expose exception text: apply reports per-record
-`notifications.bus` and `notifications.owner` statuses. A failed/halted attempt
-is recorded, not automatically retried. Owner notices use the configured owner
+`notifications.bus` and `notifications.owner` statuses. Only a confirmed
+status — `posted`/`duplicate` on the bus note, `accepted`/`duplicate`/`sent`
+on the owner thread — suppresses a resend; every other recorded status
+(`failed`, `halted`, `refused`, `unavailable`, `unknown`) or a missing
+receipt is retried by the next eligible apply, since both sends dedupe on
+the same keys and a retry can never double-post. The unified inbox `seats`
+source lists the still-owed set as `seat-notice` items until a confirmed
+status lands, and `readSeatHandoffNotices` projects the same ledger for
+read-only consumers. Owner notices use the configured owner
 thread, honor KILL and comms pause, and are local desktop notices, not proof of
 external-channel delivery. Journal uniqueness does not imply exactly-once
 execution or delivery across independent systems.

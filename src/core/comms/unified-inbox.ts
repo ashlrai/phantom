@@ -406,18 +406,34 @@
  *               "no wakes". Act: `phm agents bus wakes`, `--all`.
  *   seats       bot seats whose projected handoff plan still has work to
  *               move — the same `planSeatHandoffs` read `phm bots handoffs`
- *               serves, so the inbox and that surface can never disagree.
- *               Only eligible seats (draining, or idle while still holding
+ *               serves, so the inbox and that surface can never disagree —
+ *               plus the seat handoff notices that never confirmed delivery,
+ *               the same `readSeatHandoffNotices` ledger
+ *               `applySeatHandoff` retries unconfirmed receipts from. Only
+ *               eligible seats (draining, or idle while still holding
  *               work or handoff history) with pending — not yet journaled —
- *               handoff records list: a draining seat with nothing left to
- *               release is already on its way to idle, not pending work.
- *               Seat handoffs are agent work, never Mason-blocking, so items
- *               are warn and non-blocking; `since` stays null because the
- *               plan's record timestamps are the read instant, not a real
- *               age. An empty roster is 'missing' (no seats configured); an
- *               unreadable roster, coordination table, node store or quota
- *               read is 'unavailable', never an empty plan passed off as
- *               fact. Act: `phm bots handoff --seat`, `phm bots handoffs`.
+ *               handoff records list under `seat-handoff`: a draining seat
+ *               with nothing left to release is already on its way to idle,
+ *               not pending work. A journaled record whose bus or owner
+ *               notice stayed unconfirmed lists one warn `seat-notice` item
+ *               per seat — `failed`, `halted`, `refused`, `unavailable`,
+ *               `unknown` or never attempted — naming the owed channels and
+ *               their last recorded statuses, because the next eligible
+ *               apply is what retries them and nothing else surfaces the
+ *               debt. Seat handoffs are agent work, never Mason-blocking, so
+ *               items are warn and non-blocking; `since` stays null on plan
+ *               items because the plan's record timestamps are the read
+ *               instant, not a real age, while a notice item takes `since`
+ *               from the newest owed record's journaled `createdAt`.
+ *               `expiresAt` stays null throughout — unknown, never
+ *               invented. An empty roster with no notice debt is 'missing'
+ *               (no seats configured); an unreadable roster, coordination
+ *               table, node store, quota or notices read degrades the
+ *               source with the proven side's items as a stated floor,
+ *               both sides failing is 'unavailable', and a journal holding
+ *               skipped rows degrades — never an empty plan or debt passed
+ *               off as fact. Act: `phm bots handoff --seat`, `phm bots
+ *               handoffs`.
  *   peer-dispatch  unpublished peer work results — the private
  *               `agentnet/work-dispatch.json` journal's `work.result`
  *               receipts whose latest recorded outcome was never confirmed
@@ -1629,7 +1645,8 @@ import type { SentReceipt } from '../agents/slack-reply-binding.js';
 import { isSlackChannelId, isSlackTs } from '../agents/slack-network.js';
 import { JOB_THREAD_PREFIX, parseSince } from '../fleet/agent-messages.js';
 import { classifyNeedsYou } from '../needs-you/classify.js';
-import { planSeatHandoffs, seatHandoffFeedCitation, type SeatHandoffsPlan } from '../bots/seats.js';
+import { planSeatHandoffs, readSeatHandoffNotices, seatHandoffFeedCitation,
+  type SeatHandoffNoticeOwed, type SeatHandoffNoticesRead, type SeatHandoffsPlan } from '../bots/seats.js';
 import type { WorkDispatchJournal } from '../agentnet/work-dispatch-journal.js';
 import { busBodyKind, workResultBodySchema } from '../agents/bus-v2-schema.js';
 import { buildPeerInboxAdmission, peerInboxAdmittedCallsigns, peerInboxLiveCallsigns } from '../agents/peer-inbox-admission.js';
@@ -1768,7 +1785,7 @@ export const UNIFIED_INBOX_KINDS = [
   'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'patch-transfer-failed', 'owner-message',
   'owner-reply-undelivered', 'owner-mirror-pending', 'owner-pair-waiting', 'owner-chat-pending', 'channel-mirror-pending', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
-  'agent-thread', 'wake-hint', 'seat-handoff', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'org-membership', 'subagent-plan', 'gmail-over-target',
+  'agent-thread', 'wake-hint', 'seat-handoff', 'seat-notice', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'org-membership', 'subagent-plan', 'gmail-over-target',
   'linkedin-message', 'comms-request', 'comms-request-undelivered', 'email-inbound', 'email-stuck', 'team-approval',
   'inbox-proposal', 'slack-request', 'slack-send-unconfirmed', 'leader-message-undelivered',
   'leader-request', 'leader-request-incomplete', 'leader-reply-unconfirmed', 'leader-digest-unconfirmed',
@@ -2366,6 +2383,10 @@ export interface UnifiedInboxOptions {
    * bus root and runs dir `agents bus wakes --all`/`fleet_agent_wakes` use. */
   readWakes?: (options: { root?: string; runsRoot?: string; now?: () => number }) => AllWakesPage;
   readSeatHandoffs?: typeof planSeatHandoffs;
+  /** Seat-notice-debt seam; default reads `readSeatHandoffNotices` — the same
+   * `handoffs.jsonl`/`handoff-notices.json` pair `applySeatHandoff` retries
+   * unconfirmed receipts from — folded into the `seats` source beside the plan. */
+  readSeatNotices?: typeof readSeatHandoffNotices;
   /** Peer-dispatch journal seam; default reads `agentnet/work-dispatch.json` under the bus root like `phm agentnet peers dispatch`. */
   readPeerDispatch?: (options: { busRoot?: string }) => WorkDispatchJournal;
   /** Peer-inbox seam; default applies `readPeerInbox`'s admission proofs fleet-wide — the same bindings, coordination-ledger, dispatch-journal and bus-store reads `phm agentnet peers read` and the `peerInbox` section of `phm agents bus status` resolve. */
@@ -4544,21 +4565,35 @@ const SEAT_DETAIL_REFS = 4;
 /**
  * Bot seats whose projected handoff plan still has work to move — the same
  * `planSeatHandoffs` read `phm bots handoffs` serves, so this source and that
- * surface can never disagree. Only eligible seats with pending (not yet
- * journaled) handoff records list: a draining seat with nothing left to
- * release is already on its way to idle, not pending work, and an ineligible
- * seat's held work is not a handoff candidate. Seat handoffs are agent work,
- * never Mason-blocking, so items are warn and non-blocking; `since` stays
- * null because the plan stamps records at the read instant, not at a real
- * age, and `expiresAt` stays null — unknown, never invented. An empty roster
- * is 'missing' (no seats configured); a throwing or refused plan read is
- * 'unavailable', never an empty plan passed off as fact.
+ * surface can never disagree — plus the seat handoff notices that never
+ * confirmed delivery, the same `readSeatHandoffNotices` ledger
+ * `applySeatHandoff` retries unconfirmed receipts from. Only eligible seats
+ * with pending (not yet journaled) handoff records list under
+ * `seat-handoff`: a draining seat with nothing left to release is already on
+ * its way to idle, not pending work, and an ineligible seat's held work is
+ * not a handoff candidate. A journaled record whose bus or owner notice
+ * stayed unconfirmed — `failed`, `halted`, `refused`, `unavailable`,
+ * `unknown` or never attempted — lists one warn `seat-notice` item per seat
+ * naming the owed channels and their last recorded statuses, because the
+ * next eligible apply is what retries them and nothing else surfaces the
+ * debt. Seat handoffs are agent work, never Mason-blocking, so items are
+ * warn and non-blocking; plan items keep `since` null because the plan
+ * stamps records at the read instant, not a real age, while a notice item
+ * takes `since` from the newest owed record's journaled `createdAt` —
+ * `expiresAt` stays null throughout, unknown never invented. An empty
+ * roster with no notice debt is 'missing' (no seats configured); a throwing
+ * or refused read on either side degrades the source with the proven
+ * side's items as a stated floor, both failing is 'unavailable', and a
+ * journal holding skipped rows degrades — never an empty plan or debt
+ * passed off as fact.
  */
 async function seatItems(read: NonNullable<UnifiedInboxOptions['readSeatHandoffs']>,
+  readNotices: NonNullable<UnifiedInboxOptions['readSeatNotices']>,
   now: () => number, options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
-  let plan: SeatHandoffsPlan;
-  try { plan = await read({ now }); } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
-  if (plan.seats.length === 0) return { report: { state: 'missing', pending: 0 }, items: [] };
+  let plan: SeatHandoffsPlan | null = null;
+  try { plan = await read({ now }); } catch { /* the plan side stays unproven */ }
+  let notices: SeatHandoffNoticesRead | null = null;
+  try { notices = await readNotices({ now }); } catch { /* the notices side stays unproven */ }
   // A `bus-claim` ref is a coordination claim key; it cites the announced
   // feed jobs its key provably blocks — the same `claimKeysOverlap` verdict
   // `claim list --jobs` applies, decided on key text alone (a `team:` or
@@ -4571,7 +4606,7 @@ async function seatItems(read: NonNullable<UnifiedInboxOptions['readSeatHandoffs
   // the seats source — an item with no provable job relation simply carries
   // no `jobIds`, the same "unproven stays out" rule every source follows.
   const blockedJobIds = seatHandoffFeedCitation({ root: options.busRoot, now, readFeed: options.readFeed });
-  const items = plan.seats
+  const planItems = (plan?.seats ?? [])
     .filter(seat => seat.eligible && seat.handoffs.length > 0)
     .map((seat): Omit<UnifiedInboxItem, 'priority'> => {
       const count = seat.handoffs.length;
@@ -4601,7 +4636,70 @@ async function seatItems(read: NonNullable<UnifiedInboxOptions['readSeatHandoffs
         ],
       };
     });
-  return { report: { state: 'healthy', pending: items.length }, items };
+  // Notice debt groups per seat like the plan items do: one item names every
+  // journaled record still owed a confirmed notice, with the per-channel
+  // owed counts and last recorded statuses so `failed` reads differently
+  // from a channel never attempted. `since` is the newest owed record's
+  // journaled creation stamp — the debt's real age, unlike the plan's
+  // read-instant stamps.
+  const noticeItems: Omit<UnifiedInboxItem, 'priority'>[] = [];
+  if (notices?.status === 'ok' && notices.owed.length > 0) {
+    const bySeat = new Map<string, SeatHandoffNoticeOwed[]>();
+    for (const record of notices.owed) {
+      const list = bySeat.get(record.seatId) ?? [];
+      list.push(record);
+      bySeat.set(record.seatId, list);
+    }
+    for (const seatId of [...bySeat.keys()].sort()) {
+      const records = bySeat.get(seatId)!;
+      const owedTotal = records.reduce((n, record) => n + record.owed.length, 0);
+      const channelPart = (channel: 'bus' | 'owner'): string | null => {
+        const owed = records.filter(record => record.owed.includes(channel));
+        if (owed.length === 0) return null;
+        const statuses = [...new Set(owed.map(record => record[channel] ?? 'untried'))];
+        return `${channel} ×${owed.length} (${statuses.join('/')})`;
+      };
+      const channels = [channelPart('bus'), channelPart('owner')].filter((part): part is string => part !== null).join(' · ');
+      const refs = records.slice(0, SEAT_DETAIL_REFS)
+        .map(record => `${record.work.kind} ${record.work.ref}`).join(', ');
+      const overflow = records.length > SEAT_DETAIL_REFS ? ` +${records.length - SEAT_DETAIL_REFS} more` : '';
+      const stamps = records.flatMap(record => {
+        if (record.createdAt === null) return [];
+        const ms = Date.parse(record.createdAt);
+        return Number.isFinite(ms) ? [ms] : [];
+      });
+      const jobIds = records.flatMap(record => record.work.kind === 'node-job'
+        ? [record.work.ref] : blockedJobIds(record.work.ref));
+      noticeItems.push({
+        id: `seats:notice:${seatId}`,
+        source: 'seats',
+        kind: 'seat-notice',
+        severity: 'warn',
+        blocking: false,
+        title: oneLine(`Seat ${seatId}: ${owedTotal} unconfirmed handoff notice${owedTotal === 1 ? '' : 's'}`, TITLE_MAX),
+        detail: oneLine(`${channels} · ${refs}${overflow}`, DETAIL_MAX) || null,
+        since: stamps.length === 0 ? null : iso(Math.max(...stamps)),
+        expiresAt: null,
+        ...jobIdsField(jobIds),
+        act: [
+          `phm bots handoff --seat ${seatId} --apply`,
+          'phm bots handoffs --apply',
+          'phm bots handoffs',
+        ],
+      });
+    }
+  }
+  const items = [...planItems, ...noticeItems];
+  const planProven = plan !== null;
+  const noticesProven = notices !== null && notices.status !== 'unavailable';
+  if (!planProven && !noticesProven) return { report: { state: 'unavailable', pending: null }, items: [] };
+  if (!planProven || !noticesProven) return { report: { state: 'degraded', pending: items.length }, items };
+  const noticesOk = notices !== null && notices.status === 'ok' ? notices : null;
+  const noticesEmpty = notices !== null && (notices.status === 'missing' ||
+    (noticesOk !== null && noticesOk.owed.length === 0));
+  if (plan !== null && plan.seats.length === 0 && noticesEmpty) return { report: { state: 'missing', pending: 0 }, items: [] };
+  const degraded = noticesOk !== null && noticesOk.skipped > 0;
+  return { report: { state: degraded ? 'degraded' : 'healthy', pending: items.length }, items };
 }
 
 /**
@@ -8610,7 +8708,8 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const workBoard = workBoardItems(options.readWorkBoard ?? listWorkBoard, options, bus.covered);
   const conversations = conversationItems(options.readConversations ?? readAgentConversations, options, now, bus.covered);
   const wakes = wakeItems(options.readWakes ?? ((o) => readAllWakes(undefined, { root: o.root, runsRoot: o.runsRoot, now: o.now })), options);
-  const seats = await seatItems(options.readSeatHandoffs ?? planSeatHandoffs, now, options);
+  const seats = await seatItems(options.readSeatHandoffs ?? planSeatHandoffs,
+    options.readSeatNotices ?? readSeatHandoffNotices, now, options);
   const peerDispatch = peerDispatchItems(options.readPeerDispatch ?? readPeerDispatchJournal, options);
   const peerInbox = peerInboxItems(options.readPeerInbox ?? readPeerInboxSource, options);
   const sessionHandoffs = sessionHandoffItems(options.readSessionHandoffs ?? ((o) => listSessionHandoffs(
