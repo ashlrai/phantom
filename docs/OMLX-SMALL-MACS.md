@@ -82,7 +82,9 @@ EOF
 
 Optional keys: `"model": "<catalog id>"` pins a candidate (must exist in the
 catalog and fit), `"maxSlots": 1-4` caps concurrency (default 2). A malformed
-file is reported by `phm node lanes` as `configError` and advertises nothing.
+file is reported by `phm node lanes` as `configError` — the held reason names
+the parse error and the file to repair (`--init` never overwrites it) — and
+advertises nothing.
 
 `phm node lanes` prints the envelope (`50%` of physical RAM, matching the
 oMLX memguard posture of `plan-omlx`), the pick, the slots and the suggested

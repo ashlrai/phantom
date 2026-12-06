@@ -403,14 +403,20 @@ describe('localLaneInitHint names --init only when the file is absent', () => {
     const disabled = localLanePlan(deps());
     expect(disabled.config).toEqual({ enabled: false });
     expect(disabled.plan.backoff).toBe('disabled');
+    expect(disabled.plan.backoffReason).toContain('Enable with');
     expect(localLaneInitHint(disabled)).toBe('');
     expect(localLaneInitCommand(disabled)).toBeNull();
-    // Malformed: --init refuses to overwrite a file the user may be mid-edit on.
+    // Malformed: --init refuses to overwrite a file the user may be mid-edit on,
+    // so the held reason names the parse error and the file to repair — never
+    // the absent-file "Enable with" instruction that only fits a missing file.
     writeFileSync(configPath, 'not json');
     const invalid = localLanePlan(deps());
     expect(invalid.config).toBeNull();
     expect(invalid.configError).not.toBeNull();
     expect(invalid.plan.backoff).toBe('disabled');
+    expect(invalid.plan.backoffReason).toContain('not valid JSON');
+    expect(invalid.plan.backoffReason).toContain(configPath);
+    expect(invalid.plan.backoffReason).not.toContain('Enable with');
     expect(localLaneInitHint(invalid)).toBe('');
     // Enabled and unheld: nothing to fix, no hint.
     writeFileSync(configPath, JSON.stringify(enable));
