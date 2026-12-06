@@ -2159,6 +2159,65 @@ retained window, not just the `--limit` page, renders one
 `sublane=` text line per cell before the outcome rows, and
 stays empty when no retained outcome carried a recorded
 sublane.
+The report's `lane_overrides` block is the same rollup for the
+dispatch claim's recorded lane-override verdict:
+`foldLaneOverrideOutcomes`
+(`src/core/router/lane-override-outcomes.ts`) tallies every
+retained-window outcome per recorded `lane_override` — an
+outcome joins a cell when its newest `claim`/`batch_claim`
+row's override reason is non-null — reporting jobs, the
+`hinted` coverage count of claims that also recorded the lane
+they left (`lane_hint` non-null), resolved, held and reverted
+merges, the held-merge rate, CI first-pass rate, mean
+`cost_usd` and mean `wall_s` figures and the recorded
+empty-finish verdict, each over its own stated denominator.
+dispatchd's claim rows journal the launch's own routing
+decision beside the lane it ran on: when the newest claim left
+the job's recorded lane hint, the row spreads the reason the
+fleet moved it — the work market's `resource_fit` /
+`unknown_preference` / `preferred_lane_fallback` chooser
+verdicts on solo claims, the literal `batch_session` when a
+batch member moved lanes with its session
+(contrib/mac/dispatchd.py, docs/QUEUE.md) — and the outcome
+fold keeps the newest claim's verdict under the same
+newest-claim-stands rule the blocking-code join follows: a
+later claim that ran on its hint clears the pair, rows of
+every other event leave it alone, the reason joins only in
+the bounded lowercase code shape and the hint only in the
+bounded lane shape — an override reason without a recorded
+hint still joins with `lane_hint` null. Until now the
+standing verdict reached only the per-job `lane_override=`/
+`lane_hint=` labels, the weight fold's per-(work_class, lane)
+`lane_overrides_known`/`lane_override_reasons` group
+diagnostics — counts inside each proposal group's known
+cohort, never the whole window and never joined to merge, CI,
+cost or wall evidence — `phm fleet unfed`'s outcome-free
+override counts, and the market-side blocks answering the
+decision record's own question (`market_moves` tallies the
+market's preferred→chosen pairs, `market_reasons` its reason
+codes): the claim row is the launch record, and a later
+hysteresis release, batch move or lane change can
+legitimately diverge from the market's pick, so what
+dispatchd actually did is different evidence. Which recorded
+override reasons precede held merges and first-pass CI at
+what cost and wall, and which precede work that never
+resolves or still finishes empty, had no aggregate answer.
+The reason describes the job's newest recorded claim — a job
+that overrode its hint and then merged still tallies — so
+`merge_rate` is the overridden cohort's realized yield,
+correlation never a causal claim that the override produced
+the outcome; the untallied remainder is the on-hint-or-
+unrecorded cohort — claims that ran on their hint, claims
+whose rows aged out of the tail and jobs that never recorded
+a claim — never guessed onto a reason. The producer's
+vocabulary is closed today but the fold records whatever
+bounded code a producer wrote, so cells are not restricted
+to a closed list. Cells sort by jobs descending then reason
+and cap at `LANE_OVERRIDE_OUTCOMES_MAX_CELLS` (32); the block
+covers the whole retained window, not just the `--limit`
+page, renders one `lane_override=` text line per cell before
+the outcome rows, and stays empty when no retained outcome's
+newest claim recorded a lane override.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
