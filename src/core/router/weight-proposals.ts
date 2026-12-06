@@ -375,6 +375,33 @@ export interface RouterWeightEvidence {
   recovery_children_known: number;
   recovery_reasons: { reason: string; jobs: number }[] | null;
   spawned_recovery_known: number;
+  /**
+   * Group outcomes (the known cohort) carrying a recorded `model` —
+   * the executor model label the job's rows stamped at launch,
+   * joined by the outcome fold newest-explicit-wins like lane and
+   * tier. `models` tallies the recorded model labels over the same
+   * cohort, most jobs first: the group's held-merge rate pools every
+   * model the lane ran, so a rate carried by one executor reads
+   * differently than one spread across the lane's roster — the
+   * executor mix behind the merge figure shows here as advisory
+   * context, never weight input. Null when no outcome recorded a
+   * model — never zero-filled.
+   */
+  models_known: number;
+  models: { model: string; jobs: number }[] | null;
+  /**
+   * Group outcomes (the known cohort) carrying a recorded `tier` —
+   * the queue scope budget the job launched under, joined by the
+   * outcome fold newest-explicit-wins like lane and model. `tiers`
+   * tallies the recorded tier labels over the same cohort, most jobs
+   * first: a group's merge evidence mixing frontier-scope runs with
+   * fast-tier work reads differently than a single-tier cohort — the
+   * scope mix behind the merge figure shows here as advisory context,
+   * never weight input. Null when no outcome recorded a tier — never
+   * zero-filled.
+   */
+  tiers_known: number;
+  tiers: { tier: string; jobs: number }[] | null;
 }
 
 export interface RouterWeightProposalOptions {
@@ -1034,6 +1061,10 @@ interface WeightEvidenceTally {
   recoveryChildren: number;
   recoveryReasons: Map<string, number>;
   spawnedRecoveries: number;
+  modelsKnown: number;
+  modelLabels: Map<string, number>;
+  tiersKnown: number;
+  tierLabels: Map<string, number>;
 }
 
 const freshTally = (): WeightEvidenceTally => ({
@@ -1065,6 +1096,7 @@ const freshTally = (): WeightEvidenceTally => ({
   mergeQueueRecuts: 0, repos: 0, repoLabels: new Map(),
   nodeOutcomes: 0, nodeVerdicts: new Map(),
   recoveryChildren: 0, recoveryReasons: new Map(), spawnedRecoveries: 0,
+  modelsKnown: 0, modelLabels: new Map(), tiersKnown: 0, tierLabels: new Map(),
 });
 
 /** Top recorded lane-hint blocking codes kept per group, most jobs first. */
@@ -1127,6 +1159,17 @@ const MAX_REVIEW_LOAD_STATES = 8;
 const MAX_PUBLISH_CLASSES = 8;
 /** Top recorded market chosen/preferred lane labels kept in the unknown cohort, most jobs first. */
 const MAX_UNKNOWN_MARKET_LANES = 8;
+/** Top recorded executor model labels kept per group, most jobs first. */
+const MAX_MODELS = 8;
+/** Top recorded queue tier labels kept per group, most jobs first. */
+const MAX_TIERS = 8;
+/**
+ * Longest recorded executor label (model/tier) kept per group — the
+ * same 128-char bound the route-id scalars keep. The outcome fold
+ * joins model/tier as free trimmed strings, so a longer recorded
+ * value is skipped here, never truncated into a misleading cell.
+ */
+const MAX_EXECUTOR_LABEL_CHARS = 128;
 
 const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   ci_first_pass_known: t.ciKnown,
@@ -1205,6 +1248,10 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   recovery_children_known: t.recoveryChildren,
   recovery_reasons: t.recoveryChildren === 0 ? null : topJobs(t.recoveryReasons, 'reason', MAX_RECOVERY_REASONS),
   spawned_recovery_known: t.spawnedRecoveries,
+  models_known: t.modelsKnown,
+  models: t.modelsKnown === 0 ? null : topJobs(t.modelLabels, 'model', MAX_MODELS),
+  tiers_known: t.tiersKnown,
+  tiers: t.tiersKnown === 0 ? null : topJobs(t.tierLabels, 'tier', MAX_TIERS),
 });
 
 /**
@@ -1219,7 +1266,8 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
  * session-handoff advisories,
  * provider-wall lane holds, slot-throttle detections, node-runner
  * execution verdicts, claude-recovery spawn links, merge-queue
- * friction and the recorded repo mix)
+ * friction, the recorded repo mix and the recorded executor
+ * model/tier composition)
  * as advisory evidence over
  * the same known cohort. Recorded lane-hint blocking codes
  * (`lane_hint_blocked_by`) tally per group as
@@ -1781,6 +1829,21 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     if (o.repo !== null) {
       t.repos++;
       t.repoLabels.set(o.repo, (t.repoLabels.get(o.repo) ?? 0) + 1);
+    }
+    // The recorded executor labels are attempt provenance like the
+    // other evidence fields: the group's held-merge rate pools every
+    // model the lane ran and every queue tier the jobs launched under,
+    // so the composition behind the merge figure shows as advisory
+    // context — never the weight. The outcome fold joins model/tier as
+    // free strings, so overlong recorded values are skipped here,
+    // never truncated into a misleading cell.
+    if (o.model !== null && o.model.length <= MAX_EXECUTOR_LABEL_CHARS) {
+      t.modelsKnown++;
+      t.modelLabels.set(o.model, (t.modelLabels.get(o.model) ?? 0) + 1);
+    }
+    if (o.tier !== null && o.tier.length <= MAX_EXECUTOR_LABEL_CHARS) {
+      t.tiersKnown++;
+      t.tierLabels.set(o.tier, (t.tierLabels.get(o.tier) ?? 0) + 1);
     }
     groups.set(key, g);
     known++;

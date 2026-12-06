@@ -137,6 +137,7 @@ describe('routerWeightBacklogItems', () => {
     for (const signal of [
       'wall_s=', 'ttm_s=', 'tokens_total=', 'diff_files=', 'diff_lines=',
       'cost_usd=', 'acus=', 'ci_first_pass=', 'usage_missing=20', 'repos=',
+      'models=20(synthetic-model:20)', 'tiers=20(work:20)',
     ]) {
       expect(up!.prompt).toContain(signal);
     }
