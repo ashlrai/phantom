@@ -16,7 +16,7 @@ import { appendDraft as appendCommsDraft, writeInbox as writeCommsInbox, type Co
 import { acquireCoordination, setWorkStatus } from '../src/core/agents/claim-store.js';
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
-import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type NodePoolJobRow, type NodePoolSourceRead, type QueueDefectsRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
+import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type NodePoolJobRow, type NodePoolSourceRead, type OrchestrationJournalRead, type OrchestrationSourceRead, type QueueDefectsRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
 import type { NeedsYouItem } from '../src/core/verse/workbench-types.js';
 import { writeSubagentRecord } from '../src/core/subagent/spawn.js';
 import type { ParkedGroup, ParkedMetDep, ParkedUnmetDep } from '../src/core/fleet/runs-parked-queue.js';
@@ -155,6 +155,12 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
   // stays hermetic. The source has its own describe block below — injected
   // reads plus real registry files written under ASHLR_HOME.
   readNodePool: () => ({ state: 'missing' as const, rows: [] }),
+  // The orchestration journal's default candidate resolves under the
+  // worker-shared home (~/.ashlr-runs/queue/specialists), outside this
+  // file's temp dirs; pin a verified-absent read so the suite stays
+  // hermetic. The source has its own describe block below — injected
+  // reads plus real journal files written under the temp runsDir.
+  readOrchestration: async () => ({ journals: [{ label: 'default', dir: join(root, 'no-orchestration'), state: 'missing' as const, receipts: [] }] }),
   ...extra,
 });
 
@@ -9557,6 +9563,161 @@ describe('job-control requests in the unified inbox', () => {
     expect(bySince.items.filter(i => i.source === 'job-control').map(i => i.id)).toEqual(['job-control:jc-aaa111bbb222']);
     const byId = await read({ ...base, filter: { id: 'job-control:jc-move000001' } });
     expect(byId.items.filter(i => i.source === 'job-control').map(i => i.id)).toEqual(['job-control:jc-move000001']);
+  });
+});
+
+describe('orchestration journal in the unified inbox', () => {
+  type Receipt = OrchestrationJournalRead['receipts'][number];
+  const receipt = (over: Partial<Receipt> = {}): Receipt => ({
+    key: 'a'.repeat(64), job: 'JOB-1', lane: 'codex', specialist: 'parser',
+    assignedAt: '2026-11-07T10:00:00.000Z', status: 'reserved', ...over,
+  });
+  const specialistsDir = () => join(runsDir, 'queue', 'specialists');
+  const journal = (receipts: Receipt[], over: Partial<OrchestrationJournalRead> = {}): OrchestrationJournalRead =>
+    ({ label: 'runs-dir', dir: specialistsDir(), state: 'healthy', receipts, ...over });
+  const seam = (journals: OrchestrationJournalRead[]) =>
+    ({ readOrchestration: async (): Promise<OrchestrationSourceRead> => ({ journals }) });
+  const writeJournal = (value: unknown) => {
+    mkdirSync(specialistsDir(), { recursive: true });
+    writeFileSync(join(specialistsDir(), 'orchestration.json'), typeof value === 'string' ? value : JSON.stringify(value));
+  };
+
+  it('lists each stuck reserved receipt once as warn orchestration-reserved; in-flight reservations, fresh admits and completes never list', async () => {
+    const stuck = receipt({ key: 'b'.repeat(64), job: 'JOB-9', specialist: 'writer', lane: 'docs', assignedAt: '2026-11-07T09:00:00.000Z' });
+    // 30 minutes old — inside the one-hour send grace a live apply may still hold it.
+    const inFlight = receipt({ key: 'c'.repeat(64), job: 'JOB-10', assignedAt: '2026-11-07T11:30:00.000Z' });
+    const freshAdmit = receipt({ key: 'd'.repeat(64), job: 'JOB-11', status: 'admitted', assignedAt: '2026-11-07T11:00:00.000Z' });
+    const staleAdmit = receipt({ key: 'e'.repeat(64), job: 'JOB-12', status: 'admitted', assignedAt: '2026-10-29T00:00:00.000Z' });
+    const done = receipt({ key: 'f'.repeat(64), job: 'JOB-13', status: 'complete', assignedAt: '2026-11-01T00:00:00.000Z' });
+    const inbox = await read(seam([journal([stuck, inFlight, freshAdmit, staleAdmit, done])]));
+    expect(inbox.sources.orchestration).toEqual({ state: 'healthy', pending: 2 });
+    const items = inbox.items.filter(i => i.source === 'orchestration');
+    expect(items.map(i => i.id).sort()).toEqual([`orchestration:reserved:${'b'.repeat(64)}`, `orchestration:stale:${'e'.repeat(64)}`]);
+    expect(items.find(i => i.kind === 'orchestration-reserved')).toMatchObject({
+      severity: 'warn', blocking: false,
+      title: 'Orchestration send stuck reserved: writer → JOB-9',
+      detail: 'lane docs — sendPeerMessage never confirmed; the specialist stays pinned busy and every apply run lists it unresolved',
+      since: '2026-11-07T09:00:00.000Z', expiresAt: null,
+      jobIds: ['JOB-9'],
+      act: ['phm fleet orchestrate --json', 'phm comms inbox --source orchestration --json'],
+    });
+    expect(items.find(i => i.kind === 'orchestration-stale')).toMatchObject({
+      title: 'Orchestration assignment stale admitted: parser → JOB-12',
+      detail: 'lane codex — admitted over 7 days ago with no finish observation inside the outcome window; the specialist stays pinned busy',
+      since: '2026-10-29T00:00:00.000Z', jobIds: ['JOB-12'],
+    });
+  });
+
+  it('merges receipts by key across candidate journals — the same receipt in two files lists once', async () => {
+    const shared = receipt({ key: 'a'.repeat(64) });
+    const other = receipt({ key: 'c'.repeat(64), job: 'JOB-3', specialist: 'reviewer' });
+    const inbox = await read(seam([
+      journal([shared, receipt({ key: 'b'.repeat(64), job: 'JOB-2' })]),
+      journal([shared, other], { label: 'default', dir: join(root, 'other-home', '.ashlr-runs', 'queue', 'specialists') }),
+    ]));
+    expect(inbox.sources.orchestration).toEqual({ state: 'healthy', pending: 3 });
+    const reserved = inbox.items.filter(i => i.source === 'orchestration' && i.kind === 'orchestration-reserved');
+    expect(reserved).toHaveLength(3);
+    expect(reserved.filter(i => i.id === `orchestration:reserved:${'a'.repeat(64)}`)).toHaveLength(1);
+  });
+
+  it('dedupes journals by directory — one file lists once however many candidate labels reach it', async () => {
+    const inbox = await read(seam([
+      journal([], { label: 'runs-dir', state: 'unavailable', receipts: [] }),
+      journal([], { label: 'default', state: 'unavailable', receipts: [] }),
+    ]));
+    expect(inbox.sources.orchestration).toEqual({ state: 'degraded', pending: 1 });
+    const items = inbox.items.filter(i => i.source === 'orchestration');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ id: 'orchestration:invalid:runs-dir', kind: 'orchestration-invalid' });
+  });
+
+  it('maps journal states honestly: all-missing is missing, any unreadable file degrades with the invalid item as floor', async () => {
+    const missing = await read(seam([
+      journal([], { state: 'missing', receipts: [] }),
+      journal([], { label: 'default', dir: join(root, 'home', '.ashlr-runs', 'queue', 'specialists'), state: 'missing', receipts: [] }),
+    ]));
+    expect(missing.sources.orchestration).toEqual({ state: 'missing', pending: 0 });
+    expect(missing.items.filter(i => i.source === 'orchestration')).toHaveLength(0);
+
+    const degraded = await read(seam([
+      journal([], { state: 'unavailable', receipts: [] }),
+      journal([], { label: 'default', dir: join(root, 'home', '.ashlr-runs', 'queue', 'specialists'), state: 'missing', receipts: [] }),
+    ]));
+    expect(degraded.sources.orchestration).toEqual({ state: 'degraded', pending: 1 });
+    const item = degraded.items.find(i => i.source === 'orchestration')!;
+    expect(item).toMatchObject({
+      id: 'orchestration:invalid:runs-dir', kind: 'orchestration-invalid', severity: 'warn', blocking: false,
+      title: 'Orchestration journal unreadable or off-schema — every apply run throws (runs-dir)',
+      since: null, expiresAt: null,
+      act: ['phm fleet orchestrate --json', 'phm comms inbox --source orchestration --json'],
+    });
+    expect(item.detail).toContain('orchestration.json');
+  });
+
+  it('maps a throwing or empty read to unavailable with pending null', async () => {
+    const throwing = await read({ readOrchestration: async () => { throw new Error('boom'); } });
+    expect(throwing.sources.orchestration).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'orchestration')).toHaveLength(0);
+    const empty = await read({ readOrchestration: async () => ({ journals: [] }) });
+    expect(empty.sources.orchestration).toEqual({ state: 'unavailable', pending: null });
+  });
+
+  it('lists a journal at the 80% capacity warn once as orchestration-capacity', async () => {
+    const many = Array.from({ length: 1600 }, (_, i) => receipt({
+      key: createHash('sha256').update(`orchestration-capacity-${i}`).digest('hex'),
+      job: `JOB-${i}`, status: 'complete',
+    }));
+    const inbox = await read(seam([journal(many)]));
+    expect(inbox.sources.orchestration).toEqual({ state: 'healthy', pending: 1 });
+    const items = inbox.items.filter(i => i.source === 'orchestration');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      id: 'orchestration:capacity:runs-dir', kind: 'orchestration-capacity', severity: 'warn', blocking: false,
+      title: 'Orchestration journal at 1600/2000 receipts — apply runs nearing hard cap',
+      since: null, expiresAt: null,
+    });
+  });
+
+  it('keeps since null when assignedAt does not parse — unknown stays unknown', async () => {
+    const inbox = await read(seam([journal([receipt({ assignedAt: 'not a time' })])]));
+    const item = inbox.items.find(i => i.source === 'orchestration')!;
+    expect(item.kind).toBe('orchestration-reserved');
+    expect(item.since).toBeNull();
+  });
+
+  it('honours the shared filters: job through the receipt citation, kind through the item kind', async () => {
+    const base = seam([journal([receipt({ job: 'JOB-FILTER' })])]);
+    const byJob = await read({ ...base, filter: { job: 'JOB-FILTER' } });
+    expect(byJob.items.filter(i => i.source === 'orchestration')).toHaveLength(1);
+    const byJobMiss = await read({ ...base, filter: { job: 'OTHER' } });
+    expect(byJobMiss.items.filter(i => i.source === 'orchestration')).toHaveLength(0);
+    const byKind = await read({ ...base, filter: { kind: 'orchestration-reserved' } });
+    expect(byKind.items.filter(i => i.source === 'orchestration')).toHaveLength(1);
+    const byKindMiss = await read({ ...base, filter: { kind: 'orchestration-stale' } });
+    expect(byKindMiss.items.filter(i => i.source === 'orchestration')).toHaveLength(0);
+  });
+
+  it('reads the real journal through the runsDir seam: a verified-absent store is missing, stuck receipts list', async () => {
+    const absent = await read({ readOrchestration: undefined });
+    expect(absent.sources.orchestration).toEqual({ state: 'missing', pending: 0 });
+
+    writeJournal({ version: 1, receipts: [receipt({ key: 'b'.repeat(64), job: 'JOB-REAL' })] });
+    const inbox = await read({ readOrchestration: undefined });
+    expect(inbox.sources.orchestration).toEqual({ state: 'healthy', pending: 1 });
+    const item = inbox.items.find(i => i.source === 'orchestration')!;
+    expect(item).toMatchObject({
+      id: `orchestration:reserved:${'b'.repeat(64)}`, kind: 'orchestration-reserved', severity: 'warn',
+      jobIds: ['JOB-REAL'],
+    });
+  });
+
+  it('reports a corrupt journal file as degraded with the invalid item — the same verdict the apply loop reaches', async () => {
+    writeJournal('not json at all');
+    const inbox = await read({ readOrchestration: undefined });
+    expect(inbox.sources.orchestration).toEqual({ state: 'degraded', pending: 1 });
+    const item = inbox.items.find(i => i.source === 'orchestration')!;
+    expect(item).toMatchObject({ id: 'orchestration:invalid:runs-dir', kind: 'orchestration-invalid' });
   });
 });
 

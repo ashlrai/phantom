@@ -1467,7 +1467,48 @@ open hold lists once as a warn `explicit-hold` naming its title,
 `since` the hold's own stamp when it parses as a time — unknown stays
 null — `expiresAt` null since a hold stands until resolved, a missing
 file an honest empty list and an unreadable or malformed one
-`unavailable`) — and each
+`unavailable`) — and receipts in the leader orchestration journal that
+can never resolve (the same `queue/specialists/orchestration.json`
+assignment journal `orchestrateFleet` appends on every `phm fleet
+orchestrate --apply` and the chief-of-staff peer-plan apply path —
+[`orchestration-journal.ts`](../src/core/fleet/orchestration-journal.ts)
+— read through the same bounded, symlink-refusing `readLedgerFile` the
+improve lane's orchestration backlog applies, at the writer's own 1 MiB
+`readSpecialistFile` bound and under the writer's own `journalSchema`,
+so a file this source calls unreadable is exactly the file that makes
+every apply run throw before planning: the apply loop persists a
+`reserved` receipt BEFORE `sendPeerMessage` so a crash cannot duplicate
+a send, but no code path ever transitions `reserved` out and the
+(job, lane, queuedAt) key dedup never retries the assignment — every
+reserved receipt older than the one-hour send grace is a send that died
+mid-flight, permanently pinning its specialist in the non-complete busy
+set and roster `currentJob` while every later apply run lists it under
+`unresolved`; an `admitted` receipt completes only when a later apply
+run sees a matching finish outcome inside the snapshot's bounded
+outcomes window, so one older than the module's own 168-hour window is
+stale beyond any legitimate job lifetime — the same permanent busy
+pin; a journal at 80% of the schema's 2000-receipt cap is days from the
+apply loop's `Orchestration receipt capacity reached` throw; and a
+candidate file that fails the read or schema stops the whole
+coordination cycle — until now the only readers were the
+fleet-orchestration-read MCP tool and the backlog's recurring-work
+cells, so the stuck receipts had no pending-work surface; each stuck
+receipt lists once as a warn `orchestration-reserved` or
+`orchestration-stale` naming specialist, job and lane, `since` the
+recorded `assignedAt` (null when unparseable) and `expiresAt` null —
+the receipt waits for journal repair or a finish observation, never a
+guessed deadline — and the receipt's own job id the item's `--job`
+citation; each near-cap journal lists once as warn
+`orchestration-capacity` and each unreadable one as warn
+`orchestration-invalid`, both `since`/`expiresAt` null; a `reserved`
+receipt inside the send grace is not yet provably stuck — a live apply
+may still hold it — so it stays unlisted; both writer locations are
+read (the runs-dir specialists directory and the `~/.ashlr-runs`
+default), deduped by directory, receipts merged by their sha256 key;
+every candidate verified-absent is `missing`, any unreadable file
+`degraded` with the proven items as a floor — the receipt sets inside
+failed files stay unknown, never an empty list passed off as fact —
+and no item is Mason-blocking) — and each
 item carries `act` deep-link commands (`phm fleet
 needs-resolve`, `phm fleet teammate-texts --answered`, `phm fleet
 imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms thread`,
@@ -1500,7 +1541,8 @@ fleet parked`, `phm fleet autopilot --once`, `phm fleet ready-bad`,
 fleet worktrees`, `phm fleet dispatch-events`, `phm fleet
 apps-recovery-check`, `phm fleet apps-recovery-state`, `phm trail
 resume`, `phm trail claim`, `phm trail list`, `phm sessions thread`,
-`phm job show`, `phm comms inbox --source fleet-live`). It never claims, replies, or mutates; a source
+`phm job show`, `phm comms inbox --source fleet-live`, `phm fleet
+orchestrate --json`). It never claims, replies, or mutates; a source
 that cannot be read reports `missing`, `degraded`, or `unavailable` in
 `sources` instead of pretending to be empty, and the list is capped at 200
 items with the remainder counted in `omitted`. The bare view also narrows:
@@ -1539,7 +1581,8 @@ when its first cell is a dispatchd-valid non-status id, a stuck-fix row's own
 FIXUP-MAIN job id, a stranded-work row's own job id, a stranded-branches
 row's own job id, a forum
 commitment's `jobId`/`reassignedJobId`, a trail marker's own `jobId`,
-a job-control request's own job id, a dispatch-stuck row's own job id, a
+a job-control request's own job id, a dispatch-stuck row's own job id, an
+orchestration receipt's own job id, a
 fleet-held job row's own job id (its idle-lane rows name a lane, never a
 job), or a node-pool row's own drive.nodes job id —
 and `--since <15m|2h|1d|ISO>` only items whose recorded `since` appearance
