@@ -228,6 +228,7 @@ import {
   TICK_PHASE_EMPTY_TAG_SYNC_MS,
   TICK_PHASE_VISIT_SYNC_MS,
   TICK_PHASE_SWAPOUT_SYNC_MS,
+  TICK_PHASE_RUNS_HISTORY_SAMPLE_MS,
   TICK_PHASE_CI_BOUNDARY_SYNC_MS,
   TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS,
   TICK_BUDGET_MS,
@@ -4940,6 +4941,18 @@ export async function tick(
         const { syncQueueVisits } = await import('../queue/visit-sync.js');
         await syncQueueVisits({ signal });
       }, { deadlineMs: TICK_PHASE_VISIT_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Fleet runs-history sampler: offer sampleIfDue on the same
+      // self-improvement cadence so fleet/runs-history.jsonl keeps recording
+      // lane occupancy whether or not the console's runs-history route is
+      // being read — the journal the runs-history backlog feed and the
+      // capacity/stall projections read went dark with the last GET. The
+      // sampler self-throttles to one sample per minute against the
+      // persisted journal and never backfills; launchOffTickJob keeps it
+      // single-flight.
+      launchOffTickJob('runs-history-sample', async () => {
+        const { sampleIfDue } = await import('../fleet/runs-history.js');
+        await sampleIfDue({});
+      }, { deadlineMs: TICK_PHASE_RUNS_HISTORY_SAMPLE_MS, parentSignal: opts.signal, log: phaseLog });
       // CI boundary producer: poll each published job's PR check suite via
       // gh and append the real ci_start/ci_complete rows job-latency,
       // visit-sync and reward-feed already read. Best-effort, deduplicated
