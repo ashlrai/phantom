@@ -1,7 +1,9 @@
 import { nodeRuntimeSupported } from '../../util/node-runtime.js';
 import { assessHostHeadroom, type HostHeadroom } from '../../run/host-headroom.js';
+import type { OmlxLanePlan } from '../../local-runtime/omlx/models.js';
 import { compareReleaseVersions, isVersionCap, versionFromCaps, type DriftStatus } from './phm-version.js';
 import { joinHintCommand } from './commands.js';
+import { localLaneCaps, localLaneNodeState } from './local-model-caps.js';
 import { NODE_PROVIDERS, signedOutProviderCaps, type NodeProvider } from './provider-binary.js';
 import { actionableClaim, nodeCanAcceptWork, openJobsForNode } from './router.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
@@ -306,6 +308,23 @@ export interface ContributorLocalNode {
    *  refreshes it. Absent on a routing-live node — there is no fix to name —
    *  and never invented: both commands derive from this same record. */
   recovery?: string;
+  /** This node's advertised local-model caps against the machine's current
+   *  lane plan — the `localLaneNodeState` verdict `phm node lanes` reports
+   *  per node. Caps are join-time state: a node that advertised omlx lanes
+   *  keeps them after local-lanes.json changed, was removed or the plan
+   *  backed off, so the record still claims compute the plan no longer
+   *  produces and only a re-join refreshes the advertisement. Set by the
+   *  caller's lane-plan cross-check (contributorLocalLaneStaleness), never
+   *  by the pure projection: present only for the actionable verdicts —
+   *  'differs' (the plan produces a different local-cap set) and 'stale'
+   *  (the plan produces none while the node still advertises) — so an absent
+   *  field reads "caps match the plan, neither side carries local caps, the
+   *  check never ran, or the node is expired" (an expired session's
+   *  recovery re-join refreshes caps regardless). 'current', 'none' and
+   *  'transient' — a passing memory-pressure/telemetry hold where keeping
+   *  caps is the designed behavior — attach nothing, never a guessed stale
+   *  lane. */
+  localLaneState?: 'differs' | 'stale';
 }
 
 /** Project a node-store snapshot to the contributor status rows: every record
@@ -427,6 +446,35 @@ export function contributorNodeDrift(
     const order = compareReleaseVersions(version, target);
     if (order === null || order === 0) return n;
     return { ...n, drift: order < 0 ? 'behind' : 'ahead' };
+  });
+}
+
+/** status's per-node local-lane staleness read: caps are frozen at join, so a
+ *  node that advertised omlx lanes keeps them after local-lanes.json changed,
+ *  was removed or the plan backed off — the record claims compute the current
+ *  plan no longer produces, the same dishonest-capacity class
+ *  `unverifiedCaps`/`signedOutLanes` name for a missing binary and a dead
+ *  sign-in. `plan` is the machine's current lane plan — the same probe
+ *  `localLaneReply` reports, reduced to the caps/backoff the verdict reads —
+ *  and each session-live node's advertised local caps (`localLaneCaps` over
+ *  `lanes`) go through `localLaneNodeState`, the verdict `phm node lanes`
+ *  prints per node. 'differs'/'stale' attach `localLaneState`; 'current',
+ *  'none' and 'transient' attach nothing. Expired sessions are skipped —
+ *  their `recovery` re-join refreshes caps regardless, so the flag would
+ *  repeat a fix the row already names. A null plan — the probe could not
+ *  run — marks nothing: unknown stays unknown, never a guessed stale lane.
+ *  Pure: rows in, rows out — the CLI supplies the already-projected rows and
+ *  the plan, so an injected localNodes seam gets the same enrichment the
+ *  real read does. */
+export function contributorLocalLaneStaleness(
+  nodes: readonly ContributorLocalNode[],
+  plan: Pick<OmlxLanePlan, 'caps' | 'backoff'> | null,
+): ContributorLocalNode[] {
+  if (plan === null) return [...nodes];
+  return nodes.map(n => {
+    if (!n.sessionLive) return n;
+    const state = localLaneNodeState(localLaneCaps(n.lanes), plan);
+    return state === 'differs' || state === 'stale' ? { ...n, localLaneState: state } : n;
   });
 }
 

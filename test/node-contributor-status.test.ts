@@ -1952,6 +1952,118 @@ describe('local-model lane state on contributor status', () => {
     expect(await text({ localLanes: laneDeps() })).not.toContain('Local model lanes');
     expect(await text({ localLanes: laneDeps({ platform: 'linux' }) })).not.toContain('local model lanes');
   });
+
+  it('marks a joined node\'s advertised local caps stale when the plan produces none', async () => {
+    // Caps are join-time state: a node that advertised omlx lanes keeps them
+    // after local-lanes.json is gone or the plan backs off. The default
+    // unsupported-platform probe produces no caps, so the node's advertised
+    // omlx set reads 'stale' — the verdict `phm node lanes` prints per node.
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'omlx', 'omlx-work'] });
+    const { out } = await statusJson();
+    expect(out['localNodes']).toEqual([expect.objectContaining({
+      nodeId: 'mini-8gb', lanes: ['build', 'omlx', 'omlx-work'], localLaneState: 'stale',
+    })]);
+  });
+
+  it('marks a joined node\'s advertised local caps differs when the plan produces a different set', async () => {
+    // The enabled 16 GB plan advertises ['omlx','omlx-work']; a node that
+    // joined advertising only ['omlx'] reads 'differs' — a re-join picks up
+    // the cap it lacks.
+    enableLanes();
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'omlx'] });
+    const { out } = await statusJson({ localLanes: laneDeps() });
+    expect(out['localNodes']).toEqual([expect.objectContaining({
+      nodeId: 'mini-8gb', localLaneState: 'differs',
+    })]);
+  });
+
+  it('keeps localLaneState absent when the advertised local caps match the plan', async () => {
+    // 'current' is the unremarkable match — the node advertises exactly the
+    // set the plan produces, so the field stays absent rather than reading
+    // as a verdict.
+    enableLanes();
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'omlx', 'omlx-work'] });
+    const { out } = await statusJson({ localLanes: laneDeps() });
+    const node = (out['localNodes'] as Record<string, unknown>[])[0]!;
+    expect(node).not.toHaveProperty('localLaneState');
+  });
+
+  it('keeps localLaneState absent under a transient memory-pressure hold', async () => {
+    // A passing memory-pressure hold is designed behavior, not staleness:
+    // the plan produces no caps but the node keeping its advertised set is
+    // correct, so 'transient' attaches nothing.
+    enableLanes();
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'omlx'] });
+    const { out } = await statusJson({ localLanes: laneDeps({
+      headroom: () => ({ freePercent: 60, swapGb: 0, pressureLevel: 4 as const }),
+    }) });
+    const node = (out['localNodes'] as Record<string, unknown>[])[0]!;
+    expect(node).not.toHaveProperty('localLaneState');
+  });
+
+  it('keeps localLaneState absent on an expired node — its rejoin already refreshes caps', async () => {
+    // An expired session's recovery names the profile-restoring rejoin, which
+    // re-derives caps anyway, so the staleness flag would repeat a fix the
+    // row already carries.
+    new DriveNodes(new LocalNodesStore(nodesDir()), { now: () => 0 })
+      .join('old-box', { owners: ['mason'], caps: ['build', 'omlx'] });
+    const { out } = await statusJson();
+    const node = (out['localNodes'] as Record<string, unknown>[])[0]!;
+    expect(node).toMatchObject({ nodeId: 'old-box', sessionLive: false });
+    expect(node).not.toHaveProperty('localLaneState');
+  });
+
+  it('keeps localLaneState absent when the lane probe itself fails', async () => {
+    // An enabled config whose headroom read throws takes the whole plan probe
+    // down — probeLocalLanePlan's never-throw contract degrades it to null,
+    // and the staleness cross-check marks nothing rather than guessing.
+    enableLanes();
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'omlx'] });
+    const { out } = await statusJson({ localLanes: laneDeps({
+      headroom: () => { throw new Error('telemetry down'); },
+    }) });
+    const node = (out['localNodes'] as Record<string, unknown>[])[0]!;
+    expect(node).not.toHaveProperty('localLaneState');
+  });
+
+  it('prints the local-lane staleness clause per verdict in text mode', async () => {
+    const text = async (deps: ContributorDeps = {}) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], {
+          git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', pnpm: () => 'ok',
+          npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok',
+          ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null,
+          phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok',
+          pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000,
+          memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), ...deps,
+        })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    // 'stale': an absent config on a supported machine produces no caps, so a
+    // node still advertising omlx reads "the plan no longer produces".
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'omlx'] });
+    const stale = await text({ localLanes: laneDeps() });
+    expect(stale).toContain('local lanes the plan no longer produces');
+    expect(stale).toContain('phm node lanes');
+    // 'differs': the enabled plan produces ['omlx','omlx-work'] while the node
+    // advertises only ['omlx'] — a different set, named as such.
+    rmSync(nodesDir(), { recursive: true, force: true });
+    enableLanes();
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'omlx'] });
+    const differs = await text({ localLanes: laneDeps() });
+    expect(differs).toContain('local lanes differ from the plan');
+    expect(differs).toContain('phm node lanes');
+  });
 });
 
 describe('phm version verdict on contributor status', () => {
