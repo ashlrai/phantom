@@ -16,6 +16,13 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ---
 
+## [3.30.113](https://github.com/ashlrai/phantom/compare/v3.30.112...v3.30.113) (2026-12-06)
+
+
+### Changes
+
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796573937-N17:** ([#12439](https://github.com/ashlrai/phantom/issues/12439)) ([933f730](https://github.com/ashlrai/phantom/commit/933f7301c49483732fe56763c832fd2d9c728139))
+
 ## [Unreleased]
 
 ### Since v3.30.40
