@@ -937,6 +937,52 @@ correlation never a causal claim about the block. Cells sort by jobs
 descending then code and cap at 32; the block covers the whole
 retained window, not just the `--limit` page, and stays empty when
 no retained outcome's standing claim recorded a blocking code.
+recorded claude-recovery spawn links: `foldRecoveryOutcomes`
+(`src/core/router/recovery-outcomes.ts`) tallies every
+retained-window outcome per recorded spawn cause — an outcome
+joins a cell when `recovery_parent` is non-null, the child side
+of dispatchd's `claude_recovery` receipt (the exit-1/empty
+respawn machinery that requeues a `<job>-CR1` child under a new
+id) — reporting jobs, resolved, held and reverted merges, the
+held-merge rate, CI first-pass rate, mean `cost_usd` and mean
+`wall_s` figures and the recorded empty-finish verdict, each rate
+over its own stated denominator. The cell key is the recorded
+`recovery_reason` in the bounded identifier-label shape
+(`claude_exit_1_empty_repeated` today), or `unlabeled` when the
+link recorded no usable cause — the same verdict-without-reason
+convention the skip, defer and no-op folds keep. Each cell also
+carries the parent side: `parents_known` counts the cell's
+distinct recorded `recovery_parent` job ids that resolved to an
+outcome inside the same retained window, and the `parent_*`
+merge figures tally those parents' own standing verdicts — what
+the attempts the respawn replaced finally recorded, the
+respawn-precision verdict (a parent that landed anyway needed no
+child; a parent that never resolved justified it). A parent
+whose rows aged out of the window or never resolved stays
+unknown and joins no parent figure, duplicate children naming
+one parent count it once, and `parent_merge_rate` stays null
+when no known parent recorded a merge verdict. This is the
+respawn-yield verdict no other surface shows: the per-job
+`recovery_*`/`spawned_recovery_*` labels answer one job at a
+time, the weight fold's `recovery_children_known`/
+`recovery_reasons`/`spawned_recovery_known` tally the links only
+as per-(work_class, lane) proposal diagnostics, and the
+claude-recovery backlog turns recurring spawn rows into queue
+items without joining outcomes — so of the jobs the dispatcher
+respawned, per recorded cause, how many merged, passed CI first
+time and at what cost and wall, and how the replaced attempts
+ended, had no aggregate answer. The link is spawn-time evidence,
+not a launch or terminal verdict: a child that merged tallies
+under its recorded cause, so `merge_rate` is the respawn
+cohort's realized yield — evidence worth seeing, never a causal
+claim that the respawn produced the merge. Outcomes with no
+recorded link join no cell: the untallied remainder is the
+no-recorded-respawn cohort — jobs never respawned plus parents
+whose child aged out while `spawned_recovery` survived — never
+guessed onto a reason. Cells sort by jobs descending then reason
+and cap at 16; the block covers the whole retained window, not
+just the `--limit` page, and stays empty when no retained
+outcome carried a recorded spawn link.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
