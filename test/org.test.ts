@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'smol-toml';
-import { droppedJoinLanes, initOrg, joinDeliveryDestination, joinDeliveryNote, joinOrg, joinRecordPath, leaveOrg, loadOrg, parseQueue, planOrg, readJoins, validateOrg, type JoinRecord } from '../src/core/org/org.js';
+import { droppedJoinLanes, initOrg, joinDeliveryDestination, joinDeliveryNote, joinDrift, joinOrg, joinRecordPath, leaveOrg, loadOrg, parseQueue, planOrg, readJoins, validateOrg, type JoinRecord } from '../src/core/org/org.js';
 import { cmdOrg } from '../src/cli/org.js';
 import { buildResourceView } from '../src/core/fabric/resource-view.js';
 
@@ -338,6 +338,41 @@ describe('leave', () => {
   });
 });
 
+describe('joinDrift', () => {
+  const org = validateOrg(example());
+  it('returns nothing for records that still match org.toml, or no records', () => {
+    expect(joinDrift(org, [
+      joined('mason-wyatt', [['claude', 100], ['codex-personal', 40]], 'mason-mac'),
+      joined('evan-deloria', [['claude', 30]], 'evan-mac'),
+    ])).toEqual([]);
+    expect(joinDrift(org, [])).toEqual([]);
+  });
+  it('flags a record whose member org.toml no longer declares — it counts nowhere', () => {
+    expect(joinDrift(org, [joined('ghost', [['claude', 50]], 'ghost-mac')])).toEqual([
+      { member: 'ghost', machine: 'ghost-mac', joinedAt: '2026-11-09T00:00:00.000Z', issues: ['member'], undeclaredLanes: [] },
+    ]);
+  });
+  it('flags a machine the member no longer declares while its lanes stay clean', () => {
+    // planOrg never checks the machine, so this record still funds budgets —
+    // the drift entry is what tells the leader the count comes from a machine
+    // org.toml dropped, revocable only through `phm org leave`.
+    const drift = joinDrift(org, [joined('mason-wyatt', [['claude', 100]], 'old-mac')]);
+    expect(drift).toEqual([
+      expect.objectContaining({ member: 'mason-wyatt', machine: 'old-mac', issues: ['machine'], undeclaredLanes: [] }),
+    ]);
+  });
+  it('names the lanes a member no longer declares while declared lanes stay clean', () => {
+    const drift = joinDrift(org, [joined('evan-deloria', [['claude', 30], ['tpu', 50], ['tpu', 10]], 'evan-mac')]);
+    expect(drift).toEqual([
+      expect.objectContaining({ member: 'evan-deloria', machine: 'evan-mac', issues: ['lane'], undeclaredLanes: ['tpu'] }),
+    ]);
+  });
+  it('reports machine and lane drift on the same record together', () => {
+    const drift = joinDrift(org, [joined('mason-scofield', [['codex-personal', 30], ['claude', 10]], 'sco-mac-2')]);
+    expect(drift[0]).toMatchObject({ issues: ['machine', 'lane'], undeclaredLanes: ['claude'] });
+  });
+});
+
 describe('plan', () => {
   const org = validateOrg(example());
   const now = new Date(NOW);
@@ -579,6 +614,52 @@ describe('cmdOrg', () => {
     const planned = JSON.parse(logs.pop()!);
     expect(planned.schema).toBe('org.plan.v1');
     expect(planned.joinsDir).toBe(join(home, 'org', 'joins'));
+    vi.unstubAllEnvs();
+  });
+
+  it('show and plan report join records that drifted from org.toml', async () => {
+    const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s) => { logs.push(String(s)); });
+    const file = 'docs/examples/org.toml';
+    const dir = join(home, 'org', 'joins');
+    mkdirSync(dir, { recursive: true });
+    // joinOrg refuses undeclared members, machines and lanes, so drifted
+    // records only exist when org.toml changed after the join — write the
+    // record files the way a copied or pre-edit join leaves them.
+    const record = (member: string, machine: string, lanes: [string, number][]) =>
+      writeFileSync(join(dir, `${member}.${machine}.json`),
+        JSON.stringify({ v: 1, member, machine, lanes: lanes.map(([lane, share]) => ({ lane, share })), joinedAt: '2026-11-09T00:00:00.000Z' }) + '\n');
+    record('ghost', 'ghost-mac', [['claude', 50]]);
+    record('mason-wyatt', 'old-mac', [['claude', 100]]);
+    record('evan-deloria', 'evan-mac', [['claude', 30], ['tpu', 50]]);
+    expect(await cmdOrg(['show', '--file', file])).toBe(0);
+    const shown = logs.pop()!;
+    expect(shown).toContain("! join record ghost.ghost-mac: org.toml declares no member 'ghost' — the record counts nowhere in show/plan; revoke it with: phm org leave --member ghost --machine ghost-mac");
+    expect(shown).toContain("! join record mason-wyatt.old-mac: org.toml declares no machine 'old-mac' under mason-wyatt — the opt-in still counts toward mason-wyatt's lanes; revoke it with: phm org leave --member mason-wyatt --machine old-mac, or re-declare the machine");
+    expect(shown).toContain("! join record evan-deloria.evan-mac: lane 'tpu' is not declared under evan-deloria — that share counts nowhere; re-declare it in org.toml or re-join on that machine without it");
+    expect(await cmdOrg(['show', '--file', file, '--json'])).toBe(0);
+    const shownJson = JSON.parse(logs.pop()!);
+    // readJoins sorts by filename, so drift lists evan before ghost before mason-wyatt.
+    expect(shownJson.joinDrift).toEqual([
+      expect.objectContaining({ member: 'evan-deloria', machine: 'evan-mac', issues: ['lane'], undeclaredLanes: ['tpu'] }),
+      expect.objectContaining({ member: 'ghost', machine: 'ghost-mac', issues: ['member'] }),
+      expect.objectContaining({ member: 'mason-wyatt', machine: 'old-mac', issues: ['machine'] }),
+    ]);
+    // Plan reports the same drift — and the undeclared-machine record still
+    // funds mason-wyatt/claude, which is exactly why the warning matters.
+    expect(await cmdOrg(['plan', '--file', file])).toBe(0);
+    const planned = logs.pop()!;
+    expect(planned).toContain('! join record mason-wyatt.old-mac');
+    expect(planned).toContain('budget mason-wyatt/claude:');
+    expect(await cmdOrg(['plan', '--file', file, '--json'])).toBe(0);
+    const plan = JSON.parse(logs.pop()!);
+    expect(plan.joinDrift).toHaveLength(3);
+    expect(plan.budgets.map((b: { member: string; lane: string }) => `${b.member}/${b.lane}`)).toContain('mason-wyatt/claude');
+    // A clean joins directory reports an empty drift, never a missing field.
+    rmSync(dir, { recursive: true, force: true });
+    expect(await cmdOrg(['show', '--file', file, '--json'])).toBe(0);
+    expect(JSON.parse(logs.pop()!).joinDrift).toEqual([]);
     vi.unstubAllEnvs();
   });
 

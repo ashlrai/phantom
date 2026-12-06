@@ -350,6 +350,51 @@ export function openJoinLanes(org: Org, record: JoinRecord): { lane: string; sha
   return member.contributions.filter((c) => !opted.has(c.lane)).map((c) => ({ lane: c.lane, share: c.share }));
 }
 
+export interface JoinDrift {
+  member: string;
+  machine: string;
+  joinedAt: string;
+  /** What org.toml no longer declares for this record:
+   *  - 'member': no member with this id — the whole record counts nowhere in show/plan.
+   *  - 'machine': the member declares no such machine — the record still counts toward the
+   *    member's lanes (planOrg matches joins by member+lane only); `phm org leave` revokes it.
+   *  - 'lane': the member no longer declares a lane this record opts into — that entry counts
+   *    nowhere while the record's declared lanes still count. */
+  issues: ('member' | 'machine' | 'lane')[];
+  /** Lane names behind the 'lane' issue, in the record's order. */
+  undeclaredLanes: string[];
+}
+
+/**
+ * Join records that drifted from org.toml — the leader edited the file after
+ * machines opted in (a member, machine or contribution removed). Records are
+ * copied between machines by hand and outlive file edits, so `phm org show` and
+ * `plan` would otherwise absorb the divergence silently: a record for an
+ * undeclared member or lane matches no declaration and counts nowhere without
+ * a word, while a record naming an undeclared machine still funds budgets
+ * because planOrg never checks the machine — the record is the opt-in source
+ * of truth and `phm org leave` is the only revocation (see leaveOrg). This
+ * projection names each drifted record and what still counts so the divergence
+ * is reported; a record fully matching the file returns no entry.
+ */
+export function joinDrift(org: Org, joins: readonly JoinRecord[]): JoinDrift[] {
+  const out: JoinDrift[] = [];
+  for (const j of joins) {
+    const member = org.members.find((x) => x.id === j.member);
+    if (!member) {
+      out.push({ member: j.member, machine: j.machine, joinedAt: j.joinedAt, issues: ['member'], undeclaredLanes: [] });
+      continue;
+    }
+    const issues: JoinDrift['issues'] = [];
+    if (!member.machines.some((x) => x.id === j.machine)) issues.push('machine');
+    const declared = new Set(member.contributions.map((c) => c.lane));
+    const undeclaredLanes = [...new Set(j.lanes.map((l) => l.lane).filter((l) => !declared.has(l)))];
+    if (undeclaredLanes.length) issues.push('lane');
+    if (issues.length) out.push({ member: j.member, machine: j.machine, joinedAt: j.joinedAt, issues, undeclaredLanes });
+  }
+  return out;
+}
+
 /**
  * Where a member's join record must land for its opt-ins to count: the joins
  * directory on the leader's declared computer(s). org.toml already names each

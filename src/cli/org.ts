@@ -5,6 +5,7 @@ import {
   formatOrgJoinCommand,
   initOrg,
   joinDeliveryNote,
+  joinDrift,
   joinOrg,
   joinRecordPath,
   joinsDir,
@@ -19,6 +20,7 @@ import {
   readJoins,
   OrgError,
   OrgNotConfiguredError,
+  type JoinDrift,
   type LaneBudget,
 } from '../core/org/org.js';
 
@@ -161,6 +163,28 @@ function budgetLine(b: LaneBudget): string {
   return `  budget ${id}: ${b.budgetPct}% assignable (usage unknown — conservative headroom assumed × ${share}${pool})`;
 }
 
+/** One line per join record that drifted from org.toml: what the file no longer
+ *  declares and whether the record still counts. The remedy differs per issue —
+ *  `phm org leave` revokes the whole record, re-declaring in org.toml keeps it,
+ *  and a stale lane entry is dropped by re-joining on that machine — so each
+ *  clause names its own fix instead of one blanket command. Member and machine
+ *  ids are schema-validated tokens, safe to inline like the held-line fixes. */
+function joinDriftLine(d: JoinDrift): string {
+  const parts: string[] = [];
+  if (d.issues.includes('member')) {
+    parts.push(`org.toml declares no member '${d.member}' — the record counts nowhere in show/plan; revoke it with: phm org leave --member ${d.member} --machine ${d.machine}`);
+  }
+  if (d.issues.includes('machine')) {
+    parts.push(`org.toml declares no machine '${d.machine}' under ${d.member} — the opt-in still counts toward ${d.member}'s lanes; revoke it with: phm org leave --member ${d.member} --machine ${d.machine}, or re-declare the machine`);
+  }
+  if (d.issues.includes('lane')) {
+    const names = d.undeclaredLanes.map((l) => `'${l}'`).join(', ');
+    const plural = d.undeclaredLanes.length > 1;
+    parts.push(`lane${plural ? 's' : ''} ${names} ${plural ? 'are' : 'is'} not declared under ${d.member} — that share counts nowhere; re-declare ${plural ? 'them' : 'it'} in org.toml or re-join on that machine without ${plural ? 'them' : 'it'}`);
+  }
+  return `  ! join record ${d.member}.${d.machine}: ${parts.join('; ')}`;
+}
+
 /** Bare `phm org`: the live tree the Fleet map draws. Reads only; the builder is src/core/fleet/org-tree.ts. */
 async function liveOrg(args: string[]): Promise<number> {
   const asText = args.includes('--text'), asJson = args.includes('--json');
@@ -282,6 +306,10 @@ export async function cmdOrg(argv: string[]): Promise<number> {
     if (sub === 'show') {
       noLeftovers(rest);
       const joins = readJoins();
+      // Records copied here before an org.toml edit can name members, machines
+      // or lanes the file no longer declares; show/plan match only what still
+      // matches, so the drift is reported rather than silently absorbed.
+      const drift = joinDrift(org, joins);
       const lines = [`Org (leader ${org.leader})`];
       for (const m of org.members) {
         lines.push(`  ${m.name}${m.nickname ? ` "${m.nickname}"` : ''} [${m.id}] ${m.role}`);
@@ -295,7 +323,8 @@ export async function cmdOrg(argv: string[]): Promise<number> {
         for (const a of m.agents) lines.push(`    agent ${a.id} (${a.lane} on ${a.machine}; ${a.roles.join('/')}) reports to ${a.reports_to ?? 'nobody'}`);
       }
       lines.push(`Opt-in counts join records held on this machine (${joinsDir()}); each machine sees only its own joins directory.`);
-      return print({ schema: 'org.show.v1', file, org, joins, joinsDir: joinsDir() }, lines.join('\n'));
+      for (const d of drift) lines.push(joinDriftLine(d));
+      return print({ schema: 'org.show.v1', file, org, joins, joinDrift: drift, joinsDir: joinsDir() }, lines.join('\n'));
     }
     if (sub === 'join') {
       const member = one(rest, '--member'), machine = one(rest, '--machine');
@@ -398,6 +427,10 @@ export async function cmdOrg(argv: string[]): Promise<number> {
     const now = new Date();
     const capacity = await readFleetResourcePlan(runsRoot(), now.getTime()).catch(() => null);
     const joins = readJoins();
+    // The same drift show reports: a record org.toml no longer fully declares
+    // can still fund budgets (undeclared machine) or count nowhere (undeclared
+    // member/lane), and the plan must not absorb either silently.
+    const drift = joinDrift(org, joins);
     const plan = planOrg(org, joins, view, queue, now, capacity?.lanes);
     // Text mode names each held lane and the join that opts it in; the JSON plan
     // already carries the same held rows, so --json consumers lose nothing.
@@ -446,7 +479,7 @@ export async function cmdOrg(argv: string[]): Promise<number> {
         : [];
     // The plan covers only the join records this machine holds; a member's
     // machine sees a partial org, so say which records counted.
-    return print({ ...plan, joinsDir: joinsDir() }, [`Plan for ${plan.leader}: ${plan.assignments.length} assigned, ${plan.unassigned.length} unassigned, ${plan.held.length} lanes held`,
+    return print({ ...plan, joinDrift: drift, joinsDir: joinsDir() }, [`Plan for ${plan.leader}: ${plan.assignments.length} assigned, ${plan.unassigned.length} unassigned, ${plan.held.length} lanes held`,
       ...queueNote,
       // The budgets are the quota-window basis every assignment drew on: JSON
       // carries them per lane, but text mode showed only the outcome, so a
@@ -457,6 +490,7 @@ export async function cmdOrg(argv: string[]): Promise<number> {
       ...plan.assignments.map((a) => `  ${a.job} -> ${a.agent} (${a.member}/${a.lane}, ~${a.costPct}%)`),
       ...orgNotes.map((n) => `  ! org: ${n}`),
       ...plan.unassigned.map((u) => `  ! ${u.job}: ${u.reason}`),
+      ...drift.map(joinDriftLine),
       ...heldLines,
       `Opt-in counts join records held on this machine (${joinsDir()}); the plan covers only those records.`].join('\n'));
   } catch (err) {
