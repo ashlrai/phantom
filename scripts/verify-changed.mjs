@@ -197,6 +197,31 @@ const POWERSHELL_FILE = /\.ps[dm]?1$/i;
 const BATS_FILE = /\.bats$/i;
 
 /**
+ * Dotted .js/.mjs/.cjs files are authored JavaScript every shipped tree
+ * runs, but their only grammar verdict today is ESLint's parse — and
+ * eslintPreflight SKIPS the whole lint step when the local install is
+ * incomplete (a fresh or partial `npm ci`), leaving changed scripts
+ * with no local syntax verdict until CI. The node bucket already runs
+ * `node --check` under node itself — no preflight, no SKIP — for the
+ * extensionless shebang launchers whose dotless basenames the
+ * per-extension rules never see; the same spawn covers dotted JS names,
+ * which Node's own parser reads with the module grammar the file's
+ * package scope resolves (module detection included), the authoritative
+ * grammar ESLint's pinned ecmaVersion only approximates.
+ *
+ * The exempt prefixes are the boundaries the sibling checks already
+ * draw: src/raycast/ and examples/universe-site/ own their toolchains
+ * and the detached check parses every [cm]?[jt]sx? file there (a second
+ * verdict would only double-report); workplans/ and undefined/ are
+ * eslint-ignored scratch, not shipped source — the same exemption
+ * DETACHED_SCRIPT_TREE's comment records; and test/fixtures/ payloads
+ * are exempt like the bats/html/binary checks — a fixture may
+ * intentionally embed a broken script as input to another test.
+ */
+const JS_FILE = /\.[cm]?js$/i;
+const JS_SYNTAX_EXEMPT_TREE = /^(?:workplans\/|undefined\/|test\/fixtures\/)/;
+
+/**
  * Binary assets carry container grammars no text check reads: a truncated
  * or bit-rotted PNG, JPEG, icon, font or gzip payload ships silently —
  * browsers paint a broken image or drop the font, and eslint, every
@@ -823,6 +848,12 @@ export function selectChangedFiles(changedPaths, existingPaths) {
     mdcFiles: changed.filter((path) => existing.has(path) && /\.mdc$/i.test(path)),
     binaryFiles: changed.filter((path) => existing.has(path) && BINARY_ASSET_FILE.test(path) && !path.startsWith('test/fixtures/')),
     detachedScriptFiles: changed.filter((path) => existing.has(path) && DETACHED_SCRIPT_TREE.test(path) && DETACHED_SCRIPT_FILE.test(path)),
+    // Dotted JS-family files join the node bucket below — see JS_FILE.
+    // Deletions carry no file to parse and stay out, same as every
+    // per-file list.
+    jsFiles: changed.filter((path) =>
+      existing.has(path) && JS_FILE.test(path) &&
+      !DETACHED_SCRIPT_TREE.test(path) && !JS_SYNTAX_EXEMPT_TREE.test(path)),
     // The custody package's compile-check inputs — see
     // CUSTODY_PACKAGE_INPUT. Unlike the per-file lists above this keeps
     // deleted paths: removing a Sources/ or Tests/ file is exactly what
@@ -1925,10 +1956,15 @@ export function runPowerShellSyntaxCheck(root, files, exe = 'pwsh', spawn = spaw
 }
 
 /**
- * `node --check` is the grammar step for extensionless node launchers like
- * bin/ashlr: it parses the shebang and module syntax without executing. One
- * spawn per file keeps the diagnostic pointed at the failing path; the check
- * runs under node itself, so no interpreter preflight or SKIP path exists.
+ * `node --check` is the grammar step for the repo's JavaScript: the
+ * extensionless node launchers like bin/ashlr (classified by shebang)
+ * and the dotted .js/.mjs/.cjs files selection.jsFiles gathers. It
+ * parses without executing — Node's own parser applies the module
+ * grammar the file's package scope resolves, so ESM syntax in an
+ * ambiguous .js still verifies the way Node will run it. One spawn per
+ * file keeps the diagnostic pointed at the failing path; the check runs
+ * under node itself, so no interpreter preflight or SKIP path exists —
+ * the verdict survives an incomplete install that would SKIP eslint.
  */
 export function runNodeSyntaxCheck(root, files, spawn = spawnSync) {
   for (const path of files) {
@@ -4580,7 +4616,7 @@ const SYNTAX_SPAWN_CHECKS = [
     () => perlPreflight(), ({ root, files }) => runPerlSyntaxCheck(root, files)),
   spawnSyntaxSpec('powershell', 'powershell', 'powershell syntax check', 'no powershell change', true,
     () => powershellPreflight(), ({ root, files }, gate) => runPowerShellSyntaxCheck(root, files, gate.exe)),
-  spawnSyntaxSpec('node', 'node', 'node syntax check', 'no node-shebang script changed', true,
+  spawnSyntaxSpec('node', 'node', 'node syntax check', 'no node script change', true,
     () => null, ({ root, files }) => runNodeSyntaxCheck(root, files)),
   spawnSyntaxSpec('bats', 'bats', 'bats syntax check', 'no bats change', true,
     () => batsPreflight(), ({ root, files }, gate) => runBatsSyntaxCheck(root, files, gate.preprocess)),
@@ -4818,7 +4854,10 @@ async function main() {
     shellFiles = [...new Set([...selection.shellFiles, ...shebangScripts.shell])];
     perlFiles = [...new Set([...selection.perlFiles, ...shebangScripts.perl])];
     powershellFiles = selection.powershellFiles;
-    nodeFiles = shebangScripts.node;
+    // Dotted .js/.mjs/.cjs files join the same node --check bucket as the
+    // extensionless shebang launchers — one spawn per file under node
+    // itself, no interpreter preflight (see JS_FILE).
+    nodeFiles = [...new Set([...selection.jsFiles, ...shebangScripts.node])];
     const suiteIndex = changed.some((path) => path.startsWith('.github/') || path.includes('scripts/'))
       ? githubSuiteScriptIndex(listContractModuleSources(root), (path) => {
         try {
