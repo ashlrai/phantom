@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 import { cmdFleetUnfed } from '../src/cli/fleet-unfed.js';
 import { currentUnfed, foldClaimOverrides, foldDecisionOutcomes, foldMarketOverrides, foldReroutes, foldRouteRejections, foldUnfedHistory, readyHints, renderUnfed } from '../src/core/fleet/unfed-capacity.js';
-import { readyMarketLine } from '../src/core/fleet/unfed-market.js';
+import { parseReadyMarketRows, promptSizeHint, readyMarketLine } from '../src/core/fleet/unfed-market.js';
 
 let dir: string;
 const saved = process.env.ASHLR_RUNS_DIR;
@@ -89,6 +89,23 @@ describe('readyMarketLine', () => {
     expect(readyMarketLine('READY\tRQ-F\tclaude\twork\tphantom\t/p/f')).toBeNull();
     expect(readyMarketLine('DONE\tRQ-G\tclaude\twork\tphantom')).toBeNull();
     expect(readyMarketLine('CLAIMED\tRQ-H\tcodex-cmp\twork\tphantom')).toBeNull();
+  });
+});
+
+describe('promptSizeHint', () => {
+  it('reads the size<= bound off the job envelope line, like dispatchd _size_hint', () => {
+    expect(promptSizeHint('RQ-A', 'RQ-A (P1, pool=codex-local, size<=40): do the thing')).toBe(40);
+    expect(promptSizeHint('RQ-A', 'RQ-A r2 (size<=70, tier=mid): retry envelope')).toBe(70);
+    // A declaration on any line start counts, like dispatchd's multiline search.
+    expect(promptSizeHint('RQ-A', 'prose first\nRQ-A (P1, size<=33): mid-file envelope\n')).toBe(33);
+    expect(promptSizeHint('RQ-A', 'RQ-A (P1): envelope without a size')).toBe(Infinity);
+    expect(promptSizeHint('RQ-A', 'RQ-A (P1, pool=x): no size declared')).toBe(Infinity);
+    expect(promptSizeHint('RQ-A', 'a prompt with no envelope line at all')).toBe(Infinity);
+    expect(promptSizeHint('RQ-A', '')).toBe(Infinity);
+    // The envelope must open the line: an inline mention is not a declaration.
+    expect(promptSizeHint('RQ-A', 'note: see RQ-A (size<=5): for details')).toBe(Infinity);
+    // A different job's envelope never answers for this one.
+    expect(promptSizeHint('RQ-A', 'RQ-B (size<=5): other job')).toBe(Infinity);
   });
 });
 
@@ -257,6 +274,72 @@ describe('derived per-job market gates', () => {
     const local = report.resources.find(r => r.lane === 'codex-local')!;
     expect(local.hintedBlocked?.['local_scope_unavailable']).toBeUndefined();
     expect(local.hintedBlocked?.['deferred_after_selection']).toBe(1);
+  });
+
+  it('replays the codex-local scope gate from a prompt-file size declaration', () => {
+    const lanes = { 'codex-local': { running: 0, target: 2, held: false }, claude: { running: 0, target: 2, held: false } };
+    const midRow = ['RQ-A', 'phantom', 'codex-local', 'mid', '/q/prompts/RQ-A.md'].join('\t');
+    const report = (body: string) => currentUnfed(statusWith(lanes), midRow + '\n', {
+      slots: '{}', promptTexts: new Map([['RQ-A', body]]), nowMs: NOW,
+    }).resources.find(r => r.lane === 'codex-local')!;
+    // dispatchd's _size_hint reads the prompt file when no router-queue
+    // envelope shadows it: size<=60 passes the local scope gate, anything
+    // else — including no declaration at all — is local_scope_unavailable.
+    const small = report('RQ-A (P1, pool=codex-local, size<=40): scoped local work');
+    expect(small.hintedBlocked?.['local_scope_unavailable']).toBeUndefined();
+    expect(small.hintedBlocked?.['deferred_after_selection']).toBe(1);
+    for (const body of ['RQ-A (P1, pool=codex-local, size<=100): too big',
+      'RQ-A (P1, pool=codex-local): no size declared', 'plain prompt prose']) {
+      const local = report(body);
+      expect(local.hintedBlocked?.['local_scope_unavailable']).toBe(1);
+      expect(local.hintedBlocked?.['deferred_after_selection']).toBeUndefined();
+    }
+    // A missing prompt read resolves like dispatchd's: no declaration, unbounded.
+    const unread = currentUnfed(statusWith(lanes), midRow + '\n', {
+      slots: '{}', promptTexts: new Map([['RQ-A', '']]), nowMs: NOW,
+    }).resources.find(r => r.lane === 'codex-local')!;
+    expect(unread.hintedBlocked?.['local_scope_unavailable']).toBe(1);
+  });
+
+  it('lets a router-queue envelope shadow the prompt-file size declaration', () => {
+    const lanes = { 'codex-local': { running: 0, target: 2, held: false }, claude: { running: 0, target: 2, held: false } };
+    const specRow = ['RQ-A', 'phantom', 'codex-local', 'mid', '/q/prompts/RQ-A.md',
+      JSON.stringify({ preferred_lane: 'codex-local' })].join('\t');
+    const routerQueue = '- READY RQ-A (size<=100):\n';
+    const report = currentUnfed(statusWith(lanes), specRow + '\n', {
+      slots: '{}', routerQueue,
+      // The envelope wins over the prompt body in _size_hint: 100 > 60 blocks
+      // even though the prompt declares a small size.
+      promptTexts: new Map([['RQ-A', 'RQ-A (size<=10): tiny']]), nowMs: NOW,
+    });
+    const local = report.resources.find(r => r.lane === 'codex-local')!;
+    expect(local.hintedBlocked?.['local_scope_unavailable']).toBe(1);
+  });
+
+  it('feeds prompt-file sizes into the Devin scope gate', () => {
+    const lanes = { devin: { running: 0, target: 3, held: false }, claude: { running: 0, target: 2, held: false } };
+    const batch = JSON.stringify({
+      schema: 'ashlr.batch-sessions.v1',
+      devin: { route: true, eligible_repos: ['phantom'], sm_max_lines: 100, fallback_lanes: ['claude'] },
+    });
+    const report = (body: string) => currentUnfed(statusWith(lanes), row('RQ-A', 'claude') + '\n', {
+      slots: '{}', batchSessions: batch, promptTexts: new Map([['RQ-A', body]]), nowMs: NOW,
+    }).resources.find(r => r.lane === 'devin')!;
+    // An envelope-less row resolves its size from the prompt file exactly
+    // like _size_hint: over sm_max_lines (or undeclared, i.e. unbounded) puts
+    // the row out of Devin's scope while a fallback lane stays open.
+    expect(report('RQ-A (size<=150): oversize').blocked['devin_scope_unavailable']).toBe(1);
+    expect(report('RQ-A (size<=90): fits').blocked['devin_scope_unavailable']).toBeUndefined();
+    expect(report('no declaration').blocked['devin_scope_unavailable']).toBe(1);
+  });
+
+  it('resolves envelope-less rows through supplied prompt texts only', () => {
+    const tsv = [row('RQ-A', 'claude'), row('RQ-B', 'claude')].join('\n') + '\n';
+    const { rows } = parseReadyMarketRows(tsv, null,
+      new Map([['RQ-A', 'RQ-A (size<=12): declared']]));
+    expect(rows.find(r => r.id === 'RQ-A')?.sizeHint).toBe(12);
+    // A job the caller never read keeps the unmodelled null, not a guess.
+    expect(rows.find(r => r.id === 'RQ-B')?.sizeHint).toBeNull();
   });
 });
 
@@ -1705,6 +1788,43 @@ describe('phm fleet unfed', () => {
     const result = await run();
     expect(result.code).toBe(1);
     expect(JSON.parse(result.lines[0]!)).toMatchObject({ statusFresh: true, unfedSlots: null, unfedLanes: ['a'] });
+  });
+
+  it('reads prompt-file size declarations for envelope-less rows like dispatchd', async () => {
+    const promptDir = join(dir, 'queue', 'prompts');
+    mkdirSync(promptDir, { recursive: true });
+    const promptPath = join(promptDir, 'RQ-A.md');
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(),
+      lanes: {
+        'codex-local': { running: 0, target: 2, held: false },
+        claude: { running: 0, target: 2, held: false },
+      },
+    }));
+    writeFileSync(join(dir, 'queue', 'slots.json'), '{}');
+    writeFileSync(join(dir, 'queue', 'ready.tsv'),
+      ['RQ-A', 'phantom', 'codex-local', 'mid', promptPath].join('\t') + '\n');
+    interface Resource { lane: string; hintedBlocked?: Record<string, number> | null }
+    const localOf = (json: string) =>
+      (JSON.parse(json) as { resources: Resource[] }).resources.find(r => r.lane === 'codex-local')!;
+
+    // An oversize prompt declaration fires the local scope gate exactly like
+    // dispatchd's _size_hint prompt leg.
+    writeFileSync(promptPath, 'RQ-A (P1, pool=codex-local, size<=100): too big for local\n');
+    expect(localOf((await run(['--json'])).lines[0]!).hintedBlocked?.['local_scope_unavailable']).toBe(1);
+
+    // A small declared size passes the gate.
+    vi.restoreAllMocks();
+    writeFileSync(promptPath, 'RQ-A (P1, pool=codex-local, size<=40): scoped local work\n');
+    const small = localOf((await run(['--json'])).lines[0]!);
+    expect(small.hintedBlocked?.['local_scope_unavailable']).toBeUndefined();
+    expect(small.hintedBlocked?.['deferred_after_selection']).toBe(1);
+
+    // No prompt file at all resolves like dispatchd's empty read: unbounded,
+    // so the scope gate still fires — never a guessed pass.
+    vi.restoreAllMocks();
+    rmSync(promptPath);
+    expect(localOf((await run(['--json'])).lines[0]!).hintedBlocked?.['local_scope_unavailable']).toBe(1);
   });
 });
 
