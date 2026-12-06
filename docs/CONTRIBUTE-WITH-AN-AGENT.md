@@ -40,6 +40,28 @@ Skip `gh repo fork` once your fork exists. Prefer SSH for pushes? Keep
 own deploy key instead of running `gh auth setup-git`; the `gh` commands still
 need the sign-in above.
 
+The same once-per-machine setup covers the git author identity the first
+`git commit` needs — clone, branch and push never check it, so a machine can
+reach the commit step with none configured and die on "Author identity
+unknown", or worse, author an auto-detected `user@host` ident GitHub cannot
+tie to your account:
+
+```sh
+git config --global user.name "<your name>"
+git config --global user.email "<your GitHub account's email>"
+```
+
+Use the email your GitHub account knows — or the `@users.noreply.github.com`
+address GitHub offers under Settings → Emails — so your commits attribute to
+you. An agent that may not write the global config can export
+`GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_NAME`/
+`GIT_COMMITTER_EMAIL` for its shell instead. `phm node contributor status`
+reports the verdict as `gitIdentity` and names this fix when it is the top
+blocker; if your git config asks commits to be signed (`commit.gpgsign`),
+the signing program and key must work too — Phantom pull requests do not
+require signed commits, so `git config --global commit.gpgsign false` is the
+way out, and `gitSigning` reports that verdict the same way.
+
 ```sh
 git clone https://github.com/ashlrai/phantom.git
 cd phantom
