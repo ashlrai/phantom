@@ -1517,6 +1517,10 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         `forum ${result.forum.source} posts=${result.forum.posts ?? unknown} ` +
           `threads=${result.forum.threads ?? unknown} channels=${result.forum.channels ?? unknown} ` +
           `wakes=${result.forum.wakes ?? unknown}`,
+        `subagents ${result.subagents.source} records=${result.subagents.records ?? unknown} ` +
+          `unsettled=${result.subagents.unsettled ?? unknown} ` +
+          `unreadable=${result.subagents.unreadable ?? unknown} ` +
+          `truncated=${result.subagents.truncated ?? unknown}`,
         `channels ${result.channels.adapters === null ? 'unavailable' : result.channels.adapters.map(a =>
           `${a.id}=${a.adapterRegistered ? (a.healthy === 'unknown' ? 'unknown' : a.healthy ? 'ok' : 'down') : 'no-adapter'}`).join(' ')}`,
         `sendGate ${result.sendGate.state} kill=${result.sendGate.kill.state}:${result.sendGate.kill.reason} ` +
