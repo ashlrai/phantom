@@ -983,6 +983,41 @@ guessed onto a reason. Cells sort by jobs descending then reason
 and cap at 16; the block covers the whole retained window, not
 just the `--limit` page, and stays empty when no retained
 outcome carried a recorded spawn link.
+The report's `nodes` block is the same rollup for the node pool's
+recorded execution verdicts:
+`foldNodeOutcomes` (`src/core/router/node-outcomes.ts`) tallies every
+retained-window outcome per recorded node — an outcome joins the cell
+its standing `node_id` names (`unlabeled` when the runner row that
+supplied the verdict recorded no usable node label), once, since the
+standing `node_outcome`/`node_id`/`node_pack` triple comes from a
+single newest recognized `phm-node-runner.v1` finish row — reporting
+jobs, the `succeeded`/`fenced`/`failed` verdict counts that partition
+them, resolved, held and reverted merges, the held-merge rate, CI
+first-pass rate, mean `cost_usd` and mean `wall_s` figures, the
+recorded empty-finish verdict and `pack_known` (the count whose
+standing runner row also recorded a pack — a coverage count, never a
+rate), each rate over its own stated denominator. This is the
+per-machine verdict no other surface shows: the per-job
+`node_outcome=`/`node_id=`/`node_pack=` labels answer one job at a
+time, the weight fold tallies verdicts only as per-(work_class,
+lane) group evidence (`node_outcomes_known`/`node_verdicts`) plus
+unknown-cohort `unknown_node_*` diagnostics that never attribute a
+verdict to the machine that ran it, and the node bridge backlog
+tracks offload leases, not executions — so which machines carry
+reliable `succeeded` verdicts, which leak `fenced`/`failed`, and
+whether node-attempted jobs still reach their merge, CI, cost and
+wall evidence through the paths that produce it were unanswerable
+until now. Node-pack jobs produce result artifacts, not pull
+requests, so `merged` stays `null` for the pure offload cohort and
+`merge_rate` reads the realized yield of whatever merge evidence the
+window recorded — correlation, never a causal claim that the
+machine caused the outcome. A job that fenced on one node and
+succeeded on a later retry tallies once under the newest row's node
+and verdict — the standing record, attempt-level churn stays in the
+ledger. Cells sort by jobs descending, `unlabeled` last on ties,
+then node id and cap at 24; the block covers the whole retained
+window, not just the `--limit` page, and stays empty when no
+retained outcome's standing runner row recorded a verdict.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the

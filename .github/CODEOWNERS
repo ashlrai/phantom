@@ -1594,6 +1594,7 @@
 /test/router-launch-failure-outcomes.test.ts @masonwyatt23
 /test/router-lint.test.ts @masonwyatt23
 /test/router-model-outcomes.test.ts @masonwyatt23
+/test/router-node-outcomes.test.ts @masonwyatt23
 /test/router-outcomes-cli.test.ts @masonwyatt23
 /test/router-provider-wall-outcomes.test.ts @masonwyatt23
 /test/router-publish-outcomes.test.ts @masonwyatt23
