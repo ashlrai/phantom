@@ -796,6 +796,46 @@ export interface RouterWeightProposalSet {
    * reduction of `unknown_unresolved`.
    */
   unknown_launch_fail_actions: { action: string; jobs: number }[];
+  /**
+   * Jobs inside the unknown cohort whose standing dispatch claim
+   * recorded a lane override (`lane_override` joined from the newest
+   * `claim`/`batch_claim` row — the recorded reason the launch left
+   * its hinted lane: the market's `resource_fit`/
+   * `unknown_preference`/`preferred_lane_fallback` codes or the
+   * literal `batch_session`). Claim-time routing evidence like the
+   * market verdicts: it names how the unexplained jobs were routed,
+   * never whether their merge verdict exists, so it never reduces
+   * `unknown_unresolved`.
+   */
+  unknown_lane_overrides: number;
+  /**
+   * Top recorded lane-override reason words inside the unknown
+   * cohort, by jobs — the `lane_override` codes over the same
+   * `unknown_lane_overrides` cohort, most jobs first. Diagnostic
+   * context only; never a reduction of `unknown_unresolved`.
+   */
+  unknown_lane_override_reasons: { reason: string; jobs: number }[];
+  /**
+   * Of `unknown_lane_overrides`, jobs whose standing claim also
+   * recorded a non-empty lane-hint blocking-code list
+   * (`lane_hint_blocked_by` — the rejected preferred lane's
+   * `reason_codes` the claim spread from the market's
+   * route_decision). A recorded empty list (`[]` — the market's
+   * "nothing blocked it" verdict: unknown preference or merely
+   * outranked) and `batch_claim` rows, which never carry the field,
+   * count in `unknown_lane_overrides` but not here. Diagnostic
+   * context only; never a reduction of `unknown_unresolved`.
+   */
+  unknown_lane_blocked: number;
+  /**
+   * Top recorded lane-hint blocking codes inside the unknown
+   * cohort, by jobs — each job contributes each distinct code its
+   * standing claim's list carries once however the list overlaps
+   * (the same rule `unknown_market_rejected_reasons` keeps), most
+   * jobs first. Diagnostic context only; never a reduction of
+   * `unknown_unresolved`.
+   */
+  unknown_lane_blocked_reasons: { reason: string; jobs: number }[];
   unknown_unresolved: number;
   /**
    * Top recorded `usage_missing` labels across every folded outcome —
@@ -1112,6 +1152,8 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   const launchFailReasonsUnknown = new Map<string, number>();
   const launchFailClassesUnknown = new Map<string, number>();
   const launchFailActionsUnknown = new Map<string, number>();
+  const laneOverrideReasonsUnknown = new Map<string, number>();
+  const laneBlockedReasonsUnknown = new Map<string, number>();
   const usageMissing = new Map<string, number>();
   const usageSources = new Map<string, number>();
   const repos = new Map<string, number>();
@@ -1135,6 +1177,8 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   let unknownMergeQueueRecuts = 0;
   let unknownPublishVerdicts = 0;
   let unknownLaunchFailures = 0;
+  let unknownLaneOverrides = 0;
+  let unknownLaneBlocked = 0;
   for (const o of outcomes) {
     // Usage provenance is capture evidence, not merge evidence: every folded
     // outcome tallies its recorded labels — classified or not.
@@ -1373,6 +1417,35 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
           launchFailActionsUnknown.set(o.launch_fail_action, (launchFailActionsUnknown.get(o.launch_fail_action) ?? 0) + 1);
         }
       }
+      // The dispatch claim's lane-override record is the same kind of
+      // queue-side routing diagnostic as the market verdicts: the
+      // newest claim's recorded reason the launch left its hinted
+      // lane (resource_fit/unknown_preference/preferred_lane_fallback
+      // or the literal batch_session) plus, on solo claims, the
+      // rejected preferred lane's blocking codes the claim spread
+      // from the market's route_decision (lane_hint_blocked_by — a
+      // recorded empty list is the market's "nothing blocked it"
+      // verdict and batch_claim rows never carry the field, so only
+      // a non-empty list counts as a recorded block). Each recorded
+      // reason tallies once per job and each distinct blocking code
+      // once however the claim's list overlaps. Like the market
+      // verdicts they never feed the unresolved remainder: a job
+      // still awaiting a merge verdict stays unresolved however the
+      // claim routed it — the tallies name which unexplained jobs
+      // were dispatched off-hint and what the market recorded
+      // against the refused lane.
+      if (o.lane_override !== null) {
+        unknownLaneOverrides++;
+        laneOverrideReasonsUnknown.set(o.lane_override, (laneOverrideReasonsUnknown.get(o.lane_override) ?? 0) + 1);
+      }
+      if (o.lane_hint_blocked_by !== null && o.lane_hint_blocked_by.length > 0) {
+        unknownLaneBlocked++;
+        const blockedCodes = new Set<string>();
+        for (const code of o.lane_hint_blocked_by) blockedCodes.add(code);
+        for (const code of blockedCodes) {
+          laneBlockedReasonsUnknown.set(code, (laneBlockedReasonsUnknown.get(code) ?? 0) + 1);
+        }
+      }
       if (!empty && !nonzeroExit && o.failure_class === null && !requeued && !declined && !deferred && !noop && o.handoff_trigger !== 'rate-limit' && o.provider_wall_pattern === null && o.node_outcome === null && !publishExplains) unknownUnresolved++;
       continue;
     }
@@ -1572,6 +1645,8 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   const topLaunchFailReasons = topJobs(launchFailReasonsUnknown, 'reason');
   const topLaunchFailClasses = topJobs(launchFailClassesUnknown, 'class');
   const topLaunchFailActions = topJobs(launchFailActionsUnknown, 'action');
+  const topLaneOverrideReasons = topJobs(laneOverrideReasonsUnknown, 'reason');
+  const topLaneBlockedReasons = topJobs(laneBlockedReasonsUnknown, 'reason');
   const topUsageMissing = topJobs(usageMissing, 'usage_missing');
   const topUsageSources = topJobs(usageSources, 'usage_source');
   const topRepos = topJobs(repos, 'repo', MAX_REPOS);
@@ -1613,6 +1688,10 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     unknown_launch_fail_reasons: topLaunchFailReasons,
     unknown_launch_fail_classes: topLaunchFailClasses,
     unknown_launch_fail_actions: topLaunchFailActions,
+    unknown_lane_overrides: unknownLaneOverrides,
+    unknown_lane_override_reasons: topLaneOverrideReasons,
+    unknown_lane_blocked: unknownLaneBlocked,
+    unknown_lane_blocked_reasons: topLaneBlockedReasons,
     unknown_unresolved: unknownUnresolved,
     usage_missing: topUsageMissing, usage_sources: topUsageSources,
     repos: topRepos };
@@ -2024,6 +2103,36 @@ export interface RouterWeightProposalReport {
    * read; empty when none recorded.
    */
   unknown_launch_fail_actions: { action: string; jobs: number }[] | null;
+  /**
+   * Unknown-cohort jobs whose standing dispatch claim recorded a
+   * lane override (see RouterWeightProposalSet). Diagnostic context
+   * only; never a reduction of unknown_unresolved. Null when the
+   * ledger was not read; 0 is a real measurement — no unexplained
+   * job's claim left its hinted lane.
+   */
+  unknown_lane_overrides: number | null;
+  /**
+   * Top recorded lane-override reason words inside the unknown
+   * cohort (see RouterWeightProposalSet). Diagnostic context only;
+   * never a reduction of unknown_unresolved. Null when the ledger
+   * was not read; empty when none recorded.
+   */
+  unknown_lane_override_reasons: { reason: string; jobs: number }[] | null;
+  /**
+   * Of unknown_lane_overrides, jobs whose standing claim recorded a
+   * non-empty lane-hint blocking-code list (see
+   * RouterWeightProposalSet). Diagnostic context only; never a
+   * reduction of unknown_unresolved. Null when the ledger was not
+   * read; 0 is a real measurement.
+   */
+  unknown_lane_blocked: number | null;
+  /**
+   * Top recorded lane-hint blocking codes inside the unknown cohort
+   * (see RouterWeightProposalSet). Diagnostic context only; never a
+   * reduction of unknown_unresolved. Null when the ledger was not
+   * read; empty when none recorded.
+   */
+  unknown_lane_blocked_reasons: { reason: string; jobs: number }[] | null;
   unknown_unresolved: number | null;
   /**
    * Top recorded `usage_missing` labels across every folded outcome —
@@ -2170,6 +2279,8 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
       unknown_publish_verdicts: null, unknown_publish_classes: null,
       unknown_launch_failures: null, unknown_launch_fail_reasons: null,
       unknown_launch_fail_classes: null, unknown_launch_fail_actions: null,
+      unknown_lane_overrides: null, unknown_lane_override_reasons: null,
+      unknown_lane_blocked: null, unknown_lane_blocked_reasons: null,
       unknown_unresolved: null,
       usage_missing: null, usage_sources: null, repos: null, proposals: [] };
   }
@@ -2261,6 +2372,13 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
     unknown_launch_fail_reasons: set.unknown_launch_fail_reasons,
     unknown_launch_fail_classes: set.unknown_launch_fail_classes,
     unknown_launch_fail_actions: set.unknown_launch_fail_actions,
+    // Claim lane-override receipts are jobs-ledger rows like the
+    // launch-failure receipts — no side-ledger join — so the tallies
+    // are real whenever the jobs read succeeded.
+    unknown_lane_overrides: set.unknown_lane_overrides,
+    unknown_lane_override_reasons: set.unknown_lane_override_reasons,
+    unknown_lane_blocked: set.unknown_lane_blocked,
+    unknown_lane_blocked_reasons: set.unknown_lane_blocked_reasons,
     unknown_unresolved: set.unknown_unresolved,
     usage_missing: set.usage_missing, usage_sources: set.usage_sources,
     repos: set.repos,
