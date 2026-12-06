@@ -130,6 +130,12 @@ agree before any bytes are trusted.
   `imessage-patch-<id>` — a `note` with the artifact name, sha256 prefix and
   part/byte counts, deduped by the `announcedPatchIds` ring in
   `findings-bridge.json`. Nothing applies, stages or executes a patch.
+- Non-verified receipts (`expired`, `rejected`) are announced-past by design
+  and never reach the bus; the unified inbox's `imessage-patches` source
+  lists each fresh one as a warn `patch-transfer-failed` item (transfer id,
+  hashed sender, reason, declared parts) for the seven-day freshness window
+  the announce path applies, so a patch that fails to arrive is never
+  silent. `phm comms inbox --source imessage-patches --json`.
 
 ## Local teammate replies
 

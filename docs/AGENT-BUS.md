@@ -456,7 +456,11 @@ findings) are announced on the same `teammate.findings` topic as id
 `imessage-patch-<transfer id>` with a `note` body carrying only metadata —
 artifact name, sha256 prefix, part and byte counts — never the patch body.
 The artifact lives at `~/.ashlr-runs/imessage/patches/<id>.patch`; the
-announcement is evidence, not apply authority.
+announcement is evidence, not apply authority. Transfers that end `expired`
+or `rejected` are announced-past and never post; the unified inbox's
+`imessage-patches` source lists each fresh failure as a warn
+`patch-transfer-failed` item instead, so a patch that never arrives is
+still visible to bus-side reads.
 
 ## Examples
 

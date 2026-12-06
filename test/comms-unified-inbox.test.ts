@@ -31,6 +31,7 @@ import type { SeatHandoff, SeatHandoffPlanEntry, SeatHandoffsPlan } from '../src
 import type { CommsRequest, CommsRequestsRead } from '../src/core/comms/requests.js';
 import { DEFAULT_TEAM } from '../src/core/teams/tools.js';
 import { markTeammateTextsAnswered, recordTeammateText } from '../src/core/comms/imessage-teammate-inbox.js';
+import { PATCH_RECEIPT_SCAN_MAX, type PatchReceipt } from '../src/core/comms/imessage-patch-transfer.js';
 import { writeEmailDropConfig, type EmailDropConfig } from '../src/core/comms/email-drop-config.js';
 import { EMAIL_OUTBOX_MAX_BYTES } from '../src/core/comms/email-outbox.js';
 import { appendBusInbox, listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
@@ -188,6 +189,7 @@ describe('readUnifiedInbox sources', () => {
         'inbox-acks': { state: 'missing', pending: 0 },
         imessage: { state: 'missing', pending: 0 },
         'teammate-tasks': { state: 'missing', pending: 0 },
+        'imessage-patches': { state: 'missing', pending: 0 },
         drafts: { state: 'healthy', pending: 0 },
         'comms-mail': { state: 'healthy', pending: 0 },
         bus: { state: 'missing', pending: 0 },
@@ -530,6 +532,104 @@ describe('readUnifiedInbox sources', () => {
     expect(inbox.items.filter(i => i.source === 'bus').map(i => i.id).sort())
       .toEqual(['bus:survivor-a', 'bus:survivor-b']);
     expect(inbox.sources.bus).toEqual({ state: 'degraded', pending: 2 });
+  });
+});
+
+describe('readUnifiedInbox iMessage patch transfers', () => {
+  const patchesDir = (): string => join(runsDir, 'imessage', 'patches');
+  const writeReceipt = (name: string, body: string): void => {
+    mkdirSync(patchesDir(), { recursive: true, mode: 0o700 });
+    writeFileSync(join(patchesDir(), name), body, { mode: 0o600 });
+  };
+  const receiptJson = (id: string, outcome: string, over: Record<string, unknown> = {}): string => JSON.stringify({
+    v: 1, id, outcome, rowids: [7, 8, 9],
+    senderId: 'imessage:0123456789abcdef',
+    completedAt: new Date(now - 60 * 60_000).toISOString(),
+    ...over,
+  });
+
+  it('lists fresh expired and rejected receipts as warn patch-transfer-failed items', async () => {
+    writeReceipt('fix-auth.receipt.json', receiptJson('fix-auth', 'expired', {
+      reason: 'expired', sha256: 'a'.repeat(64), parts: 12,
+      completedAt: new Date(now - 2 * 3_600_000).toISOString(),
+    }));
+    writeReceipt('bad-hash.receipt.json', receiptJson('bad-hash', 'rejected', {
+      reason: 'hash-mismatch', sha256: 'b'.repeat(64), parts: 4,
+      completedAt: new Date(now - 3_600_000).toISOString(),
+    }));
+    const inbox = await read();
+    expect(inbox.sources['imessage-patches']).toEqual({ state: 'healthy', pending: 2 });
+    const items = inbox.items.filter(i => i.source === 'imessage-patches');
+    expect(items).toHaveLength(2);
+    const expired = items.find(i => i.id === 'imessage-patches:fix-auth')!;
+    expect(expired).toMatchObject({
+      kind: 'patch-transfer-failed', severity: 'warn', blocking: false,
+      title: 'iMessage patch transfer fix-auth expired',
+      since: new Date(now - 2 * 3_600_000).toISOString(),
+      expiresAt: new Date(now - 2 * 3_600_000 + 7 * 24 * 3_600_000).toISOString(),
+      act: ['phm fleet teammate-texts', 'phm comms inbox --source imessage-patches --json'],
+    });
+    expect(expired.detail).toContain('imessage:0123456789abcdef');
+    expect(expired.detail).toContain('expired before completion');
+    expect(expired.detail).toContain('declared 12 part(s)');
+    expect(expired.detail).toContain(`sha256 ${'a'.repeat(16)}`);
+    expect(expired.jobIds).toBeUndefined();
+    const rejected = items.find(i => i.id === 'imessage-patches:bad-hash')!;
+    expect(rejected.title).toBe('iMessage patch transfer bad-hash rejected');
+    expect(rejected.detail).toContain('rejected (hash-mismatch)');
+  });
+
+  it('never lists verified receipts — the bus announcement covers them — nor failures past the freshness window', async () => {
+    writeReceipt('good-patch.receipt.json', receiptJson('good-patch', 'verified', {
+      sha256: 'c'.repeat(64), parts: 3, bytes: 128,
+    }));
+    writeReceipt('ancient.receipt.json', receiptJson('ancient', 'expired', {
+      completedAt: new Date(now - 8 * 24 * 3_600_000).toISOString(),
+    }));
+    const inbox = await read();
+    expect(inbox.sources['imessage-patches']).toEqual({ state: 'healthy', pending: 0 });
+    expect(inbox.items.filter(i => i.source === 'imessage-patches')).toHaveLength(0);
+  });
+
+  it('reports degraded on a partially readable receipt set and still lists what verified', async () => {
+    writeReceipt('fix-auth.receipt.json', receiptJson('fix-auth', 'expired'));
+    writeReceipt('corrupt.receipt.json', '{not json');
+    const inbox = await read();
+    expect(inbox.sources['imessage-patches']).toEqual({ state: 'degraded', pending: 1 });
+    expect(inbox.items.filter(i => i.source === 'imessage-patches').map(i => i.id))
+      .toEqual(['imessage-patches:fix-auth']);
+  });
+
+  it('degrades when the bounded scan window is full — older receipts may sit unobserved', async () => {
+    const receipts: PatchReceipt[] = Array.from({ length: PATCH_RECEIPT_SCAN_MAX }, (_, i): PatchReceipt => ({
+      v: 1, id: `scan-${String(i).padStart(3, '0')}`, outcome: 'verified',
+      rowids: [i + 1], senderId: 'imessage:0123456789abcdef',
+      completedAt: new Date(now - (i + 1) * 60_000).toISOString(),
+      sha256: 'd'.repeat(64), parts: 1, bytes: 10,
+    }));
+    const inbox = await read({
+      readPatchReceipts: () => ({ state: 'healthy' as const, receipts }),
+    });
+    expect(inbox.sources['imessage-patches']).toEqual({ state: 'degraded', pending: 0 });
+    expect(inbox.items.filter(i => i.source === 'imessage-patches')).toHaveLength(0);
+  });
+
+  it('reports unavailable — never an empty list — when the receipt read throws', async () => {
+    const inbox = await read({
+      readPatchReceipts: () => { throw new Error('boom'); },
+    });
+    expect(inbox.sources['imessage-patches']).toEqual({ state: 'unavailable', pending: null });
+    expect(inbox.items.filter(i => i.source === 'imessage-patches')).toHaveLength(0);
+  });
+
+  it('filters by source and kind like every other source', async () => {
+    writeReceipt('fix-auth.receipt.json', receiptJson('fix-auth', 'expired'));
+    const bySource = await read({ filter: { source: 'imessage-patches' } });
+    expect(bySource.items.map(i => i.id)).toEqual(['imessage-patches:fix-auth']);
+    const byKind = await read({ filter: { kind: 'patch-transfer-failed' } });
+    expect(byKind.items.map(i => i.id)).toEqual(['imessage-patches:fix-auth']);
+    const noMatch = await read({ filter: { kind: 'teammate-task' } });
+    expect(noMatch.items.filter(i => i.source === 'imessage-patches')).toHaveLength(0);
   });
 });
 

@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates fifty-three local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates fifty-four local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -39,6 +39,28 @@
  *               stays under this source rather than listing twice, so one
  *               pending thing is one item. Act: `phm fleet
  *               imessage-tasks dispatch --apply`.
+ *   imessage-patches  chunked PATCH transfers from the personal Codex dot
+ *               that ended without a verified artifact — `expired` (still
+ *               open past the six-hour TTL) or `rejected` (conflict,
+ *               hash-mismatch, oversize, corrupt-state) receipts under
+ *               `<imessageStateDir>/patches/`, through the same bounded
+ *               newest-64 `readPatchReceipts` scan the findings bridge
+ *               announces verified artifacts from. A verified receipt posts
+ *               `imessage-patch-<id>` to `teammate.findings` and lists
+ *               through the bus sources; every other outcome is
+ *               announced-past by design, so without this source the
+ *               dot's work product fails to arrive and no surface says
+ *               so. Each lists once as a warn `patch-transfer-failed`
+ *               naming the transfer id, hashed sender, reason and declared
+ *               parts, `since` the completion time and `expiresAt` the end
+ *               of the same seven-day freshness window the announce path
+ *               applies — an older receipt is history, not pending work.
+ *               `missing` is a verified-absent patches dir, `degraded` a
+ *               partially readable receipt set or a full scan window that
+ *               may hide older receipts — pending counts only the items
+ *               found, never a fabricated total. Act: `phm fleet
+ *               teammate-texts`, `phm comms inbox --source imessage-patches
+ *               --json`.
  *   owner-thread  live inbound owner-thread messages no recorded outbound
  *               reply cites (`phm comms thread`), the same awaiting-reply mark
  *               `comms status` counts, act: `phm comms send-owner --reply-to`.
@@ -1300,6 +1322,8 @@ import { DEFAULT_TEAM } from '../teams/tools.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { classifyTeammateIntent, readTeammateTexts, type TeammateText } from './imessage-teammate-inbox.js';
 import { listTeammateTasks } from './imessage-teammate-tasks.js';
+import { PATCH_RECEIPT_SCAN_MAX, readPatchReceipts } from './imessage-patch-transfer.js';
+import { CHANNEL_BUS_TTL_MS } from '../fleet/channel-bus-publish.js';
 import { imessageStateDir } from '../integrations/imessage.js';
 import { readLeaderThreadUndelivered, type LeaderThreadUndeliveredRead } from '../vision/leader-thread.js';
 import { readLeaderNetworkState, type LeaderNetworkStateRead } from '../agents/leader-network-read.js';
@@ -1355,7 +1379,7 @@ const SUGGESTED_LEASE_MS = 600_000;
 
 /** Every pending-work source the unified view can report, in display order. */
 export const UNIFIED_INBOX_SOURCES = [
-  'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'owner-thread',
+  'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'imessage-patches', 'owner-thread',
   'owner-delivery', 'owner-mirror', 'owner-pair', 'inbox-acks', 'drafts', 'comms-mail', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
@@ -1387,7 +1411,7 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * durable unanswered-mention post — so `kind` is the finer classification
  * `--kind` filters on. */
 export const UNIFIED_INBOX_KINDS = [
-  'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'owner-message',
+  'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'patch-transfer-failed', 'owner-message',
   'owner-reply-undelivered', 'owner-mirror-pending', 'owner-pair-waiting', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
   'agent-thread', 'wake-hint', 'seat-handoff', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'org-membership', 'subagent-plan', 'gmail-over-target',
@@ -1822,6 +1846,8 @@ export interface UnifiedInboxOptions {
   readTexts?: typeof readTeammateTexts;
   /** Teammate-task ledger seam; default reads `<imessageStateDir>/teammate-tasks.json` like `phm fleet imessage-tasks list`. */
   readTeammateTasks?: (options: { runsDir?: string }) => TeammateTaskLedgerRead;
+  /** Patch-receipt seam; default reads `<imessageStateDir>/patches/*.receipt.json` through the same bounded newest-64 scan the findings bridge's artifact announcements use. */
+  readPatchReceipts?: typeof readPatchReceipts;
   listPendingDrafts?: typeof listDrafts;
   /** Comms-agent draft store seam; default reads `<runsDir>/comms-agent/drafts.jsonl`. */
   listCommsDrafts?: (runsDir: string) => Promise<CommsDraftsRead>;
@@ -2221,6 +2247,62 @@ function teammateTaskItems(read: NonNullable<UnifiedInboxOptions['readTeammateTa
     };
   });
   return { report: { state: result.state, pending: items.length }, items, coveredResultRowids };
+}
+
+/**
+ * Chunked iMessage patch transfers that ended without a verified artifact —
+ * the `expired`/`rejected` receipts `readPatchReceipts` serves, the same
+ * bounded newest-64 scan the findings bridge announces verified artifacts
+ * from. A verified receipt posts `imessage-patch-<id>` to
+ * `teammate.findings` and lists through the bus sources; every other
+ * outcome is marked announced-past by design and reaches no bus surface —
+ * the dot's work product failed to arrive (stalled past the six-hour TTL,
+ * or rejected on conflict, hash-mismatch, oversize or corrupt state) and
+ * nothing else reports it. Each lists once as a warn
+ * `patch-transfer-failed` while the receipt is still inside the same
+ * seven-day freshness window the announce path applies — an older receipt
+ * is history, not pending work — with `since` the completion time and
+ * `expiresAt` its window end. The read's own `missing`/`degraded` states
+ * pass through, and a full scan window means older receipts may sit
+ * unobserved, so the source reports 'degraded' rather than pass a partial
+ * receipt set off as complete. `pending` counts the listed items — never
+ * a fabricated total.
+ */
+function patchTransferItems(read: NonNullable<UnifiedInboxOptions['readPatchReceipts']>,
+  runsDir: string | undefined, now: () => number,
+): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let result: ReturnType<typeof readPatchReceipts>;
+  try { result = read({ runsDir }); } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  const nowMs = now();
+  const items = result.receipts.flatMap((receipt): Omit<UnifiedInboxItem, 'priority'>[] => {
+    if (receipt.outcome === 'verified') return [];
+    const completedMs = Date.parse(receipt.completedAt);
+    const expiresMs = completedMs + CHANNEL_BUS_TTL_MS;
+    if (!Number.isFinite(completedMs) || expiresMs <= nowMs) return [];
+    return [{
+      id: `imessage-patches:${receipt.id}`,
+      source: 'imessage-patches',
+      kind: 'patch-transfer-failed',
+      // A teammate's work product provably failed to arrive — agent work
+      // to notice and re-request, never Mason-blocking.
+      severity: 'warn',
+      blocking: false,
+      title: oneLine(`iMessage patch transfer ${receipt.id} ${receipt.outcome}`, TITLE_MAX),
+      detail: oneLine(
+        `${receipt.senderId} · ` +
+        (receipt.outcome === 'expired' ? 'expired before completion' : `rejected${receipt.reason ? ` (${receipt.reason})` : ''}`) +
+        (receipt.parts !== undefined ? ` · declared ${receipt.parts} part(s)` : '') +
+        (receipt.sha256 !== undefined ? ` · sha256 ${receipt.sha256.slice(0, 16)}` : '') +
+        ` · completed ${receipt.completedAt}`, DETAIL_MAX) || null,
+      since: receipt.completedAt,
+      expiresAt: iso(expiresMs),
+      act: ['phm fleet teammate-texts', 'phm comms inbox --source imessage-patches --json'],
+    }];
+  });
+  const state: UnifiedInboxSourceState = result.state === 'degraded' || result.receipts.length >= PATCH_RECEIPT_SCAN_MAX
+    ? 'degraded' : 'healthy';
+  return { report: { state, pending: items.length }, items };
 }
 
 /**
@@ -6959,6 +7041,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const needsDelivery = needsYouDeliveryItems(options.readNeedsDeliveries ?? readNeedsMasonReplyDeliveries, options.runsDir);
   const teammateTasks = teammateTaskItems(options.readTeammateTasks ?? readTeammateTaskLedger, options.runsDir, now);
   const teammates = teammateItems(options.readTexts ?? readTeammateTexts, options.runsDir, now, teammateTasks.coveredResultRowids);
+  const patchTransfers = patchTransferItems(options.readPatchReceipts ?? readPatchReceipts, options.runsDir, now);
   const ownerThread = ownerThreadItems(options.readOwnerAwaiting ?? readOwnerAwaitingReplies, options.runsDir);
   const ownerDelivery = ownerDeliveryItems(options.readOwnerUndelivered ?? readOwnerUndeliveredReplies, options.runsDir);
   const ownerMirror = ownerMirrorItems(options.readOwnerMirror ?? readOwnerMirrorPending, options.runsDir);
@@ -7020,6 +7103,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'needs-you-delivery': needsDelivery.report,
     imessage: teammates.report,
     'teammate-tasks': teammateTasks.report,
+    'imessage-patches': patchTransfers.report,
     'owner-thread': ownerThread.report,
     'owner-delivery': ownerDelivery.report,
     'owner-mirror': ownerMirror.report,
@@ -7070,7 +7154,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'job-control': jobControl.report,
     'fleet-live': fleetLive.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };

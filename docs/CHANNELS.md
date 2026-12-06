@@ -312,6 +312,23 @@ a replied task's RESULT text stays under this source rather than listing
 twice, `expiresAt` is the task's real deadline while it is still the peer's
 obligation and null once replied or expired, and each item deep-links
 `phm fleet imessage-tasks dispatch --apply` and `list --job`),
+chunked PATCH transfers from the personal Codex dot that ended without a
+verified artifact — `expired` (still open past the six-hour TTL) or
+`rejected` (conflict, hash-mismatch, oversize, corrupt-state) receipts
+under `<imessageStateDir>/patches/`, read through the same bounded
+newest-64 `readPatchReceipts` scan the findings bridge announces verified
+artifacts from. A verified receipt posts `imessage-patch-<id>` to
+`teammate.findings` and lists through the bus sources; every other outcome
+is announced-past by design, so without this source the dot's work product
+fails to arrive and no surface says so. Each lists once as a warn
+`patch-transfer-failed` naming the transfer id, hashed sender, reason and
+declared parts, `since` the completion time and `expiresAt` the end of the
+same seven-day freshness window the announce path applies — an older
+receipt is history, not pending work; a verified-absent patches dir is
+`missing`, a partially readable receipt set or a full scan window `degraded`
+— pending counts only the items found, never a fabricated total. Deep
+links `phm fleet teammate-texts` and `phm comms inbox --source
+imessage-patches --json`,
 owner-thread inbound messages — live or already rotated into the
 archives — no recorded outbound reply cites (the same whole-thread
 awaiting-reply mark `phm comms status` counts, each item deep-linking
