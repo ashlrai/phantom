@@ -503,6 +503,16 @@ are refused. Spending stays with each member; nothing here changes billing.
   keeps the opt-ins that machine's record already carries at their recorded
   shares and adds the held lane — running it never drops a sibling opt-in.
 
+Join records outlive org.toml edits — a member, machine or lane the leader
+removes after machines opted in leaves its record behind. `phm org show` and
+`phm org plan` report that drift under `joinDrift` instead of absorbing it:
+an undeclared member or lane counts nowhere, while a record naming an
+undeclared machine still funds budgets (the record is the opt-in source of
+truth and `phm org leave` is the only revocation). Text output prints one
+`! join record <member>.<machine>` line per drifted record naming what the
+file dropped and the fix — re-declare it in org.toml, re-join on that
+machine, or `phm org leave --member <id> --machine <id>`.
+
 With `--json`, a failed `phm org` call prints
 `{"schema":"org.error.v1","command","error":{"code","message"}}` on stdout —
 `code` is `usage` (exit 2), `rejected` (the org file, join or queue was refused,
