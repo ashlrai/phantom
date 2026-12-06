@@ -1014,7 +1014,34 @@ passed off as fact — and a known read with gaps (an unreadable metrics
 ledger leaves finish times and sizes unknown, so the listed rows are a
 floor) `degraded`; no item is Mason-blocking; deep links `phm fleet
 stranded`, `phm fleet republish` (the pushed-branch recovery
-`abort after push` rows name), `phm fleet kept-worktrees`) — and queued
+`abort after push` rows name), `phm fleet kept-worktrees`) — and
+finished jobs whose publish pushed `codex-bridge/<job>` and then
+aborted before a pull request opened, whether or not a kept worktree
+still exists (the same `readStrandedBranches` fold `phm jobs stranded`
+and the hourly digest's `strandedDigestLine` serve, over every
+`<runsDir>/*.publish` log, so the surfaces can never disagree: the
+stranded-work source only sees kept worktrees, so until now a job whose
+worktree was reaped — or that never had one — had its pushed branch
+stranded invisibly, PR-less on the fork with no item-level inbox
+surface; each stranded row lists once as warn `stranded-branch` naming
+the job id, repo, branch, abort reason, log age and changed-file count
+— each `unknown` when the log kept none, never fabricated — with the
+fold's own next step in the detail, `since` the publish log's recorded
+age (null when unknown) and `expiresAt` null, since a stranded branch
+waits for a recovery row or a manual PR, never a guessed deadline;
+`jobIds` carries the job's own id so `--job` finds it; a job the
+stranded-work source already accounts for — listed as
+`stranded-worktree` or evaluated and suppressed as recovered or
+already-on-main — never lists twice, the kept-worktree verdict always
+winning, and the branch read keeps no window, matching `phm jobs
+stranded`'s default, so a kept-worktree job stranded before that
+source's days window still surfaces here; a runs dir that cannot be
+listed is `missing` (verified-absent: no publish log can exist), any
+other read failure `unavailable` — the stranded set is unknown, never
+an empty list passed off as fact — and a report whose own status is
+`unknown` (some publish log unreadable) `degraded` with `pending` the
+listed rows as a floor; no item is Mason-blocking; deep links `phm jobs
+stranded`, `phm jobs stranded --requeue --apply`) — and queued
 jobs dispatch keeps refusing or failing (the same
 `findStuckJobs`/`readDispatchStuckJobs` fold of the `dispatch-events.log`
 tail and the ready list's lane attribution `phm fleet stuck` and the
@@ -1282,7 +1309,8 @@ peer-dispatch receipt's job, a session-handoff journal's job id, a
 router-queue row's own READY id, a jobs-stuck marker's own job id, a
 queue-parked row's own job id, one of the gate ids its detail names, or
 one of a parked group's listed job ids, a stuck-fix row's own
-FIXUP-MAIN job id, a stranded-work row's own job id, a forum
+FIXUP-MAIN job id, a stranded-work row's own job id, a stranded-branches
+row's own job id, a forum
 commitment's `jobId`/`reassignedJobId`, a trail marker's own `jobId`,
 a job-control request's own job id, or a dispatch-stuck row's own job id —
 and `--since <15m|2h|1d|ISO>` only items whose recorded `since` appearance

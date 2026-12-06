@@ -16,12 +16,13 @@ import { appendDraft as appendCommsDraft, writeInbox as writeCommsInbox, type Co
 import { acquireCoordination } from '../src/core/agents/claim-store.js';
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
-import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type QueueParkedRead, type RouterQueueStuckRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
+import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
 import type { NeedsYouItem } from '../src/core/verse/workbench-types.js';
 import { writeSubagentRecord } from '../src/core/subagent/spawn.js';
 import type { ParkedGroup, ParkedMetDep, ParkedUnmetDep } from '../src/core/fleet/runs-parked-queue.js';
 import type { StuckFixRow } from '../src/core/fleet/stuck-fixes.js';
 import type { StrandedItem } from '../src/core/fleet/stranded-work.js';
+import type { StrandedBranch } from '../src/core/fleet/stranded-branches.js';
 import type { StuckJob as RunningStuckJob } from '../src/core/fleet/running-stuck.js';
 import type { StuckJob as DispatchStuckJob } from '../src/core/fleet/stuck-jobs.js';
 import type { JobControlLedgerRow } from '../src/core/fleet/job-control-types.js';
@@ -6730,6 +6731,174 @@ describe('readUnifiedInbox stranded work', () => {
     const byJob = await readStranded(pending, { filter: { job: 'RQ-STRAND-2' } });
     expect(byJob.items.filter(i => i.source === 'stranded-work').map(i => i.id))
       .toEqual(['stranded-work:RQ-STRAND-2']);
+  });
+});
+
+describe('readUnifiedInbox stranded branches', () => {
+  const branchesRead = (over: Partial<StrandedBranchesSourceRead> = {}): StrandedBranchesSourceRead => ({
+    state: 'healthy', branches: [], ...over,
+  });
+  const readBranches = (s: StrandedBranchesSourceRead, extra: Partial<UnifiedInboxOptions> = {}) =>
+    read({ readStrandedBranches: async () => s, ...extra });
+  const branch = (over: Partial<StrandedBranch> = {}): StrandedBranch => {
+    const job = over.job ?? 'RQ-PUSH-1';
+    return {
+      job, branch: `codex-bridge/${job}`, shape: 'result-abort',
+      reason: 'default-fetch', repo: 'ashlrai/phantom', ageHours: 2,
+      filesChanged: 4,
+      next: `Re-queue as a recovery job: fetch codex-bridge/${job} from the fork and re-publish.`,
+      recover: `gh pr view 'codex-bridge/${job}' >/dev/null 2>&1 || gh pr create --head 'codex-bridge/${job}' --fill`,
+      ...over,
+    };
+  };
+
+  it('lists each stranded branch as a warn naming job, branch, repo, reason, age, size and acts', async () => {
+    const inbox = await readBranches(branchesRead({ branches: [
+      branch(),
+      branch({ job: 'RQ-PUSH-2', reason: 'unknown', repo: null, ageHours: null, filesChanged: null,
+        next: 'Re-queue as a recovery job: fetch codex-bridge/RQ-PUSH-2 from the fork and re-publish.' }),
+    ] }));
+    expect(inbox.sources['stranded-branches']).toEqual({ state: 'healthy', pending: 2 });
+    const items = inbox.items.filter(i => i.source === 'stranded-branches');
+    expect(items).toHaveLength(2);
+
+    const first = items.find(i => i.id === 'stranded-branches:RQ-PUSH-1')!;
+    expect(first).toMatchObject({
+      kind: 'stranded-branch', severity: 'warn', blocking: false,
+      title: 'Job RQ-PUSH-1 pushed codex-bridge/RQ-PUSH-1 but opened no PR',
+      since: new Date(now - 2 * 3_600_000).toISOString(), expiresAt: null,
+      jobIds: ['RQ-PUSH-1'],
+      act: ['phm jobs stranded', 'phm jobs stranded --requeue --apply'],
+    });
+    expect(first.detail).toContain('ashlrai/phantom');
+    expect(first.detail).toContain('aborted: default-fetch');
+    expect(first.detail).toContain('2h old');
+    expect(first.detail).toContain('4 files changed');
+    expect(first.detail).toContain('Re-queue as a recovery job');
+
+    // Unknowns stay unknown — never a fabricated repo, reason, age or size.
+    const second = items.find(i => i.id === 'stranded-branches:RQ-PUSH-2')!;
+    expect(second.since).toBeNull();
+    expect(second.detail).toContain('repo unknown');
+    expect(second.detail).toContain('abort reason unknown');
+    expect(second.detail).toContain('age unknown');
+    expect(second.detail).toContain('files changed unknown');
+  });
+
+  it('never lists a job the stranded-work source already accounts for', async () => {
+    const work: StrandedWorkSourceRead = {
+      state: 'healthy',
+      items: [
+        { job: 'RQ-PUSH-1', repo: 'ashlrai/phantom', lane: 'fast',
+          finished_at: new Date(now - 3_600_000).toISOString(),
+          diff_files: 2, diff_lines: 30, cause: 'abort_after_push',
+          pushed_branch: 'codex-bridge/RQ-PUSH-1', recovered_by: null, verify: null,
+          next_step: 'Recover the pushed branch codex-bridge/RQ-PUSH-1.' },
+        // Evaluated and suppressed as recovered — still a covered job, so its
+        // pushed branch never resurfaces under stranded-branches either.
+        { job: 'RQ-PUSH-DONE', repo: 'ashlrai/phantom', lane: 'fast',
+          finished_at: new Date(now - 3_600_000).toISOString(),
+          diff_files: 1, diff_lines: 5, cause: 'abort_after_push',
+          pushed_branch: 'codex-bridge/RQ-PUSH-DONE', recovered_by: 'RQ-REC-1', verify: null,
+          next_step: 'Nothing to do: RQ-REC-1 recovered this work.' },
+      ],
+    };
+    const inbox = await read({
+      readStrandedWork: async () => work,
+      readStrandedBranches: async () => branchesRead({ branches: [
+        branch(),
+        branch({ job: 'RQ-PUSH-DONE' }),
+        branch({ job: 'RQ-PUSH-ORPHAN', branch: 'codex-bridge/RQ-PUSH-ORPHAN' }),
+      ] }),
+    });
+    // The kept-worktree verdict wins: RQ-PUSH-1 lists once under
+    // stranded-work, RQ-PUSH-DONE lists nowhere, only the orphan branch
+    // the worktree fold never saw surfaces under stranded-branches.
+    expect(inbox.items.filter(i => i.id === 'stranded-work:RQ-PUSH-1')).toHaveLength(1);
+    expect(inbox.items.filter(i => i.source === 'stranded-work').map(i => i.id))
+      .toEqual(['stranded-work:RQ-PUSH-1']);
+    expect(inbox.items.filter(i => i.source === 'stranded-branches').map(i => i.id))
+      .toEqual(['stranded-branches:RQ-PUSH-ORPHAN']);
+    expect(inbox.sources['stranded-branches']).toEqual({ state: 'healthy', pending: 1 });
+  });
+
+  it('reports missing and unavailable honestly and never lists seam rows under them', async () => {
+    const missing = await readBranches(branchesRead({ state: 'missing', branches: [branch()] }));
+    expect(missing.sources['stranded-branches']).toEqual({ state: 'missing', pending: 0 });
+    expect(missing.items.filter(i => i.source === 'stranded-branches')).toHaveLength(0);
+
+    const unavailable = await readBranches(branchesRead({ state: 'unavailable', branches: [branch()] }));
+    expect(unavailable.sources['stranded-branches']).toEqual({ state: 'unavailable', pending: null });
+    expect(unavailable.items.filter(i => i.source === 'stranded-branches')).toHaveLength(0);
+
+    const throwing = await read({ readStrandedBranches: async () => { throw new Error('publish scan boom'); } });
+    expect(throwing.sources['stranded-branches']).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'stranded-branches')).toHaveLength(0);
+
+    // A degraded read still lists what it found — pending counted, the
+    // incompleteness caveat carried on each row's detail.
+    const degraded = await readBranches(branchesRead({ state: 'degraded', branches: [branch()] }));
+    expect(degraded.sources['stranded-branches']).toEqual({ state: 'degraded', pending: 1 });
+    const item = degraded.items.find(i => i.source === 'stranded-branches')!;
+    expect(item.detail).toContain('stranded set may be incomplete');
+  });
+
+  it('reads the real publish-log fold under runsDir: pushed-then-aborted lists, recovered and clean do not', async () => {
+    const pushConfirm = (job: string) =>
+      `remote: Create a pull request for 'codex-bridge/${job}' on GitHub by visiting:\nremote:      https://github.com/someone/phantom/pull/new/codex-bridge/${job}\n`;
+    // A kept worktree covering one stranded job — its branch verdict must
+    // not double-list under stranded-branches.
+    mkdirSync(join(runsDir, 'queue'), { recursive: true });
+    mkdirSync(join(runsDir, 'metrics'), { recursive: true });
+    writeFileSync(join(runsDir, 'queue', 'status.json'), JSON.stringify({
+      lanes: {}, kept_worktrees: ['RQ-KEPT-1'],
+    }));
+    const iso = (msAgo: number) => new Date(now - msAgo).toISOString();
+    writeFileSync(join(runsDir, 'metrics', 'jobs.jsonl'), JSON.stringify({
+      job: 'RQ-KEPT-1', lane: 'claude', ts: iso(3_600_000),
+      event: 'finish', diff_files: 2, diff_lines: 20, empty: false,
+    }));
+    mkdirSync(join(runsDir, 'queue', 'run'), { recursive: true });
+    writeFileSync(join(runsDir, 'queue', 'run', 'RQ-KEPT-1.line'), 'RQ-KEPT-1\tphantom\tclaude\twork\n');
+    // Stranded: push confirmed, then the publish aborted.
+    writeFileSync(join(runsDir, 'RQ-STRANDED-1.publish'), `${pushConfirm('RQ-STRANDED-1')}RESULT ABORT default-fetch\n`);
+    // Kept-worktree job also pushed-then-aborted — deduped to stranded-work.
+    writeFileSync(join(runsDir, 'RQ-KEPT-1.publish'), `${pushConfirm('RQ-KEPT-1')}RESULT ABORT default-fetch\n`);
+    // Recovered: the abort was followed by a RESULT PR — the fold's own
+    // recovered list, never a pending row.
+    writeFileSync(join(runsDir, 'RQ-RECOVERED-1.publish'), `${pushConfirm('RQ-RECOVERED-1')}RESULT ABORT default-fetch\nRESULT PR https://github.com/ashlrai/phantom/pull/9 SENS=[]\n`);
+    // Clean: a RESULT PR with no abort at all.
+    writeFileSync(join(runsDir, 'RQ-CLEAN-1.publish'), 'RESULT PR https://github.com/ashlrai/phantom/pull/10 SENS=[]\n');
+    // Aborted before any push confirmation — nothing was stranded.
+    writeFileSync(join(runsDir, 'RQ-NOPUSH-1.publish'), 'RESULT ABORT commit\n');
+
+    const inbox = await read();
+    expect(inbox.sources['stranded-branches']).toEqual({ state: 'healthy', pending: 1 });
+    const items = inbox.items.filter(i => i.source === 'stranded-branches');
+    expect(items.map(i => i.id)).toEqual(['stranded-branches:RQ-STRANDED-1']);
+    expect(items[0]).toMatchObject({
+      kind: 'stranded-branch', severity: 'warn', jobIds: ['RQ-STRANDED-1'],
+      act: ['phm jobs stranded', 'phm jobs stranded --requeue --apply'],
+    });
+    expect(items[0]!.detail).toContain('someone/phantom');
+    expect(items[0]!.detail).toContain('default-fetch');
+    // The kept-worktree job lists once, under stranded-work — never twice.
+    expect(inbox.items.filter(i => i.jobIds?.includes('RQ-KEPT-1')).map(i => i.source).sort())
+      .toEqual(['stranded-work']);
+  });
+
+  it('narrows under --source, --kind and --job like every other source', async () => {
+    const pending = branchesRead({ branches: [branch(), branch({ job: 'RQ-PUSH-2', branch: 'codex-bridge/RQ-PUSH-2' })] });
+    const bySource = await readBranches(pending, { filter: { source: 'stranded-branches' } });
+    expect(bySource.items).toHaveLength(2);
+    expect(bySource.items.every(i => i.source === 'stranded-branches')).toBe(true);
+    const byKind = await readBranches(pending, { filter: { kind: 'stranded-branch' } });
+    expect(byKind.items).toHaveLength(2);
+    expect(byKind.sources['stranded-branches']).toEqual({ state: 'healthy', pending: 2 });
+    // The job id is the item's own citation — --job names it directly.
+    const byJob = await readBranches(pending, { filter: { job: 'RQ-PUSH-2' } });
+    expect(byJob.items.filter(i => i.source === 'stranded-branches').map(i => i.id))
+      .toEqual(['stranded-branches:RQ-PUSH-2']);
   });
 });
 

@@ -6261,7 +6261,8 @@ peer-dispatch receipts by their peer-announced
 by their own READY id, jobs-stuck markers by their own job id, queue-parked
 rows by their own job id plus the gate ids they name, stuck-fix
 rows by their own FIXUP-MAIN job id, stranded-work rows by their own job
-id, dispatch-stuck rows by their own job id and job-control requests by
+id, stranded-branches rows by their own job id, dispatch-stuck rows by
+their own job id and job-control requests by
 their own job id) for `comms
 inbox --job` to match against,
 absent when no job relation is provable; `busReadContains(value)` and
