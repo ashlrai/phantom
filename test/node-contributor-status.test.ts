@@ -65,7 +65,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeForkRemote, probeGhFork, probeGitRepo, probeGitSigning, probeGithubApi, probeGithubGit, probeNpm, probeNpmRegistry, probeOriginSync, probePushAuth, probeUpstreamRemote, type ContributorDeps } from '../src/cli/node-contributor.js';
+import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeCheckoutTree, probeForkRemote, probeGhFork, probeGitRepo, probeGitSigning, probeGithubApi, probeGithubGit, probeNpm, probeNpmRegistry, probeOriginSync, probePushAuth, probeUpstreamRemote, type ContributorDeps } from '../src/cli/node-contributor.js';
 import { checkoutElsewhereCandidates, probeCheckoutElsewhere } from '../src/core/fleet/supply.js';
 import { contributorCheckout, contributorForkPushUrl, contributorForkRemote, contributorGitSigningVerdict, contributorGitVersion, contributorOriginSync, contributorPushTransport, contributorUpstreamRemote, type ContributorGitSigningRead } from '../src/core/drive/nodes/contributor.js';
 import type { LocalLaneProbeDeps } from '../src/core/drive/nodes/local-model-caps.js';
@@ -96,7 +96,9 @@ const statusJson = async (deps: ContributorDeps = {}) => {
     // a real `git credential fill`/`ssh -T`; originSync defaults to
     // 'current' for the same reason — a present checkout with a working
     // repo would otherwise spawn a real `git rev-parse`/`git ls-remote`;
-    // disk defaults to a fixed
+    // tree defaults to 'complete' for the same reason — a present checkout
+    // would otherwise stat the real root's src/, test/ and scripts/ and
+    // spawn a real `git sparse-checkout list`; disk defaults to a fixed
     // above-floor reading so no status call statfs's the real home
     // filesystem; memory defaults to a fixed normal-pressure reading so no
     // status call reads the real host's memory telemetry; localLanes
@@ -110,7 +112,7 @@ const statusJson = async (deps: ContributorDeps = {}) => {
     // so no status call fetches the real registry.npmjs.org /latest
     // packument; a test exercising the published drift leg passes its own.
     const code = await cmdNodeContributor(['status', '--json'],
-      { git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', pnpm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000, memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), localLanes: { platform: 'linux', configPath: join(dir, 'absent-local-lanes.json') }, ...deps });
+      { git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', pnpm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', tree: () => 'complete', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000, memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), localLanes: { platform: 'linux', configPath: join(dir, 'absent-local-lanes.json') }, ...deps });
     return { code, out: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
   } finally { vi.restoreAllMocks(); }
 };
@@ -1323,7 +1325,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current',
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', tree: () => 'complete', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current',
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -1374,7 +1376,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current',
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', tree: () => 'complete', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current',
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -1417,7 +1419,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current',
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', tree: () => 'complete', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current',
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -1470,7 +1472,7 @@ describe('phm node contributor status reads the local registry', () => {
       try {
         expect(await cmdNodeContributor(['status'], {
           git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}),
-          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => gitRepo, upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000,
+          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => gitRepo, tree: () => 'complete', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -1500,6 +1502,86 @@ describe('phm node contributor status reads the local registry', () => {
     try {
       expect(await cmdNodeContributor(['join', '--json'], { gitRepo: boom })).toBe(1);
       expect(await cmdNodeContributor(['leave', '--json'], { gitRepo: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('reports tree — the checkout source-tree verdict — on status --json only beside a working checkout repo', async () => {
+    // The seam owns the verdict verbatim; the field exists only when the
+    // checkout resolved a present root AND gitRepo read 'ok' — every other
+    // state has no repository git will operate in, so tree stays off the
+    // reply rather than claiming a check that never ran.
+    const checkout = async () => ({ present: true, root: '/work/phantom' });
+    for (const tree of ['complete', 'sparse', 'partial', 'unknown'] as const) {
+      const { out } = await statusJson({ checkout, tree: () => tree });
+      expect(out).toMatchObject({ tree });
+    }
+    // A gitRepo verdict other than 'ok' means git cannot be trusted to
+    // answer inside the checkout, so the tree read never runs and the
+    // field stays absent even when the seam would report one.
+    for (const gitRepo of ['unsafe', 'no-repo', 'blocked', 'unknown'] as const) {
+      const { out } = await statusJson({ checkout, gitRepo: () => gitRepo, tree: () => 'sparse' });
+      expect(out).not.toHaveProperty('tree');
+    }
+    const absent = await statusJson({
+      checkout: async () => ({ present: false, root: null }), tree: () => 'sparse',
+    });
+    expect(absent.out).not.toHaveProperty('tree');
+    const unreported = await statusJson({ checkout: async () => null, phmPublished: () => null, tree: () => 'sparse' });
+    expect(unreported.out).not.toHaveProperty('tree');
+    // The seam never fires without a resolved root or a working repo: a
+    // throwing dep proves the gated paths never reach the probe.
+    const boom = () => { throw new Error('tree must not run without a working checkout repo'); };
+    for (const deps of [
+      { checkout: async () => ({ present: false as const, root: null }), gitRepo: () => 'ok' as const },
+      { checkout: async () => ({ present: true as const, root: null }), gitRepo: () => 'ok' as const },
+      { checkout: async () => ({ present: true as const, root: '/co' }), gitRepo: () => 'unsafe' as const },
+    ]) {
+      const { code, out } = await statusJson({ ...deps, tree: boom });
+      expect(code).toBe(0);
+      expect(out).not.toHaveProperty('tree');
+    }
+  });
+
+  it('prints the tree clause per verdict in text mode', async () => {
+    const run = async (tree: 'complete' | 'sparse' | 'partial' | 'unknown',
+      checkout: { present: boolean; root: string | null } | null = { present: true, root: '/work/phantom' }) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], {
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}),
+          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', tree: () => tree, upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000,
+        })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const complete = await run('complete');
+    expect(complete).toContain('carries the source directories the documented commands run from');
+    expect(complete).toContain('/work/phantom');
+    const sparse = await run('sparse');
+    expect(sparse).toContain('sparse clone missing source directories');
+    expect(sparse).toContain('git sparse-checkout disable');
+    const partial = await run('partial');
+    expect(partial).toContain('missing source directories');
+    expect(partial).toContain('sparse-checkout does not explain it');
+    expect(partial).toContain('git clone https://github.com/ashlrai/phantom.git');
+    expect(await run('unknown')).toContain('source-tree completeness could not be checked');
+    // The clause stays silent when the field is absent — no checkout or no
+    // working repo means no tree to read, so nothing prints even if a
+    // verdict arrived.
+    expect(await run('sparse', { present: false, root: null })).not.toContain('sparse clone');
+    expect(await run('sparse', { present: false, root: null })).not.toContain('source directories');
+  });
+
+  it('does not run the tree probe on join or leave', async () => {
+    // tree is a status-only read: the public-session verbs never stat the
+    // checkout's directories or spawn `git sparse-checkout list`, so a
+    // throwing seam would surface if either reached.
+    const boom = () => { throw new Error('tree must not run on join/leave'); };
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { tree: boom })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { tree: boom })).toBe(0);
     } finally { vi.restoreAllMocks(); }
   });
 
@@ -1548,7 +1630,7 @@ describe('phm node contributor status reads the local registry', () => {
       try {
         expect(await cmdNodeContributor(['status'], {
           git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}),
-          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => forkRemote, pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000,
+          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', tree: () => 'complete', upstreamRemote: () => 'ok', forkRemote: () => forkRemote, pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -1629,7 +1711,7 @@ describe('phm node contributor status reads the local registry', () => {
       try {
         expect(await cmdNodeContributor(['status'], {
           git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
-          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => upstreamRemote, forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000,
+          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', tree: () => 'complete', upstreamRemote: () => upstreamRemote, forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -1983,7 +2065,7 @@ describe('local-model lane state on contributor status', () => {
           git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', pnpm: () => 'ok',
           npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok',
           ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null,
-          phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok',
+          phmPublished: () => null, gitRepo: () => 'ok', tree: () => 'complete', upstreamRemote: () => 'ok', forkRemote: () => 'ok',
           pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000,
           memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), ...deps,
         })).toBe(0);
@@ -2099,7 +2181,7 @@ describe('local-model lane state on contributor status', () => {
           git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', pnpm: () => 'ok',
           npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok',
           ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null,
-          phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok',
+          phmPublished: () => null, gitRepo: () => 'ok', tree: () => 'complete', upstreamRemote: () => 'ok', forkRemote: () => 'ok',
           pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000,
           memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), ...deps,
         })).toBe(0);
@@ -2751,6 +2833,92 @@ describe('probeGitRepo reads the checkout repo-access verdict through git rev-pa
     }) as never;
     expect(probeGitRepo('/work/phantom', run, deps)).toBe('ok');
     expect(calls).toEqual(['git', '/opt/homebrew/bin/git']);
+  });
+});
+
+describe('probeCheckoutTree reads the checkout source-tree verdict', () => {
+  const noBinary = { executable: () => false };
+  const notSparseRun = (() => ({ status: 128, stdout: '', stderr: 'fatal: this worktree is not sparse\n', error: undefined })) as never;
+  const emptySparseRun = (() => ({ status: 0, stdout: '', stderr: '', error: undefined })) as never;
+  const errRun = (code: string) => (() => ({ status: null, stdout: '', stderr: '', error: Object.assign(new Error(`spawn git ${code}`), { code }) })) as never;
+  const failRun = (status: number | null, stderr = '', stdout = '') =>
+    (() => ({ status, stdout, stderr, error: undefined })) as never;
+  // A checkout root carrying all three required directories; `with` drops
+  // the named ones so the probe sees a partial tree.
+  const checkout = (with_: string[] = ['src', 'test', 'scripts']): string => {
+    const root = mkdtempSync(join(tmpdir(), 'phm-tree-'));
+    for (const dir of with_) mkdirSync(join(root, dir), { recursive: true });
+    return root;
+  };
+
+  it('answers complete without spawning git when every required directory is present', () => {
+    // The common full-clone case short-circuits on the stats alone — no
+    // subprocess, so a throwing run proves git never runs.
+    const boom = () => { throw new Error('git must not run on a complete tree'); };
+    expect(probeCheckoutTree(checkout(), boom as never, noBinary)).toBe('complete');
+  });
+
+  it('treats a required path that is not a directory as missing', () => {
+    // A file named src/ is not the source directory — its presence cannot
+    // satisfy the commands, so it reads missing and the sparse check runs.
+    const root = checkout(['test', 'scripts']);
+    writeFileSync(join(root, 'src'), 'not a dir');
+    expect(probeCheckoutTree(root, notSparseRun, noBinary)).toBe('partial');
+  });
+
+  it('answers sparse when a required directory is absent and sparse-checkout lists patterns', () => {
+    // The docs-recommended sparse clone materializes only cone patterns —
+    // a missing src/ plus a clean `sparse-checkout list` names the cause.
+    const seen: { bin: string; args: string[] }[] = [];
+    const run = ((bin: string, args: string[]) => {
+      seen.push({ bin, args });
+      return { status: 0, stdout: '/src/\n/docs/\n', stderr: '', error: undefined };
+    }) as never;
+    expect(probeCheckoutTree(checkout(['docs']), run, noBinary)).toBe('sparse');
+    expect(seen).toEqual([{ bin: 'git', args: ['-C', expect.any(String), 'sparse-checkout', 'list'] }]);
+  });
+
+  it('answers partial when sparse-checkout cannot be proven — the tarball/copy/deleted-files case', () => {
+    // A nonzero `sparse-checkout list` ("this worktree is not sparse", a git
+    // too old for the subcommand, or any refusal) leaves sparse unproven,
+    // and an empty listing proves nothing either — both read 'partial',
+    // never a guessed 'sparse'.
+    expect(probeCheckoutTree(checkout(['docs']), notSparseRun, noBinary)).toBe('partial');
+    expect(probeCheckoutTree(checkout(['docs']), emptySparseRun, noBinary)).toBe('partial');
+    expect(probeCheckoutTree(checkout(['docs']), failRun(null), noBinary)).toBe('partial');
+  });
+
+  it('keeps partial when the sparse read cannot spawn — a proven-missing directory already doomed completeness', () => {
+    // A spawn failure is not ENOENT so there is no fallback, and even an
+    // unresolvable ENOENT cannot overturn the proven-absent directory:
+    // 'partial' already covers "sparse not proven".
+    expect(probeCheckoutTree(checkout(['docs']), errRun('EACCES'), noBinary)).toBe('partial');
+    expect(probeCheckoutTree(checkout(['docs']), errRun('ENOENT'), noBinary)).toBe('partial');
+  });
+
+  it('falls back to an allowlisted git when PATH found none', () => {
+    // A PATH-stripped agent session still gets a verdict: the first ENOENT
+    // on the bare name re-spawns against the allowlisted install path —
+    // the same fallback probeGitRepo gives git.
+    const deps = { executable: (path: string) => path === '/opt/homebrew/bin/git' };
+    const calls: string[] = [];
+    const run = ((bin: string) => {
+      calls.push(bin);
+      if (bin === 'git') return { error: Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' }) };
+      return { status: 0, stdout: '/src/\n', stderr: '', error: undefined };
+    }) as never;
+    expect(probeCheckoutTree(checkout(['docs']), run, deps)).toBe('sparse');
+    expect(calls).toEqual(['git', '/opt/homebrew/bin/git']);
+  });
+
+  it('answers unknown when a required directory cannot be stat-read and nothing is proven missing', () => {
+    // A regular file as the checkout root makes every child stat fail
+    // ENOTDIR — not ENOENT — so nothing is proven missing and the presence
+    // question itself is unanswered: 'unknown', and git never runs.
+    const root = join(mkdtempSync(join(tmpdir(), 'phm-tree-file-')), 'checkout');
+    writeFileSync(root, 'not a dir');
+    const boom = () => { throw new Error('git must not run when presence is unanswered'); };
+    expect(probeCheckoutTree(root, boom as never, noBinary)).toBe('unknown');
   });
 });
 
@@ -3410,7 +3578,7 @@ describe('phm node contributor status pushAuth', () => {
       try {
         expect(await cmdNodeContributor(['status'], {
           git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}),
-          checkout, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => pushAuth, originSync: () => 'current', disk: () => 80_000_000_000,
+          checkout, phmPublished: () => null, gitRepo: () => 'ok', tree: () => 'complete', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => pushAuth, originSync: () => 'current', disk: () => 80_000_000_000,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -3630,7 +3798,7 @@ describe('phm node contributor status originSync', () => {
       try {
         expect(await cmdNodeContributor(['status'], {
           git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}),
-          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => originSync, disk: () => 80_000_000_000,
+          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', tree: () => 'complete', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => originSync, disk: () => 80_000_000_000,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -4163,6 +4331,38 @@ describe('phm node contributor status nextStep', () => {
     })).out['nextStep']).toContain('Clone https://github.com/ashlrai/phantom.git');
   });
 
+  it('names the source-tree fix in fork-path order', async () => {
+    // tree verdicts ride only a present checkout whose gitRepo read 'ok'
+    // and lead the deps verdict they gate — `npm ci` installs node_modules
+    // but cannot produce the src/, test/ and scripts/ a partial tree never
+    // materialized, so a sparse or incomplete tree outranks a missing deps
+    // verdict: naming "run npm ci" there would prescribe a fix that leaves
+    // every documented command still unable to run.
+    const checkout = async () => ({ present: true, root: '/co' });
+    expect((await statusJson({ checkout, tree: () => 'sparse' })).out['nextStep'])
+      .toContain('git sparse-checkout disable');
+    expect((await statusJson({ checkout, tree: () => 'partial' })).out['nextStep'])
+      .toContain('git clone https://github.com/ashlrai/phantom.git');
+    // 'complete' and 'unknown' name no blocker — the tree carries the
+    // directories or the check could not complete, and an unreported field
+    // never invents one.
+    expect((await statusJson({ checkout, tree: () => 'complete' })).out['nextStep']).toBeNull();
+    expect((await statusJson({ checkout, tree: () => 'unknown' })).out['nextStep']).toBeNull();
+    // sparse outranks deps-missing: the tree fix materializes the
+    // directories `npm ci` then installs into; with a complete tree the
+    // deps fix surfaces on its own.
+    const withDeps = async () => ({ present: true, root: '/co', deps: 'missing' as const });
+    expect((await statusJson({ checkout: withDeps, tree: () => 'sparse' })).out['nextStep'])
+      .toContain('git sparse-checkout disable');
+    expect((await statusJson({ checkout: withDeps, tree: () => 'complete' })).out['nextStep'])
+      .toContain('npm ci');
+    // gitRepo still gates the verdict: a refused repo means git cannot be
+    // trusted to answer inside the checkout, so tree cannot exist and the
+    // repo-access fix leads.
+    expect((await statusJson({ checkout, gitRepo: () => 'unsafe', tree: () => 'sparse' })).out['nextStep'])
+      .toContain('safe.directory /co');
+  });
+
   it('names the fork-remote fix in fork-path order', async () => {
     // forkRemote rides only a present checkout whose gitRepo read 'ok' and
     // slots after the tracker-side fork (ghFork) — `git remote add fork`
@@ -4531,7 +4731,7 @@ describe('phm node contributor status --json verdict coverage in the contributor
       'checkout', 'disk', 'forkRemote', 'ghAuth', 'ghFork', 'ghScopes',
       'git', 'gitIdentity', 'gitRepo', 'gitSigning', 'gitVersion', 'githubApi', 'githubGit',
       'installedClis', 'localNodes', 'memory', 'nextStep', 'npm', 'npmRegistry',
-      'originSync', 'phm', 'pnpm', 'providerSignIn', 'pushAuth', 'runtime', 'upstreamRemote',
+      'originSync', 'phm', 'pnpm', 'providerSignIn', 'pushAuth', 'runtime', 'tree', 'upstreamRemote',
     ]);
     for (const doc of ['add-a-computer.md', 'CONTRIBUTE-WITH-AN-AGENT.md']) {
       const text = readFileSync(new URL(`../docs/${doc}`, import.meta.url), 'utf8');

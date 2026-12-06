@@ -1239,6 +1239,35 @@ export function contributorCheckout(root: string | null, deps?: ContributorDepsV
  *  rather than claiming a verdict about a tree that is not there. */
 export type ContributorGitRepoVerdict = 'ok' | 'unsafe' | 'no-repo' | 'blocked' | 'unknown';
 
+/** status's checkout source-tree verdict — whether the resolved phantom
+ *  checkout's working tree carries the directories the documented commands
+ *  run from, the layer `checkout.deps` sits above: a present checkout with
+ *  dependencies installed still dead-ends at `npm run dev`, `npx tsx
+ *  src/cli/index.ts`, `npm test`, doc-facts' src/ scan and
+ *  `node scripts/verify-changed.mjs` when the tree itself is partial. A
+ *  sparse clone is the realistic cause — `git clone --sparse` /
+ *  `git sparse-checkout set` materialize only the paths the patterns name,
+ *  the pattern examples/first-verified-change's README teaches for the
+ *  sample, so a contributor who follows that lead and then works in the
+ *  same clone — or who sparse-clones the full repo to save bandwidth —
+ *  gets every tool probe green, a deps verdict that prescribes `npm ci`,
+ *  and a nextStep that still cannot run a single documented command:
+ *  `npm ci` installs node_modules but cannot produce the src/, test/ and
+ *  scripts/ the commands actually execute. 'complete' means the required
+ *  directories are all present; 'sparse' means one is absent AND
+ *  `git sparse-checkout list` proves sparse-checkout is active — the fix
+ *  is `git sparse-checkout disable` inside the checkout, which
+ *  materializes the full tree; 'partial' means one is absent and
+ *  sparse-checkout is not proven — a tarball or copied directory, deleted
+ *  files, or a git too old to answer `sparse-checkout list` — where the
+ *  fix is re-clone or restore the tree; 'unknown' means the presence
+ *  check itself could not complete — never a verdict either way.
+ *  Reported only alongside a present checkout whose gitRepo verdict read
+ *  'ok' — every other state has no repository git will operate in, so
+ *  the field stays absent rather than claiming a verdict about a tree it
+ *  cannot read. */
+export type ContributorTreeVerdict = 'complete' | 'sparse' | 'partial' | 'unknown';
+
 /** status's npm-registry verdict — whether the machine's configured npm
  *  registry answers `npm ping`, the route `npm ci`, `npm install -g` and
  *  every `npx`/`npm exec` fetch share. Every other status probe is local —
@@ -1520,6 +1549,12 @@ export interface ContributorReadiness {
    *  resolved a present root, so an absent field means "no checkout to
    *  check", never a verdict. */
   gitRepo?: ContributorGitRepoVerdict;
+  /** The checkout source-tree verdict — emitted only when the checkout
+   *  resolved a present root AND gitRepo read 'ok', the same gate the
+   *  remote probes follow: every other state has no repository git will
+   *  operate in, so an absent field means "no working checkout, or the
+   *  check never ran", never a verdict. */
+  tree?: ContributorTreeVerdict;
   /** The npm-registry route verdict — reported on every status, gated on
    *  nothing: the `npm ci`/`npm install -g` prerequisite the local probes
    *  cannot see, since a machine that reaches GitHub can still be refused
@@ -1563,7 +1598,10 @@ export interface ContributorReadiness {
  *  step's network half — `git clone` cannot fetch a single object without
  *  it, so it leads the checkout fix it gates — the checkout is the tree
  *  the whole flow runs in, git's access to that tree is what `git remote add` and
- *  `git switch` need, the registry route is the same install step's network
+ *  `git switch` need, the source tree's completeness is the directories
+ *  those commands actually run from — a sparse or partial tree makes
+ *  `npm ci` install packages nothing can execute, so it leads the deps
+ *  verdict — the registry route is the same install step's network
  *  half — `npm ci` cannot fetch a single tarball without it — its deps are
  *  what `npm test`/`npm run dev` need, the api.github.com route is the host gh's own
  *  verification, every `gh api` read, `gh pr create` and the supply
@@ -1593,7 +1631,8 @@ export interface ContributorReadiness {
  *  against the checkout's declared version, or the latest published
  *  release when no checkout target exists — is the freshness check that
  *  catches a stale CLI last. Only a positive 'missing',
- *  'absent', 'low', 'unreachable', 'pressure', 'behind' or 'stale'
+ *  'absent', 'low', 'unreachable', 'pressure', 'behind', 'stale',
+ *  'sparse' or 'partial'
  *  verdict on a checked field blocks —
  *  'unknown' and unreported fields never do, because a check that could
  *  not run is not a
@@ -1641,6 +1680,18 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   // contributor into a fetch failure, so the route fix leads.
   if (v.npmRegistry === 'unreachable') {
     return 'Restore the route to the npm registry — `npm ci`, `npm install -g` and `npx` fail the same way the status read did; check the network, proxy, SSL-inspection settings and any registry override (`.npmrc`, `npm_config_registry`), then re-run status.';
+  }
+  // The tree verdict leads the deps verdict it gates: `npm ci` installs
+  // node_modules but cannot produce the src/, test/ and scripts/ a partial
+  // checkout never materialized, so naming "run npm ci" on a sparse or
+  // incomplete tree prescribes a fix that leaves every documented command
+  // still unable to run. 'sparse' names the materialize fix outright;
+  // 'partial' covers the causes sparse-checkout cannot explain.
+  if (v.tree === 'sparse') {
+    return 'Materialize the full tree — this checkout is a sparse clone missing directories the documented commands run from; inside it run `git sparse-checkout disable` (or re-clone without `--sparse`), then `npm ci`.';
+  }
+  if (v.tree === 'partial') {
+    return 'Restore the checkout\'s source tree — directories the documented commands run from are absent and sparse-checkout does not explain it (a tarball, copied directory or deleted files); re-clone `git clone https://github.com/ashlrai/phantom.git` or restore the missing directories, then `npm ci`.';
   }
   if (v.checkout?.present === true && v.checkout.deps === 'missing') {
     return 'Run `npm ci` inside the checkout — dependencies are not installed, so `npm test`, `npm run dev` and `npx tsx` cannot resolve packages yet.';

@@ -1,10 +1,10 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, the local-model lane state (local-lanes.json's plan and, when it advertises caps, the loopback oMLX endpoint verdict — the join reply's own localLanes/localLaneInit pair), git presence, author-identity and commit-signing verdicts, npm verdict, the advisory pnpm verdict the parallel-worktree install needs, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the gh credential's repo-scope verdict, the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether its `origin` remote fetches the canonical repository, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, whether the checkout's `origin/master` tracking ref matches the head `git fetch origin` would write, memory headroom on this machine and free disk space on the home filesystem. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, the local-model lane state (local-lanes.json's plan and, when it advertises caps, the loopback oMLX endpoint verdict — the join reply's own localLanes/localLaneInit pair), git presence, author-identity and commit-signing verdicts, npm verdict, the advisory pnpm verdict the parallel-worktree install needs, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the gh credential's repo-scope verdict, the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether its working tree carries the source directories the documented commands run from, whether its `origin` remote fetches the canonical repository, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, whether the checkout's `origin/master` tracking ref matches the head `git fetch origin` would write, memory headroom on this machine and free disk space on the home filesystem. */
 import { spawnSync } from 'node:child_process';
 import { statfsSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalLaneStaleness, contributorLocalNodes, contributorMemory, contributorNextStep, contributorNodeDrift, contributorOriginSync, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorPnpmVerdict, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalLaneStaleness, contributorLocalNodes, contributorMemory, contributorNextStep, contributorNodeDrift, contributorOriginSync, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorPnpmVerdict, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorTreeVerdict, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import type { HostHeadroom } from '../core/run/host-headroom.js';
 import { allocatableMemoryHeadroom } from '../core/drive/nodes/capacity.js';
@@ -47,7 +47,9 @@ deployed yet, so the surface is a plan, not a service:
                 found at a conventional location — that checkout's
                 dependency state, whether
                 git can run repository commands inside that checkout,
-                whether its origin remote fetches the canonical
+                whether its working tree carries the source directories
+                the documented commands run from, whether
+                its origin remote fetches the canonical
                 repository, whether a configured remote pushes to a
                 GitHub fork of it, whether git can authenticate a push to
                 that fork remote, whether the checkout's origin/master
@@ -304,6 +306,17 @@ export interface ContributorDeps {
    *  stays absent. Default: probeGitRepo over cliBinaryDeps. Status-only:
    *  join and leave never spawn it. */
   gitRepo?: () => ContributorGitRepoVerdict | Promise<ContributorGitRepoVerdict>;
+  /** Test seam for status's checkout source-tree probe — whether the
+   *  resolved checkout's working tree carries the directories the
+   *  documented commands run from (src/, test/, scripts/): 'complete'
+   *  all present, 'sparse' one absent and `git sparse-checkout list`
+   *  proves sparse-checkout active, 'partial' one absent and sparse not
+   *  proven, 'unknown' the presence check could not complete. Runs only
+   *  when the checkout verdict resolved a present root AND gitRepo
+   *  reported 'ok' — every other state has no repository git will
+   *  operate in, so the field stays absent. Default: probeCheckoutTree
+   *  over cliBinaryDeps. Status-only: join and leave never spawn it. */
+  tree?: () => ContributorTreeVerdict | Promise<ContributorTreeVerdict>;
   /** Test seam for status's upstream-remote probe — the `git -C <root>
    *  remote -v` verdict proving the checkout's `origin` remote FETCHES
    *  the canonical repository, the fetch half of the remote pair
@@ -882,6 +895,78 @@ export function probeGitRepo(root: string, run: typeof spawnSync = spawnSync, de
       if ((r.error as NodeJS.ErrnoException).code !== 'ENOENT' || bin !== 'git') return 'unknown';
       const resolved = binaryCandidates('git', deps).find(executable);
       if (resolved === undefined) return 'unknown';
+      bin = resolved;
+    }
+  } catch { return 'unknown'; }
+}
+
+/** The directories the documented contributor commands run from: `src/`
+ *  is `npm run dev`, `npx tsx src/cli/index.ts`, doc-facts' src/ scan and
+ *  every vitest suite's import root; `test/` is `npm test` and the suites
+ *  verify-changed runs; `scripts/` is `node scripts/verify-changed.mjs`
+ *  and the check/evidence/generate helpers the flow names. A full clone
+ *  always carries all three; a sparse clone materializes only what its
+ *  patterns name, so any one absent means the documented commands cannot
+ *  all run even after `npm ci`. */
+const TREE_REQUIRED_DIRS = ['src', 'test', 'scripts'] as const;
+
+/** status's checkout source-tree probe: whether the resolved phantom
+ *  checkout's working tree carries TREE_REQUIRED_DIRS — the layer
+ *  `checkout.deps` sits above, since a present checkout with dependencies
+ *  installed still dead-ends at `npm run dev`/`npx tsx`, `npm test` and
+ *  `node scripts/verify-changed.mjs` when the tree itself is partial. The
+ *  presence half is a bounded statSync per required directory — 'complete'
+ *  short-circuits before any git spawn, so the common full clone pays no
+ *  subprocess. When a required directory is absent the probe pays one
+ *  `git -C <root> sparse-checkout list` to name the cause: a clean exit
+ *  carrying patterns proves sparse-checkout active ('sparse' — the fix is
+ *  `git sparse-checkout disable`), while a nonzero exit — "this worktree
+ *  is not sparse", a git too old for the subcommand, or any refusal —
+ *  leaves sparse unproven and the missing tree reads 'partial' (a tarball,
+ *  copied directory, deleted files or an unanswerable git — re-clone or
+ *  restore). A stat failure that is not ENOENT, or a spawn the binary
+ *  fallback cannot resolve, is 'unknown' only when it leaves the presence
+ *  question itself unanswered; a proven-absent directory keeps its verdict
+ *  even when the sparse read cannot run, since 'partial' already covers
+ *  "sparse not proven". The spawn resolves git through this process's
+ *  PATH like probeGitRepo, falling back to the allowlisted install paths
+ *  on ENOENT so a PATH-stripped agent session still gets a verdict.
+ *  Status-only: join and leave never spawn it, and the caller runs it only
+ *  when gitRepo reports 'ok'. Exported for the suite's fake-run checks. */
+export function probeCheckoutTree(root: string, run: typeof spawnSync = spawnSync, deps: ProviderBinaryDeps = {}): ContributorTreeVerdict {
+  try {
+    // A proven-absent required directory dooms completeness on its own, so
+    // it wins over a sibling the stat could not read; only when nothing is
+    // proven missing does an unreadable directory leave 'complete'
+    // unprovable — 'unknown', never a guessed verdict.
+    let missing = false, unreadable = false;
+    for (const dir of TREE_REQUIRED_DIRS) {
+      try {
+        if (!statSync(join(root, dir)).isDirectory()) missing = true;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') missing = true;
+        else unreadable = true;
+      }
+    }
+    if (!missing) return unreadable ? 'unknown' : 'complete';
+    const executable = deps.executable ?? executableFile;
+    let bin = 'git';
+    for (;;) {
+      const r = run(bin, ['-C', root, 'sparse-checkout', 'list'],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5_000 });
+      if (r.error === undefined) {
+        // A clean exit listing patterns proves sparse-checkout active; a
+        // nonzero exit ("this worktree is not sparse", a git too old for
+        // the subcommand, or any refusal) leaves sparse unproven — 'partial'
+        // already covers that, and a killed/timed-out null status cannot
+        // complete the read either way, so both stay 'partial', never a
+        // guessed 'sparse'.
+        if (r.status === 0 && String(r.stdout ?? '').trim().length > 0) return 'sparse';
+        return 'partial';
+      }
+      if ((r.error as NodeJS.ErrnoException).code !== 'ENOENT' || bin !== 'git') return 'partial';
+      const resolved = binaryCandidates('git', deps).find(executable);
+      if (resolved === undefined) return 'partial';
       bin = resolved;
     }
   } catch { return 'unknown'; }
@@ -2118,6 +2203,27 @@ function gitRepoLine(gitRepo: ContributorGitRepoVerdict | undefined, checkout: C
   return ` Git's access to repository commands inside the checkout${at} could not be checked — if \`git status\` fails there, check ownership (\`safe.directory\`) and re-run status.`;
 }
 
+/** status's checkout source-tree clause: rides only a present checkout
+ *  whose gitRepo verdict read 'ok' — the same absent-on-absent-checkout
+ *  rule the remote verdicts follow. `checkout.deps` and every tool probe
+ *  can pass on a partial working tree — a sparse clone materializes only
+ *  the paths its patterns name — so a green status whose `npm ci` fix
+ *  still cannot run `npm run dev`, `npm test` or
+ *  `node scripts/verify-changed.mjs` needs this verdict to name it.
+ *  'complete' closes the read; 'sparse' names the `git sparse-checkout
+ *  disable` materialize fix; 'partial' names re-clone/restore for the
+ *  causes sparse-checkout cannot explain; 'unknown' is a check that could
+ *  not complete, never a verdict either way. */
+function treeLine(tree: ContributorTreeVerdict | undefined, checkout: ContributorCheckout | null | undefined): string {
+  if (tree === undefined) return '';
+  const root = checkout !== null && checkout !== undefined && checkout.present === true && checkout.root !== null ? checkout.root : null;
+  const at = root === null ? '' : ` at ${root}`;
+  if (tree === 'complete') return ` The checkout${at} carries the source directories the documented commands run from (src/, test/, scripts/) — \`npm run dev\`, \`npm test\` and \`node scripts/verify-changed.mjs\` have their inputs once dependencies install.`;
+  if (tree === 'sparse') return ` The checkout${at} is a sparse clone missing source directories the documented commands run from (src/, test/, scripts/) — \`npm ci\` installs dependencies but cannot materialize the tree; inside it run \`git sparse-checkout disable\` (or re-clone without \`--sparse\`), then \`npm ci\`.`;
+  if (tree === 'partial') return ` The checkout${at} is missing source directories the documented commands run from (src/, test/, scripts/) and sparse-checkout does not explain it — a tarball, copied directory or deleted files; re-clone \`git clone ${CONTRIBUTOR_REPO_URL}.git\` or restore the missing directories, then \`npm ci\`.`;
+  return ` The checkout${at}'s source-tree completeness could not be checked — if \`npm run dev\` or \`npm test\` cannot find src/, test/ or scripts/, materialize the full tree (a sparse clone: \`git sparse-checkout disable\`) or re-clone, then re-run status.`;
+}
+
 /** status's upstream-remote clause: rides only a present checkout whose
  *  gitRepo verdict read 'ok' — the same absent-on-absent-checkout rule
  *  the deps verdict follows, since with no working repository there is
@@ -2643,6 +2749,23 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const gitRepo = v === 'status' && gitRepoRoot !== null
     ? await (deps.gitRepo ?? (() => { try { return probeGitRepo(gitRepoRoot, spawnSync, deps.cliBinaryDeps ?? {}); } catch { return 'unknown' as ContributorGitRepoVerdict; } }))()
     : undefined;
+  // status alone also pays the source-tree probe when the checkout verdict
+  // resolved a present root AND gitRepo read 'ok': `checkout.deps` and
+  // every tool verdict can pass on a partial working tree — a sparse
+  // clone materializes only the paths its patterns name, so a contributor
+  // who sparse-clones (the pattern examples/first-verified-change's README
+  // teaches) gets a green status whose `npm ci` fix still cannot run
+  // `npm run dev`, `npm test` or `node scripts/verify-changed.mjs`. The
+  // probe stats the directories those commands run from and, when one is
+  // absent, pays `git sparse-checkout list` to name sparse vs. the
+  // unexplained partial tree. Every other gitRepo verdict means git cannot
+  // be trusted to answer inside the checkout, so the field stays absent —
+  // the same absent-on-absent-checkout rule the deps verdict follows; a
+  // probe that cannot run degrades to 'unknown', never a crash: status
+  // reports, it does not gate. join and leave never spawn it.
+  const tree = v === 'status' && gitRepoRoot !== null && gitRepo === 'ok'
+    ? await (deps.tree ?? (() => { try { return probeCheckoutTree(gitRepoRoot, spawnSync, deps.cliBinaryDeps ?? {}); } catch { return 'unknown' as ContributorTreeVerdict; } }))()
+    : undefined;
   // status alone also pays the upstream-remote probe when the checkout
   // verdict resolved a present root AND gitRepo read 'ok': every
   // push-side verdict can pass on a checkout whose `origin` fetches the
@@ -2790,6 +2913,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
         ...(fork === undefined ? {} : { ghFork: fork }),
         ...(checkout === undefined ? {} : { checkout }),
         ...(gitRepo === undefined ? {} : { gitRepo }),
+        ...(tree === undefined ? {} : { tree }),
         ...(upstreamRemote === undefined ? {} : { upstreamRemote }),
         ...(forkRemote === undefined ? {} : { forkRemote }),
         ...(pushAuth === undefined ? {} : { pushAuth }),
@@ -2834,6 +2958,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(phm === undefined ? {} : { phm }),
     ...(checkout === undefined ? {} : { checkout }),
     ...(gitRepo === undefined ? {} : { gitRepo }),
+    ...(tree === undefined ? {} : { tree }),
     ...(upstreamRemote === undefined ? {} : { upstreamRemote }),
     ...(forkRemote === undefined ? {} : { forkRemote }),
     ...(pushAuth === undefined ? {} : { pushAuth }),
@@ -2851,7 +2976,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     npmLine(npm), pnpmLine(pnpm), npmRegistryLine(npmRegistry),
     githubGitLine(githubGit), githubApiLine(githubApi), ghAuthLine(ghAuth ?? 'unknown'), ghScopesLine(ghScopes),
     forkLine(fork), providerSignInLine(providerSignIn),
-    checkoutLine(checkout), gitRepoLine(gitRepo, checkout), upstreamRemoteLine(upstreamRemote),
+    checkoutLine(checkout), gitRepoLine(gitRepo, checkout), treeLine(tree, checkout), upstreamRemoteLine(upstreamRemote),
     forkRemoteLine(forkRemote), pushAuthLine(pushAuth), originSyncLine(originSync),
     memoryLine(memory), diskLine(disk), nextStepLine(nextStep),
   ].map(clause => clause.trim()).filter(clause => clause.length > 0).concat(JOIN_POINTERS).join('\n'));
