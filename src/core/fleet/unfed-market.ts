@@ -129,6 +129,12 @@ export interface UnfedMarketInputs {
   claudeRecoveries?: string | null;
   /** state/resource-live.json at the runs root: promotional windows that keep API lanes' included cost class. */
   resourceLive?: string | null;
+  /** queue/prompts/<job>.md bodies — with the runs-root <job>.prompt fallback
+   * already applied — keyed by job id, for rows whose router-queue.md envelope
+   * is absent. dispatchd's `_size_hint` reads the same files for its
+   * prompt-file leg; a job missing from the map keeps an unmodelled (null)
+   * size hint exactly like a caller that never looked. */
+  promptTexts?: ReadonlyMap<string, string> | null;
   /** Evaluation instant (epoch ms); adaptive signals older than 300 s are ignored, and status.json's last_tick freshness is judged against it. */
   nowMs?: number;
 }
@@ -160,9 +166,11 @@ export interface ReadyMarketRow extends ReadyMarketFields {
   repoCell: string;
   /** dispatchd's `_size_hint`: the `size<=N` bound of the job's
    * router-queue.md `(attrs)` envelope — N when declared, Infinity when the
-   * envelope exists without one (it shadows the prompt-file fallback), and
-   * null when no envelope matched, where the prompt file could still declare
-   * a size this view cannot see. */
+   * envelope exists without one (it shadows the prompt-file fallback) — or,
+   * when no envelope matched, the same bound read from the job's prompt body
+   * (`promptTexts`): N or Infinity, since dispatchd's math.inf covers "no
+   * matching line" and "no size<= declaration" alike. Null only when the
+   * caller supplied no prompt text for the row — the size stays unmodelled. */
   sizeHint: number | null;
 }
 
@@ -234,6 +242,21 @@ function envelopeAttrs(routerQueue: string | null | undefined, job: string): str
     'm',
   ).exec(routerQueue);
   return match === null ? null : match[1]!;
+}
+
+/**
+ * dispatchd's `_size_hint` prompt-file leg: the `size<=N` bound declared on
+ * the job's own `^JOB(rN)? (attrs):` line inside its prompt body, or Infinity
+ * when the body carries no such declaration — Python's math.inf covers both
+ * "no matching line" and "a matching line without size<=". The caller decides
+ * which file served the body (queue/prompts/<job>.md, the row's own prompt
+ * path under that directory, then the runs-root <job>.prompt fallback).
+ */
+export function promptSizeHint(job: string, promptText: string): number {
+  const match = new RegExp(`^${escapeRe(job)}(?: r\\d+)? \\(([^)\\n]*)\\):`, 'm').exec(promptText);
+  if (match === null) return Infinity;
+  const size = /(?:^|[,;\s])size<=([0-9]+)(?=[,;\s]|$)/.exec(match[1]!);
+  return size === null ? Infinity : Number(size[1]);
 }
 
 /**
@@ -344,7 +367,7 @@ export function readySpecCell(cell: string | undefined): Record<string, unknown>
  * pre-filter.
  */
 export function readyMarketLine(
-  line: string, routerQueue?: string | null,
+  line: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
 ): ReadyMarketRow | 'invalid' | null {
   if (!line.trim() || line.startsWith('#')) return null;
   const cols = line.split('\t');
@@ -376,13 +399,18 @@ export function readyMarketLine(
   // dispatchd's _size_hint: the job's router-queue.md `(attrs)` envelope is
   // searched for every row — spec cell or not — and a matching envelope
   // shadows the prompt-file fallback entirely, so an envelope without
-  // `size<=N` proves the unbounded hint (Infinity) while no envelope leaves
-  // the prompt file's declaration unknowable here (null).
+  // `size<=N` proves the unbounded hint (Infinity). With no envelope the
+  // prompt body is the fallback leg: a supplied prompt text resolves to its
+  // declared bound or Infinity, and a job the caller never read keeps the
+  // unmodelled null.
   const attrs = envelopeAttrs(routerQueue, job);
   let sizeHint: number | null = null;
   if (attrs !== null) {
     const size = /(?:^|[,;\s])size<=([0-9]+)(?=[,;\s]|$)/.exec(attrs);
     sizeHint = size === null ? Infinity : Number(size[1]);
+  } else {
+    const promptText = promptTexts?.get(job);
+    if (promptText !== undefined) sizeHint = promptSizeHint(job, promptText);
   }
   return { ...row, id: job, prompt: cols[4]!, tier, repoCell: cols[1] ?? '', sizeHint };
 }
@@ -396,11 +424,13 @@ export function readyMarketLine(
  * spec against the row's own fields (market_specs), so the repo column still
  * feeds spec.repo — repo_unserved is scored by the real repo, not dropped.
  */
-export function parseReadyMarketRows(readyTsv: string, routerQueue?: string | null): { rows: ReadyMarketRow[]; invalid: number } {
+export function parseReadyMarketRows(
+  readyTsv: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
+): { rows: ReadyMarketRow[]; invalid: number } {
   const rows: ReadyMarketRow[] = [];
   let invalid = 0;
   for (const line of readyTsv.split('\n')) {
-    const row = readyMarketLine(line, routerQueue);
+    const row = readyMarketLine(line, routerQueue, promptTexts);
     if (row === 'invalid') invalid++;
     else if (row !== null) rows.push(row);
   }

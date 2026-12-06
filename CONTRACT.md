@@ -133,17 +133,20 @@ market's hint resolves to — requirements `preferred_lane`, else the lane
 column — while an explicit `null` or empty lane cell is lane-open shared
 supply reported once as `openRows`, and a row the market would reject is
 dead work, never counted; rows in other ready.tsv dialects keep the
-tolerant lane-column read. `readyMarketLine(line, routerQueue?)`
+tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?)`
 (`src/core/fleet/unfed-market.ts`) is the shared per-line verdict behind
 `parseReadyMarketRows`: `null` when the line is not a dispatcher market row,
 `'invalid'` when the market would reject it, else the resolved row whose
-`hint` is `null` for lane-open supply. `findStarvedLanes` returns
+`hint` is `null` for lane-open supply. `promptTexts` optionally maps job ids
+to their prompt bodies so an envelope-less row's `sizeHint` resolves through
+dispatchd's `_size_hint` prompt-file leg (`promptSizeHint`); a job absent
+from the map keeps an unmodelled null size hint. `findStarvedLanes` returns
 `{ lanes, openRows }`, and its lanes plus the `fleet.lane-starve.v1` CLI
 report expose `ready`, `filler`, and `real` as nullable counts and
 `open_rows`. An empty snapshot yields numeric zeroes.
 The optional `market` argument carries the dispatcher's market inputs
 (`slots`, `models`, `budget`, `adaptive`, `hold`, `routerQueue`,
-`batchSessions`, `claudeRecoveries`, `resourceLive`, `nowMs` —
+`batchSessions`, `claudeRecoveries`, `resourceLive`, `promptTexts`, `nowMs` —
 the same `UnfedMarketInputs` shape `phm fleet unfed` reads); `nowMs` defaults
 to `now` so adaptive.json freshness is judged against the same instant. The
 three gate inputs replay dispatchd's post-`lane_view` per-destination
@@ -2418,7 +2421,9 @@ contract — missing marker, no `expiring_*` code, malformed lane, deadline,
 count or timestamp fields — are skipped rather than guessed. The optional
 `market` carries the
 dispatcher's own input files (slots.json, models.json, budget-overrides.json,
-adaptive.json, HOLD, router-queue.md, plus the per-job gate files
+adaptive.json, HOLD, router-queue.md, the envelope-less rows' prompt bodies
+under queue/prompts/ with the runs-root <job>.prompt fallback, plus the
+per-job gate files
 bin/batch-sessions.json, queue/claude-recoveries.json and
 state/resource-live.json); when slots.json parses, a derived
 report recomputes per-lane `blocked` reason codes with the same eligibility

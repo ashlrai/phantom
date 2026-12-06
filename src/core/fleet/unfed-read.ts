@@ -9,12 +9,13 @@
  * unreadable queue/status.json throws, and the caller decides how to
  * report the failure.
  */
-import { readdir, readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { isAbsolute, join, sep } from 'node:path';
 import { readTail, runsRoot } from '../metrics/loop-collect.js';
 import { readFleetResourcePlan } from '../usage/resource-live/fleet-plan.js';
 import { readRunsDiskGate } from './disk-gate.js';
 import { diskGuardedJobIds } from './lane-starve.js';
+import { parseReadyMarketRows } from './unfed-market.js';
 import {
   currentUnfed, foldClaimOverrides, foldDecisionOutcomes, foldMarketOverrides,
   foldReroutes, foldRouteRejections, foldUnfedHistory, readyHints, type UnfedReport,
@@ -60,6 +61,46 @@ async function listOptional(dir: string): Promise<string[] | null> {
   }
 }
 
+/**
+ * dispatchd's `_size_hint` prompt-file leg needs each envelope-less row's
+ * prompt body: the row's own path when it sits under queue/prompts (the same
+ * realpath check dispatchd applies), else the canonical queue/prompts/<job>.md,
+ * with the runs-root <job>.prompt serving when the first read comes back
+ * empty — dispatchd's `rd(a) or rd(b)` treats a missing or empty file alike.
+ * Returns job -> body text ('' when neither file served one, which the market
+ * reads as no size declaration — an unbounded hint, exactly like dispatchd's
+ * math.inf). Rows whose router-queue.md envelope already proves a size are
+ * skipped: the envelope shadows the prompt file in _size_hint too. A
+ * published unfed_capacity verdict never consults per-row sizes, so callers
+ * skip this read entirely in that case.
+ */
+async function readPromptTexts(
+  root: string, ready: string | null, routerQueue: string | null,
+): Promise<Map<string, string>> {
+  const texts = new Map<string, string>();
+  if (ready === null) return texts;
+  const wanted: { job: string; prompt: string }[] = [];
+  const seen = new Set<string>();
+  for (const row of parseReadyMarketRows(ready, routerQueue).rows) {
+    if (row.sizeHint !== null || seen.has(row.id)) continue;
+    seen.add(row.id);
+    wanted.push({ job: row.id, prompt: row.prompt });
+  }
+  if (wanted.length === 0) return texts;
+  const promptsDir = join(root, 'queue', 'prompts');
+  const promptsReal = await realpath(promptsDir).catch(() => promptsDir);
+  await Promise.all(wanted.map(async ({ job, prompt }) => {
+    let primary = join(promptsDir, `${job}.md`);
+    if (isAbsolute(prompt)) {
+      const real = await realpath(prompt).catch(() => prompt);
+      if (real.startsWith(promptsReal + sep)) primary = prompt;
+    }
+    const text = (await readOptional(primary)) || (await readOptional(join(root, `${job}.prompt`)));
+    texts.set(job, text ?? '');
+  }));
+  return texts;
+}
+
 interface UnfedReadOptions {
   /** Runs root holding queue/ and metrics/. Default: ASHLR_RUNS_DIR, then ~/.ashlr-runs (as the CLI resolves it). */
   runsDir?: string;
@@ -93,8 +134,9 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
   // currentUnfed re-parses this document; parse it once here so a malformed
   // status.json is a status problem, not a raw SyntaxError surfacing from
   // inside the fold (a SyntaxError could also come from a market input).
+  let statusData: unknown;
   try {
-    JSON.parse(status);
+    statusData = JSON.parse(status);
   } catch {
     throw new Error('unfed-status-invalid');
   }
@@ -119,6 +161,14 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
     listOptional(join(root, 'queue', 'run')),
   ]);
   const nowMs = (options.now ?? Date.now)();
+  // A published unfed_capacity verdict is the dispatcher's own and never
+  // replays per-row sizes; only the derived view pays for prompt reads. The
+  // record test mirrors currentUnfed's isRecord check exactly.
+  const unfedCapacity = typeof statusData === 'object' && statusData !== null
+    ? (statusData as Record<string, unknown>).unfed_capacity : null;
+  const publishedUnfed = typeof unfedCapacity === 'object' && unfedCapacity !== null
+    && !Array.isArray(unfedCapacity);
+  const promptTexts = publishedUnfed ? undefined : await readPromptTexts(root, ready, routerQueue);
   const [marketRead, jobsRead, capacity, diskGate] = await Promise.all([
     readTail(join(root, 'metrics', 'work-market.jsonl'), HISTORY_TAIL_BYTES),
     readTail(join(root, 'metrics', 'jobs.jsonl'), CLAIMS_TAIL_BYTES),
@@ -136,7 +186,7 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
   try {
     current = currentUnfed(status, ready, {
       slots, models, budget, adaptive, hold, routerQueue,
-      batchSessions, claudeRecoveries, resourceLive, nowMs,
+      batchSessions, claudeRecoveries, resourceLive, promptTexts, nowMs,
     },
       runEntries === null ? null : diskGuardedJobIds(runEntries), diskGate);
   } catch (error) {
@@ -148,7 +198,7 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
     if (message === 'invalid status' || message === 'invalid lane') throw new Error('unfed-status-invalid');
     throw error;
   }
-  const advisory = capacity && ready !== null && current.statusFresh ? readyHints(ready, routerQueue) : null;
+  const advisory = capacity && ready !== null && current.statusFresh ? readyHints(ready, routerQueue, promptTexts) : null;
   const readyOpen = advisory?.byLane.get('') ?? 0;
   return {
     ...current,
