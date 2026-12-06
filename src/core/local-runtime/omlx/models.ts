@@ -207,6 +207,12 @@ export interface OmlxLaneInput {
    * the caller passes its display spelling (ashlrHomePath honours $ASHLR_HOME).
    * Defaults to the documented ~/.ashlr location. */
   configPath?: string;
+  /** The strict read's diagnostic when the file exists but cannot be used
+   * (unparseable JSON or a schema violation); config is null in that case.
+   * When set, the disabled backoff names the defect and the file to repair
+   * instead of the absent-file enable instruction `phm node lanes --init`
+   * could not run on anyway — init never overwrites an existing file. */
+  configError?: string | null;
   catalog?: OmlxModelCatalog;
   /** oMLX only runs on Apple Silicon macOS; anything else never advertises. */
   platform?: string;
@@ -246,7 +252,13 @@ export function planOmlxLocalLanes(input: OmlxLaneInput): OmlxLanePlan {
   }
   if (!Number.isSafeInteger(total) || total <= 0) return base({ backoff: 'telemetry-unavailable', backoffReason: 'Unknown physical RAM' });
   const budget = Math.floor(total * LANE_MODEL_ENVELOPE_FRACTION / MIB) * MIB;
-  if (input.config?.enabled !== true) return base({ budgetBytes: budget, backoff: 'disabled', backoffReason: `Enable with ${input.configPath ?? '~/.ashlr/local-lanes.json'} {"schemaVersion":1,"enabled":true}` });
+  if (input.config?.enabled !== true) {
+    const configPath = input.configPath ?? '~/.ashlr/local-lanes.json';
+    const backoffReason = input.configError
+      ? `${input.configError} — repair ${configPath} (or replace it with {"schemaVersion":1,"enabled":true})`
+      : `Enable with ${configPath} {"schemaVersion":1,"enabled":true}`;
+    return base({ budgetBytes: budget, backoff: 'disabled', backoffReason });
+  }
   const decision = assessHostHeadroom(input.headroom);
   if (!decision.allowed) {
     return base({ budgetBytes: budget,

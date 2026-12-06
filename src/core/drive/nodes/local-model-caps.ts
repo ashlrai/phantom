@@ -117,8 +117,11 @@ export function localLanePlan(deps: LocalLaneProbeDeps = {}): LocalLaneProbe {
     headroom: config?.enabled === true ? (deps.headroom ?? readMacHostHeadroom)() : null,
     config,
     // The disabled backoff names the file the probe reads: an $ASHLR_HOME
-    // install gets its real path, not the default ~/.ashlr spelling.
+    // install gets its real path, not the default ~/.ashlr spelling. A file
+    // that exists but failed the strict read rides configError so the reason
+    // names the defect to repair, not the absent-file enable instruction.
     configPath: deps.configPath ?? ashlrHomePath('local-lanes.json'),
+    configError: error,
     platform: deps.platform,
     arch: deps.arch,
   });
