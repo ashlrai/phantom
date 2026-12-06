@@ -29,7 +29,7 @@ import type { StuckJob as DispatchStuckJob } from '../src/core/fleet/stuck-jobs.
 import type { NotRunningRow } from '../src/core/fleet/fleet-held.js';
 import type { FleetMainHealthRepo } from '../src/core/fleet/main-health.js';
 import type { JobControlLedgerRow } from '../src/core/fleet/job-control-types.js';
-import type { ProposalApprovalItem, Section, TeamApprovalItem } from '../src/core/approvals/surface.js';
+import type { HoldItem, ProposalApprovalItem, Section, StagedPinItem, TeamApprovalItem } from '../src/core/approvals/surface.js';
 import type { SeatHandoff, SeatHandoffPlanEntry, SeatHandoffsPlan } from '../src/core/bots/seats.js';
 import type { CommsRequest, CommsRequestsRead } from '../src/core/comms/requests.js';
 import { DEFAULT_TEAM } from '../src/core/teams/tools.js';
@@ -2881,6 +2881,115 @@ describe('readUnifiedInbox inbox proposals', () => {
       readInboxProposals: () => { throw new Error('boom'); },
     });
     expect(throwing.sources.proposals).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'needs-you')).toHaveLength(1);
+  });
+});
+
+describe('readUnifiedInbox approvals pins and holds', () => {
+  const pin = (over: Partial<StagedPinItem> = {}): StagedPinItem => ({
+    name: 'caps-bundle-a1',
+    filesTouched: 12,
+    truncated: false,
+    stagedAt: '2026-11-06T12:00:00Z',
+    ageMs: 86_400_000,
+    ...over,
+  });
+  const pinsSection = (
+    items: StagedPinItem[],
+    over: { state?: 'ok' | 'unavailable' } = {},
+  ): Section<StagedPinItem> & { root: string } => ({
+    state: over.state ?? 'ok',
+    ...(over.state === 'unavailable' ? { reason: 'boom' } : {}),
+    root: '/staged',
+    items,
+  });
+  const hold = (over: Partial<HoldItem> = {}): HoldItem => ({
+    id: 'hold-billing',
+    title: 'Do not touch the billing migration',
+    detail: 'Mason is reviewing it by hand',
+    since: '2026-11-01',
+    ...over,
+  });
+  const holdsSection = (
+    items: HoldItem[],
+    over: { state?: 'ok' | 'unavailable'; configured?: boolean } = {},
+  ): Section<HoldItem> & { path: string; configured: boolean } => ({
+    state: over.state ?? 'ok',
+    ...(over.state === 'unavailable' ? { reason: 'boom' } : {}),
+    path: '/holds.json',
+    configured: over.configured ?? true,
+    items,
+  });
+  const pinned = {
+    readRequests: () => ({ status: 'missing' as const, requests: [] }),
+    readTeamApprovals: (): Section<TeamApprovalItem> => ({ state: 'ok', items: [] }),
+    readInboxProposals: () => ({ state: 'ok' as const, items: [], truncated: false }),
+  };
+  const readWith = (extra: Partial<UnifiedInboxOptions>) =>
+    readUnifiedInbox({ runsDir, busRoot, now: () => now, ...pinned, ...extra });
+
+  it('lists staged pins as blocking warn items with the approvals deep link', async () => {
+    const inbox = await readWith({
+      readStagedPins: () => pinsSection([
+        pin(),
+        pin({ name: 'caps-bundle-b2', filesTouched: 40, truncated: true, stagedAt: 'not-a-date' }),
+      ]),
+    });
+    expect(inbox.sources.pins).toEqual({ state: 'healthy', pending: 2 });
+    const first = inbox.items.find(i => i.id === 'pins:caps-bundle-a1')!;
+    expect(first).toMatchObject({
+      kind: 'staged-pin', severity: 'warn', blocking: true, priority: 'now',
+      title: 'Staged pin caps-bundle-a1',
+      detail: '12 files under ~/.ashlr-runs/staged — awaiting Security pin',
+      since: '2026-11-06T12:00:00Z', expiresAt: null,
+      act: ['phm approvals'],
+    });
+    const second = inbox.items.find(i => i.id === 'pins:caps-bundle-b2')!;
+    // A truncated file walk reports a floor, never a guessed exact count.
+    expect(second.detail).toBe('40+ files under ~/.ashlr-runs/staged — awaiting Security pin');
+    // An unparseable stagedAt stays unknown — never invented.
+    expect(second.since).toBeNull();
+  });
+
+  it('lists explicit holds as warn items keeping only parseable stamps', async () => {
+    const inbox = await readWith({
+      readHolds: () => holdsSection([
+        hold(),
+        hold({ id: 'hold-legacy', title: 'Pause partner API work', detail: null, since: 'last tuesday' }),
+      ]),
+    });
+    expect(inbox.sources.holds).toEqual({ state: 'healthy', pending: 2 });
+    const first = inbox.items.find(i => i.id === 'holds:hold-billing')!;
+    expect(first).toMatchObject({
+      kind: 'explicit-hold', severity: 'warn', blocking: false,
+      title: 'On hold: Do not touch the billing migration',
+      detail: 'Mason is reviewing it by hand',
+      act: ['phm approvals'],
+    });
+    // A stamp that parses as a time is kept as recorded.
+    expect(first.since).toBe('2026-11-01');
+    const legacy = inbox.items.find(i => i.id === 'holds:hold-legacy')!;
+    expect(legacy.detail).toBeNull();
+    // A stamp that cannot be read as a time stays unknown — never invented.
+    expect(legacy.since).toBeNull();
+  });
+
+  it('reports unavailable on a refused or throwing read while other sources still list', async () => {
+    writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- fake needs-you line\n');
+    const refused = await readWith({
+      readStagedPins: () => pinsSection([], { state: 'unavailable' }),
+      readHolds: () => holdsSection([], { state: 'unavailable' }),
+    });
+    expect(refused.sources.pins).toEqual({ state: 'unavailable', pending: null });
+    expect(refused.sources.holds).toEqual({ state: 'unavailable', pending: null });
+    expect(refused.items.filter(i => i.source === 'pins' || i.source === 'holds')).toHaveLength(0);
+    expect(refused.items.filter(i => i.source === 'needs-you')).toHaveLength(1);
+    const throwing = await readWith({
+      readStagedPins: () => { throw new Error('boom'); },
+      readHolds: () => { throw new Error('boom'); },
+    });
+    expect(throwing.sources.pins).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.sources.holds).toEqual({ state: 'unavailable', pending: null });
     expect(throwing.items.filter(i => i.source === 'needs-you')).toHaveLength(1);
   });
 });

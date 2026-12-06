@@ -1451,6 +1451,42 @@
  *               mirror older than the view's freshness bound
  *               'unavailable' too — a stale snapshot cannot prove which
  *               jobs still wait. Act: `phm node plan`, `phm node status`.
+ *   pins        packages staged under `~/.ashlr-runs/staged` awaiting
+ *               Security review — the same `readStagedPins` section
+ *               `phm approvals` and the desktop Approvals panel project.
+ *               Until now a staged package — `phm caps generate
+ *               --pin-stage` output the pin-stage tool has not pinned —
+ *               waited at the Security gate with no inbox surface: the
+ *               approvals sections listed team approvals, proposals and
+ *               drafts but never the pin queue. Each staged entry lists
+ *               once as a blocking warn `staged-pin` naming the directory
+ *               and its file count — a floor when the projection's
+ *               bounded walk truncated, said so in the detail — with
+ *               `since` the entry's staged time and `expiresAt` null: the
+ *               package is held until Security pins it, the same
+ *               held-until-decided shape the other approvals items carry,
+ *               and it waits for the pin review, never a guessed
+ *               deadline. A missing staged root reads as an honest empty
+ *               list; an unreadable one reports 'unavailable', never an
+ *               empty queue passed off as fact. Act: `phm approvals` —
+ *               the projection that owns the queue; the pin itself stays
+ *               Security's.
+ *   holds       Mason's explicit holds from `$ASHLR_HOME/holds.json` —
+ *               the same `readHolds` section `phm approvals` projects:
+ *               `{"holds":[{"id","title","detail?","since?",
+ *               "resolvedAt?"}]}`, each listed until it carries
+ *               `resolvedAt` or is removed. This is the owner's own
+ *               hand-maintained hold list — advisory, not the
+ *               mechanically enforced repo-hold store the fleet-held
+ *               source reads (`~/.ashlr/authority/holds.json`) — so an
+ *               agent that never opens `phm approvals` would work blind
+ *               to what the owner said not to touch. Each open hold
+ *               lists once as a warn `explicit-hold` naming its title,
+ *               `since` the hold's own stamp when it parses as a time —
+ *               unknown stays null — and `expiresAt` null: a hold stands
+ *               until resolved, never a guessed deadline. A missing file
+ *               is an honest empty list; an unreadable or malformed one
+ *               reports 'unavailable'. Act: `phm approvals`.
  *
  * Ordering is the same deterministic contract the Needs-you surfaces use
  * (decide/needs-you.ts): severity band first, then the pure priority
@@ -1472,7 +1508,7 @@ import { busWorkFeedHoldIndex, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type Bus
 import { busBodyFallbackSummary, busBodyForumMention, busBodyInReplyTo, busBodyJobIds, busBodySummary, readAllWakes,
   type AgentWakeRow, type AllWakesPage } from '../agents/bus-unified.js';
 import { coordinationRowBlocks, listCoordination } from '../agents/claim-store.js';
-import { readPendingProposals, readTeamApprovals, type ProposalApprovalItem, type TeamApprovalItem } from '../approvals/surface.js';
+import { readHolds, readPendingProposals, readStagedPins, readTeamApprovals, type HoldItem, type ProposalApprovalItem, type StagedPinItem, type TeamApprovalItem } from '../approvals/surface.js';
 import { listDrafts, type Draft } from '../cos/drafts.js';
 import { commsRunsRoot, listDrafts as listCommsAgentDrafts, readInbox as readCommsAgentInbox, type CommsDraft, type CommsDraftsRead, type InboxRead } from '../comms-agent/store.js';
 import { compareRanked, needsYouPriorityHeuristic, type AttentionItem, type NeedsYouPriority, type RankedAttentionItem } from '../decide/needs-you.js';
@@ -1592,7 +1628,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'queue-defects',
   'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
-  'job-control', 'fleet-live', 'fleet-held', 'main-health', 'node-pool',
+  'job-control', 'fleet-live', 'fleet-held', 'main-health', 'node-pool', 'pins', 'holds',
 ] as const;
 export type UnifiedInboxSource = (typeof UNIFIED_INBOX_SOURCES)[number];
 export const isUnifiedInboxSource = (value: string): value is UnifiedInboxSource =>
@@ -1642,6 +1678,7 @@ export const UNIFIED_INBOX_KINDS = [
   'held-launch', 'idle-lane', 'launched-no-finish', 'finished-no-publish',
   'main-red', 'main-guardian-off', 'main-guardian-stale',
   'node-pool-blocked', 'node-pool-waiting', 'node-pool-unscoped',
+  'staged-pin', 'explicit-hold',
 ] as const;
 export type UnifiedInboxKind = (typeof UNIFIED_INBOX_KINDS)[number];
 export const isUnifiedInboxKind = (value: string): value is UnifiedInboxKind =>
@@ -2206,6 +2243,10 @@ export interface UnifiedInboxOptions {
   readTeamApprovals?: typeof readTeamApprovals;
   /** Pending-proposals seam; default reads the inbox store like `phm approvals`. */
   readInboxProposals?: typeof readPendingProposals;
+  /** Staged-pin seam; default reads `~/.ashlr-runs/staged` through the same `readStagedPins` section `phm approvals` and the desktop Approvals panel project. */
+  readStagedPins?: typeof readStagedPins;
+  /** Explicit-holds seam; default reads `$ASHLR_HOME/holds.json` through the same `readHolds` section `phm approvals` projects. */
+  readHolds?: typeof readHolds;
   /** Slack journal seam; default reads the same bounded journal `phm fleet slack-trace` and `phm channels slack status` project. */
   readSlackJournal?: typeof readSlackJournal;
   /** Slack send-store seam; default reads the same receipts `phm channels slack status` counts as `uncertainSends` and `phm fleet slack-trace` binds replies from. */
@@ -5222,6 +5263,81 @@ function proposalItems(read: NonNullable<UnifiedInboxOptions['readInboxProposals
 }
 
 /**
+ * Packages staged under `~/.ashlr-runs/staged` awaiting Security review —
+ * the same `readStagedPins` section `phm approvals` and the desktop
+ * Approvals panel project. Each staged entry lists once as a blocking
+ * warn `staged-pin`: the package is held at the Security gate until the
+ * pin review lands — the same held-until-decided shape the team-approvals
+ * and drafts items carry. `since` is the entry's real staged time (the
+ * projection's mtime ISO), null when it cannot be read as a time —
+ * unknown stays unknown, never invented; `expiresAt` stays null: a staged
+ * package waits for the pin review, never a guessed deadline. The file
+ * count is the projection's own bounded walk — a floor when it
+ * truncated, said so in the detail. A missing staged root reads as an
+ * honest empty list; an unreadable one reports 'unavailable', never an
+ * empty queue passed off as fact. Act: `phm approvals` — the projection
+ * that owns the queue; the pin itself stays Security's.
+ */
+function stagedPinItems(read: NonNullable<UnifiedInboxOptions['readStagedPins']>): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let section: ReturnType<typeof readStagedPins>;
+  try { section = read(); } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (section.state !== 'ok') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const items = section.items.map((pin: StagedPinItem): Omit<UnifiedInboxItem, 'priority'> => {
+    const staged = typeof pin.stagedAt === 'string' ? Date.parse(pin.stagedAt) : Number.NaN;
+    return {
+      id: `pins:${pin.name}`,
+      source: 'pins',
+      kind: 'staged-pin',
+      severity: 'warn',
+      // The staged package is held at the Security gate until pinned.
+      blocking: true,
+      title: oneLine(`Staged pin ${pin.name}`, TITLE_MAX),
+      detail: oneLine(`${pin.filesTouched}${pin.truncated ? '+' : ''} files under ~/.ashlr-runs/staged — awaiting Security pin`, DETAIL_MAX) || null,
+      since: Number.isFinite(staged) ? pin.stagedAt : null,
+      expiresAt: null,
+      act: ['phm approvals'],
+    };
+  });
+  return { report: { state: 'healthy', pending: items.length }, items };
+}
+
+/**
+ * Mason's explicit holds — `$ASHLR_HOME/holds.json`, the same `readHolds`
+ * section `phm approvals` projects: `{"holds":[{"id","title","detail?",
+ * "since?","resolvedAt?"}]}`, each listed until it carries `resolvedAt`
+ * or is removed. This is the owner's own hand-maintained hold list —
+ * advisory, not the mechanically enforced repo-hold store the
+ * fleet-held source reads (`~/.ashlr/authority/holds.json`) — so an agent
+ * that never opens `phm approvals` would work blind to what the owner
+ * said not to touch. Each open hold lists once as a warn
+ * `explicit-hold` naming its title; `since` is the hold's own stamp when
+ * it parses as a time — unknown stays null — and `expiresAt` null: a
+ * hold stands until resolved, never a guessed deadline. A missing file
+ * is an honest empty list; an unreadable or malformed one reports
+ * 'unavailable', never an empty hold list passed off as fact. Act:
+ * `phm approvals`.
+ */
+function holdItems(read: NonNullable<UnifiedInboxOptions['readHolds']>): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let section: ReturnType<typeof readHolds>;
+  try { section = read(); } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (section.state !== 'ok') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const items = section.items.map((hold: HoldItem): Omit<UnifiedInboxItem, 'priority'> => ({
+    id: `holds:${hold.id}`,
+    source: 'holds',
+    kind: 'explicit-hold',
+    severity: 'warn',
+    // A standing owner constraint — awareness, not a pending decision.
+    blocking: false,
+    title: oneLine(`On hold: ${hold.title}`, TITLE_MAX) || `Hold ${hold.id}`,
+    detail: hold.detail === null ? null : oneLine(hold.detail, DETAIL_MAX) || null,
+    since: hold.since !== null && Number.isFinite(Date.parse(hold.since)) ? hold.since : null,
+    expiresAt: null,
+    act: ['phm approvals'],
+  }));
+  return { report: { state: 'healthy', pending: items.length }, items };
+}
+
+/**
  * Slack requests whose local bus append failed — a pending-comms class
  * no other source can see. `readSlackJournal` is the same bounded journal
  * read `phm fleet slack-trace` and `phm channels slack status` project, so
@@ -7982,6 +8098,8 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const fleetHeld = await fleetHeldItems(options.readFleetHeld ?? readFleetHeldSource, options);
   const mainHealth = await mainHealthItems(options.readMainHealth ?? readFleetMainHealth, options);
   const nodePool = await nodePoolItems(options.readNodePool ?? readNodePoolSource, options);
+  const pins = stagedPinItems(options.readStagedPins ?? readStagedPins);
+  const holds = holdItems(options.readHolds ?? readHolds);
 
   const sources: UnifiedInbox['sources'] = {
     'needs-you': needs.report,
@@ -8043,8 +8161,10 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'fleet-held': fleetHeld.report,
     'main-health': mainHealth.report,
     'node-pool': nodePool.report,
+    pins: pins.report,
+    holds: holds.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...nodePool.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...nodePool.items, ...pins.items, ...holds.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };

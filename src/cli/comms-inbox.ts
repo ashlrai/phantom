@@ -62,7 +62,10 @@ share) — and drive.nodes jobs the router cannot place: pending jobs no
 live node in their owner scope can take (a cap, auth or decline fence,
 or capacity alone) plus pending jobs with no owner scope at all, which
 no node can ever pull (the same planRoutes verdict phm node plan, phm
-node status and phm node pull share over the node registry) —
+node status and phm node pull share over the node registry) — and
+packages staged under ~/.ashlr-runs/staged awaiting Security pin review
+plus Mason's explicit holds from $ASHLR_HOME/holds.json (the same
+readStagedPins/readHolds sections phm approvals projects) —
 one prioritized list whose
 items carry the deep-link commands that act on them. The bare view's --source keeps
 one source's items, --kind one item kind — the item's own classification,
