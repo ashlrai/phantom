@@ -559,6 +559,51 @@ describe('localProbe lane verdicts', () => {
   });
 });
 
+describe('the report join path', () => {
+  const poolRegistry = (source: NodesRegistry['source']): NodesRegistry => ({ source, selfNode: 'home-mac',
+    pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+      version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+      nodes: [{ nodeId: 'home-mac', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['codex'], slots: 1 }],
+      leader: null, jobs: [] } });
+
+  it('a pool member reports the enrollment command every computer can run', async () => {
+    const report = await readNodesDoctor({ view: { ...deps([]), readRegistry: () => poolRegistry('pool-witness') },
+      probe: fake({ 'home-mac': healthy() }) });
+    expect(report.join).toEqual({ command: 'phm node join --owner acme --primary primary-mac --backup backup-mac', pool: true });
+  });
+
+  it('a standalone store reports its own --owner join, never a bare join', async () => {
+    // --owner is required on join and a standalone registry is single-host:
+    // the bare `phm node join` the old empty state printed fails here, so the
+    // report names the keep-alive --owner form instead.
+    const report = await readNodesDoctor({ view: deps([]), probe: fake({ 'home-mac': healthy() }) });
+    expect(report.join).toEqual({ command: 'phm node join --owner <scope> --watch', pool: false });
+  });
+
+  it('an unreadable registry claims no join path', async () => {
+    const report = await readNodesDoctor({ view: { ...deps([]), readRegistry: () => { throw new Error('unreadable'); } },
+      probe: fake({ 'home-mac': healthy() }) });
+    expect(report.join).toBeNull();
+  });
+
+  it('the empty fleet text names the real join command for each registry kind', async () => {
+    const base = await readNodesDoctor({ view: deps([]), probe: fake({ 'home-mac': healthy() }) });
+    const standalone = doctorText({ ...base, nodes: [] });
+    expect(standalone).toContain('On this computer run: `phm node join --owner <scope> --watch`');
+    expect(standalone).toContain('single-host');
+    const pooled = await readNodesDoctor({ view: { ...deps([]), readRegistry: () => poolRegistry('pool-witness') },
+      probe: fake({ 'home-mac': healthy() }) });
+    const poolText = doctorText({ ...pooled, nodes: [] });
+    expect(poolText).toContain('On each computer run: `phm node join --owner acme --primary primary-mac --backup backup-mac`');
+    // An unreadable registry claims no join path: the empty line names no
+    // command it cannot prove (the trailing note: lines are the view's own
+    // reasons, unchanged).
+    const unreadable = doctorText({ ...base, nodes: [], join: null });
+    expect(unreadable.split('\n')[0]).toBe('No computers known.');
+    expect(unreadable).not.toContain('phm node join');
+  });
+});
+
 describe('phm nodes doctor', () => {
   it('--json carries the schema id', async () => {
     const out = vi.spyOn(console, 'log').mockImplementation(() => {});

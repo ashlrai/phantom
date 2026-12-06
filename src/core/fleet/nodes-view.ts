@@ -32,7 +32,7 @@ type Unknown = typeof UNKNOWN;
  * `none` means no pool exists here; `elsewhere` means the list lives on another computer. */
 type NodesRegistrySource = 'local' | 'pool-witness' | 'pool-mirror' | 'none' | 'elsewhere';
 /** This computer's node-pool enrollment details: the owner scope and SSH aliases a new computer joins through. */
-interface NodesPoolJoin { owner: string; primary: string; backup: string }
+export interface NodesPoolJoin { owner: string; primary: string; backup: string }
 export interface NodesRegistry {
   source: NodesRegistrySource;
   state: NodesState | null;
@@ -117,7 +117,7 @@ export interface NodeRow {
   latency?: { samples: number; medianMs: number; windowMs: number };
 }
 /** The enrollment command a new computer runs to join this pool; null when no pool is configured here. */
-function poolJoinCommand(pool: NodesPoolJoin | null): string | null {
+export function poolJoinCommand(pool: NodesPoolJoin | null): string | null {
   return pool === null ? null : `phm node join --owner ${pool.owner} --primary ${pool.primary} --backup ${pool.backup}`;
 }
 export const NODES_SCHEMA = 'phantom.nodes-view.v1';
