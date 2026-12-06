@@ -602,6 +602,55 @@ describe('phm router outcomes', () => {
     expect(outcomeIdx).toBeGreaterThan(recoveryIdx);
   });
 
+  it('tallies the recorded node-runner verdicts into the nodes block', async () => {
+    const report = buildRouterOutcomesReport(read({
+      outcomes: [
+        outcome('N1', { node_outcome: 'succeeded', node_id: 'node-a', node_pack: 'shell-check', merged: true, reverted: false, empty: true }),
+        outcome('N2', { node_outcome: 'fenced', node_id: 'node-a', node_pack: 'omlx-chat', merged: false }),
+        outcome('N3', { node_outcome: 'failed', node_id: 'node-b', node_pack: 'shell-check', merged: null, empty: null }),
+        // A verdict with no usable node label buckets under unlabeled.
+        outcome('N4', { node_outcome: 'failed', node_id: null, node_pack: null, merged: null, empty: null }),
+        // No recorded verdict joins no cell.
+        outcome('S1', { node_outcome: null }),
+      ],
+    }), 100);
+    expect(report.nodes).toEqual([
+      {
+        node_id: 'node-a', jobs: 2, succeeded: 1, fenced: 1, failed: 0,
+        resolved: 2, held: 1, reverted: 0, merge_rate: 0.5,
+        ci_first_pass_known: 2, ci_first_pass_rate: 1,
+        cost_known: 2, cost_usd_mean: 1.5, wall_known: 2, wall_s_mean: 600,
+        empty_known: 1, empty: 1, empty_rate: 1,
+        pack_known: 2,
+      },
+      {
+        node_id: 'node-b', jobs: 1, succeeded: 0, fenced: 0, failed: 1,
+        resolved: 0, held: 0, reverted: 0, merge_rate: null,
+        ci_first_pass_known: 1, ci_first_pass_rate: 1,
+        cost_known: 1, cost_usd_mean: 1.5, wall_known: 1, wall_s_mean: 600,
+        empty_known: 0, empty: 0, empty_rate: null,
+        pack_known: 1,
+      },
+      {
+        node_id: 'unlabeled', jobs: 1, succeeded: 0, fenced: 0, failed: 1,
+        resolved: 0, held: 0, reverted: 0, merge_rate: null,
+        ci_first_pass_known: 1, ci_first_pass_rate: 1,
+        cost_known: 1, cost_usd_mean: 1.5, wall_known: 1, wall_s_mean: 600,
+        empty_known: 0, empty: 0, empty_rate: null,
+        pack_known: 0,
+      },
+    ]);
+    const lines = routerOutcomeLines(report);
+    expect(lines).toContain('node_id=node-a jobs=2 succeeded=1 fenced=1 failed=0 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=1 (2 known) cost_usd_mean=1.5 wall_s_mean=600 empty=1 (1 known) pack_known=2');
+    expect(lines).toContain('node_id=node-b jobs=1 succeeded=0 fenced=0 failed=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown pack_known=1');
+    expect(lines).toContain('node_id=unlabeled jobs=1 succeeded=0 fenced=0 failed=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown pack_known=0');
+    // The node cells render after the other tally blocks and before the outcome rows.
+    const blockIdx = lines.findIndex(l => l.startsWith('node_id='));
+    const outcomeIdx = lines.findIndex(l => l.startsWith('S1 '));
+    expect(blockIdx).toBeGreaterThan(-1);
+    expect(outcomeIdx).toBeGreaterThan(blockIdx);
+  });
+
   it('reports a missing ledger as state=missing with exit 0', async () => {
     const h = harness(readRouterOutcomes);
     expect(await cmdRouterOutcomes(['--json', '--runs-dir', runsDir()], h.readFn)).toBe(0);
