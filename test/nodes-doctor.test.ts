@@ -362,6 +362,22 @@ describe('readNodesDoctor', () => {
     expect(report.nodes[0]!.repos).toBe('unknown');
   });
 
+  it('this computer with no node records still lists community CLIs the probe finds installed', async () => {
+    // NO_POOL: the advertisement is unseen, so every lane counts as claimed
+    // for the conservative readiness reading — an installed community CLI
+    // shows its honest lane row like the standard lanes, while the
+    // capsUnseen guard keeps the join line the only fix and mints no
+    // per-lane caveats. An uninstalled community CLI adds no lane at all.
+    const reply = healthy({ goose: { installed: true, signedIn: 'unknown' },
+      opencode: { installed: false, signedIn: false } });
+    const report = await readNodesDoctor({ view: deps([]), probe: fake({ 'home-mac': reply }) });
+    const self = report.nodes.find(n => n.name === 'home-mac')!;
+    expect(self.lanes.map(l => l.lane)).toEqual(['claude', 'codex', 'devin', 'gemini', 'local-model', 'goose']);
+    expect(self.lanes.find(l => l.lane === 'goose')).toMatchObject({ status: 'ready', advertised: true, unverifiedSignIn: true });
+    expect(self.gaps).toEqual(['home-mac: reachable but Phantom not running: run `phm node join --owner <scope> --watch` here']);
+    expect(self.caveats).toEqual([]);
+  });
+
   it('fix and unknown lines never name an OS the computer may not run', async () => {
     // A joined computer can be Linux or Windows, so "that Mac"/"this Mac"
     // would misname it — the same wording bug the cloud seat reason fixed.
@@ -456,6 +472,27 @@ describe('advertised-scope verdicts', () => {
       'home-mac: claude is installed but signed out and not advertised — sign in, then advertise it at join to serve claude jobs',
       'home-mac: codex is ready but not advertised — jobs cannot route to it for that lane',
       'home-mac: aider is installed and advertised, but Phantom has no sign-in check for it — sign-in is unverified',
+    ]);
+    expect(self.gaps).toEqual([]);
+    expect(self.unknowns).toEqual([]);
+    expect(self.ready).toBe(true);
+  });
+
+  it('a community CLI the probe finds installed but the node never advertised gets a lane row and a --caps caveat', async () => {
+    // home-mac joined advertising aider only; the probe also found goose
+    // installed. The unadvertised lane is real capacity — listed honestly —
+    // but it can never gate readiness: the caveat names the re-join --caps
+    // step that would claim it, and an uninstalled community CLI adds no
+    // lane row at all.
+    const report = await readNodesDoctor({ view: selfView(poolWithSelf(['aider'])),
+      probe: fake({ 'home-mac': communityProbe({ goose: { installed: true, signedIn: 'unknown' },
+        opencode: { installed: false, signedIn: false } }) }) });
+    const self = report.nodes[0]!;
+    expect(self.lanes.map(l => l.lane)).toEqual(['claude', 'codex', 'devin', 'gemini', 'local-model', 'aider', 'goose']);
+    expect(self.lanes.find(l => l.lane === 'goose')).toMatchObject({ status: 'unknown', advertised: false });
+    expect(self.caveats).toEqual([
+      'home-mac: aider is installed and advertised, but Phantom has no sign-in check for it — sign-in is unverified',
+      'home-mac: goose is installed but not advertised — re-join naming it in --caps to serve goose jobs',
     ]);
     expect(self.gaps).toEqual([]);
     expect(self.unknowns).toEqual([]);

@@ -57,14 +57,16 @@ It only plans; it launches, moves and stops nothing.
 doctor: what each joined computer is missing before it can take the jobs it
 advertises: reachable, which lane CLIs (claude, codex, devin, gemini, local
 model, plus any community agent CLI the computer advertises such as aider or
-goose) are installed and signed in, the gh login a computer advertising the gh
-cap last reported ("ok" routes gh jobs; anything else is a fix or an unknown
-line), which ashlrai repo clones exist and free disk. Fix lines and the
-"ready for jobs" verdict cover advertised lanes only — a lane the computer
-never advertised is listed but never counted as a gap; caveat lines name
-unverified sign-ins and ready lanes left unadvertised. A computer that never
-joined this pool gets the enrollment command as its one fix line (or one
-unknown line when this computer has no pool) instead of per-check unknowns.
+goose — and, on this computer, any community CLI the probe finds installed
+even unadvertised) are installed and signed in, the gh login a computer
+advertising the gh cap last reported ("ok" routes gh jobs; anything else is a
+fix or an unknown line), which ashlrai repo clones exist and free disk. Fix
+lines and the "ready for jobs" verdict cover advertised lanes only — a lane
+the computer never advertised is listed but never counted as a gap; caveat
+lines name unverified sign-ins, ready lanes left unadvertised, and installed
+community CLIs a re-join --caps could claim. A computer that never joined
+this pool gets the enrollment command as its one fix line (or one unknown
+line when this computer has no pool) instead of per-check unknowns.
 Other computers show unknown where they cannot be checked yet.
 offload: opt-in, off by default. When this computer would hold a launch (over load
 or memory held) and another computer is ready for the lane — a live heartbeat,
