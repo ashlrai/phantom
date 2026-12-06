@@ -1135,7 +1135,33 @@ grant no execution authority, so nothing here is Mason-blocking —
 each item deep-linking `phm trail resume <key>` (the marker plus its
 saved checkpoint), `phm trail claim <key> --owner <agent>` (the
 takeover once the stale marker is confirmed) and `phm trail list
---json`) — and each
+--json`) — and steering requests the dispatcher never acknowledged
+(the same `<runsDir>/queue/job-control.jsonl` fold `phm sessions
+thread` renders, read through `readJobControlLedger` — the
+`fleet.job.control.v1` ledger `requestJobControl` writes for `phm job
+pause|resume|stop|move`, the verse fleet control route and the desktop
+job detail, so the surfaces can never disagree: a request the
+synchronous paths cannot apply records `requested` and waits for the
+dispatcher to append its `applied`/`refused` acknowledgement, and until
+now a standing `requested` row had no aggregate surface — the session
+thread shows it per job, the self-improvement backlog only counts it
+once it recurs across jobs and days, and no pending-work read listed
+it, so an operator's pause, resume, move or queued stop that nothing
+ever applied sat invisible; the ledger file is probed before the fold
+is trusted — a verified-absent `job-control.jsonl` is `missing` (no
+steering request was ever recorded), a file that exists but cannot be
+read or a throwing fold `unavailable` — the standing-request set
+unknown, never an empty list passed off as fact — and the fold itself
+skips malformed lines by contract, so each folded row still standing
+at `requested` lists once as warn `job-control-request`, never
+Mason-blocking, `since` the request row's `at` (null when it does not
+parse — unknown stays unknown), `expiresAt` null since an
+unacknowledged request waits for the dispatcher contract or an
+operator re-steer, never a guessed deadline, and the request's own job
+id the item's `--job` citation; each item deep-linking `phm sessions
+thread <job>` (the job's full control ledger) and `phm job show <job>`
+— inspect only, since re-requesting returns the standing row
+unchanged, so nothing here mutates) — and each
 item carries `act` deep-link commands (`phm fleet
 needs-resolve`, `phm fleet teammate-texts --answered`, `phm fleet
 imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms thread`,
@@ -1165,7 +1191,8 @@ fleet parked`, `phm fleet autopilot --once`, `phm fleet stuck-fixes`,
 `phm fleet kept-worktrees`, `phm fleet stuck`, `phm queue lane`, `phm
 fleet worktrees`, `phm fleet dispatch-events`, `phm fleet
 apps-recovery-check`, `phm fleet apps-recovery-state`, `phm trail
-resume`, `phm trail claim`, `phm trail list`). It never claims, replies, or mutates; a source
+resume`, `phm trail claim`, `phm trail list`, `phm sessions thread`,
+`phm job show`). It never claims, replies, or mutates; a source
 that cannot be read reports `missing`, `degraded`, or `unavailable` in
 `sources` instead of pretending to be empty, and the list is capped at 200
 items with the remainder counted in `omitted`. The bare view also narrows:
@@ -1202,7 +1229,7 @@ queue-parked row's own job id, one of the gate ids its detail names, or
 one of a parked group's listed job ids, a stuck-fix row's own
 FIXUP-MAIN job id, a stranded-work row's own job id, a forum
 commitment's `jobId`/`reassignedJobId`, a trail marker's own `jobId`,
-or a dispatch-stuck row's own job id —
+a job-control request's own job id, or a dispatch-stuck row's own job id —
 and `--since <15m|2h|1d|ISO>` only items whose recorded `since` appearance
 time reaches the cutoff, the same inclusive `>=` match every bus read
 `--since` applies; `--before <15m|2h|1d|ISO>` is the exclusive upper bound
