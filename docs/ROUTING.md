@@ -2884,6 +2884,14 @@ merge verdict, from the same recorded finish and launch evidence:
 jobs whose newest finish recorded `empty: true` (the run produced no
 diff), `unknown_nonzero_exit` counts jobs whose newest `exit_code` was
 not 0 — the two overlap, since a crashed run usually diffs nothing —
+and `unknown_diff` counts the positive side of the same verdict: jobs
+whose recorded finish evidence measured a nonzero diff (`empty: false`,
+or a positive recorded `diff_files`/`diff_lines` where the boolean
+stayed unrecorded). A job carrying one produced publishable work, so
+its missing merge verdict reads as awaiting the publish/merge
+pipeline's recorded verdict — legitimately pending or lost — rather
+than as a run that produced nothing; like every tally here it is
+diagnostic context and never reduces `unknown_unresolved` —
 `unknown_failure_classes` tallies the recorded failure classifications
 (`failure_class`, else `failure_reason`, else `pool_error` on a finish
 row, or the fixed `reason` on a `launch_failed` give_up receipt; top
