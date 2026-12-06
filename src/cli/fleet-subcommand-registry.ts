@@ -152,6 +152,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'empty-causes': () => import('./fleet-empty-causes.js'),
   'empty-merges': () => import('./fleet-empty-merges.js'),
   'empty-why': () => import('./fleet-empty-why.js'),
+  'eval-prs-export': () => import('./fleet-eval-prs-export.js'),
   'eval-report': () => import('./fleet-eval-report.js'),
   'feedback': () => import('./fleet-feedback.js'),
   'filler': () => import('./fleet-filler.js'),
