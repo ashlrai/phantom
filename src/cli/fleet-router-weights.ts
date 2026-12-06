@@ -296,6 +296,24 @@ function proposalLines(report: RouterWeightProposalReport): string[] {
           (report.unknown_market_rejected_reasons !== null && report.unknown_market_rejected_reasons.length > 0
             ? `(${report.unknown_market_rejected_reasons.map(c => `${c.reason}:${c.jobs}`).join(',')})` : '')
         : '') +
+      // The market's lane-level routing intent for the same cohort:
+      // chosen-lane tally split by whether the job ran where the market
+      // picked it, the declared preferred lanes, and the market's own
+      // override verdicts — the decision-side sibling of lane_overrides.
+      (((report.unknown_market_lane_agree ?? 0) + (report.unknown_market_lane_diverge ?? 0)) > 0
+        ? ` market_lane=${(report.unknown_market_lane_agree ?? 0) + (report.unknown_market_lane_diverge ?? 0)}` +
+          `(agree:${report.unknown_market_lane_agree},diverge:${report.unknown_market_lane_diverge}` +
+          (report.unknown_market_lanes !== null && report.unknown_market_lanes.length > 0
+            ? `,lanes:${report.unknown_market_lanes.map(c => `${c.lane}:${c.jobs}`).join(',')}` : '') + ')'
+        : '') +
+      (report.unknown_market_preferred !== null && report.unknown_market_preferred.length > 0
+        ? ` market_preferred=${report.unknown_market_preferred.map(c => `${c.lane}:${c.jobs}`).join(',')}`
+        : '') +
+      (report.unknown_market_overrides !== null && report.unknown_market_overrides > 0
+        ? ` market_overrides=${report.unknown_market_overrides}` +
+          (report.unknown_market_override_reasons !== null && report.unknown_market_override_reasons.length > 0
+            ? `(${report.unknown_market_override_reasons.map(c => `${c.reason}:${c.jobs}`).join(',')})` : '')
+        : '') +
       (report.unknown_handoff_triggers !== null && report.unknown_handoff_triggers.length > 0
         ? ` handoff_triggers=${report.unknown_handoff_triggers.map(c => `${c.trigger}:${c.jobs}`).join(',')}`
         : '') +

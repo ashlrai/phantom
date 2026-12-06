@@ -173,13 +173,53 @@ describe('routerWeightBacklogItems', () => {
     // Every side ledger is absent in this hermetic run: their tallies
     // are withheld and the coverage clause names each unread ledger, so
     // an absent group never reads as "none recorded".
-    for (const absent of ['merge_queue=', 'cross_reviews=', 'empty_tags=', 'market_reasons=', 'market_rejected=']) {
+    for (const absent of [
+      'merge_queue=', 'cross_reviews=', 'empty_tags=', 'market_reasons=', 'market_rejected=',
+      'market_lane=', 'market_preferred=', 'market_overrides=',
+    ]) {
       expect(up!.prompt).not.toContain(absent);
     }
     expect(up!.prompt).toContain('empty-tags ledger is missing');
     expect(up!.prompt).toContain('merge-events ledger is missing');
     expect(up!.prompt).toContain('cross-review ledger is missing');
     expect(up!.prompt).toContain('work-market ledger is missing');
+  });
+
+  it('quotes the market\'s lane-level routing intent inside the unknown-cohort resolution', async () => {
+    // The newest route_decision's chosen_lane/preferred_lane/override
+    // are the market's lane-level intent for each unexplained job — the
+    // same diagnostic family as market_reasons/market_rejected, riding
+    // the prompt only when the work-market ledger read.
+    const dir = await runsDir('runs-market-intent', [
+      ...mergedRows(20, 'codex', 'judgment'),
+      ...unknownRows(3, 'cursor', 'judgment', 'mi'),
+      // mi-cursor-judgment-3 ran on codex: its decision's codex pick agrees.
+      J({ job: 'mi-cursor-judgment-3', lane: 'codex', model: 'synthetic-model', tier: 'work', work_class: 'judgment', phase: 'VERIFIED' }),
+    ]);
+    const decision = (job: string, chosen: string | null, preferred: string | null,
+      overrideReason: string | null, codes: string[]): string => J({
+      schema: 'work-market.v1', event: 'route_decision', job,
+      chosen_lane: chosen, preferred_lane: preferred, work_class: 'judgment',
+      override: overrideReason === null ? null : { reason: overrideReason },
+      rejected_lanes: [], reason_codes: codes, ts: 3_000,
+    });
+    await writeFile(join(dir, 'metrics', 'work-market.jsonl'), [
+      // Two jobs the market sent to beta that ran on cursor (diverge).
+      decision('mi-cursor-judgment-0', 'beta', 'beta', 'resource_fit', ['preferred_lane']),
+      decision('mi-cursor-judgment-1', 'beta', 'beta', null, ['preferred_lane']),
+      // One the market sent to codex that ran there (agree).
+      decision('mi-cursor-judgment-3', 'codex', 'codex', null, ['preferred_lane']),
+      // One whose decision chose no lane but recorded a hint and an
+      // override verdict — joins the hint/override tallies only.
+      decision('mi-cursor-judgment-2', null, 'devin', 'unknown_preference', ['no_runnable_lane']),
+    ].join('\n') + '\n');
+    const items = await routerWeightBacklogItems(opts(dir));
+    const up = items.find((i) => i.prompt.includes("'judgment'") && i.prompt.includes("'codex'"))!;
+    expect(up).toBeDefined();
+    expect(up!.prompt).toContain('market_lane=3(agree:1,diverge:2,lanes:beta:2,codex:1)');
+    expect(up!.prompt).toContain('market_preferred=beta:2,codex:1,devin:1');
+    expect(up!.prompt).toContain('market_overrides=2(resource_fit:1,unknown_preference:1)');
+    expect(up!.prompt).toContain('market_reasons=preferred_lane:3,no_runnable_lane:1');
   });
 
   it('emits nothing below the materiality bar or for another repository', async () => {
