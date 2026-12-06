@@ -2495,6 +2495,46 @@ describe('checkoutDepsState reads the checkout dependency markers', () => {
     await expect(checkoutDepsState(checkout('pnpm'))).resolves.toBe('installed');
     await expect(checkoutDepsState(checkout('yarn'))).resolves.toBe('installed');
   });
+
+  it('keys freshness on the newest install marker when markers mix', async () => {
+    // `npm ci` then `npm run install:worktree`'s pnpm install leaves both
+    // markers — pnpm does not remove npm's `.package-lock.json`. The newest
+    // marker names the install that owns the tree, so only its lockfile can
+    // prove 'stale': an older leftover marker's fresh lockfile must not mask
+    // a stale current install (the fabricated-fresh verdict this guards),
+    // and a moved lockfile belonging to a non-owner marker must not invent
+    // one either.
+    const backdate = (file: string, msAgo: number) => {
+      const t = new Date(Date.now() - msAgo);
+      utimesSync(file, t, t);
+    };
+    const mixed = (name: string) => {
+      const root = join(dir, name);
+      mkdirSync(join(root, 'node_modules'), { recursive: true });
+      writeFileSync(join(root, 'node_modules', '.package-lock.json'), '{}');
+      writeFileSync(join(root, 'node_modules', '.modules.yaml'), '');
+      return root;
+    };
+    // pnpm installed last (.modules.yaml newest) and pnpm-lock.yaml moved
+    // past it — 'stale' even though the older npm marker's lockfile is fresh.
+    const pnpmOwns = mixed('co-mixed-pnpm');
+    backdate(join(pnpmOwns, 'node_modules', '.package-lock.json'), 120_000);
+    backdate(join(pnpmOwns, 'node_modules', '.modules.yaml'), 60_000);
+    writeFileSync(join(pnpmOwns, 'package-lock.json'), '{}');
+    backdate(join(pnpmOwns, 'package-lock.json'), 130_000);
+    writeFileSync(join(pnpmOwns, 'pnpm-lock.yaml'), '{}');
+    await expect(checkoutDepsState(pnpmOwns)).resolves.toBe('stale');
+    // npm installed last (.package-lock.json newest) — a pnpm-lock.yaml
+    // that moved past the leftover .modules.yaml is not the owner's
+    // manifest, so the fresh package-lock.json keeps 'installed'.
+    const npmOwns = mixed('co-mixed-npm');
+    backdate(join(npmOwns, 'node_modules', '.modules.yaml'), 120_000);
+    backdate(join(npmOwns, 'node_modules', '.package-lock.json'), 60_000);
+    writeFileSync(join(npmOwns, 'pnpm-lock.yaml'), '{}');
+    writeFileSync(join(npmOwns, 'package-lock.json'), '{}');
+    backdate(join(npmOwns, 'package-lock.json'), 90_000);
+    await expect(checkoutDepsState(npmOwns)).resolves.toBe('installed');
+  });
 });
 
 describe('contributorCheckout projects the elsewhere hint only on an absent verdict', () => {
