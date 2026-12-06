@@ -1602,6 +1602,7 @@
 /test/router-handoff-outcomes.test.ts @masonwyatt23
 /test/router-hint-block-outcomes.test.ts @masonwyatt23
 /test/router-lane-outcomes.test.ts @masonwyatt23
+/test/router-lane-override-outcomes.test.ts @masonwyatt23
 /test/router-launch-cost-outcomes.test.ts @masonwyatt23
 /test/router-launch-failure-outcomes.test.ts @masonwyatt23
 /test/router-launch-posture-outcomes.test.ts @masonwyatt23
