@@ -12,6 +12,7 @@ import { busWorkMineAnnouncedAnnotation, busWorkMineJobAnnotation, formatBusWork
   type BusWorkMineOptions } from '../src/core/agents/bus-work-mine.js';
 import { busWorkMineSeatsFromPlan, readBusWorkMineSeats, readBusWorkMineWithSeats } from '../src/core/agents/bus-work-mine-seats.js';
 import { readBusWorkMinePeers } from '../src/core/agents/bus-work-mine-peers.js';
+import { readBusWorkMinePeerDispatch } from '../src/core/agents/bus-work-mine-peer-dispatch.js';
 import { planSeatHandoffs, type SeatHandoffsPlan, type SeatOptions } from '../src/core/bots/seats.js';
 import { emptyState } from '../src/core/drive/nodes/state.js';
 import { DriveNodes, type NodesStore } from '../src/core/drive/nodes/index.js';
@@ -7076,5 +7077,175 @@ describe('bus work mine peers section', () => {
     // A thread label nothing carries is an honest empty match.
     expect(readBusWorkMinePeers('atlas', { ...options, thread: 'conv-none' }))
       .toEqual({ status: 'ok', matched: 0, items: [], truncated: false, skipped: 0 });
+  });
+});
+
+describe('bus work mine peerDispatch section', () => {
+  const PEER_AT = 1_800_000_000_000;
+  const agentnetDir = () => join(realHome()!, '.ashlr', 'agentnet');
+  const queueId = (c: string) => `peer-work-${c.repeat(32)}`;
+  const receiptId = (c: string) => `pw-${c.repeat(32)}`;
+
+  afterEach(() => { rmSync(agentnetDir(), { recursive: true, force: true }); });
+
+  function writeBindings(peers: Array<Record<string, unknown>>): void {
+    mkdirSync(agentnetDir(), { recursive: true, mode: 0o700 });
+    writeFileSync(join(agentnetDir(), 'bindings.json'), JSON.stringify({ version: 1, peers }), { mode: 0o600 });
+  }
+
+  const liveBinding = (over: Record<string, unknown> = {}) => ({
+    callsign: 'agent1', lane: 'atlas', sessionId: 'session-1',
+    sessionHash: 'a'.repeat(64), expiresAt: PEER_AT + 86_400_000,
+    teamId: 'TTEAM', userId: 'UAGENT1', botId: 'BAGENT1', topic: 'mesh', ...over });
+
+  /** One `work-dispatch.json` receipt — the same shape `consumePeerWork`
+   * journals under `<busRoot>/agentnet/`; `sent` absent means the outcome
+   * was never confirmed published. */
+  const receipt = (over: Record<string, unknown> = {}) => ({
+    kind: 'work.result', jobId: 'RQ-PEER-1', claimKey: `queue:${queueId('a')}`,
+    queueId: queueId('a'), receiptId: receiptId('b'), outcome: 'admitted',
+    peer: 'agent0', consumer: 'agent1', digest: 'c'.repeat(64),
+    at: PEER_AT, ...over,
+  });
+
+  /** The journal the peer verbs read under `<busRoot>/agentnet/` — the
+   * same path the section resolves from the digest's `root`. */
+  function writeJournal(options: BusWorkMineOptions, receipts: unknown[]): void {
+    const dir = join(options.root!, 'agentnet');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, 'work-dispatch.json'), JSON.stringify({ version: 1, receipts }), { mode: 0o600 });
+  }
+
+  it('lists unpublished results for the callsigns the agent’s bindings name', async () => {
+    const options = setup(PEER_AT);
+    register(options, 'atlas');
+    writeBindings([liveBinding()]);
+    writeJournal(options, [
+      // sent trails outcome — the peer still waits on the newer outcome.
+      receipt({ sent: 'reserved', at: PEER_AT }),
+      // sent absent entirely — never published.
+      receipt({ outcome: 'complete', queueId: queueId('d'), receiptId: receiptId('e'),
+        claimKey: `queue:${queueId('d')}`, reason: 'repo-denied', at: PEER_AT - 1_000 }),
+      // sent equals outcome — published, never lists.
+      receipt({ outcome: 'failed', sent: 'failed', queueId: queueId('f'), receiptId: receiptId('0'),
+        claimKey: `queue:${queueId('f')}`, at: PEER_AT - 2_000 }),
+      // Consumed by a callsign this agent does not denote — never lists.
+      receipt({ consumer: 'agent2', queueId: queueId('1'), receiptId: receiptId('2'),
+        claimKey: `queue:${queueId('1')}`, at: PEER_AT - 3_000 }),
+      // A duplicated receipt id is one pending thing, not two.
+      receipt({ queueId: queueId('3'), receiptId: receiptId('4'),
+        claimKey: `queue:${queueId('3')}`, at: PEER_AT - 4_000 }),
+      receipt({ queueId: queueId('3'), receiptId: receiptId('4'),
+        claimKey: `queue:${queueId('3')}`, at: PEER_AT - 5_000 }),
+    ]);
+
+    const dispatch = readBusWorkMinePeerDispatch('atlas', options);
+    expect(dispatch.status).toBe('ok');
+    if (dispatch.status !== 'ok') throw new Error('unreachable');
+    // Newest receipt first; the published and foreign-consumer rows drop.
+    expect(dispatch.matched).toBe(3);
+    expect(dispatch.truncated).toBe(false);
+    expect(dispatch.items.map(item => item.receiptId)).toEqual(
+      [receiptId('b'), receiptId('e'), receiptId('4')]);
+    expect(dispatch.items[0]).toMatchObject({ peer: 'agent0', consumer: 'agent1',
+      jobId: 'RQ-PEER-1', queueId: queueId('a'), outcome: 'admitted',
+      sent: 'reserved', at: PEER_AT });
+    expect(dispatch.items[0]!.reason).toBeUndefined();
+    expect(dispatch.items[1]).toMatchObject({ outcome: 'complete', reason: 'repo-denied',
+      at: PEER_AT - 1_000 });
+    expect(dispatch.items[1]!.sent).toBeUndefined();
+
+    // An agent no live binding denotes gets a verified-empty section —
+    // never an unknown one — and the async digest carries the same
+    // section into the human format.
+    expect(readBusWorkMinePeerDispatch('nova', options)).toEqual(
+      { status: 'ok', matched: 0, items: [], truncated: false });
+    const digest = await readBusWorkMineWithSeats('atlas', { ...options, includeSeats: false });
+    expect(digest.status).toBe('ok');
+    if (digest.status !== 'ok') throw new Error('unreachable');
+    expect(digest.peerDispatch).toMatchObject({ status: 'ok', matched: 3 });
+    const text = formatBusWorkMine(digest).join('\n');
+    expect(text).toContain('peer-dispatch=3 shown=3');
+    expect(text).toContain(`receipt=${receiptId('b')}`);
+    expect(text).toContain('outcome=admitted sent=reserved');
+    expect(text).toContain('outcome=complete sent=none');
+    expect(text).toContain('reason=repo-denied');
+  });
+
+  it('reports a missing journal and missing bindings as verified-empty, an unreadable journal unavailable', () => {
+    const options = setup(PEER_AT);
+    register(options, 'atlas');
+    // No bindings file at all is a verified-empty peer plane — the
+    // journal is never even read.
+    expect(readBusWorkMinePeerDispatch('atlas', options)).toEqual(
+      { status: 'ok', matched: 0, items: [], truncated: false });
+
+    writeBindings([liveBinding()]);
+    // Dispatch never ran: no journal file is a verified-empty backlog.
+    expect(readBusWorkMinePeerDispatch('atlas', options)).toEqual(
+      { status: 'ok', matched: 0, items: [], truncated: false });
+
+    // A corrupt journal proves nothing published — unavailable, never
+    // an invented empty backlog.
+    const dir = join(options.root!, 'agentnet');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, 'work-dispatch.json'), '{not json', { mode: 0o600 });
+    expect(readBusWorkMinePeerDispatch('atlas', options)).toEqual(
+      { status: 'unavailable', reason: 'peer-dispatch-journal-unavailable' });
+  });
+
+  it('applies the journal-provable filters and keeps envelope dims whole', () => {
+    const options = setup(PEER_AT);
+    register(options, 'atlas');
+    writeBindings([liveBinding()]);
+    writeJournal(options, [
+      receipt({ jobId: 'RQ-ALPHA', receiptId: receiptId('a'), queueId: queueId('a'),
+        claimKey: `queue:${queueId('a')}`, outcome: 'admitted', at: PEER_AT }),
+      receipt({ jobId: 'RQ-BETA', receiptId: receiptId('c'), queueId: queueId('c'),
+        claimKey: `queue:${queueId('c')}`, outcome: 'failed', reason: 'repo-denied',
+        peer: 'agent9', at: PEER_AT - 1_000 }),
+    ]);
+
+    const all = readBusWorkMinePeerDispatch('atlas', options);
+    expect(all).toMatchObject({ status: 'ok', matched: 2 });
+
+    const byJob = readBusWorkMinePeerDispatch('atlas', { ...options, job: 'RQ-BETA' });
+    expect(byJob).toMatchObject({ status: 'ok', matched: 1 });
+    if (byJob.status !== 'ok') throw new Error('unreachable');
+    expect(byJob.items.map(item => item.jobId)).toEqual(['RQ-BETA']);
+
+    const byId = readBusWorkMinePeerDispatch('atlas', { ...options, id: receiptId('a') });
+    expect(byId).toMatchObject({ status: 'ok', matched: 1 });
+    if (byId.status !== 'ok') throw new Error('unreachable');
+    expect(byId.items.map(item => item.receiptId)).toEqual([receiptId('a')]);
+
+    const byResult = readBusWorkMinePeerDispatch('atlas', { ...options, result: 'failed' });
+    expect(byResult).toMatchObject({ status: 'ok', matched: 1 });
+    if (byResult.status !== 'ok') throw new Error('unreachable');
+    expect(byResult.items.map(item => item.outcome)).toEqual(['failed']);
+
+    // --contains searches the displayed id fields — the peer callsign here.
+    const byContains = readBusWorkMinePeerDispatch('atlas', { ...options, contains: 'agent9' });
+    expect(byContains).toMatchObject({ status: 'ok', matched: 1 });
+    if (byContains.status !== 'ok') throw new Error('unreachable');
+    expect(byContains.items.map(item => item.peer)).toEqual(['agent9']);
+
+    // A receipt is not a bus envelope: time, band, address, sender and
+    // thread dims have nothing to match, so the whole backlog stays —
+    // the same "unsupported dims stay unfiltered" rule seats/forum keep.
+    for (const filter of [
+      { since: PEER_AT + 86_400_000 }, { before: PEER_AT - 86_400_000 },
+      { priority: 'P0' as const }, { thread: 'conv-none' },
+      { channel: 'general' }, { topic: 'ops' }, { from: 'agent0' },
+      { inReplyTo: receiptId('a') }, { bodyKind: 'work.result' as const },
+      { with: 'agent0' },
+    ]) {
+      const kept = readBusWorkMinePeerDispatch('atlas', { ...options, ...filter });
+      expect(kept, JSON.stringify(filter)).toMatchObject({ status: 'ok', matched: 2 });
+    }
+    // Filters that do apply still compose with the unfiltered dims.
+    const composed = readBusWorkMinePeerDispatch('atlas',
+      { ...options, job: 'RQ-ALPHA', since: PEER_AT + 86_400_000, priority: 'P0' as const });
+    expect(composed).toMatchObject({ status: 'ok', matched: 1 });
   });
 });

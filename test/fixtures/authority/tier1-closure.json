@@ -630,6 +630,7 @@
     "src/core/agents/bus-work-feed.ts",
     "src/core/agents/bus-work-mcp.ts",
     "src/core/agents/bus-work-mine-forum.ts",
+    "src/core/agents/bus-work-mine-peer-dispatch.ts",
     "src/core/agents/bus-work-mine-peers.ts",
     "src/core/agents/bus-work-mine-seats.ts",
     "src/core/agents/bus-work-mine.ts",

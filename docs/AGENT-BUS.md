@@ -2229,6 +2229,51 @@ what the CLI serves); the synchronous `readBusWorkMine` leaves it
 absent — and like `forum` it is not gated by `--no-seats`, the
 admission stores being far cheaper than the seat plan's quota
 evidence.
+The `peerDispatch` section is the digest's window into the unpublished
+peer work results this agent's callsigns still owe — the per-agent
+slice of the backlog the unified inbox's `peer-dispatch` source lists
+fleet-wide and `agents bus status`'s `peerDispatch` probe counts,
+which until now no per-agent surface showed: the proposing peer waits
+on the bus for a `work.result` the private `agentnet/work-dispatch.json`
+journal recorded but never confirmed published. The callsigns are the
+same `busWorkMinePeerCalls` resolution the `peers` section runs — the
+live bindings whose `lane` or `callsign` is one of the agent's labels —
+so an agent denoting no enrolled callsign has a verified-empty section,
+never an unknown one, and the journal resolves under the same bus root
+the peer verbs read (`options.root ?? agentnetPaths().busRoot`). A
+receipt lists while its `sent` trails `outcome` — or was never written
+— the same `sent !== outcome` rule `consumePeerWork`'s publish pass,
+the unified inbox's peer-dispatch source and `peers dispatch --apply`'s
+`r.consumer === consumer.callsign` filter apply, so only a session
+authenticated as the consuming callsign can publish what the section
+shows. Each item carries the `pw-…` receipt id `peers dispatch`
+results report, the proposing `peer` and consuming `consumer`
+callsigns — routing labels, never authenticated identity — the
+peer-announced `jobId`, the local `queueId`, the latest recorded
+`outcome`, the outcome last confirmed published (`sent`, absent when
+the result never posted), the journal `reason` and the receipt
+creation `at` — the first 20 newest receipt `at` first with `matched`
+the true total and receipt ids deduped defensively. The section takes
+only the filters a journal receipt can prove — `job` on `jobId`, `id`
+on the receipt id, `result` on the `WORK_RESULT_OUTCOMES` outcome and
+`contains` on the displayed id fields — while every envelope dim
+(`channel`, `topic`, `from`, `excludeFrom`, `with`, `inReplyTo`,
+`bodyKind`, `thread`, `priority`, `since`, `before`) stays whole: a
+dispatch receipt is not a bus envelope, so it carries no wire band,
+room address, sender label, reply citation, body kind or thread
+label, and its `at` stamps when dispatch journaled the work — not the
+outcome's unjournaled last move — so no boundable pending timestamp
+exists for `since`/`before` to filter on, the same "pending age is
+unknown" rule the unified inbox's peer-dispatch source keeps
+`since: null` under. A missing journal is a verified-empty dispatch
+plane; an unreadable bindings file or journal reports `unavailable`,
+never an invented empty backlog. Like `seats`, `forum` and `peers` the
+section rides the async digest read (`readBusWorkMineWithSeats`, what
+the CLI serves); the synchronous `readBusWorkMine` leaves it absent —
+and like `forum`/`peers` it is not gated by `--no-seats`, the journal
+being one store file far cheaper than the seat plan's quota evidence.
+An unpublished result grants no execution, dispatch, claim or send
+authority — `phm agentnet peers dispatch --apply` owns the publish.
 The `workBoard` section is the digest's window into the coordination
 work board — the same `listWorkBoard`/`classifyWorkItem` projection
 `phm fleet work-board`, `fleet_work_board` and the unified inbox's
@@ -2458,7 +2503,8 @@ citation the digest could prove and a board item's projected fields
 expose none either; forum keeps only commitments whose `jobIds` job
 citation equals it — proposals carry no job citation and never
 match; peers keeps admitted envelopes whose body the `busBodyJobMatch`
-rule accepts. `claimDrift` stays whole: a drift row is a
+rule accepts, and peerDispatch keeps journal receipts whose `jobId`
+equals it. `claimDrift` stays whole: a drift row is a
 claim-store coordinate carrying no job citation the projection exposes
 — the same rule the unified inbox's claim-drift source applies, where
 `--job` never matches — and its `state` verdict describes the agent's
@@ -2502,8 +2548,10 @@ text — never post ids, author/owner labels or channel ids, which keep
 their own fields; peers match the admitted mail's scrubbed summary —
 the shared unclipped `busReadContainsMatch` haystack every other
 bus-envelope section searches, while the item's stored `summary` stays
-display-clipped, so a needle past the clip still lists the mail.
-`channels` is
+display-clipped, so a needle past the clip still lists the mail —
+and peerDispatch receipts match the journaled id fields (peer,
+consumer, job, queue and receipt ids, outcome, last-confirmed-sent
+outcome and reason). `channels` is
 registry context, `sendGate` the outbound gate verdict and `claimDrift`
 rows carry only claim coordinates,
 owner labels and lease stamps — ids and routing labels the contains
@@ -2528,12 +2576,15 @@ match the journal's latest revision `at`, coordination bounds each
 ledger record's own `at`, work-board requests bound `receivedAt` on
 the same inclusive `>=` rule, forum posts bound their `createdAt` on
 the same window, peer mail bounds the envelope receipt, and seats
-stay unfiltered — a pending handoff record's `createdAt` stamps the
-plan read instant, not the held work's age, so no per-record recency
+and peerDispatch receipts stay unfiltered — a pending handoff
+record's `createdAt` stamps the
+plan read instant, not the held work's age, and a dispatch receipt's
+`at` stamps when the work was journaled, not the outcome's
+unjournaled last move, so no per-record recency
 exists to filter on. A pending item older than the
 cutoff is still pending but is not new; `channels`, `sendGate`,
-`claimDrift` and
-`seats` stay
+`claimDrift`,
+`seats` and `peerDispatch` stay
 unfiltered, every count stays the filtered total, the result echoes
 `since` as ISO in JSON and the human header prints it. `--before
 <when>` narrows the whole digest the other way — "what was pending for
@@ -2555,11 +2606,13 @@ same `[since, before)` window, coordination bounding each ledger
 record's own `at` the same way, work-board requests bounding
 `receivedAt` on the same exclusive window, forum posts bounding
 their `createdAt` the same way, and peer mail bounding the envelope
-receipt the same way. `wakes` and `inbox` delegate both bounds to their shared reads —
+receipt the same way; peerDispatch receipts stay unfiltered on the
+same unjournaled-outcome-move rule `--since` keeps. `wakes` and `inbox` delegate both bounds to their shared reads —
 `inbox` matching `receivedAt` and `wakes` the hint's queue time, each the
 same exclusive upper bound every other bus read's `--before` applies —
 so the cutoff reaches them like every other section; `channels`,
-`sendGate`, `claimDrift` and `seats` carry no per-item historical
+`sendGate`, `claimDrift`, `seats` and `peerDispatch` carry no
+per-item historical
 timestamp and
 stay unfiltered under
 every filter, like they do under `--since`.
@@ -2585,8 +2638,9 @@ requests keep those whose envelope reports that band — the same
 `envelope.priority` equality the board read's own `--priority` applies
 inside its bounded scan. Feed jobs,
 announced jobs, the three thread sections, board rows, `channels`,
-`sendGate`, `sessions`, `coordination`, `claimDrift`, `seats`
-and `forum` carry no per-item band in their projections and stay
+`sendGate`, `sessions`, `coordination`, `claimDrift`, `seats`,
+`forum` and `peerDispatch` carry no per-item band in their projections
+and stay
 unfiltered; every count stays the filtered total, the result echoes
 `priority` in JSON and the human header prints it, and a row whose
 band cannot be proven never matches. `--channel <name>` narrows the
@@ -2614,7 +2668,7 @@ show), work-board requests keep those whose `to` carries the
 `group:<name>:` prefix — a request naming no provable `to` never
 listing — `board`, `channels`, `sendGate`, `sessions`, `coordination`,
 `claimDrift`,
-`seats`, `forum` and `peers` carry
+`seats`, `forum`, `peers` and `peerDispatch` carry
 no per-item
 room in
 their projections and stay unfiltered, like they do under
@@ -2651,7 +2705,7 @@ convention the section's own `truncated` flag documents — while
 `inbox`'s `matched:true` read reports the true topic-filtered total
 across the retained store. `board`, `channels`, `sendGate`, `sessions`,
 `coordination`, `claimDrift`,
-`seats`, `forum` and `peers` carry no per-item topic in their projections and stay
+`seats`, `forum`, `peers` and `peerDispatch` carry no per-item topic in their projections and stay
 unfiltered, like they do under `--channel`; every count stays the
 filtered total, the result echoes `topic` in JSON and the human
 header prints it, and a row whose topic cannot be proven never
@@ -2684,8 +2738,9 @@ exact-label rule `phm fleet coordination inbox --from` applies, never
 resolved through the bus registry, work-board requests keep those
 whose `from` label the matcher accepts — a request naming no provable
 `from` never listing — while `sessions` checkpoints,
-`seats` handoff records, `forum` posts, `peers` mail — whose `from`/`to`
-are peer callsigns and mapped topics, never registry agent identities —
+`seats` handoff records, `forum` posts, `peers` mail and
+`peerDispatch` receipts — whose endpoint fields are
+peer callsigns and mapped topics, never registry agent identities —
 `claimDrift` rows, `channels` and
 `sendGate` carry
 no per-record sender in
@@ -2707,10 +2762,11 @@ sender stays listed — board deliveries drop posts whose `sender` resolves
 to the excluded ref while board tasks stay listed — nothing proves
 a task came from the excluded sender — `coordination` drops only
 ledger records whose recorded sender label equals the excluded value
-(proposals carrying no sender stay listed), work-board requests drop
+(proposals and peerDispatch receipts carrying no sender stay listed),
+work-board requests drop
 those whose `from` label resolves to the excluded ref — a request
 naming no provable `from` stays listed — and
-`sessions`/`seats`/`forum`/`peers`/`channels`/`sendGate`/`claimDrift`
+`sessions`/`seats`/`forum`/`peers`/`peerDispatch`/`channels`/`sendGate`/`claimDrift`
 stay
 unfiltered like they do under `--from`. The two compose in the same
 include-then-exclude order every bus read applies — a sender both
@@ -2751,8 +2807,10 @@ requests keep only those whose recorded `from`/`to` endpoints pair
 the agent's own labels with the peer's in either direction — a
 request the agent meets only through a third party or a room names
 no agent↔peer pair and never lists. `sessions`,
-`channels`, `sendGate`, `claimDrift`, `seats`, `forum` and `peers` —
-whose from/to are peer callsigns, never registry agent identities —
+`channels`, `sendGate`, `claimDrift`, `seats`, `forum`, `peers` and
+`peerDispatch` —
+whose endpoint fields are peer callsigns, never registry agent
+identities —
 carry no exchange
 endpoint pair
 in their
@@ -2784,7 +2842,8 @@ envelope's wire id on a `bus.send` hint). `board` reports the
 shared `phm bus board pending` digest whole — that read's own
 `--id` envelope filter is not applied to this section — work-board
 requests keep the item whose envelope id equals it, peers keep
-admitted envelopes whose own wire id equals it, and
+admitted envelopes whose own wire id equals it, peerDispatch keeps
+receipts whose `pw-…` receipt id equals it, and
 `channels`/`sendGate`/`sessions`/`coordination`/`seats`/`forum` carry no
 per-item
 envelope, so all
@@ -2812,7 +2871,7 @@ field, and work-board requests report honestly empty the same way —
 every listed envelope is a request, which by the board's own request
 rule names no `inReplyTo`. Feed jobs, announced jobs, `board` rows,
 `channels`, `sendGate`, `sessions`, `coordination`, `claimDrift`,
-`seats` and `forum`
+`seats`, `forum` and `peerDispatch`
 carry no retained
 body citation in
 their
@@ -2850,7 +2909,8 @@ body reports that kind, the same `busBodyKind` own-field match the
 board read's own `--body-kind` applies inside its bounded scan —
 peers keep admitted envelopes whose body reports that kind —
 while `board`, `channels`, `sendGate`,
-`sessions`, `coordination`, `claimDrift`, `seats` and `forum` carry no
+`sessions`, `coordination`, `claimDrift`, `seats`, `forum` and
+`peerDispatch` carry no
 per-item retained
 body and stay
 whole; a kind
@@ -2882,7 +2942,8 @@ own-field match the board read's own `--result` applies inside its
 bounded scan (the item's own `result` field stays the classifier's
 verified-proof or blocked-dependency evidence, never a wire outcome
 citation) — peers keep admitted envelopes whose body is a
-`work.result` reporting it — while `board`, `channels`, `sendGate`, `sessions`, `coordination`,
+`work.result` reporting it, peerDispatch keeps receipts whose
+journaled `outcome` reports it — while `board`, `channels`, `sendGate`, `sessions`, `coordination`,
 `claimDrift`, `seats` and `forum` carry no per-item
 result evidence
 the digest can
@@ -2913,11 +2974,12 @@ carry no per-item thread label — the feed's citing receipts are strict
 `board` post bodies are `{threadId, text}` records whose `threadId` is
 the shared board's own namespace, never a bus thread label,
 `workBoard` items expose no thread label in the board projection, and
-`channels`/`sendGate`/`sessions`/`coordination`/`claimDrift`/`seats`/`forum`/`peers`
+`channels`/`sendGate`/`sessions`/`coordination`/`claimDrift`/`seats`/`forum`/`peers`/`peerDispatch`
 carry no
 per-item thread
 either — peer `peer.message` bodies carry no v2 thread label the
-digest could prove — so those
+digest could prove and a dispatch receipt carries no thread label at
+all — so those
 sections
 stay unfiltered; a label nothing on the bus carries is an honest empty
 match, every count stays the filtered total, the result echoes `thread`
