@@ -21,7 +21,10 @@
  *
  * The checked lane set is per node: the fleet's five standard lanes plus every
  * community agent-CLI cap the node advertises (`--caps aider`, `goose`, ...),
- * so a community node's lanes are examined instead of ignored. The verdict is
+ * so a community node's lanes are examined instead of ignored. A probe that
+ * finds a community CLI installed adds its lane even when the node never
+ * advertised the cap — installed capacity is honest to show — and that lane
+ * gets a caveat naming the re-join `--caps` step, never a gap. The verdict is
  * scoped to what the node advertised: a missing or unverifiable lane is a gap
  * or unknown only when an advertised cap claims it — a computer is never told
  * to install a lane it did not offer — and a lane whose CLI has no
@@ -190,11 +193,22 @@ const COMMUNITY_LANE_CAPS: ReadonlySet<string> = new Set(COMMUNITY_CLI_CANDIDATE
 /** The lane checks one node gets: the fleet's five standard lanes plus every
  * community agent-CLI cap it advertises, so a node serving aider or goose is
  * checked for that lane instead of the cap going unexamined. caps UNKNOWN
- * means no advertisement is visible, so only the standard lanes apply. */
-function doctorLanesFor(row: NodeRow): string[] {
-  const extra = row.lanes === UNKNOWN ? []
-    : row.lanes.filter(cap => COMMUNITY_LANE_CAPS.has(cap) && !(DOCTOR_LANES as readonly string[]).includes(cap));
-  return [...DOCTOR_LANES, ...extra.sort()];
+ * means no advertisement is visible, so only the standard lanes apply. A probe
+ * that reports a community CLI installed adds its lane too: the binary is
+ * real capacity this computer could serve, and the per-lane verdict below
+ * keeps it a caveat — never a gap — until an advertisement claims it. Remote
+ * probes do not exist yet, so today only this computer's own check adds
+ * lanes. */
+function doctorLanesFor(row: NodeRow, probe: NodeProbeReply | null): string[] {
+  const standard = new Set<string>(DOCTOR_LANES);
+  const extra = new Set(row.lanes === UNKNOWN ? []
+    : row.lanes.filter(cap => COMMUNITY_LANE_CAPS.has(cap) && !standard.has(cap)));
+  if (probe !== null) {
+    for (const cap of COMMUNITY_LANE_CAPS) {
+      if (!standard.has(cap) && probe.lanes[cap]?.installed === true) extra.add(cap);
+    }
+  }
+  return [...DOCTOR_LANES, ...[...extra].sort()];
 }
 
 function laneStatus(lane: string, probe: NodeProbeReply | null, caps: string[] | Unknown): LaneCheck {
@@ -268,7 +282,7 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
     // For an unjoined computer that state line is the same enrollment command
     // the membership line above prints, so the generic form would only repeat it.
     if (row.stateCode === 'not-running' && row.joined) note(gaps, `${row.name}: ${row.state}`);
-    const lanes = doctorLanesFor(row).map(lane => laneStatus(lane, probe, row.reachable === false ? UNKNOWN : row.lanes));
+    const lanes = doctorLanesFor(row, probe).map(lane => laneStatus(lane, probe, row.reachable === false ? UNKNOWN : row.lanes));
     // This computer with no node records has the same unseen advertisement a
     // memberless peer does — a first join, or a rejoin after leave removed
     // the record, is the step that changes the answer and the state line
@@ -294,6 +308,11 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
         // opaque: the no-records advertisement reason is the membership
         // line above, not a per-lane finding — the lane row still carries it.
         if (c.advertised && c.reason && !opaque) note(unknowns, `${row.name}: ${c.reason}`);
+        // A probe-found community CLI the node never advertised is installed
+        // capacity sitting idle: name the re-join --caps step that claims it,
+        // the same hint a signed-out unadvertised lane already gets.
+        else if (!c.advertised && COMMUNITY_LANE_CAPS.has(c.lane) && probe?.lanes[c.lane]?.installed === true)
+          note(caveats, `${row.name}: ${c.lane} is installed but not advertised — re-join naming it in --caps to serve ${c.lane} jobs`);
       } else if (c.unverifiedSignIn === true) {
         note(caveats, `${row.name}: ${c.lane} is installed and advertised, but Phantom has no sign-in check for it — sign-in is unverified`);
       } else if (!c.advertised) {

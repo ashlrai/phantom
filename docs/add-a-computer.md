@@ -239,6 +239,10 @@ a community node is not told to install lanes it never claimed, an installed
 CLI with no Phantom sign-in check (a community harness, `devin`, `gemini`)
 reads ready on its advertised cap with the unverified sign-in kept as a
 caveat, and `caveat:` lines name ready or signed-out lanes left unadvertised.
+On this computer the probe also lists any community agent CLI it finds
+installed even when the node never advertised the cap — real capacity a
+re-join naming it in `--caps` could claim; once joined it prints as a
+`caveat:` line, never a gap.
 A computer that never joined the pool gets the enrollment command as its one
 fix line instead of per-check unknowns. This computer before its first join —
 or after `phm node leave` removed its record — is the same: it has advertised
