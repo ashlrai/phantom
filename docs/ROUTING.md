@@ -1614,6 +1614,64 @@ at fifteen cells, the cap only bounds a pathological ledger or
 future band growth); the block covers the whole retained window,
 not just the `--limit` page, and stays empty when no retained
 outcome carried a recorded probe figure.
+The report's `review_loads` block is the same rollup for the
+standing pull request's newest recorded Devin review-gate
+observation: `foldReviewLoadOutcomes`
+(`src/core/router/review-load-outcomes.ts`) tallies every
+retained-window outcome per recorded (state, findings-cohort)
+cell — the `v:1` review-signals.jsonl rows the merge autopilot's
+`fleetDevinReview` gate journals once per observation, joined as
+`review_load` through the job's standing PR claim under the same
+review-signal ledger health (`review_signal_state`/
+`review_signal_truncated`) the cross_review join shares. The
+vocabulary is closed at four cells: `refused`/`not_fetched` (the
+gate declined — its contract never reads findings, so the band
+is `not_fetched`, distinct from a failed fetch), `triggered`/
+`clean` (the fetch recorded zero devin-bot items),
+`triggered`/`findings` (the fetch recorded one or more) and
+`triggered`/`unknown` (the fetch failed — `findingsCount` null,
+the producer's own unknown-stays-null verdict). Each cell
+reports jobs, resolved, held and reverted merges, the
+held-merge rate, CI first-pass rate, mean `cost_usd`, mean
+`wall_s`, the recorded empty-finish verdict and
+`findings_known`/`findings_mean` — the exact mean recorded
+devin-bot item count over its own coverage (clean and findings
+members carry it for every job; the fetch-failed and refused
+cohorts for none — a coverage count and mean pair, never a
+rate). This is the review-load verdict no other surface shows:
+the per-job `review_load=` label prints the whole observation
+(`state,findings:N,sampled:M@at`) but never aggregates it; the
+`phm devin signals` report rolls the raw journal per producer
+tuple and per repository without joining realized job outcomes;
+the weight fold tallies the load only as per-(work_class, lane)
+group evidence (`review_load_known` coverage and the
+`review_load` {triggered, refused, findings_mean} diagnostic) —
+a proposal diagnostic that sees only jobs carrying a work_class
+or lane join; and the sibling `cross_reviews` block scores the
+independent cross-model VERDICT, a different producer's answer
+for the same PRs. So whether a PR whose newest gate observation
+fired clean merges and passes CI at the same rate one whose
+observation drew recorded findings does — and how the refused
+and fetch-failed cohorts yield — had no aggregate answer. The
+observation describes the standing PR's newest gate call pinned
+to one head at or before the standing merge or close verdict,
+not necessarily the attempt that produced the outcome, and a
+`refused` row never splits by its unrecorded
+DevinPrReviewReason — `merge_rate` is the recorded cohort's
+realized yield, correlation never a causal claim that the review
+load caused the outcome. `sampled` (the bounded item-body sample,
+≤20 and always `min(count, 20)` on a successful fetch) adds
+nothing the count does not already say and never tallies.
+Outcomes whose `review_load` stayed unrecorded — no claimed PR,
+no qualifying observation, an unread or cut review-signal tail —
+join no cell: the untallied remainder is the unobserved cohort,
+never guessed onto a cell. Cells sort by jobs descending then
+state then band and cap at `REVIEW_LOAD_OUTCOMES_MAX_CELLS` (8 —
+the vocabulary is closed at four cells, the cap only bounds a
+pathological ledger or future vocabulary growth); the block
+covers the whole retained window, not just the `--limit` page,
+and stays empty when no retained outcome's standing PR claim
+carried a recorded review-gate observation.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
