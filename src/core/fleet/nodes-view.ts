@@ -202,13 +202,19 @@ interface Machine { name: string; isSelf: boolean; reachable: boolean | Unknown;
 
 /** The standalone rejoin for this computer's own expired session, from its newest record.
  * With no record it is a first join, which needs no --node: join defaults the id to the hostname.
- * A record restores the last advertised profile — owners, caps and slots — through the same
- * hint a session-expired fix prints, so the suggested rejoin never silently downgrades the node.
+ * A record restores the last advertised profile — owners, caps and the durable
+ * `--slots` bound (slotsBound, the join/rejoin profile state) — through the same
+ * hint a session-expired fix prints, so the suggested rejoin never silently
+ * downgrades the node. The record's effective `slots` stays out: measured
+ * capacity beats write it (a hold reports 0), and restoring it would pin a
+ * transient sample as if the operator had chosen the bound — the same rule
+ * nodeProfile's projection and every other rejoin hint follows.
  * Every form ends in --watch: a bare join's session dies 30 s after its last beat, so the
  * command that restores "Phantom running" must also hold the session live. */
 function standaloneRejoin(records: NodeRecord[]): string {
   const rec = [...records].sort((a, b) => b.heartbeatAt - a.heartbeatAt)[0];
-  return rec ? joinHintCommand(rec.nodeId, rec, { watch: true }) : 'phm node join --owner <scope> --watch';
+  return rec ? joinHintCommand(rec.nodeId, { owners: rec.owners, caps: rec.caps, slots: rec.slotsBound }, { watch: true })
+    : 'phm node join --owner <scope> --watch';
 }
 
 /** The lane view of a record's advertised caps. `phm-<version>` is the

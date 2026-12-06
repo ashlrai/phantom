@@ -4,10 +4,14 @@ import { cmdNodeSelfUpdate } from '../src/cli/node-self-update.js';
 import type { NodeView } from '../src/core/drive/nodes/index.js';
 
 // planNodeSelfUpdate reads only nodeId/live/caps/slots, but the CLI dep hands
-// back full NodeViews, so the fixture carries every required field.
-const node = (nodeId: string, caps: string[], slots?: number): NodeView => ({
+// back full NodeViews, so the fixture carries every required field. `slots`
+// is the effective bound measured beats can move; `slotsBound` is the durable
+// join/rejoin --slots a profile-restoring hint may print.
+const node = (nodeId: string, caps: string[], slots?: number, slotsBound?: number): NodeView => ({
   nodeId, live: true, caps, owners: ['ashlr'], lanes: [], usage: null, auth: 'unknown',
-  heartbeatAt: 0, expiresAt: 0, ...(slots === undefined ? {} : { slots }),
+  heartbeatAt: 0, expiresAt: 0,
+  ...(slots === undefined ? {} : { slots }),
+  ...(slotsBound === undefined ? {} : { slotsBound }),
 });
 
 describe('node phm version reporting and drift plan', () => {
@@ -195,17 +199,28 @@ describe('phm node self-update', () => {
     vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
     vi.spyOn(console, 'error').mockImplementation((s: string) => { out.push(s); });
     const nodesFn = vi.fn(async () => [
-      { ...node('n1', ['codex', 'phm-3.30.20'], 4), session: 7 },
+      { ...node('n1', ['codex', 'phm-3.30.20'], 4, 4), session: 7 },
       node('n2', ['phm-3.30.20']),
+      // slots:0 is the effective bound a measured hold zeroed; the durable
+      // slotsBound is what the rejoin restores — never the pinned zero.
+      node('n3', ['codex', 'phm-3.30.20'], 0, 4),
+      // slots:6 is only what an accepted capacity sample measured on an
+      // unbounded join: no slotsBound, so the rejoin omits --slots rather
+      // than pin the sample as the operator's bound.
+      node('n4', ['codex', 'phm-3.30.20'], 6),
     ]);
     const code = await cmdNodeSelfUpdate(['--owner', 'ashlr'], { nodes: nodesFn, localVersion: () => '3.30.34', topology: 'standalone' });
     expect(code).toBe(0);
     const text = out.join('\n');
     // joinHintCommand restores the advertised profile — owners, caps minus the
-    // version stamp join re-derives, and the slot bound — with the standalone
-    // --watch keep-alive; the live node's leave names its session.
+    // version stamp join re-derives, and the durable slot bound — with the
+    // standalone --watch keep-alive; the live node's leave names its session.
     expect(text).toContain('phm node join --node n1 --owner ashlr --caps codex --slots 4 --watch');
     expect(text).toContain('phm node leave --node n1 --session 7');
+    expect(text).toContain('phm node join --node n3 --owner ashlr --caps codex --slots 4 --watch');
+    expect(text).toContain('phm node join --node n4 --owner ashlr --caps codex --watch');
+    expect(text).not.toContain('phm node join --node n4 --owner ashlr --caps codex --slots 6 --watch');
+    expect(text).not.toContain('phm node join --node n3 --owner ashlr --caps codex --slots 0 --watch');
     // n2 advertises only the version stamp: no work caps or slots to restore.
     expect(text).toContain('phm node join --node n2 --owner ashlr --watch');
     expect(text).not.toContain('reuses its stored profile');

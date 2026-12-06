@@ -353,8 +353,8 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
     // slotsBound — the bound the operator advertised — never the effective
     // `slots` a measured hold may have zeroed, so a held node's rejoin does
     // not pin `--slots 0` (the rule joinHintCommand's slotsBound caller
-    // follows).
-    const slots = n.slotsBound ?? n.slots;
+    // follows; nodeProfile projects the same field the same way).
+    const slots = n.slotsBound;
     const recovery = !sessionLive
       ? joinHintCommand(n.nodeId, { owners: n.owners, caps: n.caps,
           ...(slots === undefined ? {} : { slots }) }, { watch: true })

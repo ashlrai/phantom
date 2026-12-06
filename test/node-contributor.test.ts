@@ -566,6 +566,33 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
     expect(out.find(n => n.nodeId === 'live-box')).not.toHaveProperty('recovery');
   });
 
+  it('never pins a measured slot sample into the recovery rejoin', () => {
+    // An unbounded join (no --slots, so no slotsBound) whose beats only
+    // self-measured carries the sample in the effective `slots` — 0 under a
+    // memory-pressure hold, a measured count otherwise. The recovery command
+    // is profile-restoring: printing `--slots <sample>` would make checkedProfile
+    // write it back as the durable bound, holding the node at the sample's
+    // number (the hold's zero included) after rejoin. The hint omits --slots,
+    // matching nodeProfile's projection exactly; the row still reports the
+    // effective slots and held verdict honestly.
+    const out = contributorLocalNodes(state([
+      { nodeId: 'held-unbounded', session: 2, heartbeatAt: 0, expiresAt: 500,
+        owners: ['mason'], caps: ['build'], slots: 0,
+        capacity: { hostId: 'held-unbounded', sampledAtMs: 400, ramBytes: 8 * 1024 ** 3, slots: 0, held: 'memory-pressure' } },
+      { nodeId: 'measured-unbounded', session: 3, heartbeatAt: 0, expiresAt: 500,
+        owners: ['mason'], caps: ['build'], slots: 6,
+        capacity: { hostId: 'measured-unbounded', sampledAtMs: 400, ramBytes: 32 * 1024 ** 3, slots: 6, held: null } },
+    ], 400_000));
+    expect(out.find(n => n.nodeId === 'held-unbounded')).toMatchObject({
+      sessionLive: false, slots: 0, held: 'memory-pressure',
+      recovery: 'phm node join --node held-unbounded --owner mason --caps build --watch',
+    });
+    expect(out.find(n => n.nodeId === 'measured-unbounded')).toMatchObject({
+      sessionLive: false, slots: 6, held: null,
+      recovery: 'phm node join --node measured-unbounded --owner mason --caps build --watch',
+    });
+  });
+
   it('carries the advertised bound, measured hold and auth verdict a beat recorded', () => {
     const out = contributorLocalNodes(state([
       { nodeId: 'held-box', session: 3, heartbeatAt: 900, expiresAt: 2_000, owners: ['mason'],

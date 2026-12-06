@@ -73,13 +73,20 @@ export interface SelfUpdatePlan {
  * the build they joined under — there is no witness ordering to preserve. */
 export type SelfUpdateTopology = 'pool' | 'standalone';
 
-interface ViewedNode { nodeId: string; live: boolean; caps: string[]; slots?: number; owners?: string[]; session?: number }
+interface ViewedNode { nodeId: string; live: boolean; caps: string[]; slots?: number; slotsBound?: number; owners?: string[]; session?: number }
 
 /** The advertised-profile fields a rejoin hint restores — the same pieces
  * `phm node join` takes. Injected rather than imported because the canonical
  * formatter (joinHintCommand) lives in commands.ts, which already imports
  * this module for isVersionCap; a direct import would cycle. */
-export interface SelfUpdateRejoinNode { nodeId: string; owners?: string[]; caps: string[]; slots?: number }
+export interface SelfUpdateRejoinNode { nodeId: string; owners?: string[]; caps: string[]; slots?: number;
+  /** The durable join/rejoin `--slots` bound (`NodeView.slotsBound`) — the
+   * only slot value a profile-restoring rejoin may print. `slots` is the
+   * effective bound measured beats can zero on a hold; absent `slotsBound`
+   * means the node never advertised one, so the hint omits `--slots` rather
+   * than pin a transient measurement. Producers that cannot prove the bound
+   * (an older pool primary's status reply) leave it absent. */
+  slotsBound?: number }
 
 export interface SelfUpdateOptions {
   /** Renders the profile-restoring `phm node join` command for one drifted

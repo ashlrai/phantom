@@ -3543,7 +3543,15 @@ intersection of the node's owner scopes and the caller's requested scopes
 that carry no cap, auth or decline fence — the same eligibility count `beat`'s
 `open` and an empty `pull` report, independent of the node's own liveness. A
 pool witness's jobs claim through the pool worker rather than `phm node pull`,
-so the field stays absent there exactly as `beat` omits `open`.
+so the field stays absent there exactly as `beat` omits `open`. A status
+`NodeView` carries both slot readings: `slots`, the effective admission
+bound measured beats can move (a capacity hold reports 0), and `slotsBound`,
+the durable `--slots` the join or last rejoin advertised — the same
+projection `nodeProfile` applies, present only when the record carries one.
+Profile-restoring rejoin hints (`phm node status`/`list`, `phm nodes`,
+`phm node contributor status`, `phm node self-update`, the lanes refresh
+reports) print `slotsBound`, never the measured `slots`, so a transient
+sample is never pinned as the operator's bound.
 `DriveNodes.rejoin(nodeId, profile)` is the standalone watch keep-alive's
 session-expired recovery: in one transaction it adopts the live record's
 current session (never replacing a newer join's profile), replaces an expired

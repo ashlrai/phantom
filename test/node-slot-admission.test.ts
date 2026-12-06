@@ -331,4 +331,35 @@ describe('node slot admission', () => {
     expect(nodes.view(['mason']).nodes[0]?.capacity).toBeUndefined();
     expect(nodes.view(['mason']).nodes[0]?.slots).toBe(3);
   });
+
+  it('projects the durable slotsBound beside the effective slots a hold can zero', () => {
+    const { nodes } = fixture();
+    // A join --slots 4 advertises the bound: the view carries it as slotsBound
+    // while slots stays the effective admission bound.
+    const bounded = executeNodeFleet('join', ['--node', 'bounded', '--owner', 'mason', '--slots', '4'], nodes);
+    const boundedSession = String(bounded['session']);
+    expect(nodes.view(['mason']).nodes.find(n => n.nodeId === 'bounded'))
+      .toMatchObject({ slots: 4, slotsBound: 4 });
+    // A measured hold zeroes the effective bound; slotsBound keeps the
+    // operator's number — the value every rejoin hint restores.
+    executeNodeFleet('beat', ['--node', 'bounded', '--session', boundedSession, '--capacity',
+      JSON.stringify({ hostId: 'bounded', ramBytes: 17179869184, slots: 0, held: 'memory-pressure', sampledAtMs: 1000 })], nodes);
+    expect(nodes.view(['mason']).nodes.find(n => n.nodeId === 'bounded'))
+      .toMatchObject({ slots: 0, slotsBound: 4 });
+    // An unbounded join whose beats only self-measure carries the sample in
+    // slots and no slotsBound at all — a rejoin hint must not read the sample
+    // as an advertised bound.
+    const open = executeNodeFleet('join', ['--node', 'open', '--owner', 'mason'], nodes);
+    const openSession = String(open['session']);
+    executeNodeFleet('beat', ['--node', 'open', '--session', openSession, '--capacity',
+      JSON.stringify({ hostId: 'open', ramBytes: 34359738368, slots: 6, held: null, sampledAtMs: 1000 })], nodes);
+    const openView = nodes.view(['mason']).nodes.find(n => n.nodeId === 'open');
+    expect(openView?.slots).toBe(6);
+    expect(openView).not.toHaveProperty('slotsBound');
+    // A per-beat --slots is likewise never durable: it moves slots only.
+    executeNodeFleet('beat', ['--node', 'open', '--session', openSession, '--slots', '2'], nodes);
+    const beatView = nodes.view(['mason']).nodes.find(n => n.nodeId === 'open');
+    expect(beatView?.slots).toBe(2);
+    expect(beatView).not.toHaveProperty('slotsBound');
+  });
 });
