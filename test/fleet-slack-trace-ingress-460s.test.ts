@@ -155,10 +155,10 @@ describe('fleet slack-trace requires durable ingress for success (460s)', () => 
     expect(JSON.parse(lines[0]!).rows[0]).toMatchObject({ ingress: 'failed', outcome: 'bus-failed' });
   });
 
-  it('keeps an unknown-ingress row with no stored send UNANSWERED, and a legacy row without identity unverified', async () => {
+  it('keeps an unknown-ingress row with no stored send UNCERTAIN, and a legacy row without identity unverified', async () => {
     const deps = fixture([{ messageTs: MESSAGE_A, at: AT_A }]);
     const { lines } = await run(['--thread', THREAD, '--json'], deps);
-    expect(JSON.parse(lines[0]!).rows[0]).toMatchObject({ ingress: 'unknown', outcome: 'unanswered' });
+    expect(JSON.parse(lines[0]!).rows[0]).toMatchObject({ ingress: 'unknown', outcome: 'uncertain' });
     // Same fixture, journal row rewritten without the request id.
     const path = slackJournalPath(deps.runsDir);
     writeFileSync(path, readFileSync(path, 'utf8').replace(/"requestId":"[a-f0-9]{64}",?/, '').replace(/,}/, '}'));
