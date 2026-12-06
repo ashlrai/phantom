@@ -1396,6 +1396,60 @@ at eighteen, the cap only bounds pathological growth); the
 block covers the whole retained window, not just the
 `--limit` page, and stays empty when no retained outcome
 carried a recorded phase duration.
+The report's `launch_postures` block is the same rollup for the
+dispatching host's recorded memory posture at the job's last
+launch: `foldLaunchPostureOutcomes`
+(`src/core/router/launch-posture-outcomes.ts`) tallies every
+retained-window outcome per recorded (signal, band) pair — the
+standing `launch_mem_free_pct`/`launch_swap_gb` pair the outcome
+fold keeps newest-launch-wins from dispatchd's `launch` receipts —
+banded on the fold's fixed ladders: `mem_free_pct`, the macOS
+`memory_pressure` free percentage recorded inside [0, 100], in
+headroom-first quintiles `pct_80_100`, `pct_60_80`, `pct_40_60`,
+`pct_20_40`, `pct_0_20` so the ladder runs calm to pressured, and
+`swap_gb`, the `vm.swapusage` used figure recorded non-negative,
+in low-debt-first steps `gb_0_1`, `gb_1_4`, `gb_4_16`,
+`gb_16_64`, `gb_64_plus` running the same direction. Each cell
+reports jobs, resolved, held and reverted merges, the
+held-merge rate, CI first-pass rate, mean `cost_usd`, mean
+`wall_s`, the recorded empty-finish verdict and
+`posture_mean`/`posture_known` — the exact in-band mean of the
+cell's own signal figure (percentage points for `mem_free_pct`,
+gigabytes for `swap_gb`, the unit riding the `signal` column) —
+each rate and mean over its own stated denominator, and
+`posture_known` equals `jobs` inside a cell by construction. An
+outcome joins a cell once per signal whose standing figure is
+non-null — up to two cells per outcome — so the untallied
+remainder per signal is the no-recorded-posture cohort: jobs
+whose last launch row recorded no usable reading for it — never
+launched through dispatchd on this host, off-host lanes, batched
+members, launches whose `mem()` readings came back unmeasured —
+never guessed onto a band. This is the launch-pressure
+dose-response verdict no other surface shows: the pair appears
+on no per-job line at all, the weight fold never reads it, the
+sibling `pool_*` triple records host readings only at
+throttle-detection time on detected jobs — a different evidence
+family — and the admission gate's memory-pressure and
+swap-growth thresholds (dispatchd's per-tick `mem()` decisions)
+act with no outcome evidence behind them, so whether jobs
+launched while the host was memory-pressured or carrying swap
+debt merge, pass CI first time and finish cheap and fast at the
+same rate jobs launched into headroom had had no aggregate
+answer. Two honesty bounds ride every cell: the posture
+describes the dispatching host, not the executor — off-host
+lanes record a posture that does not describe where the work
+ran, so consumers judge per lane — and it is tick-correlated
+host-level evidence, every launch in a tick sharing that tick's
+reading, so cell members are cohorts of same-tick launches, not
+independent per-job samples. Cells present signal by signal —
+`mem_free_pct` then `swap_gb`, the pair's declaration order —
+each ladder calm to pressured, and cap at
+`LAUNCH_POSTURE_OUTCOMES_MAX_CELLS` (16 — the vocabulary is the
+closed ten-cell pair of ladders, the cap only bounds a
+pathological ledger or future band growth); the block covers the
+whole retained window, not just the `--limit` page, and stays
+empty when no retained outcome carried a recorded posture
+figure.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
