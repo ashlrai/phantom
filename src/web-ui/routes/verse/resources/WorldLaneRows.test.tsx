@@ -1,7 +1,7 @@
 /**
  * The live lane list paints mapped rows and leaves unknown forecasts unlabeled.
  */
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WorldLaneRows } from './WorldLaneRows.js';
 
@@ -114,6 +114,7 @@ describe('WorldLaneRows', () => {
     render(<WorldLaneRows expanded now={NOW} snapshot={{
       sensors: { lanes: [{ lane: 'dot', used: field(15, 'stale'), remaining: field(85, 'stale') }] },
     }} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Show \d+ lanes with no usage reading yet$/ }));
     const dot = screen.getByRole('button', { name: /Dot:/ });
     expect(dot).toHaveAttribute('data-freshness', 'stale');
     expect(dot).toHaveTextContent('stale · 20m ago');
@@ -161,8 +162,46 @@ describe('WorldLaneRows', () => {
 
   it('keeps the unknown gauge in the collapsed rail so every lane still has a meter', () => {
     render(<WorldLaneRows expanded={false} now={NOW} snapshot={{ sensors: { lanes: [] } }} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Show \d+ lanes with no usage reading yet$/ }));
     const missing = screen.getByRole('button', { name: /Cursor cloud: usage unknown/ });
     expect(within(missing).getByRole('meter')).toHaveAttribute('data-unread');
     expect(missing).toHaveTextContent('?');
+  });
+
+  it('folds lanes with no reading behind one +N control in the collapsed rail, under a Usage caption', () => {
+    render(<WorldLaneRows expanded={false} now={NOW} snapshot={{
+      sensors: { lanes: [{ lane: 'claude-max', used: field(40), remaining: field(60), unit: field('percent') }] },
+    }} />);
+    expect(screen.getByText('Usage')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Claude subscription/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Cursor cloud: usage unknown/ })).toBeNull();
+    const toggle = screen.getByRole('button', { name: /^Show (\d+) lanes with no usage reading yet$/ });
+    const count = Number(/Show (\d+)/.exec(toggle.getAttribute('aria-label') ?? '')![1]);
+    expect(count).toBeGreaterThan(0);
+    expect(toggle).toHaveTextContent(`+${count}`);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(toggle);
+    expect(screen.getByRole('button', { name: /Cursor cloud: usage unknown/ })).toBeInTheDocument();
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveAccessibleName(`Hide ${count} lanes with no usage reading yet`);
+
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('button', { name: /Cursor cloud: usage unknown/ })).toBeNull();
+  });
+
+  it('folds unmeasured pool allowances into the same +N, keeping measured pools visible', () => {
+    const pool = (lane: string, label: string, measured: boolean) => ({ lane, label,
+      used: measured ? 62 : null, limit: measured ? 100 : null, left: measured ? 38 : null, unit: 'percent', usedPct: measured ? 62 : null,
+      resetAt: null, resetsInHours: null, windowStart: null, measuredAt: measured ? RECENT : null, ageSeconds: measured ? 120 : null,
+      freshness: measured ? 'live' : 'unknown', posture: 'balanced', postureReason: null, costClass: 'included',
+      projectedUnusedPct: null, history: null, reason: null, devin: null });
+    render(<WorldLaneRows expanded={false} now={NOW} snapshot={{ sensors: { lanes: [] },
+      resourcePools: [pool('claude', 'Claude pool', true), pool('agy', 'Antigravity pool', false)] }} />);
+    const pools = () => screen.queryByRole('list', { name: 'Resource pool' });
+    expect(within(pools()!).getAllByRole('listitem').map((li) => li.getAttribute('title')?.split(':')[0])).toEqual(['Claude pool']);
+    const toggle = screen.getByRole('button', { name: /^Show \d+ lanes with no usage reading yet$/ });
+    fireEvent.click(toggle);
+    expect(within(pools()!).getAllByRole('listitem').map((li) => li.getAttribute('title')?.split(':')[0])).toEqual(['Claude pool', 'Antigravity pool']);
   });
 });
