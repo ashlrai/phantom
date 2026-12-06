@@ -1739,6 +1739,79 @@ describe('unknown-outcome resolution', () => {
     expect(out).not.toContain('cross_reviews=');
     expect(out).toContain('cross-review coverage: cross-review.jsonl missing; no review verdicts joined');
   });
+
+  it('tallies joined review-load observations inside the unknown cohort without resolving them', async () => {
+    // The Devin review-gate observation join is review-load context like
+    // the cross-review join: the standing PR's newest recorded observation
+    // says how much automated review the head attracted while the merge
+    // verdict stayed unrecorded. A review observation is not a merge
+    // verdict, so every joined job stays in the unresolved remainder and
+    // weight math is untouched; a null findings count (the fetch failed)
+    // is unknown, never a zero.
+    const claim = (job: string, pr: number | null): object =>
+      event(job, 'alpha', 'code', 'VERIFIED',
+        pr === null ? {} : { pr_url: `https://github.com/ashlrai/phantom/pull/${pr}` });
+    writeLedger([
+      ...merged(20),
+      claim('synthetic-rlu-0', 400), claim('synthetic-rlu-1', 401),
+      claim('synthetic-rlu-2', 402), claim('synthetic-rlu-3', 403),
+      claim('synthetic-rlu-4', null),
+      claim('synthetic-rlu-5', 405),   // claimed PR with no recorded observation
+    ]);
+    writeReviewSignals([
+      reviewSignal(400, { findingsCount: 2, findingsSampled: 2 }),
+      reviewSignal(401, { findingsCount: 4, findingsSampled: 4 }),
+      reviewSignal(402, { state: 'refused', reason: 'quota-exhausted', findingsCount: null, findingsSampled: 0 }),
+      reviewSignal(403, { findingsCount: null, findingsSampled: 0 }),  // fetch failed: findings unknown
+      reviewSignal(999),               // no outcome claims PR 999: joins nothing
+      'not json',                      // malformed rows never count
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report).toMatchObject({
+      review_signal_state: 'read', review_signal_truncated: false,
+      known_outcomes: 20, unknown_outcomes: 6,
+      unknown_review_loads: 4,
+      unknown_review_load_states: [
+        { state: 'triggered', jobs: 3 },
+        { state: 'refused', jobs: 1 },
+      ],
+      // Findings cover only the two observations that recorded a count:
+      // the refused gate and the failed fetch stay out of the mean.
+      unknown_review_load_findings_sum: 6,
+      unknown_review_load_findings_known: 2,
+      // Review observations never resolve the merge question: all six
+      // unmerged unknowns stay unresolved however the gate ruled.
+      unknown_unresolved: 6,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('review_loads=4(triggered:3,refused:1,findings:3)');
+    expect(out).toContain('unresolved=6');
+    expect(out).toContain('review_signal=read');
+  });
+
+  it('reports unknown_review_loads null when the review-signal ledger was not read', async () => {
+    // No review-signals.jsonl: observation coverage is unknown, so all
+    // four tallies are null — never an empty list claiming no review-gate
+    // activity was recorded.
+    writeLedger([
+      ...merged(20),
+      event('synthetic-rlu-open', 'alpha', 'code', 'VERIFIED',
+        { pr_url: 'https://github.com/ashlrai/phantom/pull/500' }),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report).toMatchObject({
+      status: 'proposed', review_signal_state: 'missing', review_signal_truncated: false,
+      unknown_review_loads: null,
+      unknown_review_load_states: null,
+      unknown_review_load_findings_sum: null,
+      unknown_review_load_findings_known: null,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).not.toContain('review_loads=');
+    expect(out).toContain('review-signal coverage: review-signals.jsonl missing; no review-load observations joined');
+  });
 });
 
 describe('session-handoff advisory evidence', () => {
