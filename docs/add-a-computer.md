@@ -198,7 +198,9 @@ join time, so enabling `local-lanes.json` after joining (or disabling it
 after) needs a `phm node leave` + `phm node join` refresh, which the command
 names as copy-paste commands — and, when the plan produces caps but no live
 node record exists (a first run, or nodes that all expired), the `phm node
-join` that would carry them (`joins` under `--json`). See
+join` that would carry them. Under `--json` the per-node mismatches are the
+`nodes` array (each entry's `leave`/`join` pair is the refresh) and the
+coverage joins are `joins`. See
 [OMLX-SMALL-MACS.md](OMLX-SMALL-MACS.md).
 
 ## Verify and stay live
@@ -467,7 +469,25 @@ pass silently; when no checkout version exists to compare — a global
 install outside a clone — the verdict adds `published`, the latest
 @ashlr/phantom release on registry.npmjs.org, and `publishedDrift`, this
 build's drift against it, so the same stale-install read still answers),
-`localNodes`, `installedClis`, `localLanes`/`localLaneInit` (the
+`localNodes` (one entry per node record this machine's registry holds —
+live or expired, sorted by node id; each carries `nodeId`, `owners`,
+`lanes` (the advertised caps minus the `phm-<version>` build marker),
+`session`, `sessionLive` (the session is within its TTL), `routingLive`
+(the heartbeat is fresh enough for the router to send work), `openJobs`
+(routable jobs waiting for the node) and `running` (its live claims), and
+— present only when the read has something to say — `slots` (the
+effective advertised slot count), `held` (the capacity hold reason, e.g.
+`disk-pressure`), `auth` (the gh-auth verdict the last join or beat
+reported), `phmVersion` (the build the node advertised at join) with
+`drift` (`behind`/`ahead` against the running build, attached only on a
+confirmed different build), `unverifiedCaps` (advertised caps with no
+agent binary at an allowlisted install path), `signedOutLanes`
+(provider lanes whose provider CLI now reads `signed-out`),
+`localLaneState` (`differs`/`stale` when the advertised local-model caps
+no longer match the current lane plan) and `recovery` (the command that
+restores routing — the profile-restoring rejoin for an expired session,
+`beat --watch` for a stale heartbeat — absent on a routing-live node)),
+`installedClis`, `localLanes`/`localLaneInit` (the
 local-model lane state — the sign-in-free compute path a bare join
 merges omlx caps from: `localLaneInit` names `phm node lanes --init`
 on a supported machine with no local-lanes.json yet, and
