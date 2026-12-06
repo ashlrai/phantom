@@ -12,6 +12,9 @@ import {
 } from '../src/cli/fleet-lane-share.js';
 
 const SECRET = 'status-file-secret-do-not-print';
+const TICK = '2026-11-24T14:00:00.000Z';
+/** Sixty seconds after TICK: inside the two-minute freshness window. */
+const TEST_NOW = Date.parse('2026-11-24T14:01:00.000Z');
 const dirs: string[] = [];
 
 afterEach(async () => {
@@ -21,8 +24,8 @@ afterEach(async () => {
 
 const lane = (running: number, target: number, queued: number) => ({ running, target, queued, held: false, note: SECRET });
 
-function status(patch: { cap?: number; reason?: string | null; lanes?: Record<string, unknown> } = {}) {
-  return {
+function status(patch: { cap?: number; reason?: string | null; lanes?: Record<string, unknown>; last_tick?: string | null } = {}) {
+  const doc: Record<string, unknown> = {
     schema: 'dispatchd.status.v1',
     unrelated: SECRET,
     admission: {
@@ -35,6 +38,8 @@ function status(patch: { cap?: number; reason?: string | null; lanes?: Record<st
     },
     lanes: patch.lanes ?? {},
   };
+  if (patch.last_tick !== null) doc.last_tick = patch.last_tick ?? TICK;
+  return doc;
 }
 
 async function fixture(contents: unknown) {
@@ -47,10 +52,10 @@ async function fixture(contents: unknown) {
   return { path, text, reader };
 }
 
-async function run(contents: unknown, args: string[]) {
+async function run(contents: unknown, args: string[], now = TEST_NOW) {
   const file = await fixture(contents);
   const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-  const code = await cmdFleetLaneShare(args, file.reader);
+  const code = await cmdFleetLaneShare(args, file.reader, now);
   expect(file.reader).toHaveBeenCalledExactlyOnceWith(join(homedir(), '.ashlr-runs', 'queue', 'status.json'));
   expect(await readFile(file.path, 'utf8')).toBe(file.text);
   const printed = String(output.mock.calls[0]?.[0] ?? '');
@@ -164,6 +169,15 @@ describe('explainFleetLaneShare', () => {
       expect(() => explainFleetLaneShare(status({ lanes: { codex: bad } }))).toThrow('Invalid hold');
     }
   });
+
+  it('reports snapshot freshness against the evaluation clock, unknown without one', () => {
+    const doc = status({ lanes: { codex: lane(0, 4, 3) } });
+    expect(explainFleetLaneShare(doc, TEST_NOW)).toMatchObject({ statusAsOf: TICK, statusFresh: true });
+    expect(explainFleetLaneShare(doc, TEST_NOW + 120_001)).toMatchObject({ statusAsOf: TICK, statusFresh: false });
+    expect(explainFleetLaneShare(doc)).toMatchObject({ statusAsOf: TICK, statusFresh: null });
+    expect(explainFleetLaneShare(status({ last_tick: 'soon', lanes: {} }), TEST_NOW))
+      .toMatchObject({ statusAsOf: null, statusFresh: false });
+  });
 });
 
 describe('ashlr fleet lane-share', () => {
@@ -235,6 +249,8 @@ describe('ashlr fleet lane-share', () => {
         { lane: 'codex', running: 0, target: 4, queued: 15, mark: 'starved', starvedAtCap: true },
         { lane: 'devin', running: 2, target: 2, queued: 1, mark: 'full', starvedAtCap: false },
       ],
+      statusAsOf: TICK,
+      statusFresh: true,
     });
   });
 
@@ -244,6 +260,54 @@ describe('ashlr fleet lane-share', () => {
     expect(JSON.parse(printed)).toMatchObject({ status: 'ok', fleet: { running: 0, cap: 18 }, lanes: [] });
     const plain = await run(status({}), []);
     expect(plain.printed).toBe('fleet: 0 running of cap 18');
+  });
+
+  it('flags a stale dispatcher tick, keeps the last published counts and exits 2', async () => {
+    const stale = '2026-11-24T13:00:00.000Z';
+    const { code, printed } = await run(status({
+      last_tick: stale,
+      reason: 'at_cap running 18 >= cap 18',
+      lanes: { codex: lane(0, 4, 12) },
+    }), []);
+    expect(code).toBe(2);
+    expect(printed).toBe([
+      'codex: 0 of 4 running, 12 queued starved',
+      'fleet: 0 running of cap 18',
+      'red: codex starved while the admission reason starts with at_cap',
+      `Status snapshot is stale: last dispatcher tick ${stale}; counts above are the last published state, not live.`,
+    ].join('\n'));
+    const json = await run(status({
+      last_tick: stale,
+      reason: 'at_cap running 18 >= cap 18',
+      lanes: { codex: lane(0, 4, 12) },
+    }), ['--json']);
+    expect(json.code).toBe(2);
+    const view = JSON.parse(json.printed);
+    expect(view.status).toBe('red');
+    expect(view.statusAsOf).toBe(stale);
+    expect(view.statusFresh).toBe(false);
+  });
+
+  it('treats a missing or unparseable last_tick as unknown age and exits 2', async () => {
+    const missing = await run(status({ last_tick: null, lanes: { codex: lane(0, 4, 3) } }), []);
+    expect(missing.code).toBe(2);
+    expect(missing.printed).toContain('Status snapshot age unknown: status.json has no readable last_tick; counts above are the last published state.');
+    const bad = await run(status({ last_tick: 'not a tick', lanes: { codex: lane(0, 4, 3) } }), ['--json']);
+    expect(bad.code).toBe(2);
+    const view = JSON.parse(bad.printed);
+    expect(view.statusAsOf).toBeNull();
+    expect(view.statusFresh).toBe(false);
+  });
+
+  it('rejects a future last_tick and holds the freshness boundary at two minutes', async () => {
+    const future = await run(status({ last_tick: '2026-11-24T14:02:00.000Z', lanes: { codex: lane(0, 4, 3) } }), []);
+    expect(future.code).toBe(2);
+    const edge = new Date(TEST_NOW - 120_000).toISOString();
+    const fresh = await run(status({ last_tick: edge, lanes: { codex: lane(0, 4, 3) } }), []);
+    expect(fresh.code).toBe(0);
+    expect(fresh.printed).not.toContain('Status snapshot');
+    const over = await run(status({ last_tick: new Date(TEST_NOW - 120_001).toISOString(), lanes: { codex: lane(0, 4, 3) } }), []);
+    expect(over.code).toBe(2);
   });
 
   it('keeps every line plain when a lane name carries control characters', async () => {

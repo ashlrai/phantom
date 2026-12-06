@@ -8,6 +8,8 @@ import { sanitizePublicJson } from '../core/util/public-json.js';
 export const FLEET_LANE_SHARE_SCHEMA = 'fleet.lane-share.v1';
 /** A lane with none running is marked starved once it has this many jobs queued. */
 export const FLEET_LANE_SHARE_STARVED_QUEUED = 10;
+/** Same freshness window `phm fleet unfed`, `phm fleet starved` and `phm fleet launchable` apply to status.json's last_tick. */
+const STATUS_FRESH_MS = 120_000;
 
 export type FleetLaneShareMark = 'starved' | 'full';
 export type FleetLaneShareStatus = 'ok' | 'red';
@@ -30,6 +32,14 @@ export interface FleetLaneShareView {
   fleet: { running: number; cap: number };
   admissionReason: string | null;
   lanes: FleetLaneShareLane[];
+  /** status.json's `last_tick` as ISO-8601, or null when absent or unparseable. */
+  statusAsOf: string | null;
+  /**
+   * Whether the snapshot is fresh enough to describe now: `last_tick` parses,
+   * is not in the future, and is within STATUS_FRESH_MS of the evaluation
+   * clock; null when the caller supplies no clock (freshness unknown).
+   */
+  statusFresh: boolean | null;
 }
 
 export type FleetLaneShareReader = (path: string) => Promise<string>;
@@ -37,7 +47,7 @@ export type FleetLaneShareReader = (path: string) => Promise<string>;
 const USAGE = `Usage: ashlr fleet lane-share [--json]
 Read queue/status.json and print each lane's share of the fleet: one line per lane with running of target and queued, then fleet running against the admission cap. Read-only.
 A lane is marked starved when it has ${FLEET_LANE_SHARE_STARVED_QUEUED} or more queued, none running, launch room above zero and no hold — a lane the controller shed to a zero launch target or an operator held is parked, not starved; full when its running equals a positive launch target (the configured target tightened by the controller's effective_target shed); starved wins when both are true.
-Exits 1 when a lane is starved while the admission reason starts with at_cap (queued work parked because the whole fleet is full). Missing, unreadable or invalid status exits 2.
+Exits 1 when a lane is starved while the admission reason starts with at_cap (queued work parked because the whole fleet is full). The verdict needs a fresh status.json: last_tick must parse, not be in the future, and be within two minutes of now — the same freshness rule fleet starved applies. Missing, unreadable, invalid or stale status exits 2, and --json carries statusAsOf and statusFresh.
 Related: ashlr fleet admission, ashlr fleet trim.`;
 
 const COMMAND = 'phm fleet lane-share';
@@ -85,8 +95,12 @@ export function laneMark(running: number, target: number, queued: number, held =
 }
 
 /** Project only the fields the share view needs. Never copies the rest of the status file. */
-export function explainFleetLaneShare(value: unknown): FleetLaneShareView {
+export function explainFleetLaneShare(value: unknown, now?: number): FleetLaneShareView {
   const status = record(value);
+  const tickMs = typeof status.last_tick === 'string' ? Date.parse(status.last_tick) : NaN;
+  const statusAsOf = Number.isFinite(tickMs) ? new Date(tickMs).toISOString() : null;
+  const statusFresh = now === undefined || !Number.isFinite(now) ? null
+    : status.schema === 'dispatchd.status.v1' && Number.isFinite(tickMs) && now >= tickMs && now - tickMs <= STATUS_FRESH_MS;
   const admission = record(status.admission);
   const cap = count(admission.cap);
   const reason = admitReason(admission.reason);
@@ -111,6 +125,8 @@ export function explainFleetLaneShare(value: unknown): FleetLaneShareView {
     fleet: { running: lanes.reduce((sum, lane) => sum + lane.running, 0), cap },
     admissionReason: reason,
     lanes,
+    statusAsOf,
+    statusFresh,
   };
 }
 
@@ -120,6 +136,11 @@ function formatFleetLaneShare(view: FleetLaneShareView): string {
   lines.push(`fleet: ${view.fleet.running} running of cap ${view.fleet.cap}`);
   const starved = view.lanes.filter(lane => lane.starvedAtCap).map(lane => lane.lane);
   if (starved.length > 0) lines.push(`red: ${starved.join(', ')} starved while the admission reason starts with at_cap`);
+  if (view.statusFresh === false) {
+    lines.push(view.statusAsOf === null
+      ? 'Status snapshot age unknown: status.json has no readable last_tick; counts above are the last published state.'
+      : `Status snapshot is stale: last dispatcher tick ${view.statusAsOf}; counts above are the last published state, not live.`);
+  }
   return lines.join('\n');
 }
 
@@ -127,6 +148,7 @@ function formatFleetLaneShare(view: FleetLaneShareView): string {
 export async function cmdFleetLaneShare(
   args: string[],
   reader: FleetLaneShareReader = path => readFile(path, 'utf8'),
+  now: number = Date.now(),
 ): Promise<number> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
     console.log(USAGE);
@@ -140,7 +162,7 @@ export async function cmdFleetLaneShare(
   // Same classified read fleet starved and unfed serve: the whole report is
   // this one file, so a failure names the probed path and the no-fleet fix.
   const result = await readQueueStatusReport(statusPath, reader, status =>
-    sanitizePublicJson(explainFleetLaneShare(status)) as FleetLaneShareView);
+    sanitizePublicJson(explainFleetLaneShare(status, now)) as FleetLaneShareView);
   if (!result.ok) {
     const error = queueStatusFailureMessage(COMMAND, statusPath, result.failure);
     console.log(args.includes('--json') ? JSON.stringify({ schema: FLEET_LANE_SHARE_SCHEMA, readOnly: true, error }) : error);
@@ -148,5 +170,9 @@ export async function cmdFleetLaneShare(
   }
   const view = result.report;
   console.log(args.includes('--json') ? JSON.stringify(view) : formatFleetLaneShare(view));
+  // A stale or untimestamped snapshot cannot support a live verdict: the
+  // counts above are the dispatcher's last published state, so exit 2 the
+  // same way `fleet starved` and `fleet unfed` do.
+  if (view.statusFresh !== true) return 2;
   return view.status === 'red' ? 1 : 0;
 }
