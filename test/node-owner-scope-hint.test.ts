@@ -366,11 +366,16 @@ describe('unrouted-job join fixes carry --watch on the standalone path', () => {
     for (const verb of ['status', 'list'] as const) {
       const out = runNodeFleet(verb, parseNodeFleetFlags(verb, ['--owner', 'acme,ops']), nodes, () => 'unknown', { rejoinWatch: true });
       expect(fixOf(out, 'j1'), verb).toContain('phm node join --owner acme --watch');
-      // The caps fix ends in its concrete rejoin — profile and slot bound
-      // preserved — so it carries --watch too.
-      expect(fixOf(out, 'j2'), verb).toBe("No node owned by 'ops' advertises every required cap (build). On box, rejoin with: phm node join --node box --owner ops --caps build --slots 0 --watch");
-      // The capacity fix names no join command, so it is never rewritten.
-      expect(fixOf(out, 'j3'), verb).toBe("Nodes owned by 'ops' advertise zero job slots. Raise the advertised bound — pass --slots on join or beat — or wait for the node's own capacity measurement to report free slots again.");
+      // The caps fix ends in its concrete rejoin — the declared profile,
+      // slot bound included when the join set one — so it carries --watch
+      // too. This node's zero came from a beat, not a --slots 0 join, so the
+      // rejoin carries no --slots: printing the live zero would pin a
+      // transient bound the next measured beat would have re-derived.
+      expect(fixOf(out, 'j2'), verb).toBe("No node owned by 'ops' advertises every required cap (build). On box, rejoin with: phm node join --node box --owner ops --caps build --watch");
+      // The capacity fix names no join command, so it is never rewritten —
+      // and a beat-advertised zero gets the per-beat remedy, not the
+      // declared-bound one.
+      expect(fixOf(out, 'j3'), verb).toBe("Nodes owned by 'ops' advertise zero job slots. The zero came from the node's beats, not a --slots 0 it joined with — a measured hold the capacity sample cannot express (cpu or host-slot pressure) sends --slots 0 every keep-alive pass, and a deliberate beat --slots 0 records identically. Wait for the node's own capacity measurement to report free slots again — the next measured beat re-derives the advertised slots, so --slots on one beat or a rejoin changes only the bound that measurement then applies.");
     }
   });
 

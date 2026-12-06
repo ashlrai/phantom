@@ -159,10 +159,14 @@ function ghAuthNote(requires: string[], pooled: boolean): string {
  * cap is called out separately, because no `--caps` list can advertise a build
  * the node does not run. A gh-required job also carries ghAuthNote: the
  * rejoin advertises the cap but cannot supply the machine's gh login, so the
- * fix names that follow-up up front. Every inlined value comes from a
- * parseState-validated record, so the command is paste-safe. The fix ends in
- * the join command, so the standalone path's routesWithJoinWatch adds
- * --watch exactly as it does for the owner fix. */
+ * fix names that follow-up up front. The slot bound carried is slotsBound —
+ * the --slots the join declared — never the effective `slots` a measured
+ * hold or a beat-level --slots zeroed: printing the live number would pin a
+ * transient or measured zero as the new durable bound on rejoin, the same
+ * rule nodeProfile and the contributor recovery hint follow. Every inlined
+ * value comes from a parseState-validated record, so the command is
+ * paste-safe. The fix ends in the join command, so the standalone path's
+ * routesWithJoinWatch adds --watch exactly as it does for the owner fix. */
 function capsRejoinFix(job: QueueJobV1, candidates: NodeRecord[], pooled: boolean): string {
   const requires = job.requires ?? [];
   const needsGh = requires.includes('gh');
@@ -178,7 +182,7 @@ function capsRejoinFix(job: QueueJobV1, candidates: NodeRecord[], pooled: boolea
     ...requires.filter(c => !isVersionCap(c))])];
   const owners = best.owners?.join(',') ?? job.owner!;
   const capsArg = caps.length ? ` --caps ${caps.join(',')}` : '';
-  const slots = best.slots === undefined ? '' : ` --slots ${best.slots}`;
+  const slots = best.slotsBound === undefined ? '' : ` --slots ${best.slotsBound}`;
   const rejoin = `phm node join --node ${best.nodeId} --owner ${owners}${capsArg}${slots}`;
   // The caveat precedes the command so the fix still ends in the join — the
   // shape routesWithJoinWatch rewrites with --watch on the standalone path.
@@ -277,13 +281,16 @@ export function nodeCapacityView(state: NodesState | null, now: number) {
 }
 
 /** Why a node's capacity refuses work: 'full' is a measured bound with no
- * room left, 'held' is a measured capacity hold, 'zero' is an advertised
- * bound of zero with nothing running — a declared --slots 0 or a hold the
- * capacity sample cannot express, never an exhausted count — and 'unknown'
- * is capacity evidence the router cannot see — a missing, stale,
- * future-dated or conflicting sample, or an unattributed live claim that
- * makes every host's load uncertain. Unknown is never reported as full. */
-type CapacityBlock = 'full' | 'held' | 'unknown' | 'zero';
+ * room left, 'held' is a measured capacity hold, 'zero' is a declared
+ * --slots 0 join bound with nothing running — durable profile state a
+ * measured beat never lifts — 'zero-reported' is a zero the beats
+ * advertised without one (a hold the capacity sample cannot express, a
+ * manual beat --slots 0, or a measured zero-slot sample), per-beat evidence
+ * the next measurement re-derives — and 'unknown' is capacity evidence the
+ * router cannot see — a missing, stale, future-dated or conflicting
+ * sample, or an unattributed live claim that makes every host's load
+ * uncertain. Unknown is never reported as full. */
+type CapacityBlock = 'full' | 'held' | 'unknown' | 'zero' | 'zero-reported';
 
 /** Plain words for the measured holds a capacity sample can carry (isNodeCapacity). */
 const HELD_WORDS: Record<string, string> = {
@@ -296,22 +303,25 @@ const HELD_WORDS: Record<string, string> = {
 /** The capacity fix names what actually blocks. A measured-full host keeps
  * the original sentence; a measured hold names the hold; a zero advertised
  * bound with nothing running names the bound itself — no running work can
- * free a slot that was never opened — and unmeasured capacity says the free
- * slots are unknown — not zero — and names the beat that re-measures them,
- * instead of claiming the slots are gone. */
+ * free a slot that was never opened — splitting a declared --slots 0 (only
+ * a rejoin lifts it) from a beat-advertised zero (the next measurement
+ * re-derives it) — and unmeasured capacity says the free slots are unknown
+ * — not zero — and names the beat that re-measures them, instead of
+ * claiming the slots are gone. */
 function capacityFix(owner: string, blocks: ReadonlySet<CapacityBlock>, held: ReadonlySet<string>): string {
-  if (!blocks.has('held') && !blocks.has('unknown') && !blocks.has('zero')) {
+  if (!blocks.has('held') && !blocks.has('unknown') && !blocks.has('zero') && !blocks.has('zero-reported')) {
     return `Nodes owned by '${owner}' have no free job slots. Wait for work to finish or capacity to recover.`;
   }
   const heldList = [...held].sort().map(h => HELD_WORDS[h] ?? h).join(', ') || 'a measured hold';
   const clauses: string[] = [];
   if (blocks.has('full')) clauses.push('have no free job slots');
-  if (blocks.has('zero')) clauses.push('advertise zero job slots');
+  if (blocks.has('zero') || blocks.has('zero-reported')) clauses.push('advertise zero job slots');
   if (blocks.has('held')) clauses.push(`are held by measured capacity (${heldList})`);
   if (blocks.has('unknown')) clauses.push('have not reported fresh measured capacity — free slots are unknown, not zero');
   const remedies: string[] = [];
   if (blocks.has('full') || blocks.has('held')) remedies.push('Wait for running work to finish or the measured hold to clear.');
-  if (blocks.has('zero')) remedies.push('Raise the advertised bound — pass --slots on join or beat — or wait for the node\'s own capacity measurement to report free slots again.');
+  if (blocks.has('zero')) remedies.push('The zero is the --slots 0 bound the node joined with — every measured beat re-applies it, so it never lifts on its own. Leave and rejoin with --slots N to raise the bound; a beat --slots N holds only until the next measured beat re-applies it.');
+  if (blocks.has('zero-reported')) remedies.push('The zero came from the node\'s beats, not a --slots 0 it joined with — a measured hold the capacity sample cannot express (cpu or host-slot pressure) sends --slots 0 every keep-alive pass, and a deliberate beat --slots 0 records identically. Wait for the node\'s own capacity measurement to report free slots again — the next measured beat re-derives the advertised slots, so --slots on one beat or a rejoin changes only the bound that measurement then applies.');
   if (blocks.has('unknown')) remedies.push('Keep \'phm node beat --watch\' running — it re-measures capacity each pass — or pass --capacity "$(phm node measure)" on each beat so free slots are measured.');
   return `Nodes owned by '${owner}' ${clauses.join('; ')}. ${remedies.join(' ')}`;
 }
@@ -419,12 +429,16 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
         // watch's hold as a declared bound for most of every beat interval.
         // A positive bound with live claims — or a zero bound still holding
         // claims — is genuinely full. A zero bound with no claims at all and
-        // no measured hold is the advertised admission bound itself (a
-        // declared --slots 0, or a hold the sample cannot express), so no
-        // running work will free a slot.
+        // no measured hold is the advertised admission bound itself, so no
+        // running work will free a slot — but the two kinds of zero get
+        // different fixes: slotsBound 0 is the --slots 0 the join declared
+        // (durable until a rejoin), while any other zero is what the beats
+        // advertised — the keep-alive's --slots 0 for a hold the sample
+        // cannot express, a manual beat --slots 0, or a measured zero-slot
+        // sample — which the next measurement re-derives.
         const held = node.slots === 0 ? node.capacity?.held ?? undefined : undefined;
         if (held) { capacityBlocks.add('held'); heldWhys.add(held); }
-        else if (claims.get(node.nodeId) === 0) capacityBlocks.add('zero');
+        else if (claims.get(node.nodeId) === 0) capacityBlocks.add(node.slotsBound === 0 ? 'zero' : 'zero-reported');
         else capacityBlocks.add('full');
         continue;
       }

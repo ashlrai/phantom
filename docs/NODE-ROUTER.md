@@ -530,7 +530,9 @@ once it beats, their fix prints `phm node beat --node <id> --session <n>
 Every error ends with a fix. A job with no taker is shown by `phm node plan`
 with the reason: no live node in that owner (join one), no node advertising the
 caps (the fix names the in-scope node missing the fewest and prints its
-profile-preserving rejoin with the missing caps added — the same command
+profile-preserving rejoin with the missing caps added — the slot bound it
+carries is the durable `--slots` the join declared, never the effective
+count a measured hold or beat-level `--slots` moved — the same command
 `status`/`list` annotate on the pending job, `--watch` included on the
 standalone path), no measured free slot, or no node with a local `gh` login
 (`gh auth login`,
@@ -557,9 +559,15 @@ measured-full host says it has no free job slots; a measured hold names the
 hold the node's last capacity sample reported (memory or disk pressure,
 unmeasured) — the same last-measured verdict its beat replies, an empty
 pull and `phm nodes` carry, which a watch re-measures every pass; a node whose advertised bound is
-zero while nothing runs on it says it advertises zero job slots and points at
-raising the bound (`--slots` on join or beat) or a fresh capacity measurement
-reporting free slots again —
+zero while nothing runs on it says it advertises zero job slots and splits
+the remedy by what the zero is: a `--slots 0` the join declared is durable
+profile state measured beats re-apply every pass, so the fix names the
+leave-and-rejoin that raises it (a beat `--slots` holds only until the
+next measured beat); a zero the beats advertised — the keep-alive's
+`--slots 0` for a hold the sample cannot express, a manual `beat --slots 0`,
+or a measured zero-slot sample — is per-beat evidence the next measurement
+re-derives, so the fix points at a fresh capacity measurement reporting
+free slots again —
 never "wait for work to finish", since no running work can free a slot that
 was never opened; and capacity the router cannot see — a missing, stale,
 future-dated or conflicting sample, or an unattributed live claim — reads
