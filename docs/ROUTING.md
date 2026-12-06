@@ -1672,6 +1672,51 @@ pathological ledger or future vocabulary growth); the block
 covers the whole retained window, not just the `--limit` page,
 and stays empty when no retained outcome's standing PR claim
 carried a recorded review-gate observation.
+The report's `costs` block is the same rollup for the recorded
+per-job cost figures: `foldCostOutcomes`
+(`src/core/router/cost-outcomes.ts`) tallies every retained-window
+outcome per recorded (signal, band) pair — the outcome's standing
+`cost_usd` (a jobs-row cost field, the api-spend.jsonl join or the
+reward row's `cost.costUsd`), `tokens_total` (the finish row's
+recorded usage total), `acus` (the Devin lane's billed ACU spend)
+and `pool_pct_used` (the reward-signals ledger's
+`cost.pctUsedDelta` subscription-pool percentage points) — banded
+on each signal's fixed roughly-quadrupling ladder running cheap
+to steep: dollars `usd_0_1` … `usd_16_64` then `usd_64_plus`,
+tokens `tok_0_250k` … `tok_4m_16m` then `tok_16m_plus`, ACU
+`acu_0_2` … `acu_32_128` then `acu_128_plus`, pool points
+`pct_0_1` … `pct_16_64` then `pct_64_plus` (the figure's bounded
+[0, 100] tail). Each cell reports jobs, resolved, held and
+reverted merges, the held-merge rate, CI first-pass rate, mean
+`cost_usd`, mean `wall_s`, the recorded empty-finish verdict,
+`figure_known`/`figure_mean` — the exact in-band mean of the
+cell's own signal figure, the unit riding the signal column —
+and nothing else: the four units describe different billing
+evidence and are never summed, averaged or compared as one
+number. This is the per-band cost verdict no other surface
+shows: `phm router outcomes` prints the four cost labels per job
+but no aggregate; the weight fold reads the figures only as
+per-(work_class, lane) group means inside its evidence and
+unknown-cohort diagnostics; every sibling tally reports
+`cost_usd_mean` as a dependent measure — cost as an outcome,
+never cost as the signal under test; and the launch-cost block
+bands the first-minute process/CPU probe, a different evidence
+family from the per-job spend totals this block bands. Whether
+expensive, token-heavy, ACU-burning or pool-draining jobs merge,
+pass CI first time and finish cheap and fast at the same rate
+cheap ones did — and which recorded unit's bands separate held
+merges from reverted ones — had had no aggregate answer. An
+outcome joins one cell per recorded figure, so the same job can
+feed up to four cells across the four units; a null figure
+joins no cell for its signal, the no-recorded-figure cohort per
+unit staying untallied rather than guessed onto a band. Cells
+present signal by signal (`cost_usd`, `tokens_total`, `acus`,
+`pool_pct_used` — the fields' declaration order), each ladder
+cheap to steep, and cap at `COST_OUTCOMES_MAX_CELLS` (24 — the
+vocabulary is closed at twenty cells, the cap only bounds a
+pathological ledger or future band growth); the block covers the
+whole retained window, not just the `--limit` page, and stays
+empty when no retained outcome carried a recorded cost figure.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the

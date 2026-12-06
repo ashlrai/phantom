@@ -230,8 +230,9 @@ describe('router outcomes launch_postures block', () => {
       'posture=swap_gb posture_band=gb_0_1 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known) posture_mean=0.5',
       'posture=swap_gb posture_band=gb_64_plus jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown posture_mean=70',
     ]);
-    // Posture lines precede the per-job outcome rows.
-    expect(lines[lines.indexOf(blockLines[blockLines.length - 1]!) + 1]).toContain('merged=');
+    // Posture lines precede the per-job outcome rows (other tally blocks may render between).
+    const outcomeIdx = lines.findIndex((l) => l.includes(' merged='));
+    expect(outcomeIdx).toBeGreaterThan(lines.indexOf(blockLines[blockLines.length - 1]!));
   });
 
   it('stays empty when no retained outcome carried a recorded posture', () => {

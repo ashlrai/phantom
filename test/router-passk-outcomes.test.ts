@@ -221,8 +221,9 @@ describe('router outcomes passk_bands block', () => {
       'passk_band=score_0_0_25 jobs=1 pairs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown passk_mean=0.1',
       'passk_band=score_0_75_1_00 jobs=1 pairs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known) passk_mean=0.9',
     ]);
-    // Passk lines precede the per-job outcome rows.
-    expect(lines[lines.indexOf(blockLines[blockLines.length - 1]!) + 1]).toContain('merged=');
+    // Passk lines precede the per-job outcome rows (other tally blocks may render between).
+    const outcomeIdx = lines.findIndex((l) => l.includes(' merged='));
+    expect(outcomeIdx).toBeGreaterThan(lines.indexOf(blockLines[blockLines.length - 1]!));
   });
 
   it('stays empty when no retained outcome carried a recorded score', () => {
