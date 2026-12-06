@@ -289,7 +289,11 @@ function resolutionText(set: RouterWeightProposalSet, read: RouterOutcomeRead): 
     }
   }
   add('handoff_triggers', tallyText(set.unknown_handoff_triggers, (r) => r.trigger));
+  add('handoff_lanes', tallyText(set.unknown_handoff_lanes, (r) => r.lane));
+  add('handoff_targets', tallyText(set.unknown_handoff_targets, (r) => r.target));
   add('provider_wall_triggers', tallyText(set.unknown_provider_wall_triggers, (r) => r.trigger));
+  add('provider_wall_lanes', tallyText(set.unknown_provider_wall_lanes, (r) => r.lane));
+  add('provider_wall_patterns', tallyText(set.unknown_provider_wall_patterns, (r) => r.pattern));
   if (set.unknown_pool_throttles > 0) {
     const kinds = tallyText(set.unknown_pool_kinds, (r) => r.kind);
     parts.push(`pool_throttles=${set.unknown_pool_throttles}` + (kinds === '' ? '' : `(${kinds})`));

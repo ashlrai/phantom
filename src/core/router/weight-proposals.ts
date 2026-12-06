@@ -615,6 +615,29 @@ export interface RouterWeightProposalSet {
    */
   unknown_handoff_triggers: { trigger: string; jobs: number }[];
   /**
+   * Top recorded session-handoff lane labels inside the unknown
+   * cohort, by jobs — the advisory's `lane` in the bounded lane-id
+   * shape: the lane whose run died on a `rate-limit` verdict, the
+   * zero-quota lane on a `quota-exhausted` one (usually the job's
+   * own lane, but the recorded advisory lane, which can differ when
+   * the job moved lanes). The unknown cohort's first per-lane
+   * breakdown of its wall evidence: which lanes' advisories explain
+   * the unexplained jobs. Diagnostic context only; never a reduction
+   * of `unknown_unresolved`.
+   */
+  unknown_handoff_lanes: { lane: string; jobs: number }[];
+  /**
+   * Top recorded session-handoff target labels inside the unknown
+   * cohort, by jobs — the advisory's `target` in the bounded lane-id
+   * shape: the market's chosen lane on `quota-exhausted` verdicts
+   * (the recorded reroute — where the fleet wanted to send the
+   * walled work), which the rate-limit producer never records. A
+   * job contributes only when its standing advisory recorded a
+   * bounded target. Diagnostic context only; never a reduction of
+   * `unknown_unresolved`.
+   */
+  unknown_handoff_targets: { target: string; jobs: number }[];
+  /**
    * Jobs inside the unknown cohort carrying the fleet's recorded
    * provider-wall lane hold — dispatchd's `autobackoff_hold` receipts
    * joined as `provider_wall_*`. A hold only lands on a failed or
@@ -634,6 +657,30 @@ export interface RouterWeightProposalSet {
    * label here. Diagnostic context only.
    */
   unknown_provider_wall_triggers: { trigger: string; jobs: number }[];
+  /**
+   * Top recorded provider-wall lane labels inside the unknown
+   * cohort, by jobs — the held lane each `autobackoff_hold` receipt
+   * named in the bounded lane-id shape (`provider_wall_lane`; the
+   * held lane is usually the job's own lane but the recorded hold
+   * lane, which can differ when the job moved lanes). Diagnostic
+   * context only; never a reduction of `unknown_unresolved`.
+   */
+  unknown_provider_wall_lanes: { lane: string; jobs: number }[];
+  /**
+   * Top recorded provider-wall pattern ids inside the unknown
+   * cohort, by jobs — the receipt's `pattern` signature verbatim in
+   * the bounded label shape (`claude_usage_limit`,
+   * `devin_weekly_quota`, `codex_auth_failure`, ...): finer than the
+   * trigger family, it names which provider wall fired — a
+   * `claude_usage_limit` hold and a `devin_weekly_quota` hold are
+   * different capacity answers under the same `usage-limit`
+   * family. Every recognized hold contributes its pattern —
+   * including ids outside the mirrored trigger tables, whose
+   * trigger stays null but whose bounded pattern still tallies.
+   * Diagnostic context only; never a reduction of
+   * `unknown_unresolved`.
+   */
+  unknown_provider_wall_patterns: { pattern: string; jobs: number }[];
   /**
    * Jobs inside the unknown cohort carrying the fleet's recorded
    * slot-throttle detection — dispatchd's `pool` receipts joined as
@@ -992,8 +1039,16 @@ const publishVerdictExplains = (publishClass: string): boolean =>
 const MAX_OVERRIDE_REASONS = 8;
 /** Top recorded handoff trigger labels kept per group and in the unknown cohort, most jobs first. */
 const MAX_HANDOFF_TRIGGERS = 8;
+/** Top recorded session-handoff lane labels kept in the unknown cohort, most jobs first. */
+const MAX_HANDOFF_LANES = 8;
+/** Top recorded session-handoff reroute targets kept in the unknown cohort, most jobs first. */
+const MAX_HANDOFF_TARGETS = 8;
 /** Top recorded provider-wall trigger labels kept per group and in the unknown cohort, most jobs first. */
 const MAX_PROVIDER_WALL_TRIGGERS = 8;
+/** Top recorded provider-wall held lanes kept in the unknown cohort, most jobs first. */
+const MAX_PROVIDER_WALL_LANES = 8;
+/** Top recorded provider-wall pattern ids kept in the unknown cohort, most jobs first. */
+const MAX_PROVIDER_WALL_PATTERNS = 8;
 /** Top recorded pool throttle classes kept per group and in the unknown cohort, most jobs first. */
 const MAX_POOL_KINDS = 8;
 /** Top recorded repo labels kept per group and at set level, most jobs first. */
@@ -1142,7 +1197,11 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   const marketReasons = new Map<string, number>();
   const marketRejectedReasons = new Map<string, number>();
   const handoffTriggersUnknown = new Map<string, number>();
+  const handoffLanesUnknown = new Map<string, number>();
+  const handoffTargetsUnknown = new Map<string, number>();
   const providerWallTriggersUnknown = new Map<string, number>();
+  const providerWallLanesUnknown = new Map<string, number>();
+  const providerWallPatternsUnknown = new Map<string, number>();
   const poolKindsUnknown = new Map<string, number>();
   const nodeVerdictsUnknown = new Map<string, number>();
   const crossReviewVerdictsUnknown = new Map<string, number>();
@@ -1291,6 +1350,18 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
       if (o.handoff_trigger !== null) {
         handoffTriggersUnknown.set(o.handoff_trigger, (handoffTriggersUnknown.get(o.handoff_trigger) ?? 0) + 1);
         if (o.handoff_trigger === 'rate-limit') unknownHandoffs++;
+        // The advisory's lane and reroute target are the same
+        // recorded evidence at finer grain: the walled/zero-quota
+        // lane and, on quota-exhausted verdicts, the market's chosen
+        // lane — the unknown cohort's only per-lane wall breakdown.
+        // Both join independently in the bounded lane-id shape, so a
+        // missing half tallies nothing rather than a guessed lane.
+        if (o.handoff_lane !== null) {
+          handoffLanesUnknown.set(o.handoff_lane, (handoffLanesUnknown.get(o.handoff_lane) ?? 0) + 1);
+        }
+        if (o.handoff_target !== null) {
+          handoffTargetsUnknown.set(o.handoff_target, (handoffTargetsUnknown.get(o.handoff_target) ?? 0) + 1);
+        }
       }
       // The fleet's autobackoff lane hold is the confirmed provider-wall
       // verdict: it only lands on a failed or no-work run (the auth
@@ -1299,11 +1370,18 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
       // verdict for both trigger families and leaves unknown_unresolved.
       // A hold whose pattern stayed outside the producer's mirrored
       // tables still counts: the receipt is the verdict, the family
-      // label is only its classification.
+      // label is only its classification. The held lane and the
+      // pattern signature tally beside the trigger — the pattern
+      // names which provider wall fired (finer than the derived
+      // family) and the lane which lane it held.
       if (o.provider_wall_pattern !== null) {
         unknownProviderWalls++;
+        providerWallPatternsUnknown.set(o.provider_wall_pattern, (providerWallPatternsUnknown.get(o.provider_wall_pattern) ?? 0) + 1);
         if (o.provider_wall_trigger !== null) {
           providerWallTriggersUnknown.set(o.provider_wall_trigger, (providerWallTriggersUnknown.get(o.provider_wall_trigger) ?? 0) + 1);
+        }
+        if (o.provider_wall_lane !== null) {
+          providerWallLanesUnknown.set(o.provider_wall_lane, (providerWallLanesUnknown.get(o.provider_wall_lane) ?? 0) + 1);
         }
       }
       // The slot-throttle detector's receipt is scan-time evidence,
@@ -1635,7 +1713,11 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   const topMarketReasons = topJobs(marketReasons, 'reason');
   const topMarketRejectedReasons = topJobs(marketRejectedReasons, 'reason');
   const topHandoffTriggers = topJobs(handoffTriggersUnknown, 'trigger', MAX_HANDOFF_TRIGGERS);
+  const topHandoffLanes = topJobs(handoffLanesUnknown, 'lane', MAX_HANDOFF_LANES);
+  const topHandoffTargets = topJobs(handoffTargetsUnknown, 'target', MAX_HANDOFF_TARGETS);
   const topProviderWallTriggers = topJobs(providerWallTriggersUnknown, 'trigger', MAX_PROVIDER_WALL_TRIGGERS);
+  const topProviderWallLanes = topJobs(providerWallLanesUnknown, 'lane', MAX_PROVIDER_WALL_LANES);
+  const topProviderWallPatterns = topJobs(providerWallPatternsUnknown, 'pattern', MAX_PROVIDER_WALL_PATTERNS);
   const topPoolKinds = topJobs(poolKindsUnknown, 'kind', MAX_POOL_KINDS);
   const topNodeVerdicts = topJobs(nodeVerdictsUnknown, 'verdict', MAX_NODE_VERDICTS);
   const topCrossReviewVerdicts = topJobs(crossReviewVerdictsUnknown, 'verdict', MAX_CROSS_REVIEW_VERDICTS);
@@ -1663,8 +1745,12 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     unknown_market_rejected_reasons: topMarketRejectedReasons,
     unknown_handoffs: unknownHandoffs,
     unknown_handoff_triggers: topHandoffTriggers,
+    unknown_handoff_lanes: topHandoffLanes,
+    unknown_handoff_targets: topHandoffTargets,
     unknown_provider_walls: unknownProviderWalls,
     unknown_provider_wall_triggers: topProviderWallTriggers,
+    unknown_provider_wall_lanes: topProviderWallLanes,
+    unknown_provider_wall_patterns: topProviderWallPatterns,
     unknown_pool_throttles: unknownPoolThrottles,
     unknown_pool_kinds: topPoolKinds,
     unknown_node_outcomes: unknownNodeOutcomes,
@@ -1931,6 +2017,20 @@ export interface RouterWeightProposalReport {
    */
   unknown_handoff_triggers: { trigger: string; jobs: number }[] | null;
   /**
+   * Top recorded session-handoff lane labels inside the unknown
+   * cohort, by jobs — the advisory's walled/zero-quota lane (see
+   * RouterWeightProposalSet). Null when the ledger was not read;
+   * empty when none recorded.
+   */
+  unknown_handoff_lanes: { lane: string; jobs: number }[] | null;
+  /**
+   * Top recorded session-handoff reroute targets inside the unknown
+   * cohort, by jobs — the market's chosen lane on `quota-exhausted`
+   * verdicts (see RouterWeightProposalSet). Null when the ledger was
+   * not read; empty when none recorded.
+   */
+  unknown_handoff_targets: { target: string; jobs: number }[] | null;
+  /**
    * Jobs inside the unknown cohort carrying the fleet's recorded
    * provider-wall lane hold — see RouterWeightProposalSet. Reads
    * jobs-ledger rows only, so the tally is real whenever the jobs
@@ -1945,6 +2045,19 @@ export interface RouterWeightProposalReport {
    * empty when none recorded.
    */
   unknown_provider_wall_triggers: { trigger: string; jobs: number }[] | null;
+  /**
+   * Top recorded provider-wall held-lane labels inside the unknown
+   * cohort, by jobs (see RouterWeightProposalSet). Null when the
+   * ledger was not read; empty when none recorded.
+   */
+  unknown_provider_wall_lanes: { lane: string; jobs: number }[] | null;
+  /**
+   * Top recorded provider-wall pattern ids inside the unknown
+   * cohort, by jobs — the wall signature finer than the trigger
+   * family (see RouterWeightProposalSet). Null when the ledger was
+   * not read; empty when none recorded.
+   */
+  unknown_provider_wall_patterns: { pattern: string; jobs: number }[] | null;
   /**
    * Jobs inside the unknown cohort carrying the fleet's recorded
    * slot-throttle detection — dispatchd's `pool` receipts joined as
@@ -2266,7 +2379,9 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
       unknown_noop_reasons: null, unknown_market_reasons: null,
       unknown_market_rejected: null, unknown_market_rejected_reasons: null,
       unknown_handoffs: null, unknown_handoff_triggers: null,
+      unknown_handoff_lanes: null, unknown_handoff_targets: null,
       unknown_provider_walls: null, unknown_provider_wall_triggers: null,
+      unknown_provider_wall_lanes: null, unknown_provider_wall_patterns: null,
       unknown_pool_throttles: null, unknown_pool_kinds: null,
       unknown_node_outcomes: null, unknown_node_verdicts: null,
       unknown_cross_reviews: null, unknown_cross_review_verdicts: null,
@@ -2316,8 +2431,12 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
     // read succeeded.
     unknown_handoffs: set.unknown_handoffs,
     unknown_handoff_triggers: set.unknown_handoff_triggers,
+    unknown_handoff_lanes: set.unknown_handoff_lanes,
+    unknown_handoff_targets: set.unknown_handoff_targets,
     unknown_provider_walls: set.unknown_provider_walls,
     unknown_provider_wall_triggers: set.unknown_provider_wall_triggers,
+    unknown_provider_wall_lanes: set.unknown_provider_wall_lanes,
+    unknown_provider_wall_patterns: set.unknown_provider_wall_patterns,
     // Pool receipts are jobs-ledger rows like the skip, keep-queued,
     // no-op, handoff and provider-wall verdicts — no side-ledger join —
     // so the tallies are real whenever the jobs read succeeded.
