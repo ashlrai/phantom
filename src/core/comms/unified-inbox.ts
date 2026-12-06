@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates fifty-one local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates fifty-three local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -59,6 +59,28 @@
  *               partial evidence and the source reports 'degraded', never
  *               a complete verdict. Act:
  *               `phm comms thread`, `phm comms send-owner --reply-to`.
+ *   owner-mirror  owner-thread messages whose bus mirror still owes a post —
+ *               the `pendingMirror` keys `readOwnerCommsStatus` counts as
+ *               `pendingMirrors` and `phm comms diagnose` flags as the
+ *               `owner-mirror-debt` blocked leg, itemized through the same
+ *               `readOwnerMirrorPending` read so the count and the list can
+ *               never disagree. Every recorded thread message mirrors onto
+ *               the local bus as a redacted `ot-<key>` envelope — the copy
+ *               fleet agents read — and a transient post failure keeps the
+ *               key until the next thread write's `flushPendingMirrors`
+ *               retries it, so until then the owner traffic is invisible to
+ *               every bus-only read even though the thread records it fine.
+ *               Each live message lists once as a warn `owner-mirror-pending`
+ *               naming channel, direction and scrubbed text, `since` the
+ *               recorded time, `expiresAt` null — the retry has no deadline;
+ *               acts `phm comms thread`, `phm comms status --json`, `phm
+ *               agents bus status --json`. A key whose message already
+ *               rotated to the archives resolves no live message — the next
+ *               write drops that debt unposted — so it lists once as info,
+ *               never a warn for work that cannot run. An unreadable thread
+ *               is 'unavailable' — the debt set is unknown, never an empty
+ *               list passed off as fact. Act: `phm comms thread`, `phm comms
+ *               status --json`, `phm agents bus status --json`.
  *   owner-pair  a live iMessage owner-pairing wait — the one pairing text
  *               `phm owner pair imessage` or the owner-live self-tick sent
  *               to Mason's own handles is still inside its YES window
@@ -1253,7 +1275,7 @@ import { readEmailDropConfig, readEmailDropInbox } from './email-drop-config.js'
 import { probeOutboxDir, readEmailOutbox, type EmailOutboxEntry, type EmailOutboxListing } from './email-outbox.js';
 import { gmailArchivePlanLatestPath, readGmailArchivePlanLatest } from './gmail-archive-plan-latest.js';
 import { readLinkedInDrop, type LinkedInMessage } from './linkedin-drop.js';
-import { readOwnerAwaitingReplies, readOwnerUndeliveredReplies, type OwnerAwaitingReplies, type OwnerUndeliveredReplies } from './owner-thread.js';
+import { readOwnerAwaitingReplies, readOwnerMirrorPending, readOwnerUndeliveredReplies, type OwnerAwaitingReplies, type OwnerMirrorPendingRead, type OwnerUndeliveredReplies } from './owner-thread.js';
 import { fixedOwnerConfigDir, fixedOwnerRunsDir } from './owner-channel.js';
 import { readOwnerPairPending, type OwnerPairPendingRead } from './owner-pair-pending.js';
 import { readInboxAcks, type InboxAcksRead } from '../fleet/inbox-acks-read.js';
@@ -1334,7 +1356,7 @@ const SUGGESTED_LEASE_MS = 600_000;
 /** Every pending-work source the unified view can report, in display order. */
 export const UNIFIED_INBOX_SOURCES = [
   'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'owner-thread',
-  'owner-delivery', 'owner-pair', 'inbox-acks', 'drafts', 'comms-mail', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
+  'owner-delivery', 'owner-mirror', 'owner-pair', 'inbox-acks', 'drafts', 'comms-mail', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked',
@@ -1366,7 +1388,7 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * `--kind` filters on. */
 export const UNIFIED_INBOX_KINDS = [
   'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'owner-message',
-  'owner-reply-undelivered', 'owner-pair-waiting', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
+  'owner-reply-undelivered', 'owner-mirror-pending', 'owner-pair-waiting', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
   'agent-thread', 'wake-hint', 'seat-handoff', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'org-membership', 'subagent-plan', 'gmail-over-target',
   'linkedin-message', 'comms-request', 'email-inbound', 'email-stuck', 'team-approval',
@@ -1823,6 +1845,10 @@ export interface UnifiedInboxOptions {
   readOwnerAwaiting?: (options: { runsDir: string }) => OwnerAwaitingReplies;
   /** Undelivered-reply seam; default reads the same owner thread plus its delivery receipts. */
   readOwnerUndelivered?: (options: { runsDir: string }) => OwnerUndeliveredReplies;
+  /** Bus-mirror seam; default reads the same owner thread's `pendingMirror`
+   * list `readOwnerCommsStatus` counts as `pendingMirrors` — each recorded
+   * key resolved to its live message through `readOwnerMirrorPending`. */
+  readOwnerMirror?: (options: { runsDir: string }) => OwnerMirrorPendingRead;
   /** Owner-pair seam; default reads `<fixedOwnerConfigDir()>/comms/owner-pair.json`
    * through `readOwnerPairPending` — the same state file `phm owner pair status`
    * and the owner-live self-tick consult, minus the handles (only the sent count
@@ -2292,6 +2318,72 @@ function ownerDeliveryItems(read: NonNullable<UnifiedInboxOptions['readOwnerUnde
     };
   });
   return { report: { state: partialCoverage ? 'degraded' : 'healthy', pending: items.length }, items };
+}
+
+/**
+ * Owner-thread messages whose bus mirror still owes a post — the
+ * `pendingMirror` keys `readOwnerCommsStatus` counts as `pendingMirrors`
+ * and `phm comms diagnose` flags as the `owner-mirror-debt` blocked leg,
+ * itemized through the same `readOwnerMirrorPending` read so the count
+ * and the list can never disagree. Every recorded thread message mirrors
+ * onto the local bus as a redacted `ot-<key>` envelope — the copy fleet
+ * agents read — and a transient post failure (a full, contended or
+ * unreadable bus store) keeps the key until the next thread write's
+ * `flushPendingMirrors` retries it, so until then the owner traffic is
+ * invisible to every bus-only read (`work mine`, the feed, conversations)
+ * even though the thread itself records it fine. Each live message lists
+ * once as a warn `owner-mirror-pending` naming its channel, direction and
+ * scrubbed text with `since` the recorded time — the retry has no deadline
+ * of its own, so `expiresAt` stays null; the acts are the inspect reads
+ * (`phm comms thread`, `phm comms status` for the count, `phm agents bus
+ * status` for the store the post failed against) since the next thread
+ * write retries on its own. A key whose message already rotated to the
+ * archives resolves no live message: the next write drops that debt
+ * unposted — the bus never saw it — so it lists once as info, never a
+ * warn for work that cannot run. An unreadable thread reports
+ * 'unavailable' — the debt set is unknown, never an empty list passed off
+ * as fact.
+ */
+function ownerMirrorItems(read: NonNullable<UnifiedInboxOptions['readOwnerMirror']>,
+  runsDir: string | undefined): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  const dir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let result: OwnerMirrorPendingRead;
+  try { result = read({ runsDir: dir }); } catch { result = { status: 'unavailable' }; }
+  if (result.status !== 'ok') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const items = result.entries.map((entry): Omit<UnifiedInboxItem, 'priority'> => {
+    const message = entry.message;
+    if (message === null) {
+      return {
+        id: `owner-mirror:${entry.idempotencyKey}`,
+        source: 'owner-mirror',
+        kind: 'owner-mirror-pending',
+        severity: 'info',
+        blocking: false,
+        title: 'Rotated owner-thread message still owes a bus mirror',
+        detail: oneLine('the message already rotated to the archives before its bus mirror posted — the next thread write drops the debt unposted, so the bus never saw it', DETAIL_MAX) || null,
+        since: null,
+        expiresAt: null,
+        act: ['phm comms status --json', 'phm comms thread'],
+      };
+    }
+    const inbound = message.direction === 'inbound';
+    return {
+      id: `owner-mirror:${message.id}`,
+      source: 'owner-mirror',
+      kind: 'owner-mirror-pending',
+      // The bus copy the fleet reads is missing until the next write — a
+      // visibility gap agents can act on, never Mason-blocking.
+      severity: 'warn',
+      blocking: false,
+      title: oneLine(`${inbound ? 'Owner' : 'Leader'} ${message.channel} ${inbound ? 'message' : 'reply'} awaiting bus mirror`, TITLE_MAX)
+        || `owner-thread ${message.id}`,
+      detail: oneLine(`"${oneLine(message.text, 120)}" · the ot-${entry.idempotencyKey} bus envelope never posted — the next owner-thread write retries it`, DETAIL_MAX) || null,
+      since: message.at,
+      expiresAt: null,
+      act: ['phm comms thread', 'phm comms status --json', 'phm agents bus status --json'],
+    };
+  });
+  return { report: { state: 'healthy', pending: items.length }, items };
 }
 
 /** Epoch-ms → ISO only inside the range `Date` can represent; anything else
@@ -6869,6 +6961,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const teammates = teammateItems(options.readTexts ?? readTeammateTexts, options.runsDir, now, teammateTasks.coveredResultRowids);
   const ownerThread = ownerThreadItems(options.readOwnerAwaiting ?? readOwnerAwaitingReplies, options.runsDir);
   const ownerDelivery = ownerDeliveryItems(options.readOwnerUndelivered ?? readOwnerUndeliveredReplies, options.runsDir);
+  const ownerMirror = ownerMirrorItems(options.readOwnerMirror ?? readOwnerMirrorPending, options.runsDir);
   const ownerPair = ownerPairItems(options.readOwnerPair ?? ((o) => readOwnerPairPending(o.configDir)),
     fixedOwnerConfigDir(), now);
   const inboxAcks = await inboxAckItems(options.readInboxAcks ?? readInboxAcks, options.runsDir);
@@ -6929,6 +7022,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'teammate-tasks': teammateTasks.report,
     'owner-thread': ownerThread.report,
     'owner-delivery': ownerDelivery.report,
+    'owner-mirror': ownerMirror.report,
     'owner-pair': ownerPair.report,
     'inbox-acks': inboxAcks.report,
     drafts: drafts.report,
@@ -6976,7 +7070,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'job-control': jobControl.report,
     'fleet-live': fleetLive.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };

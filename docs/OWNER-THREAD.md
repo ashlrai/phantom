@@ -194,6 +194,17 @@ transient post failure keeps the message's key in the thread's bounded
 message already rotated to the archives is dropped — the archive keeps the
 record). `phm comms status` reports the owed count as `pendingMirrors`
 (`null` when the thread is unreadable — unknown stays unknown, never `0`).
+`readOwnerMirrorPending` is the item-level form of the same list: every
+recorded key resolved to its live message (channel, direction, recorded
+time and scrubbed text) or `null` when the message already rotated — the
+residue the next write drops unposted — so the entry count always equals
+the `pendingMirrors` count and an unreadable thread reports `unavailable`,
+never an empty debt list passed off as fact. `phm comms inbox` lists each
+entry as an `owner-mirror` item (kind `owner-mirror-pending`): a warn for
+a live message — the `ot-<key>` envelope the fleet's bus reads cannot see
+until the next write retries — and info for a rotated residue, deep-linking
+`phm comms thread`, `phm comms status --json` and `phm agents bus status
+--json`.
 
 The same read reports which live inbound messages still have no recorded
 reply: the view's `awaitingReply` lists their message ids (`m<n>`), or `null`
