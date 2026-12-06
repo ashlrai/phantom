@@ -489,8 +489,13 @@ are refused. Spending stays with each member; nothing here changes billing.
   Before the assignments it also prints one `budget <member>/<lane>` line per
   budgeted lane naming its assignable share and what produced it — real pool
   headroom, share and reset window when usage is known, or the conservative
-  unknown-usage assumption when it is not — so a leader can tell a
-  telemetry-backed split from a guess before reading the assignments.
+  unknown-usage assumption when it is not. An unknown line names which unknown
+  it is — no `pool` declared on the contribution, a pool name the resource
+  view does not carry, or no fresh reading on the named pool — and a
+  `! usage:` note gives the org.toml fix for the two file-side causes (declare
+  or correct `pool`; the note lists the pool names the planner reads on this
+  machine), so a leader can tell a telemetry-backed split from a guess — and a
+  fixable guess from a missing reading — before reading the assignments.
   When the queue holds no jobs — no `--queue` file given, or one that parses to
   an empty list — the text output says so and names the `--queue <jobs.json>`
   snapshot shape, so `0 assigned` reads as "nothing to plan" rather than a

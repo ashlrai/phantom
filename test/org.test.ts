@@ -774,12 +774,72 @@ describe('cmdOrg', () => {
     const text = logs.pop()!;
     // claude: 60% headroom (100 - 40 used) × share 100 → 60% assignable, usage known.
     expect(text).toContain('budget founder/claude: 60% assignable (60% headroom on claude-max × share 100, resets in 2h)');
-    // build: no pool reading → conservative 25% headroom × share 50 → 12.5%.
-    expect(text).toContain('budget founder/build: 12.5% assignable (usage unknown — conservative headroom assumed × share 50)');
+    // build: no pool resolved → the line names that cause, and the ! usage
+    // note carries the org.toml fix plus the pool names the planner reads.
+    expect(text).toContain('budget founder/build: 12.5% assignable (usage unknown — no pool declared on the contribution; conservative headroom assumed × share 50)');
+    expect(text).toContain('! usage: founder/build — add pool = "<pool>" to it in org.toml to read real usage/reset telemetry — the planner reads grok-ultra, codex-personal, claude-max, terra, devin on this machine.');
     // --json keeps the bare budgets projection; the text lines never leak into it.
     expect(await cmdOrg(['plan', '--file', orgFile, '--queue', jobs, '--json'])).toBe(0);
     const plan = JSON.parse(logs.pop()!);
     expect(plan.budgets.map((b: { lane: string }) => b.lane).sort()).toEqual(['build', 'claude']);
+    vi.unstubAllEnvs();
+  });
+
+  it('plan text names why each unknown-usage budget is unknown and which fixes org.toml', async () => {
+    const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s) => { logs.push(String(s)); });
+    // Three lanes, three different unknown-usage causes: 'dry' declares a pool
+    // the resource view carries but has no reading for, 'typo' declares a pool
+    // name the view never projects (gemini exists in other telemetry systems
+    // but not this planner's pool set), and 'bare' declares no pool and is no
+    // POOL_OF alias.
+    const orgFile = join(home, 'org.toml');
+    writeFileSync(orgFile, [
+      'version = 1', 'leader = "founder"', '',
+      '[[members]]', 'id = "founder"', 'name = "Founder"', 'role = "founder"',
+      'machines = [{ id = "mac1" }]',
+      'contributions = [',
+      '  { lane = "dry", share = 40, pool = "codex-personal" },',
+      '  { lane = "typo", share = 30, pool = "gemini" },',
+      '  { lane = "bare", share = 20 },',
+      ']',
+      'agents = [',
+      '  { id = "a-dry", lane = "dry", machine = "mac1", roles = ["implementer"] },',
+      '  { id = "a-typo", lane = "typo", machine = "mac1", roles = ["implementer"] },',
+      '  { id = "a-bare", lane = "bare", machine = "mac1", roles = ["implementer"] },',
+      ']',
+    ].join('\n'));
+    expect(await cmdOrg(['join', '--file', orgFile, '--member', 'founder', '--machine', 'mac1',
+      '--lane', 'dry', '--lane', 'typo', '--lane', 'bare', '--json'])).toBe(0);
+    logs.pop();
+    // A fleet view that reads: claude-max reports fresh usage; every other
+    // projected pool — codex-personal included — carries no reading.
+    const now = Date.now();
+    writeFileSync(join(home, 'fleet.json'), JSON.stringify({ readings: { 'claude-max': {
+      pool: 'claude-max', source: 'claude-max-reader', fetchedAt: new Date(now - 60_000).toISOString(),
+      pctUsed: 40, resetAt: new Date(now + 2 * 3_600_000).toISOString() } } }), { mode: 0o600 });
+    const jobs = join(home, 'jobs.json');
+    writeFileSync(jobs, '[{"id":"J1","priority":5,"costPct":2}]\n');
+    expect(await cmdOrg(['plan', '--file', orgFile, '--queue', jobs])).toBe(0);
+    const text = logs.pop()!;
+    // dry: pool carried, no fresh reading — leader-side telemetry, no org.toml fix.
+    expect(text).toContain('budget founder/dry: 10% assignable (usage unknown — no fresh reading on codex-personal; conservative headroom assumed × share 40)');
+    // typo: the declared name is not one the resource view projects — the line
+    // and the ! usage note both name it, with the readable pool names.
+    expect(text).toContain('budget founder/typo: 7.5% assignable (usage unknown — pool \'gemini\' is not one the resource view carries; conservative headroom assumed × share 30)');
+    expect(text).toContain('! usage: founder/typo — fix the pool name in org.toml — the planner reads grok-ultra, codex-personal, claude-max, terra, devin.');
+    // bare: no pool resolved — declare one; the note lists the readable names.
+    expect(text).toContain('budget founder/bare: 5% assignable (usage unknown — no pool declared on the contribution; conservative headroom assumed × share 20)');
+    expect(text).toContain('! usage: founder/bare — add pool = "<pool>" to it in org.toml to read real usage/reset telemetry — the planner reads grok-ultra, codex-personal, claude-max, terra, devin on this machine.');
+    // Only the two org.toml-fixable causes earn a note; the no-reading lane does not.
+    expect(text.match(/! usage:/g)).toHaveLength(2);
+    // --json stays the bare projection: pool and usage already carry the verdict.
+    expect(await cmdOrg(['plan', '--file', orgFile, '--queue', jobs, '--json'])).toBe(0);
+    const plan = JSON.parse(logs.pop()!);
+    expect(plan.budgets.find((b: { lane: string }) => b.lane === 'typo')).toMatchObject({ pool: 'gemini', usage: 'unknown' });
+    expect(plan.budgets.find((b: { lane: string }) => b.lane === 'dry')).toMatchObject({ pool: 'codex-personal', usage: 'unknown' });
+    expect(plan.budgets.find((b: { lane: string }) => b.lane === 'bare')).toMatchObject({ pool: null, usage: 'unknown' });
     vi.unstubAllEnvs();
   });
 
