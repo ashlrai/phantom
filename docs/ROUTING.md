@@ -1199,6 +1199,66 @@ with null halves first and cap at 128; the block covers the
 whole retained window, not just the `--limit` page, and stays
 empty when no retained outcome carried a recorded market
 decision.
+The report's `market_rejected` block is the same rollup for the
+work market's recorded per-lane rejections:
+`foldMarketRejectedOutcomes`
+(`src/core/router/market-reject-outcomes.ts`) tallies every
+retained-window outcome per recorded (rejected lane, reason
+code) pair — the `rejected_lanes` entries of the same newest
+`route_decision` collapse that fills `market_rejected`, each
+entry's bounded lane id crossed with its recorded
+`reason_codes` (`missing_capability`, `tier_unavailable`,
+`tier_ceiling_exceeded`, `repo_unserved`,
+`data_class_exceeded`, `local_opt_in_required`,
+`local_execution_required`, `cost_class_unknown`,
+`cost_class_exceeded`, `held`, `auth_failed_or_zero_quota`,
+`quota_exhausted`, `provider_backoff`, `saturated`, the
+`unavailable` verdicts like
+`invalid_capability_advertisement`, the `hysteresis_*` holds
+the residency/move-cap decision appended for
+would-have-chosen candidates, and `lower_rank` for eligible
+lanes ranked below the pick) — reporting jobs, `chosen` (the
+count whose standing decision also recorded a `chosen_lane` —
+a coverage count, never a rate), resolved, held and reverted
+merges, the held-merge rate, CI first-pass rate, mean
+`cost_usd` and mean `wall_s` figures and the recorded
+empty-finish verdict. An outcome joins once per distinct
+(lane, code) pair its standing decision's rejection record
+carries — cells overlap by design, the same rule the
+market_reasons and hint_blocks folds keep, since one
+decision's refusal record honestly evidences every lane it
+turned down and every cause it recorded. This is the
+refusal-surface verdict no other surface shows: the per-job
+`market_rejected=[lane:code+code;...]` label answers one job
+at a time, the market_moves block tallies only the chosen
+side, the market_reasons block tallies only the
+decision-level codes, the hint_blocks block sees only the
+rejected preferred lane's codes claim-side on solo claims
+(`batch_claim` rows never carry the field), and `phm fleet
+unfed` counts per-lane blocking codes fleet-wide without any
+outcome join — so which lanes the market refused, for which
+recorded causes, and whether refused-but-routed jobs merge
+and pass CI at the same rate route-nowhere cohorts do, had
+no aggregate answer. `chosen` separates the two: refused
+entries on decisions that still picked a lane read chosen
+near jobs, while a `no_runnable_lane` decision's every-lane
+refusal reads chosen = 0 by construction — the count makes
+that visible rather than implied. A refused lane whose
+recorded reason list stayed unrecorded (`null`) or empty
+(`[]`), a recorded empty rejection list and outcomes whose
+market verdict stayed unrecorded (`null` — no decision row,
+an unread market tail, a conflicting newest timestamp)
+join no cell: the untallied remainder is the
+reason-unrecorded or no-decision cohort, never guessed onto
+a pair. The refusals describe the job's newest recorded
+routing decision — a job refused from a lane and then merged
+through another still tallies, so merge_rate is the
+refused-cohort's realized yield, correlation never a causal
+claim. Cells sort by jobs descending then lane then code and
+cap at 64; the block covers the whole retained window, not
+just the `--limit` page, and stays empty when no retained
+outcome's standing decision recorded a lane refusal with a
+usable reason code.
 The report's `merge_signals` block is the same rollup for the
 merge queue's own per-PR signals:
 `foldMergeSignalOutcomes` (`src/core/router/merge-signal-outcomes.ts`)
