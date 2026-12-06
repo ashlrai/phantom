@@ -308,7 +308,8 @@ export interface ContributorDeps {
   gitRepo?: () => ContributorGitRepoVerdict | Promise<ContributorGitRepoVerdict>;
   /** Test seam for status's checkout source-tree probe — whether the
    *  resolved checkout's working tree carries the directories the
-   *  documented commands run from (src/, test/, scripts/): 'complete'
+   *  documented commands run from (src/, test/, scripts/, docs/, site/,
+   *  queue/): 'complete'
    *  all present, 'sparse' one absent and `git sparse-checkout list`
    *  proves sparse-checkout active, 'partial' one absent and sparse not
    *  proven, 'unknown' the presence check could not complete. Runs only
@@ -923,11 +924,17 @@ export function probeGitRepo(root: string, run: typeof spawnSync = spawnSync, de
  *  is `npm run dev`, `npx tsx src/cli/index.ts`, doc-facts' src/ scan and
  *  every vitest suite's import root; `test/` is `npm test` and the suites
  *  verify-changed runs; `scripts/` is `node scripts/verify-changed.mjs`
- *  and the check/evidence/generate helpers the flow names. A full clone
- *  always carries all three; a sparse clone materializes only what its
- *  patterns name, so any one absent means the documented commands cannot
- *  all run even after `npm ci`. */
-const TREE_REQUIRED_DIRS = ['src', 'test', 'scripts'] as const;
+ *  and the check/evidence/generate helpers the flow names; `docs/` is
+ *  check:docs' operator-documentation list and doc-facts' page scan, which
+ *  verify-changed runs on every src/-touching diff; `site/` is doc-facts'
+ *  website pages, read on the same diffs; `queue/` is the quarantine
+ *  ledger verify-changed checks whenever the diff touches test files —
+ *  the regression-test half of nearly every contributor change. A full
+ *  clone always carries all six; a sparse clone materializes only what
+ *  its patterns name, so any one absent means the documented commands
+ *  cannot all run even after `npm ci`. */
+const TREE_REQUIRED_DIRS = ['src', 'test', 'scripts', 'docs', 'site', 'queue'] as const;
+const TREE_DIR_LIST = TREE_REQUIRED_DIRS.map((dir) => `${dir}/`).join(', ');
 
 /** status's checkout source-tree probe: whether the resolved phantom
  *  checkout's working tree carries TREE_REQUIRED_DIRS — the layer
@@ -2237,10 +2244,10 @@ function treeLine(tree: ContributorTreeVerdict | undefined, checkout: Contributo
   if (tree === undefined) return '';
   const root = checkout !== null && checkout !== undefined && checkout.present === true && checkout.root !== null ? checkout.root : null;
   const at = root === null ? '' : ` at ${root}`;
-  if (tree === 'complete') return ` The checkout${at} carries the source directories the documented commands run from (src/, test/, scripts/) — \`npm run dev\`, \`npm test\` and \`node scripts/verify-changed.mjs\` have their inputs once dependencies install.`;
-  if (tree === 'sparse') return ` The checkout${at} is a sparse clone missing source directories the documented commands run from (src/, test/, scripts/) — \`npm ci\` installs dependencies but cannot materialize the tree; inside it run \`git sparse-checkout disable\` (or re-clone without \`--sparse\`), then \`npm ci\`.`;
-  if (tree === 'partial') return ` The checkout${at} is missing source directories the documented commands run from (src/, test/, scripts/) and sparse-checkout does not explain it — a tarball, copied directory or deleted files; re-clone \`git clone ${CONTRIBUTOR_REPO_URL}.git\` or restore the missing directories, then \`npm ci\`.`;
-  return ` The checkout${at}'s source-tree completeness could not be checked — if \`npm run dev\` or \`npm test\` cannot find src/, test/ or scripts/, materialize the full tree (a sparse clone: \`git sparse-checkout disable\`) or re-clone, then re-run status.`;
+  if (tree === 'complete') return ` The checkout${at} carries the source directories the documented commands run from (${TREE_DIR_LIST}) — \`npm run dev\`, \`npm test\` and \`node scripts/verify-changed.mjs\` have their inputs once dependencies install.`;
+  if (tree === 'sparse') return ` The checkout${at} is a sparse clone missing source directories the documented commands run from (${TREE_DIR_LIST}) — \`npm ci\` installs dependencies but cannot materialize the tree; inside it run \`git sparse-checkout disable\` (or re-clone without \`--sparse\`), then \`npm ci\`.`;
+  if (tree === 'partial') return ` The checkout${at} is missing source directories the documented commands run from (${TREE_DIR_LIST}) and sparse-checkout does not explain it — a tarball, copied directory or deleted files; re-clone \`git clone ${CONTRIBUTOR_REPO_URL}.git\` or restore the missing directories, then \`npm ci\`.`;
+  return ` The checkout${at}'s source-tree completeness could not be checked — if \`npm run dev\` or \`npm test\` cannot find ${TREE_DIR_LIST}, materialize the full tree (a sparse clone: \`git sparse-checkout disable\`) or re-clone, then re-run status.`;
 }
 
 /** status's upstream-remote clause: rides only a present checkout whose
