@@ -1,0 +1,258 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { listBusWorkClaims } from '../src/core/agents/bus-work-claims-list.js';
+import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
+import { mutateBusWorkClaim } from '../src/core/fleet/bus-work-claims.js';
+import { registerAgentIdentity, stableAgentId } from '../src/core/agents/bus-identity.js';
+import { runAgentsBusUnified } from '../src/cli/agents-bus-unified.js';
+
+const NOW = 1_800_000_000_000;
+
+const dirs: string[] = [];
+let now = NOW;
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  dirs.push(dir);
+  return dir;
+}
+beforeEach(() => {
+  now = NOW;
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+/** Post one bus envelope received at `receivedAt`; returns nothing. */
+function post(root: string, id: string, receivedAt: number, ttl = 3_600_000): void {
+  const res = appendBusInbox({ id, from: 'fake', to: 'shared', priority: 'P1', ttl, body: 'work' },
+    { root, now: () => receivedAt });
+  expect(res.status).toBe('posted');
+}
+/** Acquire a claim on `id` at the current mocked `now`; returns the fencing token. */
+function acquire(root: string, id: string, owner: string, leaseMs = 60_000): string {
+  const res = mutateBusWorkClaim({ action: 'acquire', id, owner, leaseMs, root });
+  expect(res.status).toBe('acquired');
+  return res.token!;
+}
+function complete(root: string, id: string, token: string): void {
+  expect(mutateBusWorkClaim({ action: 'complete', id, token, root }).status).toBe('completed');
+}
+/**
+ * Seed one claim: post the envelope received at `receivedAt`, then acquire at
+ * mock-time `at` so `leaseUntil = at + leaseMs`. `done` settles it completed.
+ * The acquire clock must not precede the receipt's receivedAt.
+ */
+function seedClaim(root: string, id: string, owner: string,
+  opts: { receivedAt: number; at?: number; leaseMs?: number; done?: boolean } = { receivedAt: NOW }): string {
+  post(root, id, opts.receivedAt);
+  now = opts.at ?? NOW;
+  const token = acquire(root, id, owner, opts.leaseMs ?? 60_000);
+  if (opts.done) complete(root, id, token);
+  now = NOW;
+  return token;
+}
+/** Narrow an ok result to its claim rows; any other status is a test failure. */
+function claimsOf(result: ReturnType<typeof listBusWorkClaims>) {
+  if (result.status !== 'ok') throw new Error(`expected ok, got ${result.status}`);
+  return result.claims;
+}
+/** A four-row fixture covering live, completed and expired claims. */
+function seedFixture(root: string): void {
+  seedClaim(root, 'msg-live-a', 'worker-a', { receivedAt: NOW - 30_000 });
+  seedClaim(root, 'msg-done', 'worker-a', { receivedAt: NOW - 20_000, done: true });
+  seedClaim(root, 'msg-live-b', 'worker-b', { receivedAt: NOW - 10_000 });
+  // Acquired far enough back that its lease lapsed before the read clock.
+  seedClaim(root, 'msg-exp', 'worker-b', { receivedAt: NOW - 130_000, at: NOW - 120_000 });
+}
+
+describe('listBusWorkClaims', () => {
+  it('reports a verified-empty store as missing, then lists rows newest-receivedAt first', () => {
+    const root = tempDir('bus-claims-');
+    expect(listBusWorkClaims({ root, now: NOW }))
+      .toEqual({ status: 'ok', source: 'missing', claims: [], asOf: new Date(NOW).toISOString() });
+    seedFixture(root);
+    const listed = listBusWorkClaims({ root, now: NOW });
+    expect(listed).toMatchObject({ status: 'ok', source: 'available' });
+    if (listed.status !== 'ok') throw new Error('expected ok');
+    expect(listed.claims.map(row => row.id)).toEqual(['msg-live-b', 'msg-done', 'msg-live-a', 'msg-exp']);
+    expect(listed.claims.map(row => row.state)).toEqual(['live', 'completed', 'live', 'expired']);
+    expect(listed.claims[0]).toMatchObject({ id: 'msg-live-b', owner: 'worker-b', state: 'live',
+      cursor: expect.any(Number), receivedAt: NOW - 10_000, leaseUntil: NOW + 60_000, completedAt: null });
+    expect(listed.claims[1]).toMatchObject({ id: 'msg-done', owner: 'worker-a', state: 'completed' });
+    expect(listed.claims[1]!.completedAt).not.toBeNull();
+  });
+
+  it('computes state against the read clock, not the write clock', () => {
+    const root = tempDir('bus-claims-');
+    seedClaim(root, 'msg-1', 'worker', { receivedAt: NOW - 5_000 });
+    // leaseUntil = NOW + 60_000: live before it, expired after, never completed.
+    expect(claimsOf(listBusWorkClaims({ root, now: NOW + 30_000 }))[0]).toMatchObject({ state: 'live' });
+    expect(claimsOf(listBusWorkClaims({ root, now: NOW + 60_001 }))[0]).toMatchObject({ state: 'expired' });
+    // A completed tombstone stays completed even past its lease.
+    const root2 = tempDir('bus-claims-');
+    seedClaim(root2, 'msg-2', 'worker', { receivedAt: NOW - 5_000, done: true });
+    expect(claimsOf(listBusWorkClaims({ root: root2, now: NOW + 999_999 }))[0]).toMatchObject({ state: 'completed' });
+  });
+
+  it('filters by state, id and the receivedAt window', () => {
+    const root = tempDir('bus-claims-');
+    seedFixture(root);
+    expect(listBusWorkClaims({ root, now: NOW, state: 'live' }))
+      .toMatchObject({ status: 'ok', claims: [{ id: 'msg-live-b' }, { id: 'msg-live-a' }] });
+    expect(listBusWorkClaims({ root, now: NOW, state: 'completed' }))
+      .toMatchObject({ status: 'ok', claims: [{ id: 'msg-done' }] });
+    expect(listBusWorkClaims({ root, now: NOW, state: 'expired' }))
+      .toMatchObject({ status: 'ok', claims: [{ id: 'msg-exp' }] });
+    expect(listBusWorkClaims({ root, now: NOW, id: 'msg-live-a' }))
+      .toMatchObject({ status: 'ok', claims: [{ id: 'msg-live-a', state: 'live' }] });
+    // [since, before) on receivedAt: live-b and done sit inside, live-a is before since.
+    const windowed = listBusWorkClaims({ root, now: NOW, since: NOW - 25_000, before: NOW });
+    expect(windowed).toMatchObject({ status: 'ok' });
+    if (windowed.status !== 'ok') throw new Error('expected ok');
+    expect(windowed.claims.map(row => row.id)).toEqual(['msg-live-b', 'msg-done']);
+    expect(listBusWorkClaims({ root, now: NOW, state: 'bogus' })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkClaims({ root, now: NOW, id: 'bad id' })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkClaims({ root, now: NOW, since: -1 })).toMatchObject({ status: 'invalid' });
+  });
+
+  it('filters by owner through the identity registry and excludes one holder', () => {
+    const root = tempDir('bus-claims-');
+    expect(registerAgentIdentity({ handle: 'atlas', aliases: ['lane-atlas'] }, { root }).status).toBe('created');
+    const atlasId = stableAgentId('atlas');
+    seedClaim(root, 'msg-1', 'atlas', { receivedAt: NOW - 4_000 });
+    seedClaim(root, 'msg-2', 'agent:atlas', { receivedAt: NOW - 3_000 });
+    seedClaim(root, 'msg-3', 'lane-atlas', { receivedAt: NOW - 2_000 });
+    seedClaim(root, 'msg-4', 'unregistered', { receivedAt: NOW - 1_000 });
+    for (const ref of ['atlas', 'agent:atlas', 'lane-atlas', atlasId]) {
+      const listed = listBusWorkClaims({ root, now: NOW, owner: ref });
+      expect(listed).toMatchObject({ status: 'ok',
+        owner: { ref, identity: atlasId, registry: 'available' } });
+      if (listed.status !== 'ok') throw new Error('expected ok');
+      expect(listed.claims.map(row => row.id).sort()).toEqual(['msg-1', 'msg-2', 'msg-3']);
+    }
+    const excluded = listBusWorkClaims({ root, now: NOW, excludeOwner: 'atlas' });
+    if (excluded.status !== 'ok') throw new Error('expected ok');
+    expect(excluded.claims.map(row => row.id)).toEqual(['msg-4']);
+    // Owner and state filters compose.
+    expect(listBusWorkClaims({ root, now: NOW, owner: 'atlas', state: 'live' }))
+      .toMatchObject({ status: 'ok' });
+    // An unresolvable owner falls back to the exact label and says so.
+    const labelOnly = listBusWorkClaims({ root, now: NOW, owner: 'unregistered' });
+    expect(labelOnly).toMatchObject({ status: 'ok',
+      owner: { ref: 'unregistered', identity: null, registry: 'available' } });
+    // A missing store stays an honest empty list; malformed labels are invalid.
+    expect(listBusWorkClaims({ root: tempDir('bus-claims-'), now: NOW, owner: 'atlas' }))
+      .toMatchObject({ status: 'ok', source: 'missing', claims: [],
+        owner: { ref: 'atlas', identity: null, registry: 'missing' } });
+    expect(listBusWorkClaims({ root, now: NOW, owner: 'bad owner' })).toMatchObject({ status: 'invalid' });
+  });
+
+  it('matches only the exact owner label when the registry is unreadable', () => {
+    const root = tempDir('bus-claims-');
+    registerAgentIdentity({ handle: 'atlas', aliases: ['lane-atlas'] }, { root });
+    seedClaim(root, 'msg-1', 'atlas', { receivedAt: NOW - 4_000 });
+    seedClaim(root, 'msg-2', 'agent:atlas', { receivedAt: NOW - 3_000 });
+    writeFileSync(join(root, 'agent-identities', 'registry.json'), 'corrupt');
+    const listed = listBusWorkClaims({ root, now: NOW, owner: 'atlas' });
+    expect(listed).toMatchObject({ status: 'ok', source: 'available',
+      owner: { ref: 'atlas', identity: null, registry: 'unavailable' } });
+    if (listed.status !== 'ok') throw new Error('expected ok');
+    expect(listed.claims.map(row => row.id)).toEqual(['msg-1']);
+  });
+
+  it('searches the rendered row fields with --contains and pages with --limit', () => {
+    const root = tempDir('bus-claims-');
+    seedClaim(root, 'msg-alpha', 'worker-a', { receivedAt: NOW - 30_000 });
+    seedClaim(root, 'msg-beta', 'beta-seat', { receivedAt: NOW - 10_000 });
+    seedClaim(root, 'msg-gamma', 'worker-c', { receivedAt: NOW });
+    // An owner needle matches the row that names it.
+    const byOwner = listBusWorkClaims({ root, now: NOW, contains: 'beta-seat' });
+    if (byOwner.status !== 'ok') throw new Error('expected ok');
+    expect(byOwner.claims.map(row => row.id)).toEqual(['msg-beta']);
+    // A state needle matches every row reporting it.
+    expect(listBusWorkClaims({ root, now: NOW, contains: 'live' }))
+      .toMatchObject({ status: 'ok' });
+    const live = listBusWorkClaims({ root, now: NOW, contains: 'live' });
+    if (live.status !== 'ok') throw new Error('expected ok');
+    expect(live.claims.every(row => row.state === 'live')).toBe(true);
+    // An id needle matches the exact envelope.
+    expect(listBusWorkClaims({ root, now: NOW, contains: 'msg-gamma' }))
+      .toMatchObject({ status: 'ok', claims: [{ id: 'msg-gamma' }] });
+    // --limit pages newest-first and reports the honest truncation pair.
+    const paged = listBusWorkClaims({ root, now: NOW, limit: 2 });
+    expect(paged).toMatchObject({ status: 'ok', matched: 3, omitted: 1 });
+    if (paged.status !== 'ok') throw new Error('expected ok');
+    expect(paged.claims.map(row => row.id)).toEqual(['msg-gamma', 'msg-beta']);
+    expect(listBusWorkClaims({ root, now: NOW, contains: '   ' })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkClaims({ root, now: NOW, limit: 0 })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkClaims({ root, now: NOW, limit: 1025 })).toMatchObject({ status: 'invalid' });
+  });
+
+  it('keeps an unreadable table unavailable rather than zero', () => {
+    const root = tempDir('bus-claims-');
+    seedClaim(root, 'msg-1', 'worker', { receivedAt: NOW - 5_000 });
+    writeFileSync(join(root, 'bus-work-claims', 'claims.json'), 'invalid JSON', { mode: 0o600 });
+    expect(listBusWorkClaims({ root, now: NOW })).toEqual({ status: 'unavailable', asOf: new Date(NOW).toISOString() });
+    expect(listBusWorkClaims({ root, now: NOW, id: 'msg-1' })).toMatchObject({ status: 'unavailable' });
+    expect(listBusWorkClaims({ root, now: NOW, owner: 'worker' })).toMatchObject({ status: 'unavailable' });
+  });
+});
+
+describe('agents bus work claims', () => {
+  let root: string;
+  const previousRuns = process.env['ASHLR_RUNS_DIR'];
+  beforeEach(() => {
+    root = tempDir('bus-claims-cli-');
+    process.env['ASHLR_RUNS_DIR'] = join(root, 'runs');
+  });
+  afterEach(() => {
+    if (previousRuns === undefined) delete process.env['ASHLR_RUNS_DIR'];
+    else process.env['ASHLR_RUNS_DIR'] = previousRuns;
+  });
+
+  async function cli(args: string[], json = true) {
+    const out: string[] = [], err: string[] = [];
+    const code = await runAgentsBusUnified([...args, ...(json ? ['--json'] : []), '--root', root],
+      t => out.push(t), t => err.push(t), {});
+    const text = out.length ? out.join('\n') : err.join('\n');
+    return { code, json: json && out.length ? JSON.parse(text) : undefined, text };
+  }
+
+  it('lists journaled claims as JSON and as a human summary', async () => {
+    seedClaim(root, 'msg-cli', 'worker-cli', { receivedAt: NOW - 5_000 });
+    seedClaim(root, 'msg-done', 'worker-cli', { receivedAt: NOW - 4_000, done: true });
+    const listed = await cli(['work', 'claims']);
+    expect(listed.code).toBe(0);
+    expect(listed.json).toMatchObject({ status: 'ok', source: 'available' });
+    if (listed.json === undefined) throw new Error('expected json');
+    expect(listed.json.claims.map((row: { id: string }) => row.id)).toEqual(['msg-done', 'msg-cli']);
+    expect(listed.json.claims.map((row: { state: string }) => row.state)).toEqual(['completed', 'live']);
+    const human = await cli(['work', 'claims', '--state', 'live'], false);
+    expect(human.code).toBe(0);
+    expect(human.text).toContain('msg-cli owner=worker-cli state=live');
+    expect(human.text).toContain('claims=1 source=available');
+    expect(human.text).not.toContain('msg-done');
+  });
+
+  it('frames the list as untrusted data and reports usage errors', async () => {
+    seedClaim(root, 'msg-frame', 'worker-frame', { receivedAt: NOW - 5_000 });
+    const framed = await cli(['work', 'claims', '--frame', 'claude'], false);
+    expect(framed.code).toBe(0);
+    expect(framed.text).toContain('BEGIN UNTRUSTED AGENT BUS WORK CLAIMS');
+    expect(framed.text).toContain('END UNTRUSTED AGENT BUS WORK CLAIMS');
+    expect(framed.text).toContain('msg-frame owner=worker-frame state=live');
+    const framedJson = await cli(['work', 'claims', '--frame', 'codex']);
+    expect(framedJson.json.framed).toContain('BEGIN UNTRUSTED AGENT BUS WORK CLAIMS');
+    expect(await cli(['work', 'claims', '--state', 'bogus'])).toMatchObject({ code: 2 });
+    expect(await cli(['work', 'claims', '--limit', '0'])).toMatchObject({ code: 2 });
+    expect(await cli(['work', 'claims', '--limit', '1025'])).toMatchObject({ code: 2 });
+    expect(await cli(['work', 'claims', '--frame', 'bogus-cli'])).toMatchObject({ code: 2 });
+    expect(await cli(['work', 'claims', 'extra-positional'])).toMatchObject({ code: 2 });
+    // A malformed --id is a core 'invalid', still exit 2.
+    expect(await cli(['work', 'claims', '--id', 'bad id'])).toMatchObject({ code: 2 });
+  });
+});
