@@ -603,7 +603,10 @@ jobs each fence kind rejects — a job can sit under several — and `capsNeeded
 names the sorted union of required caps those jobs carry that a `--caps`
 rejoin could advertise, never a `phm-<version>` build marker) and `heldClaims`
 (the jobs this session already
-holds: each entry names the job id and its lease expiry, never the fencing
+holds — claims still actionable under the leader epoch, so a claim fenced by
+a leader change never lists even while its own lease lives, since renew,
+complete and release refuse it: each entry names the job id and its lease
+expiry, never the fencing
 tokens, which were delivered once at pull) — so an idle node can tell an
 empty queue from held capacity, work that went elsewhere, work it is still
 running, or work waiting on a lane, login or decline it does not have; text

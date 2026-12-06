@@ -4,7 +4,7 @@ import type { QueueJobV1 } from './queue-v1.js';
 import { isVersionCap } from './phm-version.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
 import { isNodeCapacity, isHostStats, validCap, validId, validSecretName } from './state.js';
-import { jobBlockers, nodeCanAcceptWork, nodeCapacityView, openJobsForNode, routable, type RouteAssignment } from './router.js';
+import { actionableClaim, jobBlockers, nodeCanAcceptWork, nodeCapacityView, openJobsForNode, routable, type RouteAssignment } from './router.js';
 import { NODE_TASK_LIMIT, NODE_TASK_PART_LIMIT, validNodeTask, type EmbeddedNodeTask } from './task.js';
 
 export class UsageError extends Error {
@@ -769,13 +769,16 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         // never counted in `open` — yet "no job" would read as an idle node
         // while it is busy. Report each held claim's id and lease expiry so an
         // operator (or agent) that lost the pull output can tell "queue empty"
-        // from "finish what you hold". The fencing tokens are never re-issued:
-        // they were delivered once at pull, and an expired claim simply becomes
-        // routable again.
+        // from "finish what you hold". "Held" is the actionable-claim test
+        // every other held surface applies: a claim whose leader epoch was
+        // fenced is dead work — renew, complete and release all refuse it and
+        // it frees this node's slot at once — so it must not read as something
+        // this session can finish even while its own lease has not expired.
+        // The fencing tokens are never re-issued: they were delivered once at
+        // pull, and an expired claim simply becomes routable again.
         const heldClaims = state.jobs
-          .filter(j => j.state === 'running' && j.claim !== undefined &&
-            j.claim.nodeId === s.nodeId && j.claim.session === s.session &&
-            j.claim.expiresAt > state.observedAt)
+          .filter(j => actionableClaim(state, j, state.observedAt) &&
+            j.claim!.nodeId === s.nodeId && j.claim!.session === s.session)
           .map(j => ({ jobId: j.id, expiresAt: j.claim!.expiresAt }))
           .sort((a, b) => a.jobId < b.jobId ? -1 : a.jobId > b.jobId ? 1 : 0);
         const held = state.pool
