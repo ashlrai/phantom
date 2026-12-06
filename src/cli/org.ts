@@ -1,5 +1,6 @@
 /** `phm org` - declarative co-founder org model. Thin: logic lives in src/core/org/org.ts. */
 import type { FleetOrgTree } from '../core/fleet/org-tree.js';
+import type { ResourceView } from '../core/fabric/resource-view.js';
 import {
   droppedJoinLanes,
   formatOrgJoinCommand,
@@ -147,11 +148,39 @@ function orgFailure(json: boolean, command: string, err: unknown, file?: string)
   return 1;
 }
 
+/** Why a budgeted lane's usage reads unknown, and the org.toml fix when one
+ * exists. planOrg resolves `pool` as the contribution's declared pool or the
+ * POOL_OF lane alias, then matches it against the pools the machine's
+ * resource view carries — so "usage unknown" is three different states, not
+ * one: no pool resolved at all (declare `pool` on the contribution), a
+ * resolved name the view does not carry (a typo, or a pool name that exists
+ * in another telemetry system but never reaches this planner — the view only
+ * ever projects its own pool set), and a carried pool with no fresh reading
+ * (leader-side telemetry, nothing to fix in org.toml). `view` null means the
+ * resource view itself could not be read, which leaves every pool name
+ * unverifiable — the cause says so rather than guessing which. */
+function budgetUsageVerdict(b: LaneBudget, view: ResourceView | null): { cause: string; fix: string | null } {
+  if (b.pool === null) {
+    const pools = view === null ? '' : ` — the planner reads ${view.pools.map((p) => p.pool).join(', ')} on this machine`;
+    return { cause: 'no pool declared on the contribution',
+      fix: `add pool = "<pool>" to it in org.toml to read real usage/reset telemetry${pools}` };
+  }
+  if (view !== null && !view.pools.some((p) => p.pool === b.pool)) {
+    return { cause: `pool '${b.pool}' is not one the resource view carries`,
+      fix: `fix the pool name in org.toml — the planner reads ${view.pools.map((p) => p.pool).join(', ')}` };
+  }
+  return { cause: view === null ? 'the resource view could not be read' : `no fresh reading on ${b.pool}`, fix: null };
+}
+
 /** One honest line per budgeted lane: the assignable share and what produced
  * it. `usage: 'known'` carries real pool headroom and reset urgency; 'unknown'
  * is the conservative assumption planOrg falls back to, never a fabricated
- * reading — the same fields --json already exposes under `budgets`. */
-function budgetLine(b: LaneBudget): string {
+ * reading — the same fields --json already exposes under `budgets`. The
+ * parenthetical names which unknown it is; the matching `! usage:` note
+ * printed under the budget lines carries the org.toml fix when one exists.
+ * Text only — --json consumers already read `pool` and `usage` off each
+ * budget and derive the same verdicts. */
+function budgetLine(b: LaneBudget, view: ResourceView | null): string {
   const id = `${b.member}/${b.lane}`;
   const share = `share ${b.share}`;
   const pool = b.pool === null ? '' : ` on ${b.pool}`;
@@ -160,7 +189,11 @@ function budgetLine(b: LaneBudget): string {
     const reset = b.hoursToReset === null ? '' : `, resets in ${b.hoursToReset}h`;
     return `  budget ${id}: ${b.budgetPct}% assignable (${headroom}${pool} × ${share}${reset})`;
   }
-  return `  budget ${id}: ${b.budgetPct}% assignable (usage unknown — conservative headroom assumed × ${share}${pool})`;
+  const { cause } = budgetUsageVerdict(b, view);
+  // The resolved pool already sits inside `cause` for every unknown except a
+  // null view, so the ` on <pool>` suffix stays only there.
+  const suffix = b.pool === null || view !== null ? '' : pool;
+  return `  budget ${id}: ${b.budgetPct}% assignable (usage unknown — ${cause}; conservative headroom assumed × ${share}${suffix})`;
 }
 
 /** One line per join record that drifted from org.toml: what the file no longer
@@ -477,6 +510,17 @@ export async function cmdOrg(argv: string[]): Promise<number> {
       : plan.budgets.length > 0 && plan.roles.every((r) => r.role !== 'implementer')
         ? [`No implementer agent on the budgeted lanes (${[...new Set(plan.budgets.map((b) => `${b.member}/${b.lane}`))].join(', ')}) — \`phm org plan\` can assign nothing until org.toml declares agents for them; add agents entries (id, lane, machine, roles) by editing the file.`]
         : [];
+    // An unknown-usage budget that org.toml can fix gets its remediation here,
+    // the same `! ` note shape the org-level blockers use: no pool resolved
+    // means declaring `pool` on the contribution, and a pool name the resource
+    // view does not carry means fixing the spelling — both read as a bare
+    // "usage unknown" on the budget line without it. A carried pool with no
+    // fresh reading has no org.toml fix, so it earns no note.
+    const usageNotes = plan.budgets.flatMap((b) => {
+      if (b.usage !== 'unknown') return [];
+      const { fix } = budgetUsageVerdict(b, view);
+      return fix === null ? [] : [`  ! usage: ${b.member}/${b.lane} — ${fix}.`];
+    });
     // The plan covers only the join records this machine holds; a member's
     // machine sees a partial org, so say which records counted.
     return print({ ...plan, joinDrift: drift, joinsDir: joinsDir() }, [`Plan for ${plan.leader}: ${plan.assignments.length} assigned, ${plan.unassigned.length} unassigned, ${plan.held.length} lanes held`,
@@ -486,7 +530,8 @@ export async function cmdOrg(argv: string[]): Promise<number> {
       // leader could not tell a telemetry-backed split from a conservative
       // unknown-usage guess. Name each budgeted lane's assignable share and
       // what produced it before the assignments it funded.
-      ...plan.budgets.map(budgetLine),
+      ...plan.budgets.map((b) => budgetLine(b, view)),
+      ...usageNotes,
       ...plan.assignments.map((a) => `  ${a.job} -> ${a.agent} (${a.member}/${a.lane}, ~${a.costPct}%)`),
       ...orgNotes.map((n) => `  ! org: ${n}`),
       ...plan.unassigned.map((u) => `  ! ${u.job}: ${u.reason}`),
