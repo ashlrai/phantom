@@ -704,7 +704,19 @@ there is no repository to probe otherwise; `unsafe` is the "detected
 dubious ownership" refusal container and multi-user filesystems raise
 and names the scoped `git config --global --add safe.directory
 <path>` fix in text, `no-repo` a checkout tree with no `.git`),
-`upstreamRemote` (whether the checkout's `origin` remote fetches the
+`tree` (whether the checkout's working tree carries the `src/`,
+`test/` and `scripts/` directories the documented commands run from —
+the layer `checkout.deps` sits above, since a sparse or partial clone
+installs dependencies fine but still dead-ends at `npm run dev`/`npx
+tsx`, `npm test` and `node scripts/verify-changed.mjs` — `complete`,
+`sparse`, `partial` or `unknown`, emitted only beside a present
+checkout whose `gitRepo` reads `ok`; `sparse` means a required
+directory is absent and `git sparse-checkout list` proves
+sparse-checkout active, naming the `git sparse-checkout disable` fix
+in text, `partial` means one is absent and sparse-checkout does not
+explain it — a tarball, copied directory or deleted files — naming
+the re-clone fix, `unknown` the presence question could not be
+answered), `upstreamRemote` (whether the checkout's `origin` remote fetches the
 canonical repository — the fetch half of the remote pair `forkRemote`'s
 push half complements, and the one remote `git fetch`/`git pull` and
 `verify-changed.mjs`'s `origin/master` diff base all read, which is why
