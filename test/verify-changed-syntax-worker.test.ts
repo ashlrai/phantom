@@ -40,7 +40,7 @@ describe('verify-changed syntax worker mode', () => {
   it('prints the empty-file skip line and exits 0 for an empty shard', () => {
     const result = runWorker('node', []);
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain('PASS node syntax check skipped: no node-shebang script changed');
+    expect(result.stdout).toContain('PASS node syntax check skipped: no node script change');
   });
 
   it('runs a second language through the same worker contract', () => {

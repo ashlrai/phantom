@@ -878,6 +878,7 @@ export const REAL_IO_TEST_FILES = [
   'test/test-changed.test.ts', // real Git repositories and npm child processes for changed-test selection
   'test/verify-changed-dedupe.test.ts', // spawnSync node scripts/verify-changed.mjs and execFileSync git in real temp repos
   'test/verify-changed-syntax-worker.test.ts', // spawnSync node scripts/verify-changed.mjs --syntax-worker and execFileSync git in real temp repos
+  'test/verify-changed-js-check.test.ts', // spawnSync node scripts/verify-changed.mjs and execFileSync git in real temp repos
   'test/fleet-guardian-head-manifest-01.test.ts', // execFileSync builds real git repo fixtures; the module execFiles real git reads
   'test/recut-n4r2000s79.test.ts', // execFileSync builds a real temp git repo for the recovered guardian-head module
   'test/leader-relay-process-preservation-10srt1.test.ts', // spawnSync runs the real `leader replies sync` CLI child
