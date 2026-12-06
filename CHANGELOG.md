@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 3.30.106 |
-| Latest dated changelog release (2026-12-02) | 3.30.106 |
+| Source package | 3.30.107 |
+| Latest dated changelog release (2026-12-06) | 3.30.107 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -15,16 +15,6 @@ Versions map to milestone series: **2.1.0** = v2.1 "Harden & Prove" (H1–H8),
 hub (M1–M20). Entries below detail each milestone; dates are merge dates into `master`.
 
 ---
-
-## [3.30.107](https://github.com/ashlrai/phantom/compare/v3.30.106...v3.30.107) (2026-12-06)
-
-
-### Changes
-
-* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796545728-N17:** ([#12392](https://github.com/ashlrai/phantom/issues/12392)) ([e5ddd77](https://github.com/ashlrai/phantom/commit/e5ddd7745781ca19d0e74c24e59800cf02eafff4))
-* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796547029-N17:** ([#12394](https://github.com/ashlrai/phantom/issues/12394)) ([b704094](https://github.com/ashlrai/phantom/commit/b7040948208cb3a60b42a92674f1de414b3bf96b))
-* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796546171-N17:** ([#12390](https://github.com/ashlrai/phantom/issues/12390)) ([72c51ad](https://github.com/ashlrai/phantom/commit/72c51ad87dd3f6d2c99ea08ecaf3f9ab4589e0f0))
-* **RQ-PHX-BUSMOCKORIGINAL06C:** RQ-PHX-BUSMOCKORIGINAL06C ([#12393](https://github.com/ashlrai/phantom/issues/12393)) ([a3fdc28](https://github.com/ashlrai/phantom/commit/a3fdc281196112bb8d2d76a0440552a08d640b98))
 
 ## [Unreleased]
 
@@ -178,6 +168,16 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [3.30.107] - 2026-12-06
+
+
+### Changes
+
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796545728-N17:** ([#12392](https://github.com/ashlrai/phantom/issues/12392)) ([e5ddd77](https://github.com/ashlrai/phantom/commit/e5ddd7745781ca19d0e74c24e59800cf02eafff4))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796547029-N17:** ([#12394](https://github.com/ashlrai/phantom/issues/12394)) ([b704094](https://github.com/ashlrai/phantom/commit/b7040948208cb3a60b42a92674f1de414b3bf96b))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796546171-N17:** ([#12390](https://github.com/ashlrai/phantom/issues/12390)) ([72c51ad](https://github.com/ashlrai/phantom/commit/72c51ad87dd3f6d2c99ea08ecaf3f9ab4589e0f0))
+* **RQ-PHX-BUSMOCKORIGINAL06C:** RQ-PHX-BUSMOCKORIGINAL06C ([#12393](https://github.com/ashlrai/phantom/issues/12393)) ([a3fdc28](https://github.com/ashlrai/phantom/commit/a3fdc281196112bb8d2d76a0440552a08d640b98))
 
 ## [3.30.106] - 2026-12-02
 
