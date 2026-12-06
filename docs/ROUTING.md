@@ -1199,6 +1199,64 @@ with null halves first and cap at 128; the block covers the
 whole retained window, not just the `--limit` page, and stays
 empty when no retained outcome carried a recorded market
 decision.
+The report's `merge_signals` block is the same rollup for the
+merge queue's own per-PR signals:
+`foldMergeSignalOutcomes` (`src/core/router/merge-signal-outcomes.ts`)
+tallies every retained-window outcome per recorded signal kind —
+the counted dimensions of the joined `merge_queue` record:
+`blocked` (any recorded in-vocabulary blocker, summed as the
+distinct recorded reasons per job), `conflict`, `check_observed`
+(check rows of any conclusion), `check_failed`,
+`required_check_failed`, `checks_passed` (the all-required-green
+boundary), `retried`, `retry_failed`, `recut`, and the
+`auto_merge_enabled`/`auto_merge_disabled` toggles (the record's
+last recorded toggle, one observation per job). An outcome joins a
+cell for each kind its standing `merge_queue` record carries —
+cells overlap by design, the same rule the hint_blocks and
+market_reasons folds keep, since one PR's queue history honestly
+evidences several kinds at once (`check_failed` inside
+`check_observed`, `required_check_failed` inside `check_failed`,
+`retry_failed` beside `retried`, `blocked` beside whichever
+friction the block recorded). Each cell reports jobs, the summed
+recorded instances of the kind (`observations` — blocker-reason
+counts for `blocked`, row counts for the count kinds, one per job
+for the auto-merge states — a magnitude count, never a rate),
+resolved, held and reverted merges, the held-merge rate, CI
+first-pass rate, mean `cost_usd` and mean `wall_s` figures and
+the recorded empty-finish verdict, each rate over its own stated
+denominator. This is the queue-friction verdict no other surface
+shows: the per-job `merge_queue=` label prints the whole
+collapsed record but never aggregates it, the weight fold tallies
+the counts only as per-(work_class, lane) group evidence
+(`merge_queue_*_known` coverage counts and the unknown-cohort
+`unknown_merge_queue_*` diagnostics) — proposal-group diagnostics
+that never join realized per-signal outcomes — and the merge
+latency readers score per-PR queue delay without touching job
+outcomes at all. The block answers which recorded queue signals —
+including friction recorded without any `blocked` row, like a
+conflict the queue never formally blocked on, a retry that later
+passed or a recut that landed — precede held merges and first-pass
+CI, which precede work that never resolves or still finishes
+empty, and whether formally blocked PRs carry the same outcome
+profile as the friction-only cohort. The signal describes the
+PR's whole retained queue record, not necessarily the attempt
+that produced the outcome, and the auto-merge kinds record only
+the ledger's last toggle — earlier toggles are history the
+collapse already dropped — so `merge_rate` is the recorded
+cohort's realized yield, correlation never a causal claim that
+the signal caused the outcome. Outcomes whose `merge_queue` is
+null — no claimed PR, no qualifying merge-events row for it, or
+an unread/cut merge-events tail — and outcomes whose record
+carried only untallied row kinds (bare
+opened/queued/eligible/merged/closed state rows with no counted
+signal) join no cell: the untallied remainder is the
+no-recorded-signal cohort, never guessed onto a kind. Cells sort
+by jobs descending then signal and cap at
+`MERGE_SIGNAL_OUTCOMES_MAX_CELLS` (16 — the vocabulary is the
+fixed eleven-kind table, the cap only bounds a pathological
+ledger); the block covers the whole retained window, not just
+the `--limit` page, and stays empty when no retained outcome's
+standing PR claim carried a recorded queue signal.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the

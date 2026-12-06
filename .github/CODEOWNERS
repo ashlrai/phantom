@@ -1598,6 +1598,7 @@
 /test/router-lint.test.ts @masonwyatt23
 /test/router-market-move-outcomes.test.ts @masonwyatt23
 /test/router-market-reason-outcomes.test.ts @masonwyatt23
+/test/router-merge-signal-outcomes.test.ts @masonwyatt23
 /test/router-model-outcomes.test.ts @masonwyatt23
 /test/router-node-outcomes.test.ts @masonwyatt23
 /test/router-outcomes-cli.test.ts @masonwyatt23
