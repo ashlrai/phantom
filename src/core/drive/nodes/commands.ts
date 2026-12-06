@@ -40,7 +40,17 @@ export function parseNodeFleetFlags(verb: string, args: string[]): Map<string, s
   for (let i = 0; i < args.length; i++) {
     const [name, inline] = args[i]!.split(/=(.*)/s, 2) as [string, string | undefined];
     if (flags.has(name) && name !== '--task-part') throw new UsageError('duplicate-flag', 'A flag was given twice.', 'Pass each flag once.');
-    if ((name === '--json' || allowed.boolean?.includes(name)) && inline === undefined) flags.set(name, '');
+    if (name === '--json' || allowed.boolean?.includes(name)) {
+      // A switch given '=value' is not an unknown flag — the flag exists, it
+      // just takes nothing. `--json=x` and `--probe-auth=x` used to fall
+      // through to the unknown-flag refusal and claim a supported flag was
+      // unsupported; name the real defect instead.
+      if (inline !== undefined) {
+        throw new UsageError('unexpected-value', `Flag '${name}' takes no value.`,
+          `Pass '${name}' on its own, without a value. Run: phm node --help`);
+      }
+      flags.set(name, '');
+    }
     else if (allowed.value.includes(name)) {
       const value = inline ?? args[++i];
       if (value === undefined || (inline === undefined && value.startsWith('--'))) {
@@ -61,7 +71,20 @@ export function parseNodeFleetFlags(verb: string, args: string[]): Map<string, s
         throw new UsageError('bad-result', `--result is limited to ${NODE_JOB_RESULT_LIMIT} bytes (64 KiB).`,
           'Return a summary or a reference to the full output instead of the whole result text. Run: phm node --help');
       } else flags.set(name, value);
-    } else throw new UsageError('unknown-flag', `That flag is not supported by 'phm node ${verb}'.`, 'Run: phm node --help for the flags each verb takes.');
+    } else if (name.startsWith('-')) {
+      // Name the rejected flag (the part before any '=value', so a flag's
+      // value is never echoed) — "That flag" leaves a first-run operator
+      // guessing which of several flags failed.
+      throw new UsageError('unknown-flag', `Unknown flag '${name}' for 'phm node ${verb}'.`, 'Run: phm node --help for the flags each verb takes.');
+    } else {
+      // A bare word is a stray positional, not a flag: the usual first-run
+      // causes are an unquoted value with a space (`--owner my scope` leaves
+      // `scope` behind) or a forgotten `--`. Say that instead of claiming an
+      // unsupported flag; the word itself is never echoed — it may be a
+      // value the operator meant for a flag.
+      throw new UsageError('unexpected-argument', `Unexpected argument for 'phm node ${verb}' — this verb takes only --flags.`,
+        'Drop the stray word, or quote the whole value when it contains spaces. Run: phm node --help');
+    }
   }
   return flags;
 }

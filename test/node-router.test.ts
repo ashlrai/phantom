@@ -777,6 +777,12 @@ describe('phm node CLI', () => {
       [['join', '--node', 'x', '--owner', 'o', '--caps', '--json'], 'missing-value'],
       [['join', '--node', 'a', '--node', 'b', '--owner', 'o', '--json'], 'duplicate-flag'],
       [['plan', '--owner', '--json'], 'missing-value'],
+      // A switch given '=value' is a supported flag used wrongly, not an
+      // unknown one — --json and beat's --probe-auth take no value. The bare
+      // --json keeps the reply in the JSON envelope (--json=x alone is not
+      // the --json flag).
+      [['join', '--node', 'x', '--owner', 'o', '--json=x', '--json'], 'unexpected-value'],
+      [['beat', '--node', 'x', '--session', '1', '--probe-auth=x', '--json'], 'unexpected-value'],
     ];
     for (const [args, code] of cases) {
       const res = await cli(...args);
@@ -789,12 +795,29 @@ describe('phm node CLI', () => {
     const text = await cli('join', '--node', 'x', '--owner', 'o', '--bogus');
     expect(text.code).toBe(2);
     expect(text.out).toBe('');
-    expect(text.err).toContain('That flag is not supported');
+    expect(text.err).toContain("Unknown flag '--bogus'");
     // A rejected flag's value is never echoed into the JSON error either.
     const secret = await cli('join', '--node', 'x', '--owner', 'o', '--token=supersecret', '--json');
     expect(secret.code).toBe(2);
     expect(secret.out).not.toContain('supersecret');
     expect(JSON.parse(secret.out).error.code).toBe('unknown-flag');
+    // A bare word is a stray positional, not a flag: `--owner my scope` typed
+    // unquoted leaves `scope` behind as its own argument, and the error must
+    // say so instead of claiming an unsupported flag. The word itself is
+    // never echoed — it may be a value the operator meant for a flag.
+    const stray = await cli('join', '--node', 'x', '--owner', 'my', 'scope', '--json');
+    expect(stray.code).toBe(2);
+    expect(stray.out).not.toContain('scope');
+    expect(JSON.parse(stray.out)).toMatchObject({ command: 'join',
+      error: { code: 'unexpected-argument', message: expect.stringContaining('only --flags'), fix: expect.any(String) } });
+    const strayText = await cli('join', '--node', 'x', '--owner', 'my', 'scope');
+    expect(strayText.code).toBe(2);
+    expect(strayText.err).toContain('Unexpected argument');
+    expect(strayText.err).not.toContain('scope');
+    // Every flag-only verb classifies a positional the same way.
+    const planStray = await cli('plan', '--owner', 'o', 'extra', '--json');
+    expect(planStray.code).toBe(2);
+    expect(JSON.parse(planStray.out).error.code).toBe('unexpected-argument');
   });
 
   it('reports out-of-range measured flags as usage errors, not store failures', async () => {
