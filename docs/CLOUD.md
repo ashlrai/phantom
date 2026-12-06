@@ -228,8 +228,8 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   scheduler's refresh: a red default branch, issues someone with triage
   rights labelled `phantom`, evidence-backed proposals, the fleet's own
   outcome learning — recurring breakage, revert, dirty, fixup,
-  empty-failure, launch-death and low-merge patterns the jobs ledger and
-  dispatch log already prove become items
+  empty-failure, launch-death, publish-death and low-merge patterns the
+  jobs ledger and dispatch log already prove become items
   whose ids embed the stable `improve-<hash>` job id, so refreshes add only new
   patterns — the nightly local retro's proposals, the recurring
   verification, scope, safety, review and execution findings it mines from

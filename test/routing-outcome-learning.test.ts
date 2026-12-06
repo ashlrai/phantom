@@ -400,6 +400,106 @@ describe('outcome learning', () => {
       expect(launchJob?.task).toContain('3 of 10');
     });
 
+    it('closes still-open attempts on the publish station\'s recorded non-PR verdict', () => {
+      const launch = (job: string, ts: string) =>
+        JSON.stringify({ event: 'launch', job, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts });
+      const finish = (job: string, tokens: number) =>
+        JSON.stringify({ event: 'finish', job, lane: 'devin', tokens_total: tokens, wall_s: 200 });
+      const pub = (job: string, cls: string, ts: string, extra: Record<string, unknown> = {}) =>
+        JSON.stringify({ event: 'publish', job, lane: 'devin', class: cls, ts, ...extra });
+      const verdict = (job: string, pr: number, outcome: 'MERGED' | 'CLOSED', ts: string) =>
+        JSON.stringify({
+          event: 'publish', source: 'metrics-outcomes-reconciler', jobId: job,
+          prUrl: `https://github.com/ashlrai/phantom/pull/${pr}`, outcome,
+          ...(outcome === 'MERGED' ? { mergedAt: ts } : { closedAt: ts }), ts,
+        });
+      const ledger = [
+        // J-PD1's publish station denied the PR: a recorded non-PR verdict,
+        // so the attempt resolves now as a publish death — carrying its
+        // recorded spend — instead of waiting out the censor horizon.
+        launch('J-PD1', '2026-11-01T00:00:00+00:00'),
+        finish('J-PD1', 600),
+        pub('J-PD1', 'denied', '2026-11-01T01:00:00+00:00'),
+        // J-PD2 gate-aborted and J-PD3's work was archived: the same
+        // recorded non-PR disposition under the station's other labels.
+        launch('J-PD2', '2026-11-01T00:10:00+00:00'),
+        finish('J-PD2', 800),
+        pub('J-PD2', 'abort_secret_shape', '2026-11-01T01:10:00+00:00'),
+        launch('J-PD3', '2026-11-01T00:20:00+00:00'),
+        finish('J-PD3', 400),
+        pub('J-PD3', 'archived', '2026-11-01T01:20:00+00:00'),
+        // J-PD4's station found nothing publishable — even a reaper-inferred
+        // empty is the recorded verdict.
+        launch('J-PD4', '2026-11-01T00:30:00+00:00'),
+        finish('J-PD4', 500),
+        pub('J-PD4', 'empty', '2026-11-01T01:30:00+00:00', { inferred: true }),
+        // J-PD5's station reported a PR: only the reconciler's MERGED
+        // verdict may resolve the attempt.
+        launch('J-PD5', '2026-11-01T00:40:00+00:00'),
+        finish('J-PD5', 700),
+        pub('J-PD5', 'pr', '2026-11-01T01:40:00+00:00', { url: 'https://github.com/ashlrai/phantom/pull/105' }),
+        verdict('J-PD5', 105, 'MERGED', '2026-11-01T02:40:00+00:00'),
+        // J-PD6's station could not classify the publish: 'unknown'
+        // records no disposition, so the attempt stays open.
+        launch('J-PD6', '2026-11-01T00:50:00+00:00'),
+        finish('J-PD6', 900),
+        pub('J-PD6', 'unknown', '2026-11-01T01:50:00+00:00'),
+        // J-PD7 was denied then republished into a PR: the denial is
+        // superseded and the reconciler's MERGED verdict resolves it.
+        launch('J-PD7', '2026-11-01T01:00:00+00:00'),
+        finish('J-PD7', 300),
+        pub('J-PD7', 'denied', '2026-11-01T02:00:00+00:00'),
+        pub('J-PD7', 'pr', '2026-11-01T02:30:00+00:00', { url: 'https://github.com/ashlrai/phantom/pull/107' }),
+        verdict('J-PD7', 107, 'MERGED', '2026-11-01T03:30:00+00:00'),
+        // J-PD8's station reported a PR, then a later republish was denied:
+        // the recorded `pr` class is sticky — the pull request's verdict is
+        // still the reconciler's to render, so the attempt stays open.
+        launch('J-PD8', '2026-11-01T01:10:00+00:00'),
+        finish('J-PD8', 300),
+        pub('J-PD8', 'pr', '2026-11-01T02:10:00+00:00', { url: 'https://github.com/ashlrai/phantom/pull/108' }),
+        pub('J-PD8', 'denied', '2026-11-01T02:40:00+00:00'),
+        // J-PD9's publish row carries a bounded label outside the station's
+        // vocabulary: foreign evidence records no disposition either.
+        launch('J-PD9', '2026-11-01T01:20:00+00:00'),
+        finish('J-PD9', 300),
+        pub('J-PD9', 'mystery_state', '2026-11-01T02:20:00+00:00'),
+        // J-PD10 never reached the station: no publish row, stays open.
+        launch('J-PD10', '2026-11-01T01:30:00+00:00'),
+        finish('J-PD10', 300),
+        // J-PD11's PR closed unmerged: the reconciler's CLOSED verdict
+        // resolves it — a plain closed attempt, not a publish death.
+        launch('J-PD11', '2026-11-01T01:40:00+00:00'),
+        finish('J-PD11', 300),
+        pub('J-PD11', 'pr', '2026-11-01T02:50:00+00:00', { url: 'https://github.com/ashlrai/phantom/pull/111' }),
+        verdict('J-PD11', 111, 'CLOSED', '2026-11-01T04:00:00+00:00'),
+        // A publish verdict naming no open assign records nothing.
+        pub('J-PD-ORPHAN', 'denied', '2026-11-01T03:00:00+00:00'),
+      ].join('\n');
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      expect(view.finished).toBe(7);
+      expect(view.malformed).toBe(0);
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      // PD1-PD4 publish deaths, PD5 and PD7 merged, PD11 closed-unmerged:
+      // seven attempts, two merges — the station verdicts count as their
+      // own recorded failures instead of censored pendings.
+      expect(cell).toMatchObject({
+        attempts: 7, merges: 2, goodMerges: 2, censored: 0,
+        publishDeaths: 4, launchDeaths: 0, emptyFailures: 0,
+      });
+      expect(cell?.publishDeathRate).toBeCloseTo(4 / 7);
+      // Every resolved attempt carried its own tokens_total.
+      expect(cell?.meanUsage).toBeCloseTo(3600 / 7);
+      // Only the two merged attempts report minutes-to-merge: PD5 ran
+      // 120 min to merge, PD7's relaunch-path merge 150.
+      expect(cell?.meanMinutesToMerge).toBeCloseTo(135);
+      // Four publish deaths clear the recurring bar: the cell names the
+      // stage that keeps killing its attempts.
+      const job = view.improvementJobs.find((j) => j.pattern === 'publish-death');
+      expect(job).toMatchObject({ resource: 'devin', model: 'swe-2-max', jobType: 'work', repo: 'phantom', attempts: 7 });
+      expect(job?.rate).toBeCloseTo(4 / 7);
+      expect(job?.task).toContain('4 of 7');
+    });
+
     it('folds batch members per line and never the session id', () => {
       // A typical session id fits ident(): before this fold it opened an
       // attempt that could never resolve. It must now skip as infrastructure.

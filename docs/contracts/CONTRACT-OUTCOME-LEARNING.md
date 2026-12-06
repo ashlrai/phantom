@@ -174,9 +174,22 @@ session closing its member attempts — resolves its open assign as
 `closed` and counts the cell's `launchDeaths`; batch-member
 `task_outcome` requeues and reverted closes are not launch deaths, and a
 requeued relaunch is a fresh assign exactly like the attempt count
-already treats it. `emptyFailureRate`/`launchDeathRate` report each
-count over the cell's attempts; both are jobs-ledger evidence only — the
-dispatch log carries no such rows, so dispatch-dialect cells report 0.
+already treats it. The publish station's own verdict resolves the same
+way: reap-one.sh writes a bounded `class` on its `publish` row (`pr`,
+`archived`, `empty`, `denied`, `unknown`, `abort_<word>`) and
+PUBLISHED-phase rows carry the same field when they record one, and the
+fold keeps the newest bounded class per job. An attempt still open at
+the end of the window whose newest class is a recorded non-PR
+disposition — `empty`, `archived`, `denied` or an `abort_*` gate abort —
+resolves `closed` and counts the cell's `publishDeaths`, a recorded
+failure carrying the attempt's recorded spend instead of waiting out
+the censor horizon or staying pending forever. A recorded `pr` class
+vetoes the close — the station already reported a pull request, so only
+the reconciler's verdict may resolve the attempt — and `unknown` and
+foreign labels record no disposition. `emptyFailureRate`/
+`launchDeathRate`/`publishDeathRate` report each count over the cell's
+attempts; all three are jobs-ledger evidence only — the dispatch log
+carries no such rows, so dispatch-dialect cells report 0.
 
 ## How it routes
 
@@ -270,12 +283,13 @@ rate is the share of the cell's attempts that resolved `reverted`. The
 `dirty` and `fixup` patterns count both the dispatch log's exclusive
 outcome states and the merge-queue friction flags above, so recurring
 merge conflicts and required-check failures surface as improvement work
-even though every affected attempt still merged. The `empty-failure` and
-`launch-death` patterns count the dead-attempt evidence above at the
-same three-attempt threshold, so a seat that repeatedly produces
-infrastructure-dead finishes or loses launches before a run starts
-surfaces as named work — with the low-merge pattern still firing
-alongside when good merges stay the minority. The jobs are data. This
+even though every affected attempt still merged. The `empty-failure`,
+`launch-death` and `publish-death` patterns count the dead-attempt
+evidence above at the same three-attempt threshold, so a seat that
+repeatedly produces infrastructure-dead finishes, loses launches
+before a run starts, or keeps dying at the publish station surfaces as
+named work — with the low-merge pattern still firing alongside when
+good merges stay the minority. The jobs are data. This
 module does not enqueue them, spend, or merge.
 
 ## Surfaces
