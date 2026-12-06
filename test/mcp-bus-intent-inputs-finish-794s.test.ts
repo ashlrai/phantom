@@ -5,7 +5,8 @@ import { listNativeTools, registerNativeTools } from '../src/core/mcp-native.js'
 import { registerFleetNativeTools } from '../src/core/mcp-native-fleet.js';
 
 const transports = vi.hoisted(() => ({ append: vi.fn(), read: vi.fn(), inspect: vi.fn() }));
-vi.mock('../src/core/fleet/bus-inbox.js', () => ({
+vi.mock('../src/core/fleet/bus-inbox.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/core/fleet/bus-inbox.js')>()),
   appendBusInbox: transports.append,
   listBusInboxAfter: transports.read,
   inspectBusInbox: transports.inspect,
