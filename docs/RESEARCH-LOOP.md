@@ -123,6 +123,14 @@ operator points it. It installs no timer and dispatches nothing: a scheduler
 (the driver restock seam or a daemon tick outside this repo) invokes it on a
 cadence, the same way [TOPICS.md](research/TOPICS.md) feeds DRIVER-3.
 
+Until a consumer exists, `phm improve discover` watches the intake for
+starvation: `src/core/improve/research-intake-backlog.ts` reads the fleet
+mirror's `docs/research` corpus against the retained
+`queue/router-queue.md` window and emits backlog items when TOPICS.md's
+declared topics have never produced an `RQ-RESEARCH-` queue line, or when a
+digest's proposals pass the plan's dedup and lint today without ever reaching
+the queue.
+
 ## Exit codes
 
 `0` success (plan emitted, or apply wrote), `1` unreadable input or apply

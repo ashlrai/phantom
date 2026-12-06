@@ -1800,7 +1800,20 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   torn mid-writes, stray stderr lines, exact replays and truncated
   tails count as coverage, and items emit only for the fleet's own
   repository since the journals describe this install's host and
-  maintenance policy and carry no repo column.
+  maintenance policy and carry no repo column — and the research
+  intake's two unwired stages, the fleet mirror's docs/research
+  corpus read against the runs dir's retained queue/router-queue.md
+  window: TOPICS.md's declared DRIVER-3 topics with zero recorded
+  RQ-RESEARCH- job ids (the restockQueue/generateResearchLines seam
+  has no production caller) and digest `## Proposals` bullets that
+  planResearchDigest admits against the queue and shipped corpora
+  today (the research-digest review gate installs no timer and
+  dispatches nothing) — otherwise only visible by reading the mirror
+  and queue by hand, so a designed research-work supply can starve
+  unremarked. Degraded corpora yield no items, truncated tails are
+  stated as lower bounds, and items emit only for the fleet's own
+  repository since the corpus describes this install's phantom
+  checkout.
   Fleet, nightly, policy, local-gate, gate-latency, pass^k, friction, tick-health,
   daemon-activity, automerge-canary, credit-release, cross-review, empty-tag, post-merge, ci-rerun, lost-launch,
   claude-recovery, memory-pressure, fleet-controller, skill-outcome, precheck-skip,
@@ -1811,7 +1824,7 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   recut-loop, judge-verdicts, disk-pressure, devin-autoland, host-load,
   audit-trail, desktop-console, fleet-self-tick, repair-handoff,
   catalog-refresh, mcp-gateway, routines, rate-limit, queue-visit,
-  devin-review, custody, launch-cost, knowledge-outcome, knowledge-serve, playbook-outcome, landed-close, live-config, delivery-receipts, postrun, git-contention, job-latency, job-reissue, route-shadow, producer-maintenance, session-handoff, session-lease, disk-maintenance, self-tick-log, batch-tuning and batch-lifecycle items carry priority 3;
+  devin-review, custody, launch-cost, knowledge-outcome, knowledge-serve, playbook-outcome, landed-close, live-config, delivery-receipts, postrun, git-contention, job-latency, job-reissue, route-shadow, producer-maintenance, session-handoff, session-lease, disk-maintenance, self-tick-log, batch-tuning, batch-lifecycle and research-intake items carry priority 3;
   fleet items name the fleet repo label in the prompt, nightly items keep the
   proposal's advisory framing and name the evidence record ids to
   inspect, policy items keep the suggestion's advisory framing and name
@@ -2355,7 +2368,12 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   across the writer resolutions, fields are scrubbed and capped, and
   items emit only for the fleet's own repository since the journal
   describes this install's coordination machinery and carries no
-  repo column. They
+  repo column. Research-intake items name the fleet mirror's
+  docs/research corpus, the retained router-queue.md window and the
+  jobs-ledger tail, keep the wire-the-seam-or-run-the-review-pass
+  framing with the owner-side no-change escape for a since-landed
+  intake, and emit only for the fleet's own repository since the
+  corpus describes this install's phantom checkout. They
   launch only for the repository self-improvement is pointed at.
 - **Claims.** An item is claimed by its newest task. It becomes available
   again 3 days after that task ends `closed`, `failed` or `expired` —
