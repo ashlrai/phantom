@@ -2319,6 +2319,49 @@ covers the whole retained window, not just the `--limit`
 page, renders one `lane_override=` text line per cell before
 the outcome rows, and stays empty when no retained outcome's
 newest claim recorded a lane override.
+The report's `exit_codes` block is the same rollup for the
+finish row's recorded run exit status:
+`foldExitCodeOutcomes`
+(`src/core/router/exit-code-outcomes.ts`) tallies every
+retained-window outcome per derived exit class — an
+outcome joins the cell its standing `exit_code` derives
+under the fold's closed four-word vocabulary: `zero` the
+recorded clean exit, `timeout` the recorded 124
+max-runtime kill verdict, `signal` a recorded negative
+value or shell 128+n status, and `nonzero` every other
+recorded nonzero status — reporting jobs, resolved, held
+and reverted merges, the held-merge rate, CI first-pass
+rate, mean `cost_usd` and mean `wall_s` figures and the
+recorded empty-finish verdict, each rate over its own
+stated denominator. The outcome fold keeps the finish
+row's exit status newest-explicit-wins — the per-job
+`exit_code=` label prints it, weight-proposals reads it
+for the unknown cohort's `unknown_nonzero_exit` count and
+session-lifecycle maps a negative status onto its
+abandoned verdict — but until now no block showed what
+the fleet's run endings look like in aggregate: the
+finish's `empty_class`/`failure_reason` pair populates
+only for empty-diff finishes, `failure_class` only for
+the devin pool, and the two recorded abnormal endings —
+the 124 launch-timeout kill and signal deaths recorded as
+`-9`, `143` or `137` — reach no verdict about whether
+timeout-killed, signal-killed and error-exit runs still
+resolve merges, pass first CI, spend and burn wall
+differently through the paths that produce them. The
+class is the recorded shape only: outcomes whose standing
+exit status stayed null — jobs that never recorded a
+finish or whose exits all aged out of the tail — join no
+cell, the untallied remainder is the no-recorded-exit
+cohort, never guessed onto a class; a recorded status
+joins whatever its value derives to, so a producer that
+records 124 for a reason other than the max-runtime kill
+still lands on `timeout` — the fold records the number,
+not the producer's intent. Cells sort by jobs descending
+then class and cap at `EXIT_CODE_OUTCOMES_MAX_CELLS` (8);
+the block covers the whole retained window, not just the
+`--limit` page, renders one `exit_class=` text line per
+cell before the outcome rows, and stays empty when no
+retained outcome recorded an exit status.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
