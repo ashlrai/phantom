@@ -95,7 +95,7 @@
 }
 
 .soon {
-  font-size: 10px;
+  font-size: var(--text-2xs-size);
   color: var(--text-disabled);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-full);

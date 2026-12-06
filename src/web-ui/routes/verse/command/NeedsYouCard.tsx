@@ -34,6 +34,7 @@ import { requestOpenTerminal } from '../shell/open-terminal-request.js';
 import { Card, CardNote } from './Surface.js';
 import type { ConfirmSpec, SurfaceActions } from './actions.js';
 import styles from './command.module.css';
+import { keyHint } from '../shell/command-keys.js';
 
 export const NEEDS_YOU_CARD_LIMIT = 5;
 
@@ -214,7 +215,7 @@ export function NeedsYouCard({
       tone={count ? 'attention' : undefined}
       actions={
         <button type="button" className={styles.linkButton} onClick={() => openNeedsYou()} aria-keyshortcuts="Meta+J">
-          Open all <kbd className={styles.kbd}>⌘J</kbd>
+          Open all <kbd className={styles.kbd}>{keyHint('⌘J')}</kbd>
         </button>
       }
     >

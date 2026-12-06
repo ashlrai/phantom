@@ -6,6 +6,7 @@ import { VoiceHud } from './VoiceHud.js';
 import { resetVoiceStoreForTests, type VoiceSurface } from './voice-store.js';
 import { takePaletteQuery } from './palette-handoff.js';
 import type { NativeVoiceState } from './voice-bridge.js';
+import { keyHint } from '../shell/command-keys.js';
 
 vi.mock('../verse-ui-store.js', () => ({ openVerseOverlay: vi.fn() }));
 
@@ -161,7 +162,7 @@ describe('VoiceInput — desktop (native engine)', () => {
     render(<><Box /><VoiceHud /></>);
     nativeEvent({ event: 'voice://state', state: state({ session: { id: 'hk-9', origin: 'hotkey', mode: 'command', phase: 'listening', latched: false } }) });
     nativeEvent({ event: 'voice://final', session: 'hk-9', text: 'New chat.', mode: 'command', engine: 'parakeet', lexicon: 'live', latencyMs: 60, audioMs: 500 });
-    await vi.waitFor(() => expect(screen.getByText(/Sent to ⌘K/)).toBeInTheDocument());
+    await vi.waitFor(() => expect(screen.getByText(`Sent to ${keyHint('⌘K')}`, { exact: false })).toBeInTheDocument());
     expect(takePaletteQuery()).toBe('New chat');
     expect(screen.getByLabelText('Message')).toHaveValue('');
   });

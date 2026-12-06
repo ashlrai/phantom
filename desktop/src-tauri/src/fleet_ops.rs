@@ -595,11 +595,29 @@ fn combined(result: &ChildResult) -> String {
 
 fn random_hex(bytes: usize) -> Result<String, String> {
     let mut buf = vec![0u8; bytes];
+    fill_random(&mut buf)?;
+    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[cfg(unix)]
+fn fill_random(buf: &mut [u8]) -> Result<(), String> {
     let mut file =
         std::fs::File::open("/dev/urandom").map_err(|e| format!("no randomness: {e}"))?;
-    file.read_exact(&mut buf)
-        .map_err(|e| format!("no randomness: {e}"))?;
-    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
+    file.read_exact(buf).map_err(|e| format!("no randomness: {e}"))
+}
+
+/// Windows has no /dev/urandom: the system-preferred CNG generator, hand-declared
+/// (like the macOS frameworks elsewhere) so no crate is added.
+#[cfg(windows)]
+fn fill_random(buf: &mut [u8]) -> Result<(), String> {
+    #[link(name = "bcrypt")]
+    extern "system" {
+        fn BCryptGenRandom(algorithm: *mut std::ffi::c_void, buffer: *mut u8, len: u32, flags: u32) -> i32;
+    }
+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+    let len = u32::try_from(buf.len()).map_err(|_| "no randomness: request too large".to_string())?;
+    let status = unsafe { BCryptGenRandom(std::ptr::null_mut(), buf.as_mut_ptr(), len, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+    if status == 0 { Ok(()) } else { Err(format!("no randomness: BCryptGenRandom status {status:#x}")) }
 }
 
 /// PURE: the gesture file body the CLI parses.
@@ -610,11 +628,16 @@ pub fn gesture_body(op: &str, created_ms: u128) -> String {
 /// Write a one-time gesture token after the operator clicked the native
 /// dialog; returns its name (32 hex) for `ASHLR_NATIVE_GESTURE`.
 fn mint_gesture(home: &Path, op: &str) -> Result<String, String> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let dir = home.join(GESTURE_DIR_RELATIVE);
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    // Windows: the directory inherits the user profile's private ACL.
+    builder
         .create(&dir)
         .map_err(|e| format!("could not prepare the gesture directory: {e}"))?;
     let name = random_hex(16)?;
@@ -622,11 +645,15 @@ fn mint_gesture(home: &Path, op: &str) -> Result<String, String> {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    // Windows: create_new already refuses an existing file or link at this name.
+    let mut file = options
         .open(dir.join(format!("{name}.json")))
         .map_err(|e| format!("could not write the gesture token: {e}"))?;
     file.write_all(gesture_body(op, created_ms).as_bytes())
@@ -732,9 +759,21 @@ pub fn resident_dialog_text(op: FleetOp, cli: &Path, plan: &ResidentPlan) -> (St
         installed_awake,
         action,
         cli.display(),
-        unsafe { libc::geteuid() },
+        effective_uid(),
     );
     (title.to_string(), body)
+}
+
+/// The launchd domain's uid for the plan text; launchd (and a uid) exist only on unix.
+fn effective_uid() -> String {
+    #[cfg(unix)]
+    {
+        unsafe { libc::geteuid() }.to_string()
+    }
+    #[cfg(not(unix))]
+    {
+        "?".to_string()
+    }
 }
 
 fn resident_command(cli: &Cli, sub: &str) -> String {

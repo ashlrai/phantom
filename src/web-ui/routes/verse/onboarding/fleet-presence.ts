@@ -1,3 +1,4 @@
+import { keyHint } from '../shell/command-keys.js';
 export type FleetPresence = 'present' | 'missing' | 'unknown';
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -30,7 +31,7 @@ export function whatsNewCopy(presence: FleetPresence): {
   };
   return {
     bullets: [
-      'Open dock panes with /pane; ⌘/ lists keyboard shortcuts.',
+      `Open dock panes with /pane; ${keyHint('⌘/')} lists keyboard shortcuts.`,
       'The notification bell shows fleet, merge and update alerts.',
       'Pair a device to use the mobile remote at /verse/m/.',
       'Update now in Settings ▸ Desktop',
