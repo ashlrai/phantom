@@ -310,13 +310,30 @@ describe('readNodesView', () => {
   it('standalone registry: an expired local session is told the rejoin its record proves', () => {
     const view = readNodesView(deps(tailnet([]), { source: 'local', selfNode: null, pool: null, state: {
       version: 'drive.nodes.v1', sequence: 3, observedAt: NOW - 1_000,
-      nodes: [node('laptop', { expiresAt: NOW - 1, owners: ['acme'] })], leader: null, jobs: [] } }));
+      nodes: [node('laptop', { expiresAt: NOW - 1, owners: ['acme'], slotsBound: 2 })], leader: null, jobs: [] } }));
     expect(view.nodes).toHaveLength(1);
-    // The hint restores the last advertised profile — owners, caps and slots —
-    // the same command a session-expired fix prints, so the suggested rejoin
-    // never silently downgrades the node's capabilities.
+    // The hint restores the last advertised profile — owners, caps and the
+    // durable --slots bound — the same command a session-expired fix prints,
+    // so the suggested rejoin never silently downgrades the node's capabilities.
     expect(view.nodes[0]).toMatchObject({ isSelf: true, phantom: 'not-running', stateCode: 'not-running',
       state: 'reachable but Phantom not running: run `phm node join --node laptop --owner acme --caps claude,codex --slots 2 --watch` here' });
+  });
+
+  it('standalone registry: a measured slot sample is never pinned into the rejoin', () => {
+    // The record's effective `slots` is what accepted capacity beats wrote —
+    // 0 under a hold, a measured count otherwise — while slotsBound is the
+    // --slots the join advertised. An unbounded join carries only the sample:
+    // the rejoin must omit --slots rather than make checkedProfile write the
+    // measurement back as the durable bound. A bounded join keeps its bound
+    // even while a hold zeroes the effective slots. The standalone registry
+    // is single-host, so each record gets its own view.
+    const rejoinFor = (record: Partial<NodeRecord>) => readNodesView(deps(tailnet([]), { source: 'local', selfNode: null, pool: null, state: {
+      version: 'drive.nodes.v1', sequence: 3, observedAt: NOW - 1_000,
+      nodes: [node('laptop', { expiresAt: NOW - 1, owners: ['acme'], ...record })], leader: null, jobs: [] } })).nodes[0]?.state;
+    const held = { slots: 0, slotsBound: undefined,
+      capacity: { hostId: 'laptop', sampledAtMs: NOW - 2_000, ramBytes: 8 * 1024 ** 3, slots: 0, held: 'memory-pressure' as const } };
+    expect(rejoinFor(held)).toBe('reachable but Phantom not running: run `phm node join --node laptop --owner acme --caps claude,codex --watch` here');
+    expect(rejoinFor({ ...held, slotsBound: 4 })).toBe('reachable but Phantom not running: run `phm node join --node laptop --owner acme --caps claude,codex --slots 4 --watch` here');
   });
 
   it('standalone registry: a record with no advertised profile gets placeholders, not invented flags', () => {

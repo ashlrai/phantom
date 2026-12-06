@@ -119,7 +119,16 @@ export interface NodeView {
   caps: string[];
   /** Self-reported permille load; null until a heartbeat reports one — never a fabricated 0. */
   usage: number | null;
+  /** The effective admission bound: the join/rejoin `--slots` capped by the
+   * latest accepted capacity sample and per-beat `--slots` — a measured hold
+   * reports 0 here. Rejoin hints must not restore it; they read `slotsBound`. */
   slots?: number;
+  /** The durable `--slots` bound the join or last rejoin advertised — the
+   * profile state a rejoin restores, projected exactly like `nodeProfile`'s
+   * `slots`. Join-time state only: measured beats and per-beat `--slots`
+   * never write it, so a hold's zero cannot appear here and an unbounded
+   * join leaves it absent. Present only when the record carries one. */
+  slotsBound?: number;
   auth: NodeAuth;
   heartbeatAt: number;
   expiresAt: number;
@@ -519,6 +528,7 @@ export class DriveNodes implements QueueV1 {
               ...(n.expiresAt > now ? { session: n.session } : {}),
               ...(n.capacity ? { capacity: n.capacity } : {}),
               ...(n.slots === undefined ? {} : { slots: n.slots }),
+              ...(n.slotsBound === undefined ? {} : { slotsBound: n.slotsBound }),
               routerSlots: { running: countByNode.get(n.nodeId) ?? 0, reserved: reservedByNode.get(n.nodeId) ?? 0,
                 hostRunning: countByHost.get(host) ?? 0, hostReserved: reservedByHost.get(host) ?? 0 },
               // Standalone registries only: a pool witness's jobs claim through

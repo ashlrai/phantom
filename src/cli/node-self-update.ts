@@ -86,12 +86,16 @@ export async function cmdNodeSelfUpdate(args: string[], deps: SelfUpdateDeps = {
       ? { nodes: await deps.nodes(owner), topology: deps.topology ?? 'pool' }
       : await defaultNodes(owner, deps);
     // The standalone rejoin steps name each drifted node's profile-restoring
-    // join — joinHintCommand keeps the owners, caps and slots the node last
-    // advertised (and filters the phm-<version> cap join re-derives). --watch
+    // join — joinHintCommand keeps the owners, caps and the durable slotsBound
+    // the node last advertised (and filters the phm-<version> cap join
+    // re-derives). The effective `slots` stays out: measured beats write it —
+    // a hold reports 0 — and restoring it would pin a transient sample as the
+    // operator's bound, the same rule nodeProfile's projection follows. --watch
     // is the standalone keep-alive every other rejoin hint prints; only the
     // standalone branch reads it, so pool plans ignore the callback.
     const plan = planNodeSelfUpdate(resolved.nodes, target, resolved.topology,
-      { rejoin: n => joinHintCommand(n.nodeId, n, { watch: true }) });
+      { rejoin: n => joinHintCommand(n.nodeId,
+        { owners: n.owners, caps: n.caps, slots: n.slotsBound }, { watch: true }) });
     if (json) console.log(JSON.stringify({ command: 'self-update', ...plan }));
     else {
       console.log(`target: ${plan.target ?? 'unknown'} (plan only)`);
