@@ -651,6 +651,53 @@ describe('phm router outcomes', () => {
     expect(outcomeIdx).toBeGreaterThan(blockIdx);
   });
 
+  it('tallies the recorded diff measurement into the diff_sizes block', async () => {
+    const report = buildRouterOutcomesReport(read({
+      outcomes: [
+        outcome('D1', { diff_files: 2, diff_lines: 40, merged: true, reverted: false, empty: false }),
+        outcome('D2', { diff_files: 3, diff_lines: 40, merged: false, empty: true }),
+        outcome('D3', { diff_files: 5, diff_lines: 2400, merged: null, empty: null }),
+        // Files recorded while the line total stayed null — untracked
+        // files made it unknowable — buckets under unmeasured.
+        outcome('D4', { diff_files: 3, diff_lines: null, merged: true }),
+        // No recorded diff measurement joins no cell.
+        outcome('S1', { diff_files: null, diff_lines: null }),
+      ],
+    }), 100);
+    expect(report.diff_sizes).toEqual([
+      {
+        band: 'lines_1_99', jobs: 2, resolved: 2, held: 1, reverted: 0,
+        merge_rate: 0.5, ci_first_pass_known: 2, ci_first_pass_rate: 1,
+        cost_known: 2, cost_usd_mean: 1.5, wall_known: 2, wall_s_mean: 600,
+        empty_known: 2, empty: 1, empty_rate: 0.5,
+        files_known: 2, diff_files_mean: 2.5,
+      },
+      {
+        band: 'lines_2000_plus', jobs: 1, resolved: 0, held: 0, reverted: 0,
+        merge_rate: null, ci_first_pass_known: 1, ci_first_pass_rate: 1,
+        cost_known: 1, cost_usd_mean: 1.5, wall_known: 1, wall_s_mean: 600,
+        empty_known: 0, empty: 0, empty_rate: null,
+        files_known: 1, diff_files_mean: 5,
+      },
+      {
+        band: 'unmeasured', jobs: 1, resolved: 1, held: 1, reverted: 0,
+        merge_rate: 1, ci_first_pass_known: 1, ci_first_pass_rate: 1,
+        cost_known: 1, cost_usd_mean: 1.5, wall_known: 1, wall_s_mean: 600,
+        empty_known: 0, empty: 0, empty_rate: null,
+        files_known: 1, diff_files_mean: 3,
+      },
+    ]);
+    const lines = routerOutcomeLines(report);
+    expect(lines).toContain('diff_band=lines_1_99 jobs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=1 (2 known) cost_usd_mean=1.5 wall_s_mean=600 empty=0.5 (2 known) diff_files_mean=2.5 (2 known)');
+    expect(lines).toContain('diff_band=lines_2000_plus jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown diff_files_mean=5 (1 known)');
+    expect(lines).toContain('diff_band=unmeasured jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown diff_files_mean=3 (1 known)');
+    // The diff-size cells render after the other tally blocks and before the outcome rows.
+    const blockIdx = lines.findIndex(l => l.startsWith('diff_band='));
+    const outcomeIdx = lines.findIndex(l => l.startsWith('S1 '));
+    expect(blockIdx).toBeGreaterThan(-1);
+    expect(outcomeIdx).toBeGreaterThan(blockIdx);
+  });
+
   it('reports a missing ledger as state=missing with exit 0', async () => {
     const h = harness(readRouterOutcomes);
     expect(await cmdRouterOutcomes(['--json', '--runs-dir', runsDir()], h.readFn)).toBe(0);

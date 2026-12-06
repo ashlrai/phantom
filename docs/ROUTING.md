@@ -1018,6 +1018,46 @@ ledger. Cells sort by jobs descending, `unlabeled` last on ties,
 then node id and cap at 24; the block covers the whole retained
 window, not just the `--limit` page, and stays empty when no
 retained outcome's standing runner row recorded a verdict.
+The report's `diff_sizes` block is the same rollup for the finish
+row's recorded diff measurement:
+`foldDiffSizeOutcomes` (`src/core/router/diff-size-outcomes.ts`)
+tallies every retained-window outcome per recorded size band — an
+outcome joins a cell when its standing finish row recorded a
+usable `diff_lines` total (dispatchd's job_diff_metrics
+additions-plus-deletions figure for the job's final tracked tree
+against its launch base), banded on the fold's fixed ladder
+(`lines_0`, `lines_1_99`, `lines_100_499`, `lines_500_1999`,
+`lines_2000_plus`), or the `unmeasured` cell when the probe
+recorded `diff_files` while `diff_lines` stayed null — untracked
+files made the line total unknowable, a recorded coverage state
+distinct from missing evidence — reporting jobs, resolved, held
+and reverted merges, the held-merge rate, CI first-pass rate, mean
+`cost_usd` and mean `wall_s` figures, the recorded empty-finish
+verdict and `diff_files_mean` (the mean recorded changed-path
+count over its own `files_known` denominator). This is the
+change-size dose verdict no other surface shows: the per-job
+diff figures never print on the outcome line, the weight fold
+reads the pair only as per-(work_class, lane) group means, the
+outside-PR backlogs quote means for reverted merges only, and the
+tier scope budgets (docs/QUEUE.md's file/line limits) are
+constants, not evidence — so whether the fleet's recorded change
+sizes track their merge, CI, cost and wall evidence the way the
+budgets assume was unanswerable until now. The `lines_0` band
+overlaps the recorded-empty cohort by construction — a zero-line
+measured diff is what `empty === true` records — plus the rarer
+zero-delta file touches; both are real recorded states, tallied as
+measured. Outcomes with neither figure recorded — never finished,
+pre-field rows, vitals-less dialects — join no cell: the untallied
+remainder is the no-recorded-size cohort, never guessed onto a
+band. The size describes the job's final tree at its last recorded
+finish — a recut or retry that finished again replaces it
+wholesale, and correlation never a causal claim that size caused
+the outcome. Cells present ascending on the size ladder with
+`unmeasured` last and cap at 16 — the closed vocabulary bounds
+the honest cells, the cap only guards a pathological ledger or
+future band growth; the block covers the whole retained window,
+not just the `--limit` page, and stays empty when no retained
+outcome's standing finish recorded a diff measurement.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
