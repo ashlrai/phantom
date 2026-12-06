@@ -1,0 +1,212 @@
+/**
+ * Agent-bus work-claims journal MCP adapter: the durable per-envelope
+ * work-claim read — `listBusWorkClaims`, the same read
+ * `phm agents bus work claims` and the isolated fleet server's
+ * `fleet_work_claims` serve. Every other bus tool reports claims only
+ * inside its own slice — `ashlr_agent_bus_claims`/`fleet_bus_claims` lists
+ * the live coordination leases the claim store keeps and drops a settled
+ * row the moment release or complete splices it, `ashlr_agent_bus_work`'s
+ * digest carries the claims one agent holds right now, and
+ * `ashlr_agent_bus_inbox`/`fleet_agent_inbox` show the envelopes still
+ * awaiting a claim — none answers "which envelopes did this agent claim,
+ * and did each one finish" after the coordination mirror is gone. This
+ * tool is the journal's own read: the `bus-work-claims` table
+ * `mutateBusWorkClaim` writes one row per claimed bus receipt into,
+ * retaining `completedAt` completion tombstones and lapsed `expired`
+ * leases under the exact `<id>:<cursor>:<receivedAt>` receipt coordinates
+ * until the receipt TTL sweeps them, narrowed by the same `state`
+ * lifecycle filter, `owner`/`excludeOwner` identity-label match, `id`
+ * exact-envelope match, `since`/`before` receivedAt window, `contains`
+ * row-text search and `limit` honest page the CLI flags apply, with
+ * `source` keeping a missing table verified-empty and an unreadable one
+ * `unavailable` — never an invented empty list.
+ *
+ * Served twice off this one implementation: `fleet_work_claims` on the
+ * isolated phantom-fleet server (through the `src/mcp/fleet-work-claims.ts`
+ * shim) and `ashlr_agent_bus_work_claims` on the native `phm mcp` gateway
+ * (`handleAgentBusWorkClaimsTool`), so the two surfaces can never disagree
+ * on an argument rule, a filter's meaning or a page's honest counts.
+ * Without it an MCP-connected agent on the native gateway could claim,
+ * complete and release envelopes through `ashlr_agent_bus_work_write` and
+ * read the live coordination table through `ashlr_agent_bus_claims` but
+ * had no read answering "did I finish what I claimed" — the completed and
+ * expired history the journal uniquely keeps — without shelling out to
+ * `phm` or reaching for the isolated fleet server.
+ *
+ * `state` is the closed live|completed|expired lifecycle enum computed
+ * against the read clock, `owner`/`excludeOwner` take the claim store's
+ * own printable-label bound resolved through the server-side identity
+ * registry with exact-label fallback, `id` the printable routing-label
+ * bound bus envelope ids share, `since`/`before` the shared bus time
+ * grammar (15m, 2h, 1d, epoch ms or ISO) resolved to the epoch-ms
+ * `receivedAt` window the CLI applies — `since` inclusive, `before`
+ * exclusive — `contains` the shared `BUS_READ_CONTAINS_MAX` needle over
+ * the row's rendered id/owner/state text and `limit` an integer page
+ * bound of 1..BUS_WORK_CLAIMS_LIMIT_MAX — every value is checked before
+ * the store is touched, so an MCP client can never disagree with the CLI
+ * about what a filter means. Read-only: no caller root, path or cwd is
+ * accepted — the fleet root stays server-owned — and the tool never
+ * claims, renews, completes or releases an envelope. Every journal field
+ * is a structured label, stamp or count — the fencing token never leaves
+ * `bus-work-claims.ts` — routing labels are data, never authenticated
+ * identity, and the read grants no claim, post, send, dispatch or
+ * execution authority.
+ */
+import {
+  BUS_WORK_CLAIM_STATES, BUS_WORK_CLAIMS_LIMIT_MAX, listBusWorkClaims,
+  type BusWorkClaimsListOptions, type BusWorkClaimsListResult,
+} from './bus-work-claims-list.js';
+import { BUS_READ_CONTAINS_MAX } from './bus-unified.js';
+import { parseSince } from '../fleet/agent-messages.js';
+
+/** The claim store's own owner-label bound — printable ASCII, 1–256 chars. */
+const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
+
+/** The printable routing-label bound bus envelope ids share — 1–128 chars. */
+const ENVELOPE_ID = /^[\x21-\x7e]{1,128}$/;
+
+const WORK_CLAIMS_KEYS = new Set(['state', 'owner', 'excludeOwner', 'id', 'since', 'before', 'contains', 'limit']);
+
+export interface AgentBusWorkClaimsArgs {
+  /** Keep only journal rows in this lifecycle state — live (lease still held), completed (settled with completedAt) or expired (lease lapsed unsettled); absent lists every retained row. */
+  state?: string;
+  /** Keep only rows whose claim owner matches this routing ref — a handle, `agent:<handle>`, stable id or alias resolved through the server-side registry, exact-label fallback when unresolvable. */
+  owner?: string;
+  /** Drop rows whose claim owner matches this routing ref — the same identity-label resolution `owner` applies, inverted; composes with `owner`. */
+  excludeOwner?: string;
+  /** Keep only the row journaled for this exact bus envelope id. */
+  id?: string;
+  /** Keep only rows whose `receivedAt` — the claimed envelope's arrival stamp — is at or after this cutoff: 15m, 2h, 1d, epoch ms or an ISO time, the same grammar `work claims --since` takes. */
+  since?: number;
+  /** Keep only rows whose `receivedAt` is strictly before this cutoff on the same grammar — the exclusive upper bound composing with `since` into one [since, before) window, the same rule `work claims --before` applies. */
+  before?: number;
+  /** Keep only rows whose rendered id, owner or state carries this text — the same case-insensitive substring rule every bus read's `--contains` applies. */
+  contains?: string;
+  /** Keep only the first rows of the filtered order — newest `receivedAt` first — and report `matched`/`omitted`; the same page bound `work claims --limit` applies. */
+  limit?: number;
+}
+
+/**
+ * Runtime argument validation: low-level SDK servers never check the
+ * tools/list schema, so the server re-validates on every call. `state`
+ * takes the BUS_WORK_CLAIM_STATES lifecycle enum, `owner` and
+ * `excludeOwner` the claim store's printable-label bound, `id` the
+ * printable routing-label bound bus envelope ids share, `contains` the
+ * shared bus `--contains` bound (non-empty, at most `BUS_READ_CONTAINS_MAX`),
+ * `since`/`before` the shared bus time grammar resolved through
+ * `parseSince` — `since` inclusive and `before` exclusive on the row's
+ * `receivedAt`, one [since, before) window — and `limit` an integer page
+ * bound of 1..BUS_WORK_CLAIMS_LIMIT_MAX. Unknown keys, wrong types, caller
+ * roots and malformed values are all refused before the store is touched.
+ */
+export function parseAgentBusWorkClaimsArgs(args: Record<string, unknown>): AgentBusWorkClaimsArgs | null {
+  if (Object.keys(args).some(key => !WORK_CLAIMS_KEYS.has(key))) return null;
+  const parsed: AgentBusWorkClaimsArgs = {};
+  const state = args.state;
+  if (state !== undefined) {
+    if (typeof state !== 'string' || !(BUS_WORK_CLAIM_STATES as readonly string[]).includes(state)) return null;
+    parsed.state = state;
+  }
+  const owner = args.owner;
+  if (owner !== undefined) {
+    if (typeof owner !== 'string' || !CLAIM_OWNER.test(owner)) return null;
+    parsed.owner = owner;
+  }
+  const excludeOwner = args.excludeOwner;
+  if (excludeOwner !== undefined) {
+    if (typeof excludeOwner !== 'string' || !CLAIM_OWNER.test(excludeOwner)) return null;
+    parsed.excludeOwner = excludeOwner;
+  }
+  const id = args.id;
+  if (id !== undefined) {
+    if (typeof id !== 'string' || !ENVELOPE_ID.test(id)) return null;
+    parsed.id = id;
+  }
+  const since = args.since;
+  if (since !== undefined) {
+    if (typeof since !== 'string') return null;
+    const resolved = parseSince(since);
+    if (resolved === null) return null;
+    parsed.since = resolved;
+  }
+  const before = args.before;
+  if (before !== undefined) {
+    if (typeof before !== 'string') return null;
+    const resolved = parseSince(before);
+    if (resolved === null) return null;
+    parsed.before = resolved;
+  }
+  const contains = args.contains;
+  if (contains !== undefined) {
+    if (typeof contains !== 'string' || contains.trim() === '' || contains.length > BUS_READ_CONTAINS_MAX) return null;
+    parsed.contains = contains;
+  }
+  const limit = args.limit;
+  if (limit !== undefined) {
+    if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > BUS_WORK_CLAIMS_LIMIT_MAX) return null;
+    parsed.limit = limit;
+  }
+  return parsed;
+}
+
+export interface AgentBusWorkClaimsDeps {
+  list?: (options: BusWorkClaimsListOptions) => BusWorkClaimsListResult;
+}
+
+interface AgentBusWorkClaimsMeta {
+  schemaVersion: 1;
+  snapshotKind: 'local-persisted';
+  authority: 'none';
+  generatedAt: string;
+}
+
+/** The shared list union with the MCP envelope metadata on every member. */
+export type AgentBusWorkClaimsResult = AgentBusWorkClaimsMeta & BusWorkClaimsListResult;
+
+/**
+ * One work-claim journal listing through the shared `listBusWorkClaims`
+ * read — the identical read `phm agents bus work claims`,
+ * `fleet_work_claims` and `ashlr_agent_bus_work_claims` run, so
+ * lifecycle-state filtering, owner identity matching, the `receivedAt`
+ * window, the `contains` row-text rule, the newest-first order and the
+ * `missing`/`available`/`unavailable` source honesty can never diverge
+ * between the surfaces. Non-ok results pass through untouched:
+ * `invalid` and `unavailable` keep their own status and `asOf`, never an
+ * invented empty claim list, and `ok` keeps `claims`, the resolved
+ * `owner`/`excludeOwner` matches and the `matched`/`omitted` page counts
+ * exactly as the projection reports them.
+ */
+export async function readAgentBusWorkClaims(
+  args: AgentBusWorkClaimsArgs,
+  deps: AgentBusWorkClaimsDeps = {},
+): Promise<AgentBusWorkClaimsResult> {
+  const list = deps.list ?? listBusWorkClaims;
+  const result = list({
+    ...(args.state === undefined ? {} : { state: args.state }),
+    ...(args.owner === undefined ? {} : { owner: args.owner }),
+    ...(args.excludeOwner === undefined ? {} : { excludeOwner: args.excludeOwner }),
+    ...(args.id === undefined ? {} : { id: args.id }),
+    ...(args.since === undefined ? {} : { since: args.since }),
+    ...(args.before === undefined ? {} : { before: args.before }),
+    ...(args.contains === undefined ? {} : { contains: args.contains }),
+    ...(args.limit === undefined ? {} : { limit: args.limit }),
+  });
+  return {
+    schemaVersion: 1 as const, snapshotKind: 'local-persisted' as const,
+    authority: 'none' as const, generatedAt: new Date().toISOString(),
+    ...result,
+  };
+}
+
+/**
+ * Execute one `ashlr_agent_bus_work_claims` call on the native gateway.
+ * Malformed arguments come back as an `{ error }` refusal payload (the
+ * native pipeline flags it `isError`); a well-formed call returns the
+ * journal listing verbatim — `missing` and `unavailable` keep their own
+ * source rather than an invented empty list.
+ */
+export async function handleAgentBusWorkClaimsTool(args: Record<string, unknown>): Promise<unknown> {
+  const parsed = parseAgentBusWorkClaimsArgs(args);
+  if (parsed === null) return { error: 'invalid' };
+  return readAgentBusWorkClaims(parsed);
+}
