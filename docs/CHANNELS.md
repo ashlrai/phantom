@@ -1420,7 +1420,32 @@ own states apply — a verified-absent standalone store `missing`, a
 worker role, a corrupt or unreadable store and a pool mirror older
 than the view's freshness bound `unavailable` (the pending set
 unknown, never an empty list passed off as fact), a clean read
-`healthy` with the real count; no item is Mason-blocking) — and each
+`healthy` with the real count; no item is Mason-blocking) — and
+packages staged under `~/.ashlr-runs/staged` awaiting Security pin
+review (the same `readStagedPins` section `phm approvals` and the
+desktop Approvals panel project: until now a staged package — `phm
+caps generate --pin-stage` output the pin-stage tool has not pinned —
+waited at the Security gate with no inbox surface, the approvals
+sections listing team approvals, proposals and drafts but never the
+pin queue; each staged entry lists once as a blocking warn
+`staged-pin` naming the directory and its file count — a floor when
+the projection's bounded walk truncated, said so in the detail —
+`since` the entry's staged time, `expiresAt` null since the package
+is held until Security pins it, a missing staged root an honest empty
+list and an unreadable one `unavailable`; the pin itself stays
+Security's) — and Mason's explicit holds from
+`$ASHLR_HOME/holds.json` (the same `readHolds` section `phm approvals`
+projects: `{"holds":[{"id","title","detail?","since?","resolvedAt?"}]}`,
+each listed until it carries `resolvedAt` or is removed — the owner's
+own hand-maintained hold list, advisory rather than the mechanically
+enforced repo-hold store the fleet-held source reads
+(`~/.ashlr/authority/holds.json`), so an agent that never opens `phm
+approvals` would work blind to what the owner said not to touch; each
+open hold lists once as a warn `explicit-hold` naming its title,
+`since` the hold's own stamp when it parses as a time — unknown stays
+null — `expiresAt` null since a hold stands until resolved, a missing
+file an honest empty list and an unreadable or malformed one
+`unavailable`) — and each
 item carries `act` deep-link commands (`phm fleet
 needs-resolve`, `phm fleet teammate-texts --answered`, `phm fleet
 imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms thread`,
@@ -1432,7 +1457,7 @@ imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms th
 `phm fleet email-outbox`,
 `phm bus inbox`, `phm bus ack`, `phm bus thread pending`, `phm bus thread
 ack`, `phm bus task claim`, `phm bus task list`, `phm bus board pending`,
-`phm team approve|deny`, `phm inbox approve|reject`,
+`phm team approve|deny`, `phm approvals`, `phm inbox approve|reject`,
 `phm fleet slack-trace`, `phm channels slack status`, `phm channels slack
 run`, `phm channels`, `phm comms cycle`, `phm leader inbox`, `phm imessage
 replies`, `phm leader replies`, `phm comms send-owner`, `phm owner pair
