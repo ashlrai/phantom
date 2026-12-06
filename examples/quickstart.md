@@ -24,8 +24,8 @@ Clone and run the installer. It builds `dist/`, symlinks `bin/ashlr` into
 `~/.local/bin`, and smoke-tests `ashlr help`.
 
 ```sh
-git clone https://github.com/ashlrai/ashlr-hub.git
-cd ashlr-hub
+git clone https://github.com/ashlrai/phantom.git
+cd phantom
 ./install.sh
 ```
 

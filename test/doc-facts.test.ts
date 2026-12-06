@@ -218,6 +218,14 @@ const DOCS = [
   'docs/llms-source.txt',
   // The website's maintainer notes (regeneration commands for its pages).
   'site/README.md',
+  // The examples/ quickstart is the only examples page that walks a reader
+  // through real CLI invocations (install, doctor, enroll, loop, goal, run,
+  // swarm, inbox, verify-safety) — the rest carry incidental single mentions
+  // or their own suites — so its `ashlr`/`phm` commands stay provable like
+  // every other agent-facing doc. Paths outside docs/ stay out of the
+  // contributor-today-paths check below; this entry is the examples-side
+  // equivalent for the page examples/README.md routes readers to.
+  'examples/quickstart.md',
 ];
 
 /**
