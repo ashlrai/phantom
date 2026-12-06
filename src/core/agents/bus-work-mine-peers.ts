@@ -95,6 +95,54 @@ const clipSummary = (text: string): string =>
   text.length > WORK_MINE_PEER_SUMMARY_MAX ? `${text.slice(0, WORK_MINE_PEER_SUMMARY_MAX - 1)}…` : text;
 
 /**
+ * The agent's denoted live peer callsigns plus the bus root the peer
+ * plane's journals resolve under — the shared first half of the `peers`
+ * and `peerDispatch` digest sections, extracted so both reads join the
+ * same bindings the same way and can never drift on what "the agent's
+ * enrolled callsigns" means. The agent's denoted labels are every label
+ * of the resolved identity plus the literal ref — an unresolvable ref or
+ * unreadable registry keeps exact-label matching, never a widened join —
+ * and a binding belongs to the agent when its bus `lane` or its
+ * `callsign` is one of those labels; only live bindings
+ * (`peerInboxLiveCallsigns`, `expiresAt` past the read's frozen clock)
+ * hold peer-plane work. The peer plane is host-enrolled and never
+ * relocated by the digest's `root` override: bindings resolve through
+ * `agentnetPaths()` exactly like the peer verbs, while the bus root the
+ * coordination ledger, dispatch journal and bus store live under is
+ * `options.root ?? agentnetPaths().busRoot` — the same `<root>/agentnet/`
+ * layout the peer reads use. A missing bindings file is a verified-empty
+ * peer plane (ok, no callsigns); an unreadable one reports
+ * `unavailable`, never an invented enrollment. `nowMs` is the caller's
+ * already-validated frozen clock.
+ */
+export function busWorkMinePeerCalls(agent: string, options: BusWorkMineOptions, nowMs: number):
+  | { status: 'ok'; callsigns: ReadonlySet<string>; busRoot: string }
+  | { status: 'unavailable'; reason: string } {
+  const read = readAgentRegistry({ root: options.root });
+  const registry = read.status === 'ok' ? read.registry : undefined;
+  const identity = registry === undefined ? undefined : resolveAgent(registry, agent);
+  const labels = identity === undefined ? [agent] : [...agentLabels(identity), agent];
+  const denoted = new Set(labels);
+
+  let paths: ReturnType<typeof agentnetPaths>;
+  try { paths = agentnetPaths(); }
+  catch { return { status: 'unavailable', reason: 'peer-bindings-unavailable' }; }
+  try { lstatSync(paths.bindings); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { status: 'ok', callsigns: new Set(), busRoot: options.root ?? paths.busRoot };
+    }
+    return { status: 'unavailable', reason: 'peer-bindings-unavailable' };
+  }
+  let bindings;
+  try { bindings = readPeerBindings(paths.bindings); }
+  catch { return { status: 'unavailable', reason: 'peer-bindings-unavailable' }; }
+  const mine = bindings.filter(binding => denoted.has(binding.lane) || denoted.has(binding.callsign));
+  return { status: 'ok', callsigns: peerInboxLiveCallsigns(mine, nowMs),
+    busRoot: options.root ?? paths.busRoot };
+}
+
+/**
  * The `peers` section alone: resolves the agent's identity labels exactly
  * as the synchronous sections do — the literal ref or any label of the
  * resolved identity, never widened on an unreadable registry — then keeps
@@ -109,50 +157,12 @@ export function readBusWorkMinePeers(agent: string, options: BusWorkMineOptions 
   const nowMs = (options.now ?? Date.now)();
   if (!Number.isSafeInteger(nowMs) || nowMs < 0) return unavailable('peer-clock-invalid');
 
-  // The agent's denoted labels: every label of the resolved identity plus
-  // the literal ref, so a callsign or lane registered under any spelling —
-  // or the ref itself — selects the same bindings. An unresolvable ref or
-  // unreadable registry keeps exact-label matching, never a widened join.
-  const read = readAgentRegistry({ root: options.root });
-  const registry = read.status === 'ok' ? read.registry : undefined;
-  const identity = registry === undefined ? undefined : resolveAgent(registry, agent);
-  const labels = identity === undefined ? [agent] : [...agentLabels(identity), agent];
-  const denoted = new Set(labels);
-
-  // The peer plane is host-enrolled and never relocated by the bus `root`
-  // override: bindings resolve through `agentnetPaths()` exactly like the
-  // peer verbs, while the coordination ledger, dispatch journal and bus
-  // store the admissions prove against live under the digest's own fleet
-  // root — the same `<root>/agentnet/` layout `readPeerLedgerRows`,
-  // `readWorkDispatchJournal` and `scanBusInbox` read.
-  let bindingsPath: string;
-  try { bindingsPath = agentnetPaths().bindings; }
-  catch { return unavailable('peer-bindings-unavailable'); }
-  try { lstatSync(bindingsPath); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return { status: 'ok', matched: 0, items: [], truncated: false, skipped: 0 };
-    }
-    return unavailable('peer-bindings-unavailable');
-  }
-  let bindings;
-  try { bindings = readPeerBindings(bindingsPath); }
-  catch { return unavailable('peer-bindings-unavailable'); }
-  // A binding belongs to this agent when its bus lane or its callsign is a
-  // label the agent denotes; only live bindings hold admitted mail.
-  const mine = bindings.filter(binding => denoted.has(binding.lane) || denoted.has(binding.callsign));
-  const callsigns = peerInboxLiveCallsigns(mine, nowMs);
+  const calls = busWorkMinePeerCalls(agent, options, nowMs);
+  if (calls.status === 'unavailable') return unavailable(calls.reason);
+  const { callsigns, busRoot } = calls;
   if (callsigns.size === 0) {
     return { status: 'ok', matched: 0, items: [], truncated: false, skipped: 0 };
   }
-
-  // The journal reader takes a resolved root where the ledger and inbox
-  // scans default their own; resolve once through `agentnetPaths().busRoot`
-  // — the same `<realHome>/.ashlr/fleet` bus-status's peer-dispatch probe
-  // uses — so all three admission inputs provably read one store.
-  let busRoot: string;
-  try { busRoot = options.root ?? agentnetPaths().busRoot; }
-  catch { return unavailable('peer-home-unavailable'); }
   const ledger = readPeerLedgerRows({ busRoot });
   if (ledger.status === 'unavailable') return unavailable('peer-ledger-unavailable');
   const journal = readWorkDispatchJournal(busRoot);

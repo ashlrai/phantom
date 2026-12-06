@@ -4459,7 +4459,7 @@ no execution authority; the token returns only to its acquirer.
 `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--no-seats]`. `readBusWorkMine(agent, options?)`
 (`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `includeSeats?`, `coordination?`, `forum?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `now?: () => number` frozen once
 across all reads) returns `BusWorkMineResult`: `{status:'ok', agent,
-asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, claimDrift, jobs, announced, next, handoffs, deadLetters, contextReplies, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, sendGate, seats?, forum?, peers?}` or `{status:'invalid',
+asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, claimDrift, jobs, announced, next, handoffs, deadLetters, contextReplies, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, sendGate, seats?, forum?, peers?, peerDispatch?}` or `{status:'invalid',
 reason}` for a
 ref outside the printable-label rule, a `job` outside the same rule
 (`invalid-job`), a `contains` outside the shared bounded free-text
@@ -5247,16 +5247,78 @@ first) and filters on `job` (`busBodyJobMatch`), `id` (the envelope's
 own wire id), `inReplyTo` (`busBodyInReplyToMatch`), `bodyKind`
 (`busBodyKind`), `result` (`busBodyResultOutcome`), `contains` (the
 scrubbed summary's substring), `since`/`before` (the receipt's
-`receivedAt` on the shared `[since, before)` window) and `priority`
-(the envelope's own band); it stays whole under `channel`, `topic`,
-`from`, `excludeFrom`, `with` and `thread` — peer `to`/`from` are
-callsigns, never registry agent identities an exchange endpoint pair
-or sender match could prove, and `peer.message` bodies carry no v2
-thread label. A missing bindings file is a verified-empty peer plane;
+`receivedAt` on the shared `[since, before)` window), `priority`
+(the envelope's own band) and `thread` (`peerBodyThread` — the same
+peer-aware rule `phm agentnet peers read --thread` applies: a
+`note`/`context` body's v2 `thread` or a `peer.message` payload's
+`threadId`, the label `peers send --thread` stamps); it stays whole
+under `channel`, `topic`, `from`, `excludeFrom` and `with` — peer
+`to`/`from` are callsigns, never registry agent identities an exchange
+endpoint pair or sender match could prove. A missing bindings file is a verified-empty peer plane;
 an unreadable bindings store, ledger, dispatch journal or bus store
 reports `{status:'unavailable'}` with its own reason, never an
 invented empty backlog. The read never sends, admits or claims peer
 mail — `phm agentnet peers send|read` and the dispatch verbs own those.
+
+`peerDispatch` is the digest's window into the unpublished peer work
+results this agent's callsigns still owe — the per-agent slice of the
+backlog the unified inbox's `peer-dispatch` source lists fleet-wide and
+`agents bus status`'s `peerDispatch` probe counts, which until now no
+per-agent surface showed: the proposing peer waits on the bus for a
+`work.result` the private `agentnet/work-dispatch.json` journal
+recorded but never confirmed published. It is present only on the
+async `readBusWorkMineWithSeats` read alongside `seats`/`forum`/`peers`
+— the synchronous `readBusWorkMine` leaves it absent the same way, and
+it is not gated by `includeSeats: false` (one journal file, not the
+seat plan's quota evidence). The callsigns are the same
+`busWorkMinePeerCalls` resolution the `peers` section runs — the live
+bindings whose `lane` or `callsign` is one of the labels the agent
+denotes — so an agent denoting no enrolled callsign has a verified-empty
+section, never an unknown one, and the journal resolves under the same
+bus root the peer verbs read (`options.root ?? agentnetPaths().busRoot`)
+through the same `readWorkDispatchJournal` the `peers` admission proofs
+share. A receipt lists while its `sent` trails `outcome` — or was never
+written — the same `sent !== outcome` rule `consumePeerWork`'s publish
+pass, the unified inbox's peer-dispatch source and `peers dispatch
+--apply`'s `r.consumer === consumer.callsign` filter apply, so only a
+session authenticated as the consuming callsign can publish what the
+section shows; receipts whose `sent` already equals `outcome` are
+published and never list. A `BusWorkMinePeerDispatchItem` carries the
+`pw-…` receipt id `peers dispatch` results report (the stem of the
+`work.result` wire id `${receiptId}-${outcome}` the publish posts),
+the proposing `peer` and consuming `consumer` callsigns — routing
+labels, never authenticated identity — the peer-announced `jobId`, the
+local `queueId`, the latest recorded `outcome`, the outcome last
+confirmed published (`sent`, absent when the result never posted —
+present and different from `outcome` is why the item still lists, the
+peer saw the earlier outcome, not this one), the journal `reason` when
+the journal kept one, and the receipt creation `at` — when dispatch
+journaled the work, NOT the pending-since: the outcome's last move is
+unjournaled, so pending age stays unknown and the section reports `at`
+as evidence only, the same "pending age is unknown" rule the unified
+inbox's peer-dispatch source keeps `since: null` under. The section
+keeps the first 20 newest receipt `at` first (`matched` the true
+total, `truncated` definitive, receipt ids deduped defensively — one
+pending thing stays one item) and filters on `job` (`jobId` equality),
+`id` (the receipt id), `result` (the `WORK_RESULT_OUTCOMES` outcome)
+and `contains` (the journaled id fields — peer, consumer, job, queue
+and receipt ids, outcome, last-confirmed-sent outcome and reason,
+schema-constrained so the haystack carries no free text); it stays
+whole under `channel`, `topic`, `from`, `excludeFrom`, `with`,
+`inReplyTo`, `bodyKind`, `thread`, `priority`, `since` and `before` —
+a dispatch receipt is not a bus envelope, so it carries no wire band,
+room address, sender label, reply citation, body kind, thread label or
+boundable pending timestamp to match, the same "unsupported dims stay
+unfiltered" rule `seats` and `forum` follow. A missing bindings file or
+journal is a verified-empty peer plane; an unreadable bindings file or
+journal reports `{status:'unavailable'}` with its own reason —
+`peer-clock-invalid` on an unsafe frozen clock,
+`peer-bindings-unavailable` when the callsign read cannot verify, and
+`peer-dispatch-journal-unavailable` when the journal itself cannot be
+read — never an invented empty backlog. The read never sends, admits,
+claims or publishes — `phm agentnet peers dispatch --apply` owns the
+publish, and an unpublished result grants no execution, dispatch, claim
+or send authority.
 
 `options.job` narrows the whole digest to one job id under the same
 `busBodyJobMatch` citation rule the inbox/channel `job` filters apply —

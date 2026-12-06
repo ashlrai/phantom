@@ -13,6 +13,12 @@
  * `forum` — the agent's pending fleet-forum posts — is read by
  * `bus-work-mine-forum.ts` through the same `pendingForumPosts` cut the
  * unified inbox's forum source and `phm forum commitments` serve.
+ * `peers` — the peer mail the agent's enrolled callsigns are admitted —
+ * and `peerDispatch` — the peer work results those callsigns still owe —
+ * are read by `bus-work-mine-peers.ts`/`bus-work-mine-peer-dispatch.ts`
+ * through the same peer-plane resolutions `phm agentnet peers read`,
+ * `agents bus status`'s peer probes and the unified inbox's peer
+ * sources share.
  *
  * These sections are async where the rest of the digest is synchronous:
  * the seat plan reads quota evidence (which can consult a custody
@@ -24,6 +30,7 @@
  */
 import { agentLabels, readAgentRegistry, resolveAgent } from './bus-identity.js';
 import { readBusWorkMineForum } from './bus-work-mine-forum.js';
+import { readBusWorkMinePeerDispatch } from './bus-work-mine-peer-dispatch.js';
 import { readBusWorkMinePeers } from './bus-work-mine-peers.js';
 import { planSeatHandoffs, seatHandoffFeedCitation, seatHandoffRecordMatch, type SeatHandoffsPlan, type SeatOptions } from '../bots/seats.js';
 import { readBusWorkMine, type BusWorkMineOptions, type BusWorkMineResult, type BusWorkMineSeat, type BusWorkMineSeats } from './bus-work-mine.js';
@@ -127,7 +134,8 @@ export async function readBusWorkMineWithSeats(agent: string, options: BusWorkMi
   if (base.status !== 'ok') return base;
   const forum = await readBusWorkMineForum(agent, options);
   const peers = readBusWorkMinePeers(agent, options);
-  if (options.includeSeats === false) return { ...base, forum, peers };
+  const peerDispatch = readBusWorkMinePeerDispatch(agent, options);
+  if (options.includeSeats === false) return { ...base, forum, peers, peerDispatch };
   const seats = await readBusWorkMineSeats(agent, options);
-  return { ...base, seats, forum, peers };
+  return { ...base, seats, forum, peers, peerDispatch };
 }
