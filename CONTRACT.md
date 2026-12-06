@@ -4326,6 +4326,47 @@ whole table. `matched`/`omitted` are present only when `limit` was given;
 absent `limit` returns the whole filtered list exactly as before.
 `phm agents bus claim list [--key] [--owner] [--exclude-owner] [--origin] [--contains] [--since] [--before] [--job] [--jobs] [--limit]`
 prints it.
+`listBusWorkStatuses(BusWorkStatusesOptions)` (`root?`, `now?`, `job?`,
+`owner?`, `excludeOwner?`, `status?`, `repo?`, `since?`, `before?`,
+`contains?`, `limit?`) is the read-side companion over the coordination
+`statuses` table — the durable per-job registry every accepted
+`work.status` post writes through `setWorkStatus`, one row per job id
+(`WorkStatusView` `{jobId, owner, provider, repo, claimKeys, status,
+updatedAt}`) that survives feed retention, so the last recorded status of
+a job the feed no longer shows still answers. It returns the rows sorted
+newest `updatedAt` first (job id breaking ties) with `source` of
+`missing` (verified empty), `available` or `unavailable` (statuses
+unknown, not absent), plus `asOf`. A malformed `job`, `owner`,
+`excludeOwner`, `status`, `repo`, `contains`, `since`, `before` or
+`limit` answers `invalid`; a set `job` keeps one exact job id, `status`
+one `WORK_STATUSES` member, `repo` an `owner/name` slug normalized
+through `busWorkFeedRepoKey` and compared case-insensitively against the
+stored slug, and `since`/`before` bound `updatedAt` as the same
+`[since, before)` window every bus read's time filters share. A set
+`owner`/`excludeOwner` resolves through the identity registry under the
+same label rule `listBusClaims` applies — a ref matching every label of
+one identity, an unresolvable ref or unreadable registry falling back to
+the exact owner label — and the result's `owner`/`excludeOwner` fields
+(`ref`, resolved `identity` or null, `registry` state) report which mode
+applied. A set `contains` keeps rows whose rendered fields — `jobId`,
+`owner`, `provider`, `repo`, `status` and each `claimKeys` entry — carry
+the needle under the shared `busReadContains`/`busReadContainsMatch` rule,
+so a match is always visible in the row it selects; every field is
+structured, so no free-text detail ever leaves the store. A set `limit`
+keeps the first rows of the filtered order — a safe integer 1..512, the
+registry's own row bound `COORDINATION_STATUS_MAX_ROWS` so a page can
+cover the whole table — and the result then reports `matched` (the
+filtered total before the slice) and `omitted` (the rows beyond the shown
+page), the same honest-truncation pair `claim list --limit` reports;
+`matched`/`omitted` are present only when `limit` was given.
+`BUS_WORK_STATUSES_LIMIT_MAX` exports that bound.
+`phm agents bus work statuses [--job] [--owner] [--exclude-owner]
+[--status] [--repo] [--since] [--before] [--contains] [--limit] [--frame
+<cli>]` prints it — one line per row (`jobId status=… owner=… provider=…
+repo=… updated=<iso> keys=…`) plus the `statuses=… source=… as-of=…`
+summary — exit 0 ok, 2 invalid, 1 unavailable; `--frame` renders the same
+lines as one bounded block under BEGIN/END UNTRUSTED AGENT BUS WORK
+STATUSES markers, carried as `framed` beside the JSON result.
 `claimBusWorkJob(BusWorkJobClaimOptions)` (`job`, `owner`, `leaseMs`, the
 `BusClaimOptions` `root?`/`now?`, and optional `key?`/`id?`) is the job-level
 companion to `claim acquire`: it reads the live work feed, requires the job
@@ -6576,7 +6617,7 @@ claim owner whose coordination keys overlap the job's claim keys — capped at
 poster's own identity, and suppressed by `--no-wake`; the posted result's
 `claimHoldersWoken` counts hints present afterwards and `claimHolders` the
 full distinct live-holder total before the cap, so a bounded fan-out never
-reads as complete — both `null` when the claim table is unreadable. `updateWorkStatus` also records the job's latest status in the shared coordination `statuses` table (`setWorkStatus`) on a newly-posted envelope — the durable per-job registry `claimBoard` returns and `agents bus status` counts beside live claims, surviving feed retention. The registry is bounded inside the shared table — `COORDINATION_STATUS_MAX_ROWS` (512, half the table's row budget) caps its rows and it keeps only the byte share the serialized claims leave of the store's byte cap, newest `updatedAt` surviving and oldest dropping first under either pressure — so status history yields to live leases rather than wedging claim writes behind the table's full budget. `announceWork` does not record: `queued` is already the feed's projection of `work.post`, and a locked coordination write on every announcement is too costly for a state the feed already shows. A duplicate post adds no cursor so it never overwrites a newer feed status with a stale one, and the posted result's `statusRecorded` reports the write (`true` written, `false` on a definitive refusal such as a full store, `null` when the outcome is unknown). A store fault never fails the posted send. `sendWakeRequest(WakeRequestInput)` posts a
+reads as complete — both `null` when the claim table is unreadable. `updateWorkStatus` also records the job's latest status in the shared coordination `statuses` table (`setWorkStatus`) on a newly-posted envelope — the durable per-job registry `listBusWorkStatuses`/`agents bus work statuses` lists, `claimBoard` returns and `agents bus status` counts beside live claims, surviving feed retention. The registry is bounded inside the shared table — `COORDINATION_STATUS_MAX_ROWS` (512, half the table's row budget) caps its rows and it keeps only the byte share the serialized claims leave of the store's byte cap, newest `updatedAt` surviving and oldest dropping first under either pressure — so status history yields to live leases rather than wedging claim writes behind the table's full budget. `announceWork` does not record: `queued` is already the feed's projection of `work.post`, and a locked coordination write on every announcement is too costly for a state the feed already shows. A duplicate post adds no cursor so it never overwrites a newer feed status with a stale one, and the posted result's `statusRecorded` reports the write (`true` written, `false` on a definitive refusal such as a full store, `null` when the outcome is unknown). A store fault never fails the posted send. `sendWakeRequest(WakeRequestInput)` posts a
 schema-checked v2 `wake` body to `agent:<handle>` for a registered recipient
 and always records the routing-only wake hint for that same address — the
 body's purpose is the hint, so `wake: false` is refused — with `reason` capped

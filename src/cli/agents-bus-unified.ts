@@ -11,7 +11,8 @@ import {
 } from '../core/agents/bus-unified.js';
 import { PROVIDERS, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS, parseClaimKey, type WorkDispatch, type WorkJob, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 import { busWorkFeedExchangeMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch, BUS_WORK_FEED_CONTAINS_MAX, BUS_WORK_FEED_LIMIT_MAX, formatBusWorkFeed, formatBusWorkFeedJob, projectBusWorkFeedView, readBusWorkFeed, sliceBusWorkFeedView } from '../core/agents/bus-work-feed-read.js';
-import { attachBusCliSession, busAgentView, detectBusCli, frameBusChannelList, frameBusChannelRead, frameBusClaims, frameBusDeadLetters, frameBusHops, frameBusIdentities, frameBusInbox, frameBusShow, frameBusStatus, frameBusThread, frameBusWakes, frameBusWorkFeed, frameBusWorkJobClaim, frameBusWorkMine, frameCommsBusRead, listBusCliAdapters } from '../core/agents/bus-cli-adapters.js';
+import { attachBusCliSession, busAgentView, detectBusCli, frameBusChannelList, frameBusChannelRead, frameBusClaims, frameBusDeadLetters, frameBusHops, frameBusIdentities, frameBusInbox, frameBusShow, frameBusStatus, frameBusThread, frameBusWakes, frameBusWorkFeed, frameBusWorkJobClaim, frameBusWorkMine, frameBusWorkStatuses, frameCommsBusRead, listBusCliAdapters } from '../core/agents/bus-cli-adapters.js';
+import { BUS_WORK_STATUSES_LIMIT_MAX, listBusWorkStatuses } from '../core/agents/bus-statuses.js';
 import { BUS_CLAIMS_LIST_LIMIT_MAX, busClaimExitCode, claimBusWorkJob, claimNextBusWorkJob, executeBusClaimBody, listBusClaims, newBusClaimOpId,
   waitClaimNextBusWorkJob,
   type BusClaimResult, type BusClaimJobRef, type BusWorkJobClaimResult, type BusWorkJobClaimScope,
@@ -72,6 +73,7 @@ ashlr agents bus work post --job <id> --title <text> --repo <owner/name> [--clai
 ashlr agents bus work status --job <id> --status <${WORK_STATUSES.join('|')}> [--detail <text>] [--to <label>]
     [--from <agent>] [--priority P0..P3] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
 ashlr agents bus work feed [--status <${WORK_STATUSES.join('|')}>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--tier <${WORK_TIERS.join('|')}>] [--to <label>] [--with <peer>] [--owner <agent>] [--exclude-owner <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--id <envelope-id>] [--claims] [--open] [--claimable] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_FEED_LIMIT_MAX}>] [--frame <cli>]
+ashlr agents bus work statuses [--job <id>] [--owner <agent>] [--exclude-owner <agent>] [--status <${WORK_STATUSES.join('|')}>] [--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_STATUSES_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus work claim --job <id> --lease-ms <1..3600000> [--key <claimKey>] [--owner <label>] [--id <opId>] [--frame <cli>]
 ashlr agents bus work claim-next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--tier <fast|mid|work|frontier>] [--announcer <agent>] [--exclude-announcer <agent>] [--with <peer>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--wait-ms <1..300000>] [--frame <cli>]
 ashlr agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--thread <t>] [--no-seats] [--frame <cli>]
@@ -511,6 +513,20 @@ the whole held-scope table to a CLI's next turn as data in a single
 block; --json carries it as framed beside the full projection, and a
 read that cannot complete still answers its own status line rather than
 an invented claim list.
+work statuses reads the durable per-job status registry back — the
+coordination statuses table every accepted work.status post writes
+through setWorkStatus, one row per job id holding the last recorded
+status, announcer, provider, repo and claim-key scope, surviving feed
+retention so "what status did job X last report" stays answerable after
+the receipts roll off. --job keeps one job id, --status one
+WORK_STATUSES member, --repo the same owner/name slug grammar, --owner
+and --exclude-owner the same identity-label resolution claim list
+applies, --since/--before bound updatedAt as the [since, before)
+window, --contains searches the rendered row fields under the shared
+bus rule, and rows sort newest updatedAt first. --limit <1..512> pages
+the filtered list and reports matched/omitted honestly, and --frame
+prints the same rows as one bounded block under BEGIN/END UNTRUSTED
+AGENT BUS WORK STATUSES markers.
 work mine is a read-only per-agent digest — the live
 claims it holds under any of its labels, where a message-id claim also
 names the retained envelope it leases (id, cursor, kind, sender,
@@ -2167,6 +2183,53 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         : framed === undefined ? workNextHuman(result, owner) : `${workNextHuman(result, owner)}\n${framed}`);
       return result.status === 'acquired' || result.status === 'empty' ? 0 :
         result.status === 'invalid' ? 2 : 1;
+    }
+    if (verb === 'work' && sub === 'statuses') {
+      noExtra(2);
+      const status = one('--status');
+      if (status !== undefined && !(WORK_STATUSES as readonly string[]).includes(status)) {
+        throw new UsageError(`--status must be one of ${WORK_STATUSES.join(', ')}.`);
+      }
+      // --repo takes the same owner/name slug grammar work feed's --repo
+      // applies: a bad slug is a usage error here and an 'invalid' result
+      // inside the core read.
+      const repoRaw = one('--repo');
+      const repo = repoRaw === undefined ? undefined : busWorkFeedRepoKey(repoRaw);
+      if (repoRaw !== undefined && repo === undefined) {
+        throw new UsageError('--repo must be an owner/name repo slug.');
+      }
+      const limitRaw = one('--limit');
+      const limit = limitRaw === undefined ? undefined : integer(limitRaw, '--limit');
+      if (limit !== undefined && (limit < 1 || limit > BUS_WORK_STATUSES_LIMIT_MAX)) {
+        throw new UsageError(`--limit must be an integer from 1 to ${BUS_WORK_STATUSES_LIMIT_MAX}.`);
+      }
+      const frame = one('--frame');
+      if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
+      const result = listBusWorkStatuses({ root: options.root, job: one('--job'), owner: one('--owner'),
+        excludeOwner: one('--exclude-owner'), status, repo, since: sinceArg(), before: beforeArg(),
+        contains: one('--contains'), ...(limit === undefined ? {} : { limit }) });
+      if (result.status === 'invalid') {
+        out(json ? JSON.stringify(result) : `invalid: --job must be a printable routing label of 1-128 characters; --owner and --exclude-owner must be printable labels; --status must be a work status; --repo must be an owner/name repo slug; --contains must be non-empty text of at most 512 characters; --since and --before must resolve to non-negative epoch-ms cutoffs; --limit must be an integer from 1 to ${BUS_WORK_STATUSES_LIMIT_MAX}`);
+        return 2;
+      }
+      if (result.status !== 'ok') {
+        out(json ? JSON.stringify(result) : `${result.status} statuses=unknown as-of=${result.asOf}`);
+        return 1;
+      }
+      const ownerNote = result.owner === undefined ? '' :
+        ` owner=${result.owner.ref} identity=${result.owner.identity ?? 'label'} registry=${result.owner.registry}`;
+      const excludeNote = result.excludeOwner === undefined ? '' :
+        ` excludeOwner=${result.excludeOwner.ref} identity=${result.excludeOwner.identity ?? 'label'} registry=${result.excludeOwner.registry}`;
+      const pageNote = result.matched === undefined ? '' : ` matched=${result.matched} omitted=${result.omitted ?? 0}`;
+      const lines = [
+        ...result.statuses.map(row =>
+          `${row.jobId} status=${row.status} owner=${row.owner} provider=${row.provider} repo=${row.repo}` +
+          ` updated=${new Date(row.updatedAt).toISOString()} keys=${row.claimKeys.length === 0 ? 'none' : row.claimKeys.join(',')}`),
+        `statuses=${result.statuses.length} source=${result.source}${ownerNote}${excludeNote}${pageNote} as-of=${result.asOf}`,
+      ];
+      const framed = frame === undefined ? undefined : frameBusWorkStatuses(frame as BusCli, lines);
+      out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed }) : framed ?? lines.join('\n'));
+      return 0;
     }
     if (verb === 'work' && (sub === 'post' || sub === 'status')) {
       noExtra(2);
