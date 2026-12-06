@@ -57,7 +57,7 @@ export const isDependencyParkedReason = (reason: string): boolean => DEP_REASON.
 const GATE_LINE = /DEPENDENCY\s+GATE[:\s]+([^\n]+)/i;
 const GATE_TOK = /\b([A-Za-z0-9][A-Za-z0-9._-]{0,79})\b/g;
 const GATE_SKIP = new Set(['DEPENDENCY', 'GATE', 'AND', 'OR', 'NONE', 'N/A']);
-const MAX_READY = 2 * 1024 * 1024;
+export const MAX_READY = 2 * 1024 * 1024;
 const MAX_SKIPS = 256 * 1024;
 // router-queue.md envelopes resolve spec-less ready rows' requirements; the
 // same 32 MiB bound the unfed report and queue supply read it under.

@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { createDraft } from '../src/core/cos/drafts.js';
@@ -16,10 +16,11 @@ import { appendDraft as appendCommsDraft, writeInbox as writeCommsInbox, type Co
 import { acquireCoordination } from '../src/core/agents/claim-store.js';
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
-import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type NodePoolJobRow, type NodePoolSourceRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
+import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type NodePoolJobRow, type NodePoolSourceRead, type QueueDefectsRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
 import type { NeedsYouItem } from '../src/core/verse/workbench-types.js';
 import { writeSubagentRecord } from '../src/core/subagent/spawn.js';
 import type { ParkedGroup, ParkedMetDep, ParkedUnmetDep } from '../src/core/fleet/runs-parked-queue.js';
+import type { ReadyQueueDefect } from '../src/core/fleet/ready-defects.js';
 import type { StuckFixRow } from '../src/core/fleet/stuck-fixes.js';
 import type { StrandedItem } from '../src/core/fleet/stranded-work.js';
 import type { StrandedBranch } from '../src/core/fleet/stranded-branches.js';
@@ -6847,6 +6848,143 @@ describe('readUnifiedInbox queue parked', () => {
     const byGateStale = await readParked(pending, { filter: { job: 'RQ-DONE' } });
     expect(byGateStale.items.filter(i => i.source === 'queue-parked').map(i => i.id).sort())
       .toEqual(['queue-parked:RQ-STALE', 'queue-parked:RQ-WAIT']);
+  });
+});
+
+describe('readUnifiedInbox queue defects', () => {
+  const defectsRead = (over: Partial<QueueDefectsRead> = {}): QueueDefectsRead => ({
+    state: 'healthy', total: 0, defects: [], ...over,
+  });
+  const defect = (over: Partial<ReadyQueueDefect> = {}): ReadyQueueDefect => ({
+    line: 3, id: 'RQ-DEAD', repo: 'phantom', tier: 'work', reason: 'repo-missing', ...over,
+  });
+  const readDefects = (q: QueueDefectsRead, extra: Partial<UnifiedInboxOptions> = {}) =>
+    read({ readQueueDefects: async () => q, ...extra });
+
+  it('lists each dead ready row once as warn queue-defect with its reason, line and cells', async () => {
+    const inbox = await readDefects(defectsRead({
+      total: 2,
+      defects: [
+        defect(),
+        defect({ line: 7, id: null, repo: null, tier: null, reason: 'too-few-fields' }),
+      ],
+    }));
+    expect(inbox.sources['queue-defects']).toEqual({ state: 'healthy', pending: 2 });
+    const items = inbox.items.filter(i => i.source === 'queue-defects');
+    expect(items).toHaveLength(2);
+
+    const dead = items.find(i => i.id === 'queue-defects:3')!;
+    expect(dead).toMatchObject({
+      kind: 'queue-defect', severity: 'warn', blocking: false,
+      title: 'Ready queue row RQ-DEAD can never launch: repo checkout missing under ~/Projects/ashlrai',
+      since: null, expiresAt: null,
+      jobIds: ['RQ-DEAD'],
+      act: ['phm fleet ready-bad', 'phm fleet queue-lint'],
+    });
+    expect(dead.detail).toContain('line 3 of queue/ready.tsv');
+    expect(dead.detail).toContain('repo phantom');
+    expect(dead.detail).toContain('tier work');
+    expect(dead.detail).toContain('invalid_queue_lines');
+
+    // A row with no usable first cell names its line, never a guessed id.
+    const noId = items.find(i => i.id === 'queue-defects:7')!;
+    expect(noId.title).toBe('Ready queue row line 7 can never launch: fewer than five fields');
+    expect(noId.detail).toContain('repo unknown');
+    expect(noId.jobIds).toBeUndefined();
+  });
+
+  it('reports pending from the read total, so a capped defect list never undercounts', async () => {
+    const inbox = await readDefects(defectsRead({ total: 9, defects: [defect()] }));
+    expect(inbox.sources['queue-defects']).toEqual({ state: 'healthy', pending: 9 });
+    expect(inbox.items.filter(i => i.source === 'queue-defects')).toHaveLength(1);
+  });
+
+  it('suppresses defects under missing and unavailable like every fleet source', async () => {
+    const missing = await readDefects(defectsRead({ state: 'missing', total: 0, defects: [defect()] }));
+    expect(missing.sources['queue-defects']).toEqual({ state: 'missing', pending: 0 });
+    expect(missing.items.filter(i => i.source === 'queue-defects')).toHaveLength(0);
+
+    const unavailable = await readDefects(defectsRead({ state: 'unavailable', total: null, defects: [defect()] }));
+    expect(unavailable.sources['queue-defects']).toEqual({ state: 'unavailable', pending: null });
+    expect(unavailable.items.filter(i => i.source === 'queue-defects')).toHaveLength(0);
+
+    const throwing = await read({ readQueueDefects: async () => { throw new Error('queue boom'); } });
+    expect(throwing.sources['queue-defects']).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'queue-defects')).toHaveLength(0);
+  });
+
+  it('lists every defect degraded when the ready scan is partial, saying so in the detail', async () => {
+    const inbox = await readDefects(defectsRead({ state: 'degraded', total: null, defects: [defect()] }));
+    expect(inbox.sources['queue-defects']).toEqual({ state: 'degraded', pending: 1 });
+    const item = inbox.items.find(i => i.source === 'queue-defects')!;
+    expect(item.detail).toContain('ready.tsv scan incomplete');
+  });
+
+  it('reads the real ready.tsv, repo checkouts and prompts under runsDir and home', async () => {
+    mkdirSync(join(runsDir, 'queue', 'prompts'), { recursive: true });
+    const prompt = join(runsDir, 'queue', 'prompts', 'dead.md');
+    writeFileSync(prompt, 'do work\n', { mode: 0o600 });
+    mkdirSync(join(homedir(), 'Projects', 'ashlrai', 'phantom'), { recursive: true });
+    writeFileSync(join(runsDir, 'queue', 'ready.tsv'), [
+      '# a comment line is never a row',
+      '',
+      `RQ-DEAD\tmissing-repo\tdevin\twork\t${prompt}`,
+      `RQ-BADPROMPT\tphantom\tdevin\twork\t${join(runsDir, 'queue', 'prompts', 'nope.md')}`,
+      `RQ-TIER\tphantom\tdevin\tbogus\t${prompt}`,
+      `RQ-BADSPEC\tphantom\tdevin\twork\t${prompt}\t{"bogus":1}`,
+      `RQ-OK\tphantom\tdevin\twork\t${prompt}`,
+      'PARKED-BYHAND.devin\tRQ-PARKED\tdevin\twork\tphantom\tprompts/x.md',
+      'READY\tRQ-STATUS\tdevin\twork\tphantom\tprompts/y.md',
+    ].join('\n'), { mode: 0o600 });
+
+    const inbox = await read();
+    expect(inbox.sources['queue-defects']).toEqual({ state: 'healthy', pending: 5 });
+    const items = inbox.items.filter(i => i.source === 'queue-defects');
+    expect(items.map(i => i.id).sort()).toEqual([
+      'queue-defects:3', 'queue-defects:4', 'queue-defects:5', 'queue-defects:6', 'queue-defects:9',
+    ]);
+    const byLine = new Map(items.map(i => [i.id, i]));
+    expect(byLine.get('queue-defects:3')!.title).toContain('repo checkout missing');
+    expect(byLine.get('queue-defects:4')!.title).toContain('prompt missing or outside queue/prompts');
+    expect(byLine.get('queue-defects:5')!.title).toContain('tier is not frontier, work, mid or fast');
+    expect(byLine.get('queue-defects:6')!.title).toContain('invalid market requirements');
+    expect(byLine.get('queue-defects:6')!.jobIds).toEqual(['RQ-BADSPEC']);
+    // The parked row is held work — the queue-parked source owns it, never a defect.
+    expect(items.some(i => i.detail?.includes('RQ-PARKED'))).toBe(false);
+    // The healthy five-column row launches — it is supply, never a defect.
+    expect(items.some(i => i.detail?.includes('RQ-OK'))).toBe(false);
+    // A status-first row's repo cell names no checkout — dead like dispatchd counts it.
+    expect(byLine.get('queue-defects:9')!.jobIds).toBeUndefined();
+  });
+
+  it('reports a missing ready.tsv as missing and an unreadable one degraded', async () => {
+    const missing = await read();
+    expect(missing.sources['queue-defects']).toEqual({ state: 'missing', pending: 0 });
+    expect(missing.items.filter(i => i.source === 'queue-defects')).toHaveLength(0);
+
+    mkdirSync(join(runsDir, 'queue'));
+    // A directory where the file belongs is a read failure, not verified-empty.
+    mkdirSync(join(runsDir, 'queue', 'ready.tsv'));
+    const degraded = await read();
+    expect(degraded.sources['queue-defects']).toEqual({ state: 'degraded', pending: 0 });
+    expect(degraded.items.filter(i => i.source === 'queue-defects')).toHaveLength(0);
+  });
+
+  it('narrows under --source, --kind and --job like every other source', async () => {
+    const pending = defectsRead({
+      total: 2,
+      defects: [defect(), defect({ line: 8, id: 'RQ-OTHER', reason: 'invalid-requirements' })],
+    });
+    const bySource = await readDefects(pending, { filter: { source: 'queue-defects' } });
+    expect(bySource.items).toHaveLength(2);
+    expect(bySource.items.every(i => i.source === 'queue-defects')).toBe(true);
+    const byKind = await readDefects(pending, { filter: { kind: 'queue-defect' } });
+    expect(byKind.items.map(i => i.id)).toEqual(['queue-defects:3', 'queue-defects:8']);
+    // The defect row's own job id is the citation — --job names it directly.
+    const byJob = await readDefects(pending, { filter: { job: 'RQ-OTHER' } });
+    expect(byJob.items.filter(i => i.source === 'queue-defects').map(i => i.id)).toEqual(['queue-defects:8']);
+    const byLine = await readDefects(pending, { filter: { id: 'queue-defects:3' } });
+    expect(byLine.items.filter(i => i.source === 'queue-defects').map(i => i.id)).toEqual(['queue-defects:3']);
   });
 });
 
