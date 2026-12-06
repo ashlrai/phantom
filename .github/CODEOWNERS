@@ -1606,6 +1606,7 @@
 /test/router-shadow-policy.test.ts @masonwyatt23
 /test/router-shared-helpers.test.ts @masonwyatt23
 /test/router-task-arms.test.ts @masonwyatt23
+/test/router-task-outcome-outcomes.test.ts @masonwyatt23
 /test/router-tier-outcomes.test.ts @masonwyatt23
 /test/router-typed-decisions.test.ts @masonwyatt23
 /test/router-typing.test.ts @masonwyatt23
