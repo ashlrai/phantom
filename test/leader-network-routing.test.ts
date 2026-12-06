@@ -162,7 +162,7 @@ describe('durable pending bus recovery', { timeout: 20000 }, () => {
 describe('full bus recovery', { timeout: 20000 }, () => {
   it('recovers the durable request after capacity is freed without another ingest call', async () => {
     const opts = fixture();
-    const seed: BusEnvelope = { id: 'synthetic-seed', from: 'fixture', to: 'fixture', priority: 'P3', ttl: 100000, body: 'Synthetic capacity fixture' };
+    const seed: BusEnvelope = { id: 'synthetic-seed', from: 'fixture', to: 'fixture', priority: 'P3', ttl: 100000, body: 'x'.repeat(850) };
     expect(appendBusInbox(seed, { root: opts.busRoot, now: opts.now }).status).toBe('posted');
     const file = join(opts.busRoot, 'bus-inbox/messages.json');
     writeFileSync(file, JSON.stringify({ version: 2, highWater: 1024, rows: Array.from({ length: 1024 }, (_, index) => ({ cursor: index + 1, receivedAt: 100000, envelope: { ...seed, id: `synthetic-capacity-${index}` } })) }));
