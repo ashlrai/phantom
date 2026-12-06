@@ -4721,6 +4721,35 @@ describe('phm node contributor status nextStep', () => {
     expect(ready).not.toContain('Next:');
   });
 
+  it('names the empty blocker set outright in text mode when no verdict blocks', async () => {
+    // nextStep null is the computed "no reported verdict names a blocker"
+    // answer — ready, or every gap an 'unknown' a check that could not run.
+    // Text mode states that blocker set outright instead of leaving a
+    // first-time contributor to infer readiness from the all-green clauses,
+    // and the clause names 'unknown' as the non-gap it is rather than
+    // claiming a proven all-clear it cannot show.
+    const run = async (deps: ContributorDeps) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], {
+          git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown',
+          providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, disk: () => 80_000_000_000,
+          memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), ...deps,
+        })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const ready = await run({});
+    expect(ready).toContain('No contributor-readiness blocker remains');
+    expect(ready).toContain('never a proven gap');
+    // A real blocker keeps the fix-first 'Next:' clause and drops the
+    // empty-set clause — the two answers never print together.
+    const blocked = await run({ git: () => 'missing' });
+    expect(blocked).toContain('Next: Install git');
+    expect(blocked).not.toContain('No contributor-readiness blocker remains');
+  });
+
   it('omits nextStep on join and leave', async () => {
     // nextStep is a status-only derivation: the public-session verbs never
     // compute it, so the field stays absent rather than riding a reply that

@@ -2386,10 +2386,12 @@ function memoryLine(memory: ContributorMemory | undefined): string {
  *  the "fix this first" a first-time contributor's agent would otherwise have
  *  to derive by weighing every verdict itself. null means no reported verdict
  *  names a blocker (ready, or every gap an 'unknown' a check that could not
- *  run), so the clause stays silent rather than claiming readiness it cannot
- *  prove. */
+ *  run), so the clause never claims readiness it cannot prove — it states the
+ *  blocker set outright and names 'unknown' as the non-gap it is, leaving the
+ *  all-green clauses above to carry the per-verdict detail. */
 function nextStepLine(nextStep: string | null | undefined): string {
-  if (nextStep === undefined || nextStep === null) return '';
+  if (nextStep === undefined) return '';
+  if (nextStep === null) return ' No contributor-readiness blocker remains — checks that could not run read \'unknown\', never a proven gap; the contribution paths are below.';
   return ` Next: ${nextStep}`;
 }
 
