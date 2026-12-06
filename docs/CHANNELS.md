@@ -1363,7 +1363,36 @@ off switch proven set `degraded` listing just the off item as a floor
 while the red set stays unknown, an unreadable table alone
 `unavailable` with pending null — unknown stays unknown, never an empty
 list passed off as fact — and a clean read `healthy` with the real
-count) — and each
+count) — and the Eng Ops incident files the autofix pass still owes an
+outcome on (the same `bus/core/INCIDENT-<key>.md` names `self_aware.py`
+files and `phm autofix` works each tick through its prefix fixer table,
+folded against the whole `ledger/incidents.jsonl` outcome history —
+[`incidents.ts`](../src/core/autofix/incidents.ts) — through the same
+`incidentOutcomeClosed` predicate the pass's skip check applies, so this
+source and the tick can never disagree on which incidents are open;
+until now an incident whose fixer kept failing, or whose refusal never
+reached a closing reason, retried silently every tick — the pass prints
+only its current-run lines and `phm improve discover` needs repeated
+adverse evidence before it mints work, so the stuck set had no
+item-level surface. Each open incident lists once under its own kind —
+warn `autofix-incident-failed` when the latest recorded outcome is
+'failed', warn `autofix-incident-open` when it is a retryable 'refused'
+the pass declines every tick, info `autofix-incident-open` when no
+outcome is recorded or a release-stuck-draft 'fixed' has aged past its
+re-nudge window; `since` is the incident file's mtime, `expiresAt` null
+— each waits for a fixer outcome or an Eng Ops withdrawal, never a
+guessed deadline; incidents whose prefix owns no fixer never list —
+autofix's 'refused'/'unknown-prefix' verdict is final by contract and
+the incident lane owns them; the scan stats names only — the incident
+markdown body is never opened, the writer's own invariant — and reads
+the ledger whole so a persistently failing incident's old closing line
+cannot be lost to a bounded tail; a verified-absent `bus/core` dir is
+`missing`, an unsafe or unlistable one or an unreadable/oversized ledger
+`unavailable` with pending null, a missing ledger a verified-empty
+outcome history — every incident then lists as never attempted — and
+off-contract filenames or damaged ledger rows `degraded` with the
+proven incidents as a floor; no item names a job and none is
+Mason-blocking) — and each
 item carries `act` deep-link commands (`phm fleet
 needs-resolve`, `phm fleet teammate-texts --answered`, `phm fleet
 imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms thread`,
@@ -1395,7 +1424,8 @@ fleet parked`, `phm fleet autopilot --once`, `phm fleet stuck-fixes`,
 fleet worktrees`, `phm fleet dispatch-events`, `phm fleet
 apps-recovery-check`, `phm fleet apps-recovery-state`, `phm trail
 resume`, `phm trail claim`, `phm trail list`, `phm sessions thread`,
-`phm job show`, `phm comms inbox --source fleet-live`). It never claims, replies, or mutates; a source
+`phm job show`, `phm comms inbox --source fleet-live`, `phm autofix
+--json`). It never claims, replies, or mutates; a source
 that cannot be read reports `missing`, `degraded`, or `unavailable` in
 `sources` instead of pretending to be empty, and the list is capped at 200
 items with the remainder counted in `omitted`. The bare view also narrows:

@@ -10,7 +10,7 @@
 import { join } from 'node:path';
 
 import { laneTargetFromSlots, newerReleasePublished, tagOf } from './fixers.js';
-import { parseJsonlRecords, securityReportsDir } from './guard.js';
+import { securityReportsDir } from './guard.js';
 import {
   LANE_RE, defaultLaunchdJob, isAutofixRecord, isIncidentStatus,
   type AutofixSnapshot, type IncidentStatusLine, type LaunchdJob,
@@ -86,13 +86,32 @@ export function incidentsLedgerPath(runsDir: string): string {
 }
 
 export function readIncidentStatuses(text: string | null): IncidentStatusLine[] {
-  return parseJsonlRecords(text, (parsed): IncidentStatusLine | null => {
-    if (!isAutofixRecord(parsed)) return null;
-    if (typeof parsed.key !== 'string' || !INCIDENT_KEY_RE.test(parsed.key)) return null;
-    if (!isIncidentStatus(parsed.status)) return null;
-    if (typeof parsed.reason !== 'string' || typeof parsed.ts !== 'string') return null;
-    return { key: parsed.key, status: parsed.status, reason: parsed.reason, ts: parsed.ts };
-  });
+  return readIncidentStatusesDetailed(text).lines;
+}
+
+/**
+ * The same fold `readIncidentStatuses` applies, plus the count of
+ * non-blank ledger lines that did not prove the `{key,status,reason,ts}`
+ * contract — a torn or foreign row could hide the closing outcome an
+ * incident's open check relies on, so a reader that lists open incidents
+ * reports the partial coverage rather than pass it off as complete.
+ */
+export function readIncidentStatusesDetailed(text: string | null): { lines: IncidentStatusLine[]; skipped: number } {
+  if (text === null || text.trim() === '') return { lines: [], skipped: 0 };
+  const lines: IncidentStatusLine[] = [];
+  let skipped = 0;
+  for (const raw of text.split('\n')) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    let parsed: unknown;
+    try { parsed = JSON.parse(trimmed); } catch { skipped += 1; continue; }
+    if (!isAutofixRecord(parsed)) { skipped += 1; continue; }
+    if (typeof parsed.key !== 'string' || !INCIDENT_KEY_RE.test(parsed.key)) { skipped += 1; continue; }
+    if (!isIncidentStatus(parsed.status)) { skipped += 1; continue; }
+    if (typeof parsed.reason !== 'string' || typeof parsed.ts !== 'string') { skipped += 1; continue; }
+    lines.push({ key: parsed.key, status: parsed.status, reason: parsed.reason, ts: parsed.ts });
+  }
+  return { lines, skipped };
 }
 
 export function terminalIncident(lines: readonly IncidentStatusLine[], key: string): IncidentStatusLine | null {
@@ -101,6 +120,31 @@ export function terminalIncident(lines: readonly IncidentStatusLine[], key: stri
     if (line.key === key && line.status !== 'failed') return line;
   }
   return null;
+}
+
+/**
+ * Whether one recorded outcome closes the incident for autofix purposes —
+ * the verdict `runAutofix`'s skip check applies before working a file:
+ * 'fixed' and 'intentional' close permanently, except a release-stuck-draft
+ * 'fixed' which reopens once `stuckMs` has passed since its stamp (the
+ * draft is still empty, so the fixer's own retry throttle decides whether
+ * to nudge again), and 'refused' closes only for the detect-only-security
+ * and unknown-prefix reasons — every other refusal is retried each tick.
+ * `fixer` is the incident's fixer id ('' when the prefix has none); only
+ * the release-stuck-draft check reads it.
+ */
+export function incidentOutcomeClosed(
+  line: IncidentStatusLine,
+  nowMs: number,
+  stuckMs: number,
+  fixer: string,
+): boolean {
+  if (line.status === 'fixed' && fixer === 'release-stuck-draft') {
+    const at = Date.parse(line.ts);
+    return !Number.isFinite(at) || nowMs - at < stuckMs;
+  }
+  if (line.status === 'fixed' || line.status === 'intentional') return true;
+  return line.status === 'refused' && (line.reason === 'detect-only-security' || line.reason === 'unknown-prefix');
 }
 
 export function formatIncidentLine(line: IncidentStatusLine): string {

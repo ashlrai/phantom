@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fixOutsideLoad, fixReleaseStuckDraft, fixStuckLane, pinnedDrift, reportPinnedHandEdit } from './fixers.js';
 import { appendLedger, ledgerLine, ledgerPath, readLedger } from './guard.js';
 import {
-  formatIncidentLine, holdReportPath, incidentDir, incidentsLedgerPath, jobForLabel,
+  formatIncidentLine, holdReportPath, incidentDir, incidentOutcomeClosed, incidentsLedgerPath, jobForLabel,
   laneFromKey, launchdLabelFromKey, parseIncidentFilename, readIncidentStatuses,
   securityReportForHold, slotsTarget, supersededReason, tagFromIncidentKey, terminalIncident,
 } from './incidents.js';
@@ -54,16 +54,9 @@ function statusOf(lines: readonly LedgerLine[]): { status: IncidentStatusLine['s
 /**
  * `fixed` for a stuck draft only means a nudge was sent. While the incident file still exists
  * the draft is still empty, so the incident reopens after a full stuck window and the fixer's own
- * retry throttle decides whether to nudge again.
+ * retry throttle decides whether to nudge again. The verdict itself lives in
+ * `incidentOutcomeClosed` (incidents.ts) so read-only surfaces apply the same rule.
  */
-function closedIncident(line: IncidentStatusLine, nowMs: number, stuckMs: number, fixer: string): boolean {
-  if (line.status === 'fixed' && fixer === 'release-stuck-draft') {
-    const at = Date.parse(line.ts);
-    return !Number.isFinite(at) || nowMs - at < stuckMs;
-  }
-  if (line.status === 'fixed' || line.status === 'intentional') return true;
-  return line.status === 'refused' && (line.reason === 'detect-only-security' || line.reason === 'unknown-prefix');
-}
 
 export async function runAutofix(opts: RunAutofixOptions): Promise<RunAutofixResult> {
   if (opts.host.exists(opts.host.killPath())) return { exitCode: 3, killed: true, lines: [], incidents: [] };
@@ -101,7 +94,7 @@ export async function runAutofix(opts: RunAutofixOptions): Promise<RunAutofixRes
       continue;
     }
     const previous = terminalIncident(priorIncidents, parsed.key);
-    if (previous && closedIncident(previous, opts.host.now().getTime(), stuckMs, parsed.fixer)) continue;
+    if (previous && incidentOutcomeClosed(previous, opts.host.now().getTime(), stuckMs, parsed.fixer)) continue;
     const ts = opts.host.now().toISOString();
     if (parsed.fixer === 'autorun-hold') {
       const path = holdReportPath(opts.host.runsDir(), parsed.key);

@@ -16,7 +16,8 @@ import { appendDraft as appendCommsDraft, writeInbox as writeCommsInbox, type Co
 import { acquireCoordination } from '../src/core/agents/claim-store.js';
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
-import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
+import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type AutofixIncidentPending, type AutofixIncidentsSourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
+import type { IncidentStatus, IncidentStatusLine } from '../src/core/autofix/types.js';
 import type { NeedsYouItem } from '../src/core/verse/workbench-types.js';
 import { writeSubagentRecord } from '../src/core/subagent/spawn.js';
 import type { ParkedGroup, ParkedMetDep, ParkedUnmetDep } from '../src/core/fleet/runs-parked-queue.js';
@@ -9167,5 +9168,140 @@ describe('fleet-live needs-you in the unified inbox', () => {
     expect(byBlocking.items.filter(i => i.source === 'fleet-live').map(i => i.id)).toEqual(['fleet-live:fleet:owner-hold:ashlrai/binshield']);
     const byId = await read({ ...base, filter: { id: 'fleet-live:fleet:owner-lane-pr:ashlrai/phantom#77' } });
     expect(byId.items.filter(i => i.source === 'fleet-live').map(i => i.id)).toEqual(['fleet-live:fleet:owner-lane-pr:ashlrai/phantom#77']);
+  });
+});
+
+describe('autofix incidents in the unified inbox', () => {
+  const incident = (over: Partial<AutofixIncidentPending> = {}): AutofixIncidentPending => ({
+    key: 'd_devin-flash', fixer: 'stuck-lane', file: 'INCIDENT-d_devin-flash.md',
+    mtimeMs: now - 30 * 60_000, last: null, outcomes: 0, ...over,
+  });
+  const status = (key: string, status: IncidentStatus, reason = 'done',
+    ts = new Date(now - 60_000).toISOString()): IncidentStatusLine => ({ key, status, reason, ts });
+  const readIncidents = (result: AutofixIncidentsSourceRead, extra: Partial<UnifiedInboxOptions> = {}) =>
+    read({ readAutofixIncidents: () => result, ...extra });
+
+  it('lists each open incident once: failed outcome warns, retryable refusal warns, unrecorded informs', async () => {
+    const inbox = await readIncidents({
+      state: 'healthy', skipped: 0,
+      incidents: [
+        incident({ key: 'a_phantom_v3.30.35', fixer: 'release-stuck-draft', file: 'INCIDENT-a_phantom_v3.30.35.md',
+          last: status('a_phantom_v3.30.35', 'failed', 'draft-push-failed'), outcomes: 3 }),
+        incident({ key: 'd_devin-flash', fixer: 'stuck-lane',
+          last: status('d_devin-flash', 'refused', 'lane-at-target'), outcomes: 1 }),
+        incident({ key: 'e_load', fixer: 'outside-load', file: 'INCIDENT-e_load.md' }),
+      ],
+    });
+    expect(inbox.sources['autofix-incidents']).toEqual({ state: 'healthy', pending: 3 });
+    const items = inbox.items.filter(i => i.source === 'autofix-incidents');
+    expect(items).toHaveLength(3);
+
+    const failed = items.find(i => i.id === 'autofix-incidents:a_phantom_v3.30.35')!;
+    expect(failed).toMatchObject({
+      kind: 'autofix-incident-failed', severity: 'warn', blocking: false,
+      title: 'Autofix fix failing: a_phantom_v3.30.35',
+      since: new Date(now - 30 * 60_000).toISOString(), expiresAt: null,
+      act: ['phm autofix --json'],
+    });
+    expect(failed.detail).toContain('fixer release-stuck-draft');
+    expect(failed.detail).toContain('last failed/draft-push-failed');
+    expect(failed.detail).toContain('3 recorded outcomes');
+
+    const refused = items.find(i => i.id === 'autofix-incidents:d_devin-flash')!;
+    expect(refused).toMatchObject({
+      kind: 'autofix-incident-open', severity: 'warn',
+      title: 'Autofix incident open: d_devin-flash',
+    });
+    expect(refused.detail).toContain('last refused/lane-at-target');
+    expect(refused.detail).toContain('1 recorded outcome');
+
+    const fresh = items.find(i => i.id === 'autofix-incidents:e_load')!;
+    expect(fresh).toMatchObject({ kind: 'autofix-incident-open', severity: 'info' });
+    expect(fresh.detail).toContain('no recorded outcome');
+    expect(fresh.detail).toContain('0 recorded outcomes');
+  });
+
+  it('maps the read state honestly: missing is a verified zero, unavailable hides rows, degraded lists the floor', async () => {
+    const missing = await readIncidents({ state: 'missing', incidents: [], skipped: 0 });
+    expect(missing.sources['autofix-incidents']).toEqual({ state: 'missing', pending: 0 });
+    expect(missing.items.filter(i => i.source === 'autofix-incidents')).toHaveLength(0);
+
+    // Rows in an unavailable read are unproven — they never list.
+    const unavailable = await readIncidents({ state: 'unavailable', incidents: [incident()], skipped: 0 });
+    expect(unavailable.sources['autofix-incidents']).toEqual({ state: 'unavailable', pending: null });
+    expect(unavailable.items.filter(i => i.source === 'autofix-incidents')).toHaveLength(0);
+
+    const degraded = await readIncidents({ state: 'degraded', incidents: [incident()], skipped: 2 });
+    expect(degraded.sources['autofix-incidents']).toEqual({ state: 'degraded', pending: 1 });
+    expect(degraded.items.filter(i => i.source === 'autofix-incidents')).toHaveLength(1);
+
+    const throwing = await read({ readAutofixIncidents: () => { throw new Error('boom'); } });
+    expect(throwing.sources['autofix-incidents']).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'autofix-incidents')).toHaveLength(0);
+  });
+
+  it('narrows under --source, --kind and --id like every other source', async () => {
+    const result: AutofixIncidentsSourceRead = {
+      state: 'healthy', skipped: 0,
+      incidents: [
+        incident({ key: 'a_phantom_v3.30.35', fixer: 'release-stuck-draft', file: 'INCIDENT-a_phantom_v3.30.35.md',
+          last: status('a_phantom_v3.30.35', 'failed', 'draft-push-failed'), outcomes: 1 }),
+        incident({ key: 'd_devin-flash' }),
+      ],
+    };
+    const bySource = await readIncidents(result, { filter: { source: 'autofix-incidents' } });
+    expect(bySource.items).toHaveLength(2);
+    expect(bySource.items.every(i => i.source === 'autofix-incidents')).toBe(true);
+    const byKind = await readIncidents(result, { filter: { kind: 'autofix-incident-failed' } });
+    expect(byKind.items.map(i => i.id)).toEqual(['autofix-incidents:a_phantom_v3.30.35']);
+    expect(byKind.sources['autofix-incidents']).toEqual({ state: 'healthy', pending: 2 });
+    const byId = await readIncidents(result, { filter: { id: 'autofix-incidents:d_devin-flash' } });
+    expect(byId.items.map(i => i.id)).toEqual(['autofix-incidents:d_devin-flash']);
+  });
+
+  it('reads the real bus/core scan and incidents ledger through the default seam', async () => {
+    // A verified-absent bus/core dir is 'missing' — no incident file was ever filed.
+    const absent = await read({ readAutofixIncidents: undefined });
+    expect(absent.sources['autofix-incidents']).toEqual({ state: 'missing', pending: 0 });
+
+    const core = join(runsDir, 'bus', 'core');
+    const ledgerDir = join(runsDir, 'ledger');
+    mkdirSync(core, { recursive: true });
+    mkdirSync(ledgerDir, { recursive: true });
+    const touch = (name: string) => writeFileSync(join(core, name), '# incident\n');
+    touch('INCIDENT-d_open-lane.md');
+    touch('INCIDENT-b_somelabel.md');
+    touch('INCIDENT-e_load.md');
+    touch('INCIDENT-c_foreign.md');   // unknown prefix — the incident lane owns it, never lists
+    touch('INCIDENT-bad name!.md');  // off-contract name — degraded coverage
+    writeFileSync(join(ledgerDir, 'incidents.jsonl'), [
+      JSON.stringify({ key: 'b_somelabel', status: 'fixed', reason: 'relaunched', ts: new Date(now - 60_000).toISOString() }),
+      JSON.stringify({ key: 'd_open-lane', status: 'failed', reason: 'lane-lock-held', ts: new Date(now - 30_000).toISOString() }),
+      'not json',
+    ].join('\n') + '\n');
+
+    const inbox = await read({ readAutofixIncidents: undefined });
+    expect(inbox.sources['autofix-incidents']).toEqual({ state: 'degraded', pending: 2 });
+    const items = inbox.items.filter(i => i.source === 'autofix-incidents');
+    expect(items.map(i => i.id).sort()).toEqual(['autofix-incidents:d_open-lane', 'autofix-incidents:e_load']);
+
+    const failed = items.find(i => i.id === 'autofix-incidents:d_open-lane')!;
+    expect(failed).toMatchObject({ kind: 'autofix-incident-failed', severity: 'warn', act: ['phm autofix --json'] });
+    expect(failed.detail).toContain('fixer stuck-lane');
+    expect(failed.detail).toContain('last failed/lane-lock-held');
+
+    const fresh = items.find(i => i.id === 'autofix-incidents:e_load')!;
+    expect(fresh).toMatchObject({ kind: 'autofix-incident-open', severity: 'info' });
+    expect(fresh.detail).toContain('no recorded outcome');
+    expect(typeof fresh.since).toBe('string');
+
+    // A missing ledger file is a verified-empty outcome history — every
+    // fixer-owned incident lists as never attempted, including the one
+    // the ledger's 'fixed' row had just closed.
+    rmSync(join(ledgerDir, 'incidents.jsonl'));
+    const noLedger = await read({ readAutofixIncidents: undefined });
+    expect(noLedger.sources['autofix-incidents']).toEqual({ state: 'degraded', pending: 3 });
+    expect(noLedger.items.filter(i => i.source === 'autofix-incidents').map(i => i.id).sort())
+      .toEqual(['autofix-incidents:b_somelabel', 'autofix-incidents:d_open-lane', 'autofix-incidents:e_load']);
   });
 });
