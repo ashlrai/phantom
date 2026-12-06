@@ -59,7 +59,9 @@ describe('installedAgentClis', () => {
     // and the list must never grow codex/claude (the sign-in probe owns those
     // lanes) or local-model (local-lanes.json owns that opt-in).
     const found = installedAgentClis({ home: '/nonexistent-home', execPath: '/nonexistent/node', executable: () => true });
-    expect(found).toEqual(COMMUNITY_CLI_CANDIDATES.map(c => c.cap));
+    // installedAgentClis documents a sorted cap list; COMMUNITY_CLI_CANDIDATES
+    // order is not alphabetical (aw precedes ashlrcode), so the probe sorts.
+    expect(found).toEqual([...COMMUNITY_CLI_CANDIDATES.map(c => c.cap)].sort());
     expect(found).not.toContain('codex');
     expect(found).not.toContain('claude');
     expect(found).not.toContain('local-model');

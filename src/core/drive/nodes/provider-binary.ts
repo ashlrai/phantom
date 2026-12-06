@@ -185,7 +185,12 @@ export function installedAgentClis(deps: ProviderBinaryDeps = {}): string[] {
   for (const { cap, bins } of COMMUNITY_CLI_CANDIDATES) {
     if (communityCliPresent(bins, deps, executable)) found.push(cap);
   }
-  return found;
+  // COMMUNITY_CLI_CANDIDATES is grouped for readability, not guaranteed
+  // alphabetical (aw precedes ashlrcode), so sort here: the documented
+  // contract is a sorted cap list and every consumer — the join reply's
+  // installedClis, contributor status and the pool join note — displays it
+  // verbatim.
+  return found.sort();
 }
 
 /** The pack caps the claim bridge generates for provider lanes —
