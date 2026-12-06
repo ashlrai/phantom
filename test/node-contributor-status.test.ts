@@ -646,6 +646,65 @@ describe('phm node contributor status reads the local registry', () => {
     } finally { vi.restoreAllMocks(); }
   });
 
+  it('gitIdentity honors a complete GIT_AUTHOR_*/GIT_COMMITTER_* env identity', async () => {
+    // The real probe runs with no gitIdentity seam: git resolves each ident
+    // field env-first then config, so the documented GIT_AUTHOR_NAME /
+    // GIT_COMMITTER_NAME export alternative must clear 'missing' the
+    // same way the config pair does — a partial env still auto-detects the
+    // uncovered role and stays 'missing'. Config reads are pinned empty
+    // (GIT_CONFIG_NOSYSTEM + GIT_CONFIG_GLOBAL=/dev/null) so the verdict
+    // isolates the env leg; the identity values themselves never print.
+    const KEYS = ['GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL',
+      'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL'] as const;
+    const saved = new Map(KEYS.map(k => [k, process.env[k]]));
+    const setEnv = (vars: Record<string, string | undefined>) => {
+      for (const k of KEYS) {
+        const v = vars[k];
+        if (v === undefined) delete process.env[k]; else process.env[k] = v;
+      }
+    };
+    const isolated = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
+    const read = async () => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        // gitIdentity stays unset so the real probeGitIdentity runs; every
+        // other probe keeps its fixed verdict so nothing else is measured.
+        expect(await cmdNodeContributor(['status', '--json'], {
+          git: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', pnpm: () => 'ok',
+          npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok',
+          ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown',
+          providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null,
+          gitRepo: () => 'ok', upstreamRemote: () => 'ok', forkRemote: () => 'ok',
+          pushAuth: () => 'ok', originSync: () => 'current',
+          disk: () => 80_000_000_000, memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }),
+          localLanes: { platform: 'linux', configPath: join(dir, 'absent-local-lanes.json') },
+        })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return (JSON.parse(lines.at(-1)!) as Record<string, unknown>)['gitIdentity'];
+    };
+    try {
+      setEnv(isolated);
+      expect(await read()).toBe('missing');
+      // Author vars alone leave the committer role on auto-detect.
+      setEnv({ ...isolated, GIT_AUTHOR_NAME: 'A U Thor', GIT_AUTHOR_EMAIL: 'author@example.invalid' });
+      expect(await read()).toBe('missing');
+      // The complete env identity is attributable end to end.
+      setEnv({ ...isolated, GIT_AUTHOR_NAME: 'A U Thor', GIT_AUTHOR_EMAIL: 'author@example.invalid',
+        GIT_COMMITTER_NAME: 'C O Mitter', GIT_COMMITTER_EMAIL: 'committer@example.invalid' });
+      expect(await read()).toBe('ok');
+      // An empty export is no identity — git treats it as unset.
+      setEnv({ ...isolated, GIT_AUTHOR_NAME: '   ', GIT_AUTHOR_EMAIL: 'author@example.invalid',
+        GIT_COMMITTER_NAME: 'C O Mitter', GIT_COMMITTER_EMAIL: 'committer@example.invalid' });
+      expect(await read()).toBe('missing');
+    } finally {
+      for (const k of KEYS) {
+        const v = saved.get(k);
+        if (v === undefined) delete process.env[k]; else process.env[k] = v;
+      }
+    }
+  });
+
   it('reports gitSigning — this machine\'s commit-signing verdict — on status --json', async () => {
     // The dep seam owns the answer verbatim: the same ok/missing/unknown
     // vocabulary gitIdentity reports, so a script reads one verdict shape

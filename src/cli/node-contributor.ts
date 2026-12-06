@@ -623,7 +623,22 @@ function probeGit(deps: ProviderBinaryDeps): ContributorGitProbe {
  *  no personal data reaches the report. The spawn resolves git through this
  *  process's PATH like probeGit, falling back to the allowlisted install
  *  paths on ENOENT so a PATH-stripped agent session still gets a verdict.
- *  Status-only: join and leave never spawn it. */
+ *  Status-only: join and leave never spawn it.
+ *
+ *  Git resolves each ident field env-first, then config, then auto-detect:
+ *  GIT_AUTHOR_NAME/GIT_AUTHOR_EMAIL cover the author role and
+ *  GIT_COMMITTER_NAME/GIT_COMMITTER_EMAIL the committer role independently
+ *  of user.name/user.email (the committer never reads the author vars —
+ *  verified against `git var GIT_COMMITTER_IDENT`), so a complete env
+ *  identity is as attributable as the config pair. The fix text's own
+ *  `export GIT_AUTHOR_NAME=… GIT_COMMITTER_NAME=…` alternative would
+ *  otherwise leave this verdict 'missing' forever — the documented fix
+ *  could never clear the check that prescribed it. Each field counts as
+ *  sourced when its env var is non-empty (an empty export is no identity,
+ *  matching git's own unset treatment) or its config key read non-empty;
+ *  a field with neither falls to git's auto-detect — the unattributed
+ *  ident this verdict exists to flag — so a partial env (author vars
+ *  only) still reads 'missing' on the committer half. */
 function probeGitIdentity(deps: ProviderBinaryDeps): ContributorGitIdentityVerdict {
   try {
     const executable = deps.executable ?? executableFile;
@@ -648,7 +663,13 @@ function probeGitIdentity(deps: ProviderBinaryDeps): ContributorGitIdentityVerdi
     const name = configured('user.name');
     const email = configured('user.email');
     if (name === undefined || email === undefined) return 'unknown';
-    return name && email ? 'ok' : 'missing';
+    // Presence only, never the value — the same discipline the config reads
+    // keep, so an env-provided identity reports 'ok' without its contents
+    // reaching the report.
+    const envSet = (key: string): boolean => (process.env[key] ?? '').trim().length > 0;
+    const author = (envSet('GIT_AUTHOR_NAME') || name) && (envSet('GIT_AUTHOR_EMAIL') || email);
+    const committer = (envSet('GIT_COMMITTER_NAME') || name) && (envSet('GIT_COMMITTER_EMAIL') || email);
+    return author && committer ? 'ok' : 'missing';
   } catch { return 'unknown'; }
 }
 
