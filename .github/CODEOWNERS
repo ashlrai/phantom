@@ -1633,6 +1633,7 @@
 /test/router-recovery-outcomes.test.ts @masonwyatt23
 /test/router-repo-outcomes.test.ts @masonwyatt23
 /test/router-review-load-outcomes.test.ts @masonwyatt23
+/test/router-session-pool-outcomes.test.ts @masonwyatt23
 /test/router-shadow-policy.test.ts @masonwyatt23
 /test/router-shared-helpers.test.ts @masonwyatt23
 /test/router-skip-decline-outcomes.test.ts @masonwyatt23
