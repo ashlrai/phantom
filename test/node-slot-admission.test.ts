@@ -79,6 +79,45 @@ describe('node slot admission', () => {
     expect(route?.fix).toContain('--slots');
   });
 
+  it('names a declared --slots 0 bound as durable join state, not a measurement wait', () => {
+    const { nodes } = fixture();
+    nodes.join('parked', { owners: ['mason'], slots: 0 });
+    nodes.enqueue('job', { owner: 'mason' });
+    const fix = nodes.plan()[0]?.fix ?? '';
+    // slotsBound 0 is the bound the join declared: measured beats compute
+    // min(0, sample) and never lift it, so the fix names the rejoin that
+    // raises it — not "wait for measurement", which can never clear it.
+    expect(fix).toContain('Leave and rejoin with --slots N');
+    expect(fix).not.toContain('re-derives the advertised slots');
+  });
+
+  it('names a beat-advertised zero as per-beat evidence the measurement re-derives', () => {
+    const { nodes } = fixture();
+    // No --slots at join: slotsBound stays undefined, so the beat's --slots 0
+    // is per-beat evidence — the keep-alive's unreportable-hold zero or a
+    // manual beat — never a declared bound.
+    const session = nodes.join('held', { owners: ['mason'] })!;
+    nodes.heartbeat(session, { slots: 0 });
+    nodes.enqueue('job', { owner: 'mason' });
+    const fix = nodes.plan()[0]?.fix ?? '';
+    expect(fix).toContain('advertise zero job slots');
+    expect(fix).toContain('not a --slots 0 it joined with');
+    expect(fix).toContain('capacity measurement to report free slots again');
+    expect(fix).not.toContain('Leave and rejoin with --slots N');
+  });
+
+  it('names both zero kinds when declared and beat-advertised zeros block together', () => {
+    const { nodes } = fixture();
+    nodes.join('parked', { owners: ['mason'], slots: 0 });
+    const held = nodes.join('held', { owners: ['mason'] })!;
+    nodes.heartbeat(held, { slots: 0 });
+    nodes.enqueue('job', { owner: 'mason' });
+    const fix = nodes.plan()[0]?.fix ?? '';
+    expect(fix).toContain('advertise zero job slots');
+    expect(fix).toContain('Leave and rejoin with --slots N');
+    expect(fix).toContain('not a --slots 0 it joined with');
+  });
+
   it('names the last measured hold after the sample outlives the beat interval', () => {
     const store = new MemoryStore();
     let now = 1_000;

@@ -1672,6 +1672,36 @@ describe('carried G02 plan behavior', () => {
       expect(route.fix).toContain('On mac-1, rejoin with: phm node join --node mac-1 --owner o,ops --caps build,gh --slots 2');
     });
 
+    it('the caps fix restores the declared bound, never a beat-zeroed effective one', () => {
+      const f = fixture();
+      // slotsBound 4 is the join's durable bound; a beat-level --slots 0 (the
+      // keep-alive's unreportable-hold zero or a manual beat) zeroed only the
+      // effective slots. The rejoin must carry --slots 4 — printing the live
+      // zero would pin --slots 0 as the new durable bound and hold the node
+      // at zero even after the hold clears.
+      const s = f.box.join('mac-1', { owners: ['o'], caps: ['build'], slots: 4 })!;
+      f.box.heartbeat(s, { slots: 0 });
+      f.box.enqueue('j', { owner: 'o', requires: ['gh'] });
+      const route = f.box.plan('o')[0]!;
+      expect(route.nodeId).toBeNull();
+      expect(route.fix).toContain('rejoin with: phm node join --node mac-1 --owner o --caps build,gh --slots 4');
+      expect(route.fix).not.toContain('--slots 0');
+    });
+
+    it('the caps fix omits --slots when no bound was ever declared', () => {
+      const f = fixture();
+      // Join without --slots leaves slotsBound undefined; beats — a manual
+      // --slots 0 or a measured sample's count — only move the effective
+      // slots. The rejoin must not invent a durable bound from either.
+      const s = f.box.join('mac-1', { owners: ['o'], caps: ['build'] })!;
+      f.box.heartbeat(s, { slots: 0 });
+      f.box.enqueue('j', { owner: 'o', requires: ['gh'] });
+      const route = f.box.plan('o')[0]!;
+      expect(route.nodeId).toBeNull();
+      expect(route.fix).toContain('rejoin with: phm node join --node mac-1 --owner o --caps build,gh');
+      expect(route.fix).not.toContain('--slots');
+    });
+
     it('the caps fix prefers a caps-only node over one that would still refuse on auth', () => {
       const f = fixture();
       const blocked = f.box.join('auth-blocked', { owners: ['o'], caps: ['build'] })!;
