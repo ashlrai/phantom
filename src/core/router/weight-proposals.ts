@@ -593,6 +593,68 @@ export interface RouterWeightProposalSet {
    */
   unknown_market_rejected_reasons: { reason: string; jobs: number }[];
   /**
+   * Top recorded market chosen lanes inside the unknown cohort, by
+   * jobs — the newest route_decision's `chosen_lane` (`market_lane`)
+   * over the cohort's jobs whose decision named a lane: where the
+   * market last decided to send work that never recorded a merge
+   * verdict. `unknown_market_lane_agree`/`unknown_market_lane_diverge`
+   * split that same chosen-lane cohort by whether the job actually
+   * ran on the lane the market picked — the launch record can
+   * legitimately diverge from decision-side intent (a hysteresis
+   * release, batch move or lane change), so a diverging share reads
+   * as off-market arrivals rather than market error, the same
+   * agree/diverge rule the per-group `market_lane_*` evidence
+   * applies. Queue-side routing-intent context like
+   * `unknown_market_reasons`: it names where the market sent the
+   * unexplained work and never reduces `unknown_unresolved`. Null
+   * when the ledger was not read;
+   * empty when read but no unknown-cohort outcome carried a chosen
+   * lane.
+   */
+  unknown_market_lanes: { lane: string; jobs: number }[];
+  /**
+   * Of the unknown cohort's jobs whose newest route_decision chose a
+   * lane, those whose recorded lane equals the market's pick — see
+   * `unknown_market_lanes`. Null when the ledger was not read; 0 is a
+   * real measurement.
+   */
+  unknown_market_lane_agree: number;
+  /**
+   * Of the unknown cohort's jobs whose newest route_decision chose a
+   * lane, those whose recorded lane differs from the market's pick —
+   * the unexplained residue's off-market arrivals. Null when the
+   * ledger was not read; 0 is a real measurement.
+   */
+  unknown_market_lane_diverge: number;
+  /**
+   * Top recorded market preferred lanes inside the unknown cohort, by
+   * jobs — the newest route_decision's `preferred_lane`
+   * (`market_preferred`): the lane hint the market evaluated (an open
+   * hint records null inside the decision and contributes nothing).
+   * Queue-side routing-intent context like `unknown_market_lanes`;
+   * never a reduction of `unknown_unresolved`. Same null/empty rule.
+   */
+  unknown_market_preferred: { lane: string; jobs: number }[];
+  /**
+   * Jobs inside the unknown cohort whose newest route_decision
+   * recorded an override verdict — `market_override`, the market's
+   * own `resource_fit`/`unknown_preference`/`preferred_lane_fallback`
+   * reason for picking a lane other than the job's preferred hint:
+   * the decision-side sibling of the claim-side `lane_override` the
+   * `unknown_lane_overrides` tallies already count. Queue-side
+   * diagnostic context like `unknown_market_reasons`; never a
+   * reduction of `unknown_unresolved`. Same null rule as
+   * `unknown_market_lanes`.
+   */
+  unknown_market_overrides: number;
+  /**
+   * Top recorded market override reasons inside the unknown cohort,
+   * by jobs — the `market_override` codes over the same
+   * `unknown_market_overrides` cohort, most jobs first. Diagnostic
+   * context only; never a reduction of `unknown_unresolved`.
+   */
+  unknown_market_override_reasons: { reason: string; jobs: number }[];
+  /**
    * Jobs inside the unknown cohort whose recorded session-handoff
    * advisory is a `rate-limit` verdict — the fleet's once-per-attempt
    * receipt that the job's run hit a provider usage-limit wall and
@@ -1063,6 +1125,8 @@ const MAX_CROSS_REVIEW_VERDICTS = 8;
 const MAX_REVIEW_LOAD_STATES = 8;
 /** Top recorded publish_class words kept in the unknown cohort, most jobs first. */
 const MAX_PUBLISH_CLASSES = 8;
+/** Top recorded market chosen/preferred lane labels kept in the unknown cohort, most jobs first. */
+const MAX_UNKNOWN_MARKET_LANES = 8;
 
 const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   ci_first_pass_known: t.ciKnown,
@@ -1196,6 +1260,12 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   const noopReasons = new Map<string, number>();
   const marketReasons = new Map<string, number>();
   const marketRejectedReasons = new Map<string, number>();
+  const marketLanesUnknown = new Map<string, number>();
+  const marketPreferredUnknown = new Map<string, number>();
+  const marketOverrideReasonsUnknown = new Map<string, number>();
+  let unknownMarketLaneAgree = 0;
+  let unknownMarketLaneDiverge = 0;
+  let unknownMarketOverrides = 0;
   const handoffTriggersUnknown = new Map<string, number>();
   const handoffLanesUnknown = new Map<string, number>();
   const handoffTargetsUnknown = new Map<string, number>();
@@ -1337,6 +1407,29 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
         for (const code of rejectedCodes) {
           marketRejectedReasons.set(code, (marketRejectedReasons.get(code) ?? 0) + 1);
         }
+      }
+      // The market's chosen and preferred lanes plus its override
+      // verdict are the same newest route_decision's routing intent at
+      // lane granularity: which lane the market last sent each
+      // unexplained job to, which lane the job declared, and the
+      // market's own reason for picking off-preference — the
+      // decision-side sibling of the claim-side lane_override tallies
+      // below. Like market_reasons and market_rejected they are
+      // queue-side diagnostic context: they name where the market
+      // routed work that never recorded a merge verdict — and whether
+      // the job ran where the market picked it — and never feed the
+      // unresolved remainder.
+      if (o.market_lane !== null) {
+        marketLanesUnknown.set(o.market_lane, (marketLanesUnknown.get(o.market_lane) ?? 0) + 1);
+        if (o.market_lane === o.lane) unknownMarketLaneAgree++;
+        else unknownMarketLaneDiverge++;
+      }
+      if (o.market_preferred !== null) {
+        marketPreferredUnknown.set(o.market_preferred, (marketPreferredUnknown.get(o.market_preferred) ?? 0) + 1);
+      }
+      if (o.market_override !== null) {
+        unknownMarketOverrides++;
+        marketOverrideReasonsUnknown.set(o.market_override, (marketOverrideReasonsUnknown.get(o.market_override) ?? 0) + 1);
       }
       // The fleet's session-handoff advisory is recorded provider-wall
       // evidence: a `rate-limit` verdict means the job's run attempt
@@ -1712,6 +1805,9 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   const topNoopReasons = topJobs(noopReasons, 'reason');
   const topMarketReasons = topJobs(marketReasons, 'reason');
   const topMarketRejectedReasons = topJobs(marketRejectedReasons, 'reason');
+  const topMarketLanesUnknown = topJobs(marketLanesUnknown, 'lane', MAX_UNKNOWN_MARKET_LANES);
+  const topMarketPreferredUnknown = topJobs(marketPreferredUnknown, 'lane', MAX_UNKNOWN_MARKET_LANES);
+  const topMarketOverrideReasonsUnknown = topJobs(marketOverrideReasonsUnknown, 'reason');
   const topHandoffTriggers = topJobs(handoffTriggersUnknown, 'trigger', MAX_HANDOFF_TRIGGERS);
   const topHandoffLanes = topJobs(handoffLanesUnknown, 'lane', MAX_HANDOFF_LANES);
   const topHandoffTargets = topJobs(handoffTargetsUnknown, 'target', MAX_HANDOFF_TARGETS);
@@ -1743,6 +1839,12 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     unknown_market_reasons: topMarketReasons,
     unknown_market_rejected: unknownMarketRejected,
     unknown_market_rejected_reasons: topMarketRejectedReasons,
+    unknown_market_lanes: topMarketLanesUnknown,
+    unknown_market_lane_agree: unknownMarketLaneAgree,
+    unknown_market_lane_diverge: unknownMarketLaneDiverge,
+    unknown_market_preferred: topMarketPreferredUnknown,
+    unknown_market_overrides: unknownMarketOverrides,
+    unknown_market_override_reasons: topMarketOverrideReasonsUnknown,
     unknown_handoffs: unknownHandoffs,
     unknown_handoff_triggers: topHandoffTriggers,
     unknown_handoff_lanes: topHandoffLanes,
@@ -2001,6 +2103,52 @@ export interface RouterWeightProposalReport {
    * carried rejection codes.
    */
   unknown_market_rejected_reasons: { reason: string; jobs: number }[] | null;
+  /**
+   * Top recorded market chosen lanes inside the unknown cohort, by
+   * jobs — the newest route_decision's `chosen_lane` over jobs whose
+   * decision named a lane (see RouterWeightProposalSet). Queue-side
+   * routing-intent context only; never reduces unknown_unresolved.
+   * Null when the ledger was not read; empty when read but no
+   * unknown-cohort outcome carried a chosen lane.
+   */
+  unknown_market_lanes: { lane: string; jobs: number }[] | null;
+  /**
+   * Of the unknown cohort's jobs whose newest route_decision chose a
+   * lane, those whose recorded lane equals the market's pick — see
+   * RouterWeightProposalSet. Null when the ledger was not read; 0 is a
+   * real measurement.
+   */
+  unknown_market_lane_agree: number | null;
+  /**
+   * Of the unknown cohort's jobs whose newest route_decision chose a
+   * lane, those whose recorded lane differs from the market's pick —
+   * see RouterWeightProposalSet. Null when the ledger was not read; 0
+   * is a real measurement.
+   */
+  unknown_market_lane_diverge: number | null;
+  /**
+   * Top recorded market preferred lanes inside the unknown cohort, by
+   * jobs — the newest route_decision's `preferred_lane` (see
+   * RouterWeightProposalSet). Queue-side diagnostic context only;
+   * never reduces unknown_unresolved. Same null/empty rule as
+   * unknown_market_lanes.
+   */
+  unknown_market_preferred: { lane: string; jobs: number }[] | null;
+  /**
+   * Jobs inside the unknown cohort whose newest route_decision
+   * recorded an override verdict — see RouterWeightProposalSet.
+   * Queue-side diagnostic context only; never reduces
+   * unknown_unresolved. Same null rule as unknown_market_lanes.
+   */
+  unknown_market_overrides: number | null;
+  /**
+   * Top recorded market override reasons inside the unknown cohort,
+   * by jobs — the `market_override` codes over the same
+   * unknown_market_overrides cohort (see RouterWeightProposalSet).
+   * Diagnostic context only; never a reduction of
+   * unknown_unresolved. Same null/empty rule as unknown_market_lanes.
+   */
+  unknown_market_override_reasons: { reason: string; jobs: number }[] | null;
   /**
    * Jobs inside the unknown cohort whose recorded session-handoff
    * advisory is a `rate-limit` verdict — see RouterWeightProposalSet.
@@ -2378,6 +2526,9 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
       unknown_deferred: null, unknown_defer_reasons: null, unknown_noop: null,
       unknown_noop_reasons: null, unknown_market_reasons: null,
       unknown_market_rejected: null, unknown_market_rejected_reasons: null,
+      unknown_market_lanes: null, unknown_market_lane_agree: null,
+      unknown_market_lane_diverge: null, unknown_market_preferred: null,
+      unknown_market_overrides: null, unknown_market_override_reasons: null,
       unknown_handoffs: null, unknown_handoff_triggers: null,
       unknown_handoff_lanes: null, unknown_handoff_targets: null,
       unknown_provider_walls: null, unknown_provider_wall_triggers: null,
@@ -2425,6 +2576,17 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
     unknown_market_reasons: read.market_state === 'read' ? set.unknown_market_reasons : null,
     unknown_market_rejected: read.market_state === 'read' ? set.unknown_market_rejected : null,
     unknown_market_rejected_reasons: read.market_state === 'read' ? set.unknown_market_rejected_reasons : null,
+    // The market's chosen/preferred lanes and override verdict join
+    // through the same work-market.jsonl tail: anything but 'read'
+    // means no decision intent joined, so the tallies would claim "no
+    // market routing recorded" when they only know "market unread" —
+    // report null, the same rule unknown_market_reasons uses.
+    unknown_market_lanes: read.market_state === 'read' ? set.unknown_market_lanes : null,
+    unknown_market_lane_agree: read.market_state === 'read' ? set.unknown_market_lane_agree : null,
+    unknown_market_lane_diverge: read.market_state === 'read' ? set.unknown_market_lane_diverge : null,
+    unknown_market_preferred: read.market_state === 'read' ? set.unknown_market_preferred : null,
+    unknown_market_overrides: read.market_state === 'read' ? set.unknown_market_overrides : null,
+    unknown_market_override_reasons: read.market_state === 'read' ? set.unknown_market_override_reasons : null,
     // Session-handoff advisories and autobackoff lane holds are
     // jobs-ledger rows like the skip, keep-queued and no-op verdicts —
     // no side-ledger join — so the tallies are real whenever the jobs

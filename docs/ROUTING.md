@@ -3073,7 +3073,24 @@ once however many lanes rejected it for it — the per-lane why behind
 `no_runnable_lane`/`global_admission` verdicts, like
 `quota_exhausted`, `saturated`, `held`, `provider_backoff`,
 `cost_class_*`, the `unavailable` verdicts, `hysteresis_*` and
-`lower_rank`) — `unknown_handoffs` counts the unknown-cohort jobs
+`lower_rank`) — the same newest decision's lane-level intent joins
+too: `unknown_market_lanes` tallies the recorded `chosen_lane` over
+the cohort's jobs whose decision named a lane (where the market last
+sent work that never recorded a merge verdict) with
+`unknown_market_lane_agree`/`unknown_market_lane_diverge` splitting
+that chosen-lane cohort by whether the job actually ran on the
+market's pick — the launch record can legitimately diverge from
+decision-side intent, so a diverging share reads as off-market
+arrivals — `unknown_market_preferred` tallies the recorded
+`preferred_lane` hints the market evaluated (an open hint records
+null and contributes nothing), and `unknown_market_overrides` counts
+the cohort's jobs whose decision recorded an `override.reason` with
+`unknown_market_override_reasons` tallying the market's own
+`resource_fit`/`unknown_preference`/`preferred_lane_fallback`
+verdicts — the decision-side sibling of the claim-side
+`lane_override` tallies — all queue-side diagnostic context like
+`unknown_market_reasons`, never a reduction of the remainder —
+`unknown_handoffs` counts the unknown-cohort jobs
 whose recorded session-handoff advisory is a `rate-limit` verdict
 (the fleet's once-per-attempt receipt — the advisory dispatchd
 appends to jobs.jsonl — that the run died on a provider

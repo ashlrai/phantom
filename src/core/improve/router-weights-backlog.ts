@@ -287,6 +287,23 @@ function resolutionText(set: RouterWeightProposalSet, read: RouterOutcomeRead): 
       const reasons = tallyText(set.unknown_market_rejected_reasons, (r) => r.reason);
       parts.push(`market_rejected=${set.unknown_market_rejected}` + (reasons === '' ? '' : `(${reasons})`));
     }
+    // The market's lane-level routing intent for the same cohort —
+    // chosen lanes split by whether the job ran where the market
+    // picked it, the declared preferred lanes, and the market's own
+    // override verdicts: the decision-side sibling of the claim-side
+    // lane_overrides segments below. Queue-side diagnostic context,
+    // never a reduction of the remainder.
+    const laneChosen = set.unknown_market_lane_agree + set.unknown_market_lane_diverge;
+    if (laneChosen > 0) {
+      const lanes = tallyText(set.unknown_market_lanes, (r) => r.lane);
+      parts.push(`market_lane=${laneChosen}(agree:${set.unknown_market_lane_agree},diverge:${set.unknown_market_lane_diverge}` +
+        (lanes === '' ? ')' : `,lanes:${lanes})`));
+    }
+    add('market_preferred', tallyText(set.unknown_market_preferred, (r) => r.lane));
+    if (set.unknown_market_overrides > 0) {
+      const reasons = tallyText(set.unknown_market_override_reasons, (r) => r.reason);
+      parts.push(`market_overrides=${set.unknown_market_overrides}` + (reasons === '' ? '' : `(${reasons})`));
+    }
   }
   add('handoff_triggers', tallyText(set.unknown_handoff_triggers, (r) => r.trigger));
   add('handoff_lanes', tallyText(set.unknown_handoff_lanes, (r) => r.lane));

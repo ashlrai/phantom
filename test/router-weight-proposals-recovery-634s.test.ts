@@ -1660,6 +1660,16 @@ describe('unknown-outcome resolution', () => {
         { reason: 'quota_exhausted', jobs: 1 },
         { reason: 'saturated', jobs: 1 },
       ],
+      // The same newest decision's lane-level intent joins too: only
+      // synthetic-mkt-hyst's decision named a chosen lane (alpha — the
+      // lane it ran on, so agree); every decided job declared the alpha
+      // hint and none recorded an override verdict.
+      unknown_market_lanes: [{ lane: 'alpha', jobs: 1 }],
+      unknown_market_lane_agree: 1,
+      unknown_market_lane_diverge: 0,
+      unknown_market_preferred: [{ lane: 'alpha', jobs: 4 }],
+      unknown_market_overrides: 0,
+      unknown_market_override_reasons: [],
       // Market verdicts are diagnostic: every unresolved job stays
       // unresolved however the market routed it.
       unknown_unresolved: 5,
@@ -1677,6 +1687,9 @@ describe('unknown-outcome resolution', () => {
     expect(out).toContain('market_reasons=no_runnable_lane:2');
     expect(out).toContain('market_rejected=2(held:1,lower_rank:1,quota_exhausted:1,saturated:1)');
     expect(out).toContain('market_rejected=1(quota_exhausted:1,saturated:1)');
+    expect(out).toContain('market_lane=1(agree:1,diverge:0,lanes:alpha:1)');
+    expect(out).toContain('market_preferred=alpha:4');
+    expect(out).not.toContain('market_overrides=');
     expect(out).toContain('unresolved=5');
   });
 
@@ -1693,10 +1706,22 @@ describe('unknown-outcome resolution', () => {
       // null, never an empty tally claiming nothing was rejected.
       unknown_market_rejected: null,
       unknown_market_rejected_reasons: null,
+      // The decision's lane-level intent is market-ledger evidence the
+      // same way: every lane-intent tally stays null, never an empty
+      // list or zero claiming the market recorded none.
+      unknown_market_lanes: null,
+      unknown_market_lane_agree: null,
+      unknown_market_lane_diverge: null,
+      unknown_market_preferred: null,
+      unknown_market_overrides: null,
+      unknown_market_override_reasons: null,
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).not.toContain('market_reasons=');
     expect(out).not.toContain('market_rejected=');
+    expect(out).not.toContain('market_lane=');
+    expect(out).not.toContain('market_preferred=');
+    expect(out).not.toContain('market_overrides=');
   });
 
   it('tallies the market\'s chosen lane against the lane each known job actually ran', async () => {
@@ -1736,6 +1761,74 @@ describe('unknown-outcome resolution', () => {
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('market_lane=16(chosen:12,agree:8,diverge:4,none:4,lanes:alpha:8,beta:4)');
+  });
+
+  it('tallies the market\'s lane-level routing intent inside the unknown cohort', async () => {
+    // chosen_lane/preferred_lane/override.reason on the newest
+    // route_decision are the decision's lane-level intent: which lane
+    // the market last sent each unexplained job to, which lane the job
+    // declared, and the market's own reason for picking off-preference —
+    // the decision-side sibling of the claim-side lane_override tallies.
+    // Queue-side diagnostic context that never reduces the remainder.
+    const decision = (job: string, chosen: string | null, preferred: string | null,
+      overrideReason: string | null, ts: number): object => ({
+      schema: 'work-market.v1', event: 'route_decision', job,
+      chosen_lane: chosen, preferred_lane: preferred, work_class: 'code',
+      override: overrideReason === null ? null : { reason: overrideReason },
+      rejected_lanes: [], reason_codes: ['preferred_lane'], ts,
+    });
+    writeLedger([
+      ...merged(20),
+      event('synthetic-mi-a0', 'alpha', 'code', 'VERIFIED'),
+      event('synthetic-mi-a1', 'alpha', 'code', 'VERIFIED'),
+      event('synthetic-mi-d0', 'alpha', 'code', 'VERIFIED'),
+      event('synthetic-mi-n0', 'beta', 'code', 'VERIFIED'),
+      event('synthetic-mi-open', 'alpha', 'code', 'VERIFIED'),   // no decision row
+    ]);
+    writeMarket([
+      decision('synthetic-mi-a0', 'alpha', 'alpha', null, 3_000),
+      // A newer decision supersedes: a1's pick moves alpha→beta, so the
+      // job that ran on alpha diverges from the market's last intent.
+      decision('synthetic-mi-a1', 'alpha', 'alpha', null, 3_000),
+      decision('synthetic-mi-a1', 'beta', 'alpha', 'preferred_lane_fallback', 4_000),
+      decision('synthetic-mi-d0', 'beta', 'alpha', 'resource_fit', 3_000),
+      // A decision that chose no lane still records the declared hint
+      // and the market's override verdict — but joins no lane tally.
+      decision('synthetic-mi-n0', null, 'gamma', 'unknown_preference', 3_000),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report).toMatchObject({
+      known_outcomes: 20, unknown_outcomes: 5, unclassified_outcomes: 0,
+      market_state: 'read', market_truncated: false,
+      // Chosen lanes: alpha once (a0 ran alpha → agree), beta twice
+      // (a1 and d0 both ran alpha → diverge).
+      unknown_market_lanes: [
+        { lane: 'beta', jobs: 2 },
+        { lane: 'alpha', jobs: 1 },
+      ],
+      unknown_market_lane_agree: 1,
+      unknown_market_lane_diverge: 2,
+      // Declared hints join whenever recorded, chosen lane or not.
+      unknown_market_preferred: [
+        { lane: 'alpha', jobs: 3 },
+        { lane: 'gamma', jobs: 1 },
+      ],
+      unknown_market_overrides: 3,
+      unknown_market_override_reasons: [
+        { reason: 'preferred_lane_fallback', jobs: 1 },
+        { reason: 'resource_fit', jobs: 1 },
+        { reason: 'unknown_preference', jobs: 1 },
+      ],
+      // Routing intent is diagnostic: every unresolved job stays
+      // unresolved however the market routed it.
+      unknown_unresolved: 5,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('market_lane=3(agree:1,diverge:2,lanes:beta:2,alpha:1)');
+    expect(out).toContain('market_preferred=alpha:3,gamma:1');
+    expect(out).toContain('market_overrides=3(preferred_lane_fallback:1,resource_fit:1,unknown_preference:1)');
+    expect(out).toContain('unresolved=5');
   });
 
   it('tallies joined cross-review verdicts inside the unknown cohort without resolving them', async () => {
