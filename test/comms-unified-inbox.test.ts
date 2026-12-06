@@ -16,7 +16,7 @@ import { appendDraft as appendCommsDraft, writeInbox as writeCommsInbox, type Co
 import { acquireCoordination } from '../src/core/agents/claim-store.js';
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
-import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
+import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type NodePoolJobRow, type NodePoolSourceRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
 import type { NeedsYouItem } from '../src/core/verse/workbench-types.js';
 import { writeSubagentRecord } from '../src/core/subagent/spawn.js';
 import type { ParkedGroup, ParkedMetDep, ParkedUnmetDep } from '../src/core/fleet/runs-parked-queue.js';
@@ -144,6 +144,11 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
   readMainHealth: async () => ({ v: 1 as const, generatedAt: new Date(now).toISOString(),
     source: 'ok' as const, statusAt: new Date(now).toISOString(), stale: false,
     guardianOff: false, red: 0, repos: [] }),
+  // The drive.nodes registry resolves under the worker-shared ASHLR_HOME,
+  // outside this file's temp dirs; pin a verified-absent read so the suite
+  // stays hermetic. The source has its own describe block below — injected
+  // reads plus real registry files written under ASHLR_HOME.
+  readNodePool: () => ({ state: 'missing' as const, rows: [] }),
   ...extra,
 });
 
@@ -228,6 +233,7 @@ describe('readUnifiedInbox sources', () => {
         forum: { state: 'missing', pending: 0 },
         'fleet-live': { state: 'healthy', pending: 0 },
         'main-health': { state: 'healthy', pending: 0 },
+        'node-pool': { state: 'missing', pending: 0 },
       },
     });
   });
@@ -9215,5 +9221,183 @@ describe('fleet-live needs-you in the unified inbox', () => {
     expect(byBlocking.items.filter(i => i.source === 'fleet-live').map(i => i.id)).toEqual(['fleet-live:fleet:owner-hold:ashlrai/binshield']);
     const byId = await read({ ...base, filter: { id: 'fleet-live:fleet:owner-lane-pr:ashlrai/phantom#77' } });
     expect(byId.items.filter(i => i.source === 'fleet-live').map(i => i.id)).toEqual(['fleet-live:fleet:owner-lane-pr:ashlrai/phantom#77']);
+  });
+});
+
+describe('readUnifiedInbox node pool', () => {
+  const poolRow = (over: Partial<NodePoolJobRow> = {}): NodePoolJobRow => ({
+    jobId: 'np-job-1', kind: 'blocked',
+    fix: 'No live node in scope can take it.', enqueuedAt: now - 30 * 60_000,
+    ...over,
+  });
+  const poolRead = (over: Partial<NodePoolSourceRead> = {}): NodePoolSourceRead => ({
+    state: 'healthy', rows: [], ...over,
+  });
+  const readPool = (s: NodePoolSourceRead, extra: Partial<UnifiedInboxOptions> = {}) =>
+    read({ readNodePool: async () => s, ...extra });
+
+  it('lists each unrouted class under its own kind with the router fix as detail', async () => {
+    const inbox = await readPool(poolRead({ rows: [
+      poolRow({ jobId: 'np-blocked', kind: 'blocked', fix: 'Every node in scope lacks cap deploy.' }),
+      poolRow({ jobId: 'np-waiting', kind: 'waiting',
+        fix: 'All eligible nodes are at capacity; retry on the next free slot.' }),
+      poolRow({ jobId: 'np-orphan', kind: 'unscoped', fix: null }),
+      // A row whose job predates enqueuedAt keeps since null — unknown stays unknown.
+      poolRow({ jobId: 'np-old', kind: 'blocked', enqueuedAt: null }),
+    ] }));
+    expect(inbox.sources['node-pool']).toEqual({ state: 'healthy', pending: 4 });
+    const items = inbox.items.filter(i => i.source === 'node-pool');
+    expect(items).toHaveLength(4);
+
+    const blocked = items.find(i => i.id === 'node-pool:blocked:np-blocked')!;
+    expect(blocked).toMatchObject({
+      kind: 'node-pool-blocked', severity: 'warn', blocking: false, priority: 'today',
+      title: 'Node-pool job np-blocked has no node that can take it',
+      since: new Date(now - 30 * 60_000).toISOString(), expiresAt: null,
+      jobIds: ['np-blocked'], act: ['phm node plan', 'phm node status'],
+    });
+    expect(blocked.detail).toBe('Every node in scope lacks cap deploy.');
+
+    const waiting = items.find(i => i.id === 'node-pool:waiting:np-waiting')!;
+    expect(waiting).toMatchObject({
+      kind: 'node-pool-waiting', severity: 'info', priority: 'this-week',
+      title: 'Node-pool job np-waiting is waiting for capacity',
+      since: new Date(now - 30 * 60_000).toISOString(),
+      jobIds: ['np-waiting'],
+    });
+    expect(waiting.detail).toContain('at capacity');
+
+    const orphan = items.find(i => i.id === 'node-pool:unscoped:np-orphan')!;
+    expect(orphan).toMatchObject({
+      kind: 'node-pool-unscoped', severity: 'warn', priority: 'today',
+      title: 'Node-pool job np-orphan has no owner scope',
+      jobIds: ['np-orphan'],
+    });
+    expect(orphan.detail).toContain('no owner scope');
+    expect(orphan.detail).toContain('--owner');
+
+    expect(items.find(i => i.id === 'node-pool:blocked:np-old')).toMatchObject({ since: null });
+  });
+
+  it('maps the read state honestly: missing verifies empty, unavailable hides rows', async () => {
+    const missing = await readPool(poolRead({ state: 'missing', rows: [poolRow()] }));
+    expect(missing.sources['node-pool']).toEqual({ state: 'missing', pending: 0 });
+    expect(missing.items.filter(i => i.source === 'node-pool')).toHaveLength(0);
+
+    const unavailable = await readPool(poolRead({ state: 'unavailable', rows: [poolRow()] }));
+    expect(unavailable.sources['node-pool']).toEqual({ state: 'unavailable', pending: null });
+    expect(unavailable.items.filter(i => i.source === 'node-pool')).toHaveLength(0);
+
+    const throwing = await read({ readNodePool: () => { throw new Error('registry boom'); } });
+    expect(throwing.sources['node-pool']).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'node-pool')).toHaveLength(0);
+  });
+
+  it('narrows under --source, --kind, --id and --job like every other source', async () => {
+    const pending = poolRead({ rows: [
+      poolRow({ jobId: 'np-blocked' }),
+      poolRow({ jobId: 'np-waiting', kind: 'waiting' }),
+      poolRow({ jobId: 'np-orphan', kind: 'unscoped', fix: null }),
+    ] });
+    const bySource = await readPool(pending, { filter: { source: 'node-pool' } });
+    expect(bySource.items).toHaveLength(3);
+    expect(bySource.items.every(i => i.source === 'node-pool')).toBe(true);
+    const byKind = await readPool(pending, { filter: { kind: 'node-pool-blocked' } });
+    expect(byKind.items.map(i => i.id)).toEqual(['node-pool:blocked:np-blocked']);
+    expect(byKind.sources['node-pool']).toEqual({ state: 'healthy', pending: 3 });
+    const byId = await readPool(pending, { filter: { id: 'node-pool:unscoped:np-orphan' } });
+    expect(byId.items.map(i => i.id)).toEqual(['node-pool:unscoped:np-orphan']);
+    const byJob = await readPool(pending, { filter: { job: 'np-waiting' } });
+    expect(byJob.items.map(i => i.id)).toEqual(['node-pool:waiting:np-waiting']);
+  });
+
+  it('reads the real registry: unrouted and unscoped jobs list, routed and completed stay out', async () => {
+    const home = process.env['ASHLR_HOME'];
+    expect(home).toBeTruthy();
+    const nodesDir = join(home!, 'nodes');
+    const state = {
+      version: 'drive.nodes.v1', sequence: 10, observedAt: now, leader: null,
+      nodes: [
+        // One live node scoped to 'worker' that cannot serve 'deploy'.
+        { nodeId: 'n1', session: 1, heartbeatAt: now - 1_000, expiresAt: now + 60_000,
+          owners: ['worker'], caps: ['gh'], auth: 'ok' },
+        // An offline node scoped to 'ops' proves silence is not liveness.
+        { nodeId: 'n2', session: 1, heartbeatAt: now - 400_000, expiresAt: now - 100_000,
+          owners: ['ops'], caps: ['deploy'], auth: 'ok' },
+      ],
+      jobs: [
+        // requires 'deploy': the only live in-scope node lacks the cap → blocked.
+        { id: 'np-secy', state: 'pending', owner: 'worker', requires: ['deploy'], enqueuedAt: now - 60_000 },
+        // No requires, in scope of the live node → routed, stays out.
+        { id: 'np-plain', state: 'pending', owner: 'worker', enqueuedAt: now - 30_000 },
+        // Scoped to 'ops' whose only node is offline → blocked (no live node in scope).
+        { id: 'np-ops', state: 'pending', owner: 'ops', enqueuedAt: now - 20_000 },
+        // No owner scope: the router never assigns it → unscoped.
+        { id: 'np-orphan', state: 'pending', enqueuedAt: now - 10_000 },
+        // Completed work is never pending → stays out.
+        { id: 'np-done', state: 'completed', owner: 'worker', result: 'ok',
+          claim: { nodeId: 'n1', session: 1, jobId: 'np-done', token: 2, leaderToken: 1, expiresAt: now - 50_000 },
+          enqueuedAt: now - 70_000, completedAt: now - 40_000 },
+      ],
+    };
+    try {
+      mkdirSync(nodesDir, { recursive: true, mode: 0o700 });
+      writeFileSync(join(nodesDir, 'nodes.json'), JSON.stringify(state), { mode: 0o600 });
+      const inbox = await read({ readNodePool: undefined });
+      expect(inbox.sources['node-pool']).toEqual({ state: 'healthy', pending: 3 });
+      const items = inbox.items.filter(i => i.source === 'node-pool');
+      expect(items.map(i => i.id).sort()).toEqual([
+        'node-pool:blocked:np-ops', 'node-pool:blocked:np-secy', 'node-pool:unscoped:np-orphan',
+      ]);
+      const secy = items.find(i => i.id === 'node-pool:blocked:np-secy')!;
+      expect(secy).toMatchObject({
+        kind: 'node-pool-blocked', severity: 'warn',
+        since: new Date(now - 60_000).toISOString(), jobIds: ['np-secy'],
+      });
+      expect(secy.detail).toContain('deploy');
+      const orphan = items.find(i => i.id === 'node-pool:unscoped:np-orphan')!;
+      expect(orphan.detail).toContain('no owner scope');
+      expect(orphan.since).toBe(new Date(now - 10_000).toISOString());
+    } finally {
+      rmSync(nodesDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reads a pool mirror only inside the freshness bound; a stale snapshot is unavailable', async () => {
+    const home = process.env['ASHLR_HOME'];
+    expect(home).toBeTruthy();
+    const poolDir = join(home!, 'node-pool');
+    const state = {
+      version: 'drive.nodes.v1', sequence: 10, observedAt: now, leader: null,
+      nodes: [
+        { nodeId: 'n1', session: 1, heartbeatAt: now - 1_000, expiresAt: now + 60_000,
+          owners: ['worker'], caps: ['gh'], auth: 'ok' },
+      ],
+      jobs: [
+        { id: 'np-secy', state: 'pending', owner: 'worker', requires: ['deploy'], enqueuedAt: now - 60_000 },
+      ],
+    };
+    try {
+      mkdirSync(poolDir, { recursive: true, mode: 0o700 });
+      writeFileSync(join(poolDir, 'config.json'), JSON.stringify({
+        role: 'primary', primary: 'primary-host', backup: 'backup-host', owner: 'worker', node: 'self-node',
+      }), { mode: 0o600 });
+      // A mirror observed now is fresh evidence: the blocked job lists.
+      writeFileSync(join(poolDir, 'primary-mirror.json'), JSON.stringify(state), { mode: 0o600 });
+      const fresh = await read({ readNodePool: undefined });
+      expect(fresh.sources['node-pool']).toEqual({ state: 'healthy', pending: 1 });
+      expect(fresh.items.filter(i => i.source === 'node-pool').map(i => i.id))
+        .toEqual(['node-pool:blocked:np-secy']);
+
+      // The same snapshot aged past the freshness bound can no longer prove
+      // which jobs still wait — unavailable, never an empty list.
+      writeFileSync(join(poolDir, 'primary-mirror.json'),
+        JSON.stringify({ ...state, observedAt: now - 121_000 }), { mode: 0o600 });
+      const stale = await read({ readNodePool: undefined });
+      expect(stale.sources['node-pool']).toEqual({ state: 'unavailable', pending: null });
+      expect(stale.items.filter(i => i.source === 'node-pool')).toHaveLength(0);
+    } finally {
+      rmSync(poolDir, { recursive: true, force: true });
+    }
   });
 });

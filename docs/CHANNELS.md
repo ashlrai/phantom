@@ -1363,7 +1363,36 @@ off switch proven set `degraded` listing just the off item as a floor
 while the red set stays unknown, an unreadable table alone
 `unavailable` with pending null — unknown stays unknown, never an empty
 list passed off as fact — and a clean read `healthy` with the real
-count) — and each
+count) — and drive.nodes jobs the router cannot place (the same
+`planRoutes` verdict `phm node plan`, `phm node status` and `phm node
+pull` share over the node registry `readNodesRegistry` serves —
+`nodes/nodes.json` standalone, `node-pool/nodes.json` on a pool witness,
+`node-pool/primary-mirror.json` on a pool primary — so this source and
+those surfaces can never disagree: until now a pending job no live node
+in its owner scope could take — no node in scope at all, every
+in-scope node carrying a cap, auth or decline fence, or only capacity
+left — and a routable job with no owner scope, which the router never
+assigns and no node can pull, waited on a `phm node plan` run an agent
+had to already know to make, the queue sources reading the dispatchd
+ready queue and parked rows and the fleet-held fold reading runs-dir
+launch records while the stranded node job sat invisible; each unrouted
+assignment lists once under its own kind — warn `node-pool-blocked`
+when no live in-scope node is fence-clean (none in scope, or every one
+fenced), info `node-pool-waiting` when at least one in-scope node is
+fence-clean and only capacity blocks the job, warn `node-pool-unscoped`
+for a routable job carrying no owner scope — with the router's own
+`fix` sentence as the detail (the unscoped explanation on unscoped
+rows), `since` the record's `enqueuedAt` (null when the job predates
+the field — unknown stays unknown) and `expiresAt` null: a stranded
+job waits for a node, a rejoin or a re-enqueue, never a guessed
+deadline; the job id is the item's own `--job` citation and item ids
+keep the class in the ref (`node-pool:blocked:<job>`,
+`node-pool:waiting:<job>`, `node-pool:unscoped:<job>`); the registry's
+own states apply — a verified-absent standalone store `missing`, a
+worker role, a corrupt or unreadable store and a pool mirror older
+than the view's freshness bound `unavailable` (the pending set
+unknown, never an empty list passed off as fact), a clean read
+`healthy` with the real count; no item is Mason-blocking) — and each
 item carries `act` deep-link commands (`phm fleet
 needs-resolve`, `phm fleet teammate-texts --answered`, `phm fleet
 imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms thread`,
@@ -1390,7 +1419,7 @@ queue stuck`, `phm fleet unfed --json`, `phm queue`, `phm jobs stuck`,
 channel-health`, `phm channels slack status`, `phm imessage doctor`, `phm
 comms health --json`, `phm comms cycle`, `phm fleet queue-parked`, `phm
 fleet parked`, `phm fleet autopilot --once`, `phm fleet stuck-fixes`,
-`phm fleet main-health`, `phm fleet main-red-age`, `phm fleet stranded`, `phm fleet held`, `phm fleet republish`,
+`phm fleet main-health`, `phm fleet main-red-age`, `phm fleet stranded`, `phm fleet held`, `phm node plan`, `phm node status`, `phm fleet republish`,
 `phm fleet kept-worktrees`, `phm fleet stuck`, `phm queue lane`, `phm
 fleet worktrees`, `phm fleet dispatch-events`, `phm fleet
 apps-recovery-check`, `phm fleet apps-recovery-state`, `phm trail
@@ -1433,9 +1462,9 @@ one of a parked group's listed job ids, a stuck-fix row's own
 FIXUP-MAIN job id, a stranded-work row's own job id, a stranded-branches
 row's own job id, a forum
 commitment's `jobId`/`reassignedJobId`, a trail marker's own `jobId`,
-a job-control request's own job id, a dispatch-stuck row's own job id, or a
+a job-control request's own job id, a dispatch-stuck row's own job id, a
 fleet-held job row's own job id (its idle-lane rows name a lane, never a
-job) —
+job), or a node-pool row's own drive.nodes job id —
 and `--since <15m|2h|1d|ISO>` only items whose recorded `since` appearance
 time reaches the cutoff, the same inclusive `>=` match every bus read
 `--since` applies; `--before <15m|2h|1d|ISO>` is the exclusive upper bound
