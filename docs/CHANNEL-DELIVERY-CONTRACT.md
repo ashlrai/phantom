@@ -88,6 +88,16 @@ channel must also equal the hashed channel, otherwise the record fails closed.
 Variant and legacy unbound duplicates still ack as `duplicate` but enqueue and
 publish nothing.
 
+The unified comms inbox lists each receipt still carrying `pending: true` as
+a `channel-mirror` item (kind `channel-mirror-pending`): warn while an
+identical resend inside the dedupe window can still republish it — `since`
+the receipt time, `expiresAt` the window deadline — and info once the window
+closed or a legacy receipt lacks the digest, the record of a bus copy that
+can never post. The projection reads the same row contract the store
+transaction enforces and names channel and times only, never bodies or
+senders; a verified-absent file is `missing` and a contract-breaking one
+`unavailable`, never an empty pending set passed off as fact.
+
 The inbox reader keeps ordinary Markdown headings inside a structured message.
 A dated legacy entry still starts a separate record when old and current
 writers share the inbox. The writer escapes entry-like headings in message

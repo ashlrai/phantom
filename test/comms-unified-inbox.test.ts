@@ -37,6 +37,8 @@ import { PATCH_RECEIPT_SCAN_MAX, type PatchReceipt } from '../src/core/comms/ime
 import { writeEmailDropConfig, type EmailDropConfig } from '../src/core/comms/email-drop-config.js';
 import { EMAIL_OUTBOX_MAX_BYTES } from '../src/core/comms/email-outbox.js';
 import { appendBusInbox, listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
+import { createChannelReceiver } from '../src/core/fleet/channel-envelope.js';
+import type { ChannelReceipt, ChannelReceiptsRead } from '../src/core/fleet/channel-dedupe-store.js';
 import { savePendingContextReply } from '../src/core/fleet/context-reply-spool.js';
 import { createAgentChannel, registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 import { createBusMailbox, type BusMailboxPendingMessage } from '../src/core/fleet/bus-mailbox.js';
@@ -201,6 +203,7 @@ describe('readUnifiedInbox sources', () => {
       sources: {
         'needs-you': { state: 'missing', pending: 0 },
         'owner-pair': { state: 'missing', pending: 0 },
+        'channel-mirror': { state: 'missing', pending: 0 },
         'owner-mirror': { state: 'healthy', pending: 0 },
         'inbox-acks': { state: 'missing', pending: 0 },
         imessage: { state: 'missing', pending: 0 },
@@ -2146,6 +2149,112 @@ describe('readUnifiedInbox owner mirror', () => {
     const recovered = await read();
     expect(recovered.sources['owner-mirror']).toEqual({ state: 'healthy', pending: 0 });
     expect(recovered.items.filter(i => i.source === 'owner-mirror')).toHaveLength(0);
+  });
+});
+
+describe('readUnifiedInbox channel mirror', () => {
+  const DIGEST = 'a'.repeat(64);
+  const receiptRow = (key: string, at: number, mirror?: ChannelReceipt['mirror']) =>
+    ({ hash: createHash('sha256').update(`hash-${key}`).digest('hex'), receipt: { at, key, ...(mirror ? { mirror } : {}) } });
+  const receiptsOk = (receipts: ReturnType<typeof receiptRow>[]) =>
+    (): ChannelReceiptsRead => ({ status: 'ok', receipts });
+  const readReceipts = (readChannelReceipts: UnifiedInboxOptions['readChannelReceipts'], extra: Partial<UnifiedInboxOptions> = {}) =>
+    read({ readChannelReceipts, ...extra });
+
+  it('lists each owed bus mirror as a warn channel-mirror-pending item with inspect deep links', async () => {
+    const at = now - 60_000;
+    const inbox = await readReceipts(receiptsOk([
+      receiptRow('k1'.padEnd(64, '1'), at, { channel: 'email', pending: true, envelopeDigest: DIGEST }),
+      receiptRow('k2'.padEnd(64, '2'), at - 1_000, { channel: 'telegram', pending: true, envelopeDigest: DIGEST }),
+      receiptRow('k3'.padEnd(64, '3'), at, { channel: 'desktop', pending: false, envelopeDigest: DIGEST }),
+      receiptRow('k4'.padEnd(64, '4'), at),
+    ]));
+    expect(inbox.sources['channel-mirror']).toEqual({ state: 'healthy', pending: 2 });
+    const live = inbox.items.filter(i => i.source === 'channel-mirror');
+    expect(live.map(i => i.id).sort()).toEqual(['channel-mirror:' + 'k1'.padEnd(64, '1'), 'channel-mirror:' + 'k2'.padEnd(64, '2')]);
+    expect(live.find(i => i.id === 'channel-mirror:' + 'k1'.padEnd(64, '1'))).toMatchObject({
+      kind: 'channel-mirror-pending', severity: 'warn', blocking: false,
+      title: 'Email message awaiting bus mirror',
+      since: new Date(at).toISOString(), expiresAt: new Date(at + 600_000).toISOString(),
+      act: ['phm comms inbox read', 'phm agents bus status --json'],
+    });
+    expect(live.find(i => i.id === 'channel-mirror:' + 'k2'.padEnd(64, '2'))!.title).toBe('Telegram message awaiting bus mirror');
+    for (const item of live) {
+      expect(item.detail).toContain('bus interjection never confirmed posted');
+      expect(item.jobIds).toBeUndefined();
+      expect(item.channels).toBeUndefined();
+    }
+  });
+
+  it('lists info once no retry remains — a closed window or a digest-less legacy receipt', async () => {
+    const inbox = await readReceipts(receiptsOk([
+      receiptRow('d1'.padEnd(64, '1'), now - 600_001, { channel: 'email', pending: true, envelopeDigest: DIGEST }),
+      receiptRow('d2'.padEnd(64, '2'), now - 60_000, { channel: 'mobile', pending: true }),
+    ]));
+    expect(inbox.sources['channel-mirror']).toEqual({ state: 'healthy', pending: 2 });
+    const items = inbox.items.filter(i => i.source === 'channel-mirror');
+    const closed = items.find(i => i.id === 'channel-mirror:' + 'd1'.padEnd(64, '1'))!;
+    expect(closed).toMatchObject({
+      kind: 'channel-mirror-pending', severity: 'info', blocking: false,
+      title: 'Email message\'s bus mirror can no longer post',
+      since: new Date(now - 600_001).toISOString(), expiresAt: null,
+    });
+    expect(closed.detail).toContain('dedupe window closed');
+    const legacy = items.find(i => i.id === 'channel-mirror:' + 'd2'.padEnd(64, '2'))!;
+    expect(legacy).toMatchObject({
+      kind: 'channel-mirror-pending', severity: 'info', blocking: false,
+      title: 'Mobile message\'s bus mirror can no longer post', expiresAt: null,
+    });
+    expect(legacy.detail).toContain('envelope-digest');
+  });
+
+  it('reports verified-empty and unreadable stores honestly', async () => {
+    const missing = await readReceipts(() => ({ status: 'missing' }));
+    expect(missing.sources['channel-mirror']).toEqual({ state: 'missing', pending: 0 });
+    const unavailable = await readReceipts(() => ({ status: 'unavailable' }));
+    expect(unavailable.sources['channel-mirror']).toEqual({ state: 'unavailable', pending: null });
+    expect(unavailable.items.filter(i => i.source === 'channel-mirror')).toHaveLength(0);
+    const thrown = await read({ readChannelReceipts: () => { throw new Error('receipts boom'); } });
+    expect(thrown.sources['channel-mirror']).toEqual({ state: 'unavailable', pending: null });
+    const settled = await readReceipts(receiptsOk([
+      receiptRow('s1'.padEnd(64, '1'), now - 60_000, { channel: 'email', pending: false, envelopeDigest: DIGEST }),
+      receiptRow('s2'.padEnd(64, '2'), now - 60_000),
+    ]));
+    expect(settled.sources['channel-mirror']).toEqual({ state: 'healthy', pending: 0 });
+    expect(settled.items.filter(i => i.source === 'channel-mirror')).toHaveLength(0);
+  });
+
+  it('narrows under --source and --kind like every other source', async () => {
+    const pending = receiptsOk([receiptRow('f1'.padEnd(64, '1'), now - 60_000, { channel: 'email', pending: true, envelopeDigest: DIGEST })]);
+    const bySource = await readReceipts(pending, { filter: { source: 'channel-mirror' } });
+    expect(bySource.items).toHaveLength(1);
+    expect(bySource.items[0]!.source).toBe('channel-mirror');
+    const byKind = await readReceipts(pending, { filter: { kind: 'channel-mirror-pending' } });
+    expect(byKind.items.map(i => i.id)).toEqual(['channel-mirror:' + 'f1'.padEnd(64, '1')]);
+    const byJob = await readReceipts(pending, { filter: { job: 'job-1' } });
+    expect(byJob.items.filter(i => i.source === 'channel-mirror')).toHaveLength(0);
+  });
+
+  it('lists the real pending mirror while the bus publish is down and clears it on the proven resend', async () => {
+    const message = { channel: 'email' as const, verifiedSenderId: 'fake-mason', body: 'fake order while bus was down' };
+    const options = { runsDir, busRoot, allowedSenderIds: new Set(['fake-mason']), now: () => new Date(now) };
+    const first = await createChannelReceiver({ ...options, publish: async () => { throw new Error('fake outage'); } })(message);
+    expect(first).toMatchObject({ ok: true, publishState: 'failed', ack: { status: 'accepted' } });
+    const inbox = await read();
+    expect(inbox.sources['channel-mirror']).toEqual({ state: 'healthy', pending: 1 });
+    const item = inbox.items.find(i => i.source === 'channel-mirror')!;
+    expect(item).toMatchObject({
+      kind: 'channel-mirror-pending', severity: 'warn', blocking: false,
+      title: 'Email message awaiting bus mirror', since: new Date(now).toISOString(),
+      expiresAt: new Date(now + 600_000).toISOString(),
+    });
+    expect(item.id).toBe(`channel-mirror:${first.ok ? first.ack.dedupeKey : ''}`);
+    // Recovery: an identical resend inside the window republishes the mirror.
+    const retry = await createChannelReceiver(options)(message);
+    expect(retry).toMatchObject({ ok: true, publishState: 'published', ack: { status: 'duplicate' } });
+    const recovered = await read();
+    expect(recovered.sources['channel-mirror']).toEqual({ state: 'healthy', pending: 0 });
+    expect(recovered.items.filter(i => i.source === 'channel-mirror')).toHaveLength(0);
   });
 });
 

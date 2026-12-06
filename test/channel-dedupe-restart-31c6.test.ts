@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CHANNEL_DEDUPE_WINDOW_MS, createChannelReceiver } from '../src/core/fleet/channel-envelope.js';
 import type { InboxAppendResult } from '../src/core/fleet/mason-inbox.js';
-import { createLocalChannelDedupeStore } from '../src/core/fleet/channel-dedupe-store.js';
+import { createLocalChannelDedupeStore, readChannelReceipts } from '../src/core/fleet/channel-dedupe-store.js';
 
 const directories: string[] = [];
 afterEach(() => { for (const path of directories.splice(0)) rmSync(path, { recursive: true, force: true }); });
@@ -14,7 +14,7 @@ function setup() {
   const runsDir = mkdtempSync(join(tmpdir(), 'channel-31c6-'));
   directories.push(runsDir);
   let time = Date.parse('2026-10-31T00:13:00Z');
-  const write = vi.fn(async (): Promise<InboxAppendResult> => ({ ok: true, at: 'fake-time', bytes: 1 }));
+  const write = vi.fn(async (): Promise<InboxAppendResult> => ({ ok: true, at: 'fake-time', bytes: 1, id: 'fake-entry' }));
   const acknowledge = vi.fn(async () => {});
   const options = { runsDir, write, acknowledge, now: () => new Date(time), allowedSenderIds: new Set(['fake-alice', 'fake-bob']) };
   return { runsDir, write, acknowledge, options, receiver: () => createChannelReceiver(options), advance: (ms: number) => { time += ms; } };
@@ -37,7 +37,7 @@ describe('channel receipts across receiver restarts (31c6)', () => {
     const s = setup();
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    s.write.mockImplementationOnce(async () => { await gate; return { ok: true, at: 'fake-time', bytes: 1 }; });
+    s.write.mockImplementationOnce(async () => { await gate; return { ok: true, at: 'fake-time', bytes: 1, id: 'fake-entry' }; });
     const first = s.receiver()(message);
     const second = s.receiver()({ ...message, channel: 'cli' });
     release();
@@ -122,5 +122,38 @@ describe('channel receipts across receiver restarts (31c6)', () => {
     const receive = createChannelReceiver({ ...s.options, runsDir: undefined, receiptStore: createLocalChannelDedupeStore(s.runsDir) });
     expect((await receive(message)).ok).toBe(true);
     expect(s.write).not.toHaveBeenCalled();
+  });
+});
+
+describe('readChannelReceipts projection', () => {
+  it('reports a verified-absent store missing and a written store ok', async () => {
+    const s = setup();
+    expect(readChannelReceipts(s.runsDir)).toEqual({ status: 'missing' });
+    const first = await s.receiver()(message);
+    expect(first.ok).toBe(true);
+    const read = readChannelReceipts(s.runsDir);
+    expect(read.status).toBe('ok');
+    if (read.status !== 'ok' || !first.ok) throw new Error('expected receipts');
+    expect(read.receipts).toHaveLength(1);
+    expect(read.receipts[0]!.receipt).toEqual({ at: s.options.now().getTime(), key: first.ack.dedupeKey });
+    expect(read.receipts[0]!.hash).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it('reports unreadable and contract-breaking files unavailable — the receive verdict', async () => {
+    const s = setup();
+    const path = join(s.runsDir, 'channel-receipts', 'receipts.json');
+    await s.receiver()(message);
+    writeFileSync(path, '{broken');
+    expect(readChannelReceipts(s.runsDir)).toEqual({ status: 'unavailable' });
+    for (const bad of [
+      JSON.stringify([[ 'not-a-hash', 1, 'k' ]]),
+      JSON.stringify([[ 'a'.repeat(64), 1, 'b'.repeat(64), { channel: 'email', pending: true, envelopeDigest: 'bad' } ]]),
+      JSON.stringify({ not: 'an array' }),
+    ]) {
+      writeFileSync(path, bad);
+      expect(readChannelReceipts(s.runsDir)).toEqual({ status: 'unavailable' });
+    }
+    // The same files refuse the transaction exactly as before.
+    expect(await s.receiver()(message)).toEqual({ ok: false, reason: 'dedupe-store-unavailable' });
   });
 });
