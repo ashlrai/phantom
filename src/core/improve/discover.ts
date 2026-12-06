@@ -1728,6 +1728,25 @@
  *     only at enough valid in-window grades across enough distinct UTC
  *     days, each window emits its own item, and only the fleet's own
  *     repository inherits the items;
+ *   - the selector run journal's recurring adverse cells: the
+ *     routing.selector.v1 result records and diagnostic output the
+ *     ai.ashlr.phm.selector launchd agent's hourly `phm select --json`
+ *     appends to <runs>/selector/selector.log — its StandardOutPath
+ *     and StandardErrorPath both (selectorRunBacklogItems below).
+ *     The sibling feeds fold what the pass leaves behind — the funded
+ *     picks, the grades, their verdicts — but nothing read the run
+ *     journal itself, the only record of what each pass printed and
+ *     how it died, so a missing candidate file, a failing bus post, a
+ *     withheld jobs ledger, truncated grading tails, an empty or
+ *     exhausted candidate pool, rejected candidate rows or a crashing
+ *     process all looked like a healthy quiet week. The log carries
+ *     no timestamps, so recurrence is counted in pass slots — the
+ *     last 168 events, the hourly cadence's 7-day horizon — and a
+ *     cell emits only at three recorded occurrences of one
+ *     signature, status, state or pool shape; truncated tails fold
+ *     lower-bound flagged, and only the fleet's own repository
+ *     inherits the items since the journal is this install's
+ *     selector machinery;
  *   - the efficiency baseline's recurring ranked bottleneck cells:
  *     the top-N `ranked` measured-cost items each hourly
  *     ashlr.efficiency-hourly/v1 row of
@@ -4273,6 +4292,7 @@ import { claimNoticeStateBacklogItems } from './claim-notice-state-backlog.js';
 import { selectorPicksBacklogItems } from './selector-picks-backlog.js';
 import { pickGradeBacklogItems } from './pick-grade-backlog.js';
 import { pickAccuracyBacklogItems } from './pick-accuracy-backlog.js';
+import { selectorRunBacklogItems } from './selector-run-backlog.js';
 import { efficiencyBacklogItems } from './efficiency-backlog.js';
 import { landingsBacklogItems } from './landings-backlog.js';
 import { gitContentionBacklogItems } from './git-contention-backlog.js';
@@ -6970,6 +6990,26 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // lower bounds, and only the fleet's own repository inherits the items
   // since the journal is this install's grader record.
   await feed('pickAccuracyBacklogItems', () => pickAccuracyBacklogItems({ repo }));
+
+  // Selector run journal: what each hourly `phm select --json` pass
+  // printed and how it died. selectorPicksBacklogItems folds the
+  // funded picks, pickGradeBacklogItems whether grades land and
+  // pickAccuracyBacklogItems the grades' verdicts — but the run
+  // journal itself, selector/selector.log (the ai.ashlr.phm.selector
+  // launchd agent's StandardOutPath+StandardErrorPath), had no reader,
+  // so a selector whose candidate file went missing, whose bus post
+  // kept failing, whose grading kept reading a withheld ledger, or
+  // whose process kept crashing before printing a result looked
+  // identical to a healthy one. The log carries no timestamps —
+  // launchd appends raw streams — so recurrence is counted in pass
+  // slots: the last 168 events, the hourly cadence's 7-day horizon.
+  // Cells key on recurring diagnostic signatures, bus-post failure
+  // statuses, grading-ledger states, truncation flags and pool shapes
+  // (empty, exhausted, rejected rows) at three recorded occurrences;
+  // truncated tails fold lower-bound flagged, and only the fleet's own
+  // repository inherits the items since the journal is this install's
+  // selector machinery.
+  await feed('selectorRunBacklogItems', () => selectorRunBacklogItems({ repo }));
 
   // Efficiency baseline ranked bottleneck cells: the top-N `ranked`
   // measured-cost items each hourly ashlr.efficiency-hourly/v1 row of
