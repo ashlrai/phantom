@@ -50,6 +50,29 @@ export function orderKey(entryAt: string): string | null {
       Number(match[1]!.slice(3)) < 1 || Number(match[1]!.slice(3)) > 31 || Number(match[2]!.slice(0, 2)) > 23) return null;
   return `${match[1]} ${match[2]}`;
 }
+
+const zone = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/New_York', hourCycle: 'h23',
+  year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric',
+});
+
+function zoneOffsetMs(utcMs: number): number {
+  const p = Object.fromEntries(zone.formatToParts(new Date(utcMs)).map((x) => [x.type, Number(x.value)]));
+  return Date.UTC(p.year!, p.month! - 1, p.day!, p.hour!, p.minute!) - Math.floor(utcMs / 60000) * 60000;
+}
+
+/** Parse "YYYY-MM-DD HH:MM[ ET]" as America/New_York wall time; null when unparsable. */
+export function parseOrderAt(at: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2}) ([0-2]\d):([0-5]\d)(?: ET)?$/.exec(at);
+  if (!m) return null;
+  const [y, mo, d, h, mi] = m.slice(1).map(Number) as [number, number, number, number, number];
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23) return null;
+  const wall = Date.UTC(y, mo - 1, d, h, mi);
+  if (new Date(wall).getUTCMonth() !== mo - 1) return null;
+  // Two passes settle the offset across DST boundaries.
+  const first = wall - zoneOffsetMs(wall);
+  return wall - zoneOffsetMs(first);
+}
 const cache = new Map<string, { mtime: number; keys: string[]; channel: string | null }>();
 const ORDER_CHANNELS = ['slack', 'desktop', 'telegram', 'email', 'imessage'];
 function orderChannelHint(body: string): string | null {
