@@ -1345,6 +1345,57 @@ closed five-cell ladder, the cap only bounds a pathological
 ledger or future band growth); the block covers the whole
 retained window, not just the `--limit` page, and stays empty
 when no retained outcome carried a recorded score.
+The report's `phase_times` block is the same rollup for the
+three recorded lifecycle phase durations the outcome fold keeps
+beside the run wall:
+`foldPhaseTimesOutcomes`
+(`src/core/router/phase-times-outcomes.ts`) tallies every
+retained-window outcome per recorded (phase, duration band)
+pair — `queue_wait_s` (the jobs-ledger arrival stamp
+`enqueue`/`enqueued`/`queued` to the job's first dispatch
+`claim`/`batch_claim`/`launch`, earliest dispatch minus latest
+arrival at or before it), `publish_wait_s` (the finish →
+publish boundary pair — how long finished work sat waiting for
+the publish station) and `ci_wall_s` (the `ci_start` →
+`ci_complete` event pair — the PR's recorded check wall
+seconds, fill-only from reward-signals when the retained tail
+dropped the pair) — each banded on the fold's fixed ladder
+(`secs_0_59`, `secs_60_299`, `secs_300_899`,
+`secs_900_3599`, `secs_3600_14399`, `secs_14400_plus`) whose
+first four bands mirror wall_times' edges and whose top two
+extend past the dispatcher's two-hour run cap because waits
+legitimately outlast runs — queue starvation on a held or
+daily-cadence lane and a publish station falling behind run to
+many hours. Each cell reports jobs, resolved, held and reverted
+merges, the held-merge rate, CI first-pass rate, mean
+`cost_usd`, mean `wall_s`, the recorded empty-finish verdict
+and `wait_s_mean` — the exact in-band mean of that phase's
+seconds, since every cell member carries a recorded figure for
+the cell's phase by construction (`wait_known` equals `jobs`
+inside a cell). An outcome joins once per recorded phase — up
+to three cells — and a phase figure that stayed null (missing
+or ambiguous boundary evidence, a direct dispatch with no
+recorded arrival, a re-run's second CI pair) joins no cell for
+that phase: the untallied remainder per phase is the
+no-recorded-duration cohort, never guessed onto a band. This
+is the phase dose-response verdict no other surface shows: the
+per-job `queue_wait_s=`/`publish_wait_s=`/`ci_wall_s=` labels
+answer one job at a time, job-latency's phase projection
+answers per-job latency, the merge-latency readers consume
+`ttm_s`, and every sibling tally reports `wall_s_mean` inside
+its own cell without banding the waits themselves — so whether
+the fleet's recorded queue, publish and CI durations track
+their merge, CI, cost and wall evidence the way the budgets
+assume, and whether the sub-minute and multi-hour bands hide
+different yields, had no aggregate answer. Cells present phase
+by phase in lifecycle order (`queue_wait`, `publish_wait`,
+`ci_wall` — the PR's checks run after publish), ascending on
+the duration ladder inside each, and cap at
+`PHASE_TIME_OUTCOMES_MAX_CELLS` (24 — the vocabulary is closed
+at eighteen, the cap only bounds pathological growth); the
+block covers the whole retained window, not just the
+`--limit` page, and stays empty when no retained outcome
+carried a recorded phase duration.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
