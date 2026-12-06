@@ -1915,6 +1915,54 @@ retained window, not just the `--limit` page, renders one
 `cover_kind=`/`cover_reason=` text line per cell before the outcome
 rows, and stays empty when no retained outcome's standing verdict
 recorded a covering job.
+The report's `attempt_identities` block is the same rollup for the
+fleet's recorded attempt identities: `foldAttemptIdentityOutcomes`
+(`src/core/router/attempt-identity-outcomes.ts`) groups every
+retained-window outcome by each recorded claim-time identity digest —
+`task_hash` (the normalized task text launch_precheck.task_hash
+computes, stable across re-cuts under new job ids and re-routes to
+other lanes), `prompt_hash` (the whole prompt file's bytes) and
+`rebase_hash` (launch_precheck.request_hash's digest on phantom
+`RQ-DRAIN-PHX-REB-*` rebase jobs, the job id normalized out so recuts
+of one rebase request collide — the key the durable retry cap counts
+resolved claims under) — and keeps only the identities carried by at
+least two outcomes, the repeat cohort. `base_sha`, the upstream base
+commit the identity was computed against, is a qualifier rather than
+an identity: it joins each cell only as `bases`, the count of
+distinct recorded base commits the members span, never as a cell key.
+Each cell reports `identity_kind` (`task`/`prompt`/`rebase`),
+`identity` (the recorded digest verbatim — the join key back to
+metrics/jobs.jsonl, never truncated), `members` (the repeat cohort's
+size), `lanes` (the sorted distinct recorded lane labels — a re-route
+keeps the task identity while changing the lane) and `bases`, then
+the members' standing merge verdicts under the weight fold's held
+rule: `resolved`, `held`, `reverted`, `merge_rate`, plus `verdicts` —
+the count of distinct realized verdict classes among the resolved
+members, 1 when every resolved member landed the same verdict
+(converged) and more when the repeat cohort diverged — the
+determinism evidence the fleet's retry machinery implicitly assumes:
+the same task text merging on one attempt and closing unmerged on
+another says the outcome moved with something other than the task.
+The recorded CI/cost/wall/empty coverage follows the sibling
+convention (`ci_first_pass_known`/`ci_first_pass_rate`,
+`cost_known`/`cost_usd_mean`, `wall_known`/`wall_s_mean`,
+`empty_known`/`empty`/`empty_rate`, each null on a zero denominator),
+and `deferred`/`noop`/`skipped` count the members whose standing
+verdicts are the dedupe machinery's own catches — keep-queued holds,
+terminal no-ops and skip-gate declines — orthogonal to merge verdicts
+since a declined job can still merge through another path. This is
+the duplicate-work verdict no other surface shows: the per-job
+identity fields are recorded on the outcome but never displayed, the
+`covers` block tallies the cited cover job ids rather than the
+identity collisions, and the defer/no-op/skip folds tally the
+verdicts themselves — which recorded task, prompt and rebase
+identities ran more than once and whether the repeats converged had
+no aggregate answer. Cells sort by members descending then kind then
+identity and cap at `ATTEMPT_IDENTITY_OUTCOMES_MAX_CELLS` (32); the
+block covers the whole retained window, not just the `--limit` page,
+renders one `identity_kind=`/`identity=` text line per cell before
+the outcome rows, and stays empty when no recorded identity value
+repeated inside the window.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
