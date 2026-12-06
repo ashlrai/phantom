@@ -36,7 +36,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { binaryCandidates, COMMUNITY_CLI_CANDIDATES, executableFile } from '../drive/nodes/provider-binary.js';
 import { UNKNOWN } from './runtime-identity.js';
-import { capServesLane, readNodesRegistry, readNodesView, registryDiskFree, type NodeRow, type NodesViewDeps } from './nodes-view.js';
+import { capServesLane, poolJoinCommand, readNodesRegistry, readNodesView, registryDiskFree, type NodeRow, type NodesViewDeps } from './nodes-view.js';
 
 export const NODES_DOCTOR_SCHEMA = 'phantom.nodes-doctor.v1';
 /** Below this the node pool already holds jobs (see drive/nodes/capacity.ts). */
@@ -88,7 +88,16 @@ export interface DoctorNode {
   caveats: string[];
   ready: boolean;
 }
-export interface NodesDoctor { schema: typeof NODES_DOCTOR_SCHEMA; schemaVersion: 1; asOf: string; nodes: DoctorNode[]; reasons: string[] }
+export interface NodesDoctor {
+  schema: typeof NODES_DOCTOR_SCHEMA; schemaVersion: 1; asOf: string; nodes: DoctorNode[]; reasons: string[];
+  /** The command a computer runs to join this registry: the pool enrollment
+   * command when this computer belongs to a node pool (`pool: true` — every
+   * computer can enroll with it), or this standalone store's own join
+   * (`pool: false` — `--owner` is required and the store is single-host, so
+   * only this computer joins it). null when the registry could not be read —
+   * the join path is then unproven, never guessed. */
+  join: { command: string; pool: boolean } | null;
+}
 export interface NodesDoctorDeps { view: NodesViewDeps; probe: NodeProbe }
 
 /** unknowns and gaps are reasons and fixes, not a log: several checks can share
@@ -317,7 +326,15 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
     nodes.push({ name: row.name, isSelf: row.isSelf, reachable: row.reachable, lanes, repos, missingRepos: missing, diskFreeGb, gaps, unknowns, caveats,
       ready: gaps.length === 0 && unknowns.length === 0 });
   }
-  return { schema: NODES_DOCTOR_SCHEMA, schemaVersion: 1, asOf: view.asOf, nodes, reasons: view.reasons };
+  // The join path a new computer takes, from the same registry read the disk
+  // fallback uses: a pool member enrolls with the owner/primary/backup
+  // command (bare `phm node join` resolves it from pool config); a standalone
+  // store has no pool, so its join is this computer's own `--owner` join —
+  // `--watch` because a bare join's session dies 30 s after its last beat.
+  const join = registry === null ? null
+    : registry.pool !== null ? { command: poolJoinCommand(registry.pool)!, pool: true }
+    : { command: 'phm node join --owner <scope> --watch', pool: false };
+  return { schema: NODES_DOCTOR_SCHEMA, schemaVersion: 1, asOf: view.asOf, nodes, reasons: view.reasons, join };
 }
 
 export function doctorText(report: NodesDoctor): string {
@@ -327,7 +344,14 @@ export function doctorText(report: NodesDoctor): string {
   // computer has no node pool). `phm nodes` and `phm nodes offload` already
   // print them as `note:` lines; the doctor report carries the same list, so
   // its text output shows it too instead of leaving the JSON as the only read.
-  const body = report.nodes.length === 0 ? ['No computers known. Run `phm node join` on each computer.']
+  // An empty fleet still owes the reader the way in: the pool enrollment
+  // command every computer can run, or — for a standalone store, whose join
+  // requires --owner and is single-host — this computer's own join. A null
+  // join means the registry could not be read, so no command is claimed.
+  const empty = report.join === null ? 'No computers known.'
+    : report.join.pool ? `No computers known. On each computer run: \`${report.join.command}\`.`
+    : `No computers known. On this computer run: \`${report.join.command}\` — a standalone registry is single-host, so other computers cannot join it.`;
+  const body = report.nodes.length === 0 ? [empty]
     : report.nodes.flatMap(n => [
       `${n.name}${n.isSelf ? ' (this computer)' : ''}: ${n.reachable === true ? 'reachable' : n.reachable === false ? 'not reachable' : 'reachability unknown'} | disk ${n.diskFreeGb === UNKNOWN ? 'unknown' : `${n.diskFreeGb} GB free`}`,
       `  ${n.lanes.map(l => `${l.lane} ${words[l.status]}`).join(' | ')}`,
