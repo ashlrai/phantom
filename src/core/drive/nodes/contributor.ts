@@ -561,6 +561,54 @@ export type ContributorNpmVerdict = 'ok' | 'missing' | 'unknown';
  *  either way. The same ok/missing/unknown vocabulary npm reports. */
 export type ContributorPnpmVerdict = 'ok' | 'missing' | 'unknown';
 
+/** The pnpm release `npm run install:worktree` pins — the literal
+ *  `scripts/worktree-install.mjs`'s PNPM_VERSION enforces with an exact
+ *  `pnpm --version` stdout compare. The published package ships neither
+ *  that script nor a packageManager field core could import the pin
+ *  from, so the spelling is duplicated here; the status suite asserts
+ *  the two stay equal. */
+export const PNPM_WORKTREE_PIN = '10.28.2';
+
+/** status's pnpm-version read — the `pnpm --version` release the presence
+ *  probe already spawned, carried so the pinned-version check
+ *  install:worktree runs is visible without a second spawn: `version` is
+ *  the parsed `major.minor.patch` release and `supported` whether the
+ *  probe's own stdout would pass install:worktree's exact-match check —
+ *  `pnpm --version` printing anything but the pin (an older 10.x, a 9.x,
+ *  a wrapper's extra output line) fails it the same way a missing pnpm
+ *  does, so `supported:false` names the fix `pnpm: 'ok'` alone cannot:
+ *  pnpm is installed, just not the pinned release. Reported only beside
+ *  a `pnpm` 'ok' verdict whose `--version` output parsed a release —
+ *  every other pnpm state means no version could be read (the
+ *  allowlist-fallback 'ok' proves the binary exists without running it),
+ *  so the field stays absent rather than claiming a check that never
+ *  ran, and an 'ok' pnpm whose output did not parse emits nothing,
+ *  never a guessed version. Advisory like gitVersion: it reports, it
+ *  never gates nextStep. */
+export interface ContributorPnpmVersion {
+  version: string;
+  pinned: string;
+  supported: boolean;
+}
+
+/** The release prefix `pnpm --version` prints — the bare
+ *  `major.minor.patch` spelling; the capture stops at the patch so any
+ *  vendor suffix never reaches `version`. */
+const PNPM_VERSION_OUTPUT = /(\d+)\.(\d+)\.(\d+)/;
+
+/** Project raw `pnpm --version` stdout to status's pnpm-version read.
+ *  Pure — the CLI supplies the probe's captured output. Null when no
+ *  `major.minor.patch` release parses: an unreadable or foreign spelling
+ *  is unreported, never a guessed version. `supported` mirrors
+ *  install:worktree's own check exactly — the trimmed stdout must equal
+ *  the pin — so a release that parses but prints extra output still
+ *  reads unsupported, the same verdict the install would reach. */
+export function contributorPnpmVersion(raw: string, pinned: string = PNPM_WORKTREE_PIN): ContributorPnpmVersion | null {
+  const m = PNPM_VERSION_OUTPUT.exec(raw);
+  if (m === null) return null;
+  return { version: `${m[1]}.${m[2]}.${m[3]}`, pinned, supported: raw.trim() === pinned };
+}
+
 /** status's git-identity verdict — whether this machine has the author
  *  identity `git commit` needs, the step after `git --version`'s presence
  *  check every contribution path shares: clone, branch and push all pass on
@@ -1513,6 +1561,13 @@ export interface ContributorReadiness {
    *  'missing' verdict names a tool only the parallel-worktree path uses,
    *  so it never blocks nextStep the way a missing prerequisite does. */
   pnpm?: ContributorPnpmVerdict;
+  /** status's pnpm-version read — emitted only beside a `pnpm` 'ok'
+   *  whose `--version` output parsed a release, so an absent field
+   *  means "no pnpm, or the version could not be read", never a verdict
+   *  either way. Advisory like gitVersion: `supported:false` names the
+   *  pinned-release fix `npm run install:worktree` would otherwise
+   *  surface only at run time, so it never blocks nextStep. */
+  pnpmVersion?: ContributorPnpmVersion;
   /** The gh verdict's four states: 'ok' signed in, 'missing' installed but no
    *  login, 'absent' no gh binary resolved, 'unknown' the check could not
    *  complete. Typed as the literal union so this pure module stays free of

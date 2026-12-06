@@ -1353,9 +1353,16 @@ No public broker is deployed, so the command is a plan, not a service:
   PATHEXT and the bare name spawns through the shell there), `missing`
   means no pnpm resolved anywhere checked — install pnpm 10.28.2 before
   `npm run install:worktree`, not `npm ci` — and `unknown` means the
-  check itself could not complete, never a verdict either way. The probe
-  reports presence only: the pinned-version check stays
-  `install:worktree`'s own, and the verdict never gates `nextStep`.
+  check itself could not complete, never a verdict either way. The same
+  spawn's stdout also feeds `pnpmVersion` — `{version, pinned,
+  supported}` emitted only beside a `pnpm` `ok` whose output parsed —
+  where `supported` mirrors `install:worktree`'s own exact
+  `pnpm --version` compare against the pin: a parsed release that is
+  not the pin (an older 10.x, a 9.x, a wrapper's extra output) reads
+  `supported:false` and text names the `npm install -g pnpm@10.28.2`
+  fix, since `pnpm: 'ok'` alone would read as ready for a path that
+  refuses it. Both stay advisory: the pinned-version check remains
+  `install:worktree`'s own and neither verdict gates `nextStep`.
   This probe too spawns on `status` only; `join` and `leave` never touch
   it. `status` also reports `npmRegistry`: this
   machine's npm-registry route verdict — whether the configured registry
