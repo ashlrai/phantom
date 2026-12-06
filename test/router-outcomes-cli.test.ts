@@ -505,6 +505,40 @@ describe('phm router outcomes', () => {
     expect(outcomeIdx).toBeGreaterThan(deferIdx);
   });
 
+  it('tallies the standing skip-gate decline into the skip_declines block', async () => {
+    const report = buildRouterOutcomesReport(read({
+      outcomes: [
+        outcome('A1', { skipped: true, skip_reason: 'task_empty_repeat_24h', merged: true, reverted: false, empty: true }),
+        outcome('A2', { skipped: true, skip_reason: 'task_empty_repeat_24h', merged: false }),
+        // A gate-code-only decline keys as code:<n>; a superseded decline joins no cell.
+        outcome('B1', { skipped: true, skip_reason: null, skip_code: 14, merged: null }),
+        outcome('B2', { skipped: false, skip_reason: null, skip_code: null, merged: true }),
+      ],
+    }), 100);
+    expect(report.skip_declines).toEqual([
+      {
+        reason: 'task_empty_repeat_24h', jobs: 2, resolved: 2, held: 1, reverted: 0,
+        merge_rate: 0.5, ci_first_pass_known: 2, ci_first_pass_rate: 1,
+        cost_known: 2, cost_usd_mean: 1.5, wall_known: 2, wall_s_mean: 600,
+        empty_known: 1, empty: 1, empty_rate: 1,
+      },
+      {
+        reason: 'code:14', jobs: 1, resolved: 0, held: 0, reverted: 0,
+        merge_rate: null, ci_first_pass_known: 1, ci_first_pass_rate: 1,
+        cost_known: 1, cost_usd_mean: 1.5, wall_known: 1, wall_s_mean: 600,
+        empty_known: 0, empty: 0, empty_rate: null,
+      },
+    ]);
+    const lines = routerOutcomeLines(report);
+    expect(lines).toContain('skip_reason=task_empty_repeat_24h jobs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=1 (2 known) cost_usd_mean=1.5 wall_s_mean=600 empty=1 (1 known)');
+    expect(lines).toContain('skip_reason=code:14 jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown');
+    // The decline cells render after the other tally blocks and before the outcome rows.
+    const declineIdx = lines.findIndex(l => l.startsWith('skip_reason='));
+    const outcomeIdx = lines.findIndex(l => l.startsWith('A1 '));
+    expect(declineIdx).toBeGreaterThan(-1);
+    expect(outcomeIdx).toBeGreaterThan(declineIdx);
+  });
+
   it('tallies the recorded member words into the task_outcomes block', async () => {
     const report = buildRouterOutcomesReport(read({
       outcomes: [

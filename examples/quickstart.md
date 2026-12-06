@@ -2,7 +2,7 @@
 
 <!-- fresh:begin example-version-pin -->
 ```sh
-npx --package=@ashlr/phantom@3.30.108 phm --version
+npx --package=@ashlr/phantom@3.30.109 phm --version
 ```
 <!-- fresh:end -->
 

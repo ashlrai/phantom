@@ -877,6 +877,43 @@ Cells sort by jobs descending then reason and cap at 32; the block
 covers the whole retained window, not just the `--limit` page, and
 stays empty when no retained outcome's standing verdict is a
 recorded keep-queued hold.
+The report's `skip_declines` block is the same rollup for the skip
+gate's standing recorded launch decline: `foldSkipDeclineOutcomes`
+(`src/core/router/skip-decline-outcomes.ts`) tallies every
+retained-window outcome whose standing verdict is a recorded
+decline — `skipped === true`, the `skipped_empty`/`precheck_skip`
+receipts dispatchd's empty-gate and precheck skip paths and
+restock's empty gate append, which a later
+`claim`/`batch_claim`/`launch` dispatch or the gate's own
+`applied:false` dry-run receipt supersedes to `false` — per
+recorded decline key: the weight fold's `unknown_skip_reasons`
+vocabulary verbatim, the bounded `skip_reason` label (the empty
+gate's `upkeep_empty_same_base`/`prompt_empty_same_base_24h`/
+`task_empty_repeat_24h` reasons and bounded `code` strings like
+`open_pr`/`dup`), `code:<n>` for a gate-code-only decline whose
+`skip_code` precheck exit status is the only recorded label, and
+`unlabeled` when the decline recorded neither. Each cell reports
+jobs, resolved, held and reverted merges, the held-merge rate, CI
+first-pass rate, mean `cost_usd` and mean `wall_s` figures, plus
+the recorded empty-finish verdict, each over its own stated
+denominator. A standing decline is a launch decision, not a
+terminal verdict — merge and outcome rows never supersede the
+skip verdict, so a job declined and later merged through another
+path still tallies and a cell's `merge_rate` is the decline
+cohort's realized yield: the decline-precision evidence no other
+surface shows. `phm jobs skipped` folds the same receipts into a
+per-job skip table without joining outcomes, `phm fleet
+skip-reasons`/`dead-heads` report the queue side, the empty-gate
+improvement backlog turns recurring declines into queue items
+over its own window, and the weight fold tallies the reasons only
+inside its unknown-outcome cohort to explain unresolved jobs — so
+which recorded decline reasons precede held merges (work the
+fleet declined to launch that landed anyway) and which precede
+work that never resolves were unanswerable until now. Cells sort
+by jobs descending then key and cap at 32; the block covers the
+whole retained window, not just the `--limit` page, and stays
+empty when no retained outcome's standing verdict is a recorded
+decline.
 The report's `task_outcomes` block is the same rollup for the batch
 member's recorded end-of-session word: `foldTaskOutcomeOutcomes`
 (`src/core/router/task-outcome-outcomes.ts`) tallies every
