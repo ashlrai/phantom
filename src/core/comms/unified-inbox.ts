@@ -1487,6 +1487,39 @@
  *               until resolved, never a guessed deadline. A missing file
  *               is an honest empty list; an unreadable or malformed one
  *               reports 'unavailable'. Act: `phm approvals`.
+ *   bus-mirror  the dispatch→bus mirror's durable lag —
+ *               `readBusMirrorLag` joins the feed's newest dispatch
+ *               events against `<runsDir>/queue/bus-mirror.cursor` with
+ *               the pass's own sort-and-skip rule, so this source and a
+ *               live `mirrorDispatchToBus` pass can never disagree about
+ *               which events are uncovered. The mirror only runs inside
+ *               the verse server's bus API and its run state is
+ *               in-process — a stopped server, a crashed loop or a host
+ *               that never armed it leaves launches, publishes, lane
+ *               holds, incidents and inbox arrivals silently absent from
+ *               the bus with no surface saying so. Only *stale* pending
+ *               events list: the pass ticks every 30 s, so a fresh
+ *               uncovered tail is a pass mid-flight, not pending work —
+ *               the item fires once the oldest uncovered event proves
+ *               older than the read's stale bound. One warn
+ *               `bus-mirror-lag` item names the stale count, the pending
+ *               mirror work (a floor when the feed's omitted/windowed
+ *               coverage hides older rows — said so in the detail), the
+ *               cursor's state, when the debt began (`since` the oldest
+ *               pending event's proven instant, null when none parses)
+ *               and the newest pending event's kind and text; the pending
+ *               events' `RQ-PHX-*` tokens are the item's job citations.
+ *               `expiresAt` stays null — the debt stands until a pass
+ *               clears it, never a guessed deadline. An unreadable cursor
+ *               degrades the source outright; partial feed coverage
+ *               (omitted or windowed rows) degrades it alongside a listed
+ *               item, where the pending total is then a proven floor —
+ *               while a throwing or unobserved feed read is
+ *               'unavailable' and a feed with no complete events is
+ *               'missing', never an empty backlog passed off as fact.
+ *               Act: `phm agents bus status --json` — the bus health
+ *               read; the mirror itself arms inside the verse server's
+ *               bus API.
  *
  * Ordering is the same deterministic contract the Needs-you surfaces use
  * (decide/needs-you.ts): severity band first, then the pure priority
@@ -1523,6 +1556,7 @@ import { groupAddressTopicOf } from '../fleet/bus-group.js';
 import { busReplyCitations, handoffAnswerScope, isWorkerHandoffBody, workerHandoffAnswered, type BusReplyCitation, type HandoffAnswerScope } from '../fleet/handoff-body.js';
 import { agentChannelNameSchema, readAgentRegistry, resolveAgent } from '../agents/bus-identity.js';
 import { inspectBusWorkClaims, type BusWorkClaimsInspection } from '../fleet/bus-work-claims.js';
+import { readBusMirrorLag, type BusMirrorLagRead } from '../fleet/bus-mirror-dispatch.js';
 import { readNeedsMason, type NeedsMasonItem, type NeedsMasonReadResult } from '../fleet/needs-mason-resolve.js';
 import { readNeedsMasonReplyDeliveries, type NeedsMasonReplyDeliveryReport } from '../fleet/needs-mason-relay.js';
 import { loadConfigReadOnly, loadConfigReadOnlyStrict } from '../config.js';
@@ -1629,6 +1663,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'queue-defects',
   'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
   'job-control', 'fleet-live', 'fleet-held', 'main-health', 'node-pool', 'pins', 'holds',
+  'bus-mirror',
 ] as const;
 export type UnifiedInboxSource = (typeof UNIFIED_INBOX_SOURCES)[number];
 export const isUnifiedInboxSource = (value: string): value is UnifiedInboxSource =>
@@ -1679,6 +1714,7 @@ export const UNIFIED_INBOX_KINDS = [
   'main-red', 'main-guardian-off', 'main-guardian-stale',
   'node-pool-blocked', 'node-pool-waiting', 'node-pool-unscoped',
   'staged-pin', 'explicit-hold',
+  'bus-mirror-lag',
 ] as const;
 export type UnifiedInboxKind = (typeof UNIFIED_INBOX_KINDS)[number];
 export const isUnifiedInboxKind = (value: string): value is UnifiedInboxKind =>
@@ -2247,6 +2283,13 @@ export interface UnifiedInboxOptions {
   readStagedPins?: typeof readStagedPins;
   /** Explicit-holds seam; default reads `$ASHLR_HOME/holds.json` through the same `readHolds` section `phm approvals` projects. */
   readHolds?: typeof readHolds;
+  /** Bus-mirror lag seam; default reads `<runsDir>/dispatch-events.log`
+   * through `readFleetBusFeed` at the mirror's widest page and joins it
+   * against `<runsDir>/queue/bus-mirror.cursor` through `readBusMirrorLag`
+   * — the same feed page and cursor file `mirrorDispatchToBus` consumes,
+   * so this source and a live pass can never disagree about which events
+   * are uncovered. */
+  readBusMirrorLag?: typeof readBusMirrorLag;
   /** Slack journal seam; default reads the same bounded journal `phm fleet slack-trace` and `phm channels slack status` project. */
   readSlackJournal?: typeof readSlackJournal;
   /** Slack send-store seam; default reads the same receipts `phm channels slack status` counts as `uncertainSends` and `phm fleet slack-trace` binds replies from. */
@@ -8027,6 +8070,70 @@ async function readFleetLiveSource(options: { now?: () => number }): Promise<Fle
 }
 
 /**
+ * The dispatch→bus mirror's durable lag — `readBusMirrorLag` joins the
+ * feed's newest dispatch events against `<runsDir>/queue/bus-mirror.cursor`
+ * with the pass's own sort-and-skip rule, so this source and a live
+ * `mirrorDispatchToBus` pass can never disagree about which events are
+ * uncovered. The mirror only runs inside the verse server's bus API and
+ * its run state is in-process — until now a stopped server, a crashed
+ * loop or a host that never armed it left launches, publishes, lane
+ * holds, incidents and inbox arrivals silently absent from the bus with
+ * no surface saying so. Only *stale* pending events list: the pass ticks
+ * every 30 s, so a fresh uncovered tail is a pass mid-flight, not pending
+ * work — the item fires once the oldest uncovered event proves older than
+ * the read's stale bound. One warn `bus-mirror-lag` item names the stale
+ * count, the pending mirror work, the cursor's state, when the debt began
+ * (`since` the oldest pending event's proven instant — null when none
+ * parses, unknown stays unknown) and the newest pending event's kind and
+ * text; the pending events' `RQ-PHX-*` tokens are the item's job
+ * citations, so `--job` reaches the row. `expiresAt` stays null — the
+ * debt stands until a pass clears it, never a guessed deadline. An
+ * unreadable cursor degrades the source outright; partial feed coverage
+ * (omitted or windowed rows) degrades it alongside a listed item, where
+ * the pending total is then a proven floor — while a throwing or
+ * unobserved feed read is 'unavailable' and a feed with no complete
+ * events is 'missing', never an empty backlog passed off as fact. Act:
+ * `phm agents bus status --json` — the bus health read;
+ * the mirror itself arms inside the verse server's bus API.
+ */
+async function busMirrorItems(read: NonNullable<UnifiedInboxOptions['readBusMirrorLag']>,
+  options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  let lag: BusMirrorLagRead;
+  try { lag = await read({ runsDir: options.runsDir, now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (lag.status === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  if (lag.status === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const partial = lag.cursor === 'unreadable' || (lag.omitted ?? 0) > 0 || lag.windowed === true;
+  const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
+  if (lag.stale > 0) {
+    const cursorText = lag.cursor === 'present' ? `cursor at ${lag.cursorAt ?? 'recorded'}`
+      : lag.cursor === 'unreadable' ? 'cursor unreadable — position unproven' : 'no cursor recorded';
+    const newest = lag.newest === null ? 'none' : `${lag.newest.kind} "${oneLine(lag.newest.text, 80)}"`;
+    const coverage = [
+      (lag.omitted ?? 0) > 0 ? `${lag.omitted} parsed events beyond the shown page` : null,
+      lag.windowed === true ? 'events file windowed — older events unobserved' : null,
+    ].filter((part): part is string => part !== null).join(' · ');
+    items.push({
+      id: 'bus-mirror:lag',
+      source: 'bus-mirror',
+      kind: 'bus-mirror-lag',
+      severity: 'warn',
+      blocking: false,
+      title: oneLine(`Dispatch mirror stalled: ${lag.stale} fleet event${lag.stale === 1 ? '' : 's'} awaiting mirroring`, TITLE_MAX),
+      detail: oneLine(
+        `${cursorText} · ${lag.pending} pending mirror work, ${lag.stale} stale · oldest ${lag.pendingSince ?? 'unproven'} · newest ${newest}${coverage === '' ? '' : ` · ${coverage}`}`,
+        DETAIL_MAX) || null,
+      since: lag.pendingSince,
+      expiresAt: null,
+      ...jobIdsField(lag.jobs),
+      act: ['phm agents bus status --json', 'phm comms inbox --source bus-mirror --json'],
+    });
+  }
+  const state: UnifiedInboxSourceState = lag.cursor === 'unreadable' || (items.length > 0 && partial) ? 'degraded' : 'healthy';
+  return { report: { state, pending: items.length }, items };
+}
+
+/**
  * One read-only pass over every pending comms source. Never throws; a failed
  * source reports its state and the rest still list.
  */
@@ -8100,6 +8207,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const nodePool = await nodePoolItems(options.readNodePool ?? readNodePoolSource, options);
   const pins = stagedPinItems(options.readStagedPins ?? readStagedPins);
   const holds = holdItems(options.readHolds ?? readHolds);
+  const busMirror = await busMirrorItems(options.readBusMirrorLag ?? readBusMirrorLag, options);
 
   const sources: UnifiedInbox['sources'] = {
     'needs-you': needs.report,
@@ -8163,8 +8271,9 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'node-pool': nodePool.report,
     pins: pins.report,
     holds: holds.report,
+    'bus-mirror': busMirror.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...nodePool.items, ...pins.items, ...holds.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...nodePool.items, ...pins.items, ...holds.items, ...busMirror.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };

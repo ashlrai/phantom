@@ -1445,7 +1445,26 @@ open hold lists once as a warn `explicit-hold` naming its title,
 `since` the hold's own stamp when it parses as a time — unknown stays
 null — `expiresAt` null since a hold stands until resolved, a missing
 file an honest empty list and an unreadable or malformed one
-`unavailable`) — and each
+`unavailable`) — and the dispatch→bus mirror's durable lag (the same
+`readBusMirrorLag` join of `<runsDir>/dispatch-events.log`'s newest
+events against `<runsDir>/queue/bus-mirror.cursor` the
+`mirrorDispatchToBus` pass itself applies, so this source and a live
+pass can never disagree about which events are uncovered: the mirror
+only runs inside the verse server's bus API and its run state is
+in-process, so a stopped server, a crashed loop or a host that never
+armed it left launches, publishes, lane holds, incidents and inbox
+arrivals silently absent from the bus with no surface saying so; only
+*stale* pending events list — the pass ticks every 30 s, so a fresh
+uncovered tail is a pass mid-flight, not pending work — once the oldest
+uncovered event proves older than the read's stale bound, one warn
+`bus-mirror-lag` item names the stale count, the pending mirror work, the
+cursor's state, when the debt began (`since` the oldest pending event's
+proven instant) and the newest pending event, the pending events'
+`RQ-PHX-*` tokens its `--job` citations, `expiresAt` null since the
+debt stands until a pass clears it; an unreadable cursor degrades the
+source outright and partial feed coverage degrades it alongside a
+listed item, a throwing or unobserved feed read is `unavailable` and a
+feed with no complete events `missing`) — and each
 item carries `act` deep-link commands (`phm fleet
 needs-resolve`, `phm fleet teammate-texts --answered`, `phm fleet
 imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms thread`,

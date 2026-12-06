@@ -121,6 +121,17 @@ limit before the pass commits, and a page still reporting omitted events — or
 a file whose read window cut older rows no page size recovers — is carried on
 the run result and the bus status `mirror` state rather than skipped silently.
 
+The pass's own state is in-process on the verse server, so the durable lag is
+also readable offline: `readBusMirrorLag` joins the same feed page and
+`{at, key}` cursor with the pass's own sort-and-skip rule and reports the
+events a pass would still process (`pending`), how many prove older than the
+stale bound (`stale`), the cursor's `present`/`missing`/`unreadable` state and
+the feed's coverage fields verbatim. The unified inbox's `bus-mirror` source
+turns a stale backlog into one warn `bus-mirror-lag` item — a fresh uncovered
+tail is a pass mid-flight, not pending work — while an unobserved feed or a
+throwing read reports `unavailable` and a verified-empty feed `missing`, never
+a guessed count.
+
 ## Minimal use
 
 The following assumes the adapter has already authenticated the request,

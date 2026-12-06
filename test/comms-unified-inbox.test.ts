@@ -70,6 +70,7 @@ import type { ForumPayload, ForumPost } from '../src/core/fleet/forum/types.js';
 import type { BusEnvelope, BusJsonValue } from '../src/core/fleet/bus-envelope.js';
 import type { AgentWakeRow, AllWakesPage } from '../src/core/agents/bus-unified.js';
 import { inspectBusWorkClaims, mutateBusWorkClaim } from '../src/core/fleet/bus-work-claims.js';
+import type { BusMirrorLagRead } from '../src/core/fleet/bus-mirror-dispatch.js';
 import { listNeedsMason } from '../src/core/fleet/needs-mason-resolve.js';
 import { writeDelivery } from '../src/core/fleet/needs-mason-reply-delivery.js';
 import { resolveNeedsMasonWithInbox } from '../src/core/fleet/needs-mason-relay.js';
@@ -9646,5 +9647,101 @@ describe('readUnifiedInbox node pool', () => {
     } finally {
       rmSync(poolDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('readUnifiedInbox bus mirror', () => {
+  const lagOk = (over: Partial<Extract<BusMirrorLagRead, { status: 'ok' }>> = {}): BusMirrorLagRead => ({
+    status: 'ok', pending: 0, stale: 0, cursor: 'present', cursorAt: null,
+    omitted: 0, windowed: false, pendingSince: null, jobs: [], newest: null,
+    ...over,
+  });
+  const mirrorRead = (lag: BusMirrorLagRead | (() => Promise<BusMirrorLagRead>)) =>
+    typeof lag === 'function' ? lag : async () => lag;
+
+  it('lists one warn item when pending events prove stale, citing jobs and the debt start', async () => {
+    const inbox = await read({ readBusMirrorLag: mirrorRead(lagOk({
+      pending: 3, stale: 2, cursor: 'present', cursorAt: '2026-11-07 11:00:00',
+      pendingSince: '2026-11-07T10:00:00.000Z',
+      jobs: ['RQ-PHX-A1'],
+      newest: { kind: 'launch', at: '2026-11-07T11:30:00.000Z', text: 'RQ-PHX-A1 phantom claude frontier' },
+    })) });
+    expect(inbox.sources['bus-mirror']).toEqual({ state: 'healthy', pending: 1 });
+    const item = inbox.items.find(i => i.id === 'bus-mirror:lag')!;
+    expect(item).toMatchObject({
+      source: 'bus-mirror', kind: 'bus-mirror-lag', severity: 'warn', blocking: false,
+      since: '2026-11-07T10:00:00.000Z', expiresAt: null, jobIds: ['RQ-PHX-A1'],
+    });
+    expect(item.title).toContain('2 fleet events');
+    expect(item.detail).toContain('3 pending mirror work');
+    expect(item.detail).toContain('cursor at 2026-11-07 11:00:00');
+    expect(item.detail).toContain('launch "RQ-PHX-A1 phantom claude frontier"');
+    expect(item.act).toEqual(['phm agents bus status --json', 'phm comms inbox --source bus-mirror --json']);
+  });
+
+  it('lists nothing while pending events are still inside the tick — a pass mid-flight is not pending work', async () => {
+    const inbox = await read({ readBusMirrorLag: mirrorRead(lagOk({ pending: 4, stale: 0 })) });
+    expect(inbox.sources['bus-mirror']).toEqual({ state: 'healthy', pending: 0 });
+    expect(inbox.items.filter(i => i.source === 'bus-mirror')).toHaveLength(0);
+  });
+
+  it('reports missing, unavailable and a throwing seam honestly while other sources list', async () => {
+    const missing = await read({ readBusMirrorLag: mirrorRead({ status: 'missing' }) });
+    expect(missing.sources['bus-mirror']).toEqual({ state: 'missing', pending: 0 });
+    expect(missing.items.filter(i => i.source === 'bus-mirror')).toHaveLength(0);
+
+    const unavailable = await read({ readBusMirrorLag: mirrorRead({ status: 'unavailable' }) });
+    expect(unavailable.sources['bus-mirror']).toEqual({ state: 'unavailable', pending: null });
+    expect(unavailable.items.filter(i => i.source === 'bus-mirror')).toHaveLength(0);
+
+    const throwing = await read({ readBusMirrorLag: async () => { throw new Error('boom'); } });
+    expect(throwing.sources['bus-mirror']).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'bus-mirror')).toHaveLength(0);
+    // The rest of the inbox still reports its own stores.
+    expect(throwing.sources['needs-you']).toBeDefined();
+    expect(throwing.sources['bus']).toBeDefined();
+  });
+
+  it('degrades when the mirror boundary or feed coverage is unproven', async () => {
+    const unreadable = await read({ readBusMirrorLag: mirrorRead(lagOk({ pending: 2, stale: 1, cursor: 'unreadable' })) });
+    expect(unreadable.sources['bus-mirror']).toEqual({ state: 'degraded', pending: 1 });
+    expect(unreadable.items.find(i => i.id === 'bus-mirror:lag')!.detail).toContain('cursor unreadable');
+
+    // An unreadable cursor degrades even with nothing stale: the
+    // "already mirrored" boundary is unproven either way.
+    const quiet = await read({ readBusMirrorLag: mirrorRead(lagOk({ pending: 3, stale: 0, cursor: 'unreadable' })) });
+    expect(quiet.sources['bus-mirror']).toEqual({ state: 'degraded', pending: 0 });
+
+    const partial = await read({ readBusMirrorLag: mirrorRead(lagOk({
+      pending: 2, stale: 1, omitted: 5, windowed: true,
+      newest: { kind: 'incident', at: null, text: 'INCIDENT lane down' },
+    })) });
+    expect(partial.sources['bus-mirror']).toEqual({ state: 'degraded', pending: 1 });
+    const detail = partial.items.find(i => i.id === 'bus-mirror:lag')!.detail!;
+    expect(detail).toContain('5 parsed events beyond the shown page');
+    expect(detail).toContain('events file windowed');
+
+    // Partial coverage with nothing stale pending stays healthy: the
+    // floor caveat only matters when a count is being reported.
+    const covered = await read({ readBusMirrorLag: mirrorRead(lagOk({ pending: 2, stale: 0, omitted: 5 })) });
+    expect(covered.sources['bus-mirror']).toEqual({ state: 'healthy', pending: 0 });
+  });
+
+  it('narrows under --source, --kind and --job like every other source', async () => {
+    const lag = lagOk({
+      pending: 3, stale: 2, jobs: ['RQ-PHX-A1'],
+      newest: { kind: 'launch', at: null, text: 'RQ-PHX-A1 phantom claude frontier' },
+    });
+    const pending = mirrorRead(lag);
+    const bySource = await read({ readBusMirrorLag: pending, filter: { source: 'bus-mirror' } });
+    expect(bySource.items.map(i => i.id)).toEqual(['bus-mirror:lag']);
+    const byKind = await read({ readBusMirrorLag: pending, filter: { kind: 'bus-mirror-lag' } });
+    expect(byKind.items.map(i => i.id)).toEqual(['bus-mirror:lag']);
+    // The per-source report stays unfiltered under a narrowing filter.
+    expect(byKind.sources['bus-mirror']).toEqual({ state: 'healthy', pending: 1 });
+    const byJob = await read({ readBusMirrorLag: pending, filter: { job: 'RQ-PHX-A1' } });
+    expect(byJob.items.map(i => i.id)).toEqual(['bus-mirror:lag']);
+    const miss = await read({ readBusMirrorLag: pending, filter: { job: 'RQ-PHX-OTHER' } });
+    expect(miss.items.filter(i => i.source === 'bus-mirror')).toHaveLength(0);
   });
 });
