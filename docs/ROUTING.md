@@ -2070,6 +2070,50 @@ whole retained window, not just the `--limit` page, renders one
 `handoff_trigger=`/`handoff_lane=`/`handoff_target=` text line per
 cell before the outcome rows, and stays empty when no retained
 outcome's standing advisory recorded a handoff verdict.
+The report's `empty_classes` block is the same rollup for the
+finish row's recorded empty-diff classification: `foldEmptyClassOutcomes`
+(`src/core/router/empty-class-outcomes.ts`) tallies every
+retained-window outcome per recorded `empty_class` — an outcome
+joins a cell when `empty_class` is non-null — reporting jobs,
+resolved, held and reverted merges, the held-merge rate, CI
+first-pass rate, mean `cost_usd` and mean `wall_s` figures and the
+recorded empty-finish verdict, each over its own stated
+denominator. The class is dispatchd's own `classify_empty` verdict
+on the run's measured empty diff (`launch_precheck.py`, mirrored
+in the outcome fold): `no_diff` is a clean exit that produced
+nothing publishable — a healthy no-op such as research or
+already-done work; `error` is a nonzero exit or a classified pool
+error — the lane-penalizing infrastructure share the dispatcher's
+own 24h `empty_error_rate` rollup counts; `unknown` means no exit
+status was recorded — a possible capture gap, never blamed on the
+prompt. The vocabulary is closed at those three labels —
+unrecognized spellings are skipped by the outcome fold, never
+recorded raw — and like `failure_class` the newest row carrying a
+recognized value wins, so the standing class is episode evidence:
+a job classified `error` that retried into a merge still tallies,
+`merge_rate` carrying the classified-episode cohort's realized
+yield. This is the classifier verdict no other surface shows: the
+per-job `empty_class=` label answers one job at a time, the
+weight fold's `unknown_empty_classes` diagnostic tallies classes
+only inside its unknown-outcome cohort to explain unresolved jobs
+rather than score the classifier, the sibling `empty_tags` block
+covers the fleet's post-hoc WHY diagnosis — a different evidence
+class with its own coverage gaps — and the dispatcher's per-lane
+24h rollup counts the `error` share without joining outcomes — so
+which recorded empty classes precede held merges and first-pass
+CI, which precede work that never resolves or still finishes
+empty, and whether the `error` share actually carries worse
+outcomes than the healthy `no_diff` no-ops or hides inside the
+`unknown` capture gaps had no aggregate answer. Cells sort by
+jobs descending then class and cap at
+`EMPTY_CLASS_OUTCOMES_MAX_CELLS` (8); the block covers the whole
+retained window, not just the `--limit` page, renders one
+`empty_class=` text line per cell before the outcome rows, and
+stays empty when no retained outcome carried a recorded
+classification — including finishes that produced a diff,
+pre-field rows and evidence that aged out of the tail, whose
+untallied remainder is the no-recorded-classification cohort,
+never guessed onto a class.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the

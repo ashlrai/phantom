@@ -1592,6 +1592,7 @@
 /test/router-decision-reader-recovery-646s.test.ts @masonwyatt23
 /test/router-defer-outcomes.test.ts @masonwyatt23
 /test/router-diff-size-outcomes.test.ts @masonwyatt23
+/test/router-empty-class-outcomes.test.ts @masonwyatt23
 /test/router-empty-tag-outcomes.test.ts @masonwyatt23
 /test/router-eval-dataset.test.ts @masonwyatt23
 /test/router-eval-harness.test.ts @masonwyatt23
