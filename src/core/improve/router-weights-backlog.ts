@@ -254,6 +254,7 @@ function evidenceText(e: RouterWeightEvidence): string {
 function resolutionText(set: RouterWeightProposalSet, read: RouterOutcomeRead): string {
   const parts = [
     `empty=${set.unknown_empty}`,
+    `diff=${set.unknown_diff}`,
     `nonzero_exit=${set.unknown_nonzero_exit}`,
     `skipped=${set.unknown_skipped}`,
     `deferred=${set.unknown_deferred}`,

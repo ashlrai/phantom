@@ -1104,8 +1104,70 @@ describe('unknown-outcome resolution', () => {
       ],
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('unknown resolution: empty=3 nonzero_exit=5 skipped=0 deferred=0 noop=0 handoffs=0 provider_walls=0 node_outcomes=0 publish_verdicts=0 launch_failures=0 unresolved=4');
+    expect(out).toContain('unknown resolution: empty=3 diff=0 nonzero_exit=5 skipped=0 deferred=0 noop=0 handoffs=0 provider_walls=0 node_outcomes=0 publish_verdicts=0 launch_failures=0 unresolved=4');
     expect(out).toContain('failure_classes=quota:3,authentication:1');
+  });
+
+  it('counts recorded nonzero diffs inside the unknown cohort without resolving them', async () => {
+    // The positive side of the same finish verdict `unknown_empty`
+    // counts: `empty: false` is the measured nonzero-diff answer, and a
+    // positive recorded diff_files/diff_lines is the same measurement's
+    // size evidence where the boolean stayed unrecorded (the fields
+    // join independently newest-explicit-wins). A job carrying one
+    // produced publishable work — its missing merge verdict is awaiting
+    // the publish/merge pipeline's recorded answer, so it stays in
+    // unknown_unresolved however the tally reads. A recorded zero size,
+    // the empty:true verdict and an unmeasured job never count.
+    writeLedger([
+      ...merged(20),
+      // A known-cohort job's diff evidence never joins the unknown tally.
+      event('synthetic-known-diff', 'alpha', 'code', 'MERGED', { empty: false, exit_code: 0 }),
+      // The measured nonzero-diff verdict itself.
+      finishRow('synthetic-unq-diff-flag', { empty: false, exit_code: 0 }),
+      // The size fields where the boolean stayed unrecorded.
+      finishRow('synthetic-unq-diff-files', { diff_files: 4, exit_code: 0 }),
+      finishRow('synthetic-unq-diff-lines', { diff_lines: 120, exit_code: 0 }),
+      // A later finish row's explicit empty:false supersedes an earlier
+      // empty:true on the same job — the standing verdict counts once.
+      finishRow('synthetic-unq-diff-flip', { empty: true, exit_code: 0 }),
+      finishRow('synthetic-unq-diff-flip', { empty: false, exit_code: 0 }),
+      // Recorded evidence that is not a diff: a zero size with no
+      // boolean, and the negative verdict itself.
+      finishRow('synthetic-unq-diff-zero', { diff_files: 0, diff_lines: 0, exit_code: 0 }),
+      finishRow('synthetic-unq-empty', { empty: true, exit_code: 0 }),
+      // A job with no finish signal stays untallied.
+      event('synthetic-unq-open', 'alpha', 'code', 'VERIFIED'),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report).toMatchObject({
+      known_outcomes: 21, unknown_outcomes: 7,
+      unknown_empty: 1, unknown_nonzero_exit: 0, unknown_diff: 4,
+      // The empty finish is explained by its own verdict; every other
+      // job produced work or recorded nothing — all six stay unresolved.
+      unknown_unresolved: 6,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('empty=1 diff=4 nonzero_exit=0');
+  });
+
+  it('keeps the diff tally real whenever the jobs read succeeded and null when it did not', async () => {
+    // The diff verdict is jobs-ledger evidence like empty and
+    // nonzero_exit — no side-ledger join — so a readable ledger with no
+    // diff rows reports a real zero, while an unreadable one reports
+    // null, never an empty measurement claiming no diffs were recorded.
+    writeLedger(merged(20));
+    const { report } = await runJson();
+    expect(report).toMatchObject({
+      unknown_diff: 0, unknown_unresolved: 0,
+    });
+
+    rmSync(ledgerPath());
+    const missing = await runJson();
+    expect(missing.code).toBe(1);
+    expect(missing.report).toMatchObject({
+      unknown_diff: null, unknown_unresolved: null,
+    });
   });
 
   it('tallies failure_reason and pool_error labels the same way as failure_class', async () => {
@@ -1247,7 +1309,7 @@ describe('unknown-outcome resolution', () => {
     expect(code).toBe(1);
     expect(report).toMatchObject({
       status: 'unavailable',
-      unknown_empty: null, unknown_nonzero_exit: null, unknown_failure_classes: null,
+      unknown_empty: null, unknown_nonzero_exit: null, unknown_diff: null, unknown_failure_classes: null,
       unknown_empty_classes: null, unknown_task_outcomes: null,
       unknown_skipped: null, unknown_skip_reasons: null, unknown_empty_tags: null,
       unknown_deferred: null, unknown_defer_reasons: null,

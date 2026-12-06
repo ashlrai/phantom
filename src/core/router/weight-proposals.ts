@@ -508,6 +508,23 @@ export interface RouterWeightProposalSet {
    */
   unknown_empty: number;
   unknown_nonzero_exit: number;
+  /**
+   * Jobs inside the unknown cohort whose recorded finish evidence
+   * measured a nonzero diff — the positive side of the same `empty`
+   * verdict `unknown_empty` counts: `empty === false` on the standing
+   * finish row, or a positive recorded `diff_files`/`diff_lines` where
+   * the boolean stayed unrecorded (the fields join independently
+   * newest-explicit-wins, so a producer that writes the size without
+   * the flag still counts). These jobs produced publishable work, so
+   * their missing merge verdict reads as awaiting the publish/merge
+   * pipeline's recorded verdict — legitimately pending or lost — not
+   * as a run that produced nothing. Diagnostic context only: a
+   * produced diff never explains the missing merge verdict, so these
+   * jobs stay in `unknown_unresolved` however the tally reads. Reads
+   * jobs-ledger rows only, so the count is real whenever the jobs
+   * read succeeded.
+   */
+  unknown_diff: number;
   unknown_failure_classes: { failure_class: string; jobs: number }[];
   unknown_empty_classes: { empty_class: string; jobs: number }[];
   unknown_task_outcomes: { task_outcome: string; jobs: number }[];
@@ -1074,7 +1091,7 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
 
   const groups = new Map<string, { work_class: string; lane: string; known: number; merged: number; reverted: number; tally: WeightEvidenceTally }>();
   let known = 0, unknown = 0, unclassified = 0;
-  let unknownEmpty = 0, unknownNonzeroExit = 0, unknownUnresolved = 0;
+  let unknownEmpty = 0, unknownNonzeroExit = 0, unknownDiff = 0, unknownUnresolved = 0;
   const failureClasses = new Map<string, number>();
   const emptyClasses = new Map<string, number>();
   const taskOutcomes = new Map<string, number>();
@@ -1154,6 +1171,17 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
       // cleanly awaiting a verdict or is still in flight.
       const empty = o.empty === true;
       const nonzeroExit = o.exit_code !== null && o.exit_code !== 0;
+      // The positive side of the same finish verdict: `empty === false`
+      // is the measured nonzero-diff answer, and a positive recorded
+      // diff_files/diff_lines is the same measurement's size evidence
+      // for a producer that wrote the size without the boolean. A job
+      // carrying either produced publishable work, so its missing
+      // merge verdict is awaiting the publish/merge pipeline's
+      // recorded verdict — it never explains the verdict away, so the
+      // job stays in unknown_unresolved however this reads.
+      const diff = o.empty === false
+        || (o.diff_files !== null && o.diff_files > 0)
+        || (o.diff_lines !== null && o.diff_lines > 0);
       const requeued = o.task_outcome !== null && TASK_OUTCOME_RETRY.has(o.task_outcome);
       const declined = o.skipped === true;
       const deferred = o.deferred === true;
@@ -1161,6 +1189,7 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
       const publishExplains = o.publish_class !== null && publishVerdictExplains(o.publish_class);
       if (empty) unknownEmpty++;
       if (nonzeroExit) unknownNonzeroExit++;
+      if (diff) unknownDiff++;
       if (o.failure_class !== null) failureClasses.set(o.failure_class, (failureClasses.get(o.failure_class) ?? 0) + 1);
       if (o.empty_class !== null) emptyClasses.set(o.empty_class, (emptyClasses.get(o.empty_class) ?? 0) + 1);
       if (o.task_outcome !== null) taskOutcomes.set(o.task_outcome, (taskOutcomes.get(o.task_outcome) ?? 0) + 1);
@@ -1548,6 +1577,7 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   const topRepos = topJobs(repos, 'repo', MAX_REPOS);
   return { proposals, known_outcomes: known, unknown_outcomes: unknown, unclassified_outcomes: unclassified,
     unknown_empty: unknownEmpty, unknown_nonzero_exit: unknownNonzeroExit,
+    unknown_diff: unknownDiff,
     unknown_failure_classes: topFailureClasses, unknown_empty_classes: topEmptyClasses,
     unknown_task_outcomes: topTaskOutcomes, unknown_skipped: unknownSkipped,
     unknown_skip_reasons: topSkipReasons, unknown_empty_tags: topEmptyTags,
@@ -1714,6 +1744,12 @@ export interface RouterWeightProposalReport {
    */
   unknown_empty: number | null;
   unknown_nonzero_exit: number | null;
+  /**
+   * Jobs inside the unknown cohort whose recorded finish evidence
+   * measured a nonzero diff — see RouterWeightProposalSet. Null when
+   * the ledger was not read; 0 is a real measurement.
+   */
+  unknown_diff: number | null;
   /** Top recorded failure classifications inside the unknown cohort, by jobs — finish-row labels or dead-launch give_up reasons; empty when none recorded. */
   unknown_failure_classes: { failure_class: string; jobs: number }[] | null;
   /**
@@ -2114,7 +2150,8 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
     bounds };
   if (read.state !== 'read') {
     return { ...head, status: 'unavailable', known_outcomes: null, unknown_outcomes: null, unclassified_outcomes: null,
-      unknown_empty: null, unknown_nonzero_exit: null, unknown_failure_classes: null, unknown_empty_classes: null,
+      unknown_empty: null, unknown_nonzero_exit: null, unknown_diff: null,
+      unknown_failure_classes: null, unknown_empty_classes: null,
       unknown_task_outcomes: null, unknown_skipped: null, unknown_skip_reasons: null, unknown_empty_tags: null,
       unknown_deferred: null, unknown_defer_reasons: null, unknown_noop: null,
       unknown_noop_reasons: null, unknown_market_reasons: null,
@@ -2141,6 +2178,7 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
   return { ...head, status, known_outcomes: set.known_outcomes, unknown_outcomes: set.unknown_outcomes,
     unclassified_outcomes: set.unclassified_outcomes,
     unknown_empty: set.unknown_empty, unknown_nonzero_exit: set.unknown_nonzero_exit,
+    unknown_diff: set.unknown_diff,
     unknown_failure_classes: set.unknown_failure_classes, unknown_empty_classes: set.unknown_empty_classes,
     unknown_task_outcomes: set.unknown_task_outcomes, unknown_skipped: set.unknown_skipped,
     unknown_skip_reasons: set.unknown_skip_reasons,
