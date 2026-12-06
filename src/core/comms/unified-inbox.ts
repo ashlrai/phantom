@@ -899,6 +899,40 @@
  *               and sizes unknown, so the listed rows are a floor) is
  *               'degraded'. Act: `phm fleet stranded`, `phm fleet
  *               republish`, `phm fleet kept-worktrees`.
+ *   stranded-branches  finished jobs whose publish pushed
+ *               `codex-bridge/<job>` and then aborted before a pull
+ *               request opened — the same `readStrandedBranches` fold
+ *               `phm jobs stranded` and the hourly digest's
+ *               `strandedDigestLine` serve, over every
+ *               `<runsDir>/*.publish` log (bounded, symlink-safe reads),
+ *               so this source and those surfaces can never disagree.
+ *               The stranded-work source above only sees kept worktrees:
+ *               a job whose worktree was reaped — or that never had one —
+ *               still has its pushed branch on record here, PR-less and
+ *               invisible everywhere else. Each stranded row lists once
+ *               as a warn `stranded-branch` naming the job id, repo,
+ *               branch, abort reason, log age and changed-file count
+ *               (each `unknown` when the log kept none) with the
+ *               fold's own next step in the detail, `since` the publish
+ *               log's recorded age and `expiresAt` null: a stranded
+ *               branch waits for a recovery row or a manual PR, never a
+ *               guessed deadline; the job id is the item's own
+ *               citation, so `--job` matches. A job the stranded-work
+ *               source already accounts for — listed as
+ *               `stranded-worktree` or evaluated and suppressed as
+ *               recovered/already-on-main — never lists twice; the
+ *               branch read itself keeps no window, matching `phm jobs
+ *               stranded`'s default, so a kept-worktree job stranded
+ *               before that source's days window still surfaces here.
+ *               `phm jobs stranded`'s own verdicts apply — a runs dir
+ *               that cannot be listed is 'missing' (verified-absent:
+ *               no publish log can exist), any other read failure
+ *               'unavailable' — the stranded set is unknown, never an
+ *               empty list passed off as fact — and a report whose own
+ *               status is 'unknown' (some publish log unreadable, those
+ *               jobs named in `unreadable`) is 'degraded' with `pending`
+ *               the listed rows as a floor. Act: `phm jobs stranded`,
+ *               `phm jobs stranded --requeue --apply`.
  *   dispatch-stuck  queued jobs dispatch keeps refusing or failing —
  *               the same `findStuckJobs`/`readDispatchStuckJobs` fold
  *               `phm fleet stuck` and the `fleet.stuck.v1` row of `phm
@@ -1261,6 +1295,7 @@ import { readStuckQueue, type StuckJob } from '../queue/stuck.js';
 import { readStuckJobs, type StuckJob as RunningStuckJob, type StuckJobsReport } from '../fleet/running-stuck.js';
 import { readStuckFixes, type StuckFixRow } from '../fleet/stuck-fixes.js';
 import { readStrandedWork, type StrandedItem } from '../fleet/stranded-work.js';
+import { readStrandedBranches, type StrandedBranch } from '../fleet/stranded-branches.js';
 import { readDispatchStuckJobs, type DispatchStuckRead } from '../fleet/dispatch-stuck.js';
 import type { StuckJob as DispatchStuckJob } from '../fleet/stuck-jobs.js';
 import { isDependencyParkedReason, readFleetQueue, type FleetQueueV1, type ParkedGroup, type ParkedMetDep, type ParkedUnmetDep } from '../fleet/runs-parked-queue.js';
@@ -1303,7 +1338,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked',
-  'stuck-fixes', 'stranded-work', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
+  'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
   'job-control', 'fleet-live',
 ] as const;
 export type UnifiedInboxSource = (typeof UNIFIED_INBOX_SOURCES)[number];
@@ -1345,7 +1380,7 @@ export const UNIFIED_INBOX_KINDS = [
   'stuck-ghost', 'stuck-job',
   'channel-blocked', 'channel-degraded', 'channel-unknown',
   'parked-dep-waiting', 'parked-dep-stale', 'parked-group', 'stuck-fix',
-  'stranded-worktree', 'dispatch-stuck',
+  'stranded-worktree', 'stranded-branch', 'dispatch-stuck',
   'apps-recovery-retrying', 'apps-recovery-silent', 'apps-recovery-failed',
   'trail-claim', 'job-control-request',
   'owner-hold', 'quarantine', 'revert', 'owner-lane-pr',
@@ -1380,7 +1415,8 @@ export interface UnifiedInboxItem extends AttentionItem {
    * session-handoff journal's job id, a router-queue row's own READY id, a
    * jobs-stuck marker's own job id, a queue-parked row's own job id plus
    * the gate ids it names, a stuck-fix row's own job id, a
-   * stranded-work row's own job id, a trail marker's own jobId, a
+   * stranded-work row's own job id, a stranded-branches row's own job
+   * id, a trail marker's own jobId, a
    * job-control request's own job id, or a dispatch-stuck row's own job id.
    * Absent when the item names no job — unknown stays out of a
    * `--job` match rather than being guessed in.
@@ -1600,6 +1636,22 @@ export interface StuckFixesSourceRead {
 export interface StrandedWorkSourceRead {
   state: UnifiedInboxSourceState;
   items: readonly StrandedItem[];
+}
+
+/** The resolved stranded-branches read: `readStrandedBranches`'s
+ * publish-log fold mapped onto the unified source states — 'missing' a
+ * verified-absent runs dir (no publish log can exist, so no pushed
+ * branch can be stranded), 'unavailable' any other read failure (the
+ * stranded set is unknown, never an empty list), 'degraded' the fold's
+ * own 'unknown' status (some publish log could not be read — the listed
+ * branches are a floor), 'healthy' the full read. `branches` stays the
+ * projection's own stranded rows — recovered rows excluded by the fold
+ * itself — so the item builder, not the seam, decides which rows list as
+ * pending; it stays empty whenever the state is 'missing'/
+ * 'unavailable'. */
+export interface StrandedBranchesSourceRead {
+  state: UnifiedInboxSourceState;
+  branches: readonly StrandedBranch[];
 }
 
 /** The resolved dispatch-stuck read: `readDispatchStuckJobs`'s
@@ -1851,6 +1903,11 @@ export interface UnifiedInboxOptions {
    * `<runsDir>/queue/status.json`, `metrics/jobs.jsonl`, the `.publish`
    * sidecars and the queue run markers. */
   readStrandedWork?: (options: { runsDir?: string; now?: () => number }) => Promise<StrandedWorkSourceRead>;
+  /** Stranded-branches seam; default scans `<runsDir>/*.publish` through
+   * `readStrandedBranches` — the same fold `phm jobs stranded` and the
+   * hourly digest's `strandedDigestLine` serve, covering pushed-then-
+   * aborted branches whether or not a kept worktree still exists. */
+  readStrandedBranches?: (options: { runsDir?: string; now?: () => number }) => Promise<StrandedBranchesSourceRead>;
   /** Dispatch-stuck seam; default reads the `dispatch-events.log` tail,
    * `queue/ready.tsv` and `queue/router-queue.md` through
    * `readDispatchStuckJobs` — the same bounded read `phm fleet stuck`
@@ -5657,13 +5714,18 @@ async function readStuckFixesSource(options: { runsDir?: string; now?: () => num
  * rows are a floor) is 'degraded'.
  */
 async function strandedWorkItems(read: NonNullable<UnifiedInboxOptions['readStrandedWork']>,
-  options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[]; coveredJobs: ReadonlySet<string> }> {
   const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
   let result: StrandedWorkSourceRead;
   try { result = await read({ runsDir: dir, now: options.now }); }
-  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
-  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
-  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  catch { return { report: { state: 'unavailable', pending: null }, items: [], coveredJobs: new Set() }; }
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [], coveredJobs: new Set() };
+  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [], coveredJobs: new Set() };
+  // Every job the kept-worktree fold evaluated — emitted rows and the
+  // recovered/already-on-main rows it suppressed alike — is a job this
+  // source already has a verdict on, so the stranded-branches source
+  // below never lists the same job's pushed branch a second time.
+  const coveredJobs = new Set(result.items.map(item => item.job));
   const items = result.items
     .filter((item) => item.recovered_by === null && item.verify !== 'already_on_main')
     .map((item): Omit<UnifiedInboxItem, 'priority'> => {
@@ -5686,7 +5748,7 @@ async function strandedWorkItems(read: NonNullable<UnifiedInboxOptions['readStra
           : ['phm fleet stranded', 'phm fleet kept-worktrees'],
       };
     });
-  return { report: { state: result.state, pending: pendingCount(result.state, items.length) }, items };
+  return { report: { state: result.state, pending: pendingCount(result.state, items.length) }, items, coveredJobs };
 }
 
 /** The real stranded-work read: `readStrandedWork` on the shared runs
@@ -5713,6 +5775,91 @@ async function readStrandedWorkSource(options: { runsDir?: string; now?: () => n
     return { state: report.gaps.length > 0 ? 'degraded' : 'healthy', items: report.items };
   } catch {
     return { state: 'unavailable', items: [] };
+  }
+}
+
+/**
+ * Finished jobs whose publish pushed `codex-bridge/<job>` and then aborted
+ * before a pull request opened — the same `readStrandedBranches` fold `phm
+ * jobs stranded` and the hourly digest's `strandedDigestLine` serve, over
+ * every `<runsDir>/*.publish` log, so this source and those surfaces can
+ * never disagree. The stranded-work source only sees kept worktrees: a job
+ * whose worktree was reaped — or that never had one — still has its pushed
+ * branch on record here, PR-less and invisible to every other pending-work
+ * read. Each stranded row lists once as a warn `stranded-branch` naming
+ * the job id, repo ('repo unknown' when the log kept no pull-request
+ * hint), branch, abort reason ('unknown' when the log gave none), the
+ * log's age and changed-file count (each 'unknown' when unrecorded) with
+ * the fold's own next step in the detail — `since` the publish log's
+ * recorded age (`ageHours` is the log mtime's age at the report's
+ * 0.1-hour precision, so `since` can sit minutes off the true write;
+ * `ageHours` null leaves `since` null rather than guessing) and
+ * `expiresAt` null: a stranded branch waits for a recovery row or a
+ * manual PR, never a guessed deadline; the job id is the item's own
+ * citation, so `--job` matches. A job the stranded-work source already
+ * accounts for — listed as `stranded-worktree` or evaluated and
+ * suppressed as recovered/already-on-main — never lists twice: `coveredJobs`
+ * is that source's whole evaluated set, so a kept-worktree verdict always
+ * wins over the branch-level one. The branch read keeps no window,
+ * matching `phm jobs stranded`'s default — a kept-worktree job stranded
+ * before stranded-work's days window still surfaces here. `phm jobs
+ * stranded`'s own verdicts apply — a runs dir that cannot be listed is
+ * 'missing' (verified-absent: no publish log can exist), any other read
+ * failure 'unavailable' — the stranded set is unknown, never an empty
+ * list passed off as fact — and a report whose own status is 'unknown'
+ * (some publish log unreadable, those jobs named in `unreadable`) is
+ * 'degraded' with `pending` the listed rows as a floor.
+ */
+async function strandedBranchesItems(read: NonNullable<UnifiedInboxOptions['readStrandedBranches']>,
+  options: UnifiedInboxOptions, coveredJobs: ReadonlySet<string>): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let result: StrandedBranchesSourceRead;
+  try { result = await read({ runsDir: dir, now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const nowMs = (options.now ?? Date.now)();
+  const degraded = result.state === 'degraded'
+    ? ' · a publish log could not be read — the stranded set may be incomplete' : '';
+  const items = result.branches
+    .filter(branch => !coveredJobs.has(branch.job))
+    .map((branch): Omit<UnifiedInboxItem, 'priority'> => {
+      const age = branch.ageHours === null ? 'age unknown' : `${branch.ageHours}h old`;
+      const files = branch.filesChanged === null ? 'files changed unknown' : `${branch.filesChanged} files changed`;
+      const reason = branch.reason === 'unknown' ? 'abort reason unknown' : `aborted: ${branch.reason}`;
+      return {
+        id: `stranded-branches:${branch.job}`,
+        source: 'stranded-branches',
+        kind: 'stranded-branch',
+        severity: 'warn',
+        blocking: false,
+        title: oneLine(`Job ${branch.job} pushed ${branch.branch} but opened no PR`, TITLE_MAX),
+        detail: oneLine(`${branch.repo ?? 'repo unknown'} · ${reason} · ${age} · ${files} — ${branch.next}${degraded}`, DETAIL_MAX) || null,
+        since: branch.ageHours === null ? null : iso(nowMs - branch.ageHours * 3_600_000),
+        expiresAt: null,
+        jobIds: [branch.job],
+        act: ['phm jobs stranded', 'phm jobs stranded --requeue --apply'],
+      };
+    });
+  return { report: { state: result.state, pending: pendingCount(result.state, items.length) }, items };
+}
+
+/** The real stranded-branches read: `readStrandedBranches` on the shared
+ * runs dir — the same bounded publish-log scan `phm jobs stranded` and the
+ * hourly digest serve. The fold never throws on missing files but does
+ * throw when the runs dir itself cannot be listed: verified-absent is
+ * 'missing' (no publish log can exist, so nothing can be stranded), any
+ * other failure 'unavailable' — the stranded set is unknown, never an
+ * empty list passed off as fact; the fold's own 'unknown' status — some
+ * publish log unreadable — maps to 'degraded', the listed branches a
+ * floor. */
+async function readStrandedBranchesSource(options: { runsDir?: string; now?: () => number }): Promise<StrandedBranchesSourceRead> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  try {
+    const report = await readStrandedBranches(dir, { now: options.now?.() });
+    return { state: report.status === 'unknown' ? 'degraded' : 'healthy', branches: report.branches };
+  } catch (error) {
+    return { state: (error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'missing' : 'unavailable', branches: [] };
   }
 }
 
@@ -6767,6 +6914,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const queueParked = await queueParkedItems(options.readQueueParked ?? readQueueParkedSource, options);
   const stuckFixes = await stuckFixItems(options.readStuckFixes ?? readStuckFixesSource, options);
   const strandedWork = await strandedWorkItems(options.readStrandedWork ?? readStrandedWorkSource, options);
+  const strandedBranches = await strandedBranchesItems(options.readStrandedBranches ?? readStrandedBranchesSource, options, strandedWork.coveredJobs);
   const dispatchStuck = await dispatchStuckItems(options.readDispatchStuck ?? readDispatchStuckSource, options);
   const appsRecovery = appsRecoveryItems(options.readAppsRecovery ?? readAppsRecoverySource, options);
   const forum = await forumItems(options.readForumPending ?? readForumPendingSource, now, bus.covered.mentionWakes);
@@ -6820,6 +6968,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'queue-parked': queueParked.report,
     'stuck-fixes': stuckFixes.report,
     'stranded-work': strandedWork.report,
+    'stranded-branches': strandedBranches.report,
     'dispatch-stuck': dispatchStuck.report,
     'apps-recovery': appsRecovery.report,
     forum: forum.report,
@@ -6827,7 +6976,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'job-control': jobControl.report,
     'fleet-live': fleetLive.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };

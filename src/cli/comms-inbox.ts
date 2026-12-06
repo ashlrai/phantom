@@ -35,7 +35,10 @@ expired stigmergy trail markers (phm trail claims whose lease lapsed —
 stalled work any agent can resume or re-claim), job-control steering
 requests the dispatcher never acknowledged (phm job pause|resume|stop|move
 requests still standing at requested in queue/job-control.jsonl — an
-operator's steer nothing applied), fleet-live decisions only Mason can
+operator's steer nothing applied), finished jobs whose publish pushed
+codex-bridge/<job> and then aborted before a pull request opened —
+whether or not a kept worktree still exists (phm jobs stranded) —
+fleet-live decisions only Mason can
 clear (repo owner-holds and quarantines, fleet merges reverted in the
 last day and open owner-lane PRs — the same needsYouFrom fold the Verse
 fleet-live Needs-you drawer serves) and Slack claim notices the
@@ -64,7 +67,7 @@ in one read (--contains searches title/detail only, never the id, and
 provably name one job id — a bus or mailbox
 body's job citation, a feed job's id, a board task's fleet item or a
 delivery on a job-carrying thread, a conversation thread's jobs, a wake hint's cited job, a teammate
-task's job, a seat's node-job handoff or a feed job its bus-claim handoff key provably blocks, a peer-dispatch receipt's job, or a job-control
+task's job, a seat's node-job handoff or a feed job its bus-claim handoff key provably blocks, a peer-dispatch receipt's job, a stranded-branches row's own job id, or a job-control
 request's own job id — and --since only items whose
 recorded appearance time reaches the cutoff (15m, 2h, 1d, epoch ms or an
 ISO time; an item whose store keeps no timestamp never matches, so unknown
