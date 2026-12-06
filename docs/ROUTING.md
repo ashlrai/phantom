@@ -852,6 +852,50 @@ Cells sort by jobs descending then reason and cap at 32; the block
 covers the whole retained window, not just the `--limit` page, and
 stays empty when no retained outcome's standing verdict is a
 recorded keep-queued hold.
+The report's `task_outcomes` block is the same rollup for the batch
+member's recorded end-of-session word: `foldTaskOutcomeOutcomes`
+(`src/core/router/task-outcome-outcomes.ts`) tallies every
+retained-window outcome per recorded `task_outcome` — an outcome
+joins a cell when `task_outcome` is non-null — reporting jobs,
+resolved, held and reverted merges, the held-merge rate, CI
+first-pass rate, mean `cost_usd` and mean `wall_s` figures and the
+recorded empty-finish verdict, each rate over its own stated
+denominator. The word is dispatchd's batch reap receipt
+(`contrib/mac/batcher.py`'s closed five-word `OUTCOMES`
+vocabulary): when a shared `RQ-BATCH-*` session ends, the reap
+writes one `task_outcome` row per member — `done`/`skipped` hand
+the member's line to its own publish while
+`failed`/`deferred`/`unreported` requeue it to run solo under the
+same job id — and the outcome fold keeps the newest recognized
+word standing as `o.task_outcome`. This is the member's only
+recorded per-member productivity verdict, since batch members get
+no per-member finish row. The per-word conversion question went
+unreported until now: the per-job `task_outcome=` label answers
+one member at a time, the `areas` block nests the word counts
+inside each source-area cell, the batch-cohort comparison counts
+words per execution cohort for its retry-churn signal and
+batcher.tune consumes the done+skipped ratio inside the producer
+— so of the members recorded `done` or `skipped`, how many merged,
+passed CI first time and at what cost and wall, and of the members
+recorded `failed`, `deferred` or `unreported` and requeued to run
+solo, did the solo retry convert — and did `unreported`, the
+session's own could-not-report bucket, hide the same yield as the
+named words or mark lost work — had no aggregate answer. The word
+describes the batch session's end-of-session verdict, not the
+job's final state: a member recorded `failed` that merged on its
+solo retry still tallies under `failed`, so `merge_rate` is the
+word cohort's realized yield — evidence worth seeing, never a
+causal claim about which path produced the merge. `task_outcome`
+null — solo jobs record no `task_outcome` row, and a member whose
+receipt aged out of the retained tail reads the same — joins no
+cell: the untallied remainder is the no-recorded-word cohort,
+unbatched work plus members with no surviving receipt, never
+guessed onto a word. Cells sort by jobs descending then word and
+cap at 16 — the closed vocabulary bounds the honest cells, the cap
+only guards a pathological ledger or future vocabulary growth;
+the block covers the whole retained window, not just the
+`--limit` page, and stays empty when no retained outcome carried
+a recorded word.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
