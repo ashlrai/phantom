@@ -235,8 +235,9 @@ describe('router outcomes phase_times block', () => {
       'phase=queue_wait phase_band=secs_60_299 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=800 wait_s_mean=150 empty=0 (1 known)',
       'phase=ci_wall phase_band=secs_3600_14399 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=800 wait_s_mean=5000 empty=0 (1 known)',
     ]);
-    // Phase-time lines precede the per-job outcome rows.
-    expect(lines[lines.indexOf(blockLines[1]!) + 1]).toContain('merged=');
+    // Phase-time lines precede the per-job outcome rows (other tally blocks may render between).
+    const outcomeIdx = lines.findIndex((l) => l.includes(' merged='));
+    expect(outcomeIdx).toBeGreaterThan(lines.indexOf(blockLines[1]!));
   });
 
   it('stays empty when no retained outcome carried a recorded phase duration', () => {

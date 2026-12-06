@@ -196,8 +196,9 @@ describe('router outcomes wall_times block', () => {
       'wall_band=secs_60_299 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=150 empty=0 (1 known)',
       'wall_band=secs_3600_7199 jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=unknown cost_usd_mean=unknown wall_s_mean=5000 empty=unknown',
     ]);
-    // Wall-time lines precede the per-job outcome rows.
-    expect(lines[lines.indexOf(blockLines[1]!) + 1]).toContain('merged=');
+    // Wall-time lines precede the per-job outcome rows (other tally blocks may render between).
+    const outcomeIdx = lines.findIndex((l) => l.includes(' merged='));
+    expect(outcomeIdx).toBeGreaterThan(lines.indexOf(blockLines[1]!));
   });
 
   it('stays empty when no retained outcome carried a recorded wall time', () => {
