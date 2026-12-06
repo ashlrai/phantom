@@ -1288,12 +1288,12 @@ export function contributorCheckout(root: string | null, deps?: ContributorDepsV
 export type ContributorGitRepoVerdict = 'ok' | 'unsafe' | 'no-repo' | 'blocked' | 'unknown';
 
 /** status's checkout source-tree verdict — whether the resolved phantom
- *  checkout's working tree carries the directories the documented commands
- *  run from, the layer `checkout.deps` sits above: a present checkout with
- *  dependencies installed still dead-ends at `npm run dev`, `npx tsx
- *  src/cli/index.ts`, `npm test`, doc-facts' src/ scan and
- *  `node scripts/verify-changed.mjs` when the tree itself is partial. A
- *  sparse clone is the realistic cause — `git clone --sparse` /
+ *  checkout's working tree carries the directories and root files the
+ *  documented commands run from, the layer `checkout.deps` sits above: a
+ *  present checkout with dependencies installed still dead-ends at `npm
+ *  ci`, `npm run dev`, `npx tsx src/cli/index.ts`, `npm test`, doc-facts'
+ *  src/ scan and `node scripts/verify-changed.mjs` when the tree itself is
+ *  partial. A sparse clone is the realistic cause — `git clone --sparse` /
  *  `git sparse-checkout set` materialize only the paths the patterns name,
  *  the pattern examples/first-verified-change's README teaches for the
  *  sample, so a contributor who follows that lead and then works in the
@@ -1302,8 +1302,12 @@ export type ContributorGitRepoVerdict = 'ok' | 'unsafe' | 'no-repo' | 'blocked' 
  *  and a nextStep that still cannot run a single documented command:
  *  `npm ci` installs node_modules but cannot produce the src/, test/,
  *  scripts/, docs/, site/ and queue/ directories the commands actually
- *  execute. 'complete' means the required
- *  directories are all present; 'sparse' means one is absent AND
+ *  execute, and non-cone sparse patterns or partial copies can drop a
+ *  required root file — package.json, package-lock.json, tsconfig.json,
+ *  the vitest configs, eslint.config.js or .mcp.json — while keeping
+ *  every directory, dead-ending `npm ci`, `npm test` or verify-changed's
+ *  typecheck/lint/doc-facts legs just the same. 'complete' means the
+ *  required entries are all present; 'sparse' means one is absent AND
  *  `git sparse-checkout list` proves sparse-checkout is active — the fix
  *  is `git sparse-checkout disable` inside the checkout, which
  *  materializes the full tree; 'partial' means one is absent and
@@ -1663,7 +1667,7 @@ export interface ContributorBlocker {
  *  the github.com route is the clone step's network half, the checkout is
  *  the tree the whole flow runs in, git's access to that tree is what
  *  `git remote add` and `git switch` need, the source tree's completeness
- *  is the directories those commands actually run from, the registry route
+ *  is the entries those commands actually run from, the registry route
  *  is the same install step's network half, its deps are what `npm
  *  test`/`npm run dev` need, the api.github.com route is the host gh's own
  *  verification, gh sign-in, its credential's repo scope and the fork are
@@ -1727,16 +1731,16 @@ function contributorOrderedFixes(v: ContributorReadiness): ContributorBlocker[] 
     fixes.push({ verdict: 'npmRegistry', fix: 'Restore the route to the npm registry — `npm ci`, `npm install -g` and `npx` fail the same way the status read did; check the network, proxy, SSL-inspection settings and any registry override (`.npmrc`, `npm_config_registry`), then re-run status.' });
   }
   // The tree verdict leads the deps verdict it gates: `npm ci` installs
-  // node_modules but cannot produce the directories a partial
+  // node_modules but cannot produce the entries a partial
   // checkout never materialized, so naming "run npm ci" on a sparse or
   // incomplete tree prescribes a fix that leaves every documented command
   // still unable to run. 'sparse' names the materialize fix outright;
   // 'partial' covers the causes sparse-checkout cannot explain.
   if (v.tree === 'sparse') {
-    fixes.push({ verdict: 'tree', fix: 'Materialize the full tree — this checkout is a sparse clone missing directories the documented commands run from; inside it run `git sparse-checkout disable` (or re-clone without `--sparse`), then `npm ci`.' });
+    fixes.push({ verdict: 'tree', fix: 'Materialize the full tree — this checkout is a sparse clone missing entries the documented commands run from; inside it run `git sparse-checkout disable` (or re-clone without `--sparse`), then `npm ci`.' });
   }
   if (v.tree === 'partial') {
-    fixes.push({ verdict: 'tree', fix: 'Restore the checkout\'s source tree — directories the documented commands run from are absent and sparse-checkout does not explain it (a tarball, copied directory or deleted files); re-clone `git clone https://github.com/ashlrai/phantom.git` or restore the missing directories, then `npm ci`.' });
+    fixes.push({ verdict: 'tree', fix: 'Restore the checkout\'s source tree — entries the documented commands run from are absent and sparse-checkout does not explain it (a tarball, copied directory or deleted files); re-clone `git clone https://github.com/ashlrai/phantom.git` or restore the missing entries, then `npm ci`.' });
   }
   if (v.checkout?.present === true && v.checkout.deps === 'missing') {
     fixes.push({ verdict: 'deps', fix: 'Run `npm ci` inside the checkout — dependencies are not installed, so `npm test`, `npm run dev` and `npx tsx` cannot resolve packages yet.' });

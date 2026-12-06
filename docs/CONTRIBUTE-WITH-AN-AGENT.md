@@ -711,14 +711,18 @@ dubious ownership" refusal container and multi-user filesystems raise
 and names the scoped `git config --global --add safe.directory
 <path>` fix in text, `no-repo` a checkout tree with no `.git`),
 `tree` (whether the checkout's working tree carries the `src/`,
-`test/`, `scripts/`, `docs/`, `site/` and `queue/` directories the
-documented commands run from —
+`test/`, `scripts/`, `docs/`, `site/` and `queue/` directories plus the
+root files the documented commands cannot run without —
+`package.json`, `package-lock.json`, `tsconfig.json`,
+`vitest.config.ts`, `vitest.config.mock-compat.ts`,
+`eslint.config.js` and `.mcp.json` —
 the layer `checkout.deps` sits above, since a sparse or partial clone
-installs dependencies fine but still dead-ends at `npm run dev`/`npx
-tsx`, `npm test` and `node scripts/verify-changed.mjs` — `complete`,
+installs dependencies fine but still dead-ends at `npm ci`,
+`npm run dev`/`npx tsx`, `npm test` and
+`node scripts/verify-changed.mjs` — `complete`,
 `sparse`, `partial` or `unknown`, emitted only beside a present
 checkout whose `gitRepo` reads `ok`; `sparse` means a required
-directory is absent and `git sparse-checkout list` proves
+entry is absent and `git sparse-checkout list` proves
 sparse-checkout active, naming the `git sparse-checkout disable` fix
 in text, `partial` means one is absent and sparse-checkout does not
 explain it — a tarball, copied directory or deleted files — naming
