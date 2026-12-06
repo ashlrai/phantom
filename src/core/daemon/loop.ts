@@ -8375,7 +8375,11 @@ export async function tick(
             beginQueueExecution();
             return runBestOfN(item, routingCfg, {
               n: bestOfN, engine: backend, model: selectedModel,
-              ...(outcomeDispatch ? { goal } : {}),
+              // Every dispatch path runs the same guided producer prompt —
+              // buildItemGoal's contract plus playbook/knowledge/skill
+              // guidance. Without it candidates fell back to runBestOfN's
+              // bare title+detail goalFor and lost all of it.
+              goal,
               ...(standingSeatId ? { seatId: standingSeatId } : {}),
               ...(selectedGrokAdmission ? { selectedGrokAdmission } : {}),
               ...(selectedDevinAdmission ? { selectedDevinAdmission } : {}),
