@@ -128,7 +128,12 @@ advancing cursors; policy-rejected pending records are terminal. A full ledger
 refuses new shares, never evicts old idempotency records. Pause/KILL can leave
 pending work blocked until recovery or Bus expiry. An inbox acknowledgment is
 not proof of shared-chat delivery. Accepted ledger evidence establishes local
-Bus append, not recipient consumption, execution or remote delivery.
+Bus append, not recipient consumption, execution or remote delivery. A receipt
+still `pending` — its bus append outcome unproven — lists in `phm comms inbox`
+as the `owner-chat` source's `owner-chat-pending` warn item naming the receipt
+id (the share envelope's own id, so `agents bus show <id>` proves whether the
+post landed); the ledger stores no share text, so the item carries ids, the
+recipient count and stamps only.
 
 Supported agent inbox reads enforce the accepted recipient snapshot, so joining
 later does not expose retained owner shares. Raw local Bus files and owner-only
