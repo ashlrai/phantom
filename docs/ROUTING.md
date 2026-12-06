@@ -2274,6 +2274,75 @@ covers the whole retained window, not just the `--limit`
 page, renders one `lane_override=` text line per cell before
 the outcome rows, and stays empty when no retained outcome's
 newest claim recorded a lane override.
+The report's `usage_provenance` block is the same rollup for
+the finish row's recorded usage provenance labels:
+`foldUsageProvenanceOutcomes`
+(`src/core/router/usage-provenance-outcomes.ts`) tallies every
+retained-window outcome per recorded (kind, label) pair —
+`source` cells over the recorded `usage_source` measurement
+path and `missing` cells over the recorded `usage_missing`
+capture-gap reason — reporting jobs, the `paired` count of
+outcomes whose sibling provenance field is also recorded (the
+consulted-but-incomplete capture cohort), the `tokens_known`
+count of outcomes carrying a recorded token total, resolved,
+held and reverted merges, the held-merge rate, CI first-pass
+rate, mean `cost_usd` and mean `wall_s` figures and the
+recorded empty-finish verdict, each over its own stated
+denominator. dispatchd's `job_usage` stamps every finish row
+with the measurement path that supplied the usage block and,
+when the token total stayed unknowable, the capture-gap reason
+(contrib/mac/dispatchd.py): `usage_source` names the path —
+`devin-sessions-db` (the CLI's own sessions database),
+`claude-result-json` (the type=result row's usage block) or
+`tokens-line` (the 'tokens used' log line) — and
+`usage_missing` names why usage stayed unknowable —
+`devin-session-db-missing`, `devin-session-db-unreadable`,
+`devin-no-session-for-worktree`, `devin-usage-incomplete`,
+`devin-usage-not-reported`, `claude-usage-incomplete`,
+`claude-result-not-in-log` or `tokens-line-not-in-log` — and
+the outcome fold keeps the newest explicit bounded label for
+each field like the other finish fields. The two labels are
+complementary halves of one capture record: a path that
+delivered a token total records `usage_source` with
+`usage_missing` null; a path consulted but unable to total
+tokens records both; and a finish whose usage stayed wholly
+unmeasured records only `usage_missing`. An outcome joins one
+cell per recorded field — up to two cells when both labels
+stand — and outcomes carrying neither join no cell: the
+untallied remainder is the no-provenance-recorded cohort
+(never finished with a usage block, batch members whose
+session aggregate carries no per-member labels, pre-field
+rows and evidence that aged out of the tail), never guessed
+onto a label. Until now the labels reached only the per-job
+outcome row, the weight fold's outcome-free
+`usage_missing`/`usage_sources` top-label diagnostics — job
+counts per recorded label across every folded outcome, never
+joined to merge, CI, cost or wall evidence — and the
+`costs`/`token_mix` blocks' figure means, so which recorded
+measurement paths and which recorded capture-gap reasons
+precede held merges and first-pass CI at what cost and wall,
+and which precede work that never resolves or still finishes
+empty, had no aggregate answer. `tokens_known` reports what
+the ledger actually holds rather than the producer contract's
+assumption — a `missing` cell reads 0 by contract but the
+count reports the recorded figure, and a `source` cell's
+count shows how often the path delivered a token total
+versus only partial figures (the devin path can still record
+`acus` when tokens stay unknowable). The label describes the
+job's newest recorded finish provenance — a job whose usage
+came through `tokens-line` and then merged still tallies —
+so `merge_rate` is the recorded-provenance cohort's realized
+yield, correlation never a causal claim that the capture
+path produced the outcome. The producer's vocabulary is
+closed today but the fold records whatever bounded label a
+producer wrote, so cells are not restricted to a closed
+list. Cells sort by jobs descending, then kind (`missing`
+before `source`), then label and cap at
+`USAGE_PROVENANCE_OUTCOMES_MAX_CELLS` (32); the block covers
+the whole retained window, not just the `--limit` page,
+renders one `usage_kind=`/`usage_label=` text line pair per
+cell before the outcome rows, and stays empty when no
+retained outcome carried a recorded usage provenance label.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the

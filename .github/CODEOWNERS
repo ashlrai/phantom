@@ -1641,6 +1641,7 @@
 /test/router-token-mix-outcomes.test.ts @masonwyatt23
 /test/router-typed-decisions.test.ts @masonwyatt23
 /test/router-typing.test.ts @masonwyatt23
+/test/router-usage-provenance-outcomes.test.ts @masonwyatt23
 /test/router-wall-time-outcomes.test.ts @masonwyatt23
 /test/router-weight-proposals-recovery-634s.test.ts @masonwyatt23
 /test/router-work-class-outcomes.test.ts @masonwyatt23
