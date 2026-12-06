@@ -33,6 +33,7 @@ function setup(at = 1_000): UnifiedBusStatusOptions & { clock: { now: number }; 
   return { root: join(base, 'fleet'), runsRoot: join(base, 'runs'), now: () => clock.now, clock,
     seats: { home: join(base, 'seat-home') },
     forum: { root: join(base, 'forum') },
+    subagents: { dir: join(base, 'subagents') },
     // The fleet coordination ledger never derives from `root` — its own
     // locator or this override — so every test gets a per-test ledger path
     // instead of sharing the worker home's default one.
@@ -73,6 +74,9 @@ describe('readUnifiedBusStatus', () => {
     // A verifiably absent forum store holds no posts, threads, channels or
     // wake rows: 0 is the real count.
     expect(status.forum).toEqual({ source: 'missing', posts: 0, threads: 0, channels: 0, wakes: 0 });
+    // A verifiably absent subagent store holds no records: 0 is proven.
+    expect(status.subagents).toEqual({ source: 'missing', records: 0, unsettled: 0,
+      unreadable: 0, truncated: false });
     // A verifiably absent dispatch journal holds no receipts: 0 is proven.
     expect(status.peerDispatch).toEqual({ source: 'missing', receipts: 0, unpublished: 0 });
     // A verifiably absent coordination ledger holds no live rows: 0 is proven.
@@ -647,6 +651,89 @@ describe('forum section', () => {
     options.forum = { root: 'relative/forum' };
     expect(readUnifiedBusStatus(options).forum)
       .toEqual({ source: 'unavailable', posts: null, threads: null, channels: null, wakes: null });
+  });
+});
+
+describe('subagents section', () => {
+  const storeDir = (options: UnifiedBusStatusOptions) => options.subagents!.dir!;
+  const recordId = (c: string) => `sa-${c.repeat(16)}`;
+  const subagentRecord = (id: string, state: string, over: Record<string, unknown> = {}) => ({
+    schema: 'subagent.v1', id, parent_id: 'sess-parent-1', depth: 1, tier: 'work',
+    lane: null, model: null, tools_allowed: ['read'], write_scope: ['src/**'],
+    max_tokens: 1000, max_cost_class: 'included', state, result_ref: null,
+    created_at: '2026-01-01T00:00:00.000Z', reason_codes: [], task_digest: 'a'.repeat(64),
+    ...over,
+  });
+  const writeRecord = (dir: string, name: string, body: unknown) =>
+    writeFileSync(join(dir, name), typeof body === 'string' ? body : JSON.stringify(body), { mode: 0o600 });
+
+  it('reports a verified-missing store with real zeros and never creates it', () => {
+    const options = setup();
+    expect(readUnifiedBusStatus(options).subagents)
+      .toEqual({ source: 'missing', records: 0, unsettled: 0, unreadable: 0, truncated: false });
+    expect(existsSync(storeDir(options))).toBe(false);
+  });
+
+  it('counts retained records and the unsettled subset across every state', () => {
+    const options = setup();
+    const dir = storeDir(options);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // Non-record names are definitionally not records — the same rule the
+    // inbox scan applies — so they never count toward records or unreadable.
+    writeRecord(dir, 'notes.txt', 'not a record');
+    writeRecord(dir, 'sa-nothex.json', '{}');
+    writeRecord(dir, '.sa-hidden.json', '{}');
+    const states = ['planned', 'held', 'running', 'completed', 'failed', 'refused'];
+    states.forEach((state, i) => writeRecord(dir, `${recordId(String(i))}.json`, subagentRecord(recordId(String(i)), state)));
+
+    const status = readUnifiedBusStatus(options);
+    expect(status.subagents).toEqual({ source: 'available', records: 6, unsettled: 3,
+      unreadable: 0, truncated: false });
+    // The probe stays read-only and isolated: the bus store still reports missing.
+    expect(status.store.source).toBe('missing');
+  });
+
+  it('counts a record-pattern file that fails validation as unreadable, never a record', () => {
+    const options = setup();
+    const dir = storeDir(options);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeRecord(dir, `${recordId('a')}.json`, subagentRecord(recordId('a'), 'held'));
+    // Torn JSON, a schema violation and an id that does not match the
+    // filename are all unreadable evidence — the same failures the inbox
+    // scan counts — never silently dropped or counted as records.
+    writeRecord(dir, `${recordId('b')}.json`, '{not json');
+    writeRecord(dir, `${recordId('c')}.json`, subagentRecord(recordId('c'), 'planned', { depth: 0 }));
+    writeRecord(dir, `${recordId('d')}.json`, subagentRecord(recordId('e'), 'running'));
+
+    expect(readUnifiedBusStatus(options).subagents)
+      .toEqual({ source: 'available', records: 1, unsettled: 1, unreadable: 3, truncated: false });
+  });
+
+  it('reports an unsafe store path as unavailable with every count null', () => {
+    const options = setup();
+    // A regular file where the store directory belongs fails the
+    // private-storage gate — the record set is unknown, never an empty list.
+    writeFileSync(storeDir(options), 'not a directory', { mode: 0o600 });
+    expect(readUnifiedBusStatus(options).subagents)
+      .toEqual({ source: 'unavailable', records: null, unsettled: null, unreadable: null, truncated: null });
+    expect(readUnifiedBusStatus(options).store.source).toBe('missing');
+  });
+
+  it('marks the counts a floor when the bounded scan stops early', () => {
+    const options = setup();
+    const dir = storeDir(options);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // One record past the 500-file bound: the scan covers the first 500 in
+    // name order and reports truncated rather than a complete count.
+    for (let i = 0; i < 501; i += 1) {
+      const id = `sa-${i.toString(16).padStart(16, '0')}`;
+      writeRecord(dir, `${id}.json`, subagentRecord(id, 'planned'));
+    }
+    const status = readUnifiedBusStatus(options);
+    expect(status.subagents.source).toBe('available');
+    expect(status.subagents.records).toBe(500);
+    expect(status.subagents.unsettled).toBe(500);
+    expect(status.subagents.truncated).toBe(true);
   });
 });
 
@@ -1658,6 +1745,10 @@ describe('phm agents bus status', () => {
     expect(json.fleetCoordination).toEqual({ source: 'missing', messages: 0, proposals: 0, returns: 0 });
     // The org store resolves under the same isolated runs home — absent too.
     expect(json.orgOutbox).toEqual({ source: 'missing', pending: 0 });
+    // The subagent store resolves under the worker home the same way —
+    // the CLI forwards no override, so only the section's honest shape is
+    // asserted here; the describe block above pins every state.
+    expect(json.subagents.source).toMatch(/^(missing|available|unavailable)$/);
     expect(json.channels).toEqual({ source: 'available', adapters: [
       { id: 'bus', adapterRegistered: true, healthy: true },
       { id: 'slack', adapterRegistered: false, healthy: 'unknown' },
@@ -1692,6 +1783,7 @@ describe('phm agents bus status', () => {
     expect(lines.join('\n')).toContain('sessionHandoffs missing journals=0 open=0 awaitingFailover=0 unreadable=0 truncated=false');
     expect(lines.join('\n')).toContain('fleetCoordination missing messages=0 proposals=0 returns=0');
     expect(lines.join('\n')).toContain('orgOutbox missing pending=0');
+    expect(lines.join('\n')).toMatch(/subagents (missing|available|unavailable) records=/);
     expect(lines.join('\n')).toContain('channels bus=ok slack=no-adapter imessage=no-adapter email=no-adapter telegram=no-adapter handoff=ok');
     expect(lines.join('\n')).toContain('sendGate open kill=inactive:missing pause=clear');
     expect(lines.join('\n')).toContain('wakes missing hints=0 skipped=0 truncated=false');

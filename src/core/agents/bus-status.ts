@@ -31,9 +31,10 @@
  * unavailable or null, never zero, and the whole read never throws. Read-only:
  * takes no writer lock, writes nothing, makes no network calls and grants
  * nothing. */
-import { lstatSync } from 'node:fs';
+import { lstatSync, readdirSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
+import { z } from 'zod';
 import { inspectBusInbox, busPathMissing, scanBusInbox,
   type BusInboxInspection } from '../fleet/bus-inbox.js';
 import { inspectBusWorkClaims } from '../fleet/bus-work-claims.js';
@@ -67,6 +68,7 @@ import { inspectPeerBindings, readPeerBindings } from '../agentnet/slack-identit
 import { listSessionHandoffs } from './session-handoff.js';
 import { handoffPressure } from './session-handoff-schema.js';
 import { probeLocalWriteGate, type LocalWriteGateProbe } from './send-gate.js';
+import { readStableRegularFile } from '../util/stable-file-read.js';
 import { realHome } from '../real-home.js';
 import { orgRunsRoot } from '../org/agent-plane-reader.js';
 import { previewOrgOutbox } from '../org/agent-plane-outbox.js';
@@ -93,6 +95,13 @@ export interface UnifiedBusStatusOptions {
    * forum reads. A relative override is refused like the board's — the
    * probe never guesses a cwd-relative store. */
   forum?: { root?: string };
+  /** Subagent record store directory override for the `subagents` section —
+   * the same `subagentStoreDir` resolution the unified inbox subagents
+   * source applies; default `<home>/.ashlr/subagents` under `homedir()`,
+   * the path `phm subagent` and `fleet live-sessions` resolve — never the
+   * bus `root` override. Only the file probe runs here: record contents,
+   * parent sessions and dispatch state stay with the async subagent reads. */
+  subagents?: { dir?: string };
   /** Peer bindings path override — the same `PeerBusOptions.bindings`
    * `peers list` and every authenticated peer verb resolves; default
    * `agentnetPaths().bindings` under `realHome()`. A `root` override does
@@ -607,6 +616,35 @@ export interface UnifiedBusStatus {
      * `posts`. */
     wakes: number | null;
   };
+  /** Subagent record store (`<home>/.ashlr/subagents`, the `subagent.v1`
+   * directory `phm subagent spawn|list|result`, `fleet live-sessions` and
+   * the unified inbox `subagents` source read) behind those surfaces —
+   * the held child plans `spawn --apply` persists that no other fleet-wide
+   * read lists. The probe runs the same bounded directory scan the
+   * inbox's `readSubagentStoreSource` applies — the private-storage gate,
+   * the `sa-<16 hex>.json` name rule, per-file and cumulative byte bounds
+   * and the strict record validation — so a corrupt, public-mode or
+   * otherwise uninspectable store is named here instead of leaving status
+   * green while `phm comms inbox` reports the subagents source
+   * unavailable. Counts only, never parent ids, task digests, write
+   * scopes, models or reason codes. */
+  subagents: {
+    source: 'missing' | 'available' | 'unavailable';
+    /** Valid `subagent.v1` records retained; 0 on a verified-missing
+     * store, null when the store cannot be inspected. */
+    records: number | null;
+    /** Records still owing work — `planned`/`held` await the
+     * scoped-dispatch path, `running` awaits its result record (the same
+     * unsettled set the inbox lists); same null rule as `records`. */
+    unsettled: number | null;
+    /** Record-pattern files that failed the stable read or record
+     * validation — degraded evidence, never counted as records; same
+     * null rule. */
+    unreadable: number | null;
+    /** The bounded scan did not cover every retained record — the counts
+     * are a floor; null when the store state is unknown. */
+    truncated: boolean | null;
+  };
   /** Channel adapter registry (`listChannelRegistry`, the same read
    * `agents bus channels list`, `agents bus channels test` and the
    * comms-agent adapter probe serve) behind every channel-addressed send's
@@ -853,6 +891,120 @@ function probeWorkerHandoffs(input: { root: string | undefined; now: () => numbe
     else pending += 1;
   }
   return { source: 'available', pending, answered, skipped: scan.skipped, truncated: scan.skipped > 0 };
+}
+
+/** The subagent record file-name rule the inbox's `readSubagentStoreSource`
+ * and the canonical `readSubagentRecord` share: only `sa-<16 hex>.json`
+ * names are records — any other name is definitionally not one. */
+const SUBAGENT_STATUS_FILE = /^sa-[a-f0-9]{16}\.json$/;
+/** The same per-file, file-count and cumulative-byte bounds the inbox's
+ * bounded scan applies, so the probe's coverage claim can never exceed
+ * what the itemized read saw. */
+const SUBAGENT_STATUS_MAX_FILES = 500;
+const SUBAGENT_STATUS_MAX_FILE_BYTES = 1024 * 1024;
+const SUBAGENT_STATUS_MAX_BYTES = 8 * 1024 * 1024;
+/** Record states that still owe the factory work — the same unsettled
+ * set the inbox's subagent source lists as `subagent-plan` items. */
+const SUBAGENT_STATUS_UNSETTLED: ReadonlySet<string> = new Set(['planned', 'held', 'running']);
+
+/**
+ * The `subagent.v1` record schema, restated locally: the canonical module
+ * (`src/core/subagent/spawn.ts`) sits outside the Tier-1 authority import
+ * closure and this file cannot import it without growing that closure —
+ * the same reason the unified inbox mirrors it — so the record shape is
+ * mirrored field for field. A schema or validation change on the subagent
+ * side must move both mirrors; until then all three reads agree on what
+ * the store says.
+ */
+const subagentStatusRecordSchema = z.object({
+  schema: z.literal('subagent.v1'),
+  id: z.string().regex(/^sa-[a-f0-9]{16}$/),
+  parent_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),
+  depth: z.number().int().positive(),
+  tier: z.enum(['frontier', 'work', 'mid', 'fast']),
+  lane: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/).nullable(),
+  model: z.string().nullable(),
+  tools_allowed: z.array(z.enum(['read', 'search', 'edit', 'test', 'shell', 'web'])),
+  write_scope: z.array(z.string()),
+  max_tokens: z.number().int().positive(),
+  max_cost_class: z.enum(['local', 'included', 'metered']),
+  state: z.enum(['planned', 'held', 'refused', 'running', 'completed', 'failed']),
+  result_ref: z.string().nullable(),
+  created_at: z.string().datetime(),
+  reason_codes: z.array(z.string()),
+  task_digest: z.string().regex(/^[a-f0-9]{64}$/),
+}).strict();
+
+/**
+ * The synchronous, never-throwing probe of the subagent record store
+ * `phm subagent list|result`, `fleet live-sessions` and the unified inbox
+ * `subagents` source read — the file half of the same bounded scan
+ * `readSubagentStoreSource` runs, so a corrupt, public-mode or otherwise
+ * uninspectable store is named in the health probe instead of leaving
+ * status green while the inbox reports the source unavailable. An absent
+ * directory is a verified-empty store reporting real zeros; a symlinked,
+ * non-directory, other-writable or foreign-owned one, an unlistable
+ * directory or a record-pattern file that fails the stable read or the
+ * strict record validation degrades the section the same way —
+ * `unreadable` counts those files as degraded evidence, never records.
+ * Counts only — never parent ids, task digests, write scopes, models or
+ * reason codes.
+ */
+function inspectSubagentStore(dir: string | undefined): UnifiedBusStatus['subagents'] {
+  const unavailable: UnifiedBusStatus['subagents'] =
+    { source: 'unavailable', records: null, unsettled: null, unreadable: null, truncated: null };
+  const resolved = dir ?? join(homedir(), '.ashlr', 'subagents');
+  let stat;
+  try { stat = lstatSync(resolved); }
+  catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+      ? { source: 'missing', records: 0, unsettled: 0, unreadable: 0, truncated: false }
+      : unavailable;
+  }
+  // The private-storage gate `readStableRegularFile` applies to the anchor:
+  // a symlinked, non-directory, other-writable or foreign-owned store fails
+  // it, so its records are untrusted — 'unavailable', never a partial count.
+  if (stat.isSymbolicLink() || !stat.isDirectory() ||
+      (process.platform !== 'win32' && (stat.mode & 0o022) !== 0) ||
+      (process.getuid !== undefined && stat.uid !== process.getuid())) {
+    return unavailable;
+  }
+  let names: string[];
+  try { names = readdirSync(resolved); }
+  catch { return unavailable; }
+  let records = 0;
+  let unsettled = 0;
+  let unreadable = 0;
+  let truncated = false;
+  let bytes = 0;
+  for (const name of names.filter(n => SUBAGENT_STATUS_FILE.test(n)).sort()) {
+    if (records + unreadable >= SUBAGENT_STATUS_MAX_FILES ||
+        bytes + SUBAGENT_STATUS_MAX_FILE_BYTES > SUBAGENT_STATUS_MAX_BYTES) {
+      truncated = true;
+      break;
+    }
+    const read = readStableRegularFile(join(resolved, name), {
+      anchorPath: resolved, maxFileBytes: SUBAGENT_STATUS_MAX_FILE_BYTES,
+      remainingBytes: SUBAGENT_STATUS_MAX_BYTES - bytes,
+    });
+    if (!read.ok) {
+      // 'byte-limit' means the cumulative budget ran out mid-store — more
+      // records may exist beyond it, so the scan is a floor, not a gap.
+      if (read.reason === 'byte-limit') { truncated = true; break; }
+      unreadable += 1;
+      continue;
+    }
+    bytes += read.bytesRead;
+    try {
+      const parsed = subagentStatusRecordSchema.parse(JSON.parse(read.text));
+      // The canonical reader binds the record id to its filename; a record
+      // filed under another id's name is not that record.
+      if (parsed.id !== name.slice(0, -'.json'.length)) { unreadable += 1; continue; }
+      records += 1;
+      if (SUBAGENT_STATUS_UNSETTLED.has(parsed.state)) unsettled += 1;
+    } catch { unreadable += 1; }
+  }
+  return { source: 'available', records, unsettled, unreadable, truncated };
 }
 
 /** Compose the dependency reads. Each probe is isolated: one failing
@@ -1245,6 +1397,22 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
     forum = { source: 'unavailable', posts: null, threads: null, channels: null, wakes: null };
   }
 
+  // The subagent record store behind `phm subagent list|result`,
+  // `fleet live-sessions` and the unified inbox subagents source — the
+  // held child plans `spawn --apply` persists that no other fleet-wide
+  // read lists, so a corrupt or otherwise uninspectable store is named
+  // here instead of leaving status green while the inbox reports the
+  // source unavailable. `inspectSubagentStore` applies the same
+  // private-storage gate, name rule, byte bounds and record validation
+  // the inbox's bounded scan runs; its own try keeps a throwing probe
+  // from hiding the channel verdict or vice versa.
+  let subagents: UnifiedBusStatus['subagents'];
+  try {
+    subagents = inspectSubagentStore(options.subagents?.dir);
+  } catch {
+    subagents = { source: 'unavailable', records: null, unsettled: null, unreadable: null, truncated: null };
+  }
+
   // The channel adapter registry behind every channel-addressed send's
   // delivery decision — `agents bus channels list`/`test` answer it on a
   // separate dispatch path, so the health probe names it here too: which
@@ -1271,5 +1439,5 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   // fail-closed rule the send path itself applies.
   const sendGate = probeLocalWriteGate();
 
-  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, workerHandoffs, contextReplies, sessionHandoffs, fleetCoordination, orgOutbox, forum, channels, sendGate };
+  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, workerHandoffs, contextReplies, sessionHandoffs, fleetCoordination, orgOutbox, forum, subagents, channels, sendGate };
 }

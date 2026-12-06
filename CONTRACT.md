@@ -6962,7 +6962,7 @@ row per entry. With `--json`, `framed` accompanies the full
 log. The flag is available only on inbox reads.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
-read-only probe over the twenty-six dependencies the unified verbs touch — the
+read-only probe over the twenty-seven dependencies the unified verbs touch — the
 message store (the tolerant `inspectBusInbox` read every sibling probe
 shares — one damaged retained row is skipped and counted in `skipped`
 rather than failing the whole section `unavailable` while `deadLetters`,
@@ -7149,7 +7149,22 @@ consumers run; `source` plus retained `posts`, `threads`, `channels` and
 `wakes` counts, a field `readState` does not validate reporting null
 rather than a guessed count; 0 counts on a verified-missing store, null
 when unreadable, never post bodies, payloads, mentions, principals or
-paths), the channel adapter
+paths), the subagent record store (`inspectSubagentStore` over
+`<home>/.ashlr/subagents` under `homedir()` — or the probe's
+`subagents.dir` override — the `subagent.v1` directory `phm subagent
+spawn|list|result`, `fleet live-sessions` and the unified inbox
+`subagents` source read; the same bounded scan the inbox's
+`readSubagentStoreSource` applies — the private-storage gate, the
+`sa-<16 hex>.json` name rule, per-file and cumulative byte bounds and
+the strict record validation mirrored locally because the canonical
+`src/core/subagent/spawn.ts` sits outside the Tier-1 authority import
+closure; `source` plus retained `records` and `unsettled` counts —
+records still owing work, `planned`/`held`/`running` — an `unreadable`
+count of record-pattern files that failed the read or validation and a
+`truncated` flag marking every count a floor when the bounded scan
+stopped early; 0 counts on a verified-missing store, null when
+uninspectable, never parent ids, task digests, write scopes, models or
+reason codes), the channel adapter
 registry
 (`listChannelRegistry` over the process-local adapter table — the same
 read `agents bus channels list`, `agents bus channels test` and the

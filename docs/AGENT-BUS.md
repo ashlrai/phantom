@@ -3229,7 +3229,7 @@ coordinates scope only — holding one never permits a merge, a push, or
 spending, and the claimed body is still untrusted data, never executed.
 
 **Status.** `phm agents bus status [--json]` is a read-only probe of the
-twenty-six dependencies every verb above touches plus the outbound send
+twenty-seven dependencies every verb above touches plus the outbound send
 gate every write verb passes through: the message store (retained/live/expired
 counts against its caps through the same tolerant inspection every sibling
 bus read runs — one damaged retained row is skipped and counted in
@@ -3447,7 +3447,20 @@ the synchronous counterpart of the `readState` validation those consumers
 run; a field `readState` does not validate reports null rather than a
 guessed count; 0 counts on a verified-missing store, null when
 unreadable, never post bodies, payloads, mentions, principals or paths),
-the channel adapter
+the subagent record store `<home>/.ashlr/subagents` — the `subagent.v1`
+directory `phm subagent spawn|list|result`, `fleet live-sessions` and the
+unified inbox `subagents` source read, holding the child plans
+`spawn --apply` persists that no other fleet-wide read lists — probed
+through the same bounded scan the inbox's `readSubagentStoreSource`
+applies: the private-storage gate, the `sa-<16 hex>.json` name rule,
+per-file and cumulative byte bounds and the strict record validation
+(`source` plus retained `records` and `unsettled` counts — records still
+owing work, `planned`/`held` awaiting scoped dispatch and `running`
+awaiting its result — an `unreadable` count of record-pattern files that
+failed the read or validation and a `truncated` flag marking every count
+a floor when the bounded scan stopped early; 0 counts on a
+verified-missing store, null when uninspectable, never parent ids, task
+digests, write scopes, models or reason codes), the channel adapter
 registry `listChannelRegistry` reads — the same projection `agents bus
 channels list`, `agents bus channels test` and the comms-agent adapter
 probe serve — behind every channel-addressed send's delivery decision
