@@ -65,9 +65,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeCheckoutTree, probeForkRemote, probeGhFork, probeGitRepo, probeGitSigning, probeGithubApi, probeGithubGit, probeNpm, probeNpmRegistry, probeOriginSync, probePushAuth, probeUpstreamRemote, type ContributorDeps } from '../src/cli/node-contributor.js';
+import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeCheckoutTree, probeForkRemote, probeGhFork, probeGitRepo, probeGitSigning, probeGithubApi, probeGithubGit, probeNpm, probeNpmRegistry, probeOriginSync, probePnpm, probePushAuth, probeUpstreamRemote, type ContributorDeps } from '../src/cli/node-contributor.js';
 import { checkoutElsewhereCandidates, probeCheckoutElsewhere } from '../src/core/fleet/supply.js';
-import { contributorCheckout, contributorForkPushUrl, contributorForkRemote, contributorGitSigningVerdict, contributorGitVersion, contributorOriginSync, contributorPushTransport, contributorUpstreamRemote, type ContributorGitSigningRead } from '../src/core/drive/nodes/contributor.js';
+import { contributorCheckout, contributorForkPushUrl, contributorForkRemote, contributorGitSigningVerdict, contributorGitVersion, contributorOriginSync, contributorPnpmVersion, contributorPushTransport, contributorUpstreamRemote, PNPM_WORKTREE_PIN, type ContributorGitSigningRead } from '../src/core/drive/nodes/contributor.js';
+import { PNPM_VERSION } from '../scripts/worktree-install.mjs';
 import type { LocalLaneProbeDeps } from '../src/core/drive/nodes/local-model-caps.js';
 import { DriveNodes, LocalNodesStore } from '../src/core/drive/nodes/index.js';
 import { canonicalPath, privateDirectory } from '../src/core/universe/artifacts.js';
@@ -867,6 +868,51 @@ describe('phm node contributor status reads the local registry', () => {
       expect(await cmdNodeContributor(['join', '--json'], { pnpm: boom })).toBe(1);
       expect(await cmdNodeContributor(['leave', '--json'], { pnpm: boom })).toBe(0);
     } finally { vi.restoreAllMocks(); }
+  });
+
+  it('reports pnpmVersion — the pnpm --version release and its worktree-pin verdict — on status --json', async () => {
+    // The object-form pnpm seam carries the version read the real probe also
+    // returns: the release install:worktree's exact `pnpm --version` compare
+    // would see, beside the pinned spelling it must equal — supported:false
+    // names the fix `pnpm: 'ok'` alone cannot (pnpm installed, wrong release).
+    const { code, out } = await statusJson({ pnpm: () => ({ verdict: 'ok', version: { version: '10.28.1', pinned: '10.28.2', supported: false } }) });
+    expect(code).toBe(0);
+    expect(out).toMatchObject({ verb: 'status', pnpm: 'ok', pnpmVersion: { version: '10.28.1', pinned: '10.28.2', supported: false } });
+  });
+
+  it('leaves pnpmVersion unreported on a bare verdict stub, a null version or a non-ok pnpm', async () => {
+    // A bare verdict string reports presence only — the same absent-on-
+    // unparsed rule a `pnpm --version` output the parser rejects follows —
+    // and every non-'ok' pnpm state means no version could be read, so the
+    // field stays absent rather than claiming a check that never ran.
+    const bare = await statusJson({ pnpm: () => 'ok' });
+    expect(bare.out['pnpm']).toBe('ok');
+    expect(bare.out['pnpmVersion']).toBeUndefined();
+    const nullVersion = await statusJson({ pnpm: () => ({ verdict: 'ok', version: null }) });
+    expect(nullVersion.out['pnpmVersion']).toBeUndefined();
+    const missing = await statusJson({ pnpm: () => ({ verdict: 'missing', version: null }) });
+    expect(missing.out['pnpm']).toBe('missing');
+    expect(missing.out['pnpmVersion']).toBeUndefined();
+  });
+
+  it('prints the pnpm pin-mismatch clause in text mode only when the release is not the pin', async () => {
+    const run = async (pnpmVersion?: { version: string; pinned: string; supported: boolean }) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', pnpm: () => pnpmVersion === undefined ? 'ok' : { verdict: 'ok' as const, version: pnpmVersion }, npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, disk: () => 80_000_000_000 })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const mismatch = await run({ version: '10.28.1', pinned: '10.28.2', supported: false });
+    expect(mismatch).toContain('pnpm 10.28.1 is installed');
+    expect(mismatch).toContain('pins pnpm 10.28.2');
+    expect(mismatch).toContain('npm install -g pnpm@10.28.2');
+    expect(mismatch).toContain('npm ci');
+    // The pinned release and the unversioned 'ok' keep the readiness clause —
+    // only a proven mismatch earns the fix text.
+    expect(await run({ version: '10.28.2', pinned: '10.28.2', supported: true })).toContain('pnpm is installed');
+    expect(await run()).toContain('pnpm is installed');
   });
 
   it('reports npmRegistry — the configured registry\'s route verdict — on status --json', async () => {
@@ -2812,6 +2858,42 @@ describe('probeNpm reads the package-manager verdict through npm --version', () 
     };
     expect(probeNpm(errRun('ENOENT'), deps)).toBe('ok');
     expect(probeNpm(failRun(1, "'npm' is not recognized as an internal or external command"), deps)).toBe('ok');
+  });
+});
+
+describe('probePnpm reads the worktree-install verdict through pnpm --version', () => {
+  const okRun = (() => ({ status: 0, stdout: `${PNPM_WORKTREE_PIN}\n`, stderr: '', error: undefined })) as never;
+  const failRun = (status: number | null, stderr = '') =>
+    (() => ({ status, stdout: '', stderr, error: undefined })) as never;
+  const errRun = (code: string) => (() => ({ status: null, stdout: '', stderr: '', error: Object.assign(new Error(`spawn pnpm ${code}`), { code }) })) as never;
+  const noBinary = { executable: () => false };
+
+  it('answers ok with the parsed release when pnpm --version exits clean', () => {
+    // The same spawn's stdout feeds contributorPnpmVersion: the pin's own
+    // spelling trims to the compare install:worktree runs, and any other
+    // release parses beside it — supported:false is the wrong-version read
+    // `pnpm: 'ok'` alone cannot carry.
+    expect(probePnpm(okRun, noBinary)).toEqual({ verdict: 'ok', version: { version: PNPM_WORKTREE_PIN, pinned: PNPM_WORKTREE_PIN, supported: true } });
+    const other = ((() => ({ status: 0, stdout: '10.28.1\n', stderr: '', error: undefined })) as never);
+    expect(probePnpm(other, noBinary)).toEqual({ verdict: 'ok', version: { version: '10.28.1', pinned: PNPM_WORKTREE_PIN, supported: false } });
+  });
+
+  it('answers unknown when the check cannot complete — never a verdict, never a version', () => {
+    // A nonzero exit (a broken pnpm), a killed or timed-out probe and a
+    // spawn failure that is not ENOENT are all checks that could not
+    // complete — the same unknown npm reports.
+    expect(probePnpm(failRun(1), noBinary)).toEqual({ verdict: 'unknown', version: null });
+    expect(probePnpm((() => ({ status: null, signal: 'SIGTERM', stdout: '', stderr: '', error: undefined })) as never, noBinary)).toEqual({ verdict: 'unknown', version: null });
+    expect(probePnpm(errRun('EACCES'), noBinary)).toEqual({ verdict: 'unknown', version: null });
+  });
+
+  it('answers missing only when PATH and the allowlist both find no pnpm — the fallback proves presence, not a version', () => {
+    // ENOENT on the bare name earns the allowlisted install paths the same
+    // PATH-stripped-session fallback probeNpm gives: an executable shim
+    // there is 'ok' but its release was never read, so version stays null —
+    // the same absent-on-unrun rule gitVersion follows.
+    expect(probePnpm(errRun('ENOENT'), noBinary)).toEqual({ verdict: 'missing', version: null });
+    expect(probePnpm(errRun('ENOENT'), { executable: () => true })).toEqual({ verdict: 'ok', version: null });
   });
 });
 
@@ -4867,6 +4949,43 @@ describe('contributorGitVersion parses the git --version release and the 2.23 sw
   });
 });
 
+describe('contributorPnpmVersion parses the pnpm --version release and the worktree pin', () => {
+  it('reads the release and the pin verdict from real pnpm --version spellings', () => {
+    // pnpm prints the bare major.minor.patch release; the pin compare is
+    // install:worktree's own exact `stdout.trim() === PNPM_VERSION`, so the
+    // pin's own spelling passes and every other release — older, newer, a
+    // different 10.x — reads unsupported, equality rather than a floor.
+    expect(contributorPnpmVersion(`${PNPM_WORKTREE_PIN}\n`)).toEqual({ version: PNPM_WORKTREE_PIN, pinned: PNPM_WORKTREE_PIN, supported: true });
+    expect(contributorPnpmVersion(PNPM_WORKTREE_PIN)).toEqual({ version: PNPM_WORKTREE_PIN, pinned: PNPM_WORKTREE_PIN, supported: true });
+    expect(contributorPnpmVersion('10.28.1\n')).toEqual({ version: '10.28.1', pinned: PNPM_WORKTREE_PIN, supported: false });
+    expect(contributorPnpmVersion('9.15.0\n')).toEqual({ version: '9.15.0', pinned: PNPM_WORKTREE_PIN, supported: false });
+    expect(contributorPnpmVersion('10.29.0\n')).toEqual({ version: '10.29.0', pinned: PNPM_WORKTREE_PIN, supported: false });
+  });
+
+  it('mirrors install:worktree exactly: extra output around the release fails the compare', () => {
+    // `stdout.trim() !== PNPM_VERSION` is the install's own check — a
+    // wrapper that prints a warning line beside the version parses the
+    // release but still reads unsupported, the same verdict the install
+    // would reach.
+    expect(contributorPnpmVersion(`WARN deprecated\n${PNPM_WORKTREE_PIN}\n`)).toEqual({ version: PNPM_WORKTREE_PIN, pinned: PNPM_WORKTREE_PIN, supported: false });
+    expect(contributorPnpmVersion(`${PNPM_WORKTREE_PIN} `)).toEqual({ version: PNPM_WORKTREE_PIN, pinned: PNPM_WORKTREE_PIN, supported: true });
+  });
+
+  it('reports nothing when no release parses — never a guessed version', () => {
+    expect(contributorPnpmVersion('')).toBeNull();
+    expect(contributorPnpmVersion('not a version')).toBeNull();
+    expect(contributorPnpmVersion('pnpm 10.28')).toBeNull();
+  });
+
+  it('keeps PNPM_WORKTREE_PIN equal to the pin scripts/worktree-install.mjs enforces', () => {
+    // The published package ships neither the script nor a packageManager
+    // field for core to import the pin from, so contributor.ts duplicates
+    // the spelling — this is the drift guard that keeps the status read
+    // honest when the install's pin moves.
+    expect(PNPM_WORKTREE_PIN).toBe(PNPM_VERSION);
+  });
+});
+
 describe('phm node contributor status --json verdict coverage in the contributor docs', () => {
   it('names every readiness field status --json emits in both onboarding guides', async () => {
     // A fully-provisioned fixture — a present checkout whose repo, fork
@@ -4874,9 +4993,11 @@ describe('phm node contributor status --json verdict coverage in the contributor
     // every verdict field status --json can carry, so the key set below
     // is the complete readiness surface rather than one probe's slice.
     const { code, out } = await statusJson({
-      // The object-form git seam emits gitVersion beside the 'ok' verdict —
-      // the fully-provisioned fixture carries every field status --json can.
+      // The object-form git and pnpm seams emit gitVersion and pnpmVersion
+      // beside their 'ok' verdicts — the fully-provisioned fixture carries
+      // every field status --json can.
       git: () => ({ verdict: 'ok', version: { version: '2.39.3', supportsSwitch: true } }),
+      pnpm: () => ({ verdict: 'ok', version: { version: '10.28.2', pinned: '10.28.2', supported: true } }),
       checkout: async () => ({ present: true, root: '/work/phantom' }),
     });
     expect(code).toBe(0);
@@ -4890,7 +5011,7 @@ describe('phm node contributor status --json verdict coverage in the contributor
       'blockers', 'checkout', 'disk', 'forkRemote', 'ghAuth', 'ghFork', 'ghScopes',
       'git', 'gitIdentity', 'gitRepo', 'gitSigning', 'gitVersion', 'githubApi', 'githubGit',
       'installedClis', 'localNodes', 'memory', 'nextStep', 'npm', 'npmRegistry',
-      'originSync', 'phm', 'pnpm', 'providerSignIn', 'pushAuth', 'runtime', 'tree', 'upstreamRemote',
+      'originSync', 'phm', 'pnpm', 'pnpmVersion', 'providerSignIn', 'pushAuth', 'runtime', 'tree', 'upstreamRemote',
     ]);
     for (const doc of ['add-a-computer.md', 'CONTRIBUTE-WITH-AN-AGENT.md']) {
       const text = readFileSync(new URL(`../docs/${doc}`, import.meta.url), 'utf8');

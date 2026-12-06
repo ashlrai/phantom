@@ -646,7 +646,13 @@ package-manager verdict the documented parallel-worktree install needs —
 and refuses "Install pnpm 10.28.2" when no pnpm resolves, while `npm ci`
 needs none, so the verdict is advisory and never gates `nextStep` —
 `ok`/`missing`/`unknown`, `missing` names the pnpm 10.28.2 install fix
-in text), `npmRegistry`
+in text), `pnpmVersion` (the `pnpm --version` release the same probe
+reads, emitted only beside a `pnpm` `ok` whose output parsed —
+`{version, pinned, supported}` where `supported` says whether the
+release passes `npm run install:worktree`'s exact pin compare; `false`
+means pnpm is installed but not the pinned release and text names the
+`npm install -g pnpm@10.28.2` fix, informational and never a blocker),
+`npmRegistry`
 (the configured registry's route verdict — whether `npm ping` completes
 against the endpoint `.npmrc`/`npm_config_registry` resolve, the route
 `npm ci`, `npm install -g` and `npx` fetch through — `ok`,
