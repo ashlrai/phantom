@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { applySeatHandoff, applySeatHandoffs, filterSeatHandoffsPlan, listSeats, nextSeatState, planSeatHandoff, planSeatHandoffs, readBotSeats, readSeatHandoffsPlan, seatMayClaim, seatParticipants, sendSeatMessage, transitionSeatState, type QuotaEvidence, type SeatOptions, type SeatState } from '../src/core/bots/seats.js';
+import { applySeatHandoff, applySeatHandoffs, filterSeatHandoffsPlan, listSeats, nextSeatState, planSeatHandoff, planSeatHandoffs, readBotSeats, readSeatHandoffNotices, readSeatHandoffsPlan, seatMayClaim, seatParticipants, sendSeatMessage, transitionSeatState, type QuotaEvidence, type SeatOptions, type SeatState } from '../src/core/bots/seats.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from '../src/core/fleet/local-store-lock.js';
 import { createDevinBotAdapter } from '../src/core/bots/devin-bot-adapter.js';
 import { participantSchema } from '../src/core/agents/bus-v2-schema.js';
@@ -89,7 +89,7 @@ it('plans read-only and hands each live bus claim and fenced node job off once',
   const leader = router.heartbeat(node)!.leader!;
   router.enqueue('job'); router.claim(leader, node, 'job');
   expect(acquireCoordination({ root: join(o.home, '.ashlr', 'fleet'), origin: 'resource', key: 'pr:o/r#3', owner: 'helper', sourceId: 'claim-one', leaseMs: 10000, leaseUntil: now + 10000, now }).status).toBe('acquired');
-  const ownerNotice = vi.fn(async () => undefined), busPost = vi.fn(async () => undefined);
+  const ownerNotice = vi.fn(async () => ({ status: 'accepted' })), busPost = vi.fn(async () => ({ status: 'posted' }));
   const opts: SeatOptions = { ...o, nodesStore: store, readQuota: async () => exhausted, ownerNotice, busPost };
   expect((await planSeatHandoff('helper', opts)).handoffs).toHaveLength(2);
   expect(await readdir(o.root)).toEqual(['seats.json']);
@@ -339,16 +339,103 @@ it('recovers a crash after the durable journal append without duplicate release 
   expect(ownerNotice).toHaveBeenCalledTimes(1); expect(busPost).toHaveBeenCalledTimes(1);
   expect((await readFile(join(o.root, 'handoffs.jsonl'), 'utf8')).trim().split('\n')).toHaveLength(1);
 });
-it('reports notification failures without undoing or throwing after release', async () => {
+it('retries unconfirmed handoff notices on the next eligible apply until they land', async () => {
   const o = await fixture();
   acquireCoordination({ root: join(o.home, '.ashlr', 'fleet'), origin: 'resource', key: 'pr:o/r#4', owner: 'helper', sourceId: 'notify-claim', leaseMs: 10000, leaseUntil: now + 10000, now });
-  const opts: SeatOptions = { ...o, readQuota: async () => exhausted,
-    busPost: async () => { throw new Error(`sk-${'A'.repeat(32)}`); },
-    ownerOptions: { runsDir: o.runs, settings: emptyOwnerSettings(), halted: true } };
+  let busFails = true, ownerHalts = true;
+  const busPost = vi.fn(async () => { if (busFails) throw new Error(`sk-${'A'.repeat(32)}`); return { status: 'posted' }; });
+  const ownerNotice = vi.fn(async () => ({ status: ownerHalts ? 'halted' : 'accepted' }));
+  const opts: SeatOptions = { ...o, readQuota: async () => exhausted, busPost, ownerNotice };
   const result = await applySeatHandoff('helper', opts);
+  // Failures never undo the release or leak exception text; the receipts
+  // record the unconfirmed statuses as retryable debt.
   expect(result.handoffs[0].notifications).toEqual({ bus: 'failed', owner: 'halted' });
   expect(JSON.stringify(result)).not.toContain('sk-');
+  // The seat stays eligible through its handoff history, so the next apply
+  // retries exactly the unconfirmed channels — the sends dedupe on the same
+  // keys, so a retry can never double-post.
+  busFails = false; ownerHalts = false;
+  const retry = await applySeatHandoff('helper', opts);
+  expect(retry.handoffs).toHaveLength(1);
+  expect(retry.handoffs[0]!.notifications).toEqual({ bus: 'posted', owner: 'accepted' });
   expect((await applySeatHandoff('helper', opts)).handoffs).toEqual([]);
+  expect(busPost).toHaveBeenCalledTimes(2);
+  expect(ownerNotice).toHaveBeenCalledTimes(2);
+});
+it('retries only the unconfirmed notice channels and treats dedupe answers as delivered', async () => {
+  const o = await fixture();
+  const fleetRoot = join(o.home, '.ashlr', 'fleet');
+  acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#8', owner: 'helper', sourceId: 'partial-claim', leaseMs: 3600000, leaseUntil: now + 3600000, now });
+  await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({ helper: { state: 'draining', since: iso(), exhaustedReset: null } }));
+  const busPost = vi.fn(async () => ({ status: 'duplicate' }));
+  const ownerNotice = vi.fn(async () => ({ status: 'accepted' }));
+  const opts: SeatOptions = { ...o, readQuota: async () => exhausted, busPost, ownerNotice };
+  await applySeatHandoff('helper', opts);
+  expect(busPost).toHaveBeenCalledTimes(1);
+  expect(ownerNotice).toHaveBeenCalledTimes(1);
+  // 'duplicate' proves the bus note already landed — only a still-owed
+  // channel resends. Corrupt the owner receipt and the next apply retries
+  // owner alone.
+  const receipts = JSON.parse(await readFile(join(o.root, 'handoff-notices.json'), 'utf8')) as Record<string, { bus?: string; owner?: string }>;
+  const handoffId = Object.keys(receipts)[0]!;
+  receipts[handoffId]!.owner = 'unavailable';
+  await writeFile(join(o.root, 'handoff-notices.json'), JSON.stringify(receipts));
+  const again = await applySeatHandoff('helper', opts);
+  expect(again.handoffs).toHaveLength(1);
+  expect(again.handoffs[0]!.notifications).toEqual({ bus: 'duplicate', owner: 'accepted' });
+  expect(busPost).toHaveBeenCalledTimes(1);
+  expect(ownerNotice).toHaveBeenCalledTimes(2);
+});
+it('reads seat handoff notice debt from the journal and receipts ledger', async () => {
+  const o = await fixture();
+  // No bots files at all: the journal is verified-absent, so no handoff was
+  // ever applied and no notice can be owed.
+  expect(await readSeatHandoffNotices(o)).toEqual({ status: 'missing' });
+  const record = { schema: 'phantom-bot-handoff.v1', handoffId: 'h-1', seatId: 'helper',
+    work: { kind: 'bus-claim', ref: 'pr:o/r#1' }, done: 'unknown', left: 'unknown', branch: null, pr: null, createdAt: iso(now - 3_600_000) };
+  const record2 = { ...record, handoffId: 'h-2', work: { kind: 'node-job', ref: 'job-9' }, createdAt: iso(now - 7_200_000) };
+  await writeFile(join(o.root, 'handoffs.jsonl'), `${JSON.stringify(record)}\n${JSON.stringify(record2)}\n`);
+  // No receipts file: every journaled record owes both channels.
+  const all = await readSeatHandoffNotices(o);
+  expect(all.status).toBe('ok');
+  if (all.status === 'ok') {
+    expect(all.skipped).toBe(0);
+    expect(all.owed).toHaveLength(2);
+    expect(all.owed[0]).toMatchObject({ handoffId: 'h-1', seatId: 'helper', owed: ['bus', 'owner'],
+      work: { kind: 'bus-claim', ref: 'pr:o/r#1' }, createdAt: iso(now - 3_600_000) });
+    expect(all.owed[1]).toMatchObject({ handoffId: 'h-2', owed: ['bus', 'owner'], work: { kind: 'node-job', ref: 'job-9' } });
+  }
+  // Confirmed receipts retire their channels: h-1 lands both notices, h-2's
+  // duplicate bus answer counts delivered while its failed owner notice
+  // stays owed — with its recorded status.
+  await writeFile(join(o.root, 'handoff-notices.json'), JSON.stringify({
+    'h-1': { bus: 'posted', owner: 'accepted' },
+    'h-2': { bus: 'duplicate', owner: 'failed' },
+  }));
+  const owed = await readSeatHandoffNotices(o);
+  expect(owed.status).toBe('ok');
+  if (owed.status === 'ok') {
+    expect(owed.skipped).toBe(0);
+    expect(owed.owed).toHaveLength(1);
+    expect(owed.owed[0]).toMatchObject({ handoffId: 'h-2', owed: ['owner'], bus: 'duplicate', owner: 'failed' });
+  }
+  // A receipts file that is not the plain object saveReceipts writes is
+  // unavailable — never an empty debt passed off as fact.
+  await writeFile(join(o.root, 'handoff-notices.json'), '[]');
+  expect(await readSeatHandoffNotices(o)).toEqual({ status: 'unavailable' });
+  await writeFile(join(o.root, 'handoff-notices.json'), '{not json');
+  expect(await readSeatHandoffNotices(o)).toEqual({ status: 'unavailable' });
+  // Journal rows that cannot name a record — unparseable, null, a bare
+  // number and a record missing its work ref — count as skipped coverage on
+  // an otherwise-ok read rather than fabricating or dropping debt silently.
+  await writeFile(join(o.root, 'handoffs.jsonl'), `${JSON.stringify(record)}\n{corrupt\nnull\n42\n${JSON.stringify({ ...record2, work: { kind: 'bus-claim' } })}\n`);
+  await writeFile(join(o.root, 'handoff-notices.json'), '{}');
+  const damaged = await readSeatHandoffNotices(o);
+  expect(damaged.status).toBe('ok');
+  if (damaged.status === 'ok') {
+    expect(damaged.skipped).toBe(4);
+    expect(damaged.owed.map(r => r.handoffId)).toEqual(['h-1']);
+  }
 });
 it('CLI apply posts a real owner-thread notice with default options', async () => {
   const o = await fixture();

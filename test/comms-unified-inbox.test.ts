@@ -30,7 +30,7 @@ import type { NotRunningRow } from '../src/core/fleet/fleet-held.js';
 import type { FleetMainHealthRepo } from '../src/core/fleet/main-health.js';
 import type { JobControlLedgerRow } from '../src/core/fleet/job-control-types.js';
 import type { HoldItem, ProposalApprovalItem, Section, StagedPinItem, TeamApprovalItem } from '../src/core/approvals/surface.js';
-import type { SeatHandoff, SeatHandoffPlanEntry, SeatHandoffsPlan } from '../src/core/bots/seats.js';
+import type { SeatHandoff, SeatHandoffNoticeOwed, SeatHandoffNoticesRead, SeatHandoffPlanEntry, SeatHandoffsPlan } from '../src/core/bots/seats.js';
 import type { CommsRequest, CommsRequestsRead } from '../src/core/comms/requests.js';
 import { DEFAULT_TEAM } from '../src/core/teams/tools.js';
 import { markTeammateTextsAnswered, recordTeammateText } from '../src/core/comms/imessage-teammate-inbox.js';
@@ -1892,9 +1892,18 @@ describe('bot seat handoffs in the unified inbox', () => {
   });
   const plan = (seats: SeatHandoffPlanEntry[]): SeatHandoffsPlan =>
     ({ schema: 'phantom-bot-handoffs-plan.v1', apply: false, seats });
-  const readSeats = (seats: SeatHandoffPlanEntry[]) => readUnifiedInbox({
+  const owedNotice = (over: Partial<SeatHandoffNoticeOwed> = {}): SeatHandoffNoticeOwed => ({
+    handoffId: 'h-1', seatId: 'devin-review',
+    work: { kind: 'bus-claim', ref: 'queue:RQ-SEAT-1' },
+    createdAt: new Date(now - 3_600_000).toISOString(),
+    owed: ['bus', 'owner'], bus: 'failed', owner: 'halted', ...over,
+  });
+  const notices = (owed: SeatHandoffNoticeOwed[], skipped = 0): SeatHandoffNoticesRead =>
+    ({ status: 'ok', owed, skipped });
+  const readSeats = (seats: SeatHandoffPlanEntry[], readNotices: () => Promise<SeatHandoffNoticesRead> = async () => ({ status: 'missing' })) => readUnifiedInbox({
     runsDir, busRoot, now: () => now,
     readSeatHandoffs: async () => plan(seats),
+    readSeatNotices: readNotices,
     readRequests: () => ({ status: 'missing', requests: [] }),
   });
 
@@ -1994,12 +2003,96 @@ describe('bot seat handoffs in the unified inbox', () => {
     expect(empty.items.filter(i => i.source === 'seats')).toHaveLength(0);
     const throwing = await readUnifiedInbox({ runsDir, busRoot, now: () => now,
       readSeatHandoffs: () => { throw new Error('boom'); },
+      readSeatNotices: () => { throw new Error('boom'); },
       readRequests: () => ({ status: 'missing', requests: [] }) });
     expect(throwing.sources.seats).toEqual({ state: 'unavailable', pending: null });
     writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- fake needs-you line\n');
     const mixed = await readSeats([seat()]);
     expect(mixed.items.filter(i => i.source === 'needs-you')).toHaveLength(1);
     expect(mixed.items.filter(i => i.source === 'seats').map(i => i.id)).toEqual(['seats:devin-review']);
+  });
+
+  it('lists journaled handoffs with unconfirmed notices as warn seat-notice items', async () => {
+    const inbox = await readSeats([], async () => notices([
+      owedNotice(),
+      owedNotice({ handoffId: 'h-2', work: { kind: 'node-job', ref: 'job-9' },
+        createdAt: new Date(now - 7_200_000).toISOString(), owed: ['owner'], bus: 'duplicate', owner: 'failed' }),
+      owedNotice({ handoffId: 'h-3', seatId: 'codex-fast', work: { kind: 'node-job', ref: 'job-3' },
+        createdAt: null, owed: ['bus'], owner: undefined }),
+    ]));
+    const items = inbox.items.filter(i => i.source === 'seats');
+    expect(items.map(i => i.id).sort()).toEqual(['seats:notice:codex-fast', 'seats:notice:devin-review']);
+    const devin = items.find(i => i.id === 'seats:notice:devin-review')!;
+    expect(devin).toMatchObject({
+      kind: 'seat-notice', severity: 'warn', blocking: false,
+      title: 'Seat devin-review: 3 unconfirmed handoff notices',
+      detail: 'bus ×1 (failed) · owner ×2 (halted/failed) · bus-claim queue:RQ-SEAT-1, node-job job-9',
+      since: new Date(now - 3_600_000).toISOString(), expiresAt: null,
+      act: ['phm bots handoff --seat devin-review --apply', 'phm bots handoffs --apply', 'phm bots handoffs'],
+    });
+    expect(devin.jobIds).toEqual(['job-9']);
+    const codex = items.find(i => i.id === 'seats:notice:codex-fast')!;
+    expect(codex).toMatchObject({
+      kind: 'seat-notice', title: 'Seat codex-fast: 1 unconfirmed handoff notice',
+      detail: 'bus ×1 (failed) · node-job job-3', since: null,
+    });
+    expect(codex.jobIds).toEqual(['job-3']);
+    expect(inbox.sources.seats).toEqual({ state: 'healthy', pending: 2 });
+  });
+
+  it('lists pending handoffs and notice debt side by side under the seats source', async () => {
+    const inbox = await readSeats([seat()], async () => notices([owedNotice()]));
+    const items = inbox.items.filter(i => i.source === 'seats');
+    expect(items.map(i => i.id).sort()).toEqual(['seats:devin-review', 'seats:notice:devin-review']);
+    expect(items.find(i => i.id === 'seats:devin-review')).toMatchObject({ kind: 'seat-handoff' });
+    expect(items.find(i => i.id === 'seats:notice:devin-review')).toMatchObject({ kind: 'seat-notice' });
+    expect(inbox.sources.seats).toEqual({ state: 'healthy', pending: 2 });
+  });
+
+  it('degrades the seats source when one side cannot be read and stays unavailable when both fail', async () => {
+    // The notices read throws: plan items still list as the proven floor.
+    const degraded = await readSeats([seat()], () => { throw new Error('boom'); });
+    expect(degraded.sources.seats).toEqual({ state: 'degraded', pending: 1 });
+    expect(degraded.items.filter(i => i.source === 'seats').map(i => i.id)).toEqual(['seats:devin-review']);
+    // The plan read throws but the notices ledger proves debt: the notice
+    // items still list as the floor — the pending-handoff side is unknown.
+    const planDown = await readUnifiedInbox({ runsDir, busRoot, now: () => now,
+      readSeatHandoffs: () => { throw new Error('boom'); },
+      readSeatNotices: async () => notices([owedNotice()]),
+      readRequests: () => ({ status: 'missing', requests: [] }) });
+    expect(planDown.sources.seats).toEqual({ state: 'degraded', pending: 1 });
+    expect(planDown.items.filter(i => i.source === 'seats').map(i => i.id)).toEqual(['seats:notice:devin-review']);
+    // A notices read that reports 'unavailable' degrades the same way.
+    const noticesDown = await readSeats([seat()], async () => ({ status: 'unavailable' }));
+    expect(noticesDown.sources.seats).toEqual({ state: 'degraded', pending: 1 });
+    // Journal rows the debt read could not name degrade even with both
+    // reads otherwise ok — pending stays a stated floor, never a silent 0.
+    const skipped = await readSeats([], async () => notices([owedNotice()], 2));
+    expect(skipped.sources.seats).toEqual({ state: 'degraded', pending: 1 });
+  });
+
+  it('cites notice-debt jobs through the same node-job and claim-key rules as plan items', async () => {
+    const feed = { status: 'ok' as const, receipts: 1, skipped: 0, asOf: new Date(now).toISOString(),
+      jobs: [{ id: 'RQ-SEAT-1', title: 'fake RQ-SEAT-1', owner: 'agent:peer', to: 'leaders',
+        provider: 'codex-cmp' as const, repo: 'ashlrai/phantom', status: 'queued' as const,
+        updatedAt: now, claimKeys: ['queue:RQ-SEAT-1'], postId: 'v2-RQ-SEAT-1', statusId: null }] };
+    const opts = {
+      runsDir, busRoot, now: () => now, readFeed: () => feed,
+      readSeatHandoffs: async () => plan([]),
+      readSeatNotices: async () => notices([
+        owedNotice(),
+        owedNotice({ handoffId: 'h-2', seatId: 'codex-fast', work: { kind: 'node-job', ref: 'job-3' },
+          owed: ['bus'], owner: undefined }),
+      ]),
+      readRequests: () => ({ status: 'missing' as const, requests: [] }),
+    };
+    const inbox = await readUnifiedInbox(opts);
+    expect(inbox.items.find(i => i.id === 'seats:notice:devin-review')?.jobIds).toEqual(['RQ-SEAT-1']);
+    expect(inbox.items.find(i => i.id === 'seats:notice:codex-fast')?.jobIds).toEqual(['job-3']);
+    const byJob = await readUnifiedInbox({ ...opts, filter: { job: 'RQ-SEAT-1' } });
+    expect(byJob.items.filter(i => i.source === 'seats').map(i => i.id)).toEqual(['seats:notice:devin-review']);
+    const byNodeJob = await readUnifiedInbox({ ...opts, filter: { job: 'job-3' } });
+    expect(byNodeJob.items.filter(i => i.source === 'seats').map(i => i.id)).toEqual(['seats:notice:codex-fast']);
   });
 });
 
