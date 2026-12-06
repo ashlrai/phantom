@@ -996,6 +996,11 @@ Windows has no reader for load average, memory pressure or swap, and
 `cpu.run_queue_per_core`, `mem_free.pressure_level` and the swap fields stay
 null. A platform or file with no reader reports unknown, never normal. Memory
 headroom is the memory above memguard's raise line (30% free).
+`mem_free.free_bytes` and `mem_free.free_percent` carry one measurement — the
+allocatable share (`memory_pressure` on macOS, MemAvailable on Linux) — in
+bytes and percent; the document derives bytes from the resolved percent
+rather than pairing it with `vm_stat`'s unallocated-page count, which reads
+near zero on a healthy Mac.
 CPU headroom is 85% of cores minus busy cores. Measured zero CPU headroom
 blocks placements even when CPU cost per session is unknown or recorded as zero.
 When a harness has incomplete per-process CPU readings, its fallback cost

@@ -176,6 +176,15 @@ export function computeNodeCapacity(s: NodeSnapshot, prev: NodeCapacityDoc | nul
     : finite(s.mem.freeBytes) && total > 0 ? s.mem.freeBytes / total * 100 : null;
   const headroomBytes = freePct === null || !(total > 0) ? null
     : Math.max(0, Math.floor(total * (freePct - CAPACITY_POLICY.memReserveFreePct) / 100));
+  // free_bytes and free_percent are one measurement in two units. The raw
+  // snapshot bytes can be a different figure — on macOS vm_stat counts only
+  // unallocated+speculative pages (near zero on a healthy Mac) while
+  // freePercent is memory_pressure's reclaimable-inclusive share — so the
+  // document derives bytes from the resolved percent rather than passing a
+  // platform-specific reading through next to it. When no percent resolves
+  // the raw byte count still publishes with free_percent null: the pair
+  // degrades together, never mixing the two measurements.
+  const freeBytes = freePct === null || !(total > 0) ? s.mem.freeBytes : Math.round(total * freePct / 100);
 
   const busy = s.cpu.busyPercent;
   const headroomCores = finite(busy) && s.cpu.cores > 0
@@ -217,7 +226,7 @@ export function computeNodeCapacity(s: NodeSnapshot, prev: NodeCapacityDoc | nul
     schema: NODE_CAPACITY_SCHEMA, node: s.node, measured_at: new Date(s.measuredAtMs).toISOString(), platform: s.platform,
     cpu: { cores: s.cpu.cores, load_1m: l1, load_5m: l5, load_15m: l15, busy_percent: finite(busy) ? round(busy, 1) : null,
       run_queue_per_core: finite(l1) && s.cpu.cores > 0 ? round(l1 / s.cpu.cores) : null, headroom_cores: headroomCores },
-    mem_free: { total_bytes: total, free_bytes: s.mem.freeBytes, free_percent: freePct === null ? null : round(freePct, 1),
+    mem_free: { total_bytes: total, free_bytes: freeBytes, free_percent: freePct === null ? null : round(freePct, 1),
       pressure_level: s.mem.pressureLevel, headroom_bytes: headroomBytes },
     swap: { used_bytes: s.swap.usedBytes, total_bytes: s.swap.totalBytes, swapouts_total: s.swap.swapoutsTotal,
       swapouts_per_min: swapoutsPerMin, growth_bytes_per_min: growthPerMin, growing },

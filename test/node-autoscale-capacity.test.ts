@@ -378,6 +378,29 @@ describe('capacity model', () => {
     expect(parseNodeCapacityDoc(JSON.parse(JSON.stringify(doc)))).toEqual(doc);
   });
 
+  it('publishes free_bytes as the byte expression of the allocatable free_percent', () => {
+    // The recorded MBP document carried free_percent 51 beside free_bytes
+    // 5.4 GiB — vm_stat's unallocated+speculative count, ~4% of total —
+    // because the raw snapshot bytes are a different measurement than the
+    // memory_pressure share the percent reports. The document expresses one
+    // measurement in both units on every platform.
+    const doc = computeNodeCapacity(snap({
+      mem: { totalBytes: 137438953472, freeBytes: 5809815552, freePercent: 51, pressureLevel: 1 },
+    }));
+    expect(doc.mem_free.free_percent).toBe(51);
+    expect(doc.mem_free.free_bytes).toBe(Math.round(137438953472 * 0.51));
+    expect(doc.mem_free.free_bytes! / doc.mem_free.total_bytes * 100).toBeCloseTo(51, 5);
+
+    // When only the raw byte count is readable the pair degrades together:
+    // the percent falls back to bytes/total and free_bytes republishes the
+    // same figure, never mixing the allocatable share with page counts.
+    const degraded = computeNodeCapacity(snap({
+      mem: { totalBytes: 16 * GIB, freeBytes: 8 * GIB, freePercent: null, pressureLevel: null },
+    }));
+    expect(degraded.mem_free.free_percent).toBe(50);
+    expect(degraded.mem_free.free_bytes).toBe(8 * GIB);
+  });
+
   it('keeps a measured rate just below the swap-growth threshold runnable', () => {
     const prev = computeNodeCapacity(snap());
     const doc = computeNodeCapacity(snap({
