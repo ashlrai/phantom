@@ -23,7 +23,7 @@ export const OUTCOME_LEARNING_SCHEMA = 'routing.outcome-learning.v1' as const;
 /** Three failures is the smallest run that is more than a pair of coincidences. */
 const RECURRING_FAILURES = 3;
 
-export type ImprovementPattern = 'breakage' | 'revert' | 'dirty' | 'fixup' | 'empty-failure' | 'launch-death' | 'low-merge';
+export type ImprovementPattern = 'breakage' | 'revert' | 'dirty' | 'fixup' | 'empty-failure' | 'launch-death' | 'publish-death' | 'low-merge';
 export type LearnedPriority = 'critical' | 'normal';
 export type LearnedAction = 'dispatch' | 'wait' | 'nowhere';
 
@@ -82,6 +82,17 @@ export interface OutcomeCellView {
    * Jobs-ledger only.
    */
   launchDeaths: number;
+  /**
+   * Attempts resolved by the publish station's own recorded non-PR verdict —
+   * the newest publish-shaped row's bounded `class` was `empty`, `archived`,
+   * `denied` or an `abort_*` gate abort and no publish row ever recorded
+   * `pr`, so the finished work never became a pull request and no
+   * reconciler verdict can ever arrive. The attempt keeps its `closed`
+   * state and recorded spend while the cell's count names the stage that
+   * killed it. `pr`, `unknown` and foreign labels carry no non-PR
+   * disposition and leave the attempt open. Jobs-ledger only.
+   */
+  publishDeaths: number;
   usage: number;
   /**
    * Sum of the measured usage readings in the dispatch log's allowance unit
@@ -102,6 +113,8 @@ export interface OutcomeCellView {
   emptyFailureRate: number;
   /** launchDeaths over attempts; 0 when no attempt recorded one. */
   launchDeathRate: number;
+  /** publishDeaths over attempts; 0 when no attempt recorded one. */
+  publishDeathRate: number;
   meanUsage: number;
   meanMinutesToMerge: number | null;
 }
@@ -247,6 +260,13 @@ interface OutcomeEvent {
    * the cell's `launchDeaths`.
    */
   launchDeath?: boolean;
+  /**
+   * The attempt resolved on the publish station's recorded non-PR verdict —
+   * the newest publish row's bounded class was `empty`, `archived`,
+   * `denied` or an `abort_*` gate abort. Jobs-ledger only; counted in the
+   * cell's `publishDeaths`.
+   */
+  publishDeath?: boolean;
 }
 
 type ParsedEvent = AssignEvent | OutcomeEvent;
@@ -288,7 +308,8 @@ const PATTERN_ORDER: Readonly<Record<ImprovementPattern, number>> = {
   fixup: 3,
   'empty-failure': 4,
   'launch-death': 5,
-  'low-merge': 6,
+  'publish-death': 6,
+  'low-merge': 7,
 };
 
 function ident(value: unknown): value is string {
@@ -455,10 +476,10 @@ function blankCell(resource: string, model: string, jobType: string, repo: strin
   return {
     resource, model, jobType, repo,
     attempts: 0, censored: 0, reverted: 0, merges: 0, goodMerges: 0, breakages: 0, dirty: 0, fixups: 0,
-    emptyFailures: 0, launchDeaths: 0,
+    emptyFailures: 0, launchDeaths: 0, publishDeaths: 0,
     usage: 0, usageAllowance: 0, usageAllowanceKnown: 0, mergeMinutes: 0, timedMerges: 0, usageAttempts: 0,
     mergeRate: 0, goodMergeRate: 0, breakageRate: 0, dirtyRate: 0, fixupRate: 0,
-    emptyFailureRate: 0, launchDeathRate: 0,
+    emptyFailureRate: 0, launchDeathRate: 0, publishDeathRate: 0,
     meanUsage: 0, meanMinutesToMerge: null,
   };
 }
@@ -479,6 +500,7 @@ function publish(cell: Cell): OutcomeCellView {
     fixupRate: attempts > 0 ? cell.fixups / attempts : 0,
     emptyFailureRate: attempts > 0 ? cell.emptyFailures / attempts : 0,
     launchDeathRate: attempts > 0 ? cell.launchDeaths / attempts : 0,
+    publishDeathRate: attempts > 0 ? cell.publishDeaths / attempts : 0,
     meanUsage: attempts > 0 ? cell.usage / attempts : 0,
     meanMinutesToMerge: timedMerges > 0 ? mergeMinutes / timedMerges : null,
   };
@@ -575,6 +597,7 @@ function fold(events: readonly ParsedEvent[], malformed: number, censor?: Censor
     // record why it produced nothing.
     if (event.emptyFailure === true) cell.emptyFailures += 1;
     if (event.launchDeath === true) cell.launchDeaths += 1;
+    if (event.publishDeath === true) cell.publishDeaths += 1;
     if (!Number.isSafeInteger(cell.attempts) || !Number.isFinite(cell.usage)) {
       malformed += 1;
       continue;
@@ -785,6 +808,21 @@ function prUrlClaims(lines: readonly string[]): Map<string, string> {
  * did not hold, so the attempt is a recorded failure rather than missing
  * data for the censor horizon.
  *
+ * The publish station's own verdict is the attempt's answer to "did the
+ * finished work become a pull request". reap-one.sh writes a bounded
+ * `class` on its `publish` row (`pr`, `archived`, `empty`, `denied`,
+ * `unknown`, `abort_<word>`) and PUBLISHED-phase rows carry the same
+ * field when they record one; the fold keeps the newest bounded class per
+ * job and, after every other resolution, closes a still-open attempt whose
+ * newest class is a recorded non-PR disposition — `empty`, `archived`,
+ * `denied` or an `abort_*` gate abort — as `closed` with `publishDeath`,
+ * a recorded failure carrying the attempt's recorded spend instead of
+ * waiting out the censor horizon. A recorded `pr` class vetoes the close:
+ * the station already reported a pull request, so only the reconciler's
+ * verdict may resolve the attempt. `unknown` and foreign labels record no
+ * disposition, and a relaunch is a fresh assign exactly like every other
+ * requeue.
+ *
  * A second revert source joins when the caller supplies the standing keys
  * resolved from `improve/revert-outcomes.jsonl` (`phm fleet reverts
  * --record` detections — reverts only git history proves, which the jobs
@@ -862,6 +900,22 @@ function ledgerEmptyFailureKind(row: Record<string, unknown>): 'error' | 'no_dif
   return 'unknown';
 }
 
+/** The bounded publish-class label reap-one.sh/publish.sh write — the same shape router/outcomes.ts accepts. */
+const PUBLISH_CLASS = /^[a-z][a-z0-9_-]{0,63}$/;
+
+/**
+ * Whether a recorded publish class is the publish station's terminal
+ * non-PR verdict: `empty` (nothing publishable reached the station),
+ * `archived` (the work was shelved), `denied` (a gate refused it) or an
+ * `abort_*` gate abort. `pr` leaves a pull request whose merge verdict is
+ * still pending, `unknown` records no disposition, and any other bounded
+ * label is foreign evidence — all keep the attempt open for the reconciler
+ * or the censor horizon.
+ */
+function ledgerPublishDeathClass(value: string): boolean {
+  return value === 'empty' || value === 'archived' || value === 'denied' || value.startsWith('abort_');
+}
+
 function parseJobsLedgerEvents(
   text: string,
   revertedPrKeys?: ReadonlySet<string> | null,
@@ -879,6 +933,13 @@ function parseJobsLedgerEvents(
   // and session id -> member jobs, so a dead session can close them all.
   const batchClaims = new Map<string, { bid: string; assign: AssignEvent }>();
   const batchMembers = new Map<string, Set<string>>();
+  // Newest bounded publish class per job plus the jobs whose station ever
+  // reported `pr` — the publish station's own recorded verdict, applied to
+  // still-open attempts after the pass. A `pr` class is sticky: once the
+  // station reports a pull request, only the reconciler's verdict closes
+  // the attempt, whatever a later republish row says.
+  const publishClassByJob = new Map<string, string>();
+  const publishPrJobs = new Set<string>();
   const lines = text.split(/\r?\n/);
   // PR URL → job claims for the standing-revert and merge-queue joins,
   // built only when the caller supplied either evidence source; null keeps
@@ -904,12 +965,13 @@ function parseJobsLedgerEvents(
     if (job === null || !ident(job) || !hasRevertEvidence(row)) continue;
     maxRevertLine.set(job, i);
   }
-  const closeAttempt = (job: string, state: 'closed' | 'reverted' = 'closed', launchDeath = false): void => {
+  const closeAttempt = (job: string, state: 'closed' | 'reverted' = 'closed', launchDeath = false, publishDeath = false): void => {
     openJobs.delete(job);
     events.push({
       kind: 'outcome', job, state,
       usage: usageByJob.get(job) ?? null, usageUnit: 'tokens', minutes: null, breakage: 0,
       ...(launchDeath ? { launchDeath: true } : {}),
+      ...(publishDeath ? { publishDeath: true } : {}),
     });
   };
   for (const [lineNo, line] of lines.entries()) {
@@ -1031,6 +1093,19 @@ function parseJobsLedgerEvents(
     const phase = ledgerPhase(row);
     const lifecycle = ledgerLifecycleEvent(row, phase);
     const state = ledgerOutcomeState(row, lifecycle, phase);
+    // The publish station's verdict rides publish-shaped rows — reap-one.sh
+    // writes `class` on its publish row and PUBLISHED-phase rows carry the
+    // same field when they record one. Keep the newest bounded class per
+    // job for the post-pass; reconciler verdict rows resolve their own job
+    // below, so a class recorded here can never outrank a real verdict.
+    if (lifecycle === 'publish') {
+      const pubJob = ledgerJobId(row);
+      const pubClass = row['class'];
+      if (pubJob !== null && ident(pubJob) && typeof pubClass === 'string' && PUBLISH_CLASS.test(pubClass)) {
+        publishClassByJob.set(pubJob, pubClass);
+        if (pubClass === 'pr') publishPrJobs.add(pubJob);
+      }
+    }
     if (state !== 'MERGED' && state !== 'CLOSED') continue;
     const job = ledgerJobId(row);
     if (job === null || !ident(job) || resolvedJobs.has(job)) continue;
@@ -1096,6 +1171,22 @@ function parseJobsLedgerEvents(
     const revertLine = maxRevertLine.get(job);
     if (launchLine === undefined || revertLine === undefined || revertLine < launchLine) continue;
     closeAttempt(job, 'reverted');
+  }
+  // The publish station's recorded verdict is the attempt's own answer to
+  // "did the finished work become a pull request". An attempt still open
+  // whose newest publish class is a recorded non-PR disposition resolves
+  // as a publish death — a recorded failure carrying its recorded spend —
+  // instead of waiting out the censor horizon or staying pending forever.
+  // A recorded `pr` class vetoes the close: the station already reported a
+  // pull request, so only the reconciler's verdict may resolve the
+  // attempt. `unknown` and foreign labels record no disposition; among
+  // non-PR classes the newest wins, and a relaunch is a fresh assign
+  // exactly like every other requeue.
+  for (const job of openJobs) {
+    if (publishPrJobs.has(job)) continue;
+    const pubClass = publishClassByJob.get(job);
+    if (pubClass === undefined || !ledgerPublishDeathClass(pubClass)) continue;
+    closeAttempt(job, 'closed', false, true);
   }
   return { events, malformed };
 }
@@ -1171,6 +1262,7 @@ function patternRate(cell: OutcomeCellView, pattern: ImprovementPattern): number
     case 'fixup': return cell.fixupRate;
     case 'empty-failure': return cell.emptyFailureRate;
     case 'launch-death': return cell.launchDeathRate;
+    case 'publish-death': return cell.publishDeathRate;
     case 'low-merge': return 1 - cell.goodMergeRate;
     default: {
       const neverPattern: never = pattern;
@@ -1213,6 +1305,11 @@ function patternCopy(cell: OutcomeCellView, pattern: ImprovementPattern): { titl
         title: `Stop the dead launches from ${who} on ${where}`,
         task: `${who} lost ${cell.launchDeaths} of ${cell.attempts} ${where} launches before a run could produce anything. Find why those launches died and fix the spawn path or retry policy that keeps losing them.`,
       };
+    case 'publish-death':
+      return {
+        title: `Stop the publish-station deaths from ${who} on ${where}`,
+        task: `${who} lost ${cell.publishDeaths} of ${cell.attempts} ${where} attempts at the publish station — the station recorded a non-PR verdict (empty, archived, denied or a gate abort) so no pull request ever opened. Find what those jobs hit at publish and fix the gate or the work that keeps dying there.`,
+      };
     case 'low-merge':
       return {
         title: `Raise the merge rate of ${who} on ${where}`,
@@ -1234,6 +1331,7 @@ function recurringPatterns(cell: OutcomeCellView): ImprovementPattern[] {
   if (cell.fixups >= RECURRING_FAILURES) patterns.push('fixup');
   if (cell.emptyFailures >= RECURRING_FAILURES) patterns.push('empty-failure');
   if (cell.launchDeaths >= RECURRING_FAILURES) patterns.push('launch-death');
+  if (cell.publishDeaths >= RECURRING_FAILURES) patterns.push('publish-death');
   if (failures >= RECURRING_FAILURES && cell.goodMerges * 2 < cell.attempts) patterns.push('low-merge');
   return patterns;
 }
@@ -1289,6 +1387,7 @@ function evidenceFor(learning: OutcomeLearning, resource: string, model: string,
     sum.fixups += cell.fixups;
     sum.emptyFailures += cell.emptyFailures;
     sum.launchDeaths += cell.launchDeaths;
+    sum.publishDeaths += cell.publishDeaths;
     sum.usage += cell.usage;
     sum.usageAllowance += cell.usageAllowance;
     sum.usageAllowanceKnown += cell.usageAllowanceKnown;
