@@ -193,11 +193,13 @@ describe('router outcomes classes block', () => {
       'work_class=feature jobs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=0.5 (2 known) cost_usd_mean=1.75 wall_s_mean=450 empty=0.5 (2 known)',
       'work_class=docs jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown',
     ]);
-    // Class lines follow the repo lines and precede the per-job outcome rows.
+    // Class lines follow the repo lines and precede the per-job outcome
+    // rows; the merge_signals and wall_times blocks may render between them and the rows.
     const repoLines = lines.filter((l) => l.startsWith('repo='));
     expect(repoLines).toHaveLength(2);
     expect(lines.indexOf(classLines[0]!)).toBeGreaterThan(lines.indexOf(repoLines[repoLines.length - 1]!));
-    expect(lines[lines.indexOf(classLines[1]!) + 1]).toContain('merged=');
+    const afterClasses = lines.slice(lines.indexOf(classLines[1]!) + 1);
+    expect(afterClasses.some((l) => l.includes('merged='))).toBe(true);
     // Class summary lines are the only lines starting with 'work_class=' (outcome rows lead with the job id and print work_class= mid-line).
     expect(lines.filter((l) => l.startsWith('work_class='))).toHaveLength(2);
   });

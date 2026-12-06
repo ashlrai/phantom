@@ -303,8 +303,10 @@ describe('router outcomes market_moves block', () => {
       'market_preferred=claude market_lane=codex jobs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=0.5 (2 known) cost_usd_mean=2.25 wall_s_mean=750 empty=0.5 (2 known) overridden=1 landed=1 diverged=1 ran_anyway=0',
       'market_preferred=claude market_lane=unknown jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=unknown cost_usd_mean=unknown wall_s_mean=unknown empty=unknown overridden=0 landed=0 diverged=0 ran_anyway=0',
     ]);
-    // Move lines precede the per-job outcome rows.
-    expect(lines[lines.indexOf(blockLines[1]!) + 1]).toContain('merged=');
+    // Move lines precede the per-job outcome rows; the merge_signals and wall_times
+    // blocks may render between them and the rows.
+    const afterMoves = lines.slice(lines.indexOf(blockLines[1]!) + 1);
+    expect(afterMoves.some((l) => l.includes('merged='))).toBe(true);
     // The per-job line still carries the folded decision labels.
     expect(lines.find((l) => l.startsWith('A '))).toContain('market_lane=codex');
     expect(lines.find((l) => l.startsWith('A '))).toContain('market_preferred=claude');

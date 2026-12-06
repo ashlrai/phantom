@@ -211,7 +211,8 @@ describe('router outcomes market_reasons block', () => {
       'market_reason=preferred_lane jobs=1 chosen=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known)',
     ]);
     // Reason-code lines precede the per-job outcome rows; the
-    // market_moves block may render between them and the rows.
+    // market_moves, merge_signals and wall_times blocks may render
+    // between them and the rows.
     const afterReasons = lines.slice(lines.indexOf(blockLines[2]!) + 1);
     expect(afterReasons.some((l) => l.includes('merged='))).toBe(true);
   });

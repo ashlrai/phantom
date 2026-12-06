@@ -193,11 +193,13 @@ describe('router outcomes tiers block', () => {
       'tier=work jobs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=0.5 (2 known) cost_usd_mean=1.75 wall_s_mean=450 empty=0.5 (2 known)',
       'tier=fast jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown',
     ]);
-    // Tier lines precede the per-job outcome rows and follow the model lines.
+    // Tier lines precede the per-job outcome rows and follow the model
+    // lines; the merge_signals and wall_times blocks may render between them and the rows.
     const modelLines = lines.filter((l) => l.startsWith('lane='));
     expect(lines.indexOf(tierLines[0]!)).toBeGreaterThan(lines.indexOf(modelLines[modelLines.length - 1] ?? ''));
     expect(lines[lines.indexOf(tierLines[0]!) + 1]).toBe(tierLines[1]);
-    expect(lines[lines.indexOf(tierLines[1]!) + 1]).toContain('merged=');
+    const afterTiers = lines.slice(lines.indexOf(tierLines[1]!) + 1);
+    expect(afterTiers.some((l) => l.includes('merged='))).toBe(true);
     // Tier summary lines are the only lines starting with 'tier=' (outcome rows lead with the job id and print tier= mid-line).
     expect(lines.filter((l) => l.startsWith('tier='))).toHaveLength(2);
   });

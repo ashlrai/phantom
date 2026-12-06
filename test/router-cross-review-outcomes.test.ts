@@ -204,8 +204,10 @@ describe('router outcomes cross_reviews block', () => {
       'cross_review=approve jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known) at_known=1',
       'cross_review=skipped jobs=1 resolved=1 held=0 reverted=0 merge_rate=0 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown at_known=1',
     ]);
-    // Verdict lines precede the per-job outcome rows.
-    expect(lines[lines.indexOf(blockLines[1]!) + 1]).toContain('merged=');
+    // Verdict lines precede the per-job outcome rows; the merge_signals and wall_times
+    // blocks may render between them and the rows.
+    const afterVerdicts = lines.slice(lines.indexOf(blockLines[1]!) + 1);
+    expect(afterVerdicts.some((l) => l.includes('merged='))).toBe(true);
     // The per-job line still carries the folded review label.
     expect(lines.find((l) => l.startsWith('A '))).toContain('cross_review=approve@2026-11-21T00:00:00Z');
   });

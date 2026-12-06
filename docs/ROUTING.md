@@ -1257,6 +1257,48 @@ fixed eleven-kind table, the cap only bounds a pathological
 ledger); the block covers the whole retained window, not just
 the `--limit` page, and stays empty when no retained outcome's
 standing PR claim carried a recorded queue signal.
+The report's `wall_times` block is the same rollup for the
+finish row's recorded run wall time:
+`foldWallTimeOutcomes`
+(`src/core/router/wall-time-outcomes.ts`) tallies every
+retained-window outcome per recorded duration band — the
+standing `wall_s`, the wall-clock seconds dispatchd's finish
+receipts stamp, banded on the fold's fixed ladder
+(`secs_0_59`, `secs_60_299`, `secs_300_899`, `secs_900_3599`,
+`secs_3600_7199`, `secs_7200_plus`) whose edges sit on the
+dispatcher's own reap constants — `secs_60_299` collects the
+finishes below `JOB_MAX_RUNTIME_MIN_S`'s 300-second floor,
+`secs_3600_7199` the runs approaching the default cap and
+`secs_7200_plus` the finishes at or past `JOB_MAX_RUNTIME_S`'s
+two-hour default — reporting jobs, resolved, held and reverted
+merges, the held-merge rate, CI first-pass rate, mean
+`cost_usd`, mean `wall_s` and the recorded empty-finish
+verdict. Every cell member carries a recorded `wall_s` by
+construction, so `wall_known` equals `jobs` inside a cell and
+`wall_s_mean` is the exact in-band mean — where the band's mass
+sits between its edges. An outcome joins a cell when its
+standing wall figure is non-null — the newest recognized value
+across the retained rows, the same newest-explicit rule the
+other finish fields keep — so the untallied remainder is the
+no-recorded-wall cohort: jobs that never reached a finish,
+pre-field rows and vitals-less dialects, never guessed onto a
+band. This is the time dose-response verdict no other surface
+shows: the per-job `wall_s=` label answers one job at a time,
+every sibling tally reports `wall_s_mean` inside its own cell
+without banding the dose itself, the weight fold reads wall
+only as per-group means, the lane-yield verdicts consume it
+inside their own projections, and the tier scope budgets price
+files and lines, never minutes — so whether the fleet's
+recorded run durations track their merge, CI, cost and wall
+evidence the way the budgets assume, whether the sub-minute and
+over-cap bands hide different yields, and where the fleet's
+wall evidence sits against the dispatcher's reap limits, had
+no aggregate answer. Cells present ascending on the duration
+ladder and cap at `WALL_TIME_OUTCOMES_MAX_CELLS` (16, a bound
+on pathological growth — the vocabulary is closed at six);
+the block covers the whole retained window, not just the
+`--limit` page, and stays empty when no retained outcome
+carried a recorded wall time.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the

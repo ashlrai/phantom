@@ -203,8 +203,11 @@ describe('router outcomes hint_blocks block', () => {
       'blocked_by=quota_exhausted jobs=1 hinted=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known)',
       'blocked_by=saturated jobs=1 hinted=0 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown',
     ]);
-    // Blocking-code lines precede the per-job outcome rows.
-    expect(lines[lines.indexOf(blockLines[2]!) + 1]).toContain('merged=');
+    // Blocking-code lines precede the per-job outcome rows; the
+    // merge_signals and wall_times blocks may render
+    // between them and the rows.
+    const afterBlocks = lines.slice(lines.indexOf(blockLines[2]!) + 1);
+    expect(afterBlocks.some((l) => l.includes('merged='))).toBe(true);
     // The per-job line carries the folded blocking-code label.
     expect(lines.find((l) => l.startsWith('A '))).toContain('lane_hint_blocked_by=[quota_exhausted]');
     expect(lines.find((l) => l.startsWith('C '))).toContain('lane_hint_blocked_by=[]');

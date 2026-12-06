@@ -232,8 +232,10 @@ describe('router outcomes publishes block', () => {
       'publish_class=empty jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=1 (1 known) inferred=1',
       'publish_class=pr jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known) inferred=0',
     ]);
-    // Publish lines precede the per-job outcome rows.
-    expect(lines[lines.indexOf(publishLines[1]!) + 1]).toContain('merged=');
+    // Publish lines precede the per-job outcome rows; the merge_signals and wall_times
+    // blocks may render between them and the rows.
+    const afterPublishes = lines.slice(lines.indexOf(publishLines[1]!) + 1);
+    expect(afterPublishes.some((l) => l.includes('merged='))).toBe(true);
     // The per-job line carries the folded verdict labels.
     expect(lines.find((l) => l.startsWith('A '))).toContain('publish_class=pr publish_inferred=false');
     expect(lines.find((l) => l.startsWith('B '))).toContain('publish_class=empty publish_inferred=true');

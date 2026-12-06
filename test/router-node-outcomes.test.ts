@@ -210,8 +210,10 @@ describe('router outcomes nodes block', () => {
       'node_id=node-a jobs=1 succeeded=1 fenced=0 failed=0 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known) pack_known=1',
       'node_id=unlabeled jobs=1 succeeded=0 fenced=1 failed=0 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown pack_known=0',
     ]);
-    // Node lines precede the per-job outcome rows.
-    expect(lines[lines.indexOf(blockLines[1]!) + 1]).toContain('merged=');
+    // Node lines precede the per-job outcome rows; the merge_signals and wall_times
+    // blocks may render between them and the rows.
+    const afterNodes = lines.slice(lines.indexOf(blockLines[1]!) + 1);
+    expect(afterNodes.some((l) => l.includes('merged='))).toBe(true);
     // The per-job line carries the folded node labels.
     expect(lines.find((l) => l.startsWith('A '))).toContain('node_outcome=succeeded');
     expect(lines.find((l) => l.startsWith('A '))).toContain('node_id=node-a');

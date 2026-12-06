@@ -205,8 +205,10 @@ describe('router outcomes empty_tags block', () => {
       'empty_tag=already_done jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known)',
       'empty_tag=unknown jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=1 (1 known)',
     ]);
-    // Tag lines precede the per-job outcome rows.
-    expect(lines[lines.indexOf(tagLines[1]!) + 1]).toContain('merged=');
+    // Tag lines precede the per-job outcome rows; the merge_signals and wall_times
+    // blocks may render between them and the rows.
+    const afterTags = lines.slice(lines.indexOf(tagLines[1]!) + 1);
+    expect(afterTags.some((l) => l.includes('merged='))).toBe(true);
     // The per-job line carries the folded tag label.
     expect(lines.find((l) => l.startsWith('A '))).toContain('empty_tag=already_done');
     expect(lines.find((l) => l.startsWith('B '))).toContain('empty_tag=unknown');

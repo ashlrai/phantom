@@ -229,8 +229,10 @@ describe('router outcomes recoveries block', () => {
       'recovery_reason=claude_exit_1_empty_repeated jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known) parents_known=1 parent_resolved=1 parent_held=1 parent_reverted=0 parent_merge_rate=1',
       'recovery_reason=unlabeled jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown parents_known=0 parent_resolved=0 parent_held=0 parent_reverted=0 parent_merge_rate=unknown',
     ]);
-    // Recovery lines precede the per-job outcome rows.
-    expect(lines[lines.indexOf(recoveryLines[1]!) + 1]).toContain('merged=');
+    // Recovery lines precede the per-job outcome rows; the merge_signals and wall_times
+    // blocks may render between them and the rows.
+    const afterRecoveries = lines.slice(lines.indexOf(recoveryLines[1]!) + 1);
+    expect(afterRecoveries.some((l) => l.includes('merged='))).toBe(true);
     // The per-job line carries the folded link fields.
     expect(lines.find((l) => l.startsWith('C1 '))).toContain('recovery_parent=P1');
     expect(lines.find((l) => l.startsWith('C1 '))).toContain('recovery_reason=claude_exit_1_empty_repeated');

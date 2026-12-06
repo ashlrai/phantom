@@ -244,8 +244,10 @@ describe('router outcomes provider_walls block', () => {
       'provider_wall_trigger=auth-failure provider_wall_pattern=claude_auth_401 jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown lane_known=0',
       'provider_wall_trigger=usage-limit provider_wall_pattern=claude_usage_limit jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known) lane_known=1',
     ]);
-    // Wall lines precede the per-job outcome rows.
-    expect(lines[lines.indexOf(wallLines[1]!) + 1]).toContain('merged=');
+    // Wall lines precede the per-job outcome rows; the merge_signals and wall_times
+    // blocks may render between them and the rows.
+    const afterWalls = lines.slice(lines.indexOf(wallLines[1]!) + 1);
+    expect(afterWalls.some((l) => l.includes('merged='))).toBe(true);
     // The per-job line carries the folded wall labels.
     expect(lines.find((l) => l.startsWith('A '))).toContain('provider_wall_trigger=usage-limit provider_wall_pattern=claude_usage_limit provider_wall_lane=claude');
     expect(lines.find((l) => l.startsWith('C '))).toContain('provider_wall_trigger=unknown provider_wall_pattern=unknown provider_wall_lane=unknown');

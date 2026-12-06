@@ -199,8 +199,10 @@ describe('router outcomes task_outcomes block', () => {
       'task_outcome=done jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known)',
       'task_outcome=unreported jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown',
     ]);
-    // Word lines precede the per-job outcome rows.
-    expect(lines[lines.indexOf(wordLines[1]!) + 1]).toContain('merged=');
+    // Word lines precede the per-job outcome rows; the merge_signals and wall_times
+    // blocks may render between them and the rows.
+    const afterWords = lines.slice(lines.indexOf(wordLines[1]!) + 1);
+    expect(afterWords.some((l) => l.includes('merged='))).toBe(true);
     // The per-job line carries the folded member word.
     expect(lines.find((l) => l.startsWith('A '))).toContain('task_outcome=done');
     expect(lines.find((l) => l.startsWith('C '))).toContain('task_outcome=unknown');

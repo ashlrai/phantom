@@ -243,8 +243,11 @@ describe('router outcomes merge_signals block', () => {
       'merge_signal=required_check_failed jobs=1 observations=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known)',
       'merge_signal=retried jobs=1 observations=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known)',
     ]);
-    // Signal lines precede the per-job outcome rows.
-    expect(lines[lines.indexOf(blockLines[blockLines.length - 1]!) + 1]).toContain('merged=');
+    // Signal lines precede the wall_times block and the per-job
+    // outcome rows; the wall_times cells may render between them
+    // and the rows.
+    const afterSignals = lines.slice(lines.indexOf(blockLines[blockLines.length - 1]!) + 1);
+    expect(afterSignals.some((l) => l.includes('merged='))).toBe(true);
   });
 
   it('stays empty when no retained outcome carried a recorded queue signal', () => {

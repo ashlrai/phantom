@@ -254,8 +254,10 @@ describe('router outcomes batch_sizes block', () => {
       'batch_size=4 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known)',
       'batch_size=8 jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=1 (1 known)',
     ]);
-    // Size lines precede the per-job outcome rows.
-    expect(lines[lines.indexOf(sizeLines[1]!) + 1]).toContain('merged=');
+    // Size lines precede the per-job outcome rows; the merge_signals and wall_times
+    // blocks may render between them and the rows.
+    const afterSizes = lines.slice(lines.indexOf(sizeLines[1]!) + 1);
+    expect(afterSizes.some((l) => l.includes('merged='))).toBe(true);
     // The per-job line carries the folded size label.
     expect(lines.find((l) => l.startsWith('A '))).toContain('batch_size=4');
     expect(lines.find((l) => l.startsWith('B '))).toContain('batch_size=8');
