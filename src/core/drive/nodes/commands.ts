@@ -892,27 +892,33 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
     }
     default: {
       const s = session();
+      // The fenced read must see the registry an instant before the
+      // departure: on post-leave state actionableClaim fails every claim (the
+      // departing record is gone), and when the departed node was the leader
+      // its epoch is gone too — a post-hoc check cannot tell a claim that
+      // leader just issued from one an older epoch already fenced. Claims
+      // already dead — fenced by a leader change or held under a session
+      // that had already lapsed — were not stranded by this leave, so they
+      // stay out of the list, the same dead-work rule pull's heldClaims
+      // applies. A failed read keeps the bare left:true answer.
+      let before: NodesState | undefined;
+      try { before = nodes.snapshot(); } catch { /* the leave still proceeds; the annotation is best-effort */ }
       const left = nodes.leave(s);
       if (left) {
         // The departure fences every claim this session still holds: those
         // jobs stay 'running' until each lease expires but no node can act on
         // them, so the reply names them rather than silently stranding work —
         // the same fencing a rejoin applies, reported instead of implied.
-        // Advisory like liveSession's read: a failed snapshot keeps the bare
-        // left:true answer. Claims already past expiry were re-routable before
-        // the leave and stay out of the list.
         let fenced: { jobId: string; expiresAt: number }[] | undefined;
-        try {
-          const state = nodes.snapshot();
-          const held = state.jobs.flatMap(j => {
+        if (before !== undefined) {
+          const held = before.jobs.flatMap(j => {
             const claim = j.claim;
-            return j.state === 'running' && claim !== undefined &&
-              claim.nodeId === s.nodeId && claim.session === s.session &&
-              claim.expiresAt > state.observedAt
+            return claim !== undefined && actionableClaim(before, j, before.observedAt) &&
+              claim.nodeId === s.nodeId && claim.session === s.session
               ? [{ jobId: j.id, expiresAt: claim.expiresAt }] : [];
           }).sort((a, b) => (a.jobId < b.jobId ? -1 : a.jobId > b.jobId ? 1 : 0));
           if (held.length > 0) fenced = held;
-        } catch { /* the leave already happened; the annotation is best-effort */ }
+        }
         return { nodeId: s.nodeId, left, ...(fenced === undefined ? {} : { fenced }) };
       }
       // A refused leave is silent today: name the live session so the operator

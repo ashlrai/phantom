@@ -1040,6 +1040,30 @@ describe('live-session recovery hints', () => {
     expect(bare).toMatchObject({ nodeId: 'laptop', left: true });
     expect(bare['fenced']).toBeUndefined();
   });
+  it('leave does not report a leader-fenced claim as fenced by the departure', () => {
+    const f = fixture();
+    const leader = f.a.join('leader', { owners: ['o'] })!;
+    const worker = f.b.join('worker', { owners: ['o'], caps: ['build'], slots: 1 })!;
+    const other = f.b.join('other', { owners: ['o'] })!;
+    f.a.heartbeat(leader); // the first heartbeat wins the election
+    f.a.enqueue('job', { owner: 'o', requires: ['build'] });
+    const claim = f.b.pull(worker)!.claim;
+    expect(claim.jobId).toBe('job');
+    // The leader lease lapses while the claim (40) and node sessions (100)
+    // still live; another node's heartbeat elects a new leader, fencing the
+    // claim's leaderToken — renew already refuses it, so the claim is dead
+    // work before the worker ever leaves.
+    f.advance(25);
+    f.b.heartbeat(other);
+    expect(f.a.snapshot().leader!.token).not.toBe(claim.leaderToken);
+    expect(f.a.renewClaim(claim)).toBeNull();
+    // The departure did not strand this claim — an older epoch fenced it —
+    // so the reply names nothing, the same dead-work rule pull's heldClaims
+    // applies.
+    const out = executeNodeFleet('leave', args('worker', worker.session), f.a);
+    expect(out).toMatchObject({ nodeId: 'worker', left: true });
+    expect(out['fenced']).toBeUndefined();
+  });
 });
 
 describe('rejoin: session-expired watch recovery', () => {
