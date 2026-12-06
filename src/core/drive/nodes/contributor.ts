@@ -1305,9 +1305,11 @@ export type ContributorGitRepoVerdict = 'ok' | 'unsafe' | 'no-repo' | 'blocked' 
  *  execute, and non-cone sparse patterns or partial copies can drop a
  *  required root file — package.json, package-lock.json, the pnpm
  *  lockfile and workspace manifest, tsconfig.json,
- *  the vitest configs, eslint.config.js or .mcp.json — while keeping
- *  every directory, dead-ending `npm ci`, `npm test` or verify-changed's
- *  typecheck/lint/doc-facts legs just the same. 'complete' means the
+ *  the vitest configs (backend and web lanes) and vite web-build config,
+ *  eslint.config.js or .mcp.json — while keeping
+ *  every directory, dead-ending `npm ci`, `npm test`, `npm run test:web`,
+ *  `npm run build:web` or verify-changed's typecheck/lint/doc-facts/web
+ *  legs just the same. 'complete' means the
  *  required entries are all present; 'sparse' means one is absent AND
  *  `git sparse-checkout list` proves sparse-checkout is active — the fix
  *  is `git sparse-checkout disable` inside the checkout, which
