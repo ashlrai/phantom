@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 3.30.107 |
-| Latest dated changelog release (2026-12-06) | 3.30.107 |
+| Source package | 3.30.108 |
+| Latest dated changelog release (2026-12-06) | 3.30.108 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -168,6 +168,15 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [3.30.108] - 2026-12-06
+
+
+### Changes
+
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796549057-N17:** ([#12400](https://github.com/ashlrai/phantom/issues/12400)) ([7a24447](https://github.com/ashlrai/phantom/commit/7a244474f03f1f91fd674683da12dede8cc2fd11))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796549577-N17:** ([#12399](https://github.com/ashlrai/phantom/issues/12399)) ([47c1a60](https://github.com/ashlrai/phantom/commit/47c1a604ab050549f604b431b1b1989eeec97c83))
+* **RQ-PHX-SLACKRESIDUALL06:** Residual of [#12387](https://github.com/ashlrai/phantom/issues/12387) ([#12402](https://github.com/ashlrai/phantom/issues/12402)) ([5c3fe21](https://github.com/ashlrai/phantom/commit/5c3fe2149ac3c0661ffb1081fb220818a7a3b26a))
 
 ## [3.30.107] - 2026-12-06
 
