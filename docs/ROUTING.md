@@ -1824,6 +1824,46 @@ one `mix_lane=` text line per cell before the outcome rows
 (the qualified key keeps it distinct from the `lane=` model
 cells), and stays empty when no retained outcome carried a
 recorded lane.
+The report's `covers` block is the same rollup for the fleet's
+recorded covering-job links: `foldCoverOutcomes`
+(`src/core/router/cover-outcomes.ts`) tallies every
+retained-window outcome per (kind, reason) pair — `defer` for the
+standing keep-queued hold's `defer_repeat_of` (dispatchd's
+`dispatch_deferred` duplicate-request owner and `recut_admission`'s
+in-flight prior attempt) and `noop` for the standing terminal
+no-op's `noop_repeat_of` (the recut verdict's cited prior attempt) —
+keyed by the verdict's recorded reason (`unlabeled` when none). Each
+cell reports `links` — the outcomes carrying the link, self-citations
+included — `self_links` (links naming the outcome's own `job_id`, the
+`active-attempt` defer whose cover is the job itself, excluded from
+every cover figure), `covers` (the cell's distinct non-self cover job
+ids), `cover_known`/`cover_absent` (covers that resolved to an
+outcome inside the same retained window versus aged out or never
+resolved — unknown stays unknown), and the known covers' standing
+merge verdicts: `cover_open` (`merged` still null), `cover_closed`
+(`merged === false`), `cover_held` (`merged === true` with
+`reverted !== true`) and `cover_reverted`, with `cover_resolved`
+the merged-non-null covers and `cover_merge_rate` held merges over
+resolved, null when no known cover recorded a verdict. This is the
+dedupe-precision verdict no other surface shows: `phm router
+outcomes` prints `defer_repeat_of=`/`noop_repeat_of=` per job; the
+`defers` block counts `defer_repeat_of` non-null as a `covered`
+coverage figure — it counts that a cover was recorded, never what
+the cover did; and foldRecoveryOutcomes joins only the recovery
+spawn link's parent side, a different link family. Which recorded
+hold and no-op reasons cite covers that landed — work the verdict
+correctly let the cover deliver — versus covers that closed
+unmerged or came back reverted had had no aggregate answer. An outcome joins a cell
+only when its standing verdict is recorded true and the cover field
+is non-null — precheck parks, admission and restock retirements
+record no cover and join no cell; verdicts with no recorded cover
+stay untallied rather than guessed onto a reason. Cells sort by
+links descending then kind then reason and cap at
+`COVER_OUTCOMES_MAX_CELLS` (32); the block covers the whole
+retained window, not just the `--limit` page, renders one
+`cover_kind=`/`cover_reason=` text line per cell before the outcome
+rows, and stays empty when no retained outcome's standing verdict
+recorded a covering job.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
