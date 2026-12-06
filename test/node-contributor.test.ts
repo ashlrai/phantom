@@ -302,6 +302,21 @@ describe('node contributor verbs while the broker is absent', () => {
     expect(out).toContain('docs/add-a-computer.md');
   });
 
+  it('status text names the plan/pull claim path for the nodes it lists', async () => {
+    const { log } = capture();
+    const nodes: ContributorLocalNode[] = [
+      { nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build'], session: 7, sessionLive: true, routingLive: true, openJobs: 0, running: 0 },
+    ];
+    expect(await cmdNodeContributor(['status'], { localNodes: async () => nodes })).toBe(0);
+    const out = log.mock.calls.map(([line]) => line).join('\n');
+    // A listed node earns only when something pulls its jobs: the clause
+    // names the two fleet verbs that run the documented claim loop, not
+    // only the doc that describes it — a contributor's agent can go from
+    // "nodes exist" to "here is how they work" without opening the doc.
+    expect(out).toContain('`phm node plan --owner <scope>`');
+    expect(out).toContain('`phm node pull --node <nodeId> --session <n>`');
+  });
+
   it('status text qualifies a node the router cannot feed instead of letting "live" overstate it', async () => {
     const { log } = capture();
     const nodes: ContributorLocalNode[] = [
@@ -342,6 +357,10 @@ describe('node contributor verbs while the broker is absent', () => {
     // The clause only prints on the standalone path (a pool Mac's
     // localNodes read is null), where `join --watch` is never refused.
     expect(out).toContain('phm node join --owner <scope> --watch');
+    // With no node to pull through, the claim verbs would dead-end — the
+    // join hint is the only compute pointer this clause carries.
+    expect(out).not.toContain('phm node plan');
+    expect(out).not.toContain('phm node pull');
   });
 
   it('status text stays silent about local nodes when the registry is unreported', async () => {
