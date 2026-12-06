@@ -152,10 +152,11 @@ describe('getFleetJobTail', () => {
   it('says plainly when the job is unknown and exits 1', async () => {
     const tail = await getFleetJobTail(JOB, { runsDir: runs });
     expect(tail.status).toBe('unknown');
+    expect(tail.message).toBe(`Job ${JOB} is unknown here: no launch, log or result is recorded on this machine.`);
     expect(tail.events).toEqual([]);
     const io = capture();
     expect(await cmdJobTail([JOB, '--runs-dir', runs], io)).toBe(1);
-    expect(io.lines.join('\n')).toContain(`Job ${JOB} is unknown here: no launch, log or result is recorded on this machine.`);
+    expect(io.lines.join('\n')).toContain('No job with that id.');
   });
 
   it('reports a finished job with its result and PR link', async () => {
