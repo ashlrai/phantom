@@ -30,9 +30,12 @@ questions/approvals awaiting an answer, inbound .eml files awaiting the email
 drop pass, .reply.eml artifacts stuck in the
 email outbox, pending team approvals, inbox proposals awaiting review,
 Slack requests whose bus append failed, unsettled subagent spawn plans
-(phm subagent spawn --apply records awaiting the scoped-dispatch path) and
+(phm subagent spawn --apply records awaiting the scoped-dispatch path),
 expired stigmergy trail markers (phm trail claims whose lease lapsed —
-stalled work any agent can resume or re-claim) —
+stalled work any agent can resume or re-claim) and job-control steering
+requests the dispatcher never acknowledged (phm job pause|resume|stop|move
+requests still standing at requested in queue/job-control.jsonl — an
+operator's steer nothing applied) —
 one prioritized list whose
 items carry the deep-link commands that act on them. The bare view's --source keeps
 one source's items, --kind one item kind — the item's own classification,
@@ -53,7 +56,8 @@ in one read (--contains searches title/detail only, never the id, and
 provably name one job id — a bus or mailbox
 body's job citation, a feed job's id, a board task's fleet item or a
 delivery on a job-carrying thread, a conversation thread's jobs, a wake hint's cited job, a teammate
-task's job, a seat's node-job handoff or a feed job its bus-claim handoff key provably blocks, or a peer-dispatch receipt's job — and --since only items whose
+task's job, a seat's node-job handoff or a feed job its bus-claim handoff key provably blocks, a peer-dispatch receipt's job, or a job-control
+request's own job id — and --since only items whose
 recorded appearance time reaches the cutoff (15m, 2h, 1d, epoch ms or an
 ISO time; an item whose store keeps no timestamp never matches, so unknown
 never counts as new), with --before the exclusive upper bound keeping only

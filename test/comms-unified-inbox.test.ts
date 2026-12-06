@@ -16,13 +16,14 @@ import { appendDraft as appendCommsDraft, writeInbox as writeCommsInbox, type Co
 import { acquireCoordination } from '../src/core/agents/claim-store.js';
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
-import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type JobsStuckSourceRead, type QueueParkedRead, type RouterQueueStuckRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
+import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type QueueParkedRead, type RouterQueueStuckRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
 import { writeSubagentRecord } from '../src/core/subagent/spawn.js';
 import type { ParkedGroup, ParkedMetDep, ParkedUnmetDep } from '../src/core/fleet/runs-parked-queue.js';
 import type { StuckFixRow } from '../src/core/fleet/stuck-fixes.js';
 import type { StrandedItem } from '../src/core/fleet/stranded-work.js';
 import type { StuckJob as RunningStuckJob } from '../src/core/fleet/running-stuck.js';
 import type { StuckJob as DispatchStuckJob } from '../src/core/fleet/stuck-jobs.js';
+import type { JobControlLedgerRow } from '../src/core/fleet/job-control-types.js';
 import type { ProposalApprovalItem, Section, TeamApprovalItem } from '../src/core/approvals/surface.js';
 import type { SeatHandoff, SeatHandoffPlanEntry, SeatHandoffsPlan } from '../src/core/bots/seats.js';
 import type { CommsRequest, CommsRequestsRead } from '../src/core/comms/requests.js';
@@ -7936,5 +7937,110 @@ describe('trail claims in the unified inbox', () => {
     const itemId = `trail:${createHash('sha256').update('repo:example/project', 'utf8').digest('hex')}`;
     const byId = await read({ ...base, filter: { id: itemId } });
     expect(byId.items.filter(i => i.source === 'trail').map(i => i.id)).toEqual([itemId]);
+  });
+});
+
+describe('job-control requests in the unified inbox', () => {
+  const row = (over: Partial<JobControlLedgerRow>): JobControlLedgerRow => ({
+    requestId: 'jc-aaa111bbb222', action: 'pause', job: 'JOB-1', lane: null,
+    status: 'requested', reason: null, at: '2026-11-07T10:00:00.000Z', by: 'cli', ...over,
+  });
+  const seam = (rows: JobControlLedgerRow[], over: Partial<JobControlSourceRead> = {}) =>
+    ({ readJobControl: async () => ({ state: 'healthy' as const, rows, ...over }) });
+  const ledgerPath = () => join(runsDir, 'queue', 'job-control.jsonl');
+  const writeLedger = (lines: string[]) => {
+    mkdirSync(join(runsDir, 'queue'), { recursive: true });
+    writeFileSync(ledgerPath(), `${lines.join('\n')}\n`);
+  };
+
+  it('lists each standing requested row once as a warn job-control-request; applied and refused rows never list', async () => {
+    const pause = row({});
+    const move = row({ requestId: 'jc-move000001', action: 'move', job: 'JOB-2', lane: 'codex', at: '2026-11-07T11:00:00.000Z', by: 'desktop' });
+    const applied = row({ requestId: 'jc-done000001', action: 'stop', job: 'JOB-3', status: 'applied', at: '2026-11-07T09:00:00.000Z' });
+    const refused = row({ requestId: 'jc-no0000001', action: 'resume', job: 'JOB-4', status: 'refused', reason: 'Job is not paused.', at: '2026-11-07T08:00:00.000Z' });
+    const inbox = await read(seam([pause, move, applied, refused]));
+    expect(inbox.sources['job-control']).toEqual({ state: 'healthy', pending: 2 });
+    const items = inbox.items.filter(i => i.source === 'job-control');
+    expect(items).toHaveLength(2);
+    const byId = new Map(items.map(i => [i.id, i]));
+    expect(byId.get('job-control:jc-aaa111bbb222')).toMatchObject({
+      kind: 'job-control-request', severity: 'warn', blocking: false,
+      title: 'Job JOB-1: Pause requested — never acknowledged',
+      detail: 'requested via cli — no applied/refused acknowledgement recorded',
+      since: '2026-11-07T10:00:00.000Z', expiresAt: null,
+      jobIds: ['JOB-1'],
+      act: ['phm sessions thread JOB-1', 'phm job show JOB-1'],
+    });
+    expect(byId.get('job-control:jc-move000001')).toMatchObject({
+      kind: 'job-control-request',
+      title: 'Job JOB-2: Move to codex requested — never acknowledged',
+      detail: 'requested via desktop — no applied/refused acknowledgement recorded',
+      since: '2026-11-07T11:00:00.000Z',
+      jobIds: ['JOB-2'],
+      act: ['phm sessions thread JOB-2', 'phm job show JOB-2'],
+    });
+  });
+
+  it('keeps since null when the recorded at does not parse, and unknown surface when by is absent', async () => {
+    const inbox = await read(seam([row({ at: 'not a timestamp', by: null })]));
+    const item = inbox.items.find(i => i.source === 'job-control')!;
+    expect(item.since).toBeNull();
+    expect(item.detail).toBe('requested via unknown surface — no applied/refused acknowledgement recorded');
+  });
+
+  it('reads the real ledger through the runsDir seam: request rows plus acknowledgement folds', async () => {
+    writeLedger([
+      JSON.stringify({ schema: 'fleet.job.control.v1', requestId: 'jc-real0000001', at: '2026-11-07T10:30:00.000Z', action: 'pause', job: 'JOB-9', lane: null, status: 'requested', by: 'cli' }),
+      JSON.stringify({ schema: 'fleet.job.control.v1', requestId: 'jc-real0000002', at: '2026-11-07T10:31:00.000Z', action: 'stop', job: 'JOB-8', lane: null, status: 'requested', by: 'desktop' }),
+      JSON.stringify({ schema: 'fleet.job.control.v1', requestId: 'jc-real0000002', status: 'applied', at: '2026-11-07T10:32:00.000Z' }),
+      'not json at all',
+    ]);
+    // `undefined` overrides so the default reader resolves options.runsDir.
+    const inbox = await read({ readJobControl: undefined });
+    expect(inbox.sources['job-control']).toEqual({ state: 'healthy', pending: 1 });
+    const items = inbox.items.filter(i => i.source === 'job-control');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      id: 'job-control:jc-real0000001', kind: 'job-control-request', severity: 'warn',
+      title: 'Job JOB-9: Pause requested — never acknowledged',
+      since: '2026-11-07T10:30:00.000Z', jobIds: ['JOB-9'],
+    });
+  });
+
+  it('maps missing, unavailable and throwing reads to honest source states', async () => {
+    // No queue/job-control.jsonl under the temp runsDir: verified absent.
+    const missing = await read();
+    expect(missing.sources['job-control']).toEqual({ state: 'missing', pending: 0 });
+    expect(missing.items.filter(i => i.source === 'job-control')).toHaveLength(0);
+    const unavailable = await read(seam([], { state: 'unavailable' }));
+    expect(unavailable.sources['job-control']).toEqual({ state: 'unavailable', pending: null });
+    expect(unavailable.items.filter(i => i.source === 'job-control')).toHaveLength(0);
+    const throwing = await read({ readJobControl: async () => { throw new Error('boom'); } });
+    expect(throwing.sources['job-control']).toEqual({ state: 'unavailable', pending: null });
+    // A healthy store with only resolved requests is a verified zero.
+    const resolved = await read(seam([row({ status: 'applied' })]));
+    expect(resolved.sources['job-control']).toEqual({ state: 'healthy', pending: 0 });
+    expect(resolved.items.filter(i => i.source === 'job-control')).toHaveLength(0);
+  });
+
+  it('honours the shared filters: source, kind, job, since and id', async () => {
+    const pause = row({});
+    const move = row({ requestId: 'jc-move000001', action: 'move', job: 'JOB-2', lane: 'codex', at: '2026-11-07T06:00:00.000Z' });
+    const base = seam([pause, move]);
+    const bySource = await read({ ...base, filter: { source: 'job-control' } });
+    expect(bySource.items.every(i => i.source === 'job-control')).toBe(true);
+    expect(bySource.items).toHaveLength(2);
+    const byKind = await read({ ...base, filter: { kind: 'job-control-request' } });
+    expect(byKind.items.filter(i => i.source === 'job-control')).toHaveLength(2);
+    const byJob = await read({ ...base, filter: { job: 'JOB-2' } });
+    expect(byJob.items.filter(i => i.source === 'job-control').map(i => i.id)).toEqual(['job-control:jc-move000001']);
+    const byJobMiss = await read({ ...base, filter: { job: 'UNRELATED' } });
+    expect(byJobMiss.items.filter(i => i.source === 'job-control')).toHaveLength(0);
+    // since is the request-row appearance time: a 5-hour cutoff keeps the
+    // 10:00 request and drops the 06:00 one.
+    const bySince = await read({ ...base, filter: { since: now - 5 * 3_600_000 } });
+    expect(bySince.items.filter(i => i.source === 'job-control').map(i => i.id)).toEqual(['job-control:jc-aaa111bbb222']);
+    const byId = await read({ ...base, filter: { id: 'job-control:jc-move000001' } });
+    expect(byId.items.filter(i => i.source === 'job-control').map(i => i.id)).toEqual(['job-control:jc-move000001']);
   });
 });

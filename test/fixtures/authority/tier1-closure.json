@@ -1186,6 +1186,7 @@
     "src/core/fleet/inbox-channel-line.ts",
     "src/core/fleet/inbox-channel-slug.ts",
     "src/core/fleet/job-control-types.ts",
+    "src/core/fleet/job-control.ts",
     "src/core/fleet/job-latency.ts",
     "src/core/fleet/job-notes-types.ts",
     "src/core/fleet/job-producers.ts",

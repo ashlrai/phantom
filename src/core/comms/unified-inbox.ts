@@ -1058,6 +1058,46 @@
  *               pending stays a stated floor, never a complete count.
  *               Act: `phm trail resume <key>`, `phm trail claim <key>
  *               --owner <agent>`, `phm trail list --json`.
+ *   job-control  steering requests the dispatcher never acknowledged —
+ *               the same `readJobControlLedger` fold `phm sessions
+ *               thread` renders, over `<runsDir>/queue/job-control.jsonl`,
+ *               the append-only `fleet.job.control.v1` ledger
+ *               `requestJobControl` writes for `phm job
+ *               pause|resume|stop|move`, POST
+ *               /api/verse/fleet/runs/control and the desktop job detail.
+ *               A request the synchronous paths cannot apply — pause,
+ *               resume, a move of a live job, a stop of a queued job —
+ *               records `requested` and waits for the dispatcher to act
+ *               and append its `applied`/`refused` acknowledgement; the
+ *               ledger's documented contract gives the last status per
+ *               requestId winning. Until now a standing `requested` row
+ *               had no aggregate surface: the session thread shows it per
+ *               job ("The dispatcher has not applied it yet."), the
+ *               self-improvement backlog only counts it once it recurs
+ *               across jobs and days, and no pending-work read listed it —
+ *               so an operator's pause, resume, move or queued-stop that
+ *               nothing ever applied sat invisible in the one view an
+ *               agent checks for work. Each folded row still standing at
+ *               `requested` lists once as a warn `job-control-request`
+ *               naming the job and its recorded action — `jobControlRecordLabel`'s
+ *               own phrasing ("Pause requested", "Move to codex
+ *               requested") — `since` the request row's `at` (null when it
+ *               does not parse — unknown stays unknown) and `expiresAt`
+ *               null: an unacknowledged request waits for the dispatcher
+ *               contract or an operator re-steer, never a guessed
+ *               deadline; the job id is the item's own citation, so
+ *               `--job` matches. The ledger file is probed before the
+ *               fold is trusted — a verified-absent `job-control.jsonl`
+ *               is 'missing' (no steering request was ever recorded), a
+ *               file that exists but cannot be read or a throwing fold is
+ *               'unavailable' — the standing-request set is unknown,
+ *               never an empty list passed off as fact — and the fold
+ *               itself skips malformed lines by contract, the same rule
+ *               every other ledger read here applies. The read never
+ *               writes: re-requesting returns the standing row
+ *               unchanged, so the act links inspect (`phm sessions
+ *               thread`, `phm job show`) rather than re-issue. Act:
+ *               `phm sessions thread <job>`, `phm job show <job>`.
  *
  * Ordering is the same deterministic contract the Needs-you surfaces use
  * (decide/needs-you.ts): severity band first, then the pure priority
@@ -1157,6 +1197,8 @@ import { readState as readForumState } from '../fleet/forum/store.js';
 import { FORUM_CHANNEL_IDS, type ForumPost } from '../fleet/forum/types.js';
 import { forumRoot } from '../fleet/forum/view.js';
 import { readTrailClaims, type TrailClaimsRead, type TrailClaimView } from '../stigmergy.js';
+import { readJobControlLedger } from '../fleet/job-control.js';
+import { JOB_CONTROL_FILE, jobControlRecordLabel, type JobControlLedgerRow } from '../fleet/job-control-types.js';
 
 export const UNIFIED_INBOX_MAX_ITEMS = 200;
 /** Longest `--contains` needle the unified view accepts; the title/detail text it matches is already bounded far shorter. */
@@ -1179,6 +1221,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift',
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked',
   'stuck-fixes', 'stranded-work', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
+  'job-control',
 ] as const;
 export type UnifiedInboxSource = (typeof UNIFIED_INBOX_SOURCES)[number];
 export const isUnifiedInboxSource = (value: string): value is UnifiedInboxSource =>
@@ -1220,7 +1263,7 @@ export const UNIFIED_INBOX_KINDS = [
   'parked-dep-waiting', 'parked-dep-stale', 'parked-group', 'stuck-fix',
   'stranded-worktree', 'dispatch-stuck',
   'apps-recovery-retrying', 'apps-recovery-silent', 'apps-recovery-failed',
-  'trail-claim',
+  'trail-claim', 'job-control-request',
 ] as const;
 export type UnifiedInboxKind = (typeof UNIFIED_INBOX_KINDS)[number];
 export const isUnifiedInboxKind = (value: string): value is UnifiedInboxKind =>
@@ -1252,8 +1295,8 @@ export interface UnifiedInboxItem extends AttentionItem {
    * session-handoff journal's job id, a router-queue row's own READY id, a
    * jobs-stuck marker's own job id, a queue-parked row's own job id plus
    * the gate ids it names, a stuck-fix row's own job id, a
-   * stranded-work row's own job id, a trail marker's own jobId, or a
-   * dispatch-stuck row's own job id.
+   * stranded-work row's own job id, a trail marker's own jobId, a
+   * job-control request's own job id, or a dispatch-stuck row's own job id.
    * Absent when the item names no job — unknown stays out of a
    * `--job` match rather than being guessed in.
    */
@@ -1495,6 +1538,20 @@ export interface DispatchStuckSourceRead {
  * floor), 'available' with neither the full read. */
 export type AppsRecoverySourceRead = ReturnType<typeof readAppsRecoveryInvocations>;
 
+/** The resolved job-control read: `readJobControlLedger`'s folded request
+ * rows mapped onto the unified source states — 'missing' a verified-absent
+ * `queue/job-control.jsonl` (no steering request was ever recorded),
+ * 'unavailable' a ledger that exists but cannot be read or a path that
+ * cannot be inspected (the standing-request set is unknown, never an empty
+ * list), 'healthy' the full read. `rows` is the fold's whole per-requestId
+ * set — every status — so the item builder, not the seam, decides which
+ * rows list as pending; it stays empty whenever the state is
+ * 'missing'/'unavailable'. */
+export interface JobControlSourceRead {
+  state: UnifiedInboxSourceState;
+  rows: readonly JobControlLedgerRow[];
+}
+
 /** The resolved shared-board read: `BusBoard.pendingAll`'s fleet-wide digest
  * when the store could be read — 'missing' is a verified-empty board (no
  * `state.json` ever written), 'unavailable' an unreadable one, never an
@@ -1721,6 +1778,10 @@ export interface UnifiedInboxOptions {
   /** Trail-store directory override for the default read; default
    * `trailDir()`'s `<ashlr home>/stigmergy`. */
   trailDir?: string;
+  /** Job-control seam; default reads `<runsDir>/queue/job-control.jsonl`
+   * through `readJobControlLedger` — the same fold `phm sessions thread`
+   * renders, so the two surfaces can never disagree. */
+  readJobControl?: (options: { runsDir?: string; now?: () => number }) => Promise<JobControlSourceRead>;
   /** Channel-health seam; default reads `readChannelHealth` — the same
    * slack/imessage bridge projection `phm fleet channel-health` and
    * `phm channels` serve. */
@@ -6264,6 +6325,93 @@ function trailItems(read: NonNullable<UnifiedInboxOptions['readTrail']>,
 }
 
 /**
+ * Steering requests the dispatcher never acknowledged — the same
+ * `readJobControlLedger` fold `phm sessions thread` renders, over
+ * `<runsDir>/queue/job-control.jsonl`, the append-only
+ * `fleet.job.control.v1` ledger `requestJobControl` writes for `phm job
+ * pause|resume|stop|move`, POST /api/verse/fleet/runs/control and the
+ * desktop job detail, so this source and that surface can never
+ * disagree. A request the synchronous paths cannot apply — pause,
+ * resume, a move of a live job, a stop of a queued job — records
+ * `requested` and waits for the dispatcher to act and append its
+ * `applied`/`refused` acknowledgement; the ledger's documented contract
+ * gives the last status per requestId winning. Until now a standing
+ * `requested` row had no aggregate surface: the session thread shows it
+ * per job ("The dispatcher has not applied it yet."), the
+ * self-improvement backlog only counts it once it recurs across jobs and
+ * days, and no pending-work read listed it — so an operator's pause,
+ * resume, move or queued-stop that nothing ever applied sat invisible in
+ * the one view an agent checks for work. Each folded row still standing
+ * at `requested` lists once as a warn `job-control-request` naming the
+ * job and its recorded action — `jobControlRecordLabel`'s own phrasing —
+ * `since` the request row's `at` (null when it does not parse — unknown
+ * stays unknown) and `expiresAt` null: an unacknowledged request waits
+ * for the dispatcher contract or an operator re-steer, never a guessed
+ * deadline; the job id is the item's own citation, so `--job` matches.
+ * The ledger file is probed before the fold is trusted — a
+ * verified-absent `job-control.jsonl` is 'missing' (no steering request
+ * was ever recorded), a file that exists but cannot be read or a
+ * throwing fold is 'unavailable' — the standing-request set is unknown,
+ * never an empty list passed off as fact — and the fold itself skips
+ * malformed lines by contract, the same rule every other ledger read
+ * here applies. The read never writes: re-requesting returns the
+ * standing row unchanged, so the act links inspect (`phm sessions
+ * thread`, `phm job show`) rather than re-issue.
+ */
+async function jobControlItems(read: NonNullable<UnifiedInboxOptions['readJobControl']>,
+  options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let result: JobControlSourceRead;
+  try { result = await read({ runsDir: dir, now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const items = result.rows
+    .filter((row) => row.status === 'requested')
+    .map((row): Omit<UnifiedInboxItem, 'priority'> => {
+      const atMs = Date.parse(row.at);
+      return {
+        id: `job-control:${row.requestId}`,
+        source: 'job-control',
+        kind: 'job-control-request',
+        severity: 'warn',
+        blocking: false,
+        title: oneLine(`Job ${row.job}: ${jobControlRecordLabel(row)} — never acknowledged`, TITLE_MAX),
+        detail: oneLine(`requested via ${row.by ?? 'unknown surface'} — no applied/refused acknowledgement recorded`, DETAIL_MAX) || null,
+        since: Number.isFinite(atMs) && atMs >= 0 && atMs <= 8_640_000_000_000_000 ? iso(atMs) : null,
+        expiresAt: null,
+        jobIds: [row.job],
+        act: [`phm sessions thread ${row.job}`, `phm job show ${row.job}`],
+      };
+    });
+  return { report: { state: result.state, pending: pendingCount(result.state, items.length) }, items };
+}
+
+/** The real job-control read: `readJobControlLedger` on the shared runs
+ * dir — the same fold `phm sessions thread` renders, so the two surfaces
+ * can never disagree. The ledger path is probed first, the same
+ * existence convention `jobs-stuck`/`stuck-fixes`/`stranded-work` apply:
+ * a verified-absent `queue/job-control.jsonl` means no steering request
+ * was ever recorded ('missing', verified-empty); a file that exists but
+ * cannot be read — oversized, non-regular, unreadable — or a throwing
+ * fold is 'unavailable', the standing-request set unknown, never an
+ * empty list passed off as fact. The fold itself never throws on
+ * malformed lines; it skips them by contract. */
+async function readJobControlSource(options: { runsDir?: string; now?: () => number }): Promise<JobControlSourceRead> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  try {
+    lstatSync(join(dir, JOB_CONTROL_FILE));
+  } catch (error) {
+    return { state: (error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'missing' : 'unavailable', rows: [] };
+  }
+  try {
+    return { state: 'healthy', rows: await readJobControlLedger({ runsDir: dir }) };
+  } catch {
+    return { state: 'unavailable', rows: [] };
+  }
+}
+
+/**
  * One read-only pass over every pending comms source. Never throws; a failed
  * source reports its state and the rest still list.
  */
@@ -6323,6 +6471,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const appsRecovery = appsRecoveryItems(options.readAppsRecovery ?? readAppsRecoverySource, options);
   const forum = await forumItems(options.readForumPending ?? readForumPendingSource, now, bus.covered.mentionWakes);
   const trail = trailItems(options.readTrail ?? readTrailClaims, options);
+  const jobControl = await jobControlItems(options.readJobControl ?? readJobControlSource, options);
 
   const sources: UnifiedInbox['sources'] = {
     'needs-you': needs.report,
@@ -6373,8 +6522,9 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'apps-recovery': appsRecovery.report,
     forum: forum.report,
     trail: trail.report,
+    'job-control': jobControl.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };

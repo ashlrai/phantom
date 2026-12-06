@@ -136,7 +136,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
   'openai-agents': ['sessions', 'inspect', 'turns', 'help'],
   queue: ['stats', 'report', 'add', 'claim', 'done', 'block', 'replay', 'list', 'import', 'export', 'spawn', 'promote', 'serve', 'stuck', 'top', 'lane', 'drop', 'supply', 'autofill', 'yield', 'wait', 'batches', 'coalesce', 'supersede', 'dupcheck', 'dedupe', 'visits-sync', '--help'],
   land: ['auto', '--repo', '--apply', '--json', '--help'],
-  job: ['cost', 'pause', 'resume', 'stop', 'move', 'say', 'notes', '--help'],
+  job: ['cost', 'tail', 'show', 'pause', 'resume', 'stop', 'move', 'say', 'notes', '--help'],
   admission: ['explain', '--json', '--help'],
   benchmark: ['run', '--compare-reports', 'help'],
   metrics: ['summary', 'dashboard', 'record', 'recommend', 'ingest', 'levers', 'leverage', 'leverage-mix', 'idle', 'impact', 'prod', 'loop', 'help'],
