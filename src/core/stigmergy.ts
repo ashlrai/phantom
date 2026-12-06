@@ -4,11 +4,19 @@
  * under `<ashlr home>/stigmergy/` recording its lease, heartbeat and resumable
  * checkpoint slot, so any agent can see live work and pick up where another
  * stalled. Claim keys reuse the Agent Bus v2 grammar and overlap rules;
- * markers coordinate and grant no execution authority.
+ * every claim also registers a row in the shared coordination table
+ * (agents/claim-store.ts) so bus-side claims, team leases and board holds
+ * decide overlap in one place. Markers carry the heartbeat, note and
+ * checkpoint state the table has no room for; the table carries the fencing
+ * token and the cross-store exclusion. Markers coordinate and grant no
+ * execution authority.
  */
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { linkSync, lstatSync, readdirSync, unlinkSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
+import {
+  acquireCoordination, listCoordination, renewCoordination, settleCoordination,
+} from './agents/claim-store.js';
 import {
   CLAIM_MAX_LEASE_MS, CLAIM_MIN_LEASE_MS, claimIsLive,
   findClaimConflict, parseClaimKey, type Claim,
@@ -75,11 +83,15 @@ export interface TrailClaimView {
   updatedAt: number;
 }
 
+/** Holder reported when the shared coordination table, not a marker, blocks the claim. */
+export interface TrailCoordinationHolder { owner: string; claimKey: string; leaseUntil: number }
+
 export type TrailAcquireResult =
   | { status: 'claimed'; token: string; claim: TrailClaimView }
-  | { status: 'conflict'; holder: TrailClaimView };
+  | { status: 'conflict'; source: 'trail'; holder: TrailClaimView }
+  | { status: 'conflict'; source: 'coordination'; holder: TrailCoordinationHolder };
 
-export type TrailRefusal = 'unknown-claim' | 'bad-token' | 'expired' | 'lost-race';
+export type TrailRefusal = 'unknown-claim' | 'bad-token' | 'expired' | 'lost-race' | 'invalid-lease' | 'unavailable';
 export type TrailMutateResult =
   | { status: 'ok'; claim: TrailClaimView }
   | { status: 'refused'; reason: TrailRefusal };
@@ -113,6 +125,16 @@ export type TrailSaveResult =
 /** `<ashlr home>/stigmergy` or the caller-supplied root. */
 export function trailDir(dir?: string): string {
   return dir ?? join(ashlrHome(), 'stigmergy');
+}
+
+/**
+ * The shared coordination table root claims register in: an explicit
+ * `coordRoot` wins; a caller-supplied trail `dir` pairs with `<dir>/fleet`
+ * so scratch roots stay isolated; otherwise the fleet default
+ * (`<ashlr home>/fleet`) applies.
+ */
+function coordinationRootFor(dir: string | undefined, coordRoot: string | undefined): string | undefined {
+  return coordRoot ?? (dir === undefined ? undefined : join(dir, 'fleet'));
 }
 
 function claimId(claimKey: string): string {
@@ -322,10 +344,15 @@ function refuse(reason: TrailRefusal): { status: 'refused'; reason: TrailRefusal
   return { status: 'refused', reason };
 }
 
-/** Acquire a claim key. A live overlapping marker yields a conflict; expired or corrupt markers evaporate. */
+/**
+ * Acquire a claim key. Live overlapping markers yield a trail conflict and
+ * live coordination rows a coordination conflict; expired or corrupt markers
+ * evaporate. The shared table row is taken before the marker publishes, so a
+ * bus-side claim can never slip between the two checks.
+ */
 export function claimTrail(options: {
   claimKey: string; owner: string; jobId?: string; leaseMs?: number;
-  note?: string; worktree?: string; dir?: string; now?: number;
+  note?: string; worktree?: string; dir?: string; coordRoot?: string; now?: number;
 }): TrailAcquireResult {
   const claimKey = checkClaimKey(options.claimKey);
   const owner = checkLabel(options.owner, 'owner');
@@ -334,6 +361,7 @@ export function claimTrail(options: {
   const worktree = checkWorktree(options.worktree);
   const leaseMs = options.leaseMs === undefined ? TRAIL_DEFAULT_LEASE_MS : checkLeaseMs(options.leaseMs)!;
   const root = trailDir(options.dir);
+  const coordRoot = coordinationRootFor(options.dir, options.coordRoot);
   const now = options.now ?? Date.now();
   ensureTrailDirs(root);
 
@@ -344,49 +372,84 @@ export function claimTrail(options: {
   const conflict = findClaimConflict(claims, claimKey, now);
   if (conflict) {
     const holder = records.find(r => r.claimKey === conflict.claimKey)!;
-    return { status: 'conflict', holder: publicView(root, holder, now) };
+    return { status: 'conflict', source: 'trail', holder: publicView(root, holder, now) };
   }
 
   const path = claimFile(root, claimKey);
   const existing = readClaimFile(path);
   if (existing.kind === 'record' && claimIsLive({ leaseUntil: existing.record.leaseUntil }, now)) {
-    return { status: 'conflict', holder: publicView(root, existing.record, now) };
+    return { status: 'conflict', source: 'trail', holder: publicView(root, existing.record, now) };
   }
   if (existing.kind !== 'missing') {
     try { unlinkSync(path); } catch { /* someone else removed it */ }
   }
 
-  const token = randomBytes(32).toString('hex');
+  // The marker is the rich local view; the shared coordination table is the
+  // exclusion authority every bus-side claim already checks. Acquire there
+  // first — its lock decides overlap against all origins atomically — then
+  // publish the marker carrying the row's fencing token. A marker failure
+  // releases the row; a crash between the two leaves a bounded orphan row,
+  // never a silent double-claim. The source id stays unique per attempt: a
+  // deterministic id would let a same-label claimant silently replace a live
+  // row, while a retry after a crash conflicts safely until the orphan lapses.
+  const gate = acquireCoordination({
+    root: coordRoot, origin: 'resource', key: claimKey, owner, leaseMs,
+    leaseUntil: now + leaseMs, sourceId: `trail:${randomUUID()}`,
+    started: Number.isFinite(now) ? new Date(now).toISOString() : null, now,
+  });
+  if (gate.status === 'conflict') {
+    return { status: 'conflict', source: 'coordination',
+      holder: { owner: gate.holder.owner, claimKey: gate.holder.key, leaseUntil: gate.holder.leaseUntil } };
+  }
+  if (gate.status !== 'acquired' || gate.token === undefined || gate.leaseUntil === undefined) {
+    throw new TrailError(gate.status === 'invalid'
+      ? 'Claim cannot be coordinated: key or lease outside the shared table bounds.'
+      : 'Coordination table refused the claim.', gate.status === 'invalid' ? 'invalid' : 'io');
+  }
+  const token = gate.token;
+
   const record: TrailClaimRecord = {
     version: TRAIL_SCHEMA_VERSION, claimKey, owner, tokenHash: tokenHash(token),
-    leaseMs, leaseUntil: now + leaseMs, heartbeatAt: now, createdAt: now, updatedAt: now,
+    leaseMs, leaseUntil: gate.leaseUntil, heartbeatAt: now, createdAt: now, updatedAt: now,
   };
   if (jobId !== undefined) record.jobId = jobId;
   if (note !== undefined) record.note = note;
   if (worktree !== undefined) record.worktree = worktree;
 
+  const releaseRow = (): void => {
+    settleCoordination({ root: coordRoot, origin: 'resource', key: claimKey, token, outcome: 'released', now });
+  };
   for (let attempt = 0; attempt < 2; attempt++) {
     const outcome = createClaimFile(path, record);
     if (outcome === 'created') return { status: 'claimed', token, claim: publicView(root, record, now) };
     const raced = readClaimFile(path);
     if (raced.kind === 'record' && claimIsLive({ leaseUntil: raced.record.leaseUntil }, now)) {
-      return { status: 'conflict', holder: publicView(root, raced.record, now) };
+      releaseRow();
+      return { status: 'conflict', source: 'trail', holder: publicView(root, raced.record, now) };
     }
     if (raced.kind !== 'missing') {
       try { unlinkSync(path); } catch { /* retry handles it */ }
     }
   }
+  releaseRow();
   throw new TrailError('Cannot publish claim marker.', 'io');
 }
 
-/** Heartbeat: extend the lease and refresh the visible note; only the live token holder may beat. */
+/**
+ * Heartbeat: extend the lease and refresh the visible note; only the live
+ * token holder may beat. A coordinated claim extends its shared-table row
+ * first — the row caps the lease at the acquired length — while a marker
+ * with no row (a pre-change claim) keeps marker-only beats.
+ */
 export function beatTrail(options: {
-  claimKey: string; token: string; note?: string; leaseMs?: number; dir?: string; now?: number;
+  claimKey: string; token: string; note?: string; leaseMs?: number;
+  dir?: string; coordRoot?: string; now?: number;
 }): TrailMutateResult {
   const claimKey = checkClaimKey(options.claimKey);
   const token = checkToken(options.token);
   const note = checkNote(options.note);
   const root = trailDir(options.dir);
+  const coordRoot = coordinationRootFor(options.dir, options.coordRoot);
   const now = options.now ?? Date.now();
   const path = claimFile(root, claimKey);
   const outcome = readClaimFile(path);
@@ -395,6 +458,14 @@ export function beatTrail(options: {
   if (!claimIsLive({ leaseUntil: record.leaseUntil }, now)) return refuse('expired');
   if (!tokenMatches(record, token)) return refuse('bad-token');
   const leaseMs = options.leaseMs === undefined ? record.leaseMs : checkLeaseMs(options.leaseMs)!;
+
+  const renewed = renewCoordination({ root: coordRoot, origin: 'resource', key: claimKey, token,
+    leaseUntil: now + leaseMs, now });
+  if (renewed.status === 'expired') return refuse('expired');
+  if (renewed.status === 'mismatched-token') return refuse('bad-token');
+  if (renewed.status === 'invalid') return refuse('invalid-lease');
+  if (renewed.status !== 'renewed' && renewed.status !== 'lost') return refuse('unavailable');
+
   const next: TrailClaimRecord = {
     ...record, leaseMs, leaseUntil: now + leaseMs, heartbeatAt: now, updatedAt: now,
   };
@@ -403,24 +474,48 @@ export function beatTrail(options: {
   return { status: 'ok', claim: publicView(root, next, now) };
 }
 
-/** Release or complete a claim; the marker evaporates, the checkpoint slot survives for the next claimant. */
+/**
+ * Release or complete a claim; the marker evaporates, the checkpoint slot
+ * survives for the next claimant. The shared-table row settles first: a
+ * missing marker can still release an orphaned row, a verified marker whose
+ * row answers to a different token is stale trail-side authority (only the
+ * marker goes — the foreign row is never touched), and 'lost'/'expired'
+ * rows mean a marker-only (pre-change) claim whose marker still goes.
+ */
 export function releaseTrail(options: {
-  claimKey: string; token: string; outcome?: 'released' | 'completed'; dir?: string;
+  claimKey: string; token: string; outcome?: 'released' | 'completed';
+  dir?: string; coordRoot?: string; now?: number;
 }): TrailReleaseResult {
   const claimKey = checkClaimKey(options.claimKey);
   const token = checkToken(options.token);
   const outcome = options.outcome ?? 'released';
   if (outcome !== 'released' && outcome !== 'completed') invalid("outcome must be 'released' or 'completed'.");
   const root = trailDir(options.dir);
+  const coordRoot = coordinationRootFor(options.dir, options.coordRoot);
+  const now = options.now ?? Date.now();
   const path = claimFile(root, claimKey);
   const read = readClaimFile(path);
-  if (read.kind !== 'record') return { status: 'refused', reason: 'unknown-claim' };
-  if (!tokenMatches(read.record, token)) return { status: 'refused', reason: 'bad-token' };
-  try {
-    unlinkSync(path);
-    try { fsyncDirectory(dirname(path)); } catch { /* best effort */ }
-  } catch {
-    throw new TrailError('Cannot remove claim marker.', 'io');
+  if (read.kind === 'record' && !tokenMatches(read.record, token)) {
+    return { status: 'refused', reason: 'bad-token' };
+  }
+  const settled = settleCoordination({ root: coordRoot, origin: 'resource', key: claimKey, token, outcome, now });
+  const rowGone = settled.status === 'released' || settled.status === 'completed';
+  const rowAbsent = settled.status === 'lost' || settled.status === 'expired';
+  if (settled.status === 'mismatched-token') {
+    if (read.kind !== 'record') return { status: 'refused', reason: 'bad-token' };
+  } else if (!rowGone && !rowAbsent) {
+    return { status: 'refused', reason: 'unavailable' };
+  }
+  if (read.kind !== 'record' && !rowGone) {
+    return { status: 'refused', reason: settled.status === 'expired' ? 'expired' : 'unknown-claim' };
+  }
+  if (read.kind !== 'missing') {
+    try {
+      unlinkSync(path);
+      try { fsyncDirectory(dirname(path)); } catch { /* best effort */ }
+    } catch {
+      throw new TrailError('Cannot remove claim marker.', 'io');
+    }
   }
   return { status: 'released', outcome, claimKey };
 }
@@ -431,17 +526,27 @@ export function releaseTrail(options: {
  * without one it is validated and stored as authored.
  */
 export async function saveTrailCheckpoint(options: {
-  claimKey: string; token: string; source: string; worktree?: string; dir?: string; now?: number;
+  claimKey: string; token: string; source: string; worktree?: string;
+  dir?: string; coordRoot?: string; now?: number;
 }): Promise<TrailSaveResult> {
   const claimKey = checkClaimKey(options.claimKey);
   const token = checkToken(options.token);
   const worktree = checkWorktree(options.worktree);
   const root = trailDir(options.dir);
+  const coordRoot = coordinationRootFor(options.dir, options.coordRoot);
   const now = options.now ?? Date.now();
   const read = readClaimFile(claimFile(root, claimKey));
   if (read.kind !== 'record') return refuse('unknown-claim');
   if (!claimIsLive({ leaseUntil: read.record.leaseUntil }, now)) return refuse('expired');
   if (!tokenMatches(read.record, token)) return refuse('bad-token');
+  // A coordinated claim whose shared row already lapsed is dead bus-side;
+  // refuse rather than checkpoint state nobody may resume. An absent or
+  // unreadable table leaves the marker as the authority (pre-change claims).
+  const listed = listCoordination(coordRoot, now);
+  if (listed.source === 'available') {
+    const row = listed.claims.find(item => item.key === claimKey);
+    if (row !== undefined && !row.live) return refuse('expired');
+  }
   const slot = checkpointFile(root, claimKey);
   ensurePrivateDirectory(join(root, 'checkpoints'));
   try {

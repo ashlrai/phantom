@@ -9,6 +9,9 @@ import {
   readTrailClaims, releaseTrail, resumeTrail, saveTrailCheckpoint, showTrailClaim, sweepTrail,
   TRAIL_DEFAULT_LEASE_MS, TRAIL_MAX_CLAIMS,
 } from '../src/core/stigmergy.js';
+import {
+  acquireCoordination, listCoordination, settleCoordination,
+} from '../src/core/agents/claim-store.js';
 import { cmdTrail } from '../src/cli/trail.js';
 
 const KEY = 'repo:example/project';
@@ -212,6 +215,101 @@ describe('stigmergic trail', () => {
     expect(swept.keptClaims).toBe(1);
     expect(swept.removedClaims).toBe(1);
     expect(swept.removedCheckpoints).toBe(1);
+  });
+
+  it('registers claims in the shared coordination table so bus claims conflict both ways', async () => {
+    const dir = await scratch();
+    const fleet = join(dir, 'fleet');
+    const claimed = claimTrail({ claimKey: KEY, owner: 'job-1', dir, now: 1_000 });
+    expect(claimed.status).toBe('claimed');
+    const listed = listCoordination(fleet, 1_000);
+    expect(listed.source).toBe('available');
+    expect(listed.claims).toHaveLength(1);
+    expect(listed.claims[0]).toMatchObject({ origin: 'resource', key: KEY, owner: 'job-1', live: true });
+    // A bus-side claim on an overlapping key sees the trail claim.
+    const busConflict = acquireCoordination({ root: fleet, origin: 'resource',
+      key: 'path:example/project:src/**', owner: 'bus-1', leaseMs: 60_000,
+      leaseUntil: 61_000, sourceId: 'agentbus:test:aaaa', now: 1_001 });
+    expect(busConflict.status).toBe('conflict');
+    // And a trail claim sees a live bus-side row, reported without a marker view.
+    const foreign = acquireCoordination({ root: fleet, origin: 'resource',
+      key: 'repo:example/held', owner: 'bus-2', leaseMs: 60_000,
+      leaseUntil: 61_000, sourceId: 'agentbus:test:bbbb', now: 1_001 });
+    expect(foreign.status).toBe('acquired');
+    const blocked = claimTrail({ claimKey: 'repo:example/held', owner: 'job-2', dir, now: 1_002 });
+    expect(blocked.status).toBe('conflict');
+    if (blocked.status !== 'conflict') return;
+    expect(blocked.source).toBe('coordination');
+    expect(blocked.holder).toEqual({ owner: 'bus-2', claimKey: 'repo:example/held', leaseUntil: 61_000 });
+    const free = claimTrail({ claimKey: 'repo:example/free', owner: 'job-3', dir, now: 1_002 });
+    expect(free.status).toBe('claimed');
+  });
+
+  it('extends and settles the coordination row with the marker lifecycle', async () => {
+    const dir = await scratch();
+    const fleet = join(dir, 'fleet');
+    const claimed = claimTrail({ claimKey: KEY, owner: 'job-1', dir, now: 1_000 });
+    if (claimed.status !== 'claimed') throw new Error('setup failed');
+    const beat = beatTrail({ claimKey: KEY, token: claimed.token, note: 'mid', dir, now: 2_000 });
+    expect(beat.status).toBe('ok');
+    const row = listCoordination(fleet, 2_000).claims.find(item => item.key === KEY);
+    expect(row?.leaseUntil).toBe(2_000 + TRAIL_DEFAULT_LEASE_MS);
+    expect(row?.live).toBe(true);
+    // A coordinated beat cannot grow the lease past the acquired length.
+    expect(beatTrail({ claimKey: KEY, token: claimed.token, leaseMs: 3_500_000, dir, now: 2_001 }))
+      .toEqual({ status: 'refused', reason: 'invalid-lease' });
+    const released = releaseTrail({ claimKey: KEY, token: claimed.token, outcome: 'completed', dir, now: 2_002 });
+    expect(released).toEqual({ status: 'released', outcome: 'completed', claimKey: KEY });
+    expect(listCoordination(fleet, 2_002).claims).toHaveLength(0);
+  });
+
+  it('keeps marker-only beats and releases for claims whose row is gone', async () => {
+    const dir = await scratch();
+    const fleet = join(dir, 'fleet');
+    const claimed = claimTrail({ claimKey: KEY, owner: 'job-1', dir, now: 1_000 });
+    if (claimed.status !== 'claimed') throw new Error('setup failed');
+    // Settle the row the way a pre-change deployment would never have had one.
+    const settled = settleCoordination({ root: fleet, origin: 'resource', key: KEY, token: claimed.token, outcome: 'released', now: 1_001 });
+    expect(settled.status).toBe('released');
+    const beat = beatTrail({ claimKey: KEY, token: claimed.token, dir, now: 2_000 });
+    expect(beat.status).toBe('ok');
+    const released = releaseTrail({ claimKey: KEY, token: claimed.token, dir, now: 2_001 });
+    expect(released.status).toBe('released');
+  });
+
+  it('releases an orphaned coordination row when the marker is already gone', async () => {
+    const dir = await scratch();
+    const fleet = join(dir, 'fleet');
+    const claimed = claimTrail({ claimKey: KEY, owner: 'job-1', dir, now: 1_000 });
+    if (claimed.status !== 'claimed') throw new Error('setup failed');
+    const names = await readdir(join(dir, 'claims'));
+    await rm(join(dir, 'claims', names[0]!));
+    const released = releaseTrail({ claimKey: KEY, token: claimed.token, dir, now: 1_001 });
+    expect(released).toEqual({ status: 'released', outcome: 'released', claimKey: KEY });
+    expect(listCoordination(fleet, 1_001).claims).toHaveLength(0);
+  });
+
+  it('shares exclusion across trail roots pointed at one coordination table', async () => {
+    const dirA = await scratch();
+    const dirB = await scratch();
+    const fleet = join(dirA, 'fleet');
+    const first = claimTrail({ claimKey: KEY, owner: 'job-1', dir: dirA, coordRoot: fleet, now: 1_000 });
+    expect(first.status).toBe('claimed');
+    // Markers in different roots cannot see each other; the table still does.
+    const other = claimTrail({ claimKey: 'path:example/project:src/**', owner: 'job-2', dir: dirB, coordRoot: fleet, now: 1_001 });
+    expect(other.status).toBe('conflict');
+    if (other.status === 'conflict') expect(other.source).toBe('coordination');
+  });
+
+  it('frees the coordination row when the claim lease lapses', async () => {
+    const dir = await scratch();
+    const fleet = join(dir, 'fleet');
+    const claimed = claimTrail({ claimKey: KEY, owner: 'job-1', leaseMs: 1_000, dir, now: 1_000 });
+    expect(claimed.status).toBe('claimed');
+    // Marker and row share the lease: past it, a bus-side acquire succeeds.
+    const late = acquireCoordination({ root: fleet, origin: 'resource', key: KEY,
+      owner: 'bus-9', leaseMs: 60_000, leaseUntil: 122_001, sourceId: 'agentbus:test:cccc', now: 62_001 });
+    expect(late.status).toBe('acquired');
   });
 
   it('validates markers strictly', () => {
