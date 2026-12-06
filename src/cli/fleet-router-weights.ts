@@ -326,6 +326,16 @@ function proposalLines(report: RouterWeightProposalReport): string[] {
           (report.unknown_cross_review_verdicts !== null && report.unknown_cross_review_verdicts.length > 0
             ? `(${report.unknown_cross_review_verdicts.map(c => `${c.verdict}:${c.jobs}`).join(',')})` : '')
         : '') +
+      (report.unknown_review_loads !== null && report.unknown_review_loads > 0
+        ? ` review_loads=${report.unknown_review_loads}` +
+          (report.unknown_review_load_states !== null && report.unknown_review_load_states.length > 0
+            ? `(${report.unknown_review_load_states.map(c => `${c.state}:${c.jobs}`).join(',')}` +
+              (report.unknown_review_load_findings_known !== null && report.unknown_review_load_findings_known > 0 &&
+               report.unknown_review_load_findings_sum !== null
+                ? `,findings:${Math.round((report.unknown_review_load_findings_sum / report.unknown_review_load_findings_known) * 1e6) / 1e6}`
+                : '') + ')'
+            : '')
+        : '') +
       (report.unknown_publish_classes !== null && report.unknown_publish_classes.length > 0
         ? ` publish_classes=${report.unknown_publish_classes.map(c => `${c.publish_class}:${c.jobs}`).join(',')}`
         : '') +

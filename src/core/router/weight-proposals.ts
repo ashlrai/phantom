@@ -696,6 +696,31 @@ export interface RouterWeightProposalSet {
   unknown_cross_reviews: number;
   unknown_cross_review_verdicts: { verdict: string; jobs: number }[];
   /**
+   * Jobs inside the unknown cohort carrying the standing PR's newest
+   * recorded Devin review-gate observation — `review_load` joined from
+   * <ashlr>/devin/review-signals.jsonl through the job's unambiguous
+   * canonical PR claim, the same join `cross_review` uses. Review-load
+   * context like the cross-review join: a `triggered` observation means
+   * the gate fired on the PR's recorded head and its `findings` count
+   * the devin-bot items the head attracted — evidence the PR is live
+   * and under recorded automated review while the merge verdict stays
+   * unrecorded — while `refused` records the gate declining (no
+   * findings by contract). Queue-side diagnostic like the merge-queue
+   * join: it never feeds `unknown_unresolved` — a review observation
+   * is not a merge verdict, so the job stays unresolved however the
+   * gate ruled. `unknown_review_load_states` tallies the recorded gate
+   * states (`triggered`/`refused`), most jobs first, and
+   * `unknown_review_load_findings_sum`/`unknown_review_load_findings_known`
+   * carry the findings-count sum and its coverage denominator for the
+   * mean the report renders — a `null` findings count (the fetch
+   * failed) is unknown, never a zero. Reads the review-signal side
+   * ledger, so the tallies are real only when that tail was read.
+   */
+  unknown_review_loads: number;
+  unknown_review_load_states: { state: string; jobs: number }[];
+  unknown_review_load_findings_sum: number;
+  unknown_review_load_findings_known: number;
+  /**
    * Jobs inside the unknown cohort whose standing publish-station
    * verdict is a recorded non-PR disposition — `publish_class` joined
    * from the publish/published rows as `empty`/`archived`/`denied`/
@@ -922,6 +947,8 @@ const MAX_NODE_VERDICTS = 8;
 const MAX_RECOVERY_REASONS = 8;
 /** Top recorded cross-review verdict words kept in the unknown cohort, most jobs first. */
 const MAX_CROSS_REVIEW_VERDICTS = 8;
+/** Top recorded review-gate states kept in the unknown cohort, most jobs first. */
+const MAX_REVIEW_LOAD_STATES = 8;
 /** Top recorded publish_class words kept in the unknown cohort, most jobs first. */
 const MAX_PUBLISH_CLASSES = 8;
 
@@ -1062,6 +1089,7 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   const poolKindsUnknown = new Map<string, number>();
   const nodeVerdictsUnknown = new Map<string, number>();
   const crossReviewVerdictsUnknown = new Map<string, number>();
+  const reviewLoadStatesUnknown = new Map<string, number>();
   const mergeQueueBlockedReasonsUnknown = new Map<string, number>();
   const publishClassesUnknown = new Map<string, number>();
   const launchFailReasonsUnknown = new Map<string, number>();
@@ -1079,6 +1107,9 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   let unknownPoolThrottles = 0;
   let unknownNodeOutcomes = 0;
   let unknownCrossReviews = 0;
+  let unknownReviewLoads = 0;
+  let unknownReviewLoadFindingsSum = 0;
+  let unknownReviewLoadFindingsKnown = 0;
   let unknownMergeQueue = 0;
   let unknownMergeQueueBlocked = 0;
   let unknownMergeQueueCheckFailures = 0;
@@ -1258,6 +1289,23 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
       if (o.cross_review !== null) {
         unknownCrossReviews++;
         crossReviewVerdictsUnknown.set(o.cross_review.outcome, (crossReviewVerdictsUnknown.get(o.cross_review.outcome) ?? 0) + 1);
+      }
+      // The Devin review-gate observation join is review-load context
+      // like the cross-review join: the standing PR's newest recorded
+      // observation — `triggered` when the gate fired on the head,
+      // `refused` when it declined — says how much automated review the
+      // PR attracted while the merge verdict stayed unrecorded. Like
+      // cross_review it is queue-side diagnostic: it tallies the gate
+      // states and the findings coverage but never feeds the
+      // unresolved remainder — a review observation is not a merge
+      // verdict, so the job stays unresolved however the gate ruled.
+      if (o.review_load !== null) {
+        unknownReviewLoads++;
+        reviewLoadStatesUnknown.set(o.review_load.state, (reviewLoadStatesUnknown.get(o.review_load.state) ?? 0) + 1);
+        if (o.review_load.findings !== null) {
+          unknownReviewLoadFindingsKnown++;
+          unknownReviewLoadFindingsSum += o.review_load.findings;
+        }
       }
       // The publish station's recorded verdict is the job's own answer
       // to "did a pull request get produced": `empty`/`archived`/
@@ -1489,6 +1537,7 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   const topPoolKinds = topJobs(poolKindsUnknown, 'kind', MAX_POOL_KINDS);
   const topNodeVerdicts = topJobs(nodeVerdictsUnknown, 'verdict', MAX_NODE_VERDICTS);
   const topCrossReviewVerdicts = topJobs(crossReviewVerdictsUnknown, 'verdict', MAX_CROSS_REVIEW_VERDICTS);
+  const topReviewLoadStates = topJobs(reviewLoadStatesUnknown, 'state', MAX_REVIEW_LOAD_STATES);
   const topMergeQueueBlockedReasons = topJobs(mergeQueueBlockedReasonsUnknown, 'reason');
   const topPublishClasses = topJobs(publishClassesUnknown, 'publish_class', MAX_PUBLISH_CLASSES);
   const topLaunchFailReasons = topJobs(launchFailReasonsUnknown, 'reason');
@@ -1517,6 +1566,10 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     unknown_node_verdicts: topNodeVerdicts,
     unknown_cross_reviews: unknownCrossReviews,
     unknown_cross_review_verdicts: topCrossReviewVerdicts,
+    unknown_review_loads: unknownReviewLoads,
+    unknown_review_load_states: topReviewLoadStates,
+    unknown_review_load_findings_sum: unknownReviewLoadFindingsSum,
+    unknown_review_load_findings_known: unknownReviewLoadFindingsKnown,
     unknown_merge_queue: unknownMergeQueue,
     unknown_merge_queue_blocked: unknownMergeQueueBlocked,
     unknown_merge_queue_blocked_reasons: topMergeQueueBlockedReasons,
@@ -1830,6 +1883,37 @@ export interface RouterWeightProposalReport {
    */
   unknown_cross_review_verdicts: { verdict: string; jobs: number }[] | null;
   /**
+   * Jobs inside the unknown cohort carrying the standing PR's newest
+   * recorded Devin review-gate observation — see
+   * RouterWeightProposalSet. Review-load context only; never reduces
+   * unknown_unresolved. Null when the ledger was not read or the
+   * review-signal ledger was not read (observation coverage unknown);
+   * 0 is a real measurement when the tail was read.
+   */
+  unknown_review_loads: number | null;
+  /**
+   * Top recorded review-gate states inside the unknown cohort, by
+   * jobs — `triggered`/`refused` (see RouterWeightProposalSet). Null
+   * when the ledger was not read or review-signals was not read;
+   * empty when read but no unknown-cohort outcome carried an
+   * observation.
+   */
+  unknown_review_load_states: { state: string; jobs: number }[] | null;
+  /**
+   * Summed findings counts over unknown_review_load_findings_known
+   * observations inside the unknown cohort — the numerator of the
+   * findings mean the report renders. Null when the ledger was not
+   * read or review-signals was not read.
+   */
+  unknown_review_load_findings_sum: number | null;
+  /**
+   * Of unknown_review_loads, observations that recorded a findings
+   * count — a `null` findings count (the fetch failed) stays unknown,
+   * never a zero. Null when the ledger was not read or review-signals
+   * was not read.
+   */
+  unknown_review_load_findings_known: number | null;
+  /**
    * Jobs inside the unknown cohort carrying recorded merge-queue
    * evidence — see RouterWeightProposalSet. Queue-side diagnostic
    * context only; never reduces unknown_unresolved. Null when the
@@ -2040,6 +2124,8 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
       unknown_pool_throttles: null, unknown_pool_kinds: null,
       unknown_node_outcomes: null, unknown_node_verdicts: null,
       unknown_cross_reviews: null, unknown_cross_review_verdicts: null,
+      unknown_review_loads: null, unknown_review_load_states: null,
+      unknown_review_load_findings_sum: null, unknown_review_load_findings_known: null,
       unknown_merge_queue: null, unknown_merge_queue_blocked: null,
       unknown_merge_queue_blocked_reasons: null,
       unknown_merge_queue_check_failures: null, unknown_merge_queue_conflicts: null,
@@ -2101,6 +2187,16 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
     // unread" — report null, the same rule unknown_merge_queue uses.
     unknown_cross_reviews: read.cross_review_state === 'read' ? set.unknown_cross_reviews : null,
     unknown_cross_review_verdicts: read.cross_review_state === 'read' ? set.unknown_cross_review_verdicts : null,
+    // Review-load evidence joins through the same bounded
+    // review-signals.jsonl tail as the per-group review_load tallies:
+    // anything but 'read' means no observations joined, so the tallies
+    // would claim "no review-gate activity recorded" when they only
+    // know "review-signals unread" — report null, the same rule
+    // unknown_cross_reviews uses.
+    unknown_review_loads: read.review_signal_state === 'read' ? set.unknown_review_loads : null,
+    unknown_review_load_states: read.review_signal_state === 'read' ? set.unknown_review_load_states : null,
+    unknown_review_load_findings_sum: read.review_signal_state === 'read' ? set.unknown_review_load_findings_sum : null,
+    unknown_review_load_findings_known: read.review_signal_state === 'read' ? set.unknown_review_load_findings_known : null,
     // Merge-queue evidence joins through the same bounded
     // merge-events.jsonl tail: anything but 'read' means no merge_queue
     // joined, so the tallies would claim "no merge friction recorded"

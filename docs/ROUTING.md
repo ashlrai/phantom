@@ -3003,6 +3003,20 @@ over the same cohort (most jobs first) — review-gate context like the
 merge-queue join: a `reject` is the recorded reason the PR may never
 merge, but a review verdict is not a merge verdict, so it never
 reduces the remainder —
+`unknown_review_loads` counts the unknown-cohort jobs whose standing
+PR carried a recorded Devin review-gate observation (joined as
+`review_load` from `devin/review-signals.jsonl` through the same
+unambiguous canonical PR claim — the observation's `triggered`/
+`refused` gate state for the PR's recorded head plus the devin-bot
+findings count it attracted) with `unknown_review_load_states`
+tallying the recorded gate states over the same cohort (most jobs
+first) and `unknown_review_load_findings_sum`/
+`unknown_review_load_findings_known` carrying the findings-count sum
+and its coverage denominator for the mean the report renders — a
+`null` findings count (the fetch failed) stays unknown, never a
+zero. Like `cross_review` it is queue-side diagnostic: a review
+observation is not a merge verdict, so it never reduces the
+remainder —
 `unknown_publish_verdicts` counts the unknown-cohort jobs whose
 standing publish-station verdict is a recorded non-PR disposition
 (`publish_class` joined from the publish/published rows as
@@ -3048,7 +3062,10 @@ absent tag journal means tag coverage is unknown rather than zero;
 market ledger itself was not read, the `unknown_merge_queue*`
 tallies are `null` whenever the merge-events ledger itself was not
 read, `unknown_cross_reviews`/`unknown_cross_review_verdicts` are
-`null` whenever the cross-review ledger itself was not read
+`null` whenever the cross-review ledger itself was not read,
+`unknown_review_loads`/`unknown_review_load_states`/
+`unknown_review_load_findings_sum`/`unknown_review_load_findings_known`
+are `null` whenever the review-signal ledger itself was not read
 (`unknown_noop`/`unknown_noop_reasons` and the handoff,
 provider-wall, pool-throttle, node-runner, publish-verdict and
 launch-failure tallies read jobs-ledger rows

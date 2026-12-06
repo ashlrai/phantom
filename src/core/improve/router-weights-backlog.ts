@@ -314,6 +314,16 @@ function resolutionText(set: RouterWeightProposalSet, read: RouterOutcomeRead): 
     const verdicts = tallyText(set.unknown_cross_review_verdicts, (r) => r.verdict);
     parts.push(`cross_reviews=${set.unknown_cross_reviews}` + (verdicts === '' ? '' : `(${verdicts})`));
   }
+  // Review-load observations join through the same review-signals tail:
+  // gate-state tally plus the findings mean over observations that
+  // recorded a count — gated on the ledger read like cross_reviews.
+  if (read.review_signal_state === 'read' && set.unknown_review_loads > 0) {
+    const states = tallyText(set.unknown_review_load_states, (r) => r.state);
+    const findings = set.unknown_review_load_findings_known > 0
+      ? `,findings_mean:${round(set.unknown_review_load_findings_sum / set.unknown_review_load_findings_known)}`
+      : '';
+    parts.push(`review_loads=${set.unknown_review_loads}` + (states === '' ? '' : `(${states}${findings})`));
+  }
   return `unknown resolution: ${parts.join(' ')}`;
 }
 
