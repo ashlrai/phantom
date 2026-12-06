@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates fifty-four local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates fifty-five local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -119,6 +119,33 @@
  *               `phm owner pair status`, `phm owner pair imessage` (a
  *               waiting pair is checked first, so re-running it after the
  *               YES finishes the binding).
+ *   channel-mirror  accepted channel-receiver receipts whose bus mirror
+ *               still owes a post — the `mirror.pending` rows of the
+ *               shared `<runsDir>/channel-receipts/receipts.json` every
+ *               durable `createChannelReceiver` sink writes, read through
+ *               `readChannelReceipts` under the identical row contract
+ *               the store transaction enforces, so the list and the
+ *               dedupe verdict can never disagree. Every accepted receipt
+ *               mirrors its envelope onto the agent bus as the
+ *               `mason`→`leaders` P0 interjection fleet agents read; a
+ *               failed or timed-out post keeps `pending: true` until an
+ *               exact-tuple duplicate inside the ten-minute dedupe
+ *               window republishes it — after the window the receipt can
+ *               never retry, and a legacy receipt without `envelopeDigest`
+ *               can never prove the tuple at all — so until then (or
+ *               forever) the message sits in MASON-INBOX.md but stays
+ *               invisible to every bus-only read. Each pending receipt
+ *               lists once as `channel-mirror-pending`, warn while an
+ *               identical resend can still republish it — `since` the
+ *               receipt time, `expiresAt` the real dedupe-window deadline
+ *               — and info once no retry remains, never a warn for work
+ *               that cannot run. The store keeps hashes, times and
+ *               channel names only — never bodies or senders — so items
+ *               name the channel and times, nothing else. A
+ *               verified-absent receipts file is 'missing'; a file the
+ *               transaction would refuse is 'unavailable' — the pending
+ *               set is unknown, never an empty list passed off as fact.
+ *               Act: `phm comms inbox read`, `phm agents bus status --json`.
  *   inbox-acks  MASON-INBOX.md entries still owed a channel ack — the
  *               `pending` rows of the same bounded read `phm fleet
  *               inbox-acks` serves (the 256 KiB inbox tail, the
@@ -1408,6 +1435,8 @@ import { classifyTeammateIntent, readTeammateTexts, type TeammateText } from './
 import { listTeammateTasks } from './imessage-teammate-tasks.js';
 import { PATCH_RECEIPT_SCAN_MAX, readPatchReceipts } from './imessage-patch-transfer.js';
 import { CHANNEL_BUS_TTL_MS } from '../fleet/channel-bus-publish.js';
+import { readChannelReceipts, type ChannelReceiptsRead } from '../fleet/channel-dedupe-store.js';
+import { CHANNEL_DEDUPE_WINDOW_MS } from '../fleet/channel-envelope.js';
 import { imessageStateDir } from '../integrations/imessage.js';
 import { readLeaderThreadUndelivered, type LeaderThreadUndeliveredRead } from '../vision/leader-thread.js';
 import { readLeaderNetworkState, type LeaderNetworkStateRead } from '../agents/leader-network-read.js';
@@ -1467,7 +1496,7 @@ const SUGGESTED_LEASE_MS = 600_000;
 /** Every pending-work source the unified view can report, in display order. */
 export const UNIFIED_INBOX_SOURCES = [
   'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'imessage-patches', 'owner-thread',
-  'owner-delivery', 'owner-mirror', 'owner-pair', 'inbox-acks', 'drafts', 'comms-mail', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
+  'owner-delivery', 'owner-mirror', 'owner-pair', 'channel-mirror', 'inbox-acks', 'drafts', 'comms-mail', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked',
@@ -1501,7 +1530,7 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * `--kind` filters on. */
 export const UNIFIED_INBOX_KINDS = [
   'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'patch-transfer-failed', 'owner-message',
-  'owner-reply-undelivered', 'owner-mirror-pending', 'owner-pair-waiting', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
+  'owner-reply-undelivered', 'owner-mirror-pending', 'owner-pair-waiting', 'channel-mirror-pending', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
   'agent-thread', 'wake-hint', 'seat-handoff', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'org-membership', 'subagent-plan', 'gmail-over-target',
   'linkedin-message', 'comms-request', 'email-inbound', 'email-stuck', 'team-approval',
@@ -2000,6 +2029,10 @@ export interface UnifiedInboxOptions {
    * and the owner-live self-tick consult, minus the handles (only the sent count
    * ever leaves the store). */
   readOwnerPair?: (options: { configDir: string }) => OwnerPairPendingRead;
+  /** Channel-receipt seam; default reads `<runsDir>/channel-receipts/receipts.json`
+   * through `readChannelReceipts` — the same row contract the dedupe
+   * transaction enforces, minus the lock. */
+  readChannelReceipts?: (options: { runsDir: string }) => ChannelReceiptsRead;
   /** Inbox-ack seam; default reads the same bounded MASON-INBOX tail, ack
    * ledger and reply journals `phm fleet inbox-acks` serves through
    * `readInboxAcks`. */
@@ -2603,6 +2636,66 @@ function ownerMirrorItems(read: NonNullable<UnifiedInboxOptions['readOwnerMirror
  * stays null — an unparseable store time is unknown, never a fabricated one. */
 const isoMs = (ms: number): string | null =>
   Number.isFinite(ms) && Math.abs(ms) <= 8_640_000_000_000_000 ? iso(ms) : null;
+
+/**
+ * Accepted channel-receiver receipts whose bus mirror still owes a post —
+ * the `mirror.pending` rows of the shared `<runsDir>/channel-receipts/
+ * receipts.json` every durable `createChannelReceiver` sink writes,
+ * itemized through `readChannelReceipts` — the same row contract the
+ * dedupe transaction enforces, minus the lock, so the list and the
+ * receive verdict can never disagree. Every accepted receipt mirrors its
+ * envelope onto the agent bus as the `mason`→`leaders` P0 interjection
+ * fleet agents read; a failed or timed-out post keeps `pending: true`
+ * until an exact-tuple duplicate inside the dedupe window republishes
+ * it. Each pending receipt lists once as `channel-mirror-pending`: warn
+ * while an identical resend can still republish it — `since` the receipt
+ * time, `expiresAt` the real dedupe-window deadline — and info once no
+ * retry remains (the window closed, or a legacy receipt carries no
+ * `envelopeDigest` to prove the tuple), never a warn for work that
+ * cannot run. The store keeps hashes, times and channel names only —
+ * never bodies or senders — so items name the channel and times, nothing
+ * else. A verified-absent receipts file is 'missing'; a file the
+ * transaction would refuse is 'unavailable' — the pending set is
+ * unknown, never an empty list passed off as fact.
+ */
+function channelMirrorItems(read: NonNullable<UnifiedInboxOptions['readChannelReceipts']>,
+  runsDir: string | undefined, now: () => number): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  const dir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let result: ChannelReceiptsRead;
+  try { result = read({ runsDir: dir }); } catch { result = { status: 'unavailable' }; }
+  if (result.status !== 'ok') {
+    return { report: { state: result.status, pending: result.status === 'missing' ? 0 : null }, items: [] };
+  }
+  const nowMs = now();
+  const items = result.receipts.flatMap(({ receipt }): Omit<UnifiedInboxItem, 'priority'>[] => {
+    const mirror = receipt.mirror;
+    if (mirror?.pending !== true) return [];
+    const channel = mirror.channel;
+    const label = channel.charAt(0).toUpperCase() + channel.slice(1);
+    const retryable = mirror.envelopeDigest !== undefined && nowMs - receipt.at < CHANNEL_DEDUPE_WINDOW_MS;
+    const detail = retryable
+      ? `the accepted ${channel} receipt's bus interjection never confirmed posted — the message is durable in MASON-INBOX.md but invisible to bus-only reads; an identical resend before the dedupe window closes republishes it`
+      : `the accepted ${channel} receipt's bus interjection can never post — ${mirror.envelopeDigest === undefined
+          ? 'the receipt predates the envelope-digest binding, so no resend can prove the exact tuple'
+          : 'the dedupe window closed before the mirror posted'}; the bus never saw this message`;
+    return [{
+      id: `channel-mirror:${receipt.key}`,
+      source: 'channel-mirror',
+      kind: 'channel-mirror-pending',
+      // The bus copy fleet agents read is missing until an identical resend
+      // lands — a visibility gap while the retry remains, a record of loss
+      // once it cannot run, never Mason-blocking.
+      severity: retryable ? 'warn' : 'info',
+      blocking: false,
+      title: retryable ? `${label} message awaiting bus mirror` : `${label} message's bus mirror can no longer post`,
+      detail: oneLine(detail, DETAIL_MAX) || null,
+      since: isoMs(receipt.at),
+      expiresAt: retryable ? isoMs(receipt.at + CHANNEL_DEDUPE_WINDOW_MS) : null,
+      act: ['phm comms inbox read', 'phm agents bus status --json'],
+    }];
+  });
+  return { report: { state: 'healthy', pending: items.length }, items };
+}
 
 /**
  * A live iMessage owner-pairing wait — the one pairing text
@@ -7390,6 +7483,8 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const ownerMirror = ownerMirrorItems(options.readOwnerMirror ?? readOwnerMirrorPending, options.runsDir);
   const ownerPair = ownerPairItems(options.readOwnerPair ?? ((o) => readOwnerPairPending(o.configDir)),
     fixedOwnerConfigDir(), now);
+  const channelMirror = channelMirrorItems(options.readChannelReceipts ?? ((o) => readChannelReceipts(o.runsDir)),
+    options.runsDir, now);
   const inboxAcks = await inboxAckItems(options.readInboxAcks ?? readInboxAcks, options.runsDir);
   const drafts = await draftItems(options.listPendingDrafts ?? listDrafts, options.listCommsDrafts ?? listCommsAgentDrafts, options.runsDir);
   const commsMail = await commsMailItems(options.readCommsInbox ?? readCommsAgentInbox, options.listCommsDrafts ?? listCommsAgentDrafts, options.runsDir);
@@ -7453,6 +7548,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'owner-delivery': ownerDelivery.report,
     'owner-mirror': ownerMirror.report,
     'owner-pair': ownerPair.report,
+    'channel-mirror': channelMirror.report,
     'inbox-acks': inboxAcks.report,
     drafts: drafts.report,
     'comms-mail': commsMail.report,
@@ -7501,7 +7597,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'fleet-held': fleetHeld.report,
     'main-health': mainHealth.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };

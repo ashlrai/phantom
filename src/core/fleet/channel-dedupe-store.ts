@@ -27,6 +27,60 @@ export interface ChannelDedupeStore {
   transaction<T>(work: (receipts: Map<string, ChannelReceipt>, commit: () => void | Promise<void>) => Promise<T>): Promise<T>;
 }
 
+/** One decoded receipt row: the store hash it sits under plus its receipt. */
+export interface ChannelReceiptEntry {
+  readonly hash: string;
+  readonly receipt: ChannelReceipt;
+}
+export type ChannelReceiptsRead =
+  | { status: 'ok'; receipts: ChannelReceiptEntry[] }
+  | { status: 'missing' }
+  | { status: 'unavailable' };
+
+/** Decode the receipts document under the store's row contract; null when the
+ * text is not a valid receipts array — the same verdict the transaction's
+ * 'Invalid channel …' throws reach, so a read surface and a receive can never
+ * disagree about whether the store is usable. */
+function decodeChannelReceipts(text: string): Map<string, ChannelReceipt> | null {
+  let rows: unknown;
+  try { rows = JSON.parse(text); } catch { return null; }
+  if (!Array.isArray(rows) || rows.length > CHANNEL_RECEIPT_LIMIT) return null;
+  const receipts = new Map<string, ChannelReceipt>();
+  for (const row of rows) {
+    if (!Array.isArray(row) || (row.length !== 3 && row.length !== 4) || typeof row[0] !== 'string' || typeof row[2] !== 'string' || !/^[a-f0-9]{64}$/.test(row[0]) ||
+        !/^[a-f0-9]{64}$/.test(row[2]) || !Number.isSafeInteger(row[1]) || row[1] < 0 ||
+        receipts.has(row[0])) return null;
+    const mirror = row[3];
+    if (row.length === 4 && (!mirror || typeof mirror !== 'object' ||
+        !['email', 'telegram', 'imessage', 'mobile', 'desktop', 'page', 'cli', 'slack'].includes(mirror.channel) ||
+        typeof mirror.pending !== 'boolean' ||
+        !(Object.keys(mirror).sort().join() === 'channel,pending' ||
+          (Object.keys(mirror).sort().join() === 'channel,envelopeDigest,pending' &&
+            typeof mirror.envelopeDigest === 'string' && /^[a-f0-9]{64}$/.test(mirror.envelopeDigest))))) {
+      return null;
+    }
+    receipts.set(row[0], { at: row[1], key: row[2], ...(mirror ? { mirror } : {}) });
+  }
+  return receipts;
+}
+
+/** Read-only projection of the receipt store for status surfaces. Takes no
+ * lock and never writes: a verified-absent file is 'missing', and a file the
+ * transaction would refuse — unreadable, oversized or contract-breaking — is
+ * 'unavailable', the same verdict `receive` reaches as 'dedupe-store-unavailable'. */
+export function readChannelReceipts(runsDir = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs')): ChannelReceiptsRead {
+  const parent = resolve(runsDir, 'channel-receipts');
+  const file = join(parent, 'receipts.json');
+  try { lstatSync(file); } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? { status: 'missing' } : { status: 'unavailable' };
+  }
+  const read = readStableRegularFile(file, { anchorPath: parent, maxFileBytes: MAX_BYTES, remainingBytes: MAX_BYTES });
+  if (!read.ok) return { status: 'unavailable' };
+  const receipts = decodeChannelReceipts(read.text);
+  if (receipts === null) return { status: 'unavailable' };
+  return { status: 'ok', receipts: [...receipts].map(([hash, receipt]) => ({ hash, receipt })) };
+}
+
 export function createLocalChannelDedupeStore(runsDir = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs')): ChannelDedupeStore {
   const parent = resolve(runsDir, 'channel-receipts');
   const file = join(parent, 'receipts.json');
@@ -42,7 +96,7 @@ export function createLocalChannelDedupeStore(runsDir = process.env.ASHLR_RUNS_D
       if (acquired.state !== 'acquired') throw new Error('Channel receipt lock unavailable');
       const { lock } = acquired;
       try {
-        const receipts = new Map<string, ChannelReceipt>();
+        let receipts = new Map<string, ChannelReceipt>();
         let exists = true;
         try { lstatSync(file); } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
@@ -51,23 +105,9 @@ export function createLocalChannelDedupeStore(runsDir = process.env.ASHLR_RUNS_D
         if (exists) {
           const read = readStableRegularFile(file, { anchorPath: parent, maxFileBytes: MAX_BYTES, remainingBytes: MAX_BYTES });
           if (!read.ok) throw new Error('Channel receipts unreadable');
-          const rows: unknown = JSON.parse(read.text);
-          if (!Array.isArray(rows) || rows.length > CHANNEL_RECEIPT_LIMIT) throw new Error('Invalid channel receipts');
-          for (const row of rows) {
-            if (!Array.isArray(row) || (row.length !== 3 && row.length !== 4) || typeof row[0] !== 'string' || typeof row[2] !== 'string' || !/^[a-f0-9]{64}$/.test(row[0]) ||
-                !/^[a-f0-9]{64}$/.test(row[2]) || !Number.isSafeInteger(row[1]) || row[1] < 0 ||
-                receipts.has(row[0])) throw new Error('Invalid channel receipt');
-            const mirror = row[3];
-            if (row.length === 4 && (!mirror || typeof mirror !== 'object' ||
-                !['email', 'telegram', 'imessage', 'mobile', 'desktop', 'page', 'cli', 'slack'].includes(mirror.channel) ||
-                typeof mirror.pending !== 'boolean' ||
-                !(Object.keys(mirror).sort().join() === 'channel,pending' ||
-                  (Object.keys(mirror).sort().join() === 'channel,envelopeDigest,pending' &&
-                    typeof mirror.envelopeDigest === 'string' && /^[a-f0-9]{64}$/.test(mirror.envelopeDigest))))) {
-              throw new Error('Invalid channel mirror receipt');
-            }
-            receipts.set(row[0], { at: row[1], key: row[2], ...(mirror ? { mirror } : {}) });
-          }
+          const decoded = decodeChannelReceipts(read.text);
+          if (decoded === null) throw new Error('Invalid channel receipts');
+          receipts = decoded;
         }
         return await work(receipts, () => {
           if (!ownsLocalStoreLock(lock) || receipts.size > CHANNEL_RECEIPT_LIMIT) throw new Error('Channel receipt commit unavailable');

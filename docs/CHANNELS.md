@@ -378,6 +378,29 @@ write drops that debt unposted, so the bus never saw it — and lists once
 as info, never a warn for work that cannot run. An unreadable thread is
 `unavailable` — the debt set is unknown, never an empty list passed off
 as fact,
+accepted channel-receiver receipts whose bus mirror still owes a post —
+the `mirror.pending` rows of the shared
+`<runsDir>/channel-receipts/receipts.json` every durable
+`createChannelReceiver` sink writes, read through `readChannelReceipts`
+under the identical row contract the store transaction enforces, so the
+list and the dedupe verdict can never disagree. Every accepted receipt
+mirrors its envelope onto the agent bus as the `mason`→`leaders` P0
+interjection fleet agents read; a failed or timed-out post keeps
+`pending: true` until an exact-tuple duplicate inside the ten-minute
+dedupe window republishes it — after the window the receipt can never
+retry, and a legacy receipt without `envelopeDigest` can never prove the
+tuple at all — so until then (or forever) the message sits in
+MASON-INBOX.md but stays invisible to every bus-only read. Each pending
+receipt lists once as `channel-mirror-pending`, warn while an identical
+resend can still republish it — `since` the receipt time, `expiresAt`
+the real dedupe-window deadline — and info once no retry remains, never
+a warn for work that cannot run. The store keeps hashes, times and
+channel names only — never bodies or senders — so items name the channel
+and times, nothing else. A verified-absent receipts file is `missing`; a
+file the transaction would refuse is `unavailable` — the pending set is
+unknown, never an empty list passed off as fact. Deep links `phm comms
+inbox read` (the durable inbox entry) and `phm agents bus status --json`
+(the store the post failed against),
 MASON-INBOX.md entries still owed a channel ack — the `pending` rows of
 the same bounded read `phm fleet inbox-acks` serves (the 256 KiB inbox
 tail, the `queue/inbox-acks.jsonl` ledger and the MASON-OUTBOX/PLAN-LOG
