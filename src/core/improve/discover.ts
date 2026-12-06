@@ -4449,6 +4449,7 @@ import { selfSupplyBacklogItems } from './self-supply-backlog.js';
 import { autofillBacklogItems } from './autofill-backlog.js';
 import { queueSteerBacklogItems } from './queue-steer-backlog.js';
 import { restockRunBacklogItems } from './restock-run-backlog.js';
+import { researchIntakeBacklogItems } from './research-intake-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -9832,6 +9833,21 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // items since the journal describes this install's queue
   // machinery.
   await feed('restockRunBacklogItems', () => restockRunBacklogItems({ repo }));
+
+  // Research intake starvation: the DRIVER-3 topic restock seam
+  // (restockQueue/generateResearchLines) has no production caller and
+  // the digest review gate installs no timer, so TOPICS.md's declared
+  // research supply and the digests' scored proposals can sit
+  // unconsumed forever. The feed reads the fleet mirror's
+  // docs/research corpus against the retained router-queue.md window —
+  // zero RQ-RESEARCH- ids means the restock never ran; proposals that
+  // planResearchDigest admits today against the queue and shipped
+  // corpora mean the review pass never ran. Degraded corpora (missing
+  // mirror, unreadable queue or TOPICS.md) yield no items, truncated
+  // tails are stated as lower bounds, and only the fleet's own
+  // repository inherits the items since the corpus describes this
+  // install's phantom checkout.
+  await feed('researchIntakeBacklogItems', () => researchIntakeBacklogItems({ repo }));
   return { items, errors };
 }
 
