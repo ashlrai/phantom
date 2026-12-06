@@ -422,6 +422,39 @@ describe('node contributor argument handling', () => {
     expect(error).not.toHaveBeenCalled();
   });
 
+  // The usage error names the constraint that failed, not a bare "invalid
+  // arguments": a first-run contributor's only signal is error.message, and
+  // the specific line answers the mistake directly. Argument values are
+  // never echoed — only the fixed verb names and the --json spelling.
+  it.each([
+    [['contributor', 'join', '--owner', 'somescope'], "'join' takes no arguments"],
+    [['contributor', 'join', 'status'], "'join' takes no arguments"],
+    [['contributor', 'status', 'extra'], "'status' takes no arguments"],
+    [['contributor', 'leave', 'extra'], "'leave' takes no arguments"],
+    [['contributor', 'bogus', 'extra'], "unknown verb 'bogus'"],
+    [['contributor', 'join', '--json', '--json'], 'duplicate --json'],
+    [['contributor', '--owner', 'somescope'], 'unexpected arguments'],
+    [['contributor', '--bogus'], 'unexpected arguments'],
+  ])('names the failed constraint for %j (%#)', async (args: string[], detail: string) => {
+    const { log, error } = capture();
+    expect(await cmdNode(args)).toBe(2);
+    // --json routes the error to stdout as one JSON object; text mode prints
+    // it on stderr — either stream may carry the message.
+    const out = [...log.mock.calls, ...error.mock.calls].flat().join('\n');
+    expect(out).toContain(`Invalid contributor arguments: ${detail}`);
+    expect(out).not.toContain('somescope');
+  });
+
+  it('names the failed constraint inside the --json error message too', async () => {
+    const { log, error } = capture();
+    expect(await cmdNode(['contributor', 'join', '--owner', 'somescope', '--json'])).toBe(2);
+    const parsed = JSON.parse(log.mock.calls[0]![0] as string);
+    expect(parsed.error).toMatchObject({ code: 'usage' });
+    expect(parsed.error.message).toContain("'join' takes no arguments");
+    expect(parsed.error.message).not.toContain('somescope');
+    expect(error).not.toHaveBeenCalled();
+  });
+
   it.each([['contributor', '--help'], ['contributor', 'join', '-h'], ['contributor', '--help', '--json']])(
     'help never acts: %j (%#)', async (...args: string[]) => {
       const { log, error, fetch } = capture();

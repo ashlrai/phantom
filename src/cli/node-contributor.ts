@@ -2231,11 +2231,26 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // Help never acts; cmdNode's dispatcher-level --help normally answers first.
   if (args.includes('--help') || args.includes('-h')) { console.log(CONTRIBUTOR_USAGE); return 0; }
   const json = args.includes('--json');
+  const jsonCount = args.filter(a => a === '--json').length;
   const rest = args.filter(a => a !== '--json');
   const verb = rest.length === 1 ? rest[0]! : undefined;
-  const bad = args.filter(a => a === '--json').length > 1 || rest.length > 1 ||
+  const bad = jsonCount > 1 || rest.length > 1 ||
     rest.some(a => a.startsWith('-')) || (verb !== undefined && !VERB_SET.has(verb));
-  if (bad) return usageError(json, `Invalid contributor arguments${verb !== undefined && !VERB_SET.has(verb) ? `: unknown verb '${verb}'` : ''}.`);
+  if (bad) {
+    // Name the constraint that failed rather than a bare "invalid arguments":
+    // a first-time contributor's only signal is error.message, and "'join'
+    // takes no arguments" answers the mistake directly where the generic line
+    // sends them to --help to decode it — the natural `join --owner <scope>`
+    // conflation with `phm node join` included. Only schema tokens are ever
+    // echoed — the fixed verb names and the literal --json spelling — never
+    // an argument value, which could carry anything the caller typed.
+    const first = rest[0];
+    const detail = jsonCount > 1 ? 'duplicate --json'
+      : first !== undefined && !first.startsWith('-') && !VERB_SET.has(first) ? `unknown verb '${first}'`
+      : first !== undefined && VERB_SET.has(first) ? `'${first}' takes no arguments — only --json is accepted`
+      : 'unexpected arguments — only a verb and --json are accepted';
+    return usageError(json, `Invalid contributor arguments: ${detail}.`);
+  }
   if (verb === undefined) {
     if (json) console.log(JSON.stringify({ command: 'contributor', ...contributorPlan() }));
     else console.log(planText());
