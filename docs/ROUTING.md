@@ -964,6 +964,62 @@ by jobs descending then key and cap at 32; the block covers the
 whole retained window, not just the `--limit` page, and stays
 empty when no retained outcome's standing verdict is a recorded
 decline.
+The report's `noops` block is the same rollup for the fleet's
+recorded terminal no-op verdict: `foldNoopOutcomes`
+(`src/core/router/noop-outcomes.ts`) tallies every retained-window
+outcome whose standing verdict is a recorded no-op — `noop ===
+true`, the empty-family outcome rows (`DONE-NOOP` and kin) that
+mark the fleet's "no publishable work needed" decision — per
+recorded `noop_reason`: the weight fold's `unknown_noop_reasons`
+vocabulary verbatim, the bounded label (`already-merged`, the
+`target_pr_*` family, `recut-already-merged`, the precheck
+retirement labels) or `unlabeled` when the verdict recorded no
+reason. Each cell reports jobs, `covered` (the count of verdicts
+whose row recorded a covering job in `noop_repeat_of` — the
+recut verdict's prior attempt; the admission, repair-freshness
+and restock retirements record no cover), resolved, held and
+reverted merges, the held-merge rate, CI first-pass rate, mean
+`cost_usd` and mean `wall_s` figures and the recorded
+empty-finish verdict, each over its own stated denominator. The
+verdict is dispatchd's recorded terminal answer for a queued job
+whose target already resolved — its admission check finding the
+job already merged or its target PR terminal, a recut's prior
+attempt already landed, or restock's precheck retiring the line
+— and it competes with the other launch-decision rows on row
+order: the newest empty-family row marks it and resolves any
+standing `skipped`/`deferred` verdict, while every newer
+launch-decision receipt — a `claim`/`batch_claim`/`launch`
+dispatch, a skip-gate row, a keep-queued receipt or a
+`recut_admission` verdict — supersedes it to `false`. This is
+the verdict-precision evidence no other surface shows: the
+per-job `noop=`/`noop_reason=`/`noop_repeat_of=` labels answer
+one job at a time, the `covers` block joins only the verdicts
+that recorded a covering job, the weight fold's
+`unknown_noop`/`unknown_noop_reasons` count verdicts only
+inside its unknown-outcome cohort — never the ones that
+resolved — and the summary `noop=` count carries no reasons.
+The verdict is terminal in intent yet merge and outcome
+evidence still lands independently — merge and outcome rows of
+other phases are not launch decisions and never supersede the
+no-op verdict, so a job no-op'd and later recorded as merged
+still tallies — so which recorded no-op reasons coincide with
+held merges (the fleet judged the work already covered and
+the merge evidence stands — the expected signature for
+`already-merged`, `target_pr_merged` and
+`recut-already-merged`) and which precede work that never
+resolves or closed unmerged (`target_pr_closed`, the precheck
+retirement labels) had no aggregate answer. `merge_rate` is
+the recorded no-op cohort's realized yield, correlation never
+a causal claim that the verdict produced the outcome; the
+untallied remainder is the not-no-op cohort — jobs whose
+verdict was superseded, never recorded or aged out of the
+tail — never guessed onto a reason. Cells sort by jobs
+descending then reason and cap at
+`NOOP_OUTCOMES_MAX_CELLS` (32); the block covers the whole
+retained window, not just the `--limit` page, renders one
+`noop_reason=` text line per cell before the outcome rows, and
+stays empty when no retained outcome's standing verdict is a
+recorded terminal no-op.
 The report's `task_outcomes` block is the same rollup for the batch
 member's recorded end-of-session word: `foldTaskOutcomeOutcomes`
 (`src/core/router/task-outcome-outcomes.ts`) tallies every
