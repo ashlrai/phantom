@@ -406,6 +406,43 @@ async function statusSignedOutCaps(
   return out.size > 0 ? out : undefined;
 }
 
+/** nodeId -> the local-model lane staleness verdict for a live node whose
+ * advertised omlx caps the machine's current lane plan no longer produces —
+ * the same `localLaneNodeState` read `phm node lanes` prints per node and
+ * `phm node contributor status` reports as localLaneState. Caps are
+ * join-time state: a node that joined (or re-joined) before local-lanes.json
+ * changed, was removed or the plan backed off keeps claiming compute the
+ * plan no longer produces, and jobs requiring those caps route to it and
+ * fail — the same dishonest-capacity class unverifiedCaps/signedOutCaps
+ * name for a missing binary and a dead sign-in. The view's own nodes feed
+ * the check (no second store read) and only live sessions annotate: an
+ * expired node's recovery re-join already refreshes caps, the same skip
+ * contributorLocalLaneStaleness applies. 'differs' (the plan produces a
+ * different local-cap set, including caps the record never advertised) and
+ * 'stale' (the record still advertises local caps a stable plan produces
+ * none of) mark; 'current', 'none' and 'transient' — a passing
+ * memory-pressure/telemetry hold where keeping caps is the designed
+ * behavior — stay quiet, and a plan probe that cannot run marks nothing:
+ * unknown stays unknown, never a guessed stale lane. Returns undefined when
+ * nothing is stale so callers can omit the annotation entirely. */
+async function statusLaneStale(
+  nodes: readonly { nodeId?: unknown; live?: unknown; caps?: unknown }[],
+  deps: NodeFleetDeps,
+): Promise<Map<string, 'differs' | 'stale'> | undefined> {
+  const { probeLocalLanePlan, localLaneCaps, localLaneNodeState } = await import('../core/drive/nodes/local-model-caps.js');
+  // probeLocalLanePlan is the never-throw read: a failed plan marks nothing —
+  // unknown stays unknown, never a guessed stale lane or a failed status.
+  const plan = probeLocalLanePlan(deps.localLanes)?.plan;
+  if (plan === undefined) return undefined;
+  const out = new Map<string, 'differs' | 'stale'>();
+  for (const n of nodes) {
+    if (n.live !== true || typeof n.nodeId !== 'string' || !Array.isArray(n.caps)) continue;
+    const state = localLaneNodeState(localLaneCaps(n.caps.filter((c): c is string => typeof c === 'string')), plan);
+    if (state === 'differs' || state === 'stale') out.set(n.nodeId, state);
+  }
+  return out.size > 0 ? out : undefined;
+}
+
 function text(verb: string, out: Record<string, unknown>, notes?: {
   rejoin?: ReadonlyMap<string, string>;
   drift?: SelfUpdatePlan;
@@ -417,6 +454,10 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
    * machine, live-probed — the sign-in half of the unverifiedCaps honesty
    * check. */
   signedOutCaps?: ReadonlyMap<string, readonly string[]>;
+  /** nodeId -> the local-model lane staleness verdict ('differs'/'stale')
+   * for a live node whose advertised omlx caps the current lane plan no
+   * longer produces — the same read `phm node lanes` prints per node. */
+  laneStale?: ReadonlyMap<string, 'differs' | 'stale'>;
   /** nodeId -> the beat --watch command restoring routing for a session-live
    * node whose heartbeat went stale; absent entries still mark heartbeat-stale
    * on the node line, only the command is omitted. */
@@ -774,6 +815,19 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       const fixes = providers.map(p => `${p} is not signed in — run \`${PROVIDER_LOGIN_COMMANDS[p]}\` here`).join('; ');
       return ` signed-out-caps=${caps.join(',')} — ${fixes}; jobs requiring those caps fail until the provider signs in (the caps serve again without re-joining)`;
     };
+    // A live node whose advertised local-model caps the current lane plan no
+    // longer produces reads ready while claiming compute it cannot serve —
+    // caps are join-time state and no beat re-derives them. The clause names
+    // the verdict and defers the leave+join pair to `phm node lanes`, which
+    // prints the exact commands for this record — 'differs' the plan produces
+    // a different set (or caps the record never advertised), 'stale' it
+    // produces none. The same wording contributor status's localLaneState
+    // clause uses, so the two surfaces never disagree.
+    const laneFor = (nodeId: string): string => {
+      const state = notes?.laneStale?.get(nodeId);
+      return state === undefined ? ''
+        : `, local lanes ${state === 'stale' ? 'the plan no longer produces' : 'differ from the plan'} — \`phm node lanes\` names the re-join`;
+    };
     // A session-live node whose heartbeat aged past the router's freshness
     // window (claim renewals keep expiresAt fresh without beating) reads
     // `live (heartbeat stale)` — the same verdict an empty pull names — and
@@ -811,7 +865,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       return lanes.length === 0 ? ' — no work lanes: only jobs with no --requires route here' : '';
     };
     const lines = [`Owner scope: ${scope}`,
-      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${n.usage ?? 'unknown'} auth=${n.auth} slots=${n.slots ?? 'unbounded'}${n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${noLanesFor(n)}${unverifiedFor(n.nodeId)}${signedOutFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}`),
+      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${n.usage ?? 'unknown'} auth=${n.auth} slots=${n.slots ?? 'unbounded'}${n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${noLanesFor(n)}${unverifiedFor(n.nodeId)}${signedOutFor(n.nodeId)}${laneFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}`),
       ...jobs.map(j => {
         // A secrets job awaiting a taker — pending, or running on a claim no
         // live session can act on — completes only through a manual pull, so
@@ -1851,6 +1905,26 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const signedOutCaps = !json && (verb === 'status' || verb === 'list') && Array.isArray(out['nodes'])
       ? await statusSignedOutCaps(out['nodes'] as { nodeId?: unknown; caps?: unknown }[], deps.providerStates)
       : undefined;
+    // status/list mark a live node whose advertised local-model caps the
+    // machine's current lane plan no longer produces — caps are join-time
+    // state and no beat re-derives them, so a node that joined before
+    // local-lanes.json changed keeps claiming compute the plan backed off or
+    // replaced while jobs requiring those caps route to it and fail. The
+    // same localLaneNodeState verdict `phm node lanes` prints per node and
+    // contributor status reports as localLaneState, read off the view's own
+    // caps so no second store read runs. A pool witness store is skipped the
+    // way localLaneNodeReports skips it: its member nodes' caps are set by
+    // their own machines' joins, so this machine's lane plan says nothing
+    // about them — and a snapshot that cannot be read marks nothing, the
+    // same unknown-stays-unknown degrade the other hints apply. The snapshot
+    // read stays lazy like the other diagnostics: --json and non-status
+    // verbs never pay for it. Text only, like unverifiedCaps: --json
+    // consumers already get caps per node.
+    const laneSnapshot = !json && (verb === 'status' || verb === 'list') && Array.isArray(out['nodes'])
+      ? diagSnapshot() : null;
+    const laneStale = laneSnapshot !== null && laneSnapshot.pool === undefined
+      ? await statusLaneStale(out['nodes'] as { nodeId?: unknown; live?: unknown; caps?: unknown }[], deps)
+      : undefined;
     // status/list mark a session-live node whose heartbeat aged past the
     // router's freshness window — `renew --watch` alone keeps expiresAt fresh
     // without beating, so the node reads live while the router offers it
@@ -1870,7 +1944,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const secretsJobs = !json && verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length > 0
       ? secretsJobNames(diagSnapshot)
       : undefined;
-    console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, signedOutCaps, staleBeats, authBeats, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
+    console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, signedOutCaps, laneStale, staleBeats, authBeats, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
     if (joinWatch !== null) {
       // The join printed its session; now hold it live exactly like
       // `phm node beat --watch` — same loop, same fresh capacity/host-stats
