@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 3.30.109 |
-| Latest dated changelog release (2026-12-06) | 3.30.109 |
+| Source package | 3.30.110 |
+| Latest dated changelog release (2026-12-06) | 3.30.110 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -168,6 +168,21 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [3.30.110] - 2026-12-06
+
+
+### Changes
+
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796558542-N17:** ([#12419](https://github.com/ashlrai/phantom/issues/12419)) ([2ec737f](https://github.com/ashlrai/phantom/commit/2ec737f32522034c66271b6ee1506904dbff1db4))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796554686-N17:** ([#12414](https://github.com/ashlrai/phantom/issues/12414)) ([8b980ad](https://github.com/ashlrai/phantom/commit/8b980ad57c7101431ea6a5eceaf191e6c4fbc930))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796558621-N17:** ([#12421](https://github.com/ashlrai/phantom/issues/12421)) ([8c66bab](https://github.com/ashlrai/phantom/commit/8c66bab38cbbf770dce3da3080709428ed5900d3))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796555902-N17:** ([#12415](https://github.com/ashlrai/phantom/issues/12415)) ([60ad793](https://github.com/ashlrai/phantom/commit/60ad7930d49003823b1a1e6d6ef8b82c64827d84))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796557172-N17:** ([#12418](https://github.com/ashlrai/phantom/issues/12418)) ([f35d274](https://github.com/ashlrai/phantom/commit/f35d274a3970c102d96142513d16e438b8fbf00f))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796559340-N17:** ([#12420](https://github.com/ashlrai/phantom/issues/12420)) ([a4f14bb](https://github.com/ashlrai/phantom/commit/a4f14bbb4a7e0c7dc511639be45977ca7a04e863))
+* **RQ-PHX-EXPORTCAPRECUTP06:** RQ-PHX-EXPORTCAPRECUTP06 ([#12413](https://github.com/ashlrai/phantom/issues/12413)) ([a0ead98](https://github.com/ashlrai/phantom/commit/a0ead98d7069eeb3a94635c6ebde753807f62d3f))
+* **RQ-PHX-INBOXRECEIPTREASONS06:** Correct inbox receipt failure expectations ([#12422](https://github.com/ashlrai/phantom/issues/12422)) ([afc268f](https://github.com/ashlrai/phantom/commit/afc268f74376a52bf86dcf4651dddbdda49b6c0e))
+* **RQ-PHX-NODESEMDASHR06:** RQ-PHX-NODESEMDASHR06 ([#12417](https://github.com/ashlrai/phantom/issues/12417)) ([9bd9c08](https://github.com/ashlrai/phantom/commit/9bd9c083ab62e06225966d99983892df36457b08))
 
 ## [3.30.109] - 2026-12-06
 
