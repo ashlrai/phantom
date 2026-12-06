@@ -347,6 +347,16 @@ function proposalLines(report: RouterWeightProposalReport): string[] {
         : '') +
       (report.unknown_launch_fail_actions !== null && report.unknown_launch_fail_actions.length > 0
         ? ` launch_fail_actions=${report.unknown_launch_fail_actions.map(c => `${c.action}:${c.jobs}`).join(',')}`
+        : '') +
+      (report.unknown_lane_overrides !== null && report.unknown_lane_overrides > 0
+        ? ` lane_overrides=${report.unknown_lane_overrides}` +
+          (report.unknown_lane_override_reasons !== null && report.unknown_lane_override_reasons.length > 0
+            ? `(${report.unknown_lane_override_reasons.map(c => `${c.reason}:${c.jobs}`).join(',')})` : '')
+        : '') +
+      (report.unknown_lane_blocked !== null && report.unknown_lane_blocked > 0
+        ? ` lane_blocked=${report.unknown_lane_blocked}` +
+          (report.unknown_lane_blocked_reasons !== null && report.unknown_lane_blocked_reasons.length > 0
+            ? `(${report.unknown_lane_blocked_reasons.map(c => `${c.reason}:${c.jobs}`).join(',')})` : '')
         : ''),
   ];
   const rows = report.proposals.map(p => {

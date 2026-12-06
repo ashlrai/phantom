@@ -301,6 +301,18 @@ function resolutionText(set: RouterWeightProposalSet, read: RouterOutcomeRead): 
   add('launch_fail_reasons', tallyText(set.unknown_launch_fail_reasons, (r) => r.reason));
   add('launch_fail_classes', tallyText(set.unknown_launch_fail_classes, (r) => r.class));
   add('launch_fail_actions', tallyText(set.unknown_launch_fail_actions, (r) => r.action));
+  // Claim lane-override receipts are jobs-ledger rows like the
+  // launch-failure receipts — no side-ledger join — so their tallies
+  // ride unconditionally. Diagnostic context only: a recorded
+  // off-hint dispatch never explains the missing merge verdict.
+  if (set.unknown_lane_overrides > 0) {
+    const reasons = tallyText(set.unknown_lane_override_reasons, (r) => r.reason);
+    parts.push(`lane_overrides=${set.unknown_lane_overrides}` + (reasons === '' ? '' : `(${reasons})`));
+  }
+  if (set.unknown_lane_blocked > 0) {
+    const codes = tallyText(set.unknown_lane_blocked_reasons, (r) => r.reason);
+    parts.push(`lane_blocked=${set.unknown_lane_blocked}` + (codes === '' ? '' : `(${codes})`));
+  }
   if (read.merge_events_state === 'read' && set.unknown_merge_queue > 0) {
     const queue = `check_failures:${set.unknown_merge_queue_check_failures},conflicts:${set.unknown_merge_queue_conflicts},` +
       `retries:${set.unknown_merge_queue_retries},recuts:${set.unknown_merge_queue_recuts}`;

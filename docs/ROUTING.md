@@ -3167,7 +3167,25 @@ whose next attempt is still unrecorded and a `give_up` receipt
 explains only through the reason its `failure_class` already feeds,
 meaning the tallies name which unexplained jobs carry a recorded
 launch death and what killed the launch without ever reducing the
-remainder — and
+remainder — `unknown_lane_overrides` counts the unknown-cohort jobs
+whose standing dispatch claim recorded a lane override (the newest
+`claim`/`batch_claim` row's `lane_override` — the recorded reason the
+launch left its hinted lane: the market's `resource_fit`/
+`unknown_preference`/`preferred_lane_fallback` codes or the literal
+`batch_session`) with `unknown_lane_override_reasons` tallying the
+recorded reason words over the same cohort (most jobs first), and
+`unknown_lane_blocked` counts the subset whose claim also recorded a
+non-empty lane-hint blocking-code list (`lane_hint_blocked_by` — the
+rejected preferred lane's `reason_codes` the claim spread from the
+market's route_decision; a recorded empty list is the market's
+"nothing blocked it" verdict and `batch_claim` rows never carry the
+field, so neither counts as a block) with
+`unknown_lane_blocked_reasons` tallying the recorded blocking codes,
+each job contributing each distinct code once however its list
+overlaps — claim-time routing diagnostics like `unknown_market_reasons`:
+they name how the unexplained jobs were dispatched and what the
+market recorded against the refused lane, never whether a merge
+verdict exists, so they never reduce the remainder — and
 `unknown_unresolved` is
 the remainder with no
 recorded failure signal, no requeue word, no standing skip
@@ -3190,8 +3208,8 @@ read, `unknown_cross_reviews`/`unknown_cross_review_verdicts` are
 `unknown_review_load_findings_sum`/`unknown_review_load_findings_known`
 are `null` whenever the review-signal ledger itself was not read
 (`unknown_noop`/`unknown_noop_reasons` and the handoff,
-provider-wall, pool-throttle, node-runner, publish-verdict and
-launch-failure tallies read jobs-ledger rows
+provider-wall, pool-throttle, node-runner, publish-verdict,
+launch-failure and lane-override tallies read jobs-ledger rows
 only, so they are real
 whenever the jobs read succeeded). When the ledger exceeds the retained tail the
 report carries `truncated: true` and every count covers the newest bytes

@@ -2587,6 +2587,104 @@ describe('claude-recovery spawn link evidence', () => {
   });
 });
 
+describe('claim lane-override evidence', () => {
+  /** A claim row carrying the dispatch routing decision — the lane the
+   *  launch ran on, the hinted lane it left and the recorded reason;
+   *  `blocked` adds the market's rejected-preferred-lane reason_codes
+   *  the claim spreads as lane_hint_blocked_by (an explicit [] records
+   *  the market's "nothing blocked it" verdict). */
+  const claim = (job: string, lane: string, hint: string | null, reason: string | null, blocked?: string[]): object => ({
+    job, event: 'claim', lane,
+    ...(hint === null ? {} : { lane_hint: hint }),
+    ...(reason === null ? {} : { lane_override: reason }),
+    ...(blocked === undefined ? {} : { lane_hint_blocked_by: blocked }),
+  });
+
+  it('tallies unknown-cohort lane-override verdicts diagnostically without reducing unresolved', async () => {
+    // The claim's recorded routing verdict is queue-side context like the
+    // market reason/rejection tallies: it names how the unexplained jobs
+    // were dispatched — off-hint for a recorded reason, with the refused
+    // lane's blocking codes beside it — but a job still awaiting its
+    // merge verdict stays unresolved however the claim routed it.
+    writeLedger([
+      ...merged(20),
+      // A known-cohort override joins the group's evidence, never the
+      // unknown tallies.
+      claim('synthetic-ovr-known', 'alpha', 'devin', 'resource_fit', ['quota_exhausted']),
+      event('synthetic-ovr-known', 'alpha', 'code', 'MERGED'),
+      claim('synthetic-ovr-a', 'alpha', 'devin', 'resource_fit', ['quota_exhausted', 'saturated']),
+      event('synthetic-ovr-a', 'alpha', 'code', 'VERIFIED'),
+      claim('synthetic-ovr-b', 'alpha', 'codex', 'resource_fit', ['quota_exhausted']),
+      event('synthetic-ovr-b', 'alpha', 'code', 'VERIFIED'),
+      // A batch_session override records no market blocking list — the
+      // member moved lanes with its session — so it tallies the reason
+      // but no block.
+      { job: 'synthetic-ovr-c', event: 'batch_claim', batch: 'RQ-BATCH-ovr', lane: 'alpha', lane_hint: 'alpha', lane_override: 'batch_session' },
+      event('synthetic-ovr-c', 'alpha', 'code', 'VERIFIED'),
+      // A recorded empty blocking list is the market's "nothing blocked
+      // it" verdict — the override counts, the block does not.
+      claim('synthetic-ovr-d', 'alpha', 'devin', 'preferred_lane_fallback', []),
+      event('synthetic-ovr-d', 'alpha', 'code', 'VERIFIED'),
+      // An on-hint claim records no override and a plain in-flight job
+      // records no claim at all — both stay unrecorded.
+      claim('synthetic-ovr-e', 'alpha', null, null),
+      event('synthetic-ovr-e', 'alpha', 'code', 'VERIFIED'),
+      event('synthetic-ovr-open', 'alpha', 'code', 'VERIFIED'),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report).toMatchObject({
+      known_outcomes: 21, unknown_outcomes: 6, unclassified_outcomes: 0,
+      unknown_lane_overrides: 4,
+      unknown_lane_override_reasons: [
+        { reason: 'resource_fit', jobs: 2 },
+        { reason: 'batch_session', jobs: 1 },
+        { reason: 'preferred_lane_fallback', jobs: 1 },
+      ],
+      unknown_lane_blocked: 2,
+      unknown_lane_blocked_reasons: [
+        { reason: 'quota_exhausted', jobs: 2 },
+        { reason: 'saturated', jobs: 1 },
+      ],
+      // All six unknowns stay unresolved — the override receipts are
+      // diagnostic context, never a terminal verdict.
+      unknown_unresolved: 6,
+    });
+    // The known cohort's override stays in its group's evidence only.
+    expect(report.proposals[0].evidence).toMatchObject({
+      lane_overrides_known: 1, lane_override_reasons: [{ reason: 'resource_fit', jobs: 1 }],
+      lane_blocked_known: 1, lane_blocked_reasons: [{ reason: 'quota_exhausted', jobs: 1 }],
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('unresolved=6 lane_overrides=4(resource_fit:2,batch_session:1,preferred_lane_fallback:1) lane_blocked=2(quota_exhausted:2,saturated:1)');
+  });
+
+  it('keeps lane-override tallies real whenever the jobs read succeeded and null when it did not', async () => {
+    // Jobs-ledger rows need no side-ledger join: a readable jobs ledger
+    // with no overrides reports zero tallies, while an unreadable one
+    // reports null — never an empty list claiming none were recorded.
+    writeLedger(merged(20));
+    const { report } = await runJson();
+    expect(report).toMatchObject({
+      unknown_lane_overrides: 0, unknown_lane_override_reasons: [],
+      unknown_lane_blocked: 0, unknown_lane_blocked_reasons: [],
+      unknown_unresolved: 0,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).not.toContain('lane_overrides=');
+    expect(out).not.toContain('lane_blocked=');
+
+    rmSync(ledgerPath());
+    const missing = await runJson();
+    expect(missing.code).toBe(1);
+    expect(missing.report).toMatchObject({
+      unknown_lane_overrides: null, unknown_lane_override_reasons: null,
+      unknown_lane_blocked: null, unknown_lane_blocked_reasons: null,
+      unknown_unresolved: null,
+    });
+  });
+});
+
 describe('merge-queue evidence', () => {
   it('tallies merge-events observations per known group as advisory evidence', async () => {
     // Twenty merged jobs each claim a distinct canonical PR; four of those

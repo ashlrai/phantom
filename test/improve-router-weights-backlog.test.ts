@@ -114,6 +114,10 @@ describe('routerWeightBacklogItems', () => {
       // and stays unresolved — the requeued attempt's outcome is
       // still unrecorded.
       J({ event: 'launch_failed', reason: 'launch_timeout', class: 'retryable', action: 'retry', attempt: 1, job: 'ev-u-launch', lane: 'cursor', model: 'synthetic-model', tier: 'work', work_class: 'judgment' }),
+      // A claim's recorded lane-override verdict tallies the same way:
+      // the unexplained job was dispatched off-hint with the refused
+      // lane's blocking codes beside it, still awaiting its verdict.
+      J({ event: 'claim', job: 'ev-u-cursor-judgment-0', lane: 'cursor', lane_hint: 'codex', lane_override: 'resource_fit', lane_hint_blocked_by: ['quota_exhausted'] }),
       // Bare verified rows carry no recorded explanation: the unresolved remainder.
       ...unknownRows(3, 'cursor', 'judgment', 'ev-u'),
     ]);
@@ -144,6 +148,8 @@ describe('routerWeightBacklogItems', () => {
     expect(up!.prompt).toContain('launch_fail_reasons=launch_timeout:1');
     expect(up!.prompt).toContain('launch_fail_classes=retryable:1');
     expect(up!.prompt).toContain('launch_fail_actions=retry:1');
+    expect(up!.prompt).toContain('lane_overrides=1(resource_fit:1)');
+    expect(up!.prompt).toContain('lane_blocked=1(quota_exhausted:1)');
     expect(up!.prompt).toContain('unresolved=4');
     // Every side ledger is absent in this hermetic run: their tallies
     // are withheld and the coverage clause names each unread ledger, so
