@@ -1602,13 +1602,13 @@ describe('phm node contributor status reads the local registry', () => {
       return lines.join('\n');
     };
     const complete = await run('complete');
-    expect(complete).toContain('carries the source directories the documented commands run from');
+    expect(complete).toContain('carries the source-tree entries the documented commands run from');
     expect(complete).toContain('/work/phantom');
     const sparse = await run('sparse');
-    expect(sparse).toContain('sparse clone missing source directories');
+    expect(sparse).toContain('sparse clone missing source-tree entries');
     expect(sparse).toContain('git sparse-checkout disable');
     const partial = await run('partial');
-    expect(partial).toContain('missing source directories');
+    expect(partial).toContain('missing source-tree entries');
     expect(partial).toContain('sparse-checkout does not explain it');
     expect(partial).toContain('git clone https://github.com/ashlrai/phantom.git');
     expect(await run('unknown')).toContain('source-tree completeness could not be checked');
@@ -1616,12 +1616,12 @@ describe('phm node contributor status reads the local registry', () => {
     // working repo means no tree to read, so nothing prints even if a
     // verdict arrived.
     expect(await run('sparse', { present: false, root: null })).not.toContain('sparse clone');
-    expect(await run('sparse', { present: false, root: null })).not.toContain('source directories');
+    expect(await run('sparse', { present: false, root: null })).not.toContain('source-tree entries');
   });
 
   it('does not run the tree probe on join or leave', async () => {
     // tree is a status-only read: the public-session verbs never stat the
-    // checkout's directories or spawn `git sparse-checkout list`, so a
+    // checkout's entries or spawn `git sparse-checkout list`, so a
     // throwing seam would surface if either reached.
     const boom = () => { throw new Error('tree must not run on join/leave'); };
     vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -2965,15 +2965,18 @@ describe('probeCheckoutTree reads the checkout source-tree verdict', () => {
   const errRun = (code: string) => (() => ({ status: null, stdout: '', stderr: '', error: Object.assign(new Error(`spawn git ${code}`), { code }) })) as never;
   const failRun = (status: number | null, stderr = '', stdout = '') =>
     (() => ({ status, stdout, stderr, error: undefined })) as never;
-  // A checkout root carrying all six required directories; `with` drops
-  // the named ones so the probe sees a partial tree.
-  const checkout = (with_: string[] = ['src', 'test', 'scripts', 'docs', 'site', 'queue']): string => {
+  // A checkout root carrying all six required directories and the seven
+  // required root files; `with_` drops the named directories and `without`
+  // drops the named files so the probe sees a partial tree.
+  const TREE_FILES = ['package.json', 'package-lock.json', 'tsconfig.json', 'vitest.config.ts', 'vitest.config.mock-compat.ts', 'eslint.config.js', '.mcp.json'];
+  const checkout = (with_: string[] = ['src', 'test', 'scripts', 'docs', 'site', 'queue'], without: string[] = []): string => {
     const root = mkdtempSync(join(tmpdir(), 'phm-tree-'));
     for (const dir of with_) mkdirSync(join(root, dir), { recursive: true });
+    for (const file of TREE_FILES) if (!without.includes(file)) writeFileSync(join(root, file), '{}\n');
     return root;
   };
 
-  it('answers complete without spawning git when every required directory is present', () => {
+  it('answers complete without spawning git when every required entry is present', () => {
     // The common full-clone case short-circuits on the stats alone — no
     // subprocess, so a throwing run proves git never runs.
     const boom = () => { throw new Error('git must not run on a complete tree'); };
@@ -2998,6 +3001,35 @@ describe('probeCheckoutTree reads the checkout source-tree verdict', () => {
     // satisfy the commands, so it reads missing and the sparse check runs.
     const root = checkout(['test', 'scripts']);
     writeFileSync(join(root, 'src'), 'not a dir');
+    expect(probeCheckoutTree(root, notSparseRun, noBinary)).toBe('partial');
+  });
+
+  it('flags a full-directory checkout missing package-lock.json — npm ci refuses without it', () => {
+    // Every directory can be present while a non-cone sparse pattern or a
+    // partial copy drops the lockfile `npm ci` hard-requires: the tree is
+    // not complete, and sparse-checkout's answer names the cause the same
+    // way a missing directory does.
+    const root = checkout(undefined, ['package-lock.json']);
+    expect(probeCheckoutTree(root, notSparseRun, noBinary)).toBe('partial');
+    const run = (() => ({ status: 0, stdout: '/package.json\n/src/\n', stderr: '', error: undefined })) as never;
+    expect(probeCheckoutTree(root, run, noBinary)).toBe('sparse');
+  });
+
+  it('flags a full-directory checkout missing the vitest configs — npm test loses its hermetic setup', () => {
+    // vitest.config.ts carries the lane partition and the HOME-isolation
+    // setupFiles; without it `npm test` runs the suites against the real
+    // home, and without vitest.config.mock-compat.ts the config itself
+    // fails to load — both dead-end the documented test command.
+    expect(probeCheckoutTree(checkout(undefined, ['vitest.config.ts']), notSparseRun, noBinary)).toBe('partial');
+    expect(probeCheckoutTree(checkout(undefined, ['vitest.config.mock-compat.ts']), notSparseRun, noBinary)).toBe('partial');
+  });
+
+  it('treats a required file that is a directory as missing', () => {
+    // A directory named package-lock.json is not the lockfile — npm ci
+    // cannot read it, so it reads missing like any absent entry.
+    const root = checkout();
+    rmSync(join(root, 'package-lock.json'));
+    mkdirSync(join(root, 'package-lock.json'));
     expect(probeCheckoutTree(root, notSparseRun, noBinary)).toBe('partial');
   });
 
@@ -4469,7 +4501,7 @@ describe('phm node contributor status nextStep', () => {
   it('names the source-tree fix in fork-path order', async () => {
     // tree verdicts ride only a present checkout whose gitRepo read 'ok'
     // and lead the deps verdict they gate — `npm ci` installs node_modules
-    // but cannot produce the directories a partial tree never
+    // but cannot produce the entries a partial tree never
     // materialized, so a sparse or incomplete tree outranks a missing deps
     // verdict: naming "run npm ci" there would prescribe a fix that leaves
     // every documented command still unable to run.
@@ -4479,12 +4511,12 @@ describe('phm node contributor status nextStep', () => {
     expect((await statusJson({ checkout, tree: () => 'partial' })).out['nextStep'])
       .toContain('git clone https://github.com/ashlrai/phantom.git');
     // 'complete' and 'unknown' name no blocker — the tree carries the
-    // directories or the check could not complete, and an unreported field
+    // entries or the check could not complete, and an unreported field
     // never invents one.
     expect((await statusJson({ checkout, tree: () => 'complete' })).out['nextStep']).toBeNull();
     expect((await statusJson({ checkout, tree: () => 'unknown' })).out['nextStep']).toBeNull();
     // sparse outranks deps-missing: the tree fix materializes the
-    // directories `npm ci` then installs into; with a complete tree the
+    // entries `npm ci` then installs into; with a complete tree the
     // deps fix surfaces on its own.
     const withDeps = async () => ({ present: true, root: '/co', deps: 'missing' as const });
     expect((await statusJson({ checkout: withDeps, tree: () => 'sparse' })).out['nextStep'])
