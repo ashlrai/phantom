@@ -144,6 +144,11 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
   readMainHealth: async () => ({ v: 1 as const, generatedAt: new Date(now).toISOString(),
     source: 'ok' as const, statusAt: new Date(now).toISOString(), stale: false,
     guardianOff: false, red: 0, repos: [] }),
+  // The standing-approvals file resolves under the worker-shared process
+  // home, outside this file's temp dirs; pin a verified-absent verdict so
+  // the suite stays hermetic. The comms-agent source has its own tests
+  // below with injected readers.
+  readCommsApprovals: async () => ({ approvals: [], owners: [], accepted: true, reason: 'missing' as const }),
   ...extra,
 });
 
@@ -450,6 +455,49 @@ describe('readUnifiedInbox sources', () => {
     // uncovered mail under comms-mail.
     expect(inbox.items.filter(i => i.source === 'drafts').map(i => i.id)).toEqual(['drafts:c-1']);
     expect(inbox.items.filter(i => i.source === 'comms-mail').map(i => i.id)).toEqual(['comms-mail:m-2']);
+  });
+
+  it('lists the comms-agent standing-approvals refusal and degrades when the file cannot be read', async () => {
+    // A refused gate is proven pending attention even with an empty inbox:
+    // every comms-agent send refuses until the owner file is repaired, and
+    // pending replies pile up drafted while passes still complete.
+    const refused = await read({ readCommsApprovals: async () => ({ approvals: [], owners: [], accepted: false, reason: 'malformed' as const }) });
+    const items = refused.items.filter(i => i.source === 'comms-agent');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      id: 'comms-agent:standing-approvals', kind: 'comms-approvals',
+      severity: 'warn', blocking: false,
+      title: 'Comms sends refused — standing-approvals file malformed',
+      since: null, expiresAt: null,
+      act: ['phm comms-agent status', 'phm comms-agent drafts'],
+    });
+    // The reason is a fixed code — file contents, approval and owner
+    // handles never reach the item.
+    expect(items[0]!.detail).toContain('malformed');
+    expect(refused.sources['comms-agent']).toEqual({ state: 'healthy', pending: 1 });
+
+    // An uninspectable file cannot prove the gate either way: degraded,
+    // and the same kind lists one band down — sends fail closed on it
+    // exactly as on a refused one.
+    const unknown = await read({ readCommsApprovals: async () => { throw new Error('EACCES'); } });
+    expect(unknown.sources['comms-agent']).toEqual({ state: 'degraded', pending: 1 });
+    const unknownItems = unknown.items.filter(i => i.source === 'comms-agent');
+    expect(unknownItems).toHaveLength(1);
+    expect(unknownItems[0]).toMatchObject({ kind: 'comms-approvals', severity: 'warn' });
+    expect(unknownItems[0]!.title).toContain('unreadable');
+  });
+
+  it('reports the comms-agent source healthy with no item when the standing-approvals file is trusted or absent', async () => {
+    // 'missing' grants nothing by design — replies draft for the owner
+    // rather than send — the configured default, not a fault.
+    for (const verdict of [
+      { approvals: [], owners: [], accepted: true, reason: 'ok' as const },
+      { approvals: [], owners: [], accepted: true, reason: 'missing' as const },
+    ]) {
+      const inbox = await read({ readCommsApprovals: async () => verdict });
+      expect(inbox.sources['comms-agent']).toEqual({ state: 'healthy', pending: 0 });
+      expect(inbox.items.filter(i => i.source === 'comms-agent')).toHaveLength(0);
+    }
   });
 
   it('lists live unclaimed work envelopes and hides claimed, completed, expired and non-work records', async () => {

@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates fifty-five local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates fifty-six local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -202,6 +202,29 @@
  *               coverage then unproven so every message lists rather than
  *               suppressing on a guess. Act:
  *               `phm comms-agent run`, `phm comms-agent drafts`.
+ *   comms-agent the Comms role's standing-approvals send gate — the fixed
+ *               owner file `phm comms-agent run`'s `executeSend` consults
+ *               before every reply (`readOwnerApprovals`, the same read
+ *               `commsStatus`'s `standingApprovals` verdict and
+ *               `fleet_comms_agent_status` serve). A file present but not
+ *               a trusted private owner file — malformed, a symlink, wrong
+ *               mode, owner or file kind — makes `accepted` false and
+ *               every send refuse, so pending replies pile up drafted
+ *               while passes still complete; until now the only surface
+ *               naming the cause was `phm comms-agent status`, a place an
+ *               inbox reader had no reason to look. The verdict lists as
+ *               one warn `comms-approvals` item naming the fixed reason
+ *               code — never file contents, approval or owner handles —
+ *               with `since`/`expiresAt` null: the file keeps no provable
+ *               time and the gate waits for its repair, never a guessed
+ *               deadline. A missing or ok file is the verified-open
+ *               source: 'missing' grants nothing by design, so replies
+ *               draft for the owner rather than send — the configured
+ *               default, not a fault. A throwing read cannot prove the
+ *               gate either way, so it degrades the source and lists the
+ *               same kind one band down — the send path fails closed on
+ *               an unreadable file exactly as on a refused one. Act:
+ *               `phm comms-agent status`, `phm comms-agent drafts`.
  *   bus         live envelopes whose body the claim contract accepts
  *               (`isClaimableWork`: a `kind:'work'` body, or a protocol-v1
  *               transport `task` body) with no live claim row — an expired
@@ -1386,7 +1409,7 @@ import { busBodyFallbackSummary, busBodyForumMention, busBodyInReplyTo, busBodyJ
 import { coordinationRowBlocks, listCoordination } from '../agents/claim-store.js';
 import { readPendingProposals, readTeamApprovals, type ProposalApprovalItem, type TeamApprovalItem } from '../approvals/surface.js';
 import { listDrafts, type Draft } from '../cos/drafts.js';
-import { commsRunsRoot, listDrafts as listCommsAgentDrafts, readInbox as readCommsAgentInbox, type CommsDraft, type CommsDraftsRead, type InboxRead } from '../comms-agent/store.js';
+import { commsRunsRoot, listDrafts as listCommsAgentDrafts, readInbox as readCommsAgentInbox, readOwnerApprovals, type CommsDraft, type CommsDraftsRead, type InboxRead, type OwnerApprovals } from '../comms-agent/store.js';
 import { compareRanked, needsYouPriorityHeuristic, type AttentionItem, type NeedsYouPriority, type RankedAttentionItem } from '../decide/needs-you.js';
 import { NEEDS_YOU_PRIORITIES } from '../decide/registry.js';
 import { scanBusInbox, type BusInboxReceipt, type BusInboxScan } from '../fleet/bus-inbox.js';
@@ -1496,7 +1519,7 @@ const SUGGESTED_LEASE_MS = 600_000;
 /** Every pending-work source the unified view can report, in display order. */
 export const UNIFIED_INBOX_SOURCES = [
   'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'imessage-patches', 'owner-thread',
-  'owner-delivery', 'owner-mirror', 'owner-pair', 'channel-mirror', 'inbox-acks', 'drafts', 'comms-mail', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
+  'owner-delivery', 'owner-mirror', 'owner-pair', 'channel-mirror', 'inbox-acks', 'drafts', 'comms-mail', 'comms-agent', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked',
@@ -1530,7 +1553,7 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * `--kind` filters on. */
 export const UNIFIED_INBOX_KINDS = [
   'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'patch-transfer-failed', 'owner-message',
-  'owner-reply-undelivered', 'owner-mirror-pending', 'owner-pair-waiting', 'channel-mirror-pending', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
+  'owner-reply-undelivered', 'owner-mirror-pending', 'owner-pair-waiting', 'channel-mirror-pending', 'inbox-ack', 'draft-approval', 'comms-mail', 'comms-approvals', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
   'agent-thread', 'wake-hint', 'seat-handoff', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'org-membership', 'subagent-plan', 'gmail-over-target',
   'linkedin-message', 'comms-request', 'email-inbound', 'email-stuck', 'team-approval',
@@ -2003,6 +2026,10 @@ export interface UnifiedInboxOptions {
   /** Comms-agent inbox seam; default reads `<runsDir>/comms-agent/inbox.json`
    * through `readInbox` — the same document `phm comms-agent run` triages. */
   readCommsInbox?: (runsDir: string) => Promise<InboxRead>;
+  /** Comms-agent standing-approvals seam; default reads the fixed owner file
+   * through `readOwnerApprovals` — the same read `commsStatus`'s
+   * `standingApprovals` verdict and every `executeSend` approval check serve. */
+  readCommsApprovals?: () => Promise<OwnerApprovals>;
   scanBus?: typeof scanBusInbox;
   /** Legacy `phm bus` mailbox seam; default reads `pendingAll` under the fleet root's parent. */
   readMailbox?: (options: { busRoot?: string; now?: () => number }) => MailboxPendingRead;
@@ -2914,6 +2941,66 @@ async function commsMailItems(
   // partial coverage never suppresses or lists on a guess.
   const state: UnifiedInboxSourceState = draftsFailed || draftsSkipped > 0 ? 'degraded' : 'healthy';
   return { report: { state, pending: pendingCount(state, items.length) }, items };
+}
+
+/**
+ * The Comms role's standing-approvals send gate — the fixed owner file
+ * `phm comms-agent run`'s `executeSend` consults before every reply
+ * (`readOwnerApprovals`, the same read `commsStatus`'s `standingApprovals`
+ * verdict and `fleet_comms_agent_status` serve). A file present but not a
+ * trusted private owner file — malformed, a symlink, wrong mode, owner or
+ * file kind — makes `accepted` false and every send refuse, so pending
+ * replies pile up drafted while passes still complete; until now the only
+ * surface naming the cause was `phm comms-agent status`, a place an inbox
+ * reader had no reason to look. The verdict lists as one warn
+ * `comms-approvals` item naming the fixed reason code — never file
+ * contents, approval or owner handles — with `since`/`expiresAt` null: the
+ * file keeps no provable time and the gate waits for its repair, never a
+ * guessed deadline. A missing or ok file is the verified-open source with
+ * a real zero — 'missing' grants nothing by design, so every reply drafts
+ * for the owner rather than sending, the configured default, not a fault.
+ * A throwing read cannot prove the gate either way: it degrades the
+ * source and lists the same kind one band down, because the send path
+ * fails closed on an unreadable file exactly as it does on a refused one.
+ */
+async function commsApprovalsItems(
+  read: () => Promise<OwnerApprovals>,
+): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  let approvals: OwnerApprovals;
+  try { approvals = await read(); }
+  catch {
+    return {
+      report: { state: 'degraded', pending: 1 },
+      items: [{
+        id: 'comms-agent:standing-approvals',
+        source: 'comms-agent',
+        kind: 'comms-approvals',
+        severity: 'warn',
+        blocking: false,
+        title: 'Comms standing-approvals file unreadable — sends may be refused',
+        detail: oneLine('the owner standing-approvals file could not be inspected — comms-agent sends fail closed on an unreadable file exactly as on a refused one', DETAIL_MAX) || null,
+        since: null,
+        expiresAt: null,
+        act: ['phm comms-agent status', 'phm comms-agent drafts'],
+      }],
+    };
+  }
+  if (approvals.accepted) return { report: { state: 'healthy', pending: 0 }, items: [] };
+  return {
+    report: { state: 'healthy', pending: 1 },
+    items: [{
+      id: 'comms-agent:standing-approvals',
+      source: 'comms-agent',
+      kind: 'comms-approvals',
+      severity: 'warn',
+      blocking: false,
+      title: `Comms sends refused — standing-approvals file ${approvals.reason}`,
+      detail: oneLine(`the owner standing-approvals file (~/.ashlr/comms-agent/standing-approvals.json) is present but not a trusted private owner file (${approvals.reason}) — every comms-agent send refuses until it is repaired; pending replies stay drafted`, DETAIL_MAX) || null,
+      since: null,
+      expiresAt: null,
+      act: ['phm comms-agent status', 'phm comms-agent drafts'],
+    }],
+  };
 }
 
 /**
@@ -7488,6 +7575,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const inboxAcks = await inboxAckItems(options.readInboxAcks ?? readInboxAcks, options.runsDir);
   const drafts = await draftItems(options.listPendingDrafts ?? listDrafts, options.listCommsDrafts ?? listCommsAgentDrafts, options.runsDir);
   const commsMail = await commsMailItems(options.readCommsInbox ?? readCommsAgentInbox, options.listCommsDrafts ?? listCommsAgentDrafts, options.runsDir);
+  const commsApprovals = await commsApprovalsItems(options.readCommsApprovals ?? readOwnerApprovals);
   const bus = busItems(options);
   const mailbox = mailboxItems(options.readMailbox ?? readMailboxPending, options);
   const contextReplies = contextReplyItems(options.readContextReplies ?? readContextRepliesSource, options);
@@ -7552,6 +7640,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'inbox-acks': inboxAcks.report,
     drafts: drafts.report,
     'comms-mail': commsMail.report,
+    'comms-agent': commsApprovals.report,
     bus: bus.report,
     mailbox: mailbox.report,
     'context-replies': contextReplies.report,
@@ -7597,7 +7686,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'fleet-held': fleetHeld.report,
     'main-health': mainHealth.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };
