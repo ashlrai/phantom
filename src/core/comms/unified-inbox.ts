@@ -246,7 +246,18 @@
  *               lost every live hold — stalled work only the announcer can
  *               move — read
  *               through the same projection `phm agents bus work feed` serves —
- *               act: `phm agents bus claim acquire` — and every live
+ *               act: `phm agents bus claim acquire` — and, from the durable
+ *               per-job work-status registry the same coordination table
+ *               keeps (`agents bus work statuses`), the non-terminal rows
+ *               whose `work.post` announcement has left the retained feed:
+ *               the feed's own pending rules applied to the registry's last
+ *               recorded status and claim keys — open rows with a free key
+ *               claimable, all-held rows hidden, keyless rows unclaimable,
+ *               provably unheld `running`/`idle` rows stalled, `blocked`/
+ *               `failed` rows needing a decision — each `bus-status:` item
+ *               titled by job id (the registry keeps no title, priority or
+ *               deadline) with `phm agents bus work statuses --job` as its
+ *               inspect act — and every live
  *               `worker-handoff` envelope (`isWorkerHandoffBody`, the exact
  *               contract `fleet handoff-receive`/`handoff-reply` accept), so a
  *               pending assignment surfaces here instead of only in
@@ -1535,7 +1546,7 @@ import { dirname, join, resolve } from 'node:path';
 import { busWorkFeedHoldIndex, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
 import { busBodyFallbackSummary, busBodyForumMention, busBodyInReplyTo, busBodyJobIds, busBodySummary, readAllWakes,
   type AgentWakeRow, type AllWakesPage } from '../agents/bus-unified.js';
-import { coordinationRowBlocks, listCoordination } from '../agents/claim-store.js';
+import { coordinationRowBlocks, listCoordination, type WorkStatusView } from '../agents/claim-store.js';
 import { readHolds, readPendingProposals, readStagedPins, readTeamApprovals, type HoldItem, type ProposalApprovalItem, type StagedPinItem, type TeamApprovalItem } from '../approvals/surface.js';
 import { listDrafts, type Draft } from '../cos/drafts.js';
 import { commsRunsRoot, listDrafts as listCommsAgentDrafts, readInbox as readCommsAgentInbox, type CommsDraft, type CommsDraftsRead, type InboxRead } from '../comms-agent/store.js';
@@ -1733,7 +1744,7 @@ export interface UnifiedInboxItem extends AttentionItem {
    * `busBodyJobIds` body citation, a feed job's own id, a board task's
    * `itemId` (a delivery carries the itemIds of the tasks on its thread,
    * the job-carrying-thread rule `BusBoard.pendingFor` applies), a
-   * conversation thread's `jobs`, a teammate task's `jobId`, a seat handoff's
+   * conversation thread's `jobs`, a work-status registry row's own job id, a teammate task's `jobId`, a seat handoff's
    * node-job refs plus the feed jobs each bus-claim ref's key provably
    * blocks, a peer-dispatch receipt's peer-announced `jobId`, a
    * session-handoff journal's job id, a router-queue row's own READY id, a
@@ -3296,11 +3307,12 @@ const STATUS_DETAIL_MAX = 160;
  */
 function busFeedJobItems(options: UnifiedInboxOptions, now: number,
   posts: ReadonlyMap<string, BusFeedPost>,
-  statuses: ReadonlyMap<string, BusFeedStatus>): { state: 'ok' | 'degraded' | 'unavailable'; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  statuses: ReadonlyMap<string, BusFeedStatus>): { state: 'ok' | 'degraded' | 'unavailable'; items: Omit<UnifiedInboxItem, 'priority'>[]; jobIds: ReadonlySet<string> } {
+  const jobIds = new Set<string>();
   let feed: BusWorkFeedReadResult;
   try { feed = (options.readFeed ?? readBusWorkFeed)({ root: options.busRoot, claims: true, now: () => now }); }
-  catch { return { state: 'unavailable', items: [] }; }
-  if (feed.status === 'unavailable') return { state: 'unavailable', items: [] };
+  catch { return { state: 'unavailable', items: [], jobIds }; }
+  if (feed.status === 'unavailable') return { state: 'unavailable', items: [], jobIds };
   if (feed.status === 'refused') {
     const receipt = feed.receipt;
     const expiry = receipt === undefined ? NaN : receipt.receivedAt + receipt.ttl;
@@ -3322,9 +3334,10 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
         ...(receipt === undefined ? [] : [`phm agents bus show ${receipt.id}`]),
         'phm agents bus work feed',
       ],
-    }] };
+    }], jobIds };
   }
-  if (feed.status !== 'ok') return { state: 'degraded', items: [] };
+  if (feed.status !== 'ok') return { state: 'degraded', items: [], jobIds };
+  for (const job of feed.jobs) jobIds.add(job.id);
 
   const { coverage, heldByJob: heldKeys } = busWorkFeedHoldIndex(feed.claims);
   const holdsKnown = coverage === 'complete';
@@ -3474,10 +3487,10 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
       ],
     });
   }
-  return { state: holdsKnown ? 'ok' : 'degraded', items };
+  return { state: holdsKnown ? 'ok' : 'degraded', items, jobIds };
 }
 
-/** Pending bus items a waiting conversation thread must not repeat: the envelope ids behind `bus:`/`bus-handoff:` items and the job ids behind `bus-feed:` items. */
+/** Pending bus items a waiting conversation thread must not repeat: the envelope ids behind `bus:`/`bus-handoff:` items and the job ids behind `bus-feed:`/`bus-status:` items. */
 interface BusItemCoverage {
   readonly envelopes: ReadonlySet<string>;
   readonly feedJobs: ReadonlySet<string>;
@@ -3558,7 +3571,12 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
   let scan: BusInboxScan;
   try { scan = (options.scanBus ?? scanBusInbox)({ root: options.busRoot, now: () => now }); }
   catch { scan = { source: 'unavailable', rows: [], skipped: 0, highWater: null }; }
-  if (scan.source === 'missing') return { report: { state: 'missing', pending: 0 }, items: [], covered };
+  // A verified-missing envelope store scans to an empty row set, so the
+  // section still runs: the durable status registry under the same root can
+  // hold pending rows the feed can no longer show, and only a fully empty
+  // result reports 'missing' below. An unreadable store keeps the
+  // unavailable report — no item is proven while the primary store cannot
+  // be read.
   if (scan.source === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [], covered };
 
   const claims = (options.readClaims ?? inspectBusWorkClaims)(options.busRoot);
@@ -3786,12 +3804,142 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
   items.push(...feed.items);
   if (feed.state === 'unavailable') state = 'unavailable';
   else if (feed.state === 'degraded' && state === 'healthy') state = 'degraded';
+  // The durable status registry covers what the retained feed can no longer
+  // show; its listed jobs join feedJobs so a `job:` thread does not repeat
+  // the same pending work a second time.
+  const registry = busStatusRegistryItems(coordination, feed.jobIds);
+  items.push(...registry.items);
+  for (const jobId of registry.jobIds) covered.feedJobs.add(jobId);
   for (const item of items) {
     if (item.id.startsWith('bus-feed:')) covered.feedJobs.add(item.id.slice('bus-feed:'.length));
     else if (item.id.startsWith('bus-handoff:')) covered.envelopes.add(item.id.slice('bus-handoff:'.length));
     else if (item.id.startsWith('bus:')) covered.envelopes.add(item.id.slice('bus:'.length));
   }
+  // With the envelope store verified absent, 'missing' is still the honest
+  // report — but only when nothing at all was found: a degraded or
+  // unavailable sibling store keeps its own verdict instead.
+  if (scan.source === 'missing' && items.length === 0 && state === 'healthy') state = 'missing';
   return { report: { state, pending: pendingCount(state, items.length) }, items, covered };
+}
+
+/**
+ * Non-terminal jobs the durable work-status registry still reports after
+ * their `work.post` announcement left the retained feed. The feed projects
+ * only live receipts, while `setWorkStatus` keeps one row per job — the last
+ * accepted `work.status` — until the coordination table evicts it under
+ * store pressure, so a job whose announcement expired or was skipped as
+ * damaged while its status stayed open, stalled or broken would otherwise
+ * be invisible to the one pending view: `agents bus status` reports only a
+ * row count and `agents bus work statuses` is a manual read. A row whose
+ * job the feed still shows stays under `bus-feed:` — the live projection is
+ * authoritative — and a terminal row needs nothing. What lists applies the
+ * feed's own pending rules to the registry's claim keys against the same
+ * live coordination holds: an open `queued`/`rescheduled` row with a
+ * provably free key is claimable work (`claim acquire --key` needs no feed
+ * job), one whose keys are all held is in progress and hidden, and one
+ * declaring no keys is unclaimable work needing a decision; a
+ * `running`/`idle` row lists only when no declared key keeps a live hold —
+ * the same stall the feed reports, which only the announcer can move —
+ * while `blocked`/`failed` list as work needing a decision. The registry
+ * keeps no title, priority, recipient or deadline, so items title by job
+ * id, take severity from the status alone and carry `expiresAt: null` —
+ * the row's only bound is store-pressure eviction, never a clock. Hold
+ * coverage is always complete here: statuses exist only when the
+ * coordination read is 'available', which lists every claim row, and an
+ * unreadable or absent table yields no rows at all.
+ */
+function busStatusRegistryItems(
+  coordination: ReturnType<typeof listCoordination>,
+  feedJobIds: ReadonlySet<string>,
+): { items: Omit<UnifiedInboxItem, 'priority'>[]; jobIds: ReadonlySet<string> } {
+  const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
+  const jobIds = new Set<string>();
+  if (coordination.source !== 'available') return { items, jobIds };
+  const liveClaims = coordination.claims.filter(row => row.live);
+  // Shared claim keys across jobs resolve once — the overlap verdict cannot
+  // differ per job.
+  const heldCache = new Map<string, boolean>();
+  const held = (key: string): boolean => {
+    const cached = heldCache.get(key);
+    if (cached !== undefined) return cached;
+    const verdict = liveClaims.some(row => coordinationRowBlocks(row, key));
+    heldCache.set(key, verdict);
+    return verdict;
+  };
+  // The store upserts one row per job id; a damaged duplicate keeps the
+  // newest stamp so the same job can never list twice.
+  const latest = new Map<string, WorkStatusView>();
+  for (const row of coordination.statuses) {
+    const prev = latest.get(row.jobId);
+    if (prev === undefined || row.updatedAt >= prev.updatedAt) latest.set(row.jobId, row);
+  }
+  // The store's status field is a loose string — statusOk already proved it
+  // a WORK_STATUSES member — so the feed's union-typed open set reads here
+  // through its string view of the same members.
+  const openStatuses: ReadonlySet<string> = BUS_FEED_OPEN_STATUSES;
+  for (const row of latest.values()) {
+    if (feedJobIds.has(row.jobId)) continue;
+    const status = row.status;
+    if (status === 'done' || status === 'terminated') continue;
+    const keys = row.claimKeys;
+    const base = `owner ${row.owner} · ${row.provider} · ${row.repo} · ${status}` +
+      ' · not in the live work feed';
+    const push = (severity: UnifiedInboxSeverity, note: string, act: readonly string[]) => {
+      const id = `bus-status:${row.jobId}`;
+      items.push({
+        // The store's job-id bound (256) can overflow the item-id bound, so
+        // an over-long id falls back to the same digest namespacing the
+        // outbox and wake items use — the jobIds field still carries the
+        // real job id for `--job` matching and thread suppression.
+        id: id.length <= UNIFIED_INBOX_ID_MAX ? id
+          : `bus-status:${createHash('sha256').update(row.jobId).digest('hex').slice(0, 24)}`,
+        source: 'bus',
+        kind: 'bus-work',
+        severity,
+        blocking: false,
+        title: oneLine(`bus work ${row.jobId}`, TITLE_MAX),
+        detail: cap(`${base}${note}`, DETAIL_MAX),
+        since: iso(row.updatedAt),
+        expiresAt: null,
+        jobIds: [row.jobId],
+        act,
+      });
+      jobIds.add(row.jobId);
+    };
+    const statusesAct = [`phm agents bus work statuses --job ${row.jobId}`];
+    // The feed's stuck rule: blocked waits on something, failed broke —
+    // neither can be claimed, both need a decision.
+    if (BUS_FEED_STUCK_STATUSES.has(status)) {
+      push(status === 'failed' ? 'high' : 'warn', '', statusesAct);
+      continue;
+    }
+    const freeKeys = keys.filter(key => !held(key));
+    const heldCount = keys.length - freeKeys.length;
+    if (openStatuses.has(status)) {
+      // The feed's no-claim-keys rule: `work claim` refuses it, so it is
+      // unclaimable work needing a re-announce or a terminal status.
+      if (keys.length === 0) {
+        push('warn', ' · declares no claim keys; nothing can claim it', statusesAct);
+        continue;
+      }
+      // Every declared key held means the job is in progress — the feed
+      // hides the same case rather than listing held work as pending.
+      if (freeKeys.length === 0) continue;
+      const claimKey = freeKeys.find(key => key.startsWith('queue:')) ?? freeKeys[0]!;
+      push('info', ` · ${heldCount}/${keys.length} claim keys held`, [
+        `phm agents bus claim acquire --key ${claimKey} --owner <label> --lease-ms ${SUGGESTED_LEASE_MS}`,
+        ...statusesAct,
+      ]);
+      continue;
+    }
+    // running/idle: the feed's stall rule needs a claim scope to prove
+    // unheld — a job declaring no keys has none, so like the feed it stays
+    // hidden rather than listed as fact.
+    if ((status === 'running' || status === 'idle') && keys.length > 0 && heldCount === 0) {
+      push('warn', ' · no live claim on its declared keys; only the announcer can move it', statusesAct);
+    }
+  }
+  return { items, jobIds };
 }
 
 /** Pending mail rows one mailbox read returns — the store's own message ceiling, so every pending row lists. */

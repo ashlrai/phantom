@@ -13,7 +13,7 @@ import { join } from 'node:path';
 
 import { createDraft } from '../src/core/cos/drafts.js';
 import { appendDraft as appendCommsDraft, writeInbox as writeCommsInbox, type CommsDraft } from '../src/core/comms-agent/store.js';
-import { acquireCoordination } from '../src/core/agents/claim-store.js';
+import { acquireCoordination, setWorkStatus } from '../src/core/agents/claim-store.js';
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
 import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type NodePoolJobRow, type NodePoolSourceRead, type QueueDefectsRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
@@ -1046,6 +1046,131 @@ describe('stalled work-feed jobs in the bus source', () => {
     // sees, never a reason to hide provably free work.
     expect(item.detail).toContain('result admitted reported by agent:worker-9');
     expect(item.act[0]).toContain('claim acquire');
+  });
+});
+
+describe('work-status registry rows in the bus source', () => {
+  // The durable per-job registry `setWorkStatus` writes — one row per job id
+  // holding the last accepted `work.status` — outlives the retained feed
+  // receipts, so a non-terminal row whose announcement is gone still lists.
+  function registryStatus(jobId: string, status: string,
+    over: { claimKeys?: string[]; owner?: string; updatedAt?: number } = {}) {
+    const result = setWorkStatus({ root: busRoot, jobId,
+      owner: over.owner ?? 'agent:peer', provider: 'codex-cmp', repo: 'ashlrai/phantom',
+      claimKeys: over.claimKeys ?? [`queue:${jobId}`], status, updatedAt: over.updatedAt ?? now });
+    expect(result.status).toBe('acquired');
+  }
+
+  it('lists non-terminal registry rows whose announcement left the retained feed', async () => {
+    registryStatus('RQ-REG-BLOCKED', 'blocked');
+    registryStatus('RQ-REG-FAILED', 'failed');
+    registryStatus('RQ-REG-OPEN', 'queued');
+    registryStatus('RQ-REG-RESCHED', 'rescheduled');
+    registryStatus('RQ-REG-DONE', 'done');
+    registryStatus('RQ-REG-TERM', 'terminated');
+    const inbox = await read();
+    const items = inbox.items.filter(i => i.source === 'bus');
+    expect(items.map(i => i.id).sort()).toEqual([
+      'bus-status:RQ-REG-BLOCKED', 'bus-status:RQ-REG-FAILED',
+      'bus-status:RQ-REG-OPEN', 'bus-status:RQ-REG-RESCHED',
+    ]);
+    const blocked = items.find(i => i.id === 'bus-status:RQ-REG-BLOCKED')!;
+    expect(blocked).toMatchObject({
+      kind: 'bus-work', severity: 'warn', blocking: false,
+      title: 'bus work RQ-REG-BLOCKED',
+      detail: 'owner agent:peer · codex-cmp · ashlrai/phantom · blocked · not in the live work feed',
+      since: new Date(now).toISOString(), expiresAt: null,
+      jobIds: ['RQ-REG-BLOCKED'],
+      act: ['phm agents bus work statuses --job RQ-REG-BLOCKED'],
+    });
+    expect(items.find(i => i.id === 'bus-status:RQ-REG-FAILED')!.severity).toBe('high');
+    const open = items.find(i => i.id === 'bus-status:RQ-REG-OPEN')!;
+    expect(open).toMatchObject({
+      severity: 'info', title: 'bus work RQ-REG-OPEN',
+      detail: 'owner agent:peer · codex-cmp · ashlrai/phantom · queued · not in the live work feed · 0/1 claim keys held',
+      act: ['phm agents bus claim acquire --key queue:RQ-REG-OPEN --owner <label> --lease-ms 600000',
+        'phm agents bus work statuses --job RQ-REG-OPEN'],
+    });
+    expect(items.find(i => i.id === 'bus-status:RQ-REG-RESCHED')!.detail).toContain('rescheduled');
+    expect(inbox.sources.bus).toEqual({ state: 'healthy', pending: 4 });
+  });
+
+  it('keeps a registry row under the feed item while the announcement is retained', async () => {
+    postJob('RQ-REG-FEED', { title: 'fake retained job' });
+    registryStatus('RQ-REG-FEED', 'blocked');
+    const inbox = await read();
+    const items = inbox.items.filter(i => i.source === 'bus');
+    // The live feed projection stays authoritative: one pending thing, one
+    // item — the registry row never lists a second `bus-status:` copy.
+    expect(items.map(i => i.id)).toEqual(['bus-feed:RQ-REG-FEED']);
+  });
+
+  it('applies the feed hold rules to registry claim keys', async () => {
+    registryStatus('RQ-REG-HELD', 'queued'); holdKey('queue:RQ-REG-HELD');
+    registryStatus('RQ-REG-PART', 'queued', { claimKeys: ['queue:RQ-REG-PART', 'path:ashlrai/phantom:src/**'] });
+    holdKey('queue:RQ-REG-PART');
+    registryStatus('RQ-REG-NOKEYS', 'queued', { claimKeys: [] });
+    const inbox = await read();
+    const items = inbox.items.filter(i => i.source === 'bus');
+    // The fully held open row is in progress and hidden; the partial hold
+    // still claims through its free key and the keyless row needs a decision.
+    expect(items.map(i => i.id).sort()).toEqual(['bus-status:RQ-REG-NOKEYS', 'bus-status:RQ-REG-PART']);
+    const part = items.find(i => i.id === 'bus-status:RQ-REG-PART')!;
+    expect(part.detail).toContain('1/2 claim keys held');
+    expect(part.act[0]).toBe('phm agents bus claim acquire --key path:ashlrai/phantom:src/** --owner <label> --lease-ms 600000');
+    const nokeys = items.find(i => i.id === 'bus-status:RQ-REG-NOKEYS')!;
+    expect(nokeys).toMatchObject({
+      severity: 'warn',
+      detail: 'owner agent:peer · codex-cmp · ashlrai/phantom · queued · not in the live work feed · declares no claim keys; nothing can claim it',
+      act: ['phm agents bus work statuses --job RQ-REG-NOKEYS'],
+    });
+    expect(nokeys.act.join(' ')).not.toContain('claim acquire');
+  });
+
+  it('lists provably unheld running and idle rows as stalled and hides held or keyless ones', async () => {
+    registryStatus('RQ-REG-STALL', 'running');
+    registryStatus('RQ-REG-IDLE', 'idle');
+    registryStatus('RQ-REG-HELD-RUN', 'running'); holdKey('queue:RQ-REG-HELD-RUN');
+    registryStatus('RQ-REG-NOKEY-RUN', 'running', { claimKeys: [] });
+    const inbox = await read();
+    const items = inbox.items.filter(i => i.source === 'bus');
+    expect(items.map(i => i.id).sort()).toEqual(['bus-status:RQ-REG-IDLE', 'bus-status:RQ-REG-STALL']);
+    for (const item of items) {
+      expect(item).toMatchObject({ severity: 'warn', blocking: false });
+      expect(item.detail).toContain('no live claim on its declared keys; only the announcer can move it');
+      expect(item.act.join(' ')).not.toContain('claim acquire');
+    }
+  });
+
+  it('lists a stalled registry row only once its last hold lapses', async () => {
+    registryStatus('RQ-REG-LAPSE', 'running');
+    holdKey('queue:RQ-REG-LAPSE');
+    expect((await read()).items.filter(i => i.id.startsWith('bus-status:'))).toHaveLength(0);
+    now += 700_000;
+    const items = (await read()).items.filter(i => i.id.startsWith('bus-status:'));
+    expect(items.map(i => i.id)).toEqual(['bus-status:RQ-REG-LAPSE']);
+  });
+
+  it('lists no registry rows when the coordination table is unreadable', async () => {
+    registryStatus('RQ-REG-BLIND', 'blocked');
+    mkdirSync(join(busRoot, 'coordination'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(busRoot, 'coordination', 'claims.json'), '{"version":1,"claims":{},"statuses":[]}', { mode: 0o600 });
+    const inbox = await read();
+    expect(inbox.sources.bus.state).toBe('degraded');
+    expect(inbox.items.filter(i => i.id.startsWith('bus-status:'))).toHaveLength(0);
+  });
+
+  it('cites the job id for --job matching and suppresses its waiting job thread', async () => {
+    registryStatus('RQ-REG-THREAD', 'blocked');
+    postV2Body({ kind: 'note', text: 'fake note', thread: 'job:RQ-REG-THREAD' },
+      { from: 'agent:asker', to: 'agent:reviewer' });
+    const inbox = await read();
+    // One pending thing, one item: the registry row is the job's pending
+    // representation, so its `job:` conversation thread does not repeat it.
+    expect(inbox.items.filter(i => i.source === 'bus').map(i => i.id)).toEqual(['bus-status:RQ-REG-THREAD']);
+    expect(inbox.items.filter(i => i.source === 'conversations')).toHaveLength(0);
+    const filtered = await read({ filter: { job: 'RQ-REG-THREAD' } });
+    expect(filtered.items.map(i => i.id)).toEqual(['bus-status:RQ-REG-THREAD']);
   });
 });
 
