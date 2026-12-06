@@ -32,10 +32,15 @@ email outbox, pending team approvals, inbox proposals awaiting review,
 Slack requests whose bus append failed, unsettled subagent spawn plans
 (phm subagent spawn --apply records awaiting the scoped-dispatch path),
 expired stigmergy trail markers (phm trail claims whose lease lapsed —
-stalled work any agent can resume or re-claim) and job-control steering
+stalled work any agent can resume or re-claim), job-control steering
 requests the dispatcher never acknowledged (phm job pause|resume|stop|move
 requests still standing at requested in queue/job-control.jsonl — an
-operator's steer nothing applied) —
+operator's steer nothing applied) and Slack claim notices the
+claim-notice pass still owes or can never deliver (each live fleet
+claim with no bound Slack thread — runClaimNoticePass drops every
+notice for it — and each dry-run-planned delivery awaiting a pass,
+the same readClaimNoticeView projection ashlr_comms_claim_notices
+serves) —
 one prioritized list whose
 items carry the deep-link commands that act on them. The bare view's --source keeps
 one source's items, --kind one item kind — the item's own classification,

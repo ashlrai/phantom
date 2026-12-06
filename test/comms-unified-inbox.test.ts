@@ -49,6 +49,7 @@ import type { LeaderReplyPending, LeaderRepliesLedgerRead } from '../src/core/co
 import { replyTextHash } from '../src/core/fleet/mason-outbox.js';
 import type { FleetAssignment, FleetCoordinationPending, FleetMessage, FleetPendingReturn } from '../src/core/fleet/coordination.js';
 import type { ClaimDriftRow, ClaimStoreDrift } from '../src/core/fleet/claim-store-drift.js';
+import { CLAIM_NOTICE_VIEW_ROWS, type ClaimNoticeView } from '../src/core/fleet/claim-notice-view.js';
 import type { SessionHandoffList, SessionHandoffListEntry } from '../src/core/agents/session-handoff.js';
 import type { WorkBoardItem, WorkBoardResult } from '../src/core/comms/work-board.js';
 import type { InboxAcksRead, InboxAckReportRow } from '../src/core/fleet/inbox-acks-read.js';
@@ -80,6 +81,19 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); roots.splice(0).forEach(r => rmSync(r, { recursive: true, force: true })); });
 
+// A well-formed empty claim-notice view; overrides deep-merge the sections
+// the source reads. `now` resolves inside each call so generatedAt tracks
+// the suite clock.
+const claimNoticesView = (over: Partial<ClaimNoticeView> = {}): ClaimNoticeView => ({
+  v: 1, generatedAt: new Date(now).toISOString(), source: 'ok',
+  bindings: 0, sent: { total: 0, recent: [] },
+  delivery: { sendStore: 'missing', slackSent: 0, noReceipt: 0, unknown: 0 },
+  pending: [], pendingObservation: { state: 'known' },
+  unbound: { state: 'known', total: 0, rows: [] },
+  slackConfigured: false,
+  ...over,
+});
+
 // The requests store lives at ~/.ashlr/comms, outside this file's temp dirs;
 // pin it to a verified-empty read so the suite stays hermetic. The requests
 // source has its own describe block below with an injected reader.
@@ -104,6 +118,11 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
   // hermetic. The source has its own describe block below — injected
   // readers plus one real-store read through the trailDir seam.
   readTrail: () => ({ state: 'missing' as const, claims: [], unreadable: 0, truncated: false }),
+  // The claim-notice store resolves under the worker-shared runs root and
+  // its board leg under ASHLR_HOME — both outside this file's temp dirs;
+  // pin a verified-absent view so the suite stays hermetic. The source has
+  // its own describe block below with injected views.
+  readClaimNotices: async () => claimNoticesView({ source: 'missing' }),
   ...extra,
 });
 
@@ -5550,6 +5569,140 @@ describe('readUnifiedInbox claim drift', () => {
     // A drift row provably names no job — --job never matches it.
     const byJob = await readDrift(pending, { filter: { job: 'job-1' } });
     expect(byJob.items.filter(i => i.source === 'claim-drift')).toHaveLength(0);
+  });
+});
+
+describe('readUnifiedInbox claim notices', () => {
+  const unboundRow = (over: Partial<ClaimNoticeView['unbound']['rows'][number]> = {}): ClaimNoticeView['unbound']['rows'][number] => ({
+    claimId: 'claim-1', repo: 'ashlrai/phantom', agent: 'agent:peer',
+    claimedAt: now - 30 * 60_000,
+    ...over,
+  });
+  const pendingRow = (over: Partial<ClaimNoticeView['pending'][number]> = {}): ClaimNoticeView['pending'][number] => ({
+    state: 'ASSIGNED', threadKey: 'slack:T1:C1:1700000000.000100',
+    text: 'Claim claim-1 ASSIGNED on ashlrai/phantom; as of 2026-11-07T11:59:00.000Z',
+    ...over,
+  });
+  const readNotices = (v: ClaimNoticeView, extra: Partial<UnifiedInboxOptions> = {}) =>
+    read({ readClaimNotices: async () => v, ...extra });
+
+  it('lists unbound claims and owed notices with kinds, stamps and acts', async () => {
+    const inbox = await readNotices(claimNoticesView({
+      bindings: 2, sent: { total: 1, recent: [] },
+      unbound: { state: 'known', total: 1, rows: [unboundRow()] },
+      pending: [pendingRow()],
+    }));
+    expect(inbox.sources['claim-notices']).toEqual({ state: 'healthy', pending: 2 });
+    const items = inbox.items.filter(i => i.source === 'claim-notices');
+    expect(items).toHaveLength(2);
+
+    const unbound = items.find(i => i.kind === 'claim-unbound')!;
+    expect(unbound).toMatchObject({
+      id: 'claim-notices:unbound:ashlrai/phantom:claim-1',
+      severity: 'warn', blocking: false,
+      title: 'Claim claim-1 has no bound Slack thread',
+      since: new Date(now - 30 * 60_000).toISOString(),
+      expiresAt: null,
+    });
+    expect(unbound.detail).toContain('ashlrai/phantom');
+    expect(unbound.detail).toContain('agent:peer');
+    expect(unbound.act).toEqual([
+      'phm fleet claim-notices --dry-run --json',
+      'phm fleet claim-bind claim-1 --repo ashlrai/phantom --thread <threadKey>',
+      'phm fleet coordination board --json',
+    ]);
+    expect(unbound.jobIds).toBeUndefined();
+
+    const pending = items.find(i => i.kind === 'claim-notice-pending')!;
+    expect(pending.id).toMatch(/^claim-notices:pending:[0-9a-f]{24}$/);
+    expect(pending).toMatchObject({
+      severity: 'info', blocking: false,
+      title: 'Slack claim notice pending · ASSIGNED',
+      since: null, expiresAt: null,
+    });
+    expect(pending.detail).toContain('slack:T1:C1:1700000000.000100');
+    expect(pending.detail).toContain('Claim claim-1 ASSIGNED');
+    expect(pending.act).toEqual(['phm fleet claim-notices --json', 'phm channels slack status --json']);
+    expect(pending.jobIds).toBeUndefined();
+  });
+
+  it('keeps a pending item id stable across regenerated as-of stamps', async () => {
+    const idOf = (i: UnifiedInbox) => i.items.find(x => x.kind === 'claim-notice-pending')!.id;
+    const first = await readNotices(claimNoticesView({ pending: [pendingRow()] }));
+    const second = await readNotices(claimNoticesView({
+      pending: [pendingRow({ text: 'Claim claim-1 ASSIGNED on ashlrai/phantom; as of 2026-11-07T11:59:30.000Z' })],
+    }));
+    expect(idOf(second)).toBe(idOf(first));
+    // A different transition state is a different pending notice.
+    const third = await readNotices(claimNoticesView({ pending: [pendingRow({ state: 'RELEASED' })] }));
+    expect(idOf(third)).not.toBe(idOf(first));
+  });
+
+  it('maps view source and section knowledge to source state honestly', async () => {
+    const missing = await readNotices(claimNoticesView({ source: 'missing' }));
+    expect(missing.sources['claim-notices']).toEqual({ state: 'missing', pending: 0 });
+    expect(missing.items.filter(i => i.source === 'claim-notices')).toHaveLength(0);
+
+    const unreadable = await readNotices(claimNoticesView({ source: 'unreadable' }));
+    expect(unreadable.sources['claim-notices']).toEqual({ state: 'unavailable', pending: null });
+
+    const unknown = await readNotices(claimNoticesView({
+      pendingObservation: { state: 'unknown', reason: 'board-unavailable' },
+      unbound: { state: 'unknown', total: 0, rows: [] },
+    }));
+    expect(unknown.sources['claim-notices']).toEqual({ state: 'unavailable', pending: null });
+    expect(unknown.items.filter(i => i.source === 'claim-notices')).toHaveLength(0);
+
+    // Only the unbound section proven: its items still list, the pending
+    // count is the stated floor and the source degrades.
+    const half = await readNotices(claimNoticesView({
+      pendingObservation: { state: 'unknown', reason: 'prev-unavailable' },
+      unbound: { state: 'known', total: 1, rows: [unboundRow()] },
+    }));
+    expect(half.sources['claim-notices']).toEqual({ state: 'degraded', pending: 1 });
+    expect(half.items.filter(i => i.source === 'claim-notices').map(i => i.kind)).toEqual(['claim-unbound']);
+
+    const throwing = await read({ readClaimNotices: async () => { throw new Error('view boom'); } });
+    expect(throwing.sources['claim-notices']).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'claim-notices')).toHaveLength(0);
+  });
+
+  it('degrades when a proven section fills its view window', async () => {
+    const fullPending = await readNotices(claimNoticesView({
+      pending: Array.from({ length: CLAIM_NOTICE_VIEW_ROWS }, (_, i) => pendingRow({ state: `S${i}` })),
+    }));
+    expect(fullPending.sources['claim-notices']).toEqual({ state: 'degraded', pending: CLAIM_NOTICE_VIEW_ROWS });
+
+    const pastPage = await readNotices(claimNoticesView({
+      unbound: { state: 'known', total: CLAIM_NOTICE_VIEW_ROWS + 1, rows: [unboundRow()] },
+    }));
+    expect(pastPage.sources['claim-notices']).toEqual({ state: 'degraded', pending: 1 });
+  });
+
+  it('omits the claim-bind act and hashes the id when view labels cannot sit in a command', async () => {
+    const inbox = await readNotices(claimNoticesView({
+      unbound: { state: 'known', total: 1, rows: [unboundRow({ claimId: 'bad id; touch x', repo: 'no-slash' })] },
+    }));
+    const item = inbox.items.find(i => i.source === 'claim-notices')!;
+    expect(item.id).toMatch(/^claim-notices:unbound:[0-9a-f]{24}$/);
+    expect(item.act).toEqual(['phm fleet claim-notices --dry-run --json', 'phm fleet coordination board --json']);
+    expect(item.act.join(' ')).not.toContain('bad id');
+  });
+
+  it('narrows under --source and --kind like every other source', async () => {
+    const view = claimNoticesView({
+      unbound: { state: 'known', total: 1, rows: [unboundRow()] },
+      pending: [pendingRow()],
+    });
+    const bySource = await readNotices(view, { filter: { source: 'claim-notices' } });
+    expect(bySource.items).toHaveLength(2);
+    expect(bySource.items.every(i => i.source === 'claim-notices')).toBe(true);
+    const byKind = await readNotices(view, { filter: { kind: 'claim-unbound' } });
+    expect(byKind.items.map(i => i.id)).toEqual(['claim-notices:unbound:ashlrai/phantom:claim-1']);
+    expect(byKind.sources['claim-notices']).toEqual({ state: 'healthy', pending: 2 });
+    // Neither item provably names a job — --job never matches them.
+    const byJob = await readNotices(view, { filter: { job: 'job-1' } });
+    expect(byJob.items.filter(i => i.source === 'claim-notices')).toHaveLength(0);
   });
 });
 
