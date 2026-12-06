@@ -74,6 +74,7 @@ function poolFixture() {
   poolFixtures.push(dir);
   mkdirSync(join(dir, 'scripts'), { recursive: true });
   writeFileSync(join(dir, 'scripts/verify-changed.mjs'), readFileSync(SCRIPT));
+  writeFileSync(join(dir, 'scripts/realio-lane-inventory.mjs'), readFileSync(fileURLToPath(new URL('../scripts/realio-lane-inventory.mjs', import.meta.url))));
   for (const name of ['test-ci.mjs', 'check-realio-lane-membership.mjs', 'check-verse-sync-io.mjs', 'check-quarantine-ledger.mjs']) {
     writeFileSync(join(dir, 'scripts', name), '');
   }
