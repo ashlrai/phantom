@@ -76,6 +76,54 @@ describe('missing --node on session verbs names the join or the known ids', () =
     expect(err.fix).toContain('this store knows nodes: box');
   });
 
+  it('a sole live node names --node and --session together — one refusal hands over both flags', () => {
+    const nodes = new DriveNodes(new MemoryStore());
+    const joined = executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes) as { session: number };
+    for (const verb of SESSION_VERBS) {
+      const err = failure(() => standalone(verb, [], nodes));
+      expect(err, verb).toMatchObject({ code: 'missing-flag', message: '--node is required.' });
+      expect(err.fix, verb).toContain(`only node 'box' is live as session ${joined.session}`);
+      expect(err.fix, verb).toContain(`--node box --session ${joined.session}`);
+      expect(err.fix, verb).not.toContain('this store knows nodes');
+    }
+  });
+
+  it('a sole expired node keeps the id list — its dead session is not named for reuse', () => {
+    let t = 1_000_000;
+    const nodes = new DriveNodes(new MemoryStore(), { now: () => t });
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    t += 120_000; // past the 30 s node ttl; the record stays until leave
+    for (const verb of SESSION_VERBS) {
+      const err = failure(() => standalone(verb, [], nodes));
+      expect(err, verb).toMatchObject({ code: 'missing-flag' });
+      expect(err.fix, verb).toContain('this store knows nodes: box');
+      expect(err.fix, verb).not.toContain('live as session');
+      expect(err.fix, verb).not.toContain('--session');
+    }
+  });
+
+  it('a caller that already passed --session keeps the id list — no duplicate-flag suggestion', () => {
+    const nodes = new DriveNodes(new MemoryStore());
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    const err = failure(() => standalone('beat', ['--session', '1'], nodes));
+    expect(err).toMatchObject({ code: 'missing-flag', message: '--node is required.' });
+    expect(err.fix).toContain('this store knows nodes: box');
+    expect(err.fix).not.toContain('only node');
+    expect(err.fix).not.toContain('--session');
+  });
+
+  it('a live node beside an expired record stays ambiguous — the fix lists both ids', () => {
+    let t = 1_000_000;
+    const nodes = new DriveNodes(new MemoryStore(), { now: () => t });
+    executeNodeFleet('join', ['--node', 'old', '--owner', 'ops'], nodes);
+    t += 120_000; // 'old' expires; its record stays until leave
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    const err = failure(() => standalone('beat', [], nodes));
+    expect(err.fix).toContain('this store knows nodes: box, old');
+    expect(err.fix).not.toContain('only node');
+    expect(err.fix).not.toContain('--session');
+  });
+
   it('an unreadable store degrades to the generic fix, never claimed ids', () => {
     const nodes = new DriveNodes({ transaction: () => { throw new Error('store down'); } });
     const err = failure(() => standalone('pull', [], nodes));

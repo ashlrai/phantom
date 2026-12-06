@@ -357,29 +357,36 @@ function defaultOwnerScopes(nodes: DriveNodes, verb: string): string[] {
   throw new UsageError('missing-flag', '--owner is required.', missingOwnerFix(verb, scopes, pooled));
 }
 
-/** Node ids this store holds — the same single snapshot read knownOwnerScopes
- * does for scopes, deduped and sorted. null when the store cannot be read, so
- * a fix never claims ids it could not see. Left nodes are gone from the
- * record set; expired ones stay, and their ids still rejoin. */
-function knownNodeIds(nodes: DriveNodes): string[] | null {
-  try {
-    return [...new Set(nodes.snapshot().nodes.map(n => n.nodeId))].sort();
-  } catch { return null; }
-}
-
 /** A missing --node on the session verbs (beat, pull, leave, renew, complete,
  * release) is the first-run dead end missingOwnerFix covers for --owner: a
  * store that never held a node has no id to pass, so the fix names the join
  * that prints one — the keep-alive `--watch` join, since this fix only runs
  * on the standalone path (the pool endpoint never wires it) and a bare join's
  * session dies 30 s after its last beat; a store that knows node ids names
- * them, the same "this store knows" hint the scoped verbs print. undefined
- * when the store cannot be read, leaving the bare flag error. */
-function missingNodeFix(nodes: DriveNodes): string | undefined {
-  const ids = knownNodeIds(nodes);
-  if (ids === null) return undefined;
+ * them, the same "this store knows" hint the scoped verbs print. A store
+ * that knows exactly one node has no --node ambiguity to guard — the same
+ * single-value rule defaultOwnerScopes applies to --owner — so when that
+ * node is live the fix also names the session every session verb needs
+ * next: the first refusal then hands over both flags instead of dead-ending
+ * a second time on --session. A caller that already passed --session keeps
+ * the id list — suggesting the flag again would earn a duplicate-flag
+ * refusal. An expired sole node keeps the id list — leave's expired record
+ * needs its own session number, which only the record, not a live read, can
+ * prove. One snapshot read serves the id list and the liveness check, so
+ * the fix never mixes two points in time, and an unreadable store still
+ * returns undefined for the bare flag error. */
+function missingNodeFix(nodes: DriveNodes, hasSession: boolean): string | undefined {
+  let state: NodesState;
+  try { state = nodes.snapshot(); } catch { return undefined; }
+  const ids = [...new Set(state.nodes.map(n => n.nodeId))].sort();
   if (ids.length === 0) {
     return 'No node has joined this store yet — join this computer first: phm node join --owner <scope> --watch. Run: phm node --help';
+  }
+  if (ids.length === 1 && !hasSession) {
+    const rec = state.nodes.find(n => n.nodeId === ids[0]);
+    if (rec !== undefined && rec.expiresAt > state.observedAt) {
+      return `This store's only node '${ids[0]}' is live as session ${rec.session} — pass --node ${ids[0]} --session ${rec.session}. Run: phm node --help`;
+    }
   }
   return `Add --node <id>; this store knows nodes: ${ids.join(', ')}. Run: phm node --help`;
 }
@@ -466,7 +473,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
    * only here: executeNodeFleet's pool endpoint leaves it unset — workers
    * learn node ids from the pool join reply, and endpoint refusals are masked
    * on the wire anyway. */
-  const nodeFix = opts.rejoinWatch === true ? () => missingNodeFix(nodes) : undefined;
+  const nodeFix = opts.rejoinWatch === true ? () => missingNodeFix(nodes, flags.has('--session')) : undefined;
   /** --session stays required on every session verb; only its missing-flag fix
    * reads the store, and only on the standalone path — the same wiring rule
    * nodeFix follows, so the pool endpoint's refusals keep their masked bare
