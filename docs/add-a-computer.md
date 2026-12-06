@@ -480,7 +480,11 @@ live or expired, sorted by node id; each carries `nodeId`, `owners`,
 (the heartbeat is fresh enough for the router to send work), `openJobs`
 (routable jobs waiting for the node) and `running` (its live claims), and
 — present only when the read has something to say — `slots` (the
-effective advertised slot count), `held` (the capacity hold reason, e.g.
+effective advertised slot count — the join `--slots` capped by the latest
+capacity sample, so a measured hold reports 0) and `slotsBound` (the
+durable `--slots` the join or last rejoin advertised, which measured
+beats never write — the bound a rejoin restores, present only when the
+record carries one), `held` (the capacity hold reason, e.g.
 `disk-pressure`), `auth` (the gh-auth verdict the last join or beat
 reported), `phmVersion` (the build the node advertised at join) with
 `drift` (`behind`/`ahead` against the running build, attached only on a

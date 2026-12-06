@@ -177,7 +177,9 @@ describe('phm node contributor status reads the local registry', () => {
     expect(out['localNodes']).toEqual([{
       nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build', 'gh'],
       session: session!.session, sessionLive: true, routingLive: true,
-      openJobs: 2, running: 0, slots: 0, auth: 'ok', held: 'memory-pressure',
+      // slots is the effective bound the hold zeroed; slotsBound keeps the
+      // durable --slots 2 the join advertised — the pair NodeView carries.
+      openJobs: 2, running: 0, slots: 0, slotsBound: 2, auth: 'ok', held: 'memory-pressure',
     }]);
   });
 

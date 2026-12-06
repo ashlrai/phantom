@@ -610,6 +610,35 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
     ]);
   });
 
+  it('reports the durable slotsBound beside the effective slots a hold can zero', () => {
+    // NodeView carries both slot readings; localNodes must too, or a
+    // contributor-status consumer cannot tell "advertised --slots 4, held to
+    // 0 by a measured sample" from "advertised --slots 0" — and on a
+    // routing-live node there is no recovery command to recover the bound
+    // from. slotsBound is join/rejoin profile state only, so it survives the
+    // hold that zeroed the effective slots; an unbounded join (no
+    // slotsBound) attaches neither field beyond the measured slots.
+    const out = contributorLocalNodes(state([
+      { nodeId: 'bounded-held', session: 3, heartbeatAt: 900, expiresAt: 2_000, owners: ['mason'],
+        caps: ['build'], slots: 0, slotsBound: 4,
+        capacity: { hostId: 'bounded-held', sampledAtMs: 950, ramBytes: 8 * 1024 ** 3, slots: 0, held: 'memory-pressure' } },
+      { nodeId: 'bounded-clear', session: 8, heartbeatAt: 900, expiresAt: 2_000, owners: ['mason'],
+        slots: 2, slotsBound: 4,
+        capacity: { hostId: 'bounded-clear', sampledAtMs: 950, ramBytes: 16 * 1024 ** 3, slots: 4, held: null } },
+      { nodeId: 'unbounded', session: 9, heartbeatAt: 900, expiresAt: 2_000, owners: ['mason'],
+        slots: 6,
+        capacity: { hostId: 'unbounded', sampledAtMs: 950, ramBytes: 32 * 1024 ** 3, slots: 6, held: null } },
+    ]));
+    expect(out).toEqual([
+      { nodeId: 'bounded-clear', owners: ['mason'], lanes: [], session: 8, sessionLive: true, routingLive: true,
+        openJobs: 0, running: 0, slots: 2, slotsBound: 4, held: null },
+      { nodeId: 'bounded-held', owners: ['mason'], lanes: ['build'], session: 3, sessionLive: true, routingLive: true,
+        openJobs: 0, running: 0, slots: 0, slotsBound: 4, held: 'memory-pressure' },
+      { nodeId: 'unbounded', owners: ['mason'], lanes: [], session: 9, sessionLive: true, routingLive: true,
+        openJobs: 0, running: 0, slots: 6, held: null },
+    ]);
+  });
+
   it('counts the open jobs beat and pull would report, honoring scope and fences', () => {
     const out = contributorLocalNodes(state([
       { nodeId: 'worker', session: 1, heartbeatAt: 900, expiresAt: 2_000,

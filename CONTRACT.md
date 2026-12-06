@@ -3548,6 +3548,9 @@ so the field stays absent there exactly as `beat` omits `open`. A status
 bound measured beats can move (a capacity hold reports 0), and `slotsBound`,
 the durable `--slots` the join or last rejoin advertised — the same
 projection `nodeProfile` applies, present only when the record carries one.
+`phm node contributor status`'s `localNodes` rows carry the same `slots`/
+`slotsBound` pair off the same record, so a contributor-readiness consumer
+reads the bound a rejoin restores without parsing the `recovery` command.
 Profile-restoring rejoin hints (`phm node status`/`list`, `phm nodes`,
 `phm node contributor status`, `phm node self-update`, the lanes refresh
 reports) print `slotsBound`, never the measured `slots`, so a transient
