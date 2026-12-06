@@ -1784,7 +1784,12 @@ off one shared parser — `state`/`owner`/`excludeOwner`/`id`/`since`/
 `before`/`contains`/`limit` the same filters under the same validation —
 so an MCP-connected agent audits its own claim history on either surface
 without shelling out to `phm`; it accepts no caller root or path and
-passes a degraded source through untouched.
+passes a degraded source through untouched. The unified comms inbox's
+`work-claims` source lists the journal's expired-unsettled rows — claims
+whose lease lapsed without `complete` or `release` — as warn
+`work-claim-expired` items, so a claim that died mid-flight surfaces in
+the one pending view instead of needing this audit verb to be already
+known.
 
 **Job claims.** `phm agents bus work claim --job <id> --lease-ms <1..3600000>
 [--key <claimKey>] [--owner <label>] [--id <opId>] [--frame <cli>]` is the job-level companion

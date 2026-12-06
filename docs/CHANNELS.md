@@ -1445,7 +1445,23 @@ open hold lists once as a warn `explicit-hold` naming its title,
 `since` the hold's own stamp when it parses as a time — unknown stays
 null — `expiresAt` null since a hold stands until resolved, a missing
 file an honest empty list and an unreadable or malformed one
-`unavailable`) — and each
+`unavailable`) — and the durable per-envelope work-claim journal's
+expired-unsettled rows (the same `inspectBusWorkClaims` read `agents
+bus work claims` and `ashlr_agent_bus_work_claims` serve: a claim
+acquired on a live bus envelope whose lease lapsed without `complete`
+or `release` — the managed run path settling every outcome itself, so
+the row is a claim that died mid-flight while the envelope may still
+be live and re-claimable; the claim-drift source compares only live
+journal rows and the bus source lists the envelope as claimable work,
+so neither answered "which claims expired without settling"; each
+expired-unsettled row lists once as a warn `work-claim-expired`
+naming envelope id, owner, cursor and stamps, `since` the lease
+deadline that lapsed, `expiresAt` null since the journal retains the
+row until the envelope's own TTL sweeps it — a bound the public view
+does not carry, so no guessed deadline; `missing` a verified-absent
+journal, `unavailable` an unreadable or invalid one — never an empty
+list passed off as fact; deep links `phm agents bus work claims
+--state expired`, `phm agents bus show`) — and each
 item carries `act` deep-link commands (`phm fleet
 needs-resolve`, `phm fleet teammate-texts --answered`, `phm fleet
 imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms thread`,
@@ -1465,7 +1481,7 @@ status`, `phm owner pair imessage`, `phm fleet
 coordination board`, `phm fleet coordination inbox --agent`, `phm fleet
 claim-drift`, `phm agents bus show`, `phm forum read`, `phm forum
 commitments`, `phm agents bus claim list --key`, `phm fleet claim-notices`,
-`phm fleet claim-bind`,
+`phm fleet claim-bind`, `phm agents bus work claims --state expired`,
 `phm agents bus status`, `phm fleet status`, `phm fleet resume`, `phm
 queue stuck`, `phm fleet unfed --json`, `phm queue`, `phm jobs stuck`,
 `phm fleet stray-stop --stuck --apply`, `phm fleet

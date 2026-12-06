@@ -69,7 +69,7 @@ import type { ForumMentionAwaiting } from '../src/core/fleet/forum/pending.js';
 import type { ForumPayload, ForumPost } from '../src/core/fleet/forum/types.js';
 import type { BusEnvelope, BusJsonValue } from '../src/core/fleet/bus-envelope.js';
 import type { AgentWakeRow, AllWakesPage } from '../src/core/agents/bus-unified.js';
-import { inspectBusWorkClaims, mutateBusWorkClaim } from '../src/core/fleet/bus-work-claims.js';
+import { inspectBusWorkClaims, mutateBusWorkClaim, type BusWorkClaimView } from '../src/core/fleet/bus-work-claims.js';
 import { listNeedsMason } from '../src/core/fleet/needs-mason-resolve.js';
 import { writeDelivery } from '../src/core/fleet/needs-mason-reply-delivery.js';
 import { resolveNeedsMasonWithInbox } from '../src/core/fleet/needs-mason-relay.js';
@@ -6070,6 +6070,80 @@ describe('readUnifiedInbox claim drift', () => {
     // A drift row provably names no job — --job never matches it.
     const byJob = await readDrift(pending, { filter: { job: 'job-1' } });
     expect(byJob.items.filter(i => i.source === 'claim-drift')).toHaveLength(0);
+  });
+});
+
+describe('readUnifiedInbox work claims', () => {
+  const claimRow = (over: Partial<BusWorkClaimView> = {}): BusWorkClaimView => ({
+    id: 'env-1', cursor: 4, receivedAt: now - 3_600_000,
+    owner: 'agent:worker', leaseUntil: now - 60_000, completedAt: null,
+    ...over,
+  });
+  const readClaims = (claims: BusWorkClaimView[], extra: Partial<UnifiedInboxOptions> = {}) =>
+    read({ readClaims: () => ({ source: 'available' as const, claims }), ...extra });
+
+  it('lists each expired-unsettled journal row as a warn and skips live or settled ones', async () => {
+    const inbox = await readClaims([
+      claimRow({ id: 'env-expired', owner: 'agent:dropped' }),
+      claimRow({ id: 'env-live', leaseUntil: now + 60_000 }),
+      claimRow({ id: 'env-done', completedAt: now - 120_000, leaseUntil: now - 60_000 }),
+    ]);
+    expect(inbox.sources['work-claims']).toEqual({ state: 'healthy', pending: 1 });
+    const items = inbox.items.filter(i => i.source === 'work-claims');
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(item).toMatchObject({
+      id: `work-claims:expired:env-expired:4:${now - 3_600_000}`,
+      kind: 'work-claim-expired', severity: 'warn', blocking: false,
+      title: 'Work claim expired unsettled · env-expired',
+      since: new Date(now - 60_000).toISOString(), expiresAt: null,
+    });
+    expect(item.detail).toContain('agent:dropped');
+    expect(item.detail).toContain('cursor 4');
+    expect(item.detail).toContain('lease ended');
+    expect(item.act).toEqual(['phm agents bus work claims --state expired --json', 'phm agents bus show env-expired']);
+    // A journal row provably names no job — --job never matches it.
+    expect(item.jobIds).toBeUndefined();
+  });
+
+  it('reports missing and unavailable journals honestly — never an empty list passed off as fact', async () => {
+    const missing = await read({ readClaims: () => ({ source: 'missing' as const, claims: [] }) });
+    expect(missing.sources['work-claims']).toEqual({ state: 'missing', pending: 0 });
+    expect(missing.items.filter(i => i.source === 'work-claims')).toHaveLength(0);
+
+    const unavailable = await read({ readClaims: () => ({ source: 'unavailable' as const, claims: [] }) });
+    expect(unavailable.sources['work-claims']).toEqual({ state: 'unavailable', pending: null });
+    expect(unavailable.items.filter(i => i.source === 'work-claims')).toHaveLength(0);
+  });
+
+  it('narrows under --source and --kind like every other source', async () => {
+    const pending = [claimRow({ id: 'env-a' }), claimRow({ id: 'env-b', cursor: 9 })];
+    const bySource = await readClaims(pending, { filter: { source: 'work-claims' } });
+    expect(bySource.items.filter(i => i.source === 'work-claims')).toHaveLength(2);
+    const byKind = await readClaims(pending, { filter: { kind: 'work-claim-expired' } });
+    expect(byKind.items.filter(i => i.source === 'work-claims')).toHaveLength(2);
+    expect(byKind.sources['work-claims']).toEqual({ state: 'healthy', pending: 2 });
+    const otherKind = await readClaims(pending, { filter: { kind: 'claim-drift-bus' } });
+    expect(otherKind.items.filter(i => i.source === 'work-claims')).toHaveLength(0);
+  });
+
+  it('reads the real journal: a claim whose lease lapses unsettled lists once the envelope could still be live', async () => {
+    postWork('env-real');
+    claim('env-real');
+    // The claim leased until now + 600_000; reading past it with the
+    // envelope's 48h TTL still live is exactly the expired-unsettled row.
+    const inbox = await read({ now: () => now + 700_000 });
+    const items = inbox.items.filter(i => i.source === 'work-claims');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: 'work-claim-expired', severity: 'warn', blocking: false,
+      title: 'Work claim expired unsettled · env-real',
+      since: new Date(now + 600_000).toISOString(), expiresAt: null,
+    });
+    expect(items[0]!.detail).toContain('worker');
+    // The same envelope still lists as claimable bus work — the two
+    // sources answer different questions and never dedupe each other.
+    expect(inbox.items.some(i => i.source === 'bus' && i.id.includes('env-real'))).toBe(true);
   });
 });
 

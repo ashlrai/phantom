@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates fifty-five local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates fifty-six local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -1487,6 +1487,32 @@
  *               until resolved, never a guessed deadline. A missing file
  *               is an honest empty list; an unreadable or malformed one
  *               reports 'unavailable'. Act: `phm approvals`.
+ *   work-claims  the durable per-envelope work-claim journal's
+ *               (`bus-work-claims/claims.json`, the same
+ *               `inspectBusWorkClaims` read `agents bus work claims` and
+ *               the `ashlr_agent_bus_work_claims` tool serve) unsettled
+ *               expired rows — a claim acquired on a live bus envelope
+ *               whose lease lapsed without `complete` or `release`, the
+ *               managed run path settling every outcome itself, so a row
+ *               in this state is a claim that died mid-flight: the
+ *               envelope may still be live and re-claimable, but the
+ *               claim-lifecycle view never says so. The `claim-drift`
+ *               source compares only LIVE journal rows against the
+ *               coordination table and the `bus` source lists the
+ *               envelope as claimable work — neither answers "which
+ *               claims expired without settling" after the lease is
+ *               gone, so an agent auditing dropped work had to shell out
+ *               to `work claims --state expired`. Each expired-unsettled
+ *               row lists once as a warn `work-claim-expired` naming the
+ *               envelope id, owner, cursor and stamps, `since` the lease
+ *               deadline that lapsed and `expiresAt` null — the journal
+ *               retains the row until the envelope's own TTL sweeps it,
+ *               a bound the public view does not carry, so no guessed
+ *               deadline. 'missing' is a verified-absent journal;
+ *               'unavailable' an unreadable or invalid one, never an
+ *               empty list passed off as fact. Act:
+ *               `phm agents bus work claims --state expired`,
+ *               `phm agents bus show`.
  *
  * Ordering is the same deterministic contract the Needs-you surfaces use
  * (decide/needs-you.ts): severity band first, then the pure priority
@@ -1628,7 +1654,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'queue-defects',
   'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
-  'job-control', 'fleet-live', 'fleet-held', 'main-health', 'node-pool', 'pins', 'holds',
+  'job-control', 'fleet-live', 'fleet-held', 'main-health', 'node-pool', 'pins', 'holds', 'work-claims',
 ] as const;
 export type UnifiedInboxSource = (typeof UNIFIED_INBOX_SOURCES)[number];
 export const isUnifiedInboxSource = (value: string): value is UnifiedInboxSource =>
@@ -1651,10 +1677,11 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * waiting/stale split plus one `parked-group` item per non-dependency
  * parked reason and lane, the `fleet-held` source into the fold's four
  * not-running classes, the `main-health` source into its red-main,
- * guardian-off and guardian-stale verdicts, and `forum-mention` is shared by two sources —
+ * guardian-off and guardian-stale verdicts, `forum-mention` is shared by two sources —
  * the `bus` source's live `forum.mention` wake and the `forum` source's
- * durable unanswered-mention post — so `kind` is the finer classification
- * `--kind` filters on. */
+ * durable unanswered-mention post — and `work-claims` reports each expired
+ * unsettled journal row once as `work-claim-expired` — so `kind` is the
+ * finer classification `--kind` filters on. */
 export const UNIFIED_INBOX_KINDS = [
   'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'patch-transfer-failed', 'owner-message',
   'owner-reply-undelivered', 'owner-mirror-pending', 'owner-pair-waiting', 'channel-mirror-pending', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
@@ -1679,6 +1706,7 @@ export const UNIFIED_INBOX_KINDS = [
   'main-red', 'main-guardian-off', 'main-guardian-stale',
   'node-pool-blocked', 'node-pool-waiting', 'node-pool-unscoped',
   'staged-pin', 'explicit-hold',
+  'work-claim-expired',
 ] as const;
 export type UnifiedInboxKind = (typeof UNIFIED_INBOX_KINDS)[number];
 export const isUnifiedInboxKind = (value: string): value is UnifiedInboxKind =>
@@ -2190,6 +2218,7 @@ export interface UnifiedInboxOptions {
   readBoard?: (options: { busRoot?: string; now?: () => number }) => BoardPendingRead;
   /** Coordination work-board seam; default reads `listWorkBoard` — the same `classifyWorkItem` projection `phm fleet work-board`, `fleet_work_board` and the cloud work-board route serve — under the same bus root the board's own readers derive. */
   readWorkBoard?: typeof listWorkBoard;
+  /** Work-claim journal seam; default reads `inspectBusWorkClaims` — the `bus` source's taken-check and the `work-claims` source's expired-unsettled rows share it. */
   readClaims?: (root?: string) => BusWorkClaimsInspection;
   readCoordination?: typeof listCoordination;
   readFeed?: typeof readBusWorkFeed;
@@ -5913,6 +5942,62 @@ function claimDriftItems(read: NonNullable<UnifiedInboxOptions['readClaimDrift']
   return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
 
+/**
+ * The durable per-envelope work-claim journal's expired-unsettled rows —
+ * the claim-lifecycle state no other pending view enumerates: `claim-drift`
+ * compares only LIVE journal rows against the coordination table, the `bus`
+ * source lists the envelope itself as claimable work and `work claims
+ * --state expired` is a verb an agent had to already know, so a claim that
+ * was acquired, never completed or released, and whose lease lapsed while
+ * its envelope stayed live was invisible in the one pending view — the
+ * managed run path (`bus-claimed-run`) settles every outcome itself, so a
+ * row in this state is a claim that died mid-flight and the envelope may
+ * be waiting for a claimant that never comes back. `inspectBusWorkClaims`
+ * is the same read-only projection `agents bus work claims` and
+ * `ashlr_agent_bus_work_claims` serve: a missing journal is 'missing'
+ * (verified-empty), an unreadable or invalid one 'unavailable' — never an
+ * empty list passed off as fact — and a throwing seam read the same. Each
+ * row with `completedAt` unset and `leaseUntil` at or before the read
+ * clock lists once as a warn `work-claim-expired` naming the envelope id,
+ * owner, cursor and stamps — `since` the lease deadline that lapsed
+ * (unknown stays null) and `expiresAt` null, since the journal retains
+ * the row until the envelope's own TTL sweeps it, a bound the public
+ * view does not carry. The view exposes no lease internals or fencing
+ * material, no job citation is provable from a journal row, so `--job`
+ * never matches.
+ */
+function workClaimItems(
+  read: NonNullable<UnifiedInboxOptions['readClaims']>,
+  options: UnifiedInboxOptions,
+): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let inspection: BusWorkClaimsInspection;
+  try { inspection = read(options.busRoot); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (inspection.source === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  if (inspection.source === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  const nowMs = (options.now ?? Date.now)();
+  const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
+  for (const row of inspection.claims) {
+    if (row.completedAt !== null || row.leaseUntil > nowMs) continue;
+    items.push({
+      id: `work-claims:expired:${row.id}:${row.cursor}:${row.receivedAt}`,
+      source: 'work-claims',
+      kind: 'work-claim-expired',
+      // A claim that lapsed unsettled is work dropped mid-flight — the
+      // envelope may still be live and re-claimable, but nobody has picked
+      // it back up; agent work to reconcile, never Mason-blocking.
+      severity: 'warn',
+      blocking: false,
+      title: oneLine(`Work claim expired unsettled · ${row.id}`, TITLE_MAX),
+      detail: oneLine(`claim by ${row.owner} lapsed without complete or release · cursor ${row.cursor} · lease ended ${isoOrNull(row.leaseUntil) ?? 'unknown'} · received ${isoOrNull(row.receivedAt) ?? 'unknown'}`, DETAIL_MAX) || null,
+      since: isoOrNull(row.leaseUntil),
+      expiresAt: null,
+      act: ['phm agents bus work claims --state expired --json', `phm agents bus show ${row.id}`],
+    });
+  }
+  return { report: { state: 'healthy', pending: pendingCount('healthy', items.length) }, items };
+}
+
 /** Default claim-notices read: the same `readClaimNoticeView` projection
  * `ashlr_comms_claim_notices`, `phm fleet claim-notices` and the
  * fleet-claim-notices API serve. Its board leg is pinned `reap:false` —
@@ -8079,6 +8164,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const leaderReplies = await leaderReplyItems(options.readLeaderReplies ?? readLeaderRepliesLedger, options, now);
   const coordination = coordinationItems(options.readFleetCoordination ?? readFleetCoordinationPending);
   const claimDrift = claimDriftItems(options.readClaimDrift ?? readClaimStoreDrift, options);
+  const workClaims = workClaimItems(options.readClaims ?? inspectBusWorkClaims, options);
   const claimNotices = await claimNoticeItems(options.readClaimNotices ?? readClaimNoticesDefault, options);
   const sendGate = sendGateItems(options.readKillSwitch ?? readKillSwitch, options.probePause ?? probePauseState);
   const routerQueue = await routerQueueItems(options.readRouterQueue ?? readRouterQueueSource, options);
@@ -8163,8 +8249,9 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'node-pool': nodePool.report,
     pins: pins.report,
     holds: holds.report,
+    'work-claims': workClaims.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...nodePool.items, ...pins.items, ...holds.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };
