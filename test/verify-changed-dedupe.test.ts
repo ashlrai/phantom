@@ -27,7 +27,8 @@ beforeAll(() => {
   mkdirSync(join(root, 'scripts'), { recursive: true });
   mkdirSync(join(root, 'node_modules/typescript/bin'), { recursive: true });
   writeFileSync(join(root, 'scripts/verify-changed.mjs'), readFileSync(resolve('scripts/verify-changed.mjs')));
-  for (const name of ['test-ci.mjs', 'check-realio-lane-membership.mjs', 'check-verse-sync-io.mjs']) {
+  writeFileSync(join(root, 'scripts/realio-lane-inventory.mjs'), readFileSync(resolve('scripts/realio-lane-inventory.mjs')));
+  for (const name of ['test-ci.mjs', 'check-realio-lane-membership.mjs', 'check-verse-sync-io.mjs', 'docs-sync.mjs']) {
     writeFileSync(join(root, 'scripts', name), '');
   }
   // verify-changed.mjs imports the lane membership sets from test/config/;
