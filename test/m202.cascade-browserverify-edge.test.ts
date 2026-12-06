@@ -1,3 +1,4 @@
+import './helpers/local-memory.js';
 /**
  * test/m202.cascade-browserverify-edge.test.ts
  *
