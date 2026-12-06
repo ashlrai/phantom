@@ -1151,6 +1151,54 @@ only guards a pathological ledger or future code growth; the
 block covers the whole retained window, not just the `--limit`
 page, and stays empty when no retained outcome's standing
 decision recorded a reason code.
+The report's `market_moves` block is the same rollup for the
+work market's recorded routing decisions:
+`foldMarketMoveOutcomes`
+(`src/core/router/market-move-outcomes.ts`) tallies every
+retained-window outcome per recorded
+(`market_preferred` → `market_lane`) pair — the newest
+`route_decision` row's `preferred_lane` hint and `chosen_lane`
+pick, both verbatim with null halves kept — reporting jobs,
+resolved, held and reverted merges, the held-merge rate, CI
+first-pass rate, mean `cost_usd` and mean `wall_s` figures, the
+recorded empty-finish verdict, `overridden` (the count whose
+decision also recorded an `override.reason` — the market's own
+verdict it moved off the hint) and the decision-vs-launch
+fidelity counts: `landed` when the job's standing claim lane
+equals the market's chosen lane, `diverged` when it ran on a
+different recorded lane, and `ran_anyway` when the market
+routed nowhere (`chosen_lane` null inside a recorded decision)
+yet the job still ran on a recorded lane. An outcome joins a
+cell when its standing decision recorded any market verdict —
+a non-null lane, preferred, override, reason or rejected field,
+the same newest-decision presence test the per-job labels keep —
+so a recorded route-nowhere decision tallies under a null
+chosen half and an open-hint decision under a null preferred
+half; the untallied remainder is the no-decision cohort — jobs
+the market never decided, whose decision row recorded no
+verdict field at all, or whose market ledger was not read —
+never guessed onto a pair. The pair names decision-side intent,
+not the launch record: the claim rows' `lane` is where the job
+actually ran, and a later hysteresis release, batch move or
+lane change can legitimately diverge from the market's pick —
+`landed`/`diverged`/`ran_anyway` measure exactly that gap, each
+a coverage count, never a rate, and an outcome whose lane
+stayed unrecorded counts in none of them. This is the
+move-outcome verdict no other surface shows: the per-job
+`market_*=` labels answer one job at a time, the weight fold
+tallies `market_reasons` codes only as per-group diagnostics
+without outcomes, and `phm fleet unfed` counts hinted→chosen
+pairs fleet-wide without merge, CI, cost or wall evidence — so
+which recorded moves precede held merges and first-pass CI,
+which precede work that never resolves or still finishes
+empty, whether the market's own override reasons perform
+differently from hint-confirming picks, and how often the
+fleet runs a job the market routed nowhere, had no aggregate
+answer. Cells sort by jobs descending then the recorded pair
+with null halves first and cap at 128; the block covers the
+whole retained window, not just the `--limit` page, and stays
+empty when no retained outcome carried a recorded market
+decision.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
