@@ -202,11 +202,14 @@ export async function phantomCheckoutRoot(startDir: string): Promise<string | nu
  *  plausibly lands in — a `phantom` child of the home folder's usual project
  *  parents, an `ashlrai/phantom` org-nested child (the layout a clone under an
  *  org account produces), and a `phantom` sibling of the directory the caller
- *  ran from. Best-effort coverage of the conventional spots, not a filesystem
- *  census: a clone outside these parents simply reports no find — the same
- *  absent-checkout answer the ancestor walk gave — and every candidate is one
- *  bounded package.json read, never a recursive walk. Shared by status's
- *  foundElsewhere hint and the supply command's unknown-source fix. */
+ *  ran from. The two nested parents are the OS-default clone roots a flat
+ *  project-dir list cannot spell: Visual Studio's Windows `source/repos`
+ *  and GitHub Desktop's `Documents/GitHub`. Best-effort coverage of the
+ *  conventional spots, not a filesystem census: a clone outside these
+ *  parents simply reports no find — the same absent-checkout answer the
+ *  ancestor walk gave — and every candidate is one bounded package.json
+ *  read, never a recursive walk. Shared by status's foundElsewhere hint
+ *  and the supply command's unknown-source fix. */
 export function checkoutElsewhereCandidates(home: string, cwd: string): string[] {
   const parents = [
     home,
@@ -217,6 +220,7 @@ export function checkoutElsewhereCandidates(home: string, cwd: string): string[]
     join(home, 'source'), join(home, 'GitHub'), join(home, 'github'), join(home, 'gh'),
     join(home, 'workspace'), join(home, 'workspaces'),
     join(home, 'oss'), join(home, 'opensource'), join(home, 'Developer'),
+    join(home, 'source', 'repos'), join(home, 'Documents', 'GitHub'),
     dirname(cwd),
   ];
   const dirs = new Set<string>();
