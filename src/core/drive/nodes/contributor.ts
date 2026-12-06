@@ -1588,98 +1588,87 @@ export interface ContributorReadiness {
   phm?: ContributorPhm;
 }
 
-/** status's next-step read — the single highest-priority missing prerequisite
- *  a first-time contributor should fix before anything else, or null when no
- *  reported verdict names a blocker. Each verdict clause already says what its
- *  own check found; this names which one to act on FIRST, in the order the
- *  documented fork pull-request path actually hits them: a runtime below the
- *  floor dead-ends every command, git is the clone's first step, npm is the
- *  post-clone install's binary half, the github.com route is the clone
- *  step's network half — `git clone` cannot fetch a single object without
- *  it, so it leads the checkout fix it gates — the checkout is the tree
- *  the whole flow runs in, git's access to that tree is what `git remote add` and
- *  `git switch` need, the source tree's completeness is the directories
- *  those commands actually run from — a sparse or partial tree makes
- *  `npm ci` install packages nothing can execute, so it leads the deps
- *  verdict — the registry route is the same install step's network
- *  half — `npm ci` cannot fetch a single tarball without it — its deps are
- *  what `npm test`/`npm run dev` need, the api.github.com route is the host gh's own
- *  verification, every `gh api` read, `gh pr create` and the supply
- *  scan's anonymous issue/PR reads share — named before the gh
- *  credential verdicts because an unreachable route reads ghAuth
- *  'unknown', which never blocks — gh sign-in, its credential's repo
- *  scope and the fork are what push and `gh pr create` need (the scope
- *  leads the fork because `gh repo fork` itself is a scoped write), the
- *  upstream remote is the fetch half the clone should have carried —
- *  `git fetch`/`git pull` and verify-changed's `origin/master` diff
- *  base read the remote named `origin`, which must be ashlrai/phantom,
- *  not a fork — the fork remote is the local half of
- *  that push — the remote
- *  `git push fork` names — push auth is the credential half of the same
- *  push (`gh auth setup-git` is itself a clone-step configuration, so it
- *  precedes the commit prerequisites), git identity and commit signing
- *  are what the first `git commit` needs — the doc's make-a-change step,
- *  after every clone and account setup above and before the verify-time
- *  reads — origin sync is the freshness half of the fetch side — the
- *  tracking ref verify-changed's merge-base diff and the doc's rebase
- *  advice anchor on, which every remote verdict can pass stale — memory
- *  is the headroom `npm ci` and the test suites need on the
- *  same machine — transient pressure a joined node would hold
- *  memory-pressure under the same floor, and the quicker of the two
- *  environmental fixes since closing an app beats reclaiming gigabytes —
- *  disk is the room `npm ci` and clones consume, and phm drift —
- *  against the checkout's declared version, or the latest published
- *  release when no checkout target exists — is the freshness check that
- *  catches a stale CLI last. Only a positive 'missing',
- *  'absent', 'low', 'unreachable', 'pressure', 'behind', 'stale',
- *  'sparse' or 'partial'
- *  verdict on a checked field blocks —
+/** One blocking contributor-readiness verdict and the fix it names —
+ *  contributorBlockers reports the full ordered set and
+ *  contributorNextStep's single "fix this first" is its head. `verdict`
+ *  names the readiness field the verdict rode in on ('runtime', 'git',
+ *  'checkout', 'ghAuth', ... — 'deps' is the checkout.deps install
+ *  verdict, 'phm' covers both drift legs), so a --json consumer maps each
+ *  fix to the field that produced it without parsing the fix prose. */
+export interface ContributorBlocker {
+  verdict: string;
+  fix: string;
+}
+
+/** Every blocking verdict in the same priority order contributorNextStep
+ *  applies — the "fix this first" order the documented fork pull-request
+ *  path hits them: a runtime below the floor dead-ends every command, git
+ *  is the clone's first step, npm is the post-clone install's binary half,
+ *  the github.com route is the clone step's network half, the checkout is
+ *  the tree the whole flow runs in, git's access to that tree is what
+ *  `git remote add` and `git switch` need, the source tree's completeness
+ *  is the directories those commands actually run from, the registry route
+ *  is the same install step's network half, its deps are what `npm
+ *  test`/`npm run dev` need, the api.github.com route is the host gh's own
+ *  verification, gh sign-in, its credential's repo scope and the fork are
+ *  what push and `gh pr create` need, the upstream remote is the fetch
+ *  half the clone should have carried, the fork remote is the local half
+ *  of that push, push auth is the credential half of the same push, git
+ *  identity and commit signing are what the first `git commit` needs,
+ *  origin sync is the freshness half of the fetch side, memory is the
+ *  headroom `npm ci` and the test suites need on the same machine, disk
+ *  is the room `npm ci` and clones consume, and phm drift is the
+ *  freshness check that catches a stale CLI last. Only a positive
+ *  'missing', 'absent', 'low', 'unreachable', 'pressure', 'behind',
+ *  'stale', 'sparse' or 'partial' verdict on a checked field blocks —
  *  'unknown' and unreported fields never do, because a check that could
- *  not run is not a
- *  defect to fix, and the advisory fields (gitVersion's floor note, pnpm's
- *  optional-worktree tool) name prerequisites only a secondary path needs,
- *  so their 'missing' never leads either. Pure: verdicts in, one fix string
- *  or null out; the caller
- *  decides how to print it. */
-export function contributorNextStep(v: ContributorReadiness): string | null {
+ *  not run is not a defect to fix, and the advisory fields (gitVersion's
+ *  floor note, pnpm's optional-worktree tool) name prerequisites only a
+ *  secondary path needs, so their 'missing' never leads either. Collects
+ *  rather than returns at the first match so a caller sees EVERY blocker
+ *  at once — a contributor's agent fixes the whole set in one pass instead
+ *  of re-running status after each fix — while the order stays the
+ *  documented path order, so element zero is always the same "fix this
+ *  first" contributorNextStep reports. */
+function contributorOrderedFixes(v: ContributorReadiness): ContributorBlocker[] {
+  const fixes: ContributorBlocker[] = [];
   if (v.runtime !== undefined && !v.runtime.supported) {
-    return 'Upgrade Node.js to a supported release — this build needs the package.json engines floor before any clone, install or test runs.';
+    fixes.push({ verdict: 'runtime', fix: 'Upgrade Node.js to a supported release — this build needs the package.json engines floor before any clone, install or test runs.' });
   }
-  if (v.git === 'missing') return 'Install git — the documented flow starts at `git clone` and every branch, commit and push needs it.';
-  if (v.npm === 'missing') return 'Install npm alongside Node.js — `npm ci`, `npm run dev`, `npx tsx` and the test suites all need it once the clone exists.';
+  if (v.git === 'missing') fixes.push({ verdict: 'git', fix: 'Install git — the documented flow starts at `git clone` and every branch, commit and push needs it.' });
+  if (v.npm === 'missing') fixes.push({ verdict: 'npm', fix: 'Install npm alongside Node.js — `npm ci`, `npm run dev`, `npx tsx` and the test suites all need it once the clone exists.' });
   // github.com is the clone step's network half: the checkout fix below IS
   // `git clone https://github.com/...`, and fetch/push inside an existing
   // checkout hit the same host — naming "clone" while the route is dead
   // sends the contributor into the same failure the probe measured, so the
   // route fix leads it exactly as npmRegistry leads `npm ci`.
   if (v.githubGit === 'unreachable') {
-    return 'Restore the route to github.com — `git clone`, `git fetch`/`git pull` and an https `git push` fail the same way the status read did; check the network, proxy, SSL-inspection settings and DNS, then re-run status (an ssh remote uses github.com:22 instead — a different route this check does not cover).';
+    fixes.push({ verdict: 'githubGit', fix: 'Restore the route to github.com — `git clone`, `git fetch`/`git pull` and an https `git push` fail the same way the status read did; check the network, proxy, SSL-inspection settings and DNS, then re-run status (an ssh remote uses github.com:22 instead — a different route this check does not cover).' });
   }
   if (v.checkout !== undefined && v.checkout !== null && !v.checkout.present) {
     const elsewhere = v.checkout.foundElsewhere;
-    if (typeof elsewhere === 'string' && elsewhere.length > 0) {
-      return `Run from inside the phantom checkout at ${elsewhere} — \`cd ${elsewhere}\` — supply's checkout-local sources and the fork pull-request path resolve only under it.`;
-    }
-    return `Clone ${CONTRIBUTOR_REPO_URL}.git and run from inside it — supply's checkout-local sources and the fork pull-request path need the checkout.`;
+    fixes.push({ verdict: 'checkout', fix: typeof elsewhere === 'string' && elsewhere.length > 0
+      ? `Run from inside the phantom checkout at ${elsewhere} — \`cd ${elsewhere}\` — supply's checkout-local sources and the fork pull-request path resolve only under it.`
+      : `Clone ${CONTRIBUTOR_REPO_URL}.git and run from inside it — supply's checkout-local sources and the fork pull-request path need the checkout.` });
   }
   // gitRepo verdicts only exist beside a resolved checkout root — the probe
   // has no repository to run against otherwise — so a readiness carrying one
   // without a root treats it as unreported rather than inventing a fix.
   const gitRepoRoot = v.checkout?.present === true ? v.checkout.root : null;
   if (gitRepoRoot !== null && v.gitRepo === 'unsafe') {
-    return `Mark the checkout safe for git — run \`git config --global --add safe.directory ${gitRepoRoot}\` once — "detected dubious ownership" refuses every repository command there, so \`git remote add\`, \`git switch\`, commit and push all dead-end while every other probe stays green.`;
+    fixes.push({ verdict: 'gitRepo', fix: `Mark the checkout safe for git — run \`git config --global --add safe.directory ${gitRepoRoot}\` once — "detected dubious ownership" refuses every repository command there, so \`git remote add\`, \`git switch\`, commit and push all dead-end while every other probe stays green.` });
   }
   if (gitRepoRoot !== null && v.gitRepo === 'no-repo') {
-    return `Re-clone — the checkout tree at ${gitRepoRoot} has no .git, so branch, commit and push have no repository to work in; a tarball or copied directory is not a checkout.`;
+    fixes.push({ verdict: 'gitRepo', fix: `Re-clone — the checkout tree at ${gitRepoRoot} has no .git, so branch, commit and push have no repository to work in; a tarball or copied directory is not a checkout.` });
   }
   if (gitRepoRoot !== null && v.gitRepo === 'blocked') {
-    return `Run \`git -C ${gitRepoRoot} status\` inside the checkout to see why git refuses it — a completed refusal blocks branch, commit and push until it is resolved.`;
+    fixes.push({ verdict: 'gitRepo', fix: `Run \`git -C ${gitRepoRoot} status\` inside the checkout to see why git refuses it — a completed refusal blocks branch, commit and push until it is resolved.` });
   }
   // The registry route gates the same `npm ci` the deps verdict prescribes:
   // naming "run npm ci" while the registry is unreachable would send the
   // contributor into a fetch failure, so the route fix leads.
   if (v.npmRegistry === 'unreachable') {
-    return 'Restore the route to the npm registry — `npm ci`, `npm install -g` and `npx` fail the same way the status read did; check the network, proxy, SSL-inspection settings and any registry override (`.npmrc`, `npm_config_registry`), then re-run status.';
+    fixes.push({ verdict: 'npmRegistry', fix: 'Restore the route to the npm registry — `npm ci`, `npm install -g` and `npx` fail the same way the status read did; check the network, proxy, SSL-inspection settings and any registry override (`.npmrc`, `npm_config_registry`), then re-run status.' });
   }
   // The tree verdict leads the deps verdict it gates: `npm ci` installs
   // node_modules but cannot produce the src/, test/ and scripts/ a partial
@@ -1688,13 +1677,13 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   // still unable to run. 'sparse' names the materialize fix outright;
   // 'partial' covers the causes sparse-checkout cannot explain.
   if (v.tree === 'sparse') {
-    return 'Materialize the full tree — this checkout is a sparse clone missing directories the documented commands run from; inside it run `git sparse-checkout disable` (or re-clone without `--sparse`), then `npm ci`.';
+    fixes.push({ verdict: 'tree', fix: 'Materialize the full tree — this checkout is a sparse clone missing directories the documented commands run from; inside it run `git sparse-checkout disable` (or re-clone without `--sparse`), then `npm ci`.' });
   }
   if (v.tree === 'partial') {
-    return 'Restore the checkout\'s source tree — directories the documented commands run from are absent and sparse-checkout does not explain it (a tarball, copied directory or deleted files); re-clone `git clone https://github.com/ashlrai/phantom.git` or restore the missing directories, then `npm ci`.';
+    fixes.push({ verdict: 'tree', fix: 'Restore the checkout\'s source tree — directories the documented commands run from are absent and sparse-checkout does not explain it (a tarball, copied directory or deleted files); re-clone `git clone https://github.com/ashlrai/phantom.git` or restore the missing directories, then `npm ci`.' });
   }
   if (v.checkout?.present === true && v.checkout.deps === 'missing') {
-    return 'Run `npm ci` inside the checkout — dependencies are not installed, so `npm test`, `npm run dev` and `npx tsx` cannot resolve packages yet.';
+    fixes.push({ verdict: 'deps', fix: 'Run `npm ci` inside the checkout — dependencies are not installed, so `npm test`, `npm run dev` and `npx tsx` cannot resolve packages yet.' });
   }
   // The freshness half of the same install verdict: an install marker
   // exists but the lockfile moved past it — `git pull` or the doc's
@@ -1703,7 +1692,7 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   // stays green. The fix names both documented installs since the verdict
   // does not say which package manager laid down the marker.
   if (v.checkout?.present === true && v.checkout.deps === 'stale') {
-    return 'Re-run the dependency install inside the checkout — `npm ci`, or `npm run install:worktree` when the install was a pnpm worktree install — the lockfile changed after the last install (a `git pull` or rebase onto origin/master does this), so `npm test`, `npm run dev` and `node scripts/verify-changed.mjs` can fail on packages the install no longer matches.';
+    fixes.push({ verdict: 'deps', fix: 'Re-run the dependency install inside the checkout — `npm ci`, or `npm run install:worktree` when the install was a pnpm worktree install — the lockfile changed after the last install (a `git pull` or rebase onto origin/master does this), so `npm test`, `npm run dev` and `node scripts/verify-changed.mjs` can fail on packages the install no longer matches.' });
   }
   // api.github.com is the route the gh stage's own reads share — ghAuth's
   // verification, ghFork's `gh api` pair, `gh pr create` and the supply
@@ -1713,18 +1702,18 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   // defect: `gh auth login` itself cannot complete while the host is
   // unreachable.
   if (v.githubApi === 'unreachable') {
-    return 'Restore the route to api.github.com — the supply scan\'s issue and pull-request reads and every `gh api`/`gh pr create` call fail the same way the status read did; check the network, proxy, SSL-inspection settings and DNS, then re-run status.';
+    fixes.push({ verdict: 'githubApi', fix: 'Restore the route to api.github.com — the supply scan\'s issue and pull-request reads and every `gh api`/`gh pr create` call fail the same way the status read did; check the network, proxy, SSL-inspection settings and DNS, then re-run status.' });
   }
-  if (v.ghAuth === 'absent') return 'Install GitHub CLI (gh), then run `gh auth login` once — `gh repo fork`, `gh pr create` and the supply scan\'s authenticated reads all need it.';
-  if (v.ghAuth === 'missing') return 'Run `gh auth login` once on this machine — the fork pull-request path\'s `gh repo fork` and `gh pr create` steps need the sign-in.';
+  if (v.ghAuth === 'absent') fixes.push({ verdict: 'ghAuth', fix: 'Install GitHub CLI (gh), then run `gh auth login` once — `gh repo fork`, `gh pr create` and the supply scan\'s authenticated reads all need it.' });
+  if (v.ghAuth === 'missing') fixes.push({ verdict: 'ghAuth', fix: 'Run `gh auth login` once on this machine — the fork pull-request path\'s `gh repo fork` and `gh pr create` steps need the sign-in.' });
   // The scope half of the same credential: ghAuth 'ok' proves the token
   // validates, not that it may write — a token without `repo`/
   // `public_repo` dies at `gh repo fork` or `gh pr create` with a
   // permissions refusal, so the scope fix leads the fork command it
   // gates. The env-token shadow is named first since re-running
   // `gh auth login` cannot help while GH_TOKEN/GITHUB_TOKEN overrides it.
-  if (v.ghScopes === 'missing') return 'The credential gh resolves for github.com lacks the `repo` scope `gh repo fork` and `gh pr create` need — if GH_TOKEN or GITHUB_TOKEN is set it shadows the stored login, so replace it or unset it; otherwise re-run `gh auth login` and grant repo scope (docs/CONTRIBUTE-WITH-AN-AGENT.md).';
-  if (v.ghFork === 'absent') return `Run \`gh repo fork ${CONTRIBUTOR_REPO} --clone=false\` — the fork is what \`git remote add fork\`, \`git push fork\` and \`gh pr create\` all need (if a private fork already exists, check the token's repo scope).`;
+  if (v.ghScopes === 'missing') fixes.push({ verdict: 'ghScopes', fix: 'The credential gh resolves for github.com lacks the `repo` scope `gh repo fork` and `gh pr create` need — if GH_TOKEN or GITHUB_TOKEN is set it shadows the stored login, so replace it or unset it; otherwise re-run `gh auth login` and grant repo scope (docs/CONTRIBUTE-WITH-AN-AGENT.md).' });
+  if (v.ghFork === 'absent') fixes.push({ verdict: 'ghFork', fix: `Run \`gh repo fork ${CONTRIBUTOR_REPO} --clone=false\` — the fork is what \`git remote add fork\`, \`git push fork\` and \`gh pr create\` all need (if a private fork already exists, check the token's repo scope).` });
   // The fetch half of the same remote pair, established at clone time —
   // before `git remote add fork` in the doc — so it leads the push-side
   // remote verdicts: forkRemote proves a push target exists, but
@@ -1733,18 +1722,18 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   // (GitHub's default, and the sibling repos' taught layout) leaves
   // fetching the fork's stale master while every push-side verdict
   // stays green.
-  if (v.upstreamRemote === 'missing') return 'Point the checkout\'s `origin` remote at upstream — `git fetch`/`git pull` and `verify-changed.mjs`\'s `origin/master` diff base read it, and it must be ashlrai/phantom, not a fork: inside the checkout run `git remote rename origin fork && git remote add origin https://github.com/ashlrai/phantom.git` when `origin` is your fork (the fork keeps its `fork` name for `git push fork`), per docs/CONTRIBUTE-WITH-AN-AGENT.md step 2.';
+  if (v.upstreamRemote === 'missing') fixes.push({ verdict: 'upstreamRemote', fix: 'Point the checkout\'s `origin` remote at upstream — `git fetch`/`git pull` and `verify-changed.mjs`\'s `origin/master` diff base read it, and it must be ashlrai/phantom, not a fork: inside the checkout run `git remote rename origin fork && git remote add origin https://github.com/ashlrai/phantom.git` when `origin` is your fork (the fork keeps its `fork` name for `git push fork`), per docs/CONTRIBUTE-WITH-AN-AGENT.md step 2.' });
   // The remote half of the same push path: the tracker-side fork can
   // exist while the checkout has no remote that pushes to it — the
   // documented `git remote add fork` step skipped, or a clone whose only
   // remote is upstream. The fix names the doc's command with the
   // <you> placeholder, never a handle.
-  if (v.forkRemote === 'missing') return `Add the fork remote inside the checkout — \`git remote add fork https://github.com/<you>/phantom.git\` — \`git push fork\` has no remote to push to without it (docs/CONTRIBUTE-WITH-AN-AGENT.md).`;
+  if (v.forkRemote === 'missing') fixes.push({ verdict: 'forkRemote', fix: `Add the fork remote inside the checkout — \`git remote add fork https://github.com/<you>/phantom.git\` — \`git push fork\` has no remote to push to without it (docs/CONTRIBUTE-WITH-AN-AGENT.md).` });
   // The credential half of the same push: the remote exists but git holds
   // no proof it can authenticate to it — the fix names both documented
   // paths since the verdict does not say which transport the remote
   // speaks.
-  if (v.pushAuth === 'missing') return 'Configure git push authentication for the fork remote — `gh auth setup-git` after `gh auth login` for an https remote, or an ssh-agent/deploy key for an ssh remote — `git push fork` cannot authenticate without it (docs/CONTRIBUTE-WITH-AN-AGENT.md).';
+  if (v.pushAuth === 'missing') fixes.push({ verdict: 'pushAuth', fix: 'Configure git push authentication for the fork remote — `gh auth setup-git` after `gh auth login` for an https remote, or an ssh-agent/deploy key for an ssh remote — `git push fork` cannot authenticate without it (docs/CONTRIBUTE-WITH-AN-AGENT.md).' });
   // The first commit's two prerequisites slot here — after every clone and
   // account setup step the doc runs before any edit (the gh sign-in, fork,
   // clone, remote layout, install and push-auth configuration all precede
@@ -1752,14 +1741,14 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   // verify-time freshness read: identity proves who authors the commit,
   // signing proves git can produce the signature `commit.gpgsign` demands.
   if (v.gitIdentity === 'missing') {
-    return 'Set the git author identity once — `git config --global user.name` and `git config --global user.email` — so the first `git commit` attributes to your account instead of failing or authoring an unattributed ident.';
+    fixes.push({ verdict: 'gitIdentity', fix: 'Set the git author identity once — `git config --global user.name` and `git config --global user.email` — so the first `git commit` attributes to your account instead of failing or authoring an unattributed ident.' });
   }
   // Signing is the same first commit's second prerequisite: identity
   // proves who authors it, this proves git can produce the signature
   // `commit.gpgsign` demands — a proven-absent program or key dies inside
   // gpg/ssh-keygen after every presence probe passed.
   if (v.gitSigning === 'missing') {
-    return 'Git is configured to sign commits (`commit.gpgsign`) but the signing setup cannot work — the signing program or key is missing, so the first `git commit` dies at signing; fix `user.signingkey`/`gpg.format` or the key itself, or run `git config --global commit.gpgsign false` — Phantom pull requests do not require signed commits.';
+    fixes.push({ verdict: 'gitSigning', fix: 'Git is configured to sign commits (`commit.gpgsign`) but the signing setup cannot work — the signing program or key is missing, so the first `git commit` dies at signing; fix `user.signingkey`/`gpg.format` or the key itself, or run `git config --global commit.gpgsign false` — Phantom pull requests do not require signed commits.' });
   }
   // The freshness half of the same fetch side: every remote verdict can
   // pass on a clone nobody has fetched since it was made, and a stale
@@ -1767,14 +1756,14 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   // its authority-drift "current master" rerun and the doc's rebase
   // advice — one `git fetch origin` fixes it, so it leads the
   // environmental tier.
-  if (v.originSync === 'stale') return 'Fetch upstream — this checkout\'s `origin/master` ref is absent or behind the master head `git fetch origin` would write, so `verify-changed.mjs`\'s merge-base diff, its authority-drift "current master" rerun and the doc\'s "rebase onto origin/master" advice all read stale history; inside the checkout run `git fetch origin` (docs/CONTRIBUTE-WITH-AN-AGENT.md).';
+  if (v.originSync === 'stale') fixes.push({ verdict: 'originSync', fix: 'Fetch upstream — this checkout\'s `origin/master` ref is absent or behind the master head `git fetch origin` would write, so `verify-changed.mjs`\'s merge-base diff, its authority-drift "current master" rerun and the doc\'s "rebase onto origin/master" advice all read stale history; inside the checkout run `git fetch origin` (docs/CONTRIBUTE-WITH-AN-AGENT.md).' });
   // Memory pressure is transient — closing an app relieves it in seconds —
   // so it leads the disk fix: both are the machine-headroom tier `npm ci`
   // and the test suites consume, and the quicker unblock names first. The
   // floor is the pool's own: pressureLevel 2|4 is exactly what a joined
   // node's next capacity sample would hold 'memory-pressure' under.
-  if (v.memory?.verdict === 'pressure') return 'Relieve memory pressure — this machine is above the pressure floor the node pool holds jobs under, so `npm ci`, the test suites and verify-changed.mjs can thrash or be killed; close memory-heavy apps and re-run status (a joined node would hold memory-pressure on its next capacity sample under the same floor).';
-  if (v.disk?.verdict === 'low') return 'Free disk space — the home filesystem is below the 20 GB floor the node pool holds jobs under, so `npm ci`, clones and test runs risk ENOSPC.';
+  if (v.memory?.verdict === 'pressure') fixes.push({ verdict: 'memory', fix: 'Relieve memory pressure — this machine is above the pressure floor the node pool holds jobs under, so `npm ci`, the test suites and verify-changed.mjs can thrash or be killed; close memory-heavy apps and re-run status (a joined node would hold memory-pressure on its next capacity sample under the same floor).' });
+  if (v.disk?.verdict === 'low') fixes.push({ verdict: 'disk', fix: 'Free disk space — the home filesystem is below the 20 GB floor the node pool holds jobs under, so `npm ci`, clones and test runs risk ENOSPC.' });
   // drift 'behind' means a checkout version resolved to compare against, so
   // the clone the command ran inside is present — and its own build is the
   // one version that cannot be behind: `npm run dev`/`npx tsx` run it
@@ -1783,14 +1772,35 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   // reinstall alone prescribes a fix that cannot satisfy the verdict until
   // the next release ships. The generic clause stays for a readiness whose
   // checkout leg never resolved.
-  if (v.phm?.drift === 'behind') return v.checkout?.present === true
+  if (v.phm?.drift === 'behind') fixes.push({ verdict: 'phm', fix: v.checkout?.present === true
     ? 'Run phm from the checkout\'s own build — `npm run dev -- <command>` (or `npx tsx src/cli/index.ts <command>`) inside the clone — the running install is behind the checkout\'s declared version; `npm install -g @ashlr/phantom` catches up only when a release reaches that version.'
-    : 'Update @ashlr/phantom — the running build is behind the checkout\'s declared version, so commands the docs name may not exist in this install.';
+    : 'Update @ashlr/phantom — the running build is behind the checkout\'s declared version, so commands the docs name may not exist in this install.' });
   // The published-release fallback fires only when no checkout target could
   // be compared — the same stale-install defect drift names, measured
   // against the latest release instead of a checkout's package.json — so
   // its fix is the reinstall alone: there is no clone here for `npm run
   // dev` to run inside.
-  if (v.phm?.publishedDrift === 'behind') return 'Update @ashlr/phantom — the running build is behind the latest published release, so commands the docs name may not exist in this install; reinstall it with `npm install -g @ashlr/phantom`.';
-  return null;
+  if (v.phm?.publishedDrift === 'behind') fixes.push({ verdict: 'phm', fix: 'Update @ashlr/phantom — the running build is behind the latest published release, so commands the docs name may not exist in this install; reinstall it with `npm install -g @ashlr/phantom`.' });
+  return fixes;
+}
+
+/** status's next-step read — the single highest-priority missing prerequisite
+ *  a first-time contributor should fix before anything else, or null when no
+ *  reported verdict names a blocker: the head of contributorBlockers, the
+ *  same ordered set in the order the documented fork pull-request path hits
+ *  them. The "fix this first" a first-time contributor's agent would
+ *  otherwise weigh every verdict to find. */
+export function contributorNextStep(v: ContributorReadiness): string | null {
+  return contributorOrderedFixes(v)[0]?.fix ?? null;
+}
+
+/** status's full blocker read — every reported verdict that blocks the
+ *  documented contribution path, in the same priority order
+ *  contributorNextStep applies, not only the first. nextStep names the one
+ *  fix to run first; this names the whole set so a contributor's agent can
+ *  fix every prerequisite in one pass and re-check once, instead of
+ *  discovering the next blocker only after re-running status. Empty when no
+ *  verdict blocks — the same null nextStep reports. */
+export function contributorBlockers(v: ContributorReadiness): ContributorBlocker[] {
+  return contributorOrderedFixes(v);
 }

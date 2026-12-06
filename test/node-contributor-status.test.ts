@@ -4723,6 +4723,83 @@ describe('phm node contributor status nextStep', () => {
   });
 });
 
+describe('phm node contributor status blockers', () => {
+  // blockers is nextStep's full ordered set: contributorBlockers reports
+  // EVERY reported verdict that blocks the documented path — each as
+  // {verdict, fix} — in the same priority order contributorNextStep applies,
+  // so a contributor's agent fixes the whole prerequisite list in one pass
+  // instead of re-running status after each fix. status --json carries it as
+  // `blockers` (an array, empty when nothing blocks); join and leave never
+  // compute it.
+
+  it('reports blockers:[] when every verdict is green or unknown', async () => {
+    // The statusJson defaults are all-ok/unknown, so no reported verdict
+    // names a blocker and blockers is the empty list — the same "no blocker"
+    // nextStep's null reads, never a guessed fix.
+    const { out } = await statusJson();
+    expect(out['blockers']).toEqual([]);
+  });
+
+  it('lists every blocking verdict in fork-path order, headed by nextStep', async () => {
+    // Several independent blockers at once: git and npm are missing and gh
+    // is signed out — all three block the documented path, so blockers names
+    // all three in the order the path hits them while nextStep stays the
+    // first. Each entry carries the verdict field it rode in on so a --json
+    // consumer maps the fix to the readiness field without parsing prose.
+    const { out } = await statusJson({
+      git: () => 'missing',
+      npm: () => 'missing',
+      ghAuth: () => 'missing',
+    });
+    const blockers = out['blockers'] as { verdict: string; fix: string }[];
+    expect(blockers.map((b) => b.verdict)).toEqual(['git', 'npm', 'ghAuth']);
+    expect(blockers[0]!.fix).toContain('Install git');
+    expect(blockers[1]!.fix).toContain('Install npm');
+    expect(blockers[2]!.fix).toContain('gh auth login');
+    // nextStep is always the head of the same ordered set.
+    expect(out['nextStep']).toBe(blockers[0]!.fix);
+  });
+
+  it('omits non-blocking verdicts — unknown and advisory misses never block', async () => {
+    // 'unknown' is a check that could not run, not a defect; pnpm 'missing'
+    // is advisory (an optional worktree tool only the pnpm install path
+    // needs) — neither may appear. ghScopes 'missing' is NOT advisory — it
+    // is a real credential-scope blocker — so it stays out of this fixture.
+    const { out } = await statusJson({
+      git: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok',
+      pnpm: () => 'missing', githubApi: () => 'unknown',
+      checkout: async () => null, phmPublished: () => null,
+    });
+    expect(out['blockers']).toEqual([]);
+  });
+
+  it('reports checkout-scoped blockers only when a checkout resolved', async () => {
+    // deps 'missing' rides checkout.deps — it blocks only beside a present
+    // checkout root, exactly as nextStep gates it; an absent or unresolved
+    // checkout reports no deps blocker.
+    const present = await statusJson({ checkout: async () => ({ present: true, root: '/co', deps: 'missing' }) });
+    const depsBlockers = (present.out['blockers'] as { verdict: string }[]).filter((b) => b.verdict === 'deps');
+    expect(depsBlockers).toHaveLength(1);
+    expect(depsBlockers[0]).toBeDefined();
+    const absent = await statusJson({ checkout: async () => ({ present: false, root: null, deps: 'missing' as const }) });
+    expect((absent.out['blockers'] as { verdict: string }[]).map((b) => b.verdict)).not.toContain('deps');
+  });
+
+  it('omits blockers on join and leave', async () => {
+    // blockers is a status-only derivation like nextStep: the public-session
+    // verbs never compute it, so the field stays absent rather than riding a
+    // reply that did not measure the machine.
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'])).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'])).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    for (const line of lines) expect(JSON.parse(line)).not.toHaveProperty('blockers');
+  });
+});
+
 describe('contributorGitVersion parses the git --version release and the 2.23 switch floor', () => {
   it('reads the release core every git --version spelling shares', () => {
     // The capture stops at major.minor.patch so vendor suffixes — Apple
@@ -4768,7 +4845,7 @@ describe('phm node contributor status --json verdict coverage in the contributor
     const envelope = new Set(['schemaVersion', 'command', 'verb', 'enrolled', 'broker', 'repo', 'repoUrl', 'plan', 'workDiscovery', 'readiness', 'guide', 'guideUrl', 'today']);
     const verdicts = Object.keys(out).filter((key) => !envelope.has(key)).sort();
     expect(verdicts).toEqual([
-      'checkout', 'disk', 'forkRemote', 'ghAuth', 'ghFork', 'ghScopes',
+      'blockers', 'checkout', 'disk', 'forkRemote', 'ghAuth', 'ghFork', 'ghScopes',
       'git', 'gitIdentity', 'gitRepo', 'gitSigning', 'gitVersion', 'githubApi', 'githubGit',
       'installedClis', 'localNodes', 'memory', 'nextStep', 'npm', 'npmRegistry',
       'originSync', 'phm', 'pnpm', 'providerSignIn', 'pushAuth', 'runtime', 'tree', 'upstreamRemote',
