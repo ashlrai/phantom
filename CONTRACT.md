@@ -1493,6 +1493,32 @@ on the schema with an in-vocabulary `outcome`; the newest recognized
 finish row replaces the triple wholesale, claim and leader fencing
 tokens never join, and all three stay `null` when no recognized runner
 row named the job — unknown, never "never ran on a node".
+Session-pool finish rows (`fleet.session-pool.v1`,
+src/core/fleet/session-pool.ts — the `phm fleet session run` node
+session pool's per-task receipts) resolve job identity by the same
+dual-id contract the node runner uses: `job` is the unique
+per-attempt id (`<sessionId>:<n>` — session machinery) and `jobId`
+the logical queue id the attempt worked
+(`ready:<job>:<attempt>`), so only `jobId` keys an outcome and a
+retried attempt's rows fold into the same outcome. The row's
+`outcome` is the pool's closed two-word execution verdict —
+`completed` (the attempt's run returned a result reference and the
+queue accepted the completion) and `lease-expiry` (the pool stopped
+or failed with the task still in flight; its claim expires and the
+work becomes routable again uncompleted) — an execution verdict for
+the pooled queue job, never a merge phase (pooled tasks produce
+queue result references, not pull requests), so it folds as
+`session_pool_outcome`/`session_pool_id`: the verdict word plus the
+row's `sessionId` — the pool run that attempted the task — in the
+bounded identifier shape (the producer's validId alphabet at the
+file's standard bound; a malformed value drops to null without
+discarding the recorded verdict). The row counts only on the schema
+with a `finish` event and an in-vocabulary `outcome`; launch,
+rotate and session lifecycle rows never carry the word, the newest
+recognized finish row replaces the pair wholesale, the `job`
+attempt id, `context` index and claim machinery never join, and
+both stay `null` when no recognized finish row named the job —
+unknown, never "never pooled".
 `lane_hint_blocked_by` is the dispatch claim's recorded lane-hint
 blocking codes — the third field of the claim's lane-override record.
 A solo `claim` row that left its hinted lane spreads the work market's

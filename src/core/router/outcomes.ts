@@ -1190,6 +1190,36 @@ export interface RouterOutcome {
   node_id: string | null;
   node_pack: string | null;
   /**
+   * The session pool's recorded execution verdict for the job — a
+   * `fleet.session-pool.v1` finish row's `outcome` word in the
+   * producer's closed two-value vocabulary
+   * (src/core/fleet/session-pool.ts): `completed` (the task's run
+   * returned a result reference, the lease renewed and the queue
+   * accepted the completion) and `lease-expiry` (the pool stopped or
+   * failed with the task still in flight — its claim expires and the
+   * work becomes routable again without a recorded completion). This
+   * is the session-pooled node-queue job's terminal execution
+   * verdict — the pool's answer to "did the attempt finish the work"
+   * — distinct from every merge and launch-decision field: pooled
+   * tasks produce queue result references, not pull requests, so
+   * neither word is a terminal merge phase and `merged` stays null.
+   * The row counts only on the `fleet.session-pool.v1` schema with a
+   * `finish` event and an `outcome` inside the vocabulary; the newest
+   * recognized finish row replaces the pair wholesale and every other
+   * row leaves it alone. `session_pool_id` joins the row's
+   * `sessionId` — the pool run that attempted the task — only in the
+   * bounded identifier shape the producer's validId alphabet allows
+   * (a malformed value drops to null without discarding the recorded
+   * verdict, and is never recorded raw). The row's `job` attempt id
+   * (`<sessionId>:<n>`), `context` index and claim machinery are
+   * session internals, never outcome evidence, and never join. Both
+   * stay null when no recognized finish row named the job — the
+   * retained window recorded no session-pool verdict, which is
+   * unknown, not "never pooled".
+   */
+  session_pool_outcome: string | null;
+  session_pool_id: string | null;
+  /**
    * The fleet's recorded claude-recovery spawn link for the job — a
    * jobs.jsonl `claude_recovery` row (the contrib/mac/dispatchd.py
    * producer's exit-1-empty respawn receipt, appended through
@@ -1797,6 +1827,18 @@ const NODE_RUNNER_OUTCOMES: ReadonlySet<string> = new Set(['succeeded', 'fenced'
  * verdict, and anything outside the shape is never recorded raw.
  */
 const NODE_RUNNER_ID = /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,63}$/;
+/**
+ * The session pool's finish-row verdict vocabulary
+ * (src/core/fleet/session-pool.ts SessionPoolEvent.outcome):
+ * `completed` — the attempt's run returned a result reference and the
+ * queue accepted the completion — and `lease-expiry` — the pool
+ * stopped or failed with the task still in flight, so its claim
+ * expires and the work becomes routable again uncompleted. Only
+ * `finish` rows carry the word; launch, rotate and session lifecycle
+ * rows never do. An execution verdict for the pooled queue job, never
+ * a merge phase.
+ */
+const SESSION_POOL_OUTCOMES: ReadonlySet<string> = new Set(['completed', 'lease-expiry']);
 
 /**
  * The batch member's recorded end-of-session word — the `task_outcome`
@@ -2597,6 +2639,7 @@ function foldRouterOutcomesWithCiCoverage(
       launch_fail_reason: null, launch_fail_class: null,
       launch_fail_action: null, launch_fail_attempt: null,
       node_outcome: null, node_id: null, node_pack: null,
+      session_pool_outcome: null, session_pool_id: null,
       recovery_parent: null, recovery_reason: null,
       spawned_recovery: null, spawned_recovery_child: null,
       merge_queue: null, cross_review: null, review_load: null,
@@ -2982,6 +3025,29 @@ function foldRouterOutcomesWithCiCoverage(
         o.node_outcome = verdict;
         o.node_id = node !== null && NODE_RUNNER_ID.test(node) ? node : null;
         o.node_pack = pack !== null && NODE_RUNNER_ID.test(pack) ? pack : null;
+      }
+    }
+    // The session pool's finish receipt is the fleet's recorded
+    // execution verdict for a pooled node-queue task — attempt
+    // evidence like the node-runner join, not a launch or merge
+    // decision, so it competes with nothing: the newest recognized
+    // finish row replaces the pair wholesale and every other row
+    // leaves it alone. The row counts only on the
+    // fleet.session-pool.v1 schema with a `finish` event and an
+    // `outcome` inside the producer's closed vocabulary —
+    // completed/lease-expiry; a word outside it, or the word on any
+    // other event, skips the row entirely, never recorded raw —
+    // while `sessionId` joins independently in the bounded id shape,
+    // so a malformed value drops to null without discarding the
+    // recorded verdict. The row's `job` attempt id, `context` index
+    // and session lifecycle fields are machinery and never join.
+    if (r['schema'] === SESSION_POOL_SCHEMA) {
+      const verdict = str(r, 'outcome');
+      if (verdict !== null && SESSION_POOL_OUTCOMES.has(verdict) &&
+          (str(r, 'event') ?? '').toLowerCase() === 'finish') {
+        const sessionId = str(r, 'sessionId');
+        o.session_pool_outcome = verdict;
+        o.session_pool_id = sessionId !== null && NODE_RUNNER_ID.test(sessionId) ? sessionId : null;
       }
     }
     // The claude-recovery spawn receipt is the fleet's recorded

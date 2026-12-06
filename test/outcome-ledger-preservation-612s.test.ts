@@ -362,6 +362,7 @@ describe('router outcome ledger (612S preservation)', () => {
       launch_mem_free_pct: null, launch_swap_gb: null,
       launch_fail_reason: null, launch_fail_class: null, launch_fail_action: null, launch_fail_attempt: null,
       node_outcome: null, node_id: null, node_pack: null,
+      session_pool_outcome: null, session_pool_id: null,
       recovery_parent: null, recovery_reason: null,
       spawned_recovery: null, spawned_recovery_child: null,
       merge_queue: null, cross_review: null, review_load: null,
@@ -1039,11 +1040,54 @@ describe('router outcome ledger (612S preservation)', () => {
         skipped: null, deferred: null, noop: null,
       });
     }
+    // The finish rows' recorded verdicts join as session_pool evidence:
+    // the retried queue job's newest finish (sess-b, completed) stands.
+    expect(byId.get('ready:RQ-NODE-1:1')).toMatchObject({
+      session_pool_outcome: 'completed', session_pool_id: 'sess-b',
+    });
+    expect(byId.get('ready:RQ-NODE-2:1')).toMatchObject({
+      session_pool_outcome: 'lease-expiry', session_pool_id: 'sess-a',
+    });
+    expect(byId.get('attempt-9')).toMatchObject({
+      session_pool_outcome: null, session_pool_id: null,
+    });
     // The retried queue job's rows folded into one outcome; the foreign
     // schema row kept job-first precedence.
     expect(byId.get('ready:RQ-NODE-1:1')).toBeDefined();
     expect(byId.get('attempt-9')).toMatchObject({ merged: null });
     expect(fold.outcomes.some(o => o.job_id.startsWith('sess-'))).toBe(false);
+  });
+
+  it('bounds session-pool verdict evidence and keeps unknown null', () => {
+    const fold = foldRouterOutcomes([
+      // An outcome word outside the closed vocabulary skips the row's
+      // session-pool evidence entirely — never recorded raw — while the
+      // row still keys its outcome on jobId.
+      '{"schema":"fleet.session-pool.v1","event":"finish","sessionId":"sess-a","job":"sess-a:1","jobId":"ready:A:1","outcome":"Succeeded"}',
+      '{"schema":"fleet.session-pool.v1","event":"finish","sessionId":"sess-a","job":"sess-a:2","jobId":"ready:B:1","outcome":"bogus-word"}',
+      // The verdict word on any non-finish event is not a finish verdict —
+      // launch/rotate/lifecycle rows never mint it even carrying the word.
+      '{"schema":"fleet.session-pool.v1","event":"launch","sessionId":"sess-a","job":"sess-a:3","jobId":"ready:C:1","outcome":"completed"}',
+      '{"schema":"fleet.session-pool.v1","event":"session_rotate","sessionId":"sess-a","job":"sess-a:4","jobId":"ready:D:1","outcome":"lease-expiry"}',
+      // A malformed sessionId drops to null without discarding the verdict.
+      '{"schema":"fleet.session-pool.v1","event":"finish","sessionId":"bad session!","job":"sess-a:5","jobId":"ready:E:1","outcome":"completed"}',
+      // The newest recognized finish row replaces the pair wholesale;
+      // an unrecognized later row leaves the standing verdict alone.
+      '{"schema":"fleet.session-pool.v1","event":"finish","sessionId":"sess-a","job":"sess-a:6","jobId":"ready:F:1","outcome":"lease-expiry"}',
+      '{"schema":"fleet.session-pool.v1","event":"finish","sessionId":"sess-b","job":"sess-b:1","jobId":"ready:F:1","outcome":"completed"}',
+      '{"schema":"fleet.session-pool.v1","event":"finish","sessionId":"sess-c","job":"sess-c:1","jobId":"ready:F:1","outcome":"unrecognized"}',
+      // A non-session-pool row never mints pool evidence even carrying the
+      // lookalike fields.
+      '{"job":"G1","event":"finish","outcome":"completed","sessionId":"sess-a"}',
+    ].join('\n'));
+    const byId = new Map(fold.outcomes.map(o => [o.job_id, o]));
+    expect(byId.get('ready:A:1')).toMatchObject({ session_pool_outcome: null, session_pool_id: null });
+    expect(byId.get('ready:B:1')).toMatchObject({ session_pool_outcome: null, session_pool_id: null });
+    expect(byId.get('ready:C:1')).toMatchObject({ session_pool_outcome: null, session_pool_id: null });
+    expect(byId.get('ready:D:1')).toMatchObject({ session_pool_outcome: null, session_pool_id: null });
+    expect(byId.get('ready:E:1')).toMatchObject({ session_pool_outcome: 'completed', session_pool_id: null });
+    expect(byId.get('ready:F:1')).toMatchObject({ session_pool_outcome: 'completed', session_pool_id: 'sess-b' });
+    expect(byId.get('G1')).toMatchObject({ session_pool_outcome: null, session_pool_id: null, merged: null });
   });
 
   it('keys phm-node-runner.v1 rows on jobId and folds the runner verdict', () => {

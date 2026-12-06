@@ -1192,6 +1192,40 @@ ledger. Cells sort by jobs descending, `unlabeled` last on ties,
 then node id and cap at 24; the block covers the whole retained
 window, not just the `--limit` page, and stays empty when no
 retained outcome's standing runner row recorded a verdict.
+The report's `session_pools` block is the same rollup for the node
+session pool's recorded execution verdicts:
+`foldSessionPoolOutcomes` (`src/core/router/session-pool-outcomes.ts`)
+tallies every retained-window outcome per recorded verdict — an
+outcome joins the cell its standing `session_pool_outcome` names,
+once, since the standing `session_pool_outcome`/`session_pool_id`
+pair comes from a single newest recognized `fleet.session-pool.v1`
+finish row — reporting jobs, resolved, held and reverted merges, the
+held-merge rate, CI first-pass rate, mean `cost_usd` and mean
+`wall_s` figures, the recorded empty-finish verdict and
+`session_known` (the count whose finish row also recorded a
+pool-run id — a coverage count, never a rate), each rate over its
+own stated denominator. This is the per-verdict verdict no other
+surface shows: the per-job `session_pool_outcome=`/`session_pool_id=`
+labels answer one job at a time, the session-lease backlog counts
+lease-expiry finishes without joining realized outcomes, and the
+weight fold's per-group diagnostics never split the pool's recorded
+verdicts — so whether pooled tasks whose attempt `completed`
+versus lost its `lease-expiry` still reach their merge, CI, cost
+and wall evidence through the paths that produce it was
+unanswerable until now. The pool's `sessionId` is a fresh run id
+per `phm fleet session run` invocation, so per-session cells would
+be singletons — the verdict word is the only recorded per-task
+discriminator. Pooled tasks produce queue result references, not
+pull requests, so `merged` stays `null` for the pure offload
+cohort and `merge_rate` reads the realized yield of whatever merge
+evidence the window recorded — correlation, never a causal claim
+that the verdict caused the outcome. A job that lease-expired on
+one attempt and completed on a later retry tallies once under the
+newest row's verdict — the standing record, attempt-level churn
+stays in the ledger. Cells sort by jobs descending then verdict
+and cap at 4; the block covers the whole retained window, not just
+the `--limit` page, and stays empty when no retained outcome's
+standing pool finish row recorded a verdict.
 The report's `diff_sizes` block is the same rollup for the finish
 row's recorded diff measurement:
 `foldDiffSizeOutcomes` (`src/core/router/diff-size-outcomes.ts`)
@@ -2298,7 +2332,9 @@ attempt worked, so only `jobId` keys an outcome — the attempt id never
 mints a phantom outcome, `session_start`/`session_stop` carry no job
 fields and stay unattached, and a queue job's `session_rotate`/`launch`/
 `finish` rows fold into one outcome whether one session or a later
-retry ran them. Node-runner finish rows (`phm-node-runner.v1`, the
+retry ran them; the finish row's recorded verdict folds as
+`session_pool_outcome`/`session_pool_id` (documented below).
+Node-runner finish rows (`phm-node-runner.v1`, the
 multi-Mac node pool's pack executor) carry the same dual-id contract —
 `job` is the per-claim id (`<jobId>:<token>`) and `jobId` the logical
 node-queue id — so only `jobId` keys an outcome, and the runner's
@@ -2555,6 +2591,27 @@ are machinery and never join. All three stay `null` when no
 recognized runner row named the job — the retained window recorded
 no node execution verdict, which is unknown, not "never ran on a
 node".
+`session_pool_outcome`/`session_pool_id` carry the session pool's
+recorded execution verdict — `fleet.session-pool.v1` finish rows,
+the `phm fleet session run` node session pool's per-task receipts
+(src/core/fleet/session-pool.ts). The row counts only on the schema
+with a `finish` event and an `outcome` inside the producer's closed
+two-word vocabulary (`completed` — the attempt's run returned a
+result reference and the queue accepted the completion;
+`lease-expiry` — the pool stopped or failed with the task still in
+flight, so its claim expires and the work becomes routable again
+uncompleted); the newest recognized finish row replaces the pair
+wholesale and every other row leaves it standing. The verdict is
+the pooled queue job's terminal execution evidence — queue result
+references, never pull requests, so `merged` stays `null` — while
+`session_pool_id` joins the row's `sessionId` (the pool run that
+attempted the task) only in the bounded identifier shape (a
+malformed value drops to `null` without discarding the recorded
+verdict). The `job` attempt id, `context` index and session
+lifecycle fields are machinery and never join. Both stay `null`
+when no recognized finish row named the job — the retained window
+recorded no session-pool verdict, which is unknown, not "never
+pooled".
 `recovery_parent`/`recovery_reason` and
 `spawned_recovery`/`spawned_recovery_child` carry the fleet's
 recorded claude-recovery spawn link — dispatchd's
