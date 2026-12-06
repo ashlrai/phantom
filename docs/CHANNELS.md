@@ -826,7 +826,37 @@ expiry that ends the disagreement; `UNKNOWN` — a claim store that could
 not be read — reports `unavailable` with a null pending, never an empty
 verdict passed off as fact, and VERIFIED with both stores absent is
 `missing`; deep links `phm fleet claim-drift`, `phm agents bus show`,
-`phm agents bus claim list --key`) — and the outbound send gate's held
+`phm agents bus claim list --key`) — and the Slack claim-transition
+notices the claim-notice pass still owes or can never deliver (the same
+`readClaimNoticeView` projection `ashlr_comms_claim_notices`, `phm fleet
+claim-notices`, the fleet-claim-notices API and the Verse
+fleet-claim-notices route serve, so the surfaces can never disagree:
+`runClaimNoticePass` diffs the live fleet board against its stored
+snapshot and posts each ASSIGNED / RELEASED / BLOCKED / VERIFIED delta
+into the Slack thread the claim is bound to, `planClaimThreadNotices`
+drops a notice whose claim has no binding rather than guessing it into
+a channel, and a planned notice stays pending until a pass ledgers it
+sent; until now that pending/dropped state had no aggregate surface —
+`phm fleet claim-notices` is a verb an agent had to already know and
+the MCP/API reads answer the same view, but nothing listed it as
+pending work, so a stuck pass or an unbound claim sat invisible in the
+one view an agent checks; each live claim with no bound thread lists
+once as warn `claim-unbound` — `since` the claim's `claimedAt`,
+`expiresAt` null since the drop lasts as long as the claim stays live
+and unbound, never a guessed deadline — and each notice the dry-run
+plan still owes lists once as info `claim-notice-pending` naming the
+transition state and bound thread with the generated (already scrubbed)
+notice text as detail, `since`/`expiresAt` null since the plan exposes
+no per-notice clock — the pass's own interval decides when it sends; a
+verified-absent runs root is `missing`, an unreadable sent ledger
+`unavailable`, a board or ledger/bindings/snapshot read that leaves
+either section unproven `degraded` — the proven section's items still
+list and the pending count is a stated floor — both sections unproven
+`unavailable` — never an empty plan or unbound set passed off as fact —
+and a full view window degrades the same way since the proven set may
+continue past the page; deep links `phm fleet claim-notices`, `phm
+fleet claim-bind`, `phm fleet coordination board`, `phm channels slack
+status`) — and the outbound send gate's held
 verdicts (the kill-switch sentinel and comms soft-pause flag
 `localWriteGate`/`localBusHold` consult, read through the same
 `readKillSwitch` and `probePauseState` inspections `agents bus status`'s
@@ -1180,7 +1210,8 @@ replies`, `phm leader replies`, `phm comms send-owner`, `phm owner pair
 status`, `phm owner pair imessage`, `phm fleet
 coordination board`, `phm fleet coordination inbox --agent`, `phm fleet
 claim-drift`, `phm agents bus show`, `phm forum read`, `phm forum
-commitments`, `phm agents bus claim list --key`,
+commitments`, `phm agents bus claim list --key`, `phm fleet claim-notices`,
+`phm fleet claim-bind`,
 `phm agents bus status`, `phm fleet status`, `phm fleet resume`, `phm
 queue stuck`, `phm fleet unfed --json`, `phm queue`, `phm jobs stuck`,
 `phm fleet stray-stop --stuck --apply`, `phm fleet

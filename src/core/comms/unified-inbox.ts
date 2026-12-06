@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates forty-eight local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates fifty local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -1098,6 +1098,48 @@
  *               unchanged, so the act links inspect (`phm sessions
  *               thread`, `phm job show`) rather than re-issue. Act:
  *               `phm sessions thread <job>`, `phm job show <job>`.
+ *   claim-notices  Slack claim-transition notices the claim-notice pass
+ *               still owes or can never deliver — the same
+ *               `readClaimNoticeView` projection `ashlr_comms_claim_notices`,
+ *               `phm fleet claim-notices`, the fleet-claim-notices API and
+ *               the Verse fleet-claim-notices route serve, so the surfaces
+ *               can never disagree. `runClaimNoticePass` diffs the live
+ *               fleet board against its stored snapshot and posts each
+ *               ASSIGNED / RELEASED / BLOCKED / VERIFIED delta into the
+ *               Slack thread the claim is bound to; `planClaimThreadNotices`
+ *               drops a notice whose claim has no binding rather than
+ *               guessing it into a channel, and a planned notice stays
+ *               pending until a pass ledgers it sent. Until now that
+ *               pending/dropped state had no aggregate surface: `phm fleet
+ *               claim-notices` is a verb an agent had to already know, the
+ *               MCP/API reads answer the same view but nothing listed it as
+ *               pending work, so a stuck pass or an unbound claim sat
+ *               invisible in the one view an agent checks. Each live claim
+ *               with no bound thread lists once as a warn `claim-unbound`
+ *               — `since` the claim's `claimedAt` and `expiresAt` null:
+ *               the drop lasts as long as the claim stays live and
+ *               unbound, never a guessed deadline — and each notice the
+ *               dry-run plan still owes lists once as an info
+ *               `claim-notice-pending` naming the transition state and
+ *               bound thread with the generated (already scrubbed) notice
+ *               text as detail, `since`/`expiresAt` null since the plan
+ *               exposes no per-notice clock — the pass's own interval
+ *               decides when it sends. The view's section knowledge gates
+ *               the source: a verified-absent runs root is 'missing', an
+ *               unreadable sent ledger 'unavailable', a board or
+ *               ledger/bindings/snapshot read that leaves either section
+ *               unproven 'degraded' (the proven section's items still
+ *               list, the pending count a stated floor), both sections
+ *               unproven 'unavailable' — never an empty plan or unbound
+ *               set passed off as fact — and a full view window (the
+ *               pending page at its 20-row bound, or `unbound.total` past
+ *               its shown rows) degrades the same way since the proven
+ *               set may continue past the page. The board read is pinned
+ *               `reap:false` so this read-only view never appends expiry
+ *               records. Act: `phm fleet claim-notices`, `phm fleet
+ *               claim-bind <claimId> --repo <repo> --thread <threadKey>`,
+ *               `phm fleet coordination board`, `phm channels slack
+ *               status`.
  *
  * Ordering is the same deterministic contract the Needs-you surfaces use
  * (decide/needs-you.ts): severity band first, then the pure priority
@@ -1172,7 +1214,8 @@ import { imessageStateDir } from '../integrations/imessage.js';
 import { readLeaderThreadUndelivered, type LeaderThreadUndeliveredRead } from '../vision/leader-thread.js';
 import { readLeaderNetworkState, type LeaderNetworkStateRead } from '../agents/leader-network-read.js';
 import { readLeaderRepliesLedger, type LeaderRepliesLedgerRead } from './leader-replies-ledger.js';
-import { readFleetCoordinationPending, type FleetCoordinationPending } from '../fleet/coordination.js';
+import { readFleetCoordinationPending, readFleetBoard, type FleetCoordinationPending } from '../fleet/coordination.js';
+import { CLAIM_NOTICE_VIEW_ROWS, readClaimNoticeView, type ClaimNoticeView } from '../fleet/claim-notice-view.js';
 import { readClaimStoreDrift, type ClaimDriftRow, type ClaimStoreDrift } from '../fleet/claim-store-drift.js';
 import { listSessionHandoffs, type SessionHandoffList } from '../agents/session-handoff.js';
 import { handoffPressure } from '../agents/session-handoff-schema.js';
@@ -1218,7 +1261,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'owner-thread',
   'owner-delivery', 'owner-pair', 'inbox-acks', 'drafts', 'comms-mail', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
-  'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift',
+  'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked',
   'stuck-fixes', 'stranded-work', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
   'job-control',
@@ -1257,6 +1300,7 @@ export const UNIFIED_INBOX_KINDS = [
   'leader-reply-failed', 'leader-reply-orphaned',
   'coordination-message', 'coordination-assignment', 'coordination-return-unposted',
   'claim-drift-bus', 'claim-drift-coordination', 'claim-drift-owner',
+  'claim-unbound', 'claim-notice-pending',
   'send-gate-kill', 'send-gate-pause', 'router-queue-job',
   'stuck-ghost', 'stuck-job',
   'channel-blocked', 'channel-degraded', 'channel-unknown',
@@ -1725,6 +1769,8 @@ export interface UnifiedInboxOptions {
   readFleetCoordination?: typeof readFleetCoordinationPending;
   /** Claim-drift seam; default reads the same `fleet.claim-drift.v1` verdict `phm fleet claim-drift` and the bus-status probe's `claimDrift` section serve. */
   readClaimDrift?: typeof readClaimStoreDrift;
+  /** Claim-notices seam; default reads the same `readClaimNoticeView` projection `ashlr_comms_claim_notices`, `phm fleet claim-notices` and the fleet-claim-notices API serve — its board leg pinned `reap:false` so this read-only view never appends expiry records. */
+  readClaimNotices?: (options: { runsRoot?: string; now?: () => number }) => Promise<ClaimNoticeView>;
   /** Kill-switch seam; default reads the sentinel through `readKillSwitch` — the same inspection `agents bus status`'s sendGate section serves. */
   readKillSwitch?: typeof readKillSwitch;
   /** Comms-pause seam; default reads `probePauseState` — the same inspection the sendGate pause verdict serves. */
@@ -5011,6 +5057,121 @@ function claimDriftItems(read: NonNullable<UnifiedInboxOptions['readClaimDrift']
   return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
 
+/** Default claim-notices read: the same `readClaimNoticeView` projection
+ * `ashlr_comms_claim_notices`, `phm fleet claim-notices` and the
+ * fleet-claim-notices API serve. Its board leg is pinned `reap:false` —
+ * `readFleetBoard`'s default appends expiry records to the coordination
+ * ledger, and this inbox read must never write; the returned board is
+ * identical either way since expired claims leave the live list regardless. */
+const readClaimNoticesDefault = (o: { runsRoot?: string; now?: () => number }) => readClaimNoticeView({
+  ...(o.runsRoot !== undefined ? { runsRoot: o.runsRoot } : {}),
+  ...(o.now !== undefined ? { now: o.now } : {}),
+  readBoard: () => readFleetBoard({ now: (o.now ?? Date.now)(), reap: false }),
+});
+
+/**
+ * Slack claim-transition notices the claim-notice pass still owes or can
+ * never deliver — the same `readClaimNoticeView` projection the MCP tool,
+ * `phm fleet claim-notices`, the fleet-claim-notices API and the Verse
+ * route serve, so the surfaces can never disagree. Each live claim with
+ * no bound thread lists once as a warn `claim-unbound` — `runClaimNoticePass`
+ * drops every notice planned for it rather than guessing a channel, so its
+ * transitions stay invisible in Slack until someone binds a thread;
+ * `since` is the claim's `claimedAt` and `expiresAt` stays null because the
+ * view does not carry the claim's own lease expiry — the drop lasts as
+ * long as the claim stays live and unbound, never a guessed deadline. Each
+ * notice the dry-run plan still owes lists once as an info
+ * `claim-notice-pending` — a planned delivery stays pending until a pass
+ * ledgers it sent — naming the transition state and bound thread with the
+ * generated (already scrubbed) notice text as detail; `since`/`expiresAt`
+ * stay null since the plan exposes no per-notice clock — the pass's own
+ * interval decides when it sends. The view's section knowledge gates the
+ * source: a verified-absent runs root is 'missing', an unreadable sent
+ * ledger 'unavailable', a board or ledger/bindings/snapshot read that
+ * leaves either section unproven 'degraded' — the proven section's items
+ * still list and the pending count is a stated floor — both sections
+ * unproven 'unavailable', and a full view window (the pending page at its
+ * row bound, or `unbound.total` past its shown rows) degrades the same
+ * way since the proven set may continue past the page.
+ */
+async function claimNoticeItems(
+  read: NonNullable<UnifiedInboxOptions['readClaimNotices']>,
+  options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  let view: ClaimNoticeView;
+  try {
+    view = await read({
+      ...(options.runsDir !== undefined ? { runsRoot: options.runsDir } : {}),
+      ...(options.now !== undefined ? { now: options.now } : {}),
+    });
+  } catch {
+    return { report: { state: 'unavailable', pending: null }, items: [] };
+  }
+  if (view.source === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  if (view.source === 'unreadable') return { report: { state: 'unavailable', pending: null }, items: [] };
+
+  const nowMs = (options.now ?? Date.now)();
+  const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
+  if (view.unbound.state === 'known') {
+    for (const row of view.unbound.rows) {
+      const rawId = `claim-notices:unbound:${row.repo}:${row.claimId}`;
+      const id = rawId.length <= 200 && /^[\x21-\x7e]+$/.test(rawId) ? rawId
+        : `claim-notices:unbound:${createHash('sha256').update(`${row.repo}\n${row.claimId}`, 'utf8').digest('hex').slice(0, 24)}`;
+      // The bind act embeds the ids in a shell command, so it is offered
+      // only when both match the board's own claim/repo grammars — a
+      // view-truncated or otherwise odd label never reaches the command.
+      const bindable = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(row.claimId)
+        && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(row.repo);
+      items.push({
+        id,
+        source: 'claim-notices',
+        kind: 'claim-unbound',
+        severity: 'warn',
+        blocking: false,
+        title: oneLine(`Claim ${row.claimId} has no bound Slack thread`, TITLE_MAX),
+        detail: oneLine(`repo ${row.repo} · held by ${row.agent} · claimed ${Number.isFinite(row.claimedAt) ? `${plainAge(Math.max(0, nowMs - row.claimedAt))} ago` : 'at an unknown time'} — every claim notice for it is dropped until a thread is bound`, DETAIL_MAX) || null,
+        since: Number.isFinite(row.claimedAt) ? new Date(row.claimedAt).toISOString() : null,
+        expiresAt: null,
+        act: [
+          'phm fleet claim-notices --dry-run --json',
+          ...(bindable ? [`phm fleet claim-bind ${row.claimId} --repo ${row.repo} --thread <threadKey>`] : []),
+          'phm fleet coordination board --json',
+        ],
+      });
+    }
+  }
+  if (view.pendingObservation.state === 'known') {
+    for (const row of view.pending) {
+      // The notice text ends with a generated `; as of <stamp>` suffix —
+      // strip it so the id stays stable while the same notice stays
+      // pending across regenerations.
+      const stableText = row.text.replace(/; as of \S+$/, '');
+      const digest = createHash('sha256').update([row.state, row.threadKey, stableText].join('\n'), 'utf8').digest('hex').slice(0, 24);
+      items.push({
+        id: `claim-notices:pending:${digest}`,
+        source: 'claim-notices',
+        kind: 'claim-notice-pending',
+        severity: 'info',
+        blocking: false,
+        title: oneLine(`Slack claim notice pending · ${row.state}`, TITLE_MAX),
+        detail: oneLine(`to ${row.threadKey} · ${row.text}`, DETAIL_MAX) || null,
+        since: null,
+        expiresAt: null,
+        act: ['phm fleet claim-notices --json', 'phm channels slack status --json'],
+      });
+    }
+  }
+
+  const pendingKnown = view.pendingObservation.state === 'known';
+  const unboundKnown = view.unbound.state === 'known';
+  const truncated = view.pending.length >= CLAIM_NOTICE_VIEW_ROWS
+    || (unboundKnown && view.unbound.total > view.unbound.rows.length);
+  const state: UnifiedInboxSourceState =
+    pendingKnown && unboundKnown ? (truncated ? 'degraded' : 'healthy')
+    : pendingKnown || unboundKnown ? 'degraded'
+    : 'unavailable';
+  return { report: { state, pending: pendingCount(state, items.length) }, items };
+}
+
 /**
  * The outbound send gate every local bus write, claim and send passes
  * through — `localWriteGate`/`localBusHold`'s two inspections: the
@@ -6460,6 +6621,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const leaderReplies = await leaderReplyItems(options.readLeaderReplies ?? readLeaderRepliesLedger, options, now);
   const coordination = coordinationItems(options.readFleetCoordination ?? readFleetCoordinationPending);
   const claimDrift = claimDriftItems(options.readClaimDrift ?? readClaimStoreDrift, options);
+  const claimNotices = await claimNoticeItems(options.readClaimNotices ?? readClaimNoticesDefault, options);
   const sendGate = sendGateItems(options.readKillSwitch ?? readKillSwitch, options.probePause ?? probePauseState);
   const routerQueue = await routerQueueItems(options.readRouterQueue ?? readRouterQueueSource, options);
   const jobsStuck = await jobsStuckItems(options.readJobsStuck ?? readJobsStuckSource, options);
@@ -6511,6 +6673,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'leader-replies': leaderReplies.report,
     coordination: coordination.report,
     'claim-drift': claimDrift.report,
+    'claim-notices': claimNotices.report,
     'send-gate': sendGate.report,
     'router-queue': routerQueue.report,
     'jobs-stuck': jobsStuck.report,
@@ -6524,7 +6687,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     trail: trail.report,
     'job-control': jobControl.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };
