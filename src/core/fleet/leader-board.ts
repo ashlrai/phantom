@@ -151,6 +151,26 @@ export function leaderBoardPath(runsDir: string): string {
   return join(runsDir, 'coordination', LEADER_BOARD_FILE);
 }
 
+/**
+ * Age past which a recorded board reads stale. `recordLeaderBoard` runs on
+ * every `leaderTick`, and the scheduled LaunchAgent fires every 1800 s — so
+ * an hour without a rewrite means several scheduled ticks were missed and
+ * the Leader is not ticking. The board's own metrics are trailing-hour
+ * windows, so beyond this bound even the freshest field describes closed
+ * history rather than current fleet state.
+ */
+export const LEADER_BOARD_STALE_SECONDS = 3600;
+
+/**
+ * Freshness verdict over a board's age in whole seconds. A null age — no
+ * board, or a `generatedAt` that does not parse — can never prove freshness,
+ * so it reads stale: the same cannot-prove-fresh rule the fleet replica's
+ * `stale` flag applies to its own age.
+ */
+export function leaderBoardStale(ageSeconds: number | null): boolean {
+  return ageSeconds === null || ageSeconds > LEADER_BOARD_STALE_SECONDS;
+}
+
 function defaultRunsDir(): string {
   return process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
 }
