@@ -58,7 +58,15 @@ branches found red with no live fix job (never tried, or retries
 exhausted into a hold), a MAIN_GUARDIAN_OFF switch left on and a status
 table gone stale (the same readFleetMainHealth projection phm fleet
 main-health, the runs-history route and the Verse needs-you drawer
-share) —
+share) — and Eng Ops incident files the autofix pass still owes an
+outcome on (bus/core/INCIDENT-<key>.md names folded against the whole
+ledger/incidents.jsonl outcome history through the same
+incidentOutcomeClosed predicate runAutofix's skip check applies, so an
+incident whose fixer keeps failing or whose refusal never closes lists
+once as warn autofix-incident-failed or autofix-incident-open instead of
+retrying silently every tick; incidents whose prefix owns no fixer never
+list — autofix's unknown-prefix verdict is final and the incident lane
+owns them) —
 one prioritized list whose
 items carry the deep-link commands that act on them. The bare view's --source keeps
 one source's items, --kind one item kind — the item's own classification,

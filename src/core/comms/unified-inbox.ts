@@ -1363,6 +1363,53 @@
  *               list passed off as fact), and a clean read 'healthy'
  *               with a real count. Act: `phm fleet main-health`, plus
  *               `phm fleet main-red-age` for a red repo's age detail.
+ *   autofix-incidents  Eng Ops incident files the autofix pass still
+ *               owes an outcome on — the `INCIDENT-<key>.md` names
+ *               `self_aware.py` writes under `<runsDir>/bus/core/` and
+ *               `phm autofix` works each tick through its prefix fixer
+ *               table, recording `{key,status,reason,ts}` outcomes to
+ *               `ledger/incidents.jsonl`. Until now the only readers
+ *               were the tick's own pass output — the agent had to
+ *               already run `phm autofix` — and `phm improve
+ *               discover`'s recurrence folds, which need repeated
+ *               adverse evidence before they mint work, so an incident
+ *               whose fixer keeps failing or whose refusal never
+ *               closes retried silently every tick with no item-level
+ *               surface. Each still-open incident lists once under its
+ *               own kind — warn `autofix-incident-failed` when the
+ *               latest recorded outcome is 'failed' (the fixer
+ *               attempted and failed; the pass retries every tick) and
+ *               warn `autofix-incident-open` when the latest outcome is
+ *               a retryable 'refused' (autofix declines the incident
+ *               every pass — 'no-action', 'refuse-*'), while info
+ *               `autofix-incident-open` covers the rest: never
+ *               attempted, or a release-stuck-draft 'fixed' past its
+ *               re-nudge window (autofix re-checks it on its own
+ *               throttle) — `since` the incident file's mtime,
+ *               `expiresAt` null
+ *               (each waits for a fixer outcome or an Eng Ops
+ *               withdrawal, never a guessed deadline). Incidents whose
+ *               prefix has no fixer never list — autofix's
+ *               'refused'/'unknown-prefix' verdict is final by
+ *               contract and the incident lane owns them. The open
+ *               verdict applies `incidentOutcomeClosed`, the same
+ *               predicate `runAutofix`'s skip check uses, over the
+ *               whole ledger read — a persistently failing incident
+ *               records its outcome once, so a bounded tail could
+ *               lose the closing line and misclassify exactly the
+ *               stuck rows this source exists to show. The scan stats
+ *               names only — the incident markdown body is never
+ *               opened, the writer's own invariant — and reads
+ *               `incidents.jsonl` whole through `readStableRegularFile`
+ *               under the ledger dir. A verified-absent `bus/core` dir
+ *               is 'missing', an unsafe or unlistable one
+ *               'unavailable' (the pending set unknown, never an empty
+ *               list passed off as fact), a missing ledger a
+ *               verified-empty outcome history — every incident then
+ *               lists as never attempted — an unreadable or oversized
+ *               one 'unavailable', and off-contract filenames or
+ *               damaged ledger rows 'degraded' with the proven
+ *               incidents as a floor. Act: `phm autofix --json`.
  *
  * Ordering is the same deterministic contract the Needs-you surfaces use
  * (decide/needs-you.ts): severity band first, then the pure priority
@@ -1465,6 +1512,11 @@ import { readChannelHealth } from '../fleet/channel-health.js';
 import { readTelegramHealth, telegramEnabled } from '../integrations/telegram.js';
 import { readAppsRecoveryInvocations } from '../fleet/apps-recovery-invocations.js';
 import { appsRecoveryVerdict } from '../fleet/apps-recovery-verdict.js';
+import {
+  incidentDir, incidentOutcomeClosed, incidentsLedgerPath, parseIncidentFilename,
+  readIncidentStatusesDetailed, terminalIncident,
+} from '../autofix/incidents.js';
+import { DEFAULT_STUCK_MIN, type IncidentStatusLine } from '../autofix/types.js';
 import { isAgentId } from '../fleet/forum/canon.js';
 import { pendingForumPosts, unansweredForumMentions, unansweredReviewRequests, type ForumMentionAwaiting } from '../fleet/forum/pending.js';
 import { readState as readForumState } from '../fleet/forum/store.js';
@@ -1501,7 +1553,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked',
   'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
-  'job-control', 'fleet-live', 'fleet-held', 'main-health',
+  'job-control', 'fleet-live', 'fleet-held', 'main-health', 'autofix-incidents',
 ] as const;
 export type UnifiedInboxSource = (typeof UNIFIED_INBOX_SOURCES)[number];
 export const isUnifiedInboxSource = (value: string): value is UnifiedInboxSource =>
@@ -1524,7 +1576,9 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * waiting/stale split plus one `parked-group` item per non-dependency
  * parked reason and lane, the `fleet-held` source into the fold's four
  * not-running classes, the `main-health` source into its red-main,
- * guardian-off and guardian-stale verdicts, and `forum-mention` is shared by two sources —
+ * guardian-off and guardian-stale verdicts, the `autofix-incidents`
+ * source into its failed-outcome and still-open split, and
+ * `forum-mention` is shared by two sources —
  * the `bus` source's live `forum.mention` wake and the `forum` source's
  * durable unanswered-mention post — so `kind` is the finer classification
  * `--kind` filters on. */
@@ -1550,6 +1604,7 @@ export const UNIFIED_INBOX_KINDS = [
   'owner-hold', 'quarantine', 'revert', 'owner-lane-pr',
   'held-launch', 'idle-lane', 'launched-no-finish', 'finished-no-publish',
   'main-red', 'main-guardian-off', 'main-guardian-stale',
+  'autofix-incident-failed', 'autofix-incident-open',
 ] as const;
 export type UnifiedInboxKind = (typeof UNIFIED_INBOX_KINDS)[number];
 export const isUnifiedInboxKind = (value: string): value is UnifiedInboxKind =>
@@ -1896,6 +1951,55 @@ export interface FleetHeldSourceRead {
  * partially-known read may list. */
 export type MainHealthSourceRead = FleetMainHealthV1;
 
+/** One Eng Ops incident file still owed an autofix outcome — an
+ * `INCIDENT-<key>.md` under `<runsDir>/bus/core/` whose latest recorded
+ * `{key,status,reason,ts}` ledger outcome does not close it under
+ * `incidentOutcomeClosed`, the same predicate `runAutofix`'s skip check
+ * applies. Incidents whose prefix selects no fixer never reach this
+ * list — autofix's 'refused'/'unknown-prefix' verdict is final by
+ * contract. */
+export interface AutofixIncidentPending {
+  /** The incident key parsed from the filename (the writer's
+   * `^[a-z0-9._-]{1,96}$` shape) — the item's ref. */
+  readonly key: string;
+  /** The fixer id the prefix table selects ('release-stuck-draft',
+   * 'launchd-crashloop', 'stuck-lane', 'outside-load', 'autorun-hold'). */
+  readonly fixer: string;
+  /** Basename of the incident file (`INCIDENT-<key>.md`). */
+  readonly file: string;
+  /** The incident file's mtime in ms — when Eng Ops last wrote it. A
+   * file whose stat fails never reaches this list (the scan counts it
+   * skipped), so a listed row always carries a real stamp. */
+  readonly mtimeMs: number;
+  /** The latest recorded outcome for the key — any status, 'failed'
+   * included, since `terminalIncident`'s non-failed fold is what the
+   * closed check reads; null when the ledger holds no row for the key
+   * (never attempted). */
+  readonly last: IncidentStatusLine | null;
+  /** Recorded outcome rows for the key across the whole ledger. */
+  readonly outcomes: number;
+}
+
+/** The resolved autofix-incidents read: the `bus/core` incident-file
+ * scan folded against the whole `ledger/incidents.jsonl` outcome
+ * history, mapped onto the unified source states — 'missing' a
+ * verified-absent `bus/core` dir (no incident file can exist),
+ * 'unavailable' an unsafe or unlistable dir, an unreadable or
+ * oversized ledger, or a ledger dir that cannot be inspected (no
+ * incident's open state is then proven — pending stays null, never an
+ * empty list passed off as fact), 'degraded' a scan that skipped
+ * off-contract files or damaged ledger rows (the listed incidents are
+ * a floor), 'healthy' the full read. `incidents` holds only the
+ * proven-open rows — fixer-owned prefixes whose latest outcome does
+ * not close them — and stays empty whenever the state is 'missing'/
+ * 'unavailable'. `skipped` counts the files and ledger rows the scan
+ * could not use. */
+export interface AutofixIncidentsSourceRead {
+  state: UnifiedInboxSourceState;
+  incidents: readonly AutofixIncidentPending[];
+  skipped: number;
+}
+
 /** The resolved shared-board read: `BusBoard.pendingAll`'s fleet-wide digest
  * when the store could be read — 'missing' is a verified-empty board (no
  * `state.json` ever written), 'unavailable' an unreadable one, never an
@@ -2159,6 +2263,13 @@ export interface UnifiedInboxOptions {
    * the Verse needs-you drawer share, so the surfaces can never
    * disagree. */
   readMainHealth?: (options: { runsDir?: string; now?: () => number }) => Promise<MainHealthSourceRead>;
+  /** Autofix-incidents seam; default scans `<runsDir>/bus/core/` and
+   * `ledger/incidents.jsonl` through `readAutofixIncidentsSource` — the
+   * same incident files and outcome ledger `phm autofix` works each
+   * tick, folded by the same `incidentOutcomeClosed` predicate its
+   * skip check applies, so this source and the pass can never disagree
+   * on which incidents are still open. */
+  readAutofixIncidents?: (options: { runsDir?: string; now?: () => number }) => AutofixIncidentsSourceRead;
   /** Channel-health seam; default reads `readChannelHealth` — the same
    * slack/imessage bridge projection `phm fleet channel-health` and
    * `phm channels` serve. */
@@ -6682,6 +6793,198 @@ function readAppsRecoverySource(options: { runsDir?: string; now?: () => number 
   return readAppsRecoveryInvocations(dir);
 }
 
+/** Incident-file scan bound — `bus/core` holds a handful of live
+ * `INCIDENT-*` files (Eng Ops files one per open detector condition), so
+ * this cap only trips on a foreign or damaged store. */
+const AUTOFIX_INCIDENT_MAX_FILES = 1024;
+/** The incidents-ledger read bound. Autofix outcome rows dedup on repeat
+ * results (`runAutofix` records a status line only when it differs from
+ * the key's previous one), so a persistently stuck incident's last row
+ * can be arbitrarily old — the open fold needs the WHOLE history to find
+ * each key's latest non-failed outcome, and a cut tail could lose the
+ * closing line and misclassify exactly the stuck rows this source exists
+ * to show. 32 MiB is far past any plausible append-only ledger; beyond it
+ * the read is 'unavailable', never a partial fold passed off as the
+ * outcome history. */
+const AUTOFIX_INCIDENTS_LEDGER_MAX_BYTES = 32 * 1024 * 1024;
+
+/** The private-store gate every bounded record read here shares (the
+ * same check `readCosDeliverySource` applies): a symlinked,
+ * non-directory, other-writable or foreign-owned store fails it, so its
+ * contents are untrusted — 'unavailable', never a partial list. */
+const autofixStoreDirSafe = (stat: { isSymbolicLink(): boolean; isDirectory(): boolean; mode: number; uid: number }): boolean =>
+  !stat.isSymbolicLink() && stat.isDirectory() &&
+  (process.platform === 'win32' || (stat.mode & 0o022) === 0) &&
+  (process.getuid === undefined || stat.uid === process.getuid());
+
+/**
+ * The real autofix-incidents read: a bounded, read-only scan of the
+ * runs dir's `bus/core/` for `INCIDENT-<key>.md` files — the same names
+ * `self_aware.py` files and `runAutofix` works each tick — folded against
+ * the whole `ledger/incidents.jsonl` outcome history through
+ * `readIncidentStatusesDetailed`/`terminalIncident`/`incidentOutcomeClosed`,
+ * the exact predicate the pass's skip check applies, so this source and
+ * `phm autofix` can never disagree on which incidents are still open.
+ * Only fixer-owned prefixes reach the fold — `parseIncidentFilename`'s
+ * unknown-prefix rejection is recognized and excluded (autofix's
+ * 'refused'/'unknown-prefix' verdict is final by contract; the incident
+ * lane owns those keys). The scan stats names only — the incident
+ * markdown body is never opened, the writer's own invariant — and reads
+ * the ledger whole through `readStableRegularFile` under the ledger dir
+ * so a damaged row counts as skipped coverage, never a guessed outcome.
+ * A verified-absent `bus/core` dir is 'missing' (no incident file was
+ * ever filed); an unsafe or unlistable dir, an uninspectable ledger dir,
+ * or an unreadable/oversized ledger 'unavailable' — no incident's open
+ * state is then proven, so pending stays null rather than an empty list
+ * passed off as fact; a missing ledger is a verified-empty outcome
+ * history (every incident then lists as never attempted); off-contract
+ * filenames, unstat-able files and damaged ledger rows report 'degraded'
+ * with the proven incidents as a floor. The read never writes and takes
+ * no lock.
+ */
+function readAutofixIncidentsSource(options: { runsDir?: string; now?: () => number }): AutofixIncidentsSourceRead {
+  const empty = { incidents: [] as AutofixIncidentPending[], skipped: 0 };
+  const runsDir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = incidentDir(runsDir);
+  let dirStat;
+  try { dirStat = lstatSync(dir); }
+  catch (error) {
+    return { state: (error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'missing' : 'unavailable', ...empty };
+  }
+  if (!autofixStoreDirSafe(dirStat)) return { state: 'unavailable', ...empty };
+  let names: string[];
+  try { names = readdirSync(dir); }
+  catch { return { state: 'unavailable', ...empty }; }
+
+  // The outcome history: a missing ledger dir or file is a verified-empty
+  // history — every incident is then never-attempted and lists open. An
+  // uninspectable dir or an unreadable/oversized file leaves every open
+  // verdict unproven, so the whole read is 'unavailable'.
+  const ledgerDir = join(runsDir, 'ledger');
+  let statusLines: IncidentStatusLine[] = [];
+  let ledgerSkipped = 0;
+  let ledgerStat;
+  try { ledgerStat = lstatSync(ledgerDir); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException | null)?.code !== 'ENOENT') return { state: 'unavailable', ...empty };
+  }
+  if (ledgerStat !== undefined) {
+    if (!autofixStoreDirSafe(ledgerStat)) return { state: 'unavailable', ...empty };
+    // A missing ledger file is a verified-empty outcome history; any
+    // other lstat failure leaves every open verdict unproven.
+    let fileStat;
+    try { fileStat = lstatSync(incidentsLedgerPath(runsDir)); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code !== 'ENOENT') return { state: 'unavailable', ...empty };
+      fileStat = undefined;
+    }
+    if (fileStat !== undefined) {
+      if (!fileStat.isFile() || fileStat.isSymbolicLink()) return { state: 'unavailable', ...empty };
+      const read = readStableRegularFile(incidentsLedgerPath(runsDir), {
+        anchorPath: ledgerDir,
+        maxFileBytes: AUTOFIX_INCIDENTS_LEDGER_MAX_BYTES,
+        remainingBytes: AUTOFIX_INCIDENTS_LEDGER_MAX_BYTES,
+      });
+      if (!read.ok) return { state: 'unavailable', ...empty };
+      const folded = readIncidentStatusesDetailed(read.text);
+      statusLines = folded.lines;
+      ledgerSkipped = folded.skipped;
+    }
+  }
+
+  const byKey = new Map<string, IncidentStatusLine[]>();
+  for (const line of statusLines) {
+    const rows = byKey.get(line.key);
+    if (rows === undefined) byKey.set(line.key, [line]);
+    else rows.push(line);
+  }
+
+  const nowMs = (options.now ?? Date.now)();
+  const stuckMs = DEFAULT_STUCK_MIN * 60_000;
+  const incidents: AutofixIncidentPending[] = [];
+  let skipped = ledgerSkipped;
+  let truncated = false;
+  let seen = 0;
+  for (const name of names.filter(n => n.startsWith('INCIDENT-')).sort()) {
+    const parsed = parseIncidentFilename(name);
+    // A malformed INCIDENT-* name is off-contract coverage; an
+    // unknown-prefix key is recognized but owns no fixer — autofix's
+    // 'refused'/'unknown-prefix' verdict is final and the incident lane
+    // owns it, so neither counts as a skipped file.
+    if (parsed === null) { skipped += 1; continue; }
+    if (!('fixer' in parsed)) continue;
+    if (seen >= AUTOFIX_INCIDENT_MAX_FILES) { truncated = true; break; }
+    seen += 1;
+    let fileStat;
+    try { fileStat = lstatSync(join(dir, name)); }
+    catch { skipped += 1; continue; }
+    if (!fileStat.isFile() || fileStat.isSymbolicLink()) { skipped += 1; continue; }
+    const rows = byKey.get(parsed.key) ?? [];
+    const terminal = terminalIncident(rows, parsed.key);
+    if (terminal !== null && incidentOutcomeClosed(terminal, nowMs, stuckMs, parsed.fixer)) continue;
+    incidents.push({
+      key: parsed.key,
+      fixer: parsed.fixer,
+      file: name,
+      mtimeMs: fileStat.mtimeMs,
+      last: rows.length === 0 ? null : rows[rows.length - 1]!,
+      outcomes: rows.length,
+    });
+  }
+  return { state: skipped > 0 || truncated ? 'degraded' : 'healthy', incidents, skipped };
+}
+
+/**
+ * Eng Ops incident files the autofix pass still owes an outcome on —
+ * `<runsDir>/bus/core/INCIDENT-<key>.md` names folded against the whole
+ * `ledger/incidents.jsonl` outcome history through `readAutofixIncidentsSource`,
+ * so this source and `phm autofix`'s own skip check can never disagree on
+ * which incidents are open. Until now an incident whose fixer kept
+ * failing — or whose refusal never reached a closing reason — retried
+ * silently every tick: the pass prints only its current-run lines, and
+ * `phm improve discover` needs repeated adverse evidence before it mints
+ * work, so the stuck set had no item-level surface. Each open incident
+ * lists once: warn `autofix-incident-failed` when the latest recorded
+ * outcome is 'failed', warn `autofix-incident-open` when it is a
+ * retryable 'refused' (autofix declines the incident every pass), info
+ * `autofix-incident-open` when none exists or a release-stuck-draft
+ * 'fixed' has aged past its re-nudge window. `since` is the incident
+ * file's mtime — when Eng Ops last wrote it — `expiresAt` null: each
+ * waits for a fixer outcome or an Eng Ops withdrawal, never a guessed
+ * deadline. No item names a job and none is Mason-blocking; the act is
+ * the pass's own dry-run report.
+ */
+function autofixIncidentItems(read: NonNullable<UnifiedInboxOptions['readAutofixIncidents']>,
+  options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let result: AutofixIncidentsSourceRead;
+  try { result = read({ runsDir: dir, now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
+  for (const incident of result.incidents) {
+    const last = incident.last;
+    const failed = last?.status === 'failed';
+    const retryableRefusal = !failed && last?.status === 'refused';
+    const outcome = last === null ? 'no recorded outcome'
+      : `last ${last.status}/${last.reason} at ${last.ts}`;
+    items.push({
+      id: `autofix-incidents:${incident.key}`,
+      source: 'autofix-incidents',
+      kind: failed ? 'autofix-incident-failed' : 'autofix-incident-open',
+      severity: failed || retryableRefusal ? 'warn' : 'info',
+      blocking: false,
+      title: oneLine(`${failed ? 'Autofix fix failing' : 'Autofix incident open'}: ${incident.key}`, TITLE_MAX),
+      detail: oneLine(`fixer ${incident.fixer} · ${outcome} · ${incident.outcomes} recorded outcome${incident.outcomes === 1 ? '' : 's'}`, DETAIL_MAX) || null,
+      since: iso(incident.mtimeMs),
+      expiresAt: null,
+      act: ['phm autofix --json'],
+    });
+  }
+  return { report: { state: result.state, pending: pendingCount(result.state, items.length) }, items };
+}
+
 /** Display label and deep links per channel-health leg; telegram's acts differ because its diagnostic is `phm comms health`, not `phm fleet channel-health`. */
 const channelHealthPresentation = (channel: string): { label: string; acts: readonly string[] } =>
   channel === 'slack'
@@ -7537,6 +7840,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const fleetLive = await fleetLiveItems(options.readFleetLive ?? readFleetLiveSource, options);
   const fleetHeld = await fleetHeldItems(options.readFleetHeld ?? readFleetHeldSource, options);
   const mainHealth = await mainHealthItems(options.readMainHealth ?? readFleetMainHealth, options);
+  const autofixIncidents = autofixIncidentItems(options.readAutofixIncidents ?? readAutofixIncidentsSource, options);
 
   const sources: UnifiedInbox['sources'] = {
     'needs-you': needs.report,
@@ -7596,8 +7900,9 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'fleet-live': fleetLive.report,
     'fleet-held': fleetHeld.report,
     'main-health': mainHealth.report,
+    'autofix-incidents': autofixIncidents.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };
