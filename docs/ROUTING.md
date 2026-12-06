@@ -1963,6 +1963,63 @@ block covers the whole retained window, not just the `--limit` page,
 renders one `identity_kind=`/`identity=` text line per cell before
 the outcome rows, and stays empty when no recorded identity value
 repeated inside the window.
+The report's `handoffs` block is the same rollup for the fleet's
+recorded session-handoff advisories: `foldHandoffOutcomes`
+(`src/core/router/handoff-outcomes.ts`) tallies every
+retained-window outcome per recorded (trigger, lane, target)
+triple — an outcome joins a cell when `handoff_trigger` is
+non-null, the fold's marker that a recognized
+`session_handoff_advisory` row (`session-failover.v1`, the
+contrib/mac/session_handoff.py producer mirrored in the fold)
+stands as the job's newest advisory. The two recorded triggers
+cover the provider-wall family the `provider_walls` block's
+confirmed holds only partially see: `rate-limit`, the
+once-per-attempt jobs.jsonl receipt the usage-limit wall scan
+appends when a finished run's log tail matched a provider
+usage-limit pattern and the run produced no work — `lane` names
+the lane whose run died and `target` is always null, the packet
+itself validating repo, capabilities and claims on resume; and
+`quota-exhausted`, the work-market.jsonl receipt dispatchd
+re-records every tick a waiting job's standing lane measures zero
+quota — `lane` names the zero-quota lane and `target` carries the
+market's `chosen_lane` for that tick. Each cell reports jobs,
+resolved, held and reverted merges, the held-merge rate, CI
+first-pass rate, mean `cost_usd` and mean `wall_s` figures, the
+recorded empty-finish verdict and the advisory-target fidelity
+counts `landed`/`diverged` — outcomes whose standing claim lane
+equals the cell's recorded target versus recorded a different
+lane, both zero when the advisory recorded no target (a
+rate-limit advisory makes no routing decision) and for members
+whose lane stayed unrecorded. This is the per-advisory outcome
+verdict no other surface shows: the per-job `handoff_*=` labels
+answer one job at a time, the weight fold's `handoff_known`/
+`handoff_triggers` tallies triggers only as per-group diagnostics
+and `unknown_handoffs`/`unknown_handoff_triggers` count advisories
+inside its unknown-outcome cohort — a `rate-limit` verdict
+counting there because it explains a missing merge verdict — the
+session-failover backlog turns recurring advisories into queue
+items without joining outcomes, and the sibling `provider_walls`
+block covers the later confirmed `autobackoff_hold` verdicts, a
+different receipt — so which recorded handoffs precede held
+merges and first-pass CI, which precede work that never resolves
+or still finishes empty, and whether the market's recorded
+reroute targets are where advised jobs actually ran had no
+aggregate answer. The advisory is attempt or wait-tick evidence,
+not a launch or terminal verdict: a job that recovered and merged
+still tallies, so `merge_rate` is the advised cohort's realized
+yield, correlation never a causal claim; a market-side advisory
+supersedes the jobs-ledger triple only when its recorded `ts` is
+strictly newer, so the standing triple is whichever ledger's
+newest recognized receipt wrote it. Cells key on the recorded
+triple verbatim with null halves included — a quota-exhausted row
+whose target stayed unrecorded (the market itself routed
+nowhere) reads the null half honestly — sort by jobs descending
+then trigger then lane then target with null halves first, and
+cap at `HANDOFF_OUTCOMES_MAX_CELLS` (64); the block covers the
+whole retained window, not just the `--limit` page, renders one
+`handoff_trigger=`/`handoff_lane=`/`handoff_target=` text line per
+cell before the outcome rows, and stays empty when no retained
+outcome's standing advisory recorded a handoff verdict.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
