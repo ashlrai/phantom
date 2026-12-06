@@ -208,8 +208,11 @@ describe('router outcomes diff_sizes block', () => {
       'diff_band=lines_100_499 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known) diff_files_mean=2 (1 known)',
       'diff_band=unmeasured jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown diff_files_mean=4 (1 known)',
     ]);
-    // Diff-size lines precede the per-job outcome rows.
-    expect(lines[lines.indexOf(blockLines[1]!) + 1]).toContain('merged=');
+    // Diff-size lines precede the per-job outcome rows; the
+    // merge_signals and wall_times blocks may render
+    // between them and the rows.
+    const afterBands = lines.slice(lines.indexOf(blockLines[1]!) + 1);
+    expect(afterBands.some((l) => l.includes('merged='))).toBe(true);
   });
 
   it('stays empty when no retained outcome recorded a diff measurement', () => {

@@ -204,11 +204,13 @@ describe('router outcomes repos block', () => {
       'repo=phantom jobs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=0.5 (2 known) cost_usd_mean=1.75 wall_s_mean=450 empty=0.5 (2 known)',
       'repo=lexicon jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown',
     ]);
-    // Repo lines precede the per-job outcome rows and follow the tier lines.
+    // Repo lines precede the per-job outcome rows and follow the tier lines;
+    // the merge_signals and wall_times blocks may render between them and the rows.
     const tierLines = lines.filter((l) => l.startsWith('tier='));
     expect(lines.indexOf(repoLines[0]!)).toBeGreaterThan(lines.indexOf(tierLines[tierLines.length - 1] ?? ''));
     expect(lines[lines.indexOf(repoLines[0]!) + 1]).toBe(repoLines[1]);
-    expect(lines[lines.indexOf(repoLines[1]!) + 1]).toContain('merged=');
+    const afterRepos = lines.slice(lines.indexOf(repoLines[1]!) + 1);
+    expect(afterRepos.some((l) => l.includes('merged='))).toBe(true);
     // Repo summary lines are the only lines starting with 'repo=' (outcome rows lead with the job id and print repo= mid-line).
     expect(lines.filter((l) => l.startsWith('repo='))).toHaveLength(2);
   });

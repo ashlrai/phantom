@@ -209,8 +209,10 @@ describe('router outcomes defers block', () => {
       'defer_reason=duplicate-request jobs=1 covered=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known)',
       'defer_reason=recut-in-flight jobs=1 covered=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown',
     ]);
-    // Defer lines precede the per-job outcome rows.
-    expect(lines[lines.indexOf(deferLines[1]!) + 1]).toContain('merged=');
+    // Defer lines precede the per-job outcome rows; the merge_signals and wall_times
+    // blocks may render between them and the rows.
+    const afterDefers = lines.slice(lines.indexOf(deferLines[1]!) + 1);
+    expect(afterDefers.some((l) => l.includes('merged='))).toBe(true);
     // The per-job line carries the folded hold labels.
     expect(lines.find((l) => l.startsWith('A '))).toContain('deferred=true defer_reason=duplicate-request defer_repeat_of=J0');
     expect(lines.find((l) => l.startsWith('C '))).toContain('deferred=false defer_reason=unknown defer_repeat_of=unknown');

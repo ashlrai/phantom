@@ -274,8 +274,10 @@ describe('router outcomes launch_failures block', () => {
       'reason=authentication jobs=1 gave_up=1 retried=0 permanent=1 retryable=0 attempt_mean=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown',
       'reason=provider_unavailable jobs=1 gave_up=0 retried=1 permanent=0 retryable=1 attempt_mean=2 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known)',
     ]);
-    // Failure lines precede the per-job outcome rows.
-    expect(lines[lines.indexOf(failureLines[1]!) + 1]).toContain('merged=');
+    // Failure lines precede the per-job outcome rows; the merge_signals and wall_times
+    // blocks may render between them and the rows.
+    const afterFailures = lines.slice(lines.indexOf(failureLines[1]!) + 1);
+    expect(afterFailures.some((l) => l.includes('merged='))).toBe(true);
     // The per-job line carries the folded receipt labels.
     expect(lines.find((l) => l.startsWith('A '))).toContain('launch_fail_reason=provider_unavailable launch_fail_class=retryable launch_fail_action=retry launch_fail_attempt=2');
     expect(lines.find((l) => l.startsWith('B '))).toContain('launch_fail_reason=authentication launch_fail_class=permanent launch_fail_action=give_up launch_fail_attempt=1');
