@@ -2421,6 +2421,54 @@ describe('readUnifiedInbox comms requests', () => {
     expect(inbox.sources.requests).toEqual({ state: 'healthy', pending: 0 });
   });
 
+  it('lists an expired request Mason never received as comms-request-undelivered', async () => {
+    const expiredAt = new Date(now - 2 * 3_600_000).toISOString();
+    const report = req({ id: 'req-dead', type: 'report', kind: 'fleet-digest', status: 'expired',
+      sentAt: undefined, options: [], expiredAt, expiredReason: 'send failed 3 times',
+      createdAt: new Date(now - 30 * 3_600_000).toISOString() });
+    const question = req({ id: 'req-dead-q', type: 'question', kind: 'leader-question', status: 'expired',
+      sentAt: undefined, expiredAt: new Date(now - 3_600_000).toISOString(),
+      createdAt: new Date(now - 50 * 3_600_000).toISOString() });
+    const inbox = await readReq(() => available([report, question]));
+    const items = inbox.items.filter(i => i.source === 'requests');
+    expect(items.map(i => i.id).sort()).toEqual(['requests:req-dead', 'requests:req-dead-q']);
+    const reportItem = items.find(i => i.id === 'requests:req-dead')!;
+    expect(reportItem).toMatchObject({
+      kind: 'comms-request-undelivered', severity: 'warn', blocking: false,
+      since: expiredAt, expiresAt: new Date(Date.parse(expiredAt) + 7 * 24 * 3_600_000).toISOString(),
+    });
+    expect(reportItem.detail).toContain('send failed 3 times');
+    expect(reportItem.detail).toContain('never delivered');
+    expect(reportItem.act[0]).toBe('phm comms requests --status expired --id req-dead --json');
+    const questionItem = items.find(i => i.id === 'requests:req-dead-q')!;
+    expect(questionItem).toMatchObject({ kind: 'comms-request-undelivered', severity: 'high', blocking: false });
+    expect(questionItem.detail).toContain('expired while queued');
+    expect(inbox.sources.requests).toEqual({ state: 'healthy', pending: 2 });
+  });
+
+  it('never lists an expired request that was delivered, a migration retirement, or one outside the freshness window', async () => {
+    const delivered = req({ id: 'req-sent-exp', status: 'expired',
+      expiredAt: new Date(now - 3_600_000).toISOString() });
+    const migrated = req({ id: 'req-mig', status: 'expired', sentAt: undefined,
+      expiredAt: new Date(now - 3_600_000).toISOString(), expiredReason: 'migration: legacy Strategist briefing retired (3.14)' });
+    const ancient = req({ id: 'req-old', status: 'expired', sentAt: undefined,
+      expiredAt: new Date(now - 8 * 24 * 3_600_000).toISOString() });
+    const noStamp = req({ id: 'req-nostamp', status: 'expired', sentAt: undefined, expiredAt: undefined });
+    const inbox = await readReq(() => available([delivered, migrated, ancient, noStamp]));
+    expect(inbox.items.filter(i => i.source === 'requests')).toHaveLength(0);
+    expect(inbox.sources.requests).toEqual({ state: 'healthy', pending: 0 });
+  });
+
+  it('counts live and undelivered-expired requests together in the source pending total', async () => {
+    const live = req({ id: 'req-live' });
+    const dead = req({ id: 'req-dead2', type: 'report', status: 'expired', sentAt: undefined,
+      options: [], expiredAt: new Date(now - 3_600_000).toISOString(), expiredReason: 'send failed 3 times' });
+    const inbox = await readReq(() => available([live, dead]));
+    expect(inbox.sources.requests).toEqual({ state: 'healthy', pending: 2 });
+    expect(inbox.items.filter(i => i.source === 'requests').map(i => i.id).sort())
+      .toEqual(['requests:req-dead2', 'requests:req-live']);
+  });
+
   it('reports degraded when the store read was windowed — items found still list', async () => {
     const inbox = await readReq(() => ({ status: 'available', requests: [req()], windowed: true }));
     expect(inbox.sources.requests).toEqual({ state: 'degraded', pending: 1 });

@@ -510,12 +510,27 @@
  *               status` counts): a sent one is the single outstanding slot
  *               Mason's numbered reply or button tap resolves, a pending
  *               one is queued behind it. Informational reports never await
- *               a reply and never list. `expiresAt` is the real TTL deadline
- *               `expireStaleRequests` applies — never invented. The store
- *               read covers only the newest STORE_READ_BYTES tail, so a
- *               `windowed` read reports 'degraded' with the items it did
- *               find — pending stays the observed floor, never a complete
- *               count passed off as fact.
+ *               a reply and never list while live. `expiresAt` is the real
+ *               TTL deadline `expireStaleRequests` applies — never
+ *               invented. The store read covers only the newest
+ *               STORE_READ_BYTES tail, so a `windowed` read reports
+ *               'degraded' with the items it did find — pending stays the
+ *               observed floor, never a complete count passed off as fact.
+ *               The same source also lists `comms-request-undelivered`
+ *               items: expired requests that provably never reached Mason —
+ *               `status` 'expired' with no `sentAt` (only `markSent` and
+ *               `markReportDelivered` stamp it, and both run only after the
+ *               transport accepted the message), excluding `migration:`
+ *               designed retirements, inside a seven-day freshness window
+ *               on `expiredAt` — a report the transport rejected
+ *               (`send failed N times`) or a question that aged out still
+ *               queued otherwise vanishes from every surface, since the
+ *               live lists stop at 'pending'/'sent' and the improve
+ *               backlog only catches the pattern once it recurs across
+ *               days. `since` is the recorded `expiredAt`, `expiresAt` the
+ *               end of the same freshness window, and severity follows the
+ *               request type — a question or approval Mason never saw is
+ *               worse than a missed report.
  *   email-outbox  `.reply.eml` artifacts the email send pass marked `stuck`
  *               in the reply outbox (`<runsDir>/queue/email-drop.json` →
  *               `outboxDir`, else the sibling of `inboxDir`) — interrupted
@@ -1413,7 +1428,7 @@ import { fixedOwnerConfigDir, fixedOwnerRunsDir } from './owner-channel.js';
 import { readOwnerPairPending, type OwnerPairPendingRead } from './owner-pair-pending.js';
 import { readInboxAcks, type InboxAcksRead } from '../fleet/inbox-acks-read.js';
 import { inboxEntryMs } from '../fleet/inbox-ack-match.js';
-import { commsRequestAgeStartMs, commsRequestTtlMs, DEFAULT_REQUEST_TTL_HOURS, readCommsRequests, type CommsRequestsRead } from './requests.js';
+import { commsRequestAgeStartMs, commsRequestTtlMs, DEFAULT_REQUEST_TTL_HOURS, readCommsRequests, type CommsRequest, type CommsRequestsRead } from './requests.js';
 import { probePauseState, type PauseProbe } from './pause.js';
 import { readAgentConversations, plainAge, type AgentConversations } from '../fleet/agent-conversations.js';
 import { readSlackJournal, type SlackJournalRead, type SlackObservation } from '../agents/slack-journal.js';
@@ -1533,7 +1548,7 @@ export const UNIFIED_INBOX_KINDS = [
   'owner-reply-undelivered', 'owner-mirror-pending', 'owner-pair-waiting', 'channel-mirror-pending', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
   'agent-thread', 'wake-hint', 'seat-handoff', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'org-membership', 'subagent-plan', 'gmail-over-target',
-  'linkedin-message', 'comms-request', 'email-inbound', 'email-stuck', 'team-approval',
+  'linkedin-message', 'comms-request', 'comms-request-undelivered', 'email-inbound', 'email-stuck', 'team-approval',
   'inbox-proposal', 'slack-request', 'slack-send-unconfirmed', 'leader-message-undelivered',
   'leader-request', 'leader-request-incomplete', 'leader-reply-unconfirmed', 'leader-digest-unconfirmed',
   'leader-reply-failed', 'leader-reply-orphaned',
@@ -4856,6 +4871,75 @@ function requestTtlMs(): number {
   catch { return DEFAULT_REQUEST_TTL_HOURS * 3_600_000; }
 }
 
+/**
+ * Freshness bound for expired requests that provably never reached Mason:
+ * the same seven-day evidence window the improve backlog's comms-requests
+ * fold anchors on (`COMMS_REQUESTS_WINDOW_MS`). An older expiry is history —
+ * a digest or question from weeks ago is stale news, not pending work — so
+ * it stops listing rather than passing a dead request off as live attention.
+ */
+const REQUEST_UNDELIVERED_WINDOW_MS = 7 * 24 * 3_600_000;
+/** Future-skew allowance on a recorded `expiredAt`, the same tolerance the sibling folds keep. */
+const REQUEST_UNDELIVERED_SKEW_MS = 60_000;
+
+/**
+ * Expired requests Mason provably never received, as inbox items. The
+ * delivery proof is the row's own `sentAt`: only `markSent` and
+ * `markReportDelivered` stamp it and both run strictly after the transport
+ * accepted the message, so an `expired` row without one was still `pending`
+ * when it died — a report `noteSendFailure` retired after repeated transport
+ * rejections (`send failed N times`) or a question/approval `expireStaleRequests`
+ * aged out while queued. `migration:` expiredReasons are designed one-time
+ * retirements — the same designed-traffic exclusion the improve backlog
+ * feed applies — and an expired row WITH `sentAt` was delivered and merely
+ * went unanswered, normal lifecycle that never lists. `expiredAt` must parse
+ * and land inside the freshness window: the writer always stamps it, so an
+ * unparseable one is a malformed row skipped like every other off-contract
+ * field, and an expiry older than the window is history. Severity follows
+ * the request type — a question or approval Mason never saw outranks a
+ * missed report — and nothing here is Mason-blocking: the request is
+ * terminal, so the item is awareness work, not a held slot. `since` is the
+ * recorded `expiredAt` and `expiresAt` the window's end — the same honest
+ * deadline `apps-recovery-failed` reports — never a guessed one.
+ */
+function requestUndeliveredItems(requests: readonly CommsRequest[], nowMs: number): Omit<UnifiedInboxItem, 'priority'>[] {
+  const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
+  for (const r of requests) {
+    if (r === null || typeof r !== 'object' || r.status !== 'expired' ||
+        typeof r.id !== 'string' || r.id === '' ||
+        typeof r.sentAt === 'string' ||
+        (typeof r.expiredReason === 'string' && r.expiredReason.startsWith('migration:')) ||
+        typeof r.expiredAt !== 'string') continue;
+    const expiredMs = Date.parse(r.expiredAt);
+    if (!Number.isFinite(expiredMs) ||
+        expiredMs > nowMs + REQUEST_UNDELIVERED_SKEW_MS ||
+        nowMs - expiredMs > REQUEST_UNDELIVERED_WINDOW_MS) continue;
+    const type = typeof r.type === 'string' && r.type.length > 0 ? r.type : 'request';
+    const kind = typeof r.kind === 'string' && r.kind !== '' ? r.kind : 'request';
+    const reason = typeof r.expiredReason === 'string' && r.expiredReason.trim() !== ''
+      ? oneLine(r.expiredReason, 120)
+      : 'expired while queued — never reached the send slot';
+    const text = typeof r.text === 'string' ? r.text : '';
+    items.push({
+      id: `requests:${r.id}`,
+      source: 'requests',
+      kind: 'comms-request-undelivered',
+      severity: type === 'question' || type === 'approval' ? 'high' : 'warn',
+      blocking: false,
+      title: oneLine(`Expired before delivery · ${text}`, TITLE_MAX) || `Comms ${type} ${r.id.slice(0, 8)}`,
+      detail: cap(`${type} · ${kind} · ${reason} · never delivered`, DETAIL_MAX) || null,
+      since: iso(expiredMs),
+      expiresAt: iso(expiredMs + REQUEST_UNDELIVERED_WINDOW_MS),
+      act: [
+        `phm comms requests --status expired --id ${r.id} --json`,
+        'phm comms requests --status expired --json',
+        'phm comms status',
+      ],
+    });
+  }
+  return items;
+}
+
 /** Same shape guard `inbox show` applies to proposal ids before one reaches a command line. */
 const PROPOSAL_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
 
@@ -4865,7 +4949,10 @@ const PROPOSAL_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
  * outstanding slot Mason's numbered reply or button tap resolves, so it
  * lists as a blocking warn; a `pending` one is queued behind the slot or the
  * question cooldown and lists as info. Informational `report` requests never
- * await a reply and never list, matching the dispatch split. `since` and
+ * await a reply and never list while live, matching the dispatch split —
+ * but an `expired` row with no `sentAt` provably never reached Mason, so
+ * `requestUndeliveredItems` lists those as `comms-request-undelivered`
+ * inside the freshness window. `since` and
  * `expiresAt` come from the same age-start and TTL rule
  * `expireStaleRequests` applies, so a request about to age out ranks as the
  * deadline it really is. The store read covers only the newest
@@ -4885,12 +4972,15 @@ function requestItems(read: typeof readCommsRequests, now: () => number, ttlOver
   if (result.status === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
   const state: UnifiedInboxSourceState =
     result.windowed === true || (result.skipped ?? 0) > 0 ? 'degraded' : 'healthy';
+  const nowMs = now();
   // A malformed store row must never take the whole inbox down.
   const candidates = result.requests.filter(r =>
     r !== null && typeof r === 'object' &&
     (r.type === 'question' || r.type === 'approval') && (r.status === 'pending' || r.status === 'sent'));
-  if (candidates.length === 0) return { report: { state, pending: pendingCount(state, 0) }, items: [] };
-  const nowMs = now();
+  const undelivered = requestUndeliveredItems(result.requests, nowMs);
+  if (candidates.length === 0 && undelivered.length === 0) {
+    return { report: { state, pending: pendingCount(state, 0) }, items: [] };
+  }
   const ttlMs = ttlOverride ?? requestTtlMs();
   const items = candidates.map((r): Omit<UnifiedInboxItem, 'priority'> => {
     const sent = r.status === 'sent';
@@ -4915,7 +5005,8 @@ function requestItems(read: typeof readCommsRequests, now: () => number, ttlOver
       act,
     };
   });
-  return { report: { state, pending: pendingCount(state, items.length) }, items };
+  return { report: { state, pending: pendingCount(state, items.length + undelivered.length) },
+    items: [...items, ...undelivered] };
 }
 
 /**
