@@ -1495,6 +1495,11 @@ or `full` (running equals a positive launch target), then one
 line with fleet running against the admission cap. It exits 1 when a lane is
 starved while the admission reason starts with `at_cap` — queued work parked
 because the whole fleet is full, the case `ashlr fleet trim` suggests a slot move for.
+The verdict needs a fresh `status.json`: `last_tick` must parse, not be in the
+future, and be within two minutes of now — the same freshness rule
+`ashlr fleet starved` applies. `--json` carries `statusAsOf` and `statusFresh`; a
+stale or untimestamped snapshot is still reported, flagged never live, with the
+same caveat line last, and the command exits 2.
 
 `ashlr fleet starved [--json]` reads the same file and prints only the lanes that
 still have queued work: running of launch target and queued, marked `starved` when a lane
