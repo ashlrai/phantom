@@ -899,6 +899,20 @@ export function isGoodFirstIssueItem(item: SupplyContributorItem): boolean {
   return hasGoodFirstIssueLabel(item.labels);
 }
 
+/** True when an emitted contributor item carries tracker vetting marks —
+ *  the `assigned`/`locked` booleans or a non-empty `triageHold`/
+ *  `notWorkable` list, the same check-first evidence supplyVettingMarks
+ *  reads on the candidate, re-emitted on the item itself (issue items
+ *  only: the emit gates every mark on the issue row, so checkout-local
+ *  items never flag). supplyContributorItems' flagged tier and the
+ *  command's starter-leads check share it, so an item's rank always
+ *  agrees with the marks a --json consumer sees on it: an item lands in
+ *  the flagged tier iff it carries at least one mark. */
+export function contributorItemFlagged(item: SupplyContributorItem): boolean {
+  return item.assigned === true || item.locked === true ||
+    item.triageHold !== undefined || item.notWorkable !== undefined;
+}
+
 /** The triage hold labels docs/COMMUNITY.md names for work that is "not
  *  ready yet": 'needs-info' asks the reporter for detail before triage can
  *  proceed and 'needs-triage' says nobody has triaged the report yet. Labels
@@ -960,8 +974,8 @@ export interface SupplyVettingMarks {
 }
 
 /** The vetting marks a supply candidate carries, or null when it carries
- *  none — the flag planSupply's third tier and the --lane report's
- *  `flagged` list both read. Only positive evidence flags: `assigned` and
+ *  none — the flag planSupply's third tier and both modes' report `flagged`
+ *  lists read. Only positive evidence flags: `assigned` and
  *  `locked` count on `=== true` and the label marks derive through the same
  *  canonicalization the contributor item emit applies, so a hand-built
  *  candidate with absent or unvalidated fields reads clean rather than
@@ -1059,38 +1073,55 @@ function checkoutItemUrl(ref: string): string | undefined {
  * not carry it — the item keeps its honest `ref` pointer instead.
  *
  * Items carrying the maintainer's 'good first issue' mark list first within
- * their landed tier — the label names small, well-scoped starter work,
- * which is exactly what a first-time contributor should see at the top of
- * the page. The other starter signals ('help wanted', 'agent-ready') and
- * the unlabeled checkout-local items carry no scope order, so inventing one
+ * their tier — the label names small, well-scoped starter work, which is
+ * exactly what a first-time contributor should see at the top of the page.
+ * The other starter signals ('help wanted', 'agent-ready') and the
+ * unlabeled checkout-local items carry no scope order, so inventing one
  * would be editorial: they keep scan order behind the promoted tier. Items
  * whose issue a merged pull request referenced (landedRefs) rank behind
  * every verified-clean item regardless of marks — possibly-landed work
  * never leads the page — and the starter promotion composes inside each
- * landed tier, so a landed starter never outranks clean ordinary work; the
- * per-item merged-PR caveat the command prints carries the evidence. The
- * partitions are stable and the page bound applies after ranking, so a
- * starter item that scanned past position n still makes the emitted page
- * instead of reading as absent supply, and a landed item emits last rather
- * than dropping when clean supply runs short.
+ * tier, so a landed starter never outranks clean ordinary work; the
+ * per-item merged-PR caveat the command prints carries the evidence.
+ * Tracker vetting marks rank behind both tiers, the same demotion
+ * planSupply applies to READY lines: an item carrying `assigned`, `locked`,
+ * a triage-hold or a not-workable mark may be owned, frozen, not ready or
+ * already judged unpickable — possibly-stale marks, so flagged items
+ * demote rather than drop, trailing even possibly-landed work, and a
+ * flagged+landed item lands in the flagged tier. contributorItemFlagged
+ * reads the item's own emitted marks, so an item's tier always agrees
+ * with the fields a --json consumer sees on it. The partitions are stable
+ * and the page bound applies after ranking, so a starter item that scanned
+ * past position n still makes the emitted page instead of reading as
+ * absent supply, and a flagged item emits last rather than dropping when
+ * cleaner supply runs short.
  */
 export function supplyContributorItems(candidates: SupplyCandidate[], n: number,
   options?: { checkoutItemUrls?: boolean }): SupplyContributorItem[] {
   const seenTitles = new Set<string>();
   const seenIssues = new Set<number>();
-  // Landed-work evidence splits the emitted items into two tiers, the same
-  // demotion planSupply applies to READY lines: an item whose issue a merged
-  // pull request referenced (landedRefs, set by the command's per-issue
-  // timeline check) may be partly or fully on master, so it trails every
-  // verified-clean item — the starter mark says the work is small and
-  // well-scoped, never that it is still undone. Nothing is dropped: when
-  // clean supply runs short the landed item still emits, last. Dedupe runs
-  // on the single scan-order pass above exactly as before — the tier split
-  // happens only at emit, so a landed issue and a clean checkout-local item
-  // sharing a title still collapse the local item into whichever emitted
-  // first in scan order, never listing the same work twice.
+  // Landed-work evidence and tracker vetting marks split the emitted items
+  // into three tiers, the same demotions planSupply applies to READY lines:
+  // an item whose issue a merged pull request referenced (landedRefs, set
+  // by the command's per-issue timeline check) may be partly or fully on
+  // master, so it trails every verified-clean item — the starter mark says
+  // the work is small and well-scoped, never that it is still undone — and
+  // an item carrying vetting marks (assigned, locked, a triage hold or a
+  // not-workable label) may be owned, frozen, not ready or already judged
+  // unpickable, so it trails even possibly-landed work: the marks can be
+  // stale, but they are the strongest supply doubt short of an open
+  // closing claim. contributorItemFlagged reads the item's own emitted
+  // marks — the same fields a --json consumer sees — so an item lands in
+  // the flagged tier iff it carries at least one, and a flagged+landed
+  // item lands in the flagged tier. Nothing is dropped: when cleaner
+  // supply runs short the doubtful item still emits, last. Dedupe runs on
+  // the single scan-order pass above exactly as before — the tier split
+  // happens only at emit, so a landed issue and a clean checkout-local
+  // item sharing a title still collapse the local item into whichever
+  // emitted first in scan order, never listing the same work twice.
   const cleanItems: SupplyContributorItem[] = [];
   const landedItems: SupplyContributorItem[] = [];
+  const flaggedItems: SupplyContributorItem[] = [];
   // Checkout-local blob URLs resolve on the canonical repo's default branch;
   // the command withholds them (checkoutItemUrls:false) when the checkout's
   // remotes prove the local read came from a repository that does not track
@@ -1181,16 +1212,18 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number,
       // same re-validation the activity triple gets.
       ...(reactionCount === undefined ? {} : { reactionCount }),
     };
-    (landedPrs(candidate).length > 0 ? landedItems : cleanItems).push(item);
+    (contributorItemFlagged(item) ? flaggedItems
+      : landedPrs(candidate).length > 0 ? landedItems : cleanItems).push(item);
   }
-  // Within each landed tier the maintainer's 'good first issue' mark still
-  // promotes — a landed starter leads the landed block but never outranks
-  // clean ordinary work, the same tiered composition planSupply applies.
+  // Within each tier the maintainer's 'good first issue' mark still
+  // promotes — a landed or flagged starter leads its own block but never
+  // outranks cleaner ordinary work, the same tiered composition
+  // planSupply applies.
   const tiered = (list: SupplyContributorItem[]) => [
     ...list.filter(isGoodFirstIssueItem),
     ...list.filter(item => !isGoodFirstIssueItem(item)),
   ];
-  return [...tiered(cleanItems), ...tiered(landedItems)].slice(0, Math.max(0, n));
+  return [...tiered(cleanItems), ...tiered(landedItems), ...tiered(flaggedItems)].slice(0, Math.max(0, n));
 }
 
 const GH_TIMEOUT_MS = 15_000;

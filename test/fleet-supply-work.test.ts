@@ -1865,10 +1865,11 @@ describe('fleet supply work', () => {
         checkoutElsewhere?: string; checkoutRemotes?: string[]; checkoutRemoteFix?: string;
         requested: number; emitted: number; available: number; gap: number;
         sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
-        items: { kind: string; ref: string; title: string; url?: string; excerpt?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; triageHold?: string[]; notWorkable?: string[]; authorAssociation?: string; reactionCount?: number; inFlightPrs?: number[]; claimActivity?: string; landedRefs?: number[]; mergedRefsUnknown?: boolean }[];
+        items: { kind: string; ref: string; title: string; url?: string; excerpt?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; locked?: boolean; goodFirstIssue?: true; triageHold?: string[]; notWorkable?: string[]; authorAssociation?: string; reactionCount?: number; inFlightPrs?: number[]; claimActivity?: string; landedRefs?: number[]; mergedRefsUnknown?: boolean }[];
         inFlight: { issue: number; prs: number[]; claimActivity?: string }[];
         mergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
         mergedRefsUnknown: number[];
+        flagged: { issue: number; assigned?: true; locked?: true; triageHold?: string[]; notWorkable?: string[] }[];
       } };
     };
 
@@ -2125,7 +2126,10 @@ describe('fleet supply work', () => {
         vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
         expect(await cmdFleetSupplyWork(['--contributor'], deps)).toBe(0);
         const text = out.join('\n');
-        expect(text.match(/assigned on the tracker/g)).toHaveLength(1);
+        // One indented caveat line under the marked item — the flagged
+        // demotion's footer notice names the same mark mid-sentence, so
+        // the count anchors to the per-item line's leading indent.
+        expect(text.match(/^ {2}assigned on the tracker/gm)).toHaveLength(1);
         expect(text).toContain('check the assignee and comments before starting');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
@@ -2212,9 +2216,10 @@ describe('fleet supply work', () => {
         vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
         expect(await cmdFleetSupplyWork(['--contributor'], deps)).toBe(0);
         const text = out.join('\n');
-        // One caveat line per held item, naming the hold labels; the clean
-        // issue and the checkout-local items print none.
-        expect(text.match(/triage hold:/g)).toHaveLength(2);
+        // One indented caveat line per held item — the flagged demotion's
+        // footer notice names the same marks mid-sentence, so the count
+        // anchors to the per-item lines' leading indent.
+        expect(text.match(/^ {2}triage hold:/gm)).toHaveLength(2);
         expect(text).toContain('triage hold: needs-triage — this issue may not be ready yet; check it and its latest comments before starting');
         expect(text).toContain('triage hold: needs-info, needs-triage — this issue may not be ready yet');
       } finally { rmSync(root, { recursive: true, force: true }); }
@@ -2269,9 +2274,11 @@ describe('fleet supply work', () => {
         vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
         expect(await cmdFleetSupplyWork(['--contributor'], deps)).toBe(0);
         const text = out.join('\n');
-        // One caveat line per marked item, naming the labels; the clean
-        // issue and the checkout-local items print none.
-        expect(text.match(/not workable:/g)).toHaveLength(2);
+        // One indented caveat line per marked item — the flagged demotion's
+        // footer notice names the same marks mid-sentence, so the count
+        // anchors to the per-item lines' leading indent; the clean issue
+        // and the checkout-local items print none.
+        expect(text.match(/^ {2}not workable:/gm)).toHaveLength(2);
         expect(text).toContain('not workable: wontfix — the tracker may already have judged this issue unpickable; check it and its latest comments before starting');
         expect(text).toContain('not workable: duplicate, question — the tracker may already have judged this issue unpickable');
       } finally { rmSync(root, { recursive: true, force: true }); }
@@ -2578,6 +2585,160 @@ describe('fleet supply work', () => {
         expect(report.mergedRefs).toEqual([{ issue: 7001, prs: [9001] }]);
         expect(report.mergedRefsUnknown).toEqual([]);
         expect(report.sources.timelines).toEqual({ status: 'ok', count: 3 });
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('ranks tracker-flagged issues behind clean and landed supply, flagged+landed last', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // The same vetting demotion --lane applies to READY lines: an issue
+        // the tracker assigned, locked, triage-held or labelled
+        // not-workable may be owned, frozen, not ready or already judged
+        // unpickable — possibly-stale marks, so flagged items demote
+        // rather than drop, trailing even possibly-landed supply, and the
+        // 'good first issue' promotion composes inside the flagged tier:
+        // a flagged starter leads the flagged block but never outranks
+        // cleaner ordinary work.
+        const issue = (n: number, title: string, labels?: string[]) => ({
+          title, source: `GitHub issue #${n}`, dataClass: 'public' as const,
+          ...(labels === undefined ? {} : { labels }),
+          guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+        });
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            issue(7501, 'Flagged starter work', ['good first issue', 'wontfix']),
+            issue(7502, 'Landed starter work', ['good first issue']),
+            issue(7503, 'Clean starter work', ['good first issue']),
+            issue(7504, 'Clean ordinary work'),
+            issue(7505, 'Landed ordinary work'),
+            issue(7506, 'Held ordinary work', ['needs-info']),
+            issue(7507, 'Flagged and landed work', ['duplicate']),
+          ],
+          readMergedRefs: async (n: number) =>
+            n === 7502 ? { refs: [9602], truncated: false }
+              : n === 7505 ? { refs: [9605], truncated: false }
+                : n === 7507 ? { refs: [9607], truncated: false }
+                  : { refs: [], truncated: false },
+        });
+        expect(code).toBe(0);
+        // Clean tier keeps starter-first order, then landed, then flagged —
+        // and a flagged+landed item lands in the flagged tier, never the
+        // landed one: flagged starter, held ordinary, flagged+landed.
+        expect(report.items.map(i => i.ref)).toEqual([
+          'GitHub issue #7503', 'GitHub issue #7504', 'ROADMAP.md:4', 'src/core/x.ts:9',
+          'GitHub issue #7502', 'GitHub issue #7505',
+          'GitHub issue #7501', 'GitHub issue #7506', 'GitHub issue #7507',
+        ]);
+        // The flagged items still emit — demoted, never dropped — each
+        // carrying the marks that placed it in the tier.
+        expect(report.items.find(i => i.ref === 'GitHub issue #7501')).toMatchObject({
+          goodFirstIssue: true, notWorkable: ['wontfix'],
+        });
+        expect(report.items.find(i => i.ref === 'GitHub issue #7501')).not.toHaveProperty('landedRefs');
+        expect(report.items.find(i => i.ref === 'GitHub issue #7506')).toMatchObject({ triageHold: ['needs-info'] });
+        // The flagged+landed item sits in the flagged tier and carries both
+        // marks: the vetting doubt outranks the landed evidence.
+        expect(report.items.find(i => i.ref === 'GitHub issue #7507')).toMatchObject({
+          notWorkable: ['duplicate'], landedRefs: [9607],
+        });
+        // The report's flagged names every checked flagged issue sorted by
+        // issue, in the same field vocabulary the items carry — including
+        // the landed one, whose tier membership the marks decided.
+        expect(report.flagged).toEqual([
+          { issue: 7501, notWorkable: ['wontfix'] },
+          { issue: 7506, triageHold: ['needs-info'] },
+          { issue: 7507, notWorkable: ['duplicate'] },
+        ]);
+        expect(report.mergedRefs).toEqual([
+          { issue: 7502, prs: [9602] }, { issue: 7505, prs: [9605] }, { issue: 7507, prs: [9607] },
+        ]);
+        expect(report.emitted).toBe(9);
+        expect(report.available).toBe(9);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('keeps flagged issues the page bound kept off the list under flagged', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // The vetting check covers every issue candidate, not only the
+        // emitted page: a flagged issue ranked past --n never lists, but
+        // its marks still report — the demotion's evidence stays
+        // inspectable and an absent flagged entry still means
+        // verified-clean.
+        const issue = (n: number, title: string, extra?: object) => ({
+          title, source: `GitHub issue #${n}`, dataClass: 'public' as const,
+          ...(extra ?? {}),
+          guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+        });
+        const { code, report } = await runContributor(['--contributor', '--n', '3', '--json'], {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            issue(7601, 'First clean work'), issue(7602, 'Second clean work'),
+            issue(7603, 'Assigned work', { assigned: true }),
+            issue(7604, 'Held work', { labels: ['needs-triage'] }),
+          ],
+        });
+        expect(code).toBe(0);
+        expect(report.requested).toBe(3);
+        expect(report.emitted).toBe(3);
+        expect(report.available).toBe(6);
+        // The clean tier fills the page — both flagged issues and the
+        // checkout-local item wait behind it — but the flagged report
+        // still names every checked marked issue.
+        expect(report.items.map(i => i.ref)).toEqual([
+          'GitHub issue #7601', 'GitHub issue #7602', 'ROADMAP.md:4',
+        ]);
+        expect(report.flagged).toEqual([
+          { issue: 7603, assigned: true },
+          { issue: 7604, triageHold: ['needs-triage'] },
+        ]);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('prints the flagged demotion notice and makes no first-place claim for a flagged starter', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        const issue = (n: number, title: string, labels?: string[]) => ({
+          title, source: `GitHub issue #${n}`, dataClass: 'public' as const,
+          ...(labels === undefined ? {} : { labels }),
+          guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+        });
+        const deps = {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            issue(7701, 'Flagged starter work', ['good first issue', 'wontfix']),
+            issue(7702, 'Clean ordinary work'),
+          ],
+          readRoadmap: async () => [],
+          readTodos: async () => [],
+        };
+        expect(await cmdFleetSupplyWork(['--contributor'], deps)).toBe(0);
+        let text = out.join('\n');
+        // The flagged item lists last with its marks, the demotion is named
+        // once — and "list first" stays silent: the page's only starter
+        // mark sits in the flagged tier, so claiming first place would
+        // contradict the demotion printed beside it.
+        expect(text.indexOf('GitHub issue #7702')).toBeLessThan(text.indexOf('GitHub issue #7701'));
+        expect(text).toContain('Tracker-flagged supply ranks last, never dropped — 1 issue candidate carry vetting marks (assigned, locked, triage hold or not-workable labels): issue #7701 (not workable: wontfix).');
+        expect(text.match(/Tracker-flagged supply ranks last/g)).toHaveLength(1);
+        expect(text).not.toContain('list first');
+        // A clean-tier starter beside the flagged one restores the claim:
+        // it does lead the page.
+        out.length = 0;
+        expect(await cmdFleetSupplyWork(['--contributor'], {
+          ...deps,
+          readIssues: async () => [
+            issue(7703, 'Clean starter work', ['good first issue']),
+            issue(7701, 'Flagged starter work', ['good first issue', 'wontfix']),
+            issue(7702, 'Clean ordinary work'),
+          ],
+        })).toBe(0);
+        text = out.join('\n');
+        expect(text).toContain('Items labelled "good first issue" list first');
+        expect(text.indexOf('GitHub issue #7703')).toBeLessThan(text.indexOf('GitHub issue #7701'));
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
@@ -3861,8 +4022,13 @@ describe('fleet supply work', () => {
         // hand-built candidate smuggling the flag in emits none.
         { title: 'Roadmap work', source: 'ROADMAP.md:2', assigned: true },
       ], 10);
-      expect(items[0]).toMatchObject({ kind: 'issue', ref: 'GitHub issue #60', assigned: true });
-      for (const item of items.slice(1)) expect(item).not.toHaveProperty('assigned');
+      // The assigned item carries the flagged tier's demotion, so the
+      // emit check reads by ref rather than position.
+      const byRef = new Map(items.map(item => [item.ref, item]));
+      expect(byRef.get('GitHub issue #60')).toMatchObject({ kind: 'issue', assigned: true });
+      for (const ref of ['GitHub issue #61', 'GitHub issue #62', 'ROADMAP.md:2']) {
+        expect(byRef.get(ref)).not.toHaveProperty('assigned');
+      }
     });
 
     it('supplyContributorItems emits reactionCount on issue items only, re-validated at emit', () => {
@@ -3907,15 +4073,16 @@ describe('fleet supply work', () => {
       expect(byRef.get('GitHub issue #71')).toMatchObject({ kind: 'issue', triageHold: ['needs-info', 'needs-triage'] });
       expect(byRef.get('GitHub issue #72')).not.toHaveProperty('triageHold');
       expect(byRef.get('ROADMAP.md:2')).not.toHaveProperty('triageHold');
-      // The hold does not demote: an issue carrying 'good first issue'
-      // beside a hold label still promotes to the starter tier — the mark
-      // is a caveat for the reader, not an exclusion.
-      const promoted = supplyContributorItems([
+      // The hold demotes rather than drops: an issue carrying
+      // 'good first issue' beside a hold label emits from the flagged
+      // tier — last, behind clean supply — with its mark intact, the same
+      // demotion planSupply applies to READY lines.
+      const tiered = supplyContributorItems([
         { title: 'Plain work', source: 'GitHub issue #73' },
         { title: 'Held starter', source: 'GitHub issue #74', labels: ['good first issue', 'needs-triage'] },
       ], 10);
-      expect(promoted.map(i => i.ref)).toEqual(['GitHub issue #74', 'GitHub issue #73']);
-      expect(promoted[0]).toMatchObject({ triageHold: ['needs-triage'] });
+      expect(tiered.map(i => i.ref)).toEqual(['GitHub issue #73', 'GitHub issue #74']);
+      expect(tiered[1]).toMatchObject({ triageHold: ['needs-triage'] });
     });
 
     it('supplyContributorItems emits notWorkable on issue items only, canonical and sorted', () => {
@@ -3936,15 +4103,16 @@ describe('fleet supply work', () => {
       expect(byRef.get('GitHub issue #91')).toMatchObject({ kind: 'issue', notWorkable: ['duplicate', 'question'] });
       expect(byRef.get('GitHub issue #92')).not.toHaveProperty('notWorkable');
       expect(byRef.get('ROADMAP.md:2')).not.toHaveProperty('notWorkable');
-      // The mark does not demote: an issue carrying 'good first issue'
-      // beside a close-out label still promotes to the starter tier — the
-      // mark is a caveat for the reader, not an exclusion.
-      const promoted = supplyContributorItems([
+      // The mark demotes rather than drops: an issue carrying
+      // 'good first issue' beside a close-out label emits from the flagged
+      // tier — last, behind clean supply — with its mark intact, the same
+      // demotion planSupply applies to READY lines.
+      const tiered = supplyContributorItems([
         { title: 'Plain work', source: 'GitHub issue #93' },
         { title: 'Marked starter', source: 'GitHub issue #94', labels: ['good first issue', 'invalid'] },
       ], 10);
-      expect(promoted.map(i => i.ref)).toEqual(['GitHub issue #94', 'GitHub issue #93']);
-      expect(promoted[0]).toMatchObject({ notWorkable: ['invalid'] });
+      expect(tiered.map(i => i.ref)).toEqual(['GitHub issue #93', 'GitHub issue #94']);
+      expect(tiered[1]).toMatchObject({ notWorkable: ['invalid'] });
     });
 
     it('supplyContributorItems lists good-first-issue items first, stable within each group and bounded after ranking', () => {
@@ -4048,6 +4216,56 @@ describe('fleet supply work', () => {
         { title: 'Same work', source: 'ROADMAP.md:9' },
       ], 5);
       expect(deduped.map(i => i.ref)).toEqual(['GitHub issue #10']);
+    });
+
+    it('supplyContributorItems ranks tracker-flagged items behind clean and landed supply', () => {
+      // The same vetting demotion planSupply applies to READY lines, read
+      // off the item's own emitted marks: assigned, locked, a triage hold
+      // or a not-workable label flags weaker supply that demotes rather
+      // than drops — trailing even possibly-landed work — the starter
+      // promotion composes inside the flagged tier, and a flagged+landed
+      // item lands in the flagged tier, never the landed one.
+      const items = supplyContributorItems([
+        { title: 'Flagged starter', source: 'GitHub issue #1', labels: ['good first issue', 'wontfix'] },
+        { title: 'Landed ordinary', source: 'GitHub issue #2', landedRefs: [9001] },
+        { title: 'Clean ordinary', source: 'GitHub issue #3' },
+        { title: 'Clean starter', source: 'GitHub issue #4', labels: ['good first issue'] },
+        { title: 'Assigned work', source: 'GitHub issue #5', assigned: true },
+        { title: 'Held landed work', source: 'GitHub issue #6', labels: ['needs-info'], landedRefs: [9002] },
+        { title: 'Roadmap work', source: 'ROADMAP.md:7' },
+      ], 10);
+      expect(items.map(i => i.ref)).toEqual([
+        'GitHub issue #4', 'GitHub issue #3', 'ROADMAP.md:7',
+        'GitHub issue #2',
+        'GitHub issue #1', 'GitHub issue #5', 'GitHub issue #6',
+      ]);
+      // The flagged items keep their marks — the fields a --json consumer
+      // reads are the same verdict that placed them in the tier.
+      const byRef = new Map(items.map(item => [item.ref, item]));
+      expect(byRef.get('GitHub issue #1')).toMatchObject({ goodFirstIssue: true, notWorkable: ['wontfix'] });
+      expect(byRef.get('GitHub issue #5')).toMatchObject({ assigned: true });
+      // #6's landedRefs is command-layer evidence — the item itself carries
+      // only the vetting mark that placed it in the flagged tier.
+      expect(byRef.get('GitHub issue #6')).toMatchObject({ triageHold: ['needs-info'] });
+      expect(byRef.get('GitHub issue #6')).not.toHaveProperty('landedRefs');
+      // The bound applies after the flagged demotion: flagged supply fills
+      // the page only when cleaner tiers run short — and never drops.
+      const bounded = supplyContributorItems([
+        { title: 'Flagged work', source: 'GitHub issue #7', locked: true },
+        { title: 'First clean', source: 'GitHub issue #8' },
+        { title: 'Second clean', source: 'GitHub issue #9' },
+      ], 2);
+      expect(bounded.map(i => i.ref)).toEqual(['GitHub issue #8', 'GitHub issue #9']);
+      // A smuggled mark on a checkout-local candidate never flags it: the
+      // emit gates every vetting mark on the issue row, so the item reads
+      // clean and keeps scan order ahead of the issue.
+      const local = supplyContributorItems([
+        { title: 'Local work', source: 'ROADMAP.md:2', labels: ['wontfix'], assigned: true },
+        { title: 'Issue work', source: 'GitHub issue #10' },
+      ], 5);
+      expect(local.map(i => i.ref)).toEqual(['ROADMAP.md:2', 'GitHub issue #10']);
+      expect(local[0]).not.toHaveProperty('notWorkable');
+      expect(local[0]).not.toHaveProperty('assigned');
     });
   });
 });

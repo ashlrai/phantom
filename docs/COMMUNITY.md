@@ -36,7 +36,10 @@ the lane's READY-line suggestions the same marks rank rather than annotate:
 an issue carrying any of them — assigned, locked, a triage hold or a
 not-workable label — still suggests when cleaner supply runs short, but
 trails verified-clean and possibly-landed candidates and its line names
-the marks to verify first.
+the marks to verify first. The `--contributor` list applies the same
+demotion: a marked issue still lists when cleaner supply runs short, but
+behind verified-clean and possibly-landed items — its marks named on the
+item and the flagged set reported under `flagged`.
 Labels are independent marks, not a state: an issue can carry `agent-ready`
 beside `needs-info` or `needs-triage` while it is being re-triaged or its
 ready mark is stale. The `--contributor` list still shows such an issue but

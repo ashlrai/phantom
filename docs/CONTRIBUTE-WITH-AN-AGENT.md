@@ -92,11 +92,13 @@ checkout-local ones), so nothing repo-relative dead-ends on a machine with
 no clone. Issue items also carry `excerpt` — the issue body's opening,
 flattened to one bounded line — so you or your agent can judge the work
 before opening the issue page, which still has the full text. Items an issue carries the
-`good first issue` label on list first within their landed tier — the
+`good first issue` label on list first within their tier — the
 maintainer's mark for small, well-scoped starter work — with every other
 item of the same tier behind them in scan order; an item a merged pull
 request already referenced (the `mergedRefs` mark below) ranks behind all
-verified-clean items, so possibly-landed work never leads the list. In
+verified-clean items, and an item carrying a vetting mark — `assigned`,
+`locked`, `triageHold` or `notWorkable` below — ranks behind both, so
+possibly-landed and tracker-flagged work never leads the list. In
 `--json` that starter mark is carried as `goodFirstIssue` — the ranking's
 own case-insensitive verdict rather than a spelling a consumer must
 re-derive from `labels`, which keeps tracker casing: an issue labelled
@@ -137,7 +139,12 @@ latest comments before starting. An issue still carrying a close-out label —
 "probably not workable" vocabulary — beside a supply label may already have
 been judged unpickable or the mark may be stale, so it carries `notWorkable`
 naming the labels and text mode prints a `not workable:` line: check the
-issue and its latest comments before starting. An item a merged pull request
+issue and its latest comments before starting. Any of these vetting marks —
+`assigned`, `locked`, `triageHold` or `notWorkable` — also demotes the item
+behind verified-clean and possibly-landed supply, trailing even a landed
+starter: the marks can be stale, so the item still lists when cleaner work
+runs short, never dropped, and the report's `flagged` list names every
+checked issue carrying them. An item a merged pull request
 referenced without closing it is marked `mergedRefs`: related work may
 already be on master, so verify the issue's acceptance criteria against
 current `master` before starting — and if they are already satisfied, say

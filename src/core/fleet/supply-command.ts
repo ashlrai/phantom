@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { defaultRunsDir } from './landed-closes-read.js';
 import { checkoutRemoteRepos as readCheckoutRemoteRepos } from './repo-identity.js';
 import { readSource } from './runs-parked-queue.js';
-import { ISSUES_REPO, SUPPLY_REPO_URL, isGoodFirstIssueItem, phantomCheckoutRoot, planSupply, probeCheckoutElsewhere, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, supplyVettingMarks, vettingMarksSummary, type IssueMergedRefs, type SupplyCandidate, type SupplyContributorItem, type SupplyGhPresence, type SupplyIssueScanDeps, type SupplySource, type SupplyVettingMarks } from './supply.js';
+import { ISSUES_REPO, SUPPLY_REPO_URL, contributorItemFlagged, isGoodFirstIssueItem, phantomCheckoutRoot, planSupply, probeCheckoutElsewhere, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, supplyVettingMarks, vettingMarksSummary, type IssueMergedRefs, type SupplyCandidate, type SupplyContributorItem, type SupplyGhPresence, type SupplyIssueScanDeps, type SupplySource, type SupplyVettingMarks } from './supply.js';
 import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_READINESS_COMMAND } from '../drive/nodes/contributor.js';
 
 const usage = 'Usage: phm fleet supply --lane <lane> --n <1-100> [--json]\n'
@@ -354,6 +354,27 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       ...(res.truncated ? { truncated: true as const } : {}),
     }]).sort((a, b) => a.issue - b.issue);
     const mergedUnknownSorted = [...new Set(mergedUnknown)].sort((a, b) => a - b);
+    // The tracker vetting marks --lane demotes behind verified supply also
+    // rank the contributor page: an issue the tracker has assigned, locked,
+    // triage-held or labelled not-workable is weaker supply than
+    // verified-clean or possibly-landed work — the marks can be stale, so
+    // supplyContributorItems demotes rather than drops, trailing even
+    // landed items, and the item's own mark fields carry the evidence. The
+    // report names every checked issue candidate carrying marks under
+    // `flagged` — the same coverage mergedRefs keeps for checks the page
+    // bound held off the list — so the held-back doubt stays visible
+    // instead of reading as a silent shrink of `available`. Only issue
+    // refs can carry tracker marks; checkout-local candidates have no
+    // issue row.
+    const flaggedByIssue = new Map<number, SupplyVettingMarks>();
+    for (const candidate of supply) {
+      const issue = supplyIssueNumber(candidate.source);
+      if (issue === null) continue;
+      const marks = supplyVettingMarks(candidate);
+      if (marks !== null) flaggedByIssue.set(issue, marks);
+    }
+    const flagged = [...flaggedByIssue.entries()].sort((a, b) => a[0] - b[0])
+      .map(([issue, marks]) => ({ issue, ...marks }));
     // The per-item marks: the same vetting evidence the report-level
     // inFlight, mergedRefs and mergedRefsUnknown arrays carry keyed by
     // issue number, repeated on each emitted item so a --json consumer
@@ -425,7 +446,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       // unknown source's `fix` does — absent on every other remote read,
       // where no divergence was proven.
       ...(checkoutUrlsWithheld ? { checkoutRemoteFix: CHECKOUT_REMOTE_FIX } : {}),
-      requested: limit, emitted: items.length, available: ranked.length, gap: limit - items.length, sources, items: markedItems, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted };
+      requested: limit, emitted: items.length, available: ranked.length, gap: limit - items.length, sources, items: markedItems, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted, flagged };
     if (json) { console.log(JSON.stringify(report)); return 0; }
     for (const item of markedItems) {
       console.log(`${item.ref} — ${item.title}`);
@@ -552,18 +573,34 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     if (mergedUnknownSorted.length > 0) {
       console.log(`The merged-reference check did not complete for ${mergedUnknownSorted.length} issue candidate${mergedUnknownSorted.length === 1 ? '' : 's'} — related merged work can be neither confirmed nor ruled out; the per-item caveats name which listed items are affected.`);
     }
+    // The vetting-mark demotion is named the same way --lane names it:
+    // flagged items rank behind verified and landed supply rather than
+    // dropping, so "found" still counts them when they emit — last, with
+    // the marks named on the item itself. The report's flagged covers
+    // every checked candidate, so the notice can name issues the page
+    // bound kept off the list too. At most three entries show; the JSON
+    // report always carries the full list.
+    if (flagged.length > 0) {
+      const shown = flagged.slice(0, 3)
+        .map(e => `issue #${e.issue} (${vettingMarksSummary(e)})`)
+        .join(', ');
+      console.log(`Tracker-flagged supply ranks last, never dropped — ${flagged.length} issue candidate${flagged.length === 1 ? '' : 's'} carry vetting marks (assigned, locked, triage hold or not-workable labels): ${shown}${flagged.length > 3 ? ` +${flagged.length - 3} more` : ''}. Listed items carry the marks to check.`);
+    }
     // Name the ranking once when the page's leading tier carries the
     // maintainer's start-here mark: the per-item labels line shows the
     // mark itself, but a reader scanning refs should know the front of
     // the list is curated order, not scan order. supplyContributorItems
-    // promotes the mark within each landed tier, so "list first" is only
-    // true of an item with no merged-PR refs — a page whose marked items
-    // all landed lists them last, and claiming starter-first order there
-    // would contradict the landed notice above. landedByIssue is the
-    // same verdict the partition read; checkout-local items have no
-    // issue row and never landed.
+    // promotes the mark within each tier, so "list first" is only true of
+    // an item with no merged-PR refs and no vetting marks — a page whose
+    // marked items all landed or flagged lists them last, and claiming
+    // starter-first order there would contradict the landed and flagged
+    // notices above. contributorItemFlagged is the same verdict the
+    // flagged partition read and landedByIssue the same verdict the
+    // landed partition read; checkout-local items have no issue row and
+    // never landed or flagged.
     const starterLeads = items.some(item => {
       if (!isGoodFirstIssueItem(item)) return false;
+      if (contributorItemFlagged(item)) return false;
       const issue = supplyIssueNumber(item.ref);
       return issue === null || !landedByIssue.has(issue);
     });

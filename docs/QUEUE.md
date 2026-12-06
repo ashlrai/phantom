@@ -1975,17 +1975,29 @@ a contributor's merged pull request closes the issue on merge instead of
 leaving completed work listed as open supply. The page is ranked before the
 bound: an item whose issue a merged pull request referenced — the
 `mergedRefs` evidence below — trails every verified-clean item regardless
-of marks, because related work may already be on master, and within each
-of those two tiers an item carrying the `good first issue` label — the
+of marks, because related work may already be on master; an item carrying
+tracker vetting marks — `assigned`, `locked`, a `triageHold` or a
+`notWorkable` label — trails both tiers, the same demotion `--lane`
+applies, because the marks can be stale yet are the strongest supply
+doubt the scan carries short of an open closing claim, and a
+flagged+landed item lands in the flagged tier; and within each of those
+three tiers an item carrying the `good first issue` label — the
 maintainer's mark for small, well-scoped starter work — lists ahead of the
 tier's other items, which keep scan order behind it, so possibly-landed
-work never leads the page and a landed starter never outranks clean
-ordinary work; nothing drops, since a merged-PR mention is weaker than an
-open closing claim — when clean supply runs short the landed item still
-lists, last. Text mode names the landed ranking once when the check finds
-merged references and the starter ranking once when an unlanded item on
-the page carries the mark — a marked item that only reached the landed
-tier lists last, so it makes no first-place claim. It takes no `--lane` (there is
+and tracker-flagged work never leads the page and a landed or flagged
+starter never outranks clean ordinary work; nothing drops, since a
+merged-PR mention is weaker than an open closing claim and the vetting
+marks can be stale — when cleaner supply runs short the doubtful item
+still lists, last. The report's `flagged` names every checked issue
+candidate carrying marks as `{issue, assigned?, locked?, triageHold?,
+notWorkable?}` entries sorted by issue — the same field vocabulary the
+items use and the same coverage `mergedRefs` keeps for checks the page
+bound held off the list. Text mode names the landed ranking once when the
+check finds merged references, the flagged set once when any candidate
+carries vetting marks, and the starter ranking once when an unlanded,
+unflagged item on the page carries the mark — a marked item that only
+reached the landed or flagged tier lists last, so it makes no first-place
+claim. It takes no `--lane` (there is
 no fleet lane to hint) and never reads `queue/router-queue.md`, so a missing
 or oversized queue file cannot degrade it; `--n` bounds the page and defaults
 to 20. The report also carries `inFlight`: the open pull requests whose title
@@ -2020,9 +2032,11 @@ the same check-first caveat for the tracker's close-out vocabulary: an
 issue still carrying `duplicate`, `invalid`, `question` or `wontfix` beside
 a supply label may already have been judged unpickable — or the mark may be
 stale — so the item names the labels and text mode prints a `not workable:`
-line under it. Neither mark excludes or demotes: a hold or close-out label
-beside `good first issue` still lists in the starter tier, because the
-caveat is for the reader to judge, not a verdict the scan can prove. The report's `mergedRefs` is the landed-work half of
+line under it. Neither mark excludes the item, but both demote it into the
+flagged tier behind verified and possibly-landed supply — trailing even a
+landed starter — because the marks can be stale yet are the strongest
+supply doubt the scan carries; the caveat is still for the reader to
+judge, not a verdict the scan can prove. The report's `mergedRefs` is the landed-work half of
 the same honesty: for each issue candidate it reads the issue's timeline —
 the ranking needs the verdict before the page bound, the same coverage
 `--lane` applies — and collects the merged pull requests that
