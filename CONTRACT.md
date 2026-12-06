@@ -4457,9 +4457,9 @@ no execution authority; the token returns only to its acquirer.
 
 `src/core/agents/bus-work-mine.ts` is the read-side per-agent digest behind
 `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--no-seats]`. `readBusWorkMine(agent, options?)`
-(`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `includeSeats?`, `coordination?`, `forum?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `now?: () => number` frozen once
+(`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `includeSeats?`, `coordination?`, `forum?`, `trail?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `now?: () => number` frozen once
 across all reads) returns `BusWorkMineResult`: `{status:'ok', agent,
-asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, claimDrift, jobs, announced, next, handoffs, deadLetters, contextReplies, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, sendGate, seats?, forum?, peers?, peerDispatch?}` or `{status:'invalid',
+asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, claimDrift, jobs, announced, next, handoffs, deadLetters, contextReplies, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, sendGate, seats?, forum?, peers?, peerDispatch?, trail?}` or `{status:'invalid',
 reason}` for a
 ref outside the printable-label rule, a `job` outside the same rule
 (`invalid-job`), a `contains` outside the shared bounded free-text
@@ -5319,6 +5319,58 @@ read — never an invented empty backlog. The read never sends, admits,
 claims or publishes — `phm agentnet peers dispatch --apply` owns the
 publish, and an unpublished result grants no execution, dispatch, claim
 or send authority.
+
+`trail` is the digest's window into the expired stigmergy trail markers —
+the stalled-work pickup surface the environment-claim store (`phm trail`
+verbs, docs/STIGMERGY.md) exists for, which until now an agent polling
+`work mine` never saw: it had to know to run `phm trail list` or read the
+owner-facing unified inbox's `trail` source separately. It is present
+only on the async `readBusWorkMineWithSeats` read alongside
+`seats`/`forum`/`peers`/`peerDispatch` — the synchronous `readBusWorkMine`
+leaves it absent the same way, and it is not gated by `includeSeats:
+false` (one bounded directory scan, not the seat plan's quota evidence).
+The read is the same `readTrailClaims` scan `phm trail list` and the
+unified inbox's `trail` source share, so the surfaces cannot disagree;
+only `expired` markers list — a live marker is held work the `claims`
+section already carries through its coordination-table row — and every
+expired marker lists regardless of owner, because `phm trail resume`
+returns any expired claim's saved checkpoint to any caller: all of them
+are pickup work. A `BusWorkMineTrailItem` carries the `claimKey` — the
+`phm trail resume <key>`/`phm trail claim <key> --owner <agent>` act
+handle — the last holder's `owner` claim label (never an authenticated
+identity), a `mine` flag marking the markers whose owner denotes the
+agent under the digest's label rule (its own stalled claims), the
+agent-supplied `jobId` citation, `leaseUntil` — the instant the claim
+stopped being held, the item's pending-since the unified inbox's `since`
+also reports — `heartbeatAt`/`heartbeatAgeMs`, the claimant's scrubbed
+`note`/`worktree`, a `checkpoint` flag when a resumable slot exists, and
+the marker `createdAt`/`updatedAt` stamps, freshest heartbeat first (the
+`readTrailClaims` order). The section keeps the first 20 with `matched`
+the true total, `truncated` definitive across both the display cap and
+the scan's own `TRAIL_MAX_CLAIMS` bound, `source` `missing` on a
+verified-absent claims dir, and `unreadable` the damaged marker files
+skipped — an unreadable or throwing store read reports
+`{status:'unavailable'}` (`trail-clock-invalid` on an unsafe frozen
+clock, `trail-store-unreadable`/`trail-store-unavailable` on a store
+that cannot prove its marker set), never an empty backlog passed off as
+fact. It filters on `job` (the `jobId` citation equals it; a marker
+naming none never matches), `contains` (the scrubbed note/worktree text
+— never the claimKey, owner or jobId, which keep their own fields and
+the `id`/`from`/`job` filters), `since`/`before` (`leaseUntil` on the
+shared `[since, before)` window), `id` (the claimKey — the item's act
+handle, this store's analog of an envelope wire id) and
+`from`/`excludeFrom` (the owner label under the same
+`agentRefAddressMatcher` rule); it stays whole under `channel`,
+`topic`, `priority`, `with`, `inReplyTo`, `bodyKind`, `result` and
+`thread` — a trail marker is not a bus envelope and carries no wire
+band, room, topic, exchange peer, reply citation, body kind, result
+outcome or thread label. The trail store is host-enrolled under
+`$ASHLR_HOME/stigmergy` like the peer plane and never relocated by the
+digest's `root` override; `options.trail.dir` (`{dir?: string}`) is the
+scratch-root seam. The read never claims, resumes, releases or sweeps —
+markers coordinate the machine's environment and grant no execution,
+claim, merge, push or dispatch authority; `phm trail claim`/`resume`
+own the pickup.
 
 `options.job` narrows the whole digest to one job id under the same
 `busBodyJobMatch` citation rule the inbox/channel `job` filters apply —

@@ -41,7 +41,11 @@
  * on the
  * async `readBusWorkMineWithSeats` read — the bot-seat handoff work
  * (`planSeatHandoffs`, the read `phm bots handoffs` and the unified inbox's
- * seats source serve) the agent's seats still hold.
+ * seats source serve) the agent's seats still hold, the agent's pending
+ * fleet-forum posts, its admitted peer mail and unpublished peer work
+ * results, and the expired stigmergy trail markers (`readTrailClaims`,
+ * the read `phm trail list` and the unified inbox's trail source serve)
+ * any agent may claim or resume.
  * Each section reads the same
  * projection the dedicated verb
  * serves and keeps its honesty rules: an unreadable store, coordination table,
@@ -153,6 +157,16 @@ export interface BusWorkMineOptions {
    * read like `seats`; the synchronous read never reads forum regardless,
    * so the option is a no-op there. */
   forum?: { root?: string };
+  /** Stigmergy trail store overrides for the `trail` section. `dir` defaults
+   * to the trail store's own locator — `<ASHLR_HOME>/stigmergy` — so the
+   * section reads the same marker files `phm trail list` and the unified
+   * inbox's trail source serve; the digest's frozen `now` is the read's
+   * clock. The trail store is host-enrolled like the peer plane and is
+   * never relocated by the digest's `root` override — `dir` is the
+   * scratch-root seam tests and callers use. Consumed only by the async
+   * trail read like `forum`; the synchronous read never reads trail
+   * regardless, so the option is a no-op there. */
+  trail?: { dir?: string };
   /** Keep only work that names this job id — the same citation rule
    * `agents bus inbox --job` applies (`busBodyJobMatch`: feed `jobId`
    * bodies, worker-handoff `taskId`s, `job:<id>` thread buckets) joined
@@ -171,7 +185,9 @@ export interface BusWorkMineOptions {
    * `reassignedJobId` citation equals it — proposals and review-requests
    * carry no job citation and never match; `peers` keeps admitted
    * envelopes whose body the `busBodyJobMatch` rule accepts;
-   * `peerDispatch` keeps journal receipts whose `jobId` equals it; every
+   * `peerDispatch` keeps journal receipts whose `jobId` equals it;
+   * `trail` keeps expired markers whose agent-supplied `jobId` citation
+   * equals it — a marker naming none never matches; every
    * section's count stays
    * the filtered total, never the unfiltered one. */
   job?: string;
@@ -189,7 +205,8 @@ export interface BusWorkMineOptions {
    * request
    * state/channel/missing-evidence/dependency facts, dead-letter
    * report
-   * facts, peer-mail summaries and peer-dispatch receipt id fields) and
+   * facts, peer-mail summaries, peer-dispatch receipt id fields and
+   * trail marker note/worktree text) and
    * never over ids,
    * claim keys as keys, statuses or routing labels, which keep their own
    * filters. `channels` is registry context and `sendGate` the outbound
@@ -213,8 +230,10 @@ export interface BusWorkMineOptions {
    * `createdAt`, dead-letter reports on the letter receipt, work-board
    * requests on the envelope's recorded `receivedAt`, session
    * checkpoints on the journal's latest revision
-   * `at`, coordination ledger records on their own `at` stamp and forum
-   * posts on their `createdAt`. An item
+   * `at`, coordination ledger records on their own `at` stamp, forum
+   * posts on their `createdAt` and expired trail markers on their
+   * `leaseUntil` — the instant the claim stopped being held, the same
+   * pending-since the unified inbox reports. An item
    * whose store keeps no timestamp — a claim with `started:null`, a board
    * task — never matches, the same "unknown stays out" rule the unified
    * inbox's `--since` applies; `channels` is registry context and
@@ -244,7 +263,8 @@ export interface BusWorkMineOptions {
    * receipt, work-board requests on the envelope's recorded `receivedAt`,
    * session checkpoints on the journal's
    * latest revision `at`, coordination ledger records on their own
-   * `at` stamp and forum posts on their `createdAt`. An item stamped exactly at the
+   * `at` stamp, forum posts on their `createdAt` and expired trail
+   * markers on their `leaseUntil`. An item stamped exactly at the
    * cutoff never matches — the bound is exclusive — and an item whose
    * store keeps no timestamp never matches, the same "unknown stays out"
    * rule `since` applies. `inbox` and `wakes` delegate both bounds to their
@@ -271,7 +291,7 @@ export interface BusWorkMineOptions {
    * unreadable-message lease) names no provable band and never lists, the
    * same "unknown stays out" rule the job filter applies. `jobs`,
    * `announced`, the three thread sections, `board`, `channels`,
-   * `sendGate`, `sessions`, `seats`, `forum`, `peerDispatch` and
+   * `sendGate`, `sessions`, `seats`, `forum`, `peerDispatch`, `trail` and
    * `coordination`
    * carry no per-item band in their projections and stay unfiltered, like
    * `channels` does under every filter, while `workBoard` keeps requests
@@ -300,7 +320,7 @@ export interface BusWorkMineOptions {
    * name to their own reads' channel filters (the wakes read's raw `to`
    * prefix and the inbox read's member-channel rule), and `board`,
    * `channels`, `sendGate`, `sessions`, `seats`, `forum`, `peers`,
-   * `peerDispatch` and
+   * `peerDispatch`, `trail` and
    * `coordination` carry no per-item
    * room in their
    * projections and
@@ -330,7 +350,7 @@ export interface BusWorkMineOptions {
    * requests whose `to` parses to it — a board item naming no provable
    * `to` never lists, the same "unknown stays out" rule `channel`
    * applies. `board`, `channels`, `sendGate`, `sessions`, `seats`,
-   * `forum`, `peers`, `peerDispatch` and
+   * `forum`, `peers`, `peerDispatch`, `trail` and
    * `coordination` carry no per-item topic in their projections and stay
    * unfiltered, like they do under `channel`. `wakes` and `inbox`
    * delegate to reads that carry the same group-topic filter, so the
@@ -370,7 +390,10 @@ export interface BusWorkMineOptions {
    * delivery or task remains. `workBoard` keeps requests whose `from`
    * label the same matcher accepts — a board item naming no provable
    * `from` never lists, the same "unknown stays out" rule `claims`
-   * follows. `coordination` keeps only ledger records
+   * follows. `trail` keeps expired markers whose `owner` claim label the
+   * same matcher accepts — the owner is the last holder's label, the
+   * marker's sender-side evidence. `coordination`
+   * keeps only ledger records
    * whose recorded sender label equals the value exactly — message `from`
    * fields and return `agent` labels, proposals carrying no sender never
    * matching — the same exact-label rule `phm fleet coordination inbox
@@ -410,7 +433,9 @@ export interface BusWorkMineOptions {
    * surviving-item rule. `workBoard` drops requests whose `from` label
    * resolves to the excluded ref — a board item naming no provable
    * `from` never lists under either sender filter, the same "unknown
-   * stays out" rule `from` applies. `coordination` drops only ledger
+   * stays out" rule `from` applies. `trail` drops expired markers whose
+   * `owner` claim label resolves to the excluded ref — the same
+   * owner-as-sender evidence its `from` rule reads. `coordination` drops only ledger
    * records whose
    * recorded sender label equals the excluded value — message `from`
    * fields and return `agent` labels, proposals and `peerDispatch`
@@ -445,7 +470,10 @@ export interface BusWorkMineOptions {
    * requests whose envelope id equals the value — the same exact match
    * `agents bus show <id>` resolves — `peers` keep admitted envelopes
    * whose own wire `id` equals it, `peerDispatch` keeps receipts whose
-   * `pw-…` receipt id equals it, while `board`
+   * `pw-…` receipt id equals it, `trail` keeps markers whose `claimKey`
+   * equals the value — the claimKey is the trail item's own id evidence,
+   * the `phm trail resume|claim` act handle this store's analog of an
+   * envelope wire id — while `board`
    * reports the shared `phm bus board pending` digest whole — that
    * projection's own filter grammar (job, contains, since, before,
    * sender) takes no envelope citation, so the section stays unfiltered,
@@ -478,8 +506,8 @@ export interface BusWorkMineOptions {
    * in-reply-to — `peers` keep admitted envelopes whose body the
    * `busBodyInReplyToMatch` rule accepts — while feed jobs, announced
    * jobs, `board` rows,
-   * `channels`, `sendGate`, `sessions`, `seats`, `forum`, `peerDispatch`
-   * and `coordination` carry no retained
+   * `channels`, `sendGate`, `sessions`, `seats`, `forum`, `peerDispatch`,
+   * `trail` and `coordination` carry no retained
    * body citation in
    * their
    * projections — feed jobs are projections of `work.post`/`work.status`/
@@ -524,7 +552,7 @@ export interface BusWorkMineOptions {
    * read's `--body-kind` applies inside its bounded scan — `peers`
    * keeps admitted envelopes whose body reports that kind — and `board`,
    * `channels`, `sendGate`, `sessions`,
-   * `seats`, `forum`, `peerDispatch` and
+   * `seats`, `forum`, `peerDispatch`, `trail` and
    * `coordination` carry no
    * per-item
    * retained body in their projections — board post bodies are
@@ -571,7 +599,7 @@ export interface BusWorkMineOptions {
    * reporting it, `peerDispatch` keeps receipts whose journaled
    * `outcome` reports it — while
    * `board`, `channels`, `sendGate`, `sessions`,
-   * `seats`, `forum` and `coordination`
+   * `seats`, `forum`, `trail` and `coordination`
    * carry no per-item
    * result
    * evidence the digest can prove — board post bodies are
@@ -618,7 +646,7 @@ export interface BusWorkMineOptions {
    * bodies are `{threadId, text}` records whose `threadId` is the shared
    * board's own thread namespace, never a bus thread label — forum
    * thread ids are the board's own namespace the same way — and
-   * `channels`/`workBoard`/`sendGate`/`sessions`/`seats`/`forum`/`coordination`/`peerDispatch` carry no
+   * `channels`/`workBoard`/`sendGate`/`sessions`/`seats`/`forum`/`coordination`/`peerDispatch`/`trail` carry no
    * per-item thread
    * either — work-board request bodies keep no thread label the board
    * projection exposes — so
@@ -673,9 +701,11 @@ export interface BusWorkMineOptions {
    * while the section's tasks and thread rollups record no endpoints and
    * drop under the positive filter exactly like they do under `from`.
    * `sessions` checkpoints, `channels` memberships, `sendGate`'s gate
-   * verdict, `forum` posts, `peers` mail and `peerDispatch` receipts —
+   * verdict, `forum` posts, `peers` mail, `peerDispatch` receipts and
+   * `trail` markers —
    * whose endpoint fields are peer
-   * callsigns and mapped topics, never registry agent identities — and
+   * callsigns and mapped topics, never registry agent identities, and a
+   * trail marker names an owner but no exchange `to` — and
    * `seats` handoff
    * records carry no exchange endpoint pair the digest could prove — a
    * seat record names held work, never a peer, and a forum post's
@@ -1673,7 +1703,12 @@ export type BusWorkMineResult =
        * was never confirmed published, present only on the async
        * `readBusWorkMineWithSeats` read; the synchronous `readBusWorkMine`
        * leaves it absent the same way. */
-      peerDispatch?: import('./bus-work-mine-peer-dispatch.js').BusWorkMinePeerDispatch }
+      peerDispatch?: import('./bus-work-mine-peer-dispatch.js').BusWorkMinePeerDispatch;
+      /** Expired stigmergy trail-marker digest — the stalled-work pickup
+       * surface (`phm trail resume|claim`, docs/STIGMERGY.md) — present
+       * only on the async `readBusWorkMineWithSeats` read; the
+       * synchronous `readBusWorkMine` leaves it absent the same way. */
+      trail?: import('./bus-work-mine-trail.js').BusWorkMineTrail }
   | { status: 'invalid'; reason: string };
 
 /** Newest open jobs, newest wake hints and next inbox page a digest shows; totals stay honest via `open`/`matched`/`truncated`. */
@@ -4418,6 +4453,30 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
         lines.push(`  [peer-dispatch receipt=${item.receiptId} peer=${item.peer} ` +
           `consumer=${item.consumer} job=${item.jobId} queue=${item.queueId}] ` +
           `outcome=${item.outcome} sent=${sent} at=${item.at}${reason}`);
+      }
+    }
+  }
+
+  const trail = result.trail;
+  if (trail !== undefined) {
+    if (trail.status !== 'ok') {
+      lines.push(`trail=unknown ${trail.status}` +
+        `${trail.status === 'unavailable' ? `:${trail.reason}` : ''}`);
+    } else {
+      lines.push(`trail=${trail.matched} shown=${trail.items.length}` +
+        `${trail.truncated ? '+truncated' : ''} source=${trail.source} unreadable=${trail.unreadable}`);
+      for (const item of trail.items) {
+        const job = item.jobId === undefined ? '' : ` job=${item.jobId}`;
+        const facts = [
+          item.mine ? 'mine' : 'pickup',
+          `owner=${item.owner}`,
+          `expired=${new Date(item.leaseUntil).toISOString()}`,
+          `heartbeat=${plainAge(item.heartbeatAgeMs)} ago`,
+        ];
+        if (item.checkpoint === true) facts.push('checkpoint');
+        if (item.worktree !== undefined) facts.push(`worktree=${mineField(item.worktree, 120)}`);
+        if (item.note !== undefined) facts.push(`"${mineField(item.note, 120)}"`);
+        lines.push(`  [trail ${item.claimKey}] ${facts.join(' ')}${job}`);
       }
     }
   }
