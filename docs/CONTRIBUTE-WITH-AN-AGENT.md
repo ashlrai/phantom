@@ -765,12 +765,18 @@ same admission `phm node capacity` pays, so `ok` at pressure level 1,
 `pressure` at the held levels 2 and 4 and `unknown` when telemetry
 cannot be read; every other probe can pass on a thrashing machine that
 still dead-ends at `npm ci`, a test run or `verify-changed.mjs`, so
-`pressure` names the close-apps fix in text) and `nextStep` (the single
+`pressure` names the close-apps fix in text), `nextStep` (the single
 highest-priority missing prerequisite the same verdicts imply, in the
 order the fork pull-request path hits them — a fix string, or `null`
 when no reported verdict names a blocker and text mode stays silent;
 `unknown` verdicts never produce one, since a check that could not run
-is not a defect to fix). The plan's JSON output also
+is not a defect to fix) and `blockers` (the full ordered list behind
+`nextStep` — every reported verdict that blocks the documented path, in
+the same priority order, each as `{verdict, fix}` where `verdict` names
+the readiness field that produced it, so an agent fixes the whole
+prerequisite set in one pass and re-checks once instead of discovering
+each blocker only after re-running status; an empty array when nothing
+blocks, the same "no blocker" `nextStep`'s `null` reads). The plan's JSON output also
 includes `workDiscovery` and `readiness`.
 Every verb's `--json` answer carries `plan` (the command that prints this
 plan), `workDiscovery` (`phm fleet supply --contributor

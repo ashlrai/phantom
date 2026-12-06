@@ -642,7 +642,12 @@ pressure levels a joined node's capacity sample would hold
 before `npm ci` or a test run dies) and
 `nextStep` (the single highest-priority missing prerequisite those
 verdicts imply, in the order the fork pull-request path hits them — a fix
-string, or `null` when no reported verdict names a blocker).
+string, or `null` when no reported verdict names a blocker) and
+`blockers` (the full ordered list behind `nextStep` — every reported
+verdict that blocks the documented path, each as `{verdict, fix}` where
+`verdict` names the readiness field that produced it, so an agent fixes
+the whole prerequisite set in one pass; an empty array when nothing
+blocks).
 The bare plan itself —
 the command `phm node join` names under `contributorFleet` — carries
 `workDiscovery` (`phm fleet supply --contributor --json`),

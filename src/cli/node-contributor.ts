@@ -4,7 +4,7 @@ import { statfsSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalLaneStaleness, contributorLocalNodes, contributorMemory, contributorNextStep, contributorNodeDrift, contributorOriginSync, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorPnpmVerdict, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorTreeVerdict, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorBlockers, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalLaneStaleness, contributorLocalNodes, contributorMemory, contributorNextStep, contributorNodeDrift, contributorOriginSync, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorPnpmVerdict, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorTreeVerdict, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import type { HostHeadroom } from '../core/run/host-headroom.js';
 import { allocatableMemoryHeadroom } from '../core/drive/nodes/capacity.js';
@@ -2912,13 +2912,14 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const memory = v === 'status'
     ? contributorMemory((deps.memory ?? probeMemoryHeadroom)())
     : undefined;
-  // status alone also derives the next step: the single highest-priority
-  // missing prerequisite contributorNextStep names from the same verdicts the
+  // status alone also derives the next step and the full blocker list:
+  // contributorNextStep/contributorBlockers name from the same verdicts the
   // clauses report, in the order the documented fork pull-request path hits
   // them — the "fix this first" a first-time contributor's agent would
-  // otherwise weigh every verdict to find. join and leave never compute it.
-  const nextStep = v === 'status'
-    ? contributorNextStep({
+  // otherwise weigh every verdict to find, and the whole set it can fix in
+  // one pass. join and leave never compute them.
+  const readiness = v === 'status'
+    ? ({
         ...(runtime === undefined ? {} : { runtime }),
         ...(git === undefined ? {} : { git }),
         ...(gitIdentity === undefined ? {} : { gitIdentity }),
@@ -2942,6 +2943,8 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
         ...(phm === undefined ? {} : { phm }),
       } satisfies ContributorReadiness)
     : undefined;
+  const nextStep = readiness === undefined ? undefined : contributorNextStep(readiness);
+  const blockers = readiness === undefined ? undefined : contributorBlockers(readiness);
   // localNodes' build-drift read rides the phm verdict's running leg — the
   // same target phm.drift compares the checkout/published release to. Each
   // node's join-time phm-<version> cap is frozen there and beats never
@@ -2984,7 +2987,13 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(originSync === undefined ? {} : { originSync }),
     ...(memory === undefined ? {} : { memory }),
     ...(disk === undefined ? {} : { disk }),
-    ...(nextStep === undefined ? {} : { nextStep }) }));
+    ...(nextStep === undefined ? {} : { nextStep }),
+    // `blockers` is nextStep's full ordered set — every reported verdict that
+    // blocks the documented path, not only the first — so a --json consumer
+    // (a contributor's agent) fixes the whole prerequisite list in one pass
+    // instead of re-running status after each fix. Emitted on every status,
+    // empty when nothing blocks: the same "no blocker" nextStep's null reads.
+    ...(blockers === undefined ? {} : { blockers }) }));
   // Status text prints one verdict clause per line — the plan's own layout —
   // so a first-run reader scans the readiness report instead of parsing one
   // paragraph; empty clauses drop out and the pointer footer closes it.
