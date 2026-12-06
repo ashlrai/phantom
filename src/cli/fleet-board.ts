@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 import { cmdFleetCoordination } from './fleet-coordination.js';
 
-import { LEADER_BOARD_SCHEMA, readLeaderBoard, type LeaderBoardRead, type LeaderBoardV1 } from '../core/fleet/leader-board.js';
+import { LEADER_BOARD_SCHEMA, leaderBoardStale, readLeaderBoard, type LeaderBoardRead, type LeaderBoardV1 } from '../core/fleet/leader-board.js';
 import { ownerDisplayName } from '../core/owner-display.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { readFleetReplica, refreshFleetReplicaOnRead } from '../core/fleet/fleet-replica.js';
@@ -33,9 +33,22 @@ export interface FleetBoardDeps {
 
 const cell = (n: number | null | undefined): string => (n === null || n === undefined ? 'unknown' : String(n));
 
-function plainLines(board: LeaderBoardV1, owner: string): string[] {
+/** Compact board age for the text read ("12m", "3h", "2d"); unknown stays unknown. */
+function boardAgeLabel(ageSeconds: number | null): string {
+  if (ageSeconds === null) return 'unknown';
+  const s = Math.max(0, Math.floor(ageSeconds));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
+}
+
+function plainLines(board: LeaderBoardV1, owner: string, ageSeconds: number | null): string[] {
   const lines = [
     `Leader board — ${board.generatedAt}`,
+    // The raw generatedAt alone reads a days-old recording as current; the
+    // age line carries the freshness verdict every metric below depends on.
+    `board age: ${boardAgeLabel(ageSeconds)}${ageSeconds === null ? '' : ' ago'}${leaderBoardStale(ageSeconds) ? ' — stale: the Leader has not ticked within the last hour, so every figure describes that earlier window' : ''}`,
     `merges last hour: ${cell(board.mergesLastHour)}`,
     `conflicting PRs: ${cell(board.conflictingPrs.count)} (${board.conflictingPrs.trend}${board.conflictingPrs.delta === null ? '' : `, ${board.conflictingPrs.delta >= 0 ? '+' : ''}${board.conflictingPrs.delta}`})`,
   ];
@@ -103,7 +116,7 @@ export async function cmdFleetLeaderBoard(args: string[], deps: FleetBoardDeps =
     const { loadConfigReadOnly } = await import('../core/config.js');
     return [
       ...(observation ? [`Source: ${observation.source.machine}, as of ${shown.generatedAt}`] : []),
-      ...plainLines(shown, ownerDisplayName(loadConfigReadOnly().user?.name)),
+      ...plainLines(shown, ownerDisplayName(loadConfigReadOnly().user?.name), ageSeconds),
     ];
   };
   if (json) {

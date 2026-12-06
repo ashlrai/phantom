@@ -7,7 +7,8 @@ import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.j
 import * as config from '../src/core/config.js';
 import { LEADER_BOARD_FRAME_BEGIN, LEADER_BOARD_FRAME_END } from '../src/core/agents/bus-cli-adapters.js';
 import {
-  LEADER_BOARD_SCHEMA, conflictingPrIds, queueDepthByTier, readLeaderBoard, readyRowsForDepth, recordLeaderBoard,
+  LEADER_BOARD_SCHEMA, LEADER_BOARD_STALE_SECONDS, conflictingPrIds, leaderBoardStale, queueDepthByTier,
+  readLeaderBoard, readyRowsForDepth, recordLeaderBoard,
 } from '../src/core/fleet/leader-board.js';
 import { leaderTick, type LeaderRunDeps } from '../src/core/vision/leader.js';
 import type { LeaderApplyDeps } from '../src/core/vision/leader-apply.js';
@@ -228,7 +229,26 @@ describe('the conflict proxy and tier counts are pure', () => {
   });
 });
 
+describe('leaderBoardStale', () => {
+  it('reads fresh inside the bound, stale past it, and stale when age is unmeasurable', () => {
+    expect(LEADER_BOARD_STALE_SECONDS).toBe(3600);
+    expect(leaderBoardStale(0)).toBe(false);
+    expect(leaderBoardStale(LEADER_BOARD_STALE_SECONDS)).toBe(false);
+    expect(leaderBoardStale(LEADER_BOARD_STALE_SECONDS + 1)).toBe(true);
+    // No board — or a generatedAt that does not parse — can never prove freshness.
+    expect(leaderBoardStale(null)).toBe(true);
+  });
+});
+
 describe('phm fleet board --leader', () => {
+  const bareBoard = (generatedAt: string) => ({
+    schema: LEADER_BOARD_SCHEMA, generatedAt, lanes: [],
+    queueDepthByTier: null, mergesLastHour: null,
+    conflictingPrs: { count: null, delta: null, trend: 'unknown' as const, history: [] },
+    needsMason: { status: 'available' as const, count: 0, items: [] },
+    sources: { readyTsv: 'missing' as const, queueCounts: 'unavailable' as const, needsMason: 'missing' as const },
+  });
+
   it('prints a missing-board message and the JSON envelope, exits 0', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await cmdFleetLeaderBoard([], { readBoard: async () => ({ status: 'missing', board: null }) })).toBe(0);
@@ -260,6 +280,37 @@ describe('phm fleet board --leader', () => {
     expect(await cmdFleetLeaderBoard(['--json'], { readBoard: async () => ({ status: 'unavailable', board: null }) })).toBe(1);
     expect(await cmdFleetLeaderBoard(['--bad-flag'], read)).toBe(2);
     expect(err).toHaveBeenCalled();
+  });
+
+  it('names the board age in text and marks a board past the stale bound', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    // Ten minutes old: fresh — the age prints without a stale verdict.
+    const fresh = { readBoard: async () => ({ status: 'ok' as const, board: bareBoard('2026-11-07T14:50:00Z') }), now: () => NOW_MS };
+    expect(await cmdFleetLeaderBoard([], fresh)).toBe(0);
+    const freshText = log.mock.calls.map((call) => String(call[0])).join('\n');
+    expect(freshText).toContain('board age: 10m ago');
+    expect(freshText).not.toContain('stale');
+    // Five hours old: every "last hour" figure describes a closed window —
+    // the read says so instead of letting the metrics read as current.
+    log.mockClear();
+    const stale = { readBoard: async () => ({ status: 'ok' as const, board: bareBoard('2026-11-07T10:00:00Z') }), now: () => NOW_MS };
+    expect(await cmdFleetLeaderBoard([], stale)).toBe(0);
+    const staleText = log.mock.calls.map((call) => String(call[0])).join('\n');
+    expect(staleText).toContain('board age: 5h ago — stale');
+    expect(staleText).toContain('merges last hour: unknown');
+    // Exactly at the bound is still fresh; one second past it is stale.
+    log.mockClear();
+    const edge = { readBoard: async () => ({ status: 'ok' as const, board: bareBoard(new Date(NOW_MS - LEADER_BOARD_STALE_SECONDS * 1000).toISOString()) }), now: () => NOW_MS };
+    expect(await cmdFleetLeaderBoard([], edge)).toBe(0);
+    expect(log.mock.calls.map((call) => String(call[0])).join('\n')).toContain('board age: 1h ago');
+    expect(log.mock.calls.map((call) => String(call[0])).join('\n')).not.toContain('stale');
+    // A generatedAt that does not parse can never prove freshness — the age
+    // reads unknown and the board still marks stale rather than guessing fresh.
+    log.mockClear();
+    const unparseable = { readBoard: async () => ({ status: 'ok' as const, board: bareBoard('not-a-date') }), now: () => NOW_MS };
+    expect(await cmdFleetLeaderBoard([], unparseable)).toBe(0);
+    const unknownText = log.mock.calls.map((call) => String(call[0])).join('\n');
+    expect(unknownText).toContain('board age: unknown — stale');
   });
 
   it('routes the Leader selector to the recording without changing the coordination board', async () => {
