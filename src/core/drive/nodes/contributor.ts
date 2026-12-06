@@ -245,10 +245,21 @@ export interface ContributorLocalNode {
    *  reads "work waits, nothing in flight" rather than a busy node. Always
    *  present: a real count, never "unmeasured". */
   running: number;
-  /** The advertised admission bound (`--slots` at join or a beat's `--slots`);
-   *  absent when the node never reported one — legacy unbounded routing,
-   *  not a measured zero. */
+  /** The effective admission bound — the join/rejoin `--slots` capped by the
+   *  latest accepted capacity sample and a beat's own `--slots`, the same
+   *  reading `NodeView.slots` reports: a measured hold reports 0 here.
+   *  Absent when the node never reported one — legacy unbounded routing,
+   *  not a measured zero. The durable bound a profile-restoring rejoin
+   *  restores is `slotsBound`, never this measured value. */
   slots?: number;
+  /** The durable `--slots` bound the join or last rejoin advertised — the
+   *  same `NodeView.slotsBound` reading: join/rejoin profile state only,
+   *  which measured beats and per-beat `--slots` never write, so a hold's
+   *  zeroed `slots` cannot appear here and an unbounded join leaves it
+   *  absent. Present only when the record carries one — the bound a
+   *  rejoin would restore, which `slots` alone cannot distinguish from a
+   *  measured zero. */
+  slotsBound?: number;
   /** The last measured capacity hold ('memory-pressure', ...), null when the
    *  last sample measured no hold. Present only when a beat reported a
    *  capacity sample — absent means never measured, which stays unknown
@@ -375,6 +386,7 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
       running: runningByNode.get(n.nodeId) ?? 0,
       ...(phmVersion === null ? {} : { phmVersion }),
       ...(n.slots === undefined ? {} : { slots: n.slots }),
+      ...(n.slotsBound === undefined ? {} : { slotsBound: n.slotsBound }),
       ...(n.auth === undefined ? {} : { auth: n.auth }),
       ...(n.capacity === undefined ? {} : { held: n.capacity.held }),
       ...(recovery === undefined ? {} : { recovery }),

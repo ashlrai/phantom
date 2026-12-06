@@ -1178,9 +1178,14 @@ No public broker is deployed, so the command is a plan, not a service:
   `beat` and `pull` report — `running` counts the jobs whose claims the node
   still holds live, the same actionable-claim count `phm node status` reports
   as `routerSlots.running`, so work in flight reads apart from the `openJobs`
-  still waiting — and `slots`, `held` and `auth` appear only when
-  a join or beat recorded them, so an unmeasured node stays unknown rather
-  than reading as an all-clear. `unverifiedCaps` carries the same live
+  still waiting — and `slots`, `slotsBound`, `held` and `auth` appear only
+  when a join or beat recorded them, so an unmeasured node stays unknown
+  rather than reading as an all-clear. `slots` is the effective admission
+  bound (the join `--slots` capped by the latest capacity sample, so a
+  measured hold reports 0) while `slotsBound` is the durable `--slots` the
+  join or last rejoin advertised — the same pair `NodeView` carries, so a
+  consumer can tell a hold-zeroed node from one that advertised zero and
+  read the bound a rejoin restores. `unverifiedCaps` carries the same live
   file-presence verdict `phm node status` prints as `unverified-caps=` —
   advertised agent-CLI lanes with no binary at the checked install paths —
   so a node advertising `aider` it does not have reads as unverified here
