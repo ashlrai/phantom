@@ -1498,6 +1498,62 @@ closed four-class CLS table, the cap only bounds a pathological
 ledger or future vocabulary growth); the block covers the whole
 retained window, not just the `--limit` page, and stays empty
 when no retained outcome carried a recorded detection.
+The report's `launch_costs` block is the same rollup for the
+fleet's recorded first-minute launch resource probe:
+`foldLaunchCostOutcomes`
+(`src/core/router/launch-cost-outcomes.ts`) tallies every
+retained-window outcome per recorded (signal, band) pair — the
+standing launch-cost.jsonl row's three first-minute figures
+(`launch_peak_processes`, the peak session process count;
+`launch_mean_cpu_pct`/`launch_peak_cpu_pct`, mean and peak CPU as
+percent of one core) banded on fixed ladders running calm to the
+launch-cost backlog feed's own storm bounds: the process ladder
+`procs_1_4` … `procs_65_99` then `procs_100_plus` (the documented
+>=100-process storm threshold) and the shared cpu ladder
+`cpu_0_50` … `cpu_400_800` then `cpu_800_plus` (the documented
+>=800%-of-one-core storm threshold). Each cell reports jobs,
+resolved, held and reverted merges, the held-merge rate, CI
+first-pass rate, mean `cost_usd`, mean `wall_s`, the recorded
+empty-finish verdict, `figure_known`/`figure_mean` — the exact
+in-band mean of the cell's own signal figure (process count or
+percent of one core, the unit riding the signal column) — and
+the `measured`/`partial` coverage split, which partitions `jobs`
+inside a cell by construction since only figure-carrying rows
+join and the producer's contract gives them exactly those two
+statuses. This is the per-band resource-cost verdict no other
+surface shows: `phm router outcomes` prints the four
+`launch_cost_*`/`launch_*` labels per job but no aggregate;
+contrib/mac/launch_cost.py's probe is the only per-attempt
+resource-cost evidence subscription lanes record — their finish
+rows carry no `cost_usd` — and the weight fold reads the figures
+only as per-group means inside its (work_class, lane) evidence;
+the launch-cost backlog feed turns coverage gaps and storm-level
+rows into work items but never joins them to merge/CI/cost
+verdicts; and the `launch_postures` block bands the dispatching
+host's `mem()`/`vm.swapusage` readings — host-level posture at
+dispatch time, a different evidence family from the per-session
+first-minute process/CPU figures this probe records. Whether
+launches whose first minute ran process or CPU storms merge,
+pass CI first time and finish cheap and fast at the same rate
+launches whose first minute stayed calm did, had had no
+aggregate answer. Two honesty bounds ride every cell: the probe covers
+only the FIRST MINUTE of the standing attempt — a storm that
+begins later, or a quiet first minute followed by a long burn,
+both read exactly as recorded — and a `partial` row's peaks are
+lower bounds, its shorter window having had fewer chances to
+observe the maximum, so consumers weigh a band dominated by
+partial rows as weaker evidence than the same band under full
+`measured` coverage. The untallied remainder is the
+no-recorded-figure cohort — `unknown`-status probes, jobs whose
+launchId resolved to nothing, ledgers never read — never guessed
+onto a band. Cells present signal by signal
+(`peak_processes`, `mean_cpu_pct`, `peak_cpu_pct` — the fields'
+declaration order), each ladder calm to pressured, and cap at
+`LAUNCH_COST_OUTCOMES_MAX_CELLS` (20 — the vocabulary is closed
+at fifteen cells, the cap only bounds a pathological ledger or
+future band growth); the block covers the whole retained window,
+not just the `--limit` page, and stays empty when no retained
+outcome carried a recorded probe figure.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
