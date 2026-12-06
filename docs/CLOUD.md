@@ -2463,7 +2463,7 @@ There are two ways to launch backlog items:
   red→green pairs show no measured recovery or a recovery past a day of
   scheduled cycles, and a `generatedAt` stamp frozen past the sync's own
   freshness floor — see
-  [core/improve/ci-metrics-backlog.ts](../src/core/improve/ci-metrics-backlog.ts).
+  [core/improve/ci-metrics-backlog.ts](https://github.com/ashlrai/phantom/blob/master/src/core/improve/ci-metrics-backlog.ts).
   The jobs never overlap themselves, and each
   distinct error is logged once.
 
