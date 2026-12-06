@@ -2965,10 +2965,10 @@ describe('probeCheckoutTree reads the checkout source-tree verdict', () => {
   const errRun = (code: string) => (() => ({ status: null, stdout: '', stderr: '', error: Object.assign(new Error(`spawn git ${code}`), { code }) })) as never;
   const failRun = (status: number | null, stderr = '', stdout = '') =>
     (() => ({ status, stdout, stderr, error: undefined })) as never;
-  // A checkout root carrying all six required directories and the nine
+  // A checkout root carrying all six required directories and the eleven
   // required root files; `with_` drops the named directories and `without`
   // drops the named files so the probe sees a partial tree.
-  const TREE_FILES = ['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'vitest.config.ts', 'vitest.config.mock-compat.ts', 'eslint.config.js', '.mcp.json'];
+  const TREE_FILES = ['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'vitest.config.ts', 'vitest.config.mock-compat.ts', 'vitest.config.web.ts', 'vite.config.web.ts', 'eslint.config.js', '.mcp.json'];
   const checkout = (with_: string[] = ['src', 'test', 'scripts', 'docs', 'site', 'queue'], without: string[] = []): string => {
     const root = mkdtempSync(join(tmpdir(), 'phm-tree-'));
     for (const dir of with_) mkdirSync(join(root, dir), { recursive: true });
@@ -3038,6 +3038,21 @@ describe('probeCheckoutTree reads the checkout source-tree verdict', () => {
     // fails to load — both dead-end the documented test command.
     expect(probeCheckoutTree(checkout(undefined, ['vitest.config.ts']), notSparseRun, noBinary)).toBe('partial');
     expect(probeCheckoutTree(checkout(undefined, ['vitest.config.mock-compat.ts']), notSparseRun, noBinary)).toBe('partial');
+  });
+
+  it('flags a full-directory checkout missing the web-lane configs — test:web, build:web and verify-changed\'s web leg cannot run', () => {
+    // vitest.config.web.ts is `npm run test:web`'s lane and the config
+    // verify-changed's changed-suite step passes to scripts/test-ci.mjs on
+    // any src/web-ui or desktop test diff — the required pre-PR check for
+    // web-touching changes. vite.config.web.ts is `npm run build:web`'s
+    // (and dev:web's) bundle config, the documented console-UI asset build.
+    // A sparse pattern set covering the backend configs but not the web
+    // pair keeps every previously required file and still dead-ends those
+    // commands, so both take the same missing-entry verdict.
+    expect(probeCheckoutTree(checkout(undefined, ['vitest.config.web.ts']), notSparseRun, noBinary)).toBe('partial');
+    expect(probeCheckoutTree(checkout(undefined, ['vite.config.web.ts']), notSparseRun, noBinary)).toBe('partial');
+    const run = (() => ({ status: 0, stdout: '/package.json\n/src/\n', stderr: '', error: undefined })) as never;
+    expect(probeCheckoutTree(checkout(undefined, ['vitest.config.web.ts']), run, noBinary)).toBe('sparse');
   });
 
   it('treats a required file that is a directory as missing', () => {

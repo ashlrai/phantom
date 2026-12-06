@@ -593,11 +593,13 @@ files the documented commands cannot run without —
 `package.json`, `package-lock.json`, `pnpm-lock.yaml`,
 `pnpm-workspace.yaml`, `tsconfig.json`,
 `vitest.config.ts`, `vitest.config.mock-compat.ts`,
+`vitest.config.web.ts`, `vite.config.web.ts`,
 `eslint.config.js` and `.mcp.json` —
 the layer
 `checkout.deps` sits above, since a sparse or partial clone installs
 dependencies fine but still dead-ends at `npm ci`, `npm run dev`/`npx
-tsx`, `npm test` and `node scripts/verify-changed.mjs` — `complete`,
+tsx`, `npm test`, `npm run test:web`, `npm run build:web` and `node
+scripts/verify-changed.mjs` — `complete`,
 `sparse`, `partial` or `unknown`, emitted only beside a present
 checkout whose `gitRepo` reads `ok`; `sparse` means a required
 entry is absent and `git sparse-checkout list` proves

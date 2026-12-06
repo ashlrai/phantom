@@ -969,11 +969,21 @@ const TREE_REQUIRED_DIRS = ['src', 'test', 'scripts', 'docs', 'site', 'queue'] a
  *  setupFiles entry, so its absence fails the config load itself;
  *  `eslint.config.js` is the flat config the eslint leg needs — ESLint
  *  refuses to run without one; `.mcp.json` is doc-facts' companion-server
- *  read on the same diffs. A full clone always carries all nine; non-cone
- *  sparse patterns and partial copies can drop a root file while keeping
- *  every directory, so each takes the same missing-entry verdict the
- *  directories do. */
-const TREE_REQUIRED_FILES = ['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'vitest.config.ts', 'vitest.config.mock-compat.ts', 'eslint.config.js', '.mcp.json'] as const;
+ *  read on the same diffs; `vitest.config.web.ts` is `npm run test:web`'s
+ *  lane and verify-changed's web leg — the changed-suite step runs
+ *  `scripts/test-ci.mjs --config vitest.config.web.ts` on any src/web-ui
+ *  or desktop test diff, so its absence dead-ends the required pre-PR
+ *  check for web-touching changes exactly as a missing vitest.config.ts
+ *  dead-ends `npm test`; `vite.config.web.ts` is `npm run build:web`'s
+ *  (and `dev:web`'s) config — the documented console-UI asset build —
+ *  without which vite refuses to bundle. The opt-in lanes stay out:
+ *  vitest.config.engineering-performance.ts backs only the macOS
+ *  real-CLI latency gate no verify-changed leg or required command runs,
+ *  and vitest.config.coverage.mjs is referenced by no npm script. A full
+ *  clone always carries all eleven; non-cone sparse patterns and partial
+ *  copies can drop a root file while keeping every directory, so each
+ *  takes the same missing-entry verdict the directories do. */
+const TREE_REQUIRED_FILES = ['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'vitest.config.ts', 'vitest.config.mock-compat.ts', 'vitest.config.web.ts', 'vite.config.web.ts', 'eslint.config.js', '.mcp.json'] as const;
 
 const TREE_ENTRY_LIST = [...TREE_REQUIRED_DIRS.map((dir) => `${dir}/`), ...TREE_REQUIRED_FILES].join(', ');
 
