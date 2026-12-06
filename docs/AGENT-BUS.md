@@ -1743,6 +1743,42 @@ bound every other bus `--frame` read applies. `source` stays honest —
 `missing` is a verified-empty table, `unavailable` means statuses are
 unknown, never an invented empty registry.
 
+`phm agents bus work claims [--state <live|completed|expired>]
+[--id <envelope-id>] [--owner <agent>] [--exclude-owner <agent>]
+[--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>]
+[--limit <1-1024>] [--frame <cli>]` reads the durable per-envelope
+work-claim journal back — the `bus-work-claims` table `mutateBusWorkClaim`
+writes one row per claimed bus receipt into, holding the receipt's cursor,
+arrival stamp, claim owner, lease deadline and completion stamp. Unlike
+`claim list`, which reads the coordination mirror that splices a settled
+row the moment release or complete runs, this journal is the authoritative
+per-receipt record: it retains `completedAt` completion tombstones and the
+exact `<id>:<cursor>:<receivedAt>` receipt coordinates until the receipt
+TTL sweeps them, so "which envelopes did I claim, and did I finish them"
+stays answerable after the coordination row is gone. Each row reports a
+computed `state` against the read clock — `live` while its lease holds,
+`completed` once a `completedAt` tombstone settles it whatever the lease
+clock says, `expired` when the lease lapsed unsettled. Rows sort newest
+`receivedAt` first — the claimed envelope's arrival — with id then cursor
+breaking ties. `--id` keeps one exact bus envelope id, `--state` one
+lifecycle state, `--since`/`--before` bound `receivedAt` as the same
+`[since, before)` window every bus read applies, and
+`--owner`/`--exclude-owner` resolve through the identity registry under
+the same label rule `claim list` and `work statuses` apply — a ref
+matching every label of one identity, an unresolvable ref or unreadable
+registry falling back to the exact owner label, with the resolution
+reported on the summary line. `--contains` searches the rendered row
+fields — envelope id, owner and state — under the shared bus rule, so a
+match is always visible in the row it selects; the fencing token never
+leaves the module, so every searchable field is structured. `--limit`
+pages the filtered list (1–1024, the journal's own row bound so a page can
+cover the whole table) and reports `matched`/`omitted` honestly, and
+`--frame <cli>` prints the same rows as one bounded block under BEGIN/END
+UNTRUSTED AGENT BUS WORK CLAIMS markers, the same scrub and 32 KiB clip
+bound every other bus `--frame` read applies. `source` stays honest —
+`missing` is a verified-empty table, `unavailable` means claims are
+unknown, never an invented empty journal.
+
 **Job claims.** `phm agents bus work claim --job <id> --lease-ms <1..3600000>
 [--key <claimKey>] [--owner <label>] [--id <opId>] [--frame <cli>]` is the job-level companion
 to `claim acquire`: it reads the live feed, refuses unless the job is shown
