@@ -109,28 +109,28 @@ Every command, grouped by topic.
     onboard --ecosystem [--json]                                                                                         Detect existing tools, key binding names and loopback endpoints; select toggles and grant one integration bundle. See docs/ECOSYSTEM-ONBOARDING.md.
 
   Run - local-first agent runs
-    run "<goal>" [opts]                                                   Decompose goal into tasks; execute via local model (Ollama/LM Studio).
-    run show <id>                                                         Print a past run in detail.
-    runs [--json]                                                         List past runs (newest first).
-    models [--json]                                                       List the model registry (verified, unverified, stale) and local models.
-    models check [--json] [--diff <file>]                                 Report every model the router can pick: confirmed, stale or unconfirmed (not routable).
-    models radar [--json] [--from <folder>] [--fetch [--propose]]         Find new and retiring models; optionally file pending inbox notes for each finding.
-    models radar schedule [--install] [--hour <hour>]                     Print or explicitly install the daily official-source model radar job.
-    models verify <id> --source <url>                                     Mark one model verified once its official doc page names the exact id.
-    models verify [--text]                                                Show model verification status and age (JSON by default).
-    models pull <name> [--yes]                                            Explicitly pull an Ollama model (large download; confirm first).
-    models start                                                          Best-effort start a locally-installed Ollama (never downloads).
-    local capacity [--json]                                               Show how many local-model workers fit in free memory, retaining a safety margin and the local lane ceiling; unknown readings leave targets unchanged.
-    local-runtime <status|start|stop|restart|reshape|logs|resolve-model>  Supervise the loopback llama-server serving runtime (parallel local fleet engine); manual and attended.
-    local-runtime install|uninstall                                       Add or remove the opt-in launch agent that keeps llama-server up across logout/crashes; install is refused while the kill switch is engaged.
-    context read | write [--json]                                         Read current company context or save a sourced note.
-    eval [--limit N]                                                      Local-agent eval harness: adaptive prompts OFF vs ON, steps/done/tokens (M44).
-    eval attention [--window 1d|7d|30d]                                   Metadata-only fleet attention report: context pressure, retrieval, yield, routing, and traces.
-    eval checkpoints --file <fixture.json> [--json]                       Compare scripted context retention and input-token estimates; requires PHANTOM_CHECKPOINTS=1.
-    skills list [--status <s>] [--limit N] [--outcomes] [--json]          List skills learned from merged PRs (newest revision each; counts are real or "unknown"). --outcomes joins sample-gated trajectory outcome tallies per revision.
-    skills list --all [--json]                                            Every skill fleet agents have: Claude Code, Codex and learned (the Skills pane).
-    eval prompts --dataset <jobs.jsonl>                                   Per-class prompt-variant A/B replay; promotes a variant only on a significant lift.
-    skills audit <pack-path> [--json]                                     Read-only quarantine audit for external skill structure, trigger routing, collisions, and behavioral fixtures.
+    run "<goal>" [opts]                                                                       Decompose goal into tasks; execute via local model (Ollama/LM Studio).
+    run show <id>                                                                             Print a past run in detail.
+    runs [--json]                                                                             List past runs (newest first).
+    models [--json]                                                                           List the model registry (verified, unverified, stale) and local models.
+    models check [--json] [--diff <file>]                                                     Report every model the router can pick: confirmed, stale or unconfirmed (not routable).
+    models radar [--json] [--from <folder>] [--fetch [--propose]]                             Find new and retiring models; optionally file pending inbox notes for each finding.
+    models radar schedule [--install] [--hour <hour>]                                         Print or explicitly install the daily official-source model radar job.
+    models verify <id> --source <url>                                                         Mark one model verified once its official doc page names the exact id.
+    models verify [--text]                                                                    Show model verification status and age (JSON by default).
+    models pull <name> [--yes]                                                                Explicitly pull an Ollama model (large download; confirm first).
+    models start                                                                              Best-effort start a locally-installed Ollama (never downloads).
+    local capacity [--json]                                                                   Show how many local-model workers fit in free memory, retaining a safety margin and the local lane ceiling; unknown readings leave targets unchanged.
+    local-runtime <status|start|stop|restart|reshape|logs|resolve-model>                      Supervise the loopback llama-server serving runtime (parallel local fleet engine); manual and attended.
+    local-runtime install|uninstall                                                           Add or remove the opt-in launch agent that keeps llama-server up across logout/crashes; install is refused while the kill switch is engaged.
+    context read | write [--json]                                                             Read current company context or save a sourced note.
+    eval [--limit N]                                                                          Local-agent eval harness: adaptive prompts OFF vs ON, steps/done/tokens (M44).
+    eval attention [--window 1d|7d|30d]                                                       Metadata-only fleet attention report: context pressure, retrieval, yield, routing, and traces.
+    eval checkpoints --file <fixture.json> [--json]                                           Compare scripted context retention and input-token estimates; requires PHANTOM_CHECKPOINTS=1.
+    skills list [--status <s>] [--limit N] [--outcomes] [--jobs] [--runs-dir <dir>] [--json]  List skills learned from merged PRs (newest revision each; counts are real or "unknown"). --outcomes joins sample-gated trajectory outcome tallies per revision; --jobs joins the jobs-ledger outcome tallies each card's recorded sourceJobIds cite.
+    skills list --all [--json]                                                                Every skill fleet agents have: Claude Code, Codex and learned (the Skills pane).
+    eval prompts --dataset <jobs.jsonl>                                                       Per-class prompt-variant A/B replay; promotes a variant only on a significant lift.
+    skills audit <pack-path> [--json]                                                         Read-only quarantine audit for external skill structure, trigger routing, collisions, and behavioral fixtures.
 
   Swarm - specs + multi-agent fleets
     spec new "<goal>" [--project]                                               Author a versioned end-state spec artifact (local-first model).

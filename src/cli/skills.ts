@@ -2,7 +2,7 @@
 
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { extname, resolve } from 'node:path';
+import { extname, isAbsolute, resolve } from 'node:path';
 import {
   auditExternalSkillPack,
   EXTERNAL_SKILL_AUDIT_REPORT_MAX_BYTES,
@@ -17,6 +17,7 @@ import {
   SKILL_LIST_MAX_LIMIT,
 } from '../core/fleet/skill-list.js';
 import { readSkillTrajectoryOutcomes } from '../core/fleet/skill-outcomes.js';
+import { readSkillJobsEvidence } from '../core/fleet/skill-jobs-evidence.js';
 import { formatInstalledPanel, readSkillsPanel } from '../core/fleet/installed-panels.js';
 
 const AUDIT_TIMEOUT_MS = 30_000;
@@ -93,13 +94,17 @@ export async function cmdSkillsAuditWorker(args: string[]): Promise<number> {
 
 function help(): void {
   console.log([
-    'Usage: ashlr skills list [--status candidate|verified|deprecated|revoked] [--limit N] [--outcomes] [--json]',
+    'Usage: ashlr skills list [--status candidate|verified|deprecated|revoked] [--limit N] [--outcomes] [--jobs] [--runs-dir <dir>] [--json]',
     '       ashlr skills list --all [--json]',
     '       ashlr skills audit <pack-path> [--json]',
     '',
     'list shows skills learned from merged PRs (newest revision each).',
     '--outcomes joins per-revision trajectory outcome tallies; counts publish',
     'only after the trajectory sample gate and stay withheld when unmeasured.',
+    '--jobs joins the jobs-ledger outcome tallies each card\'s recorded',
+    'sourceJobIds cite (the evidence shadow skill-nudge drafts are built on);',
+    '--runs-dir selects the fleet runs dir for that read (default',
+    'ASHLR_RUNS_DIR, then ~/.ashlr-runs).',
     'list --all shows every skill fleet agents have: Claude Code, Codex and learned.',
     'Audits an external skills/ catalog and evals/cases fixtures without',
     'executing scripts, importing prompts, or granting skill authority.',
@@ -111,7 +116,7 @@ function invalidUsage(json: boolean): number {
     process.stdout.write(`${JSON.stringify({
       schemaVersion: 1,
       error: { code: 'invalid-usage' },
-      usage: 'ashlr skills list [--status <s>] [--limit N] [--outcomes] [--json] | ashlr skills list --all [--json] | ashlr skills audit <pack-path> [--json]',
+      usage: 'ashlr skills list [--status <s>] [--limit N] [--outcomes] [--jobs] [--runs-dir <dir>] [--json] | ashlr skills list --all [--json] | ashlr skills audit <pack-path> [--json]',
     })}\n`);
   } else {
     help();
@@ -119,7 +124,7 @@ function invalidUsage(json: boolean): number {
   return 2;
 }
 
-function cmdSkillsList(args: string[]): number {
+async function cmdSkillsList(args: string[]): Promise<number> {
   if (args.includes('--all')) {
     const rest = args.filter(arg => arg !== '--all');
     if (args.length - rest.length !== 1 || rest.some(arg => arg !== '--json') || rest.length > 1) return invalidUsage(args.includes('--json'));
@@ -129,16 +134,22 @@ function cmdSkillsList(args: string[]): number {
   }
   let json = false;
   let outcomes = false;
+  let jobs = false;
   let status: string | undefined;
   let limit: number | undefined;
+  let runsDir: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--json' && !json) json = true;
     else if (arg === '--outcomes' && !outcomes) outcomes = true;
+    else if (arg === '--jobs' && !jobs) jobs = true;
     else if (arg === '--status' && status === undefined && args[i + 1] !== undefined) status = args[++i];
     else if (arg === '--limit' && limit === undefined && /^\d+$/.test(args[i + 1] ?? '')) {
       limit = Number(args[++i]);
       if (limit < 1 || limit > SKILL_LIST_MAX_LIMIT) return invalidUsage(args.includes('--json'));
+    } else if (arg === '--runs-dir' && runsDir === undefined && args[i + 1] !== undefined) {
+      runsDir = args[++i];
+      if (!isAbsolute(runsDir)) return invalidUsage(args.includes('--json'));
     } else return invalidUsage(args.includes('--json'));
   }
   if (status !== undefined && !isSkillCardStatus(status)) return invalidUsage(json);
@@ -146,6 +157,7 @@ function cmdSkillsList(args: string[]): number {
     ...(status !== undefined ? { status } : {}),
     ...(limit !== undefined ? { limit } : {}),
     ...(outcomes ? { skillOutcomes: readSkillTrajectoryOutcomes() } : {}),
+    ...(jobs ? { jobsEvidence: await readSkillJobsEvidence({ ...(runsDir !== undefined ? { runsDir } : {}) }) } : {}),
   });
   process.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : `${formatSkillList(report)}\n`);
   return 0;
