@@ -6,8 +6,9 @@
  * ScorecardSnapshotRecord per window — '7d' and '30d' trailing views of
  * the same computeFleetScorecard fold — to the append-only,
  * monthly-partitioned ~/.ashlr/scorecard-history/<YYYY-MM>.jsonl on a
- * self-throttled daily cadence while the Verse fleet-history service is
- * up. Until now the journal's only readers were point-in-time surfaces:
+ * self-throttled daily cadence driven by the resident daemon's
+ * self-improvement off-tick cadence and, on Verse-served hosts, the
+ * fleet-history service. Until now the journal's only readers were point-in-time surfaces:
  * `readScorecardTrend` feeding the Growth charts and the fleet-history
  * API, each answering what the trend looks like now, never what kept
  * getting worse. A fleet whose realized merges kept halving week over

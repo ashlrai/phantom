@@ -63,10 +63,11 @@
  *    stuck degradation. A healed reason simply stops re-adding (item
  *    ids name the (window, reason) cell, never the counts).
  *  - Freshness is required, same bound as the trend fold: the writer
- *    appends at most daily while the Verse fleet-history service is
- *    up, so a newest snapshot older than SCORECARD_SOURCE_FRESH_MS —
- *    or dated past the future tolerance — means the journal is frozen
- *    and cannot evidence a current degradation.
+ *    appends at most daily from the daemon's self-improvement off-tick
+ *    cadence or a served fleet-history view, so a newest snapshot older than
+ *    SCORECARD_SOURCE_FRESH_MS — or dated past the future tolerance —
+ *    means the journal is frozen and cannot evidence a current
+ *    degradation.
  *  - The cost section's join reasons are suppressed while its own
  *    capped flag is set: buildCostSection records capped:true beside
  *    'cost-join-degraded' exactly when both the bound and a per-proposal

@@ -3157,8 +3157,9 @@
  *     appendScorecardSnapshot writes to
  *     ~/.ashlr/scorecard-history/<YYYY-MM>.jsonl — one '7d' and one
  *     '30d' computeFleetScorecard snapshot per daily
- *     snapshotScorecardIfDue pass while the Verse fleet-history service
- *     is up — whose only readers were point-in-time trend surfaces
+ *     snapshotScorecardIfDue pass driven by the daemon's
+ *     self-improvement off-tick cadence or a served fleet-history
+ *     view — whose only readers were point-in-time trend surfaces
  *     (readScorecardTrend feeding the Growth charts and the
  *     fleet-history API), so realized merges that kept halving, cost
  *     per merged change that kept climbing, the newest persisted eval
@@ -8758,7 +8759,8 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // ~/.ashlr/scorecard-history/<YYYY-MM>.jsonl partitions
   // appendScorecardSnapshot writes — one '7d' and one '30d'
   // computeFleetScorecard snapshot per daily snapshotScorecardIfDue
-  // pass while the Verse fleet-history service is up. Until now the
+  // pass driven by the daemon's self-improvement off-tick cadence or a
+  // served fleet-history view. Until now the
   // journal's only readers were point-in-time trend surfaces —
   // readScorecardTrend feeding the Growth charts and the
   // fleet-history API — each answering what the trend looks like now,
@@ -8780,17 +8782,20 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
 
   // Scorecard history journal health (~/.ashlr/scorecard-history/
   // <YYYY-MM>.jsonl): snapshotScorecardIfDue self-throttles appends to
-  // a daily cadence but its ONLY caller is the Verse fleet-history
-  // service — runScorecardHistoryMaintenance attempts a pass at most
-  // hourly and only while GET /api/verse/fleet/history trend views are
-  // being served, so journal freshness depends on someone viewing the
-  // console; scorecard.ts names the daemon loop.ts tick as the better
-  // long-term home and it was never wired. The trend fold above goes
+  // a daily cadence; its callers are the daemon's self-improvement
+  // off-tick cadence (the 'scorecard-snapshot' job, recorded as an
+  // off-tick phase on each launching tick) and
+  // the Verse fleet-history service — runScorecardHistoryMaintenance
+  // attempts a pass at most hourly and only while
+  // GET /api/verse/fleet/history trend views are being served, so on a
+  // daemon-less host or with self-improvement off journal freshness
+  // still depends on someone viewing the console. The trend fold above goes
   // deliberately silent once the newest snapshot ages past its own 48h
   // freshness bound — correct for regression evidence, but it leaves
   // the journal's own health unwatched: a frozen or dead snapshot
   // pipeline, a present journal whose every row fails validation, and
-  // a fleet whose console simply went unviewed all read as the same
+  // a fleet with neither a resident daemon nor a viewed console all
+  // read as the same
   // clean empty source while every scorecard trend signal, the Growth
   // charts and the fleet-history API go dark together
   // (scorecardHistoryBacklogItems below). 'journal-stale' needs at
