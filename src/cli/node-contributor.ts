@@ -494,24 +494,43 @@ const DEPS_MARKERS: ReadonlyArray<readonly [marker: string, lockfile: string]> =
  *  — 'stale', the state where every other probe stays green and `npm test`
  *  still dies on packages the lockfile moved past. A lockfile that is
  *  absent or unreadable cannot prove staleness and degrades to
- *  'installed', never a guessed 'stale'. Exported for the suite's
- *  temp-dir checks; status-only: join and leave never call it. */
+ *  'installed', never a guessed 'stale'. One checkout can carry markers
+ *  from more than one package manager — the documented `npm ci` followed
+ *  by `npm run install:worktree`'s pnpm install leaves `.package-lock.json`
+ *  beside `.modules.yaml`, and pnpm does not remove npm's marker — so the
+ *  freshness read keys on the newest marker, the install that last wrote
+ *  the tree (`npm ci` deletes node_modules outright, so a surviving older
+ *  marker is a leftover, not a co-owner); only its lockfile can prove
+ *  staleness, and checking markers in list order would let a stale pnpm
+ *  install read 'installed' off an older npm marker — a fabricated-fresh
+ *  verdict that hides the `npm test` death 'stale' exists to name.
+ *  Exported for the suite's temp-dir checks; status-only: join and leave
+ *  never call it. */
 export async function checkoutDepsState(root: string): Promise<ContributorDepsVerdict> {
   const nm = join(root, 'node_modules');
   let isDir = false;
   try { isDir = (await stat(nm)).isDirectory(); }
   catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unknown'; }
   if (!isDir) return 'unknown';
+  const markers: { mtimeMs: number; lockfile: string }[] = [];
   for (const [marker, lockfile] of DEPS_MARKERS) {
     let markerStat: Awaited<ReturnType<typeof stat>>;
     try { markerStat = await stat(join(nm, marker)); }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return 'unknown'; continue; }
-    try {
-      if ((await stat(join(root, lockfile))).mtimeMs > markerStat.mtimeMs) return 'stale';
-    } catch { /* absent or unreadable lockfile cannot prove staleness */ }
-    return 'installed';
+    markers.push({ mtimeMs: markerStat.mtimeMs, lockfile });
   }
-  return 'unknown';
+  if (markers.length === 0) return 'unknown';
+  // The newest marker names the install that owns the tree; markers tied at
+  // that mtime are co-owners on a coarse-granularity filesystem, so each is
+  // checked — a proven staleness on any of them is still a real 'stale'.
+  const newest = Math.max(...markers.map(m => m.mtimeMs));
+  for (const { mtimeMs, lockfile } of markers) {
+    if (mtimeMs !== newest) continue;
+    try {
+      if ((await stat(join(root, lockfile))).mtimeMs > mtimeMs) return 'stale';
+    } catch { /* absent or unreadable lockfile cannot prove staleness */ }
+  }
+  return 'installed';
 }
 
 /** status's phantom-checkout read: the same `phantomCheckoutRoot` ancestor
