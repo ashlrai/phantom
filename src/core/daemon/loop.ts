@@ -8375,7 +8375,14 @@ export async function tick(
             beginQueueExecution();
             return runBestOfN(item, routingCfg, {
               n: bestOfN, engine: backend, model: selectedModel,
-              ...(outcomeDispatch ? { goal } : {}),
+              // Every candidate gets the same guided goal the single and
+              // swarm paths run: buildItemGoal's anchor and completion
+              // contract plus the harness/playbook/knowledge/skill blocks
+              // producerGoalWithGuidance already recorded against this
+              // dispatch. Without it runBestOfN falls back to a bare
+              // title+detail prompt and the recorded guidance never
+              // reaches a candidate.
+              goal,
               ...(standingSeatId ? { seatId: standingSeatId } : {}),
               ...(selectedGrokAdmission ? { selectedGrokAdmission } : {}),
               ...(selectedDevinAdmission ? { selectedDevinAdmission } : {}),

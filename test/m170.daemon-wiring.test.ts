@@ -344,6 +344,23 @@ describe('M170 — best-of-N dispatch: bestOfN > 1 routes through runBestOfN', (
     expect(passedOpts.budget).toEqual(scope.budget);
   });
 
+  it('passes the guided producer goal to runBestOfN, not the bare title+detail fallback', async () => {
+    const repo = enrollRepo();
+    const cfg = makeFrontierCfg({ bestOfN: 3 } as unknown as Partial<AshlrConfig['foundry']>);
+
+    await tick(cfg, { dryRun: false });
+
+    const opts = mockRunBestOfN.mock.calls[0]?.[2] as { goal?: string };
+    // buildItemGoal's repo/source/tags anchor and behavioral contract —
+    // the goalFor fallback (title + detail only) carries neither, so
+    // candidates would run without the guidance every other dispatch
+    // path supplies and the recorded playbook/knowledge use would claim
+    // content no candidate ever saw.
+    expect(opts.goal).toContain(`Repo: ${repo.dir}`);
+    expect(opts.goal).toContain('Source: todo');
+    expect(opts.goal).toContain('Make the smallest focused change');
+  });
+
   it('clamps an oversized daemon candidate count before invoking runBestOfN', async () => {
     enrollRepo();
     const cfg = makeFrontierCfg({

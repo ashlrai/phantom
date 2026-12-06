@@ -380,7 +380,11 @@ async function mapWithConcurrency<T, R>(
 }
 
 /**
- * Build the goal string for a WorkItem — mirrors what the daemon uses.
+ * Build the goal string for a WorkItem — the fallback when the caller
+ * supplies no goal. The daemon always passes its guided producer goal
+ * (repo anchor, completion contract, playbook/knowledge/skill blocks);
+ * this bare title+detail form remains for direct `ashlr best-of-n` CLI
+ * runs, which have no daemon guidance to carry.
  */
 function goalFor(item: WorkItem): string {
   return item.detail?.trim() ? `${item.title}\n\n${item.detail}` : item.title;
