@@ -1198,7 +1198,18 @@ No public broker is deployed, so the command is a plan, not a service:
   profile-restoring `join --watch` rejoin for an expired session, the
   keep-alive `beat --watch` for a live session whose heartbeat went stale —
   the same fixes `phm node status` prints, and absent on a routing-live node.
-  The field is `[]`
+  `localLaneState` carries the local-model lane staleness verdict `phm node
+  lanes` prints per node: caps are join-time state, so a node that advertised
+  omlx lanes keeps them after `local-lanes.json` changed, was removed or the
+  plan backed off — the record still claims compute the current plan no
+  longer produces. Present only for the actionable verdicts — `differs` (the
+  plan produces a different local-cap set) and `stale` (the plan produces
+  none while the node still advertises) — so a node whose advertised local
+  caps match the plan, carry none on either side, or whose session is expired
+  attaches nothing: an expired session's `recovery` re-join refreshes caps
+  regardless. `current`, a passing `transient` memory-pressure/telemetry hold
+  and a probe that could not run all stay absent — unknown is never a guessed
+  stale lane. The field is `[]`
   when the machine holds none and `null` when the registry cannot be
   reported — a pool-configured Mac keeps its nodes on the primary's witness,
   and a corrupt or unreadable store stays unknown rather than claiming "no
