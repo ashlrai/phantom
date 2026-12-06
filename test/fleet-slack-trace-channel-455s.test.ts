@@ -85,7 +85,7 @@ describe('fleet slack-trace channel scope (455s)', () => {
     const deps = fixture();
     expect(recordSlackObservation({
       at: AT, decision: 'ingested', channelId: ANSWERED, threadTs: OTHER_THREAD, messageTs: MESSAGE,
-      requestId: rid(ANSWERED, OTHER_THREAD),
+      bus: 'posted', requestId: rid(ANSWERED, OTHER_THREAD),
     }, deps)).toBe('recorded');
     const channelOnly = await run(['--json', '--channel', ANSWERED], deps);
     const trace = JSON.parse(channelOnly.lines[0]!);

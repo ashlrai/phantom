@@ -20,7 +20,7 @@ let options: { configDir: string; runsDir: string; busRoot: string; now: () => n
 const configText = `[mason]\nidentities=[{channel="slack",id="U0FAKEOWNER"}]\n[team]\nidentities=[{channel="slack",id="U0FAKEOWNER"},{channel="slack",id="U0FAKEPEER"}]\n[slack]\nbridge_id="slack"\nteam_id="T0FAKETEAM"\nown_user_id="U0FAKEBOT"\nown_bot_id="B0FAKEBOT"\nbot_token_ref="phm_SLACK_AGENTNET_BOT_TOKEN"\napp_token_ref="phm_SLACK_AGENTNET_APP_TOKEN"\n[[slack.map]]\ntopic="leaders"\nchannel="D0FAKELEADER"\n`;
 const threadRef = 'slack:T0FAKETEAM:D0FAKELEADER:1793920000.000001';
 const STATUS_TEXT = 'Phantom status, 21:00 ET\nShipped (last 12h): none';
-const RECEIPT_LINES = 'RECEIVED · receipt slack-owner-9f17e59f64d0eeeb9d2c2c782c91f980 · as of 2026-11-06T02:00:00.000Z · source bus-inbox/messages.json + bus-work-claims/claims.json; evidence: receivedAt\nowner unassigned; claim none; missing: named owner, durable claim receipt';
+const RECEIPT_LINES = 'RECEIVED · receipt slack-owner-9f17e59f64d0eeeb9d2c2c782c91f980 · as of 2026-11-06T02:00:00.000Z · source bus-inbox/messages.json + bus-work-claims/claims.json; evidence: receivedAt\nevidence as of 2026-11-06T02:00:00.000Z\nowner unassigned; claim none; missing: named owner, durable claim receipt';
 const WORK_LINE = 'Work items as of 21:00 ET: 0 BLOCKED, 0 RUNNING, 0 ASSIGNED, 0 RECEIVED, 0 VERIFIED';
 const SNAPSHOT_LINES = [
   'Runtime: fake-host (unknown) vUNKNOWN as of 2026-11-06T02:00:00.000Z',
