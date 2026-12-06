@@ -9,6 +9,14 @@ another agent claims the key, reads the saved checkpoint and continues the
 work. Markers coordinate; they grant no execution authority, merge
 permission, or publish rights.
 
+Every claim also takes a row in the shared coordination table — the same
+`<ashlr home>/fleet/coordination/claims.json` store `phm agents bus claim`,
+team leases and board holds write through — before its marker publishes, so
+overlap between a trail claim and any bus-side claim is decided in one
+place. The marker stays the rich local view (heartbeat, public note,
+worktree, checkpoint slot); the row carries the fencing token and the
+cross-store exclusion.
+
 ```sh
 phm trail list --json
 ```
@@ -36,7 +44,11 @@ repo:<owner/name>   path:<owner/name>:<glob>   queue:<queue id>   pr:<owner/name
 
 Overlap follows the bus rule: a `repo:` claim covers every `path:` claim in
 that repo, path globs overlap when some path matches both, and `queue:`/`pr:`
-keys match themselves only.
+keys match themselves only. Exclusion is enforced in two places on purpose:
+live markers conflict trail-vs-trail, and the coordination row — written
+under the same claim grammar — conflicts trail-vs-everything-else, so a
+`repo:` trail claim and a `path:` bus claim on the same repo can never both
+be live.
 
 ## Marker record
 
@@ -76,21 +88,34 @@ phm trail save repo:example/project --token <hex> --checkpoint handoff.json --wo
 phm trail release repo:example/project --token <hex> --outcome released
 ```
 
-- `claim` creates the marker atomically — at most one claimant wins the
-  name. A live overlapping marker yields `status: "conflict"` (exit 3) with
+- `claim` takes its coordination row first, then creates the marker
+  atomically — at most one claimant wins the name. A live overlapping
+  marker yields `status: "conflict"` (exit 3) with `source: "trail"` and
   the holder's public view: key, owner, lease end, heartbeat age, note and
-  worktree. Lease bounds match the bus contract (1 ms–1 h; default 10 min).
-- `beat` is the progress heartbeat: it refreshes `heartbeatAt`, extends the
-  lease, and updates the public `note`. Beating an expired claim is refused
+  worktree; a live overlapping coordination row — a bus claim, team lease
+  or board hold — yields `source: "coordination"` with the row's owner,
+  blocking key and lease end. Lease bounds match the bus contract
+  (1 ms–1 h; default 10 min).
+- `beat` is the progress heartbeat: it renews the coordination row, then
+  refreshes `heartbeatAt`, extends the lease, and updates the public
+  `note`. The row caps the lease at the acquired length — a beat asking for
+  more is refused `invalid-lease`. Beating an expired claim is refused
   (exit 4, `expired`) — the agent must re-claim and accept that a takeover
-  may already have happened.
+  may already have happened. A marker whose row is already gone — a claim
+  taken before rows existed — keeps marker-only beats.
 - `save` writes an authored [agent checkpoint](AGENT-CHECKPOINT.md) into the
   claim's deterministic slot. With `--worktree` it appends the current HEAD
   and porcelain status as evidence; without it the validated handoff is
-  stored as authored. Only the live holder may save.
-- `release` removes the marker (`released` or `completed`). The checkpoint
-  slot deliberately survives: it is the resumable partial state the next
-  agent picks up.
+  stored as authored. Only the live holder may save, and only while the
+  shared row — when one exists — is still live: a coordinated claim whose
+  row has lapsed is dead bus-side and is refused `expired` rather than
+  checkpointing work nobody may resume.
+- `release` settles the coordination row, then removes the marker
+  (`released` or `completed`). The checkpoint slot deliberately survives:
+  it is the resumable partial state the next agent picks up. A missing
+  marker can still settle an orphaned row; a marker whose row answers to a
+  different token is stale trail-side authority — only the marker goes,
+  the foreign row is never touched.
 - `list` prints every marker, live first then expired, freshest heartbeat
   first, plus a count of unreadable markers.
 - `show` prints one marker's public view (`unknown-claim` when absent).
@@ -102,8 +127,9 @@ phm trail release repo:example/project --token <hex> --outcome released
   A live claim's checkpoint is never swept.
 
 Exit codes: `0` ok, `2` usage or validation error, `3` claim conflict, `4`
-mutation refused (`unknown-claim`, `bad-token`, `expired`, `lost-race`), `1`
-unexpected failure. Every verb accepts `--json`.
+mutation refused (`unknown-claim`, `bad-token`, `expired`, `lost-race`,
+`invalid-lease`, `unavailable`), `1` unexpected failure. Every verb accepts
+`--json`.
 
 ## Reading the environment
 
@@ -128,5 +154,14 @@ is treated as evaporated — acquisition removes it, `list` counts it under
 `unreadable`, and `sweep` counts it under `removedClaims`. Mutation writes are atomic (temp file +
 rename) and confirmed by re-reading the stored hash; a holder that loses a
 microsecond race to a takeover sees `lost-race` rather than silently
-overwriting the winner's marker. Everything lives in a private 0700
-directory owned by the current user; markers are mode 0600.
+overwriting the winner's marker. The claim takes its coordination row
+before the marker publishes: a marker failure releases the row, and a crash
+between the two leaves a bounded orphan row — each attempt carries a unique
+`trail:<uuid>` source id, so a retry conflicts safely until the orphan
+lapses rather than silently replacing a live row. Beat and release consult
+the table first and refuse `unavailable` when it cannot be reached, rather
+than letting the two stores diverge; `save` reads it best-effort — a
+missing or unreadable table leaves the marker as the authority, as it does
+for marker-only beats and releases on pre-change claims. Everything lives
+in a private 0700 directory owned by the current user; markers are mode
+0600.

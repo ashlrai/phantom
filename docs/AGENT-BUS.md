@@ -4779,6 +4779,7 @@ Outside implementers (Dot included) call only the HTTP contract above.
 | Bus store, caps, cursor reads, HTTP endpoints | the v1 store behind `/api/verse/agent-bus` |
 | Message-id claims | `src/core/fleet/bus-work-claims.ts` (writes through the coordination table) |
 | Team leases and board task claims | `src/core/teams/state.ts`, `src/core/fleet/bus-board.ts` (write through the same table) |
+| Stigmergy trail claims | `src/core/stigmergy.ts` (markers under `<ashlr home>/stigmergy/`; claims register through the same table) |
 | Channel adapters | `src/core/agents/channel-registry.ts`, `src/core/agents/adapters/` |
 | Provider send bridges | `src/core/agents/bridges/` |
 | Adapters and fleet bus verbs | `src/cli/fleet-bus-*.ts`, `src/core/fleet/bus-adapters/` |
@@ -4788,8 +4789,9 @@ Outside implementers (Dot included) call only the HTTP contract above.
 | CLI session adapters (claude, codex, devin, cursor, grok) | `src/core/agents/bus-cli-adapters.ts` |
 | Webhook relay | not built; an internet-facing relay must verify signed requests and gets its own security review |
 
-Message-id claims, team leases, and bus-board task claims write their leases
-through `src/core/agents/claim-store.ts`, so overlap is decided in one table.
+Message-id claims, team leases, bus-board task claims, and stigmergy trail
+claims write their leases through `src/core/agents/claim-store.ts`, so
+overlap is decided in one table.
 A second live claim on an overlapping key is rejected — with one deliberate
 exception: a `team` lease is the soft coordination class, so it never
 conflicts with a live claim held by the same owner and the same owner's
@@ -4818,8 +4820,12 @@ path carrying `..` segments cannot be resolved against the bus side (claim
 keys reject them), so it conflicts with every `path:` glob — and with every
 other team lease — rather than risk a miss; a bus glob canonicalizing to
 nothing names only the root entry `.` and stays disjoint from concrete team
-prefixes.
-Queued path claims stay
+prefixes. A trail claim takes its row as `origin: 'resource'` under a unique
+`trail:<uuid>` source id before its marker publishes, so `claim list`,
+`work feed --claims` and the roster show it with no read-side changes; the
+marker under `stigmergy/` keeps the heartbeat, note and checkpoint state the
+table has no room for, and beat/release settle the row alongside the marker
+(see [STIGMERGY.md](STIGMERGY.md)). Queued path claims stay
 a read-only view of queue prompt files and can be merged onto that board with
 `claimBoard()`. `phm agents roster` reads this table through `readRosterClaims`.
 A message-id lease is shown under its bus message id, so a roster session and

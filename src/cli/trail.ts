@@ -11,7 +11,9 @@ const USAGE = `Usage: phm trail <verb> [options]
   save <claim-key> --token <hex> --checkpoint <file> [--worktree <dir>]
   list | show <claim-key> | resume <claim-key> | sweep [--checkpoint-days <n>]
 Claim keys use the Agent Bus v2 grammar: repo:<o/n>, path:<o/n>:<glob>, queue:<id>, pr:<o/n>#<n>.
-Default lease ${TRAIL_DEFAULT_LEASE_MS} ms. Coordination only: no execution authority.`;
+Default lease ${TRAIL_DEFAULT_LEASE_MS} ms. Claims register in the shared coordination
+table so bus claims see them; markers add heartbeat, note and checkpoint state.
+Coordination only: no execution authority.`;
 
 function takeFlag(args: string[], name: string): string | undefined {
   const index = args.indexOf(name);
@@ -66,7 +68,9 @@ export async function cmdTrail(args: string[]): Promise<number> {
           ...(note !== undefined && { note }), ...(worktree !== undefined && { worktree }),
         });
         if (result.status === 'conflict') {
-          emit(json, result, () => printClaim('conflict: held by ', result.holder));
+          emit(json, result, () => result.source === 'coordination'
+            ? console.log(`conflict: held by ${result.holder.owner} on ${result.holder.claimKey} until ${new Date(result.holder.leaseUntil).toISOString()}`)
+            : printClaim('conflict: held by ', result.holder));
           return 3;
         }
         emit(json, result, () => {
