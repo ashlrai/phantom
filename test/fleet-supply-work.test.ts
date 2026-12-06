@@ -443,6 +443,59 @@ describe('fleet supply work', () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
+  it('names the starter ranking only when a leading-tier starter actually leads', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const issueCandidate = (n: number, title: string, extra?: { labels?: string[]; assigned?: boolean }) => ({
+        title, source: `GitHub issue #${n}`, dataClass: 'public' as const, ...extra,
+        guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+      });
+      const out: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+      // The only marked candidate is landed: it emits last with its
+      // verify-first note, so "suggested first" would claim a front-of-page
+      // ranking the demotion just contradicted — the notice stays silent
+      // while the landed ranking still names itself.
+      expect(await cmdFleetSupplyWork(['--lane', 'codex-personal', '--n', '5'], {
+        ...supplyDeps(root),
+        readIssues: async () => [
+          issueCandidate(21, 'Landed starter work', { labels: ['good first issue'] }),
+          issueCandidate(22, 'Clean ordinary work'),
+        ],
+        readMergedRefs: async (n: number) => n === 21 ? { refs: [9101], truncated: false } : { refs: [], truncated: false },
+      })).toBe(0);
+      let text = out.join('\n');
+      expect(text).not.toContain('suggested first');
+      expect(text).toContain('Possibly-landed work ranks last');
+      // The only marked candidate is tracker-flagged: it emits last in the
+      // flagged tier, so the same silence applies.
+      out.length = 0;
+      expect(await cmdFleetSupplyWork(['--lane', 'codex-personal', '--n', '5'], {
+        ...supplyDeps(root),
+        readIssues: async () => [
+          issueCandidate(23, 'Flagged starter work', { labels: ['good first issue'], assigned: true }),
+          issueCandidate(24, 'Clean ordinary work'),
+        ],
+      })).toBe(0);
+      text = out.join('\n');
+      expect(text).not.toContain('suggested first');
+      expect(text).toContain('Tracker-flagged supply ranks last');
+      // A clean-tier starter beside them restores the claim: it does lead.
+      out.length = 0;
+      expect(await cmdFleetSupplyWork(['--lane', 'codex-personal', '--n', '5'], {
+        ...supplyDeps(root),
+        readIssues: async () => [
+          issueCandidate(25, 'Clean starter work', { labels: ['good first issue'] }),
+          issueCandidate(26, 'Clean ordinary work'),
+        ],
+      })).toBe(0);
+      text = out.join('\n');
+      expect(text).toContain('Candidates labelled "good first issue" are suggested first');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   it('refuses a leading-digit lane and emits preferred_lane for an embedded one', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdFleetSupplyWork(['--lane', '3pool', '--n', '5'])).toBe(2);
@@ -891,6 +944,34 @@ describe('fleet supply work', () => {
       { title: 'Negative marks', source: 'GitHub issue #12', assigned: false, locked: false, labels: ['agent-ready'] },
     ], '', 'codex-personal', 5);
     expect(clean.lines.join('\n')).not.toContain('vetting marks');
+  });
+
+  it('counts only leading-tier starters under promotedLeading', () => {
+    // `promoted` keeps its emitted-lines meaning — every starter line the
+    // page carried, landed and flagged tiers included — while
+    // `promotedLeading` is the count the "suggested first" notice may
+    // claim: only a starter that emitted from the unlanded, unflagged
+    // tier actually leads the page.
+    const { promoted, promotedLeading } = planSupply([
+      { title: 'Landed starter work', source: 'GitHub issue #1', labels: ['good first issue'], landedRefs: [9001] },
+      { title: 'Clean ordinary work', source: 'GitHub issue #2' },
+      { title: 'Flagged starter work', source: 'GitHub issue #3', labels: ['good first issue'], assigned: true },
+      { title: 'Clean starter work', source: 'GitHub issue #4', labels: ['good first issue'] },
+    ], '', 'codex-personal', 4);
+    // All three starter lines emitted — the mark reached the page inside
+    // each tier — but only the clean one leads.
+    expect(promoted).toBe(3);
+    expect(promotedLeading).toBe(1);
+    // A page whose marked candidates all demoted claims no first-place
+    // ranking: landed and flagged starters emit last yet promotedLeading
+    // stays zero.
+    const demoted = planSupply([
+      { title: 'Landed starter work', source: 'GitHub issue #5', labels: ['good first issue'], landedRefs: [9002] },
+      { title: 'Flagged starter work', source: 'GitHub issue #6', labels: ['good first issue'], locked: true },
+      { title: 'Clean ordinary work', source: 'GitHub issue #7' },
+    ], '', 'codex-personal', 3);
+    expect(demoted.promoted).toBe(2);
+    expect(demoted.promotedLeading).toBe(0);
   });
 
   it('demotes tracker-flagged issue candidates and names them under flagged', async () => {
@@ -2554,6 +2635,53 @@ describe('fleet supply work', () => {
         expect(text.indexOf('GitHub issue #7202')).toBeLessThan(text.indexOf('GitHub issue #7201'));
         expect(text).toContain('merged PR #9200 https://github.com/ashlrai/phantom/pull/9200 references this issue');
         expect(text).toContain('Possibly-landed work ranks last, never dropped — 1 issue candidate a merged pull request referenced: issue #7201 (PR 9200).');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('prints the starter ranking notice only when an unlanded item carries the mark', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        const issue = (n: number, title: string, labels?: string[]) => ({
+          title, source: `GitHub issue #${n}`, dataClass: 'public' as const,
+          ...(labels === undefined ? {} : { labels }),
+          guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+        });
+        // The page's only marked item is landed: it lists last, so "list
+        // first" would contradict the landed notice printed beside it —
+        // the starter claim stays silent while the demotion still names
+        // itself.
+        expect(await cmdFleetSupplyWork(['--contributor'], {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            issue(7401, 'Landed starter work', ['good first issue']),
+            issue(7402, 'Clean ordinary work'),
+          ],
+          readRoadmap: async () => [],
+          readTodos: async () => [],
+          readMergedRefs: async (n: number) => n === 7401 ? { refs: [9400], truncated: false } : { refs: [], truncated: false },
+        })).toBe(0);
+        let text = out.join('\n');
+        expect(text).not.toContain('list first');
+        expect(text).toContain('Possibly-landed work ranks last');
+        // A clean-tier marked item beside the landed one restores the
+        // claim: it does lead the page.
+        out.length = 0;
+        expect(await cmdFleetSupplyWork(['--contributor'], {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            issue(7403, 'Clean starter work', ['good first issue']),
+            issue(7401, 'Landed starter work', ['good first issue']),
+            issue(7402, 'Clean ordinary work'),
+          ],
+          readRoadmap: async () => [],
+          readTodos: async () => [],
+          readMergedRefs: async (n: number) => n === 7401 ? { refs: [9400], truncated: false } : { refs: [], truncated: false },
+        })).toBe(0);
+        text = out.join('\n');
+        expect(text).toContain('Items labelled "good first issue" list first');
+        expect(text.indexOf('GitHub issue #7403')).toBeLessThan(text.indexOf('GitHub issue #7401'));
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 

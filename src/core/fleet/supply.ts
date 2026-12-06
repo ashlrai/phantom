@@ -309,9 +309,12 @@ export function planSupply(candidates: SupplyCandidate[], queue: string, lane: s
   // partition is stable and the n bound applies after it, the same
   // ranking-then-bound order supplyContributorItems keeps; candidates with
   // no labels (checkout-local sources, hand-built rows) keep scan order
-  // behind the promoted tier. `promoted` counts the emitted lines the
-  // starter tier produced, so the report can say whether the ranking
-  // actually reached the page rather than guessing from the pool.
+  // behind the promoted tier. `promoted` counts every emitted starter
+  // line — the mark reached the page inside whatever tier it landed in —
+  // while `promotedLeading` counts only the leading tier's: "suggested
+  // first" is a claim about the front of the page, so the text notice
+  // reads the count that can only be nonzero when a starter actually
+  // leads, never a landed or flagged starter suggesting last.
   //
   // Landed-work evidence ranks behind it: a candidate whose issue a merged
   // pull request already referenced (landedRefs, set by the command's
@@ -349,6 +352,7 @@ export function planSupply(candidates: SupplyCandidate[], queue: string, lane: s
     ...tiered(candidates.filter(isFlagged)),
   ];
   let promoted = 0;
+  let promotedLeading = 0;
   for (const candidate of ranked) {
     const title = clean(candidate.title).replace(/\s*Acceptance\s*:/ig, ' -');
     if (!title) continue;
@@ -372,10 +376,18 @@ export function planSupply(candidates: SupplyCandidate[], queue: string, lane: s
     const flaggedNote = marks === null ? ''
       : ` Note: tracker vetting marks (${vettingMarksSummary(marks)}) may be stale — verify the issue is still open, unowned and workable before implementing.`;
     lines.push(`- READY RQ-SUPPLY-${hash} (P1, ${laneAttrs}, tier=work, repo=phantom${dataClass}, size<=200): ${title} Acceptance: Complete the work described in ${clean(candidate.source)} and add or update relevant tests.${guidance}${landedNote}${flaggedNote}`);
-    if (isStarter(candidate)) promoted++;
+    if (isStarter(candidate)) {
+      promoted++;
+      // The leading tier is the unlanded, unflagged partition `ranked`
+      // opens with: a starter emitted from the landed or flagged tier
+      // still counts under `promoted` — the mark reached the page — but
+      // it suggests behind verified supply, so only this count may back
+      // a "suggested first" claim.
+      if (!isLanded(candidate) && !isFlagged(candidate)) promotedLeading++;
+    }
     if (lines.length === n) break;
   }
-  return { lines, promoted };
+  return { lines, promoted, promotedLeading };
 }
 
 export async function readRoadmap(root: string): Promise<SupplyCandidate[]> {

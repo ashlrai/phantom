@@ -552,11 +552,22 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     if (mergedUnknownSorted.length > 0) {
       console.log(`The merged-reference check did not complete for ${mergedUnknownSorted.length} issue candidate${mergedUnknownSorted.length === 1 ? '' : 's'} — related merged work can be neither confirmed nor ruled out; the per-item caveats name which listed items are affected.`);
     }
-    // Name the ranking once when the page carries the maintainer's start-here
-    // mark: the per-item labels line shows the mark itself, but a reader
-    // scanning refs should know the front of the list is curated order, not
-    // scan order. supplyContributorItems already put those items first.
-    if (items.some(isGoodFirstIssueItem)) {
+    // Name the ranking once when the page's leading tier carries the
+    // maintainer's start-here mark: the per-item labels line shows the
+    // mark itself, but a reader scanning refs should know the front of
+    // the list is curated order, not scan order. supplyContributorItems
+    // promotes the mark within each landed tier, so "list first" is only
+    // true of an item with no merged-PR refs — a page whose marked items
+    // all landed lists them last, and claiming starter-first order there
+    // would contradict the landed notice above. landedByIssue is the
+    // same verdict the partition read; checkout-local items have no
+    // issue row and never landed.
+    const starterLeads = items.some(item => {
+      if (!isGoodFirstIssueItem(item)) return false;
+      const issue = supplyIssueNumber(item.ref);
+      return issue === null || !landedByIssue.has(issue);
+    });
+    if (starterLeads) {
       console.log('Items labelled "good first issue" list first — the maintainer\'s mark for small, well-scoped starter work.');
     }
     // When the checkout's remotes prove it does not track the canonical repo,
@@ -792,11 +803,11 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     .map(([issue, marks]) => ({ issue, ...marks }));
   // planSupply ranks before it bounds: candidates carrying the maintainer's
   // 'good first issue' mark emit ahead of scan order within each landed
-  // tier, and `promoted` counts the lines the starter tier actually
-  // produced — zero when every marked candidate was already queued or
-  // deduped away, so the report never claims a ranking the page did not
-  // carry.
-  const planned = queue === null ? { lines: [] as string[], promoted: 0 } : planSupply(supply, queue, lane, n);
+  // tier, `promoted` counts the starter lines the page produced — zero
+  // when every marked candidate was already queued or deduped away — and
+  // `promotedLeading` counts only the leading tier's, the count the
+  // "suggested first" text notice may claim.
+  const planned = queue === null ? { lines: [] as string[], promoted: 0, promotedLeading: 0 } : planSupply(supply, queue, lane, n);
   const lines = planned.lines;
   // `checkoutElsewhere` rides only when cwd sits outside every phantom
   // checkout but the conventional-location probe found a clone — the same
@@ -849,10 +860,12 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     }
     // The same ranking --contributor names once: the maintainer's
     // 'good first issue' mark promoted those candidates ahead of scan
-    // order. Printed only when an emitted line actually carries the mark —
-    // planned.promoted is the emitted count, so a page whose marked
-    // candidates were all already queued makes no ranking claim.
-    if (planned.promoted > 0) {
+    // order. Printed only when an emitted line actually carries the mark
+    // in the leading tier — promotedLeading counts clean-tier starters
+    // alone, so a page whose marked candidates were all queued, deduped
+    // away or left suggesting from the landed/flagged tiers makes no
+    // first-place claim the page did not carry.
+    if (planned.promotedLeading > 0) {
       console.log('Candidates labelled "good first issue" are suggested first — the maintainer\'s mark for small, well-scoped starter work.');
     }
     console.log(`Requested ${n}; found ${lines.length}; gap ${n - lines.length}.`);
