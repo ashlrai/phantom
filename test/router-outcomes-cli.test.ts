@@ -198,12 +198,15 @@ describe('phm router outcomes', () => {
     // A's two recorded blocking codes each render a cell before the outcome rows.
     expect(lines[8]).toBe('blocked_by=quota_exhausted jobs=1 hinted=0 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=unknown wall_s_mean=unknown empty=unknown');
     expect(lines[9]).toBe('blocked_by=saturated jobs=1 hinted=0 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=unknown wall_s_mean=unknown empty=unknown');
-    expect(lines[11]).toContain('work_class=unknown repo=ashlrai/phantom lane_hint=unknown');
-    expect(lines[11]).toContain('lane_hint_blocked_by=[quota_exhausted,saturated] market_lane=beta market_preferred=alpha market_override=resource_fit market_reasons=[no_runnable_lane,global_admission] market_rejected=[alpha:quota_exhausted+held;beta]');
-    expect(lines[11]).toContain('handoff_trigger=rate-limit handoff_lane=codex-personal handoff_target=unknown');
-    expect(lines[11]).toContain('provider_wall_trigger=auth-failure provider_wall_pattern=claude_auth_401 provider_wall_lane=claude');
-    expect(lines[10]).toContain('B lane=unknown model=unknown tier=unknown work_class=docs repo=unknown lane_hint=unknown lane_override=unknown sublane=unknown ab=unknown arm=unknown merged=true reverted=unknown');
-    expect(lines[10]).toContain('task_outcome=unknown skipped=unknown skip_reason=unknown skip_code=unknown deferred=unknown defer_reason=unknown defer_repeat_of=unknown noop=unknown noop_reason=unknown noop_repeat_of=unknown lane_hint_blocked_by=unknown market_lane=unknown market_preferred=unknown market_override=unknown market_reasons=unknown market_rejected=unknown handoff_trigger=unknown handoff_lane=unknown handoff_target=unknown provider_wall_trigger=unknown provider_wall_pattern=unknown provider_wall_lane=unknown pool_kind=unknown pool_mem_free_pct=unknown pool_swap_gb=unknown node_outcome=unknown node_id=unknown node_pack=unknown recovery_parent=unknown recovery_reason=unknown spawned_recovery=unknown spawned_recovery_child=unknown launch_cost_status=unknown launch_peak_processes=unknown launch_mean_cpu_pct=unknown launch_peak_cpu_pct=unknown merge_queue=unknown');
+    // A's two recorded route_decision reason codes each render a cell before the outcome rows.
+    expect(lines[10]).toBe('market_reason=global_admission jobs=1 chosen=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=unknown wall_s_mean=unknown empty=unknown');
+    expect(lines[11]).toBe('market_reason=no_runnable_lane jobs=1 chosen=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=unknown wall_s_mean=unknown empty=unknown');
+    expect(lines[13]).toContain('work_class=unknown repo=ashlrai/phantom lane_hint=unknown');
+    expect(lines[13]).toContain('lane_hint_blocked_by=[quota_exhausted,saturated] market_lane=beta market_preferred=alpha market_override=resource_fit market_reasons=[no_runnable_lane,global_admission] market_rejected=[alpha:quota_exhausted+held;beta]');
+    expect(lines[13]).toContain('handoff_trigger=rate-limit handoff_lane=codex-personal handoff_target=unknown');
+    expect(lines[13]).toContain('provider_wall_trigger=auth-failure provider_wall_pattern=claude_auth_401 provider_wall_lane=claude');
+    expect(lines[12]).toContain('B lane=unknown model=unknown tier=unknown work_class=docs repo=unknown lane_hint=unknown lane_override=unknown sublane=unknown ab=unknown arm=unknown merged=true reverted=unknown');
+    expect(lines[12]).toContain('task_outcome=unknown skipped=unknown skip_reason=unknown skip_code=unknown deferred=unknown defer_reason=unknown defer_repeat_of=unknown noop=unknown noop_reason=unknown noop_repeat_of=unknown lane_hint_blocked_by=unknown market_lane=unknown market_preferred=unknown market_override=unknown market_reasons=unknown market_rejected=unknown handoff_trigger=unknown handoff_lane=unknown handoff_target=unknown provider_wall_trigger=unknown provider_wall_pattern=unknown provider_wall_lane=unknown pool_kind=unknown pool_mem_free_pct=unknown pool_swap_gb=unknown node_outcome=unknown node_id=unknown node_pack=unknown recovery_parent=unknown recovery_reason=unknown spawned_recovery=unknown spawned_recovery_child=unknown launch_cost_status=unknown launch_peak_processes=unknown launch_mean_cpu_pct=unknown launch_peak_cpu_pct=unknown merge_queue=unknown');
   });
 
   it('renders merge_queue evidence and reports merge-events ledger health', async () => {
@@ -738,6 +741,69 @@ describe('phm router outcomes', () => {
     expect(lines).toContain('cross_review=skipped jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown at_known=1');
     // The verdict cells render after the other tally blocks and before the outcome rows.
     const blockIdx = lines.findIndex(l => l.startsWith('cross_review='));
+    const outcomeIdx = lines.findIndex(l => l.startsWith('S1 '));
+    expect(blockIdx).toBeGreaterThan(-1);
+    expect(outcomeIdx).toBeGreaterThan(blockIdx);
+  });
+
+  it('tallies the recorded route_decision reason codes into the market_reasons block', async () => {
+    const report = buildRouterOutcomesReport(read({
+      outcomes: [
+        // The market honored the hint and the work merged.
+        outcome('M1', { market_lane: 'alpha', market_preferred: 'alpha', market_reasons: ['preferred_lane'], merged: true, reverted: false, empty: false }),
+        // A capacity pick over the hint that closed unmerged.
+        outcome('M2', { market_lane: 'beta', market_preferred: 'alpha', market_override: 'resource_fit', market_reasons: ['healthy_capacity', 'resource_fit'], merged: false, empty: true }),
+        // A hysteresis hold that merged, citing two causes.
+        outcome('M3', { market_lane: 'alpha', market_preferred: 'alpha', market_reasons: ['hysteresis_minimum_residency', 'preferred_lane'], merged: true, reverted: false }),
+        // The market routed nowhere — no chosen lane recorded.
+        outcome('M4', { market_lane: null, market_preferred: 'alpha', market_reasons: ['no_runnable_lane'], merged: null, empty: null }),
+        // A recorded empty list and an unrecorded verdict join no cell.
+        outcome('S1', { market_reasons: [] }),
+        outcome('S2', { market_reasons: null }),
+      ],
+    }), 100);
+    expect(report.market_reasons).toEqual([
+      {
+        code: 'preferred_lane', jobs: 2, chosen: 2,
+        resolved: 2, held: 2, reverted: 0, merge_rate: 1,
+        ci_first_pass_known: 2, ci_first_pass_rate: 1,
+        cost_known: 2, cost_usd_mean: 1.5, wall_known: 2, wall_s_mean: 600,
+        empty_known: 1, empty: 0, empty_rate: 0,
+      },
+      {
+        code: 'healthy_capacity', jobs: 1, chosen: 1,
+        resolved: 1, held: 0, reverted: 0, merge_rate: 0,
+        ci_first_pass_known: 1, ci_first_pass_rate: 1,
+        cost_known: 1, cost_usd_mean: 1.5, wall_known: 1, wall_s_mean: 600,
+        empty_known: 1, empty: 1, empty_rate: 1,
+      },
+      {
+        code: 'hysteresis_minimum_residency', jobs: 1, chosen: 1,
+        resolved: 1, held: 1, reverted: 0, merge_rate: 1,
+        ci_first_pass_known: 1, ci_first_pass_rate: 1,
+        cost_known: 1, cost_usd_mean: 1.5, wall_known: 1, wall_s_mean: 600,
+        empty_known: 0, empty: 0, empty_rate: null,
+      },
+      {
+        code: 'no_runnable_lane', jobs: 1, chosen: 0,
+        resolved: 0, held: 0, reverted: 0, merge_rate: null,
+        ci_first_pass_known: 1, ci_first_pass_rate: 1,
+        cost_known: 1, cost_usd_mean: 1.5, wall_known: 1, wall_s_mean: 600,
+        empty_known: 0, empty: 0, empty_rate: null,
+      },
+      {
+        code: 'resource_fit', jobs: 1, chosen: 1,
+        resolved: 1, held: 0, reverted: 0, merge_rate: 0,
+        ci_first_pass_known: 1, ci_first_pass_rate: 1,
+        cost_known: 1, cost_usd_mean: 1.5, wall_known: 1, wall_s_mean: 600,
+        empty_known: 1, empty: 1, empty_rate: 1,
+      },
+    ]);
+    const lines = routerOutcomeLines(report);
+    expect(lines).toContain('market_reason=preferred_lane jobs=2 chosen=2 resolved=2 held=2 reverted=0 merge_rate=1 ci_first_pass=1 (2 known) cost_usd_mean=1.5 wall_s_mean=600 empty=0 (1 known)');
+    expect(lines).toContain('market_reason=no_runnable_lane jobs=1 chosen=0 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown');
+    // The reason-code cells render after the other tally blocks and before the outcome rows.
+    const blockIdx = lines.findIndex(l => l.startsWith('market_reason='));
     const outcomeIdx = lines.findIndex(l => l.startsWith('S1 '));
     expect(blockIdx).toBeGreaterThan(-1);
     expect(outcomeIdx).toBeGreaterThan(blockIdx);
