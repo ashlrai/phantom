@@ -16,7 +16,7 @@
  *   metrics/jobs.jsonl: an order whose every job is launched and ended empty
  *   (none queued, published or merged) is BLOCKED on those jobs
  *   (endedEmptyBlocker). Nothing here proves a relaunch is not coming. */
-import { parseOrderAt } from '../../cli/fleet-orders.js';
+import { parseOrderAt } from './order-trace.js';
 import { classifyWorkItem, type WorkItemClassification, type WorkItemEvidence } from '../comms/work-item-state.js';
 import { endedEmptyBlocker, heldLaneBlocker } from './order-lane-blocker.js';
 import type { OrderTraceJob, OrderTraceV1 } from './order-trace.js';

@@ -10,10 +10,9 @@
  * command lines or pids. */
 import { heldLaneBlocker } from '../core/fleet/order-lane-blocker.js';
 import { classifyOrder, mostAdvancedJob, type LiveJobIds, type TraceOrder } from '../core/fleet/order-work-state.js';
-import { readOrderTrace, type OrderTraceV1 } from '../core/fleet/order-trace.js';
+import { parseOrderAt, readOrderTrace, type OrderTraceV1 } from '../core/fleet/order-trace.js';
 import { readLaneTargets, type LaneTargetsV1 } from '../core/fleet/runs-lane-targets.js';
 import { listLiveWorkers, type LiveWorkersSnapshot } from '../core/fleet/runs-live-workers.js';
-import { parseOrderAt } from './fleet-orders.js';
 
 const usage = 'Usage: ashlr fleet order-state [--since <hours 1-720>] [--json]';
 const LIMIT = 20;

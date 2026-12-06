@@ -24,6 +24,7 @@ import type { StrandedItem } from '../src/core/fleet/stranded-work.js';
 import type { StuckJob as RunningStuckJob } from '../src/core/fleet/running-stuck.js';
 import type { StuckJob as DispatchStuckJob } from '../src/core/fleet/stuck-jobs.js';
 import type { JobControlLedgerRow } from '../src/core/fleet/job-control-types.js';
+import type { OrderTraceJob, OrderTraceV1 } from '../src/core/fleet/order-trace.js';
 import type { ProposalApprovalItem, Section, TeamApprovalItem } from '../src/core/approvals/surface.js';
 import type { SeatHandoff, SeatHandoffPlanEntry, SeatHandoffsPlan } from '../src/core/bots/seats.js';
 import type { CommsRequest, CommsRequestsRead } from '../src/core/comms/requests.js';
@@ -8042,5 +8043,127 @@ describe('job-control requests in the unified inbox', () => {
     expect(bySince.items.filter(i => i.source === 'job-control').map(i => i.id)).toEqual(['job-control:jc-aaa111bbb222']);
     const byId = await read({ ...base, filter: { id: 'job-control:jc-move000001' } });
     expect(byId.items.filter(i => i.source === 'job-control').map(i => i.id)).toEqual(['job-control:jc-move000001']);
+  });
+});
+
+describe('orders in the unified inbox', () => {
+  const job = (over: Partial<OrderTraceJob> = {}): OrderTraceJob => ({
+    id: 'RQ-SERVED', lane: 'codex', state: 'launched', url: null, ...over,
+  });
+  const order = (over: Partial<OrderTraceV1['orders'][number]> = {}): OrderTraceV1['orders'][number] => ({
+    at: '2026-11-01 00:08', source: 'Slack', key: '11-01 00:08', jobs: [], ...over,
+  });
+  const trace = (orders: OrderTraceV1['orders'], sources: Partial<OrderTraceV1['sources']> = {}): OrderTraceV1 => ({
+    v: 1, generatedAt: '2026-11-07T12:00:00.000Z',
+    sources: { inbox: 'healthy', prompts: 'healthy', publishes: 'healthy', queue: 'healthy', ...sources },
+    orders,
+  });
+  const seam = (t: OrderTraceV1) => ({ readOrders: async () => t });
+
+  it('lists each uncovered order once as a warn order-uncovered; covered orders never list', async () => {
+    const covered = order({ at: '2026-11-02 09:30', source: 'Phantom desktop', key: '11-02 09:30', jobs: [job()] });
+    const bare = order({});
+    const attributed = order({
+      at: '2026-11-03 10:15', source: 'leader-network', key: '11-03 10:15',
+      requestId: 'a'.repeat(64), alsoChannels: ['slack', 'desktop'],
+    });
+    const inbox = await read(seam(trace([covered, bare, attributed])));
+    expect(inbox.sources.orders).toEqual({ state: 'healthy', pending: 2 });
+    const items = inbox.items.filter(i => i.source === 'orders');
+    expect(items).toHaveLength(2);
+    const bareItem = items.find(i => i.title.includes('2026-11-01 00:08'))!;
+    expect(bareItem).toMatchObject({
+      kind: 'order-uncovered', severity: 'warn', blocking: false,
+      title: 'Mason order 2026-11-01 00:08 (Slack) has no serving job',
+      detail: null,
+      // 2026-11-01 00:08 America/New_York (still EDT) is 04:08Z.
+      since: '2026-11-01T04:08:00.000Z', expiresAt: null,
+      act: ['phm fleet orders --uncovered', 'phm fleet order-state'],
+    });
+    expect(bareItem.id).toMatch(/^orders:[0-9a-f]{16}$/);
+    // An uncovered order names no job — no citation set exists to match --job.
+    expect(bareItem.jobIds).toBeUndefined();
+    const attrItem = items.find(i => i.title.includes('2026-11-03 10:15'))!;
+    // alsoChannels lists; the 64-hex requestId is secret-shaped — the item's
+    // scrubbed detail never shows it (it still feeds the item id).
+    expect(attrItem.detail).toBe('also via slack, desktop');
+    // 2026-11-03 10:15 America/New_York (EST, UTC-5) is 15:15Z.
+    expect(attrItem.since).toBe('2026-11-03T15:15:00.000Z');
+  });
+
+  it('keeps since null when the order at does not parse — unknown stays unknown', async () => {
+    const inbox = await read(seam(trace([order({ at: '2026-02-31 00:00', key: '02-31 00:00' })])));
+    const item = inbox.items.find(i => i.source === 'orders')!;
+    expect(item.since).toBeNull();
+    expect(item.expiresAt).toBeNull();
+  });
+
+  it('maps missing, degraded and throwing reads to honest source states', async () => {
+    // A verified-absent MASON-INBOX is 'missing' — no order was ever recorded.
+    const missing = await read(seam(trace([], { inbox: 'missing' })));
+    expect(missing.sources.orders).toEqual({ state: 'missing', pending: 0 });
+    expect(missing.items.filter(i => i.source === 'orders')).toHaveLength(0);
+    // A tail-truncated or failed inbox read, or a prompt scan that could not
+    // finish, degrades: pending stays a stated floor, never a complete count.
+    const degradedInbox = await read(seam(trace([order({})], { inbox: 'degraded' })));
+    expect(degradedInbox.sources.orders).toEqual({ state: 'degraded', pending: 1 });
+    expect(degradedInbox.items.filter(i => i.source === 'orders')).toHaveLength(1);
+    const degradedPrompts = await read(seam(trace([order({})], { prompts: 'degraded' })));
+    expect(degradedPrompts.sources.orders).toEqual({ state: 'degraded', pending: 1 });
+    // The publishes/queue legs classify covered orders' jobs — they cannot
+    // change jobs.length, so they never degrade this source.
+    const degradedJobs = await read(seam(trace([order({})], { publishes: 'degraded', queue: 'degraded' })));
+    expect(degradedJobs.sources.orders).toEqual({ state: 'healthy', pending: 1 });
+    // prompts 'missing' is a verified-empty prompt store: every order is
+    // provably uncovered, not a degraded read.
+    const noPrompts = await read(seam(trace([order({})], { prompts: 'missing' })));
+    expect(noPrompts.sources.orders).toEqual({ state: 'healthy', pending: 1 });
+    const throwing = await read({ readOrders: async () => { throw new Error('boom'); } });
+    expect(throwing.sources.orders).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'orders')).toHaveLength(0);
+    // A healthy trace with only covered orders is a verified zero.
+    const coveredOnly = await read(seam(trace([order({ jobs: [job()] })])));
+    expect(coveredOnly.sources.orders).toEqual({ state: 'healthy', pending: 0 });
+    expect(coveredOnly.items.filter(i => i.source === 'orders')).toHaveLength(0);
+  });
+
+  it('reads the real order trace through the runsDir seam — prompt citation covers, the rest list', async () => {
+    mkdirSync(join(runsDir, 'leader'), { recursive: true });
+    writeFileSync(join(runsDir, 'leader', 'MASON-INBOX.md'),
+      '## 2026-11-01 00:08 ET (Mason, Slack) PRIORITY P0\nServe this order\n' +
+      '## 2026-11-02 09:30 ET (Mason, Slack) PRIORITY P0\nCovered order\n', { mode: 0o600 });
+    writeFileSync(join(runsDir, 'RQ-FAKE-SERVE.prompt'), "Serves Mason's Nov 2 09:30 order.", { mode: 0o600 });
+    // `undefined` overrides so the default reader resolves options.runsDir.
+    const inbox = await read({ readOrders: undefined });
+    expect(inbox.sources.orders).toEqual({ state: 'healthy', pending: 1 });
+    const items = inbox.items.filter(i => i.source === 'orders');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: 'order-uncovered', severity: 'warn', blocking: false,
+      title: 'Mason order 2026-11-01 00:08 (Slack) has no serving job',
+      since: '2026-11-01T04:08:00.000Z',
+    });
+  });
+
+  it('honours the shared filters: source, kind, since and id — never job', async () => {
+    const old = order({});
+    const recent = order({ at: '2026-11-07 05:00', source: 'Telegram', key: '11-07 05:00' });
+    const base = seam(trace([old, recent]));
+    const bySource = await read({ ...base, filter: { source: 'orders' } });
+    expect(bySource.items.every(i => i.source === 'orders')).toBe(true);
+    expect(bySource.items).toHaveLength(2);
+    const byKind = await read({ ...base, filter: { kind: 'order-uncovered' } });
+    expect(byKind.items.filter(i => i.source === 'orders')).toHaveLength(2);
+    // An uncovered order names no job — --job never matches it.
+    const byJob = await read({ ...base, filter: { job: 'RQ-ANYTHING' } });
+    expect(byJob.items.filter(i => i.source === 'orders')).toHaveLength(0);
+    // since is the order's own appearance time: a 3-hour cutoff before `now`
+    // (2026-11-07T12:00Z) keeps the 10:00Z order and drops the Nov-1 one.
+    const bySince = await read({ ...base, filter: { since: now - 3 * 3_600_000 } });
+    expect(bySince.items.filter(i => i.source === 'orders').map(i => i.title))
+      .toEqual(['Mason order 2026-11-07 05:00 (Telegram) has no serving job']);
+    const first = (await read(base)).items.find(i => i.source === 'orders')!;
+    const byId = await read({ ...base, filter: { id: first.id } });
+    expect(byId.items.filter(i => i.source === 'orders').map(i => i.id)).toEqual([first.id]);
   });
 });

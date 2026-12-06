@@ -3,32 +3,12 @@
  * view of Mason's inbox orders and the jobs serving each (readOrderTrace), so
  * planners can see which orders have no job. Never prints order text bodies.
  */
-import { readOrderTrace, type OrderTraceV1 } from '../core/fleet/order-trace.js';
+import { parseOrderAt, readOrderTrace, type OrderTraceV1 } from '../core/fleet/order-trace.js';
+
+export { parseOrderAt };
 
 const usage = 'Usage: ashlr fleet orders [--uncovered] [--since <hours 1-720>] [--json]';
 const LIMIT = 20;
-const zone = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'America/New_York', hourCycle: 'h23',
-  year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric',
-});
-
-function zoneOffsetMs(utcMs: number): number {
-  const p = Object.fromEntries(zone.formatToParts(new Date(utcMs)).map((x) => [x.type, Number(x.value)]));
-  return Date.UTC(p.year!, p.month! - 1, p.day!, p.hour!, p.minute!) - Math.floor(utcMs / 60000) * 60000;
-}
-
-/** Parse "YYYY-MM-DD HH:MM[ ET]" as America/New_York wall time; null when unparsable. */
-export function parseOrderAt(at: string): number | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2}) ([0-2]\d):([0-5]\d)(?: ET)?$/.exec(at);
-  if (!m) return null;
-  const [y, mo, d, h, mi] = m.slice(1).map(Number) as [number, number, number, number, number];
-  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23) return null;
-  const wall = Date.UTC(y, mo - 1, d, h, mi);
-  if (new Date(wall).getUTCMonth() !== mo - 1) return null;
-  // Two passes settle the offset across DST boundaries.
-  const first = wall - zoneOffsetMs(wall);
-  return wall - zoneOffsetMs(first);
-}
 
 function counts(jobs: OrderTraceV1['orders'][number]['jobs']): string {
   const n = (state: string): number => jobs.filter((j) => j.state === state).length;
