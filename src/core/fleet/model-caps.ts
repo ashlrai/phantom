@@ -6,8 +6,10 @@
  * the lane's reset time. A mark ends at that reset time or at the first later success on the same model.
  * The router asks `pickModel` and gets the next model in the lane, with the reason, never a silent skip.
  */
+import { readFileSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { detectPoolCap } from './empty-why-classify.js';
 
@@ -83,12 +85,16 @@ export function pickModel(lane: string, tier: string, caps: readonly ModelCap[],
   return { model: null, requested: chain[0]!, skipped, known: true };
 }
 
+/** Shared ledger parse: the validated cap list, or null when the payload has no caps array. */
+function capsList(parsed: unknown): ModelCap[] | null {
+  const list = (parsed as ModelCapsFile | null)?.caps;
+  if (!Array.isArray(list)) return null;
+  return list.filter((c): c is ModelCap => !!c && typeof c.model === 'string' && SAFE.test(c.model) && typeof c.lane === 'string' && Number.isFinite(time(c.capped_at)));
+}
+
 export async function readModelCaps(runsDir: string): Promise<ModelCap[] | null> {
   try {
-    const parsed: unknown = JSON.parse(await readFile(modelCapsPath(runsDir), 'utf8'));
-    const list = (parsed as ModelCapsFile | null)?.caps;
-    if (!Array.isArray(list)) return null;
-    return list.filter((c): c is ModelCap => !!c && typeof c.model === 'string' && SAFE.test(c.model) && typeof c.lane === 'string' && Number.isFinite(time(c.capped_at)));
+    return capsList(JSON.parse(await readFile(modelCapsPath(runsDir), 'utf8')));
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : null;
   }
@@ -126,4 +132,28 @@ export async function recordModelSuccess(runsDir: string, lane: string, model: s
 export async function readLiveCaps(now: number, runsDir?: string): Promise<ModelCap[]> {
   const dir = runsDir ?? (await import('../metrics/loop-collect.js')).runsRoot();
   return activeCaps(await readModelCaps(dir) ?? [], now);
+}
+
+const NO_CAP_NAMES: ReadonlySet<string> = new Set();
+
+/** Same runs-dir convention as runsRoot() (metrics/loop-collect.ts), inlined so this module stays out of the Tier-1 authority import closure. */
+function defaultRunsDir(): string {
+  const override = process.env.ASHLR_RUNS_DIR;
+  return override && isAbsolute(override) ? override : join(homedir(), '.ashlr-runs');
+}
+
+/**
+ * Synchronous active-cap model names for one lane, for routing paths that
+ * cannot await (fleet dispatch enrichment reads the ledger per item). A
+ * missing, unreadable or malformed ledger yields the empty set — unknown
+ * caps never block a route, the same rule readLiveCaps documents.
+ */
+export function liveCappedModelNames(lane: string, now: number = Date.now(), runsDir?: string): ReadonlySet<string> {
+  try {
+    const caps = capsList(JSON.parse(readFileSync(modelCapsPath(runsDir ?? defaultRunsDir()), 'utf8')));
+    if (caps === null) return NO_CAP_NAMES;
+    return new Set(activeCaps(caps.filter((c) => c.lane === lane), now).map((c) => c.model));
+  } catch {
+    return NO_CAP_NAMES;
+  }
 }
