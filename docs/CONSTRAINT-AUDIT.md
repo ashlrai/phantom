@@ -93,7 +93,7 @@ follow-up ID. "Pin" means a Security re-pin is required before live install.
 | Precheck park backoff, empty streak 2, code 13 parks and never retires [Q08] | safety-critical | `launch_precheck.py` | keep | Repeated no-op spend; false completion | — |
 | Concurrency floor 4, ceiling 64 [D12] | safety-critical | `concurrency.py` | keep; env-tunable already | Unbounded sessions | — |
 | Node pool witness: primary admission closes when the backup witness is unreachable | safety-critical | `src/core/drive/nodes/pool-host.ts` | keep (split-brain protection). Document the single point of failure | Two primaries claim the same job | — |
-| Node lease TTLs (node 30 s, leader 10 s, claim 30 s) and failover after 15 min | safety-critical | `src/core/drive/nodes/index.ts`, `pool.ts` | keep | Double claim | — |
+| Node lease TTLs (node 30 s, leader 30 s, claim 30 s) and failover after 15 min | safety-critical | `src/core/drive/nodes/index.ts`, `pool.ts` | keep | Double claim | — |
 | Staged-drain local branch for `.github` and `release*` rows | safety-critical | `staged_drain.py` | keep. Make the scrub check fail closed when `scrub.pl` is missing (currently fails open; local-only, so low risk) | Inconsistent secret handling | RQ-STAGED-DRAIN-SCRUB-1 (pin) |
 
 ### Historical (relax or merge)
