@@ -62,7 +62,7 @@
  *   gh <pr|issue|ci>           Read GitHub PRs / issues / CI status (read-only via gh CLI).
  *   gh pr create               Create a PR (explicit + confirm-gated mutation).
  *   vercel <ls|logs>           Read Vercel deployments / latest logs (read-only via vercel CLI).
- *   wire [claude|codex|cursor|all]  Wire ashlr MCP gateway into editor config(s).
+ *   wire [claude|codex|cursor|gemini|all]  Wire ashlr MCP gateway into editor config(s).
  *   notify test                Send a test ping to the configured webhook (no-op if unconfigured).
  *   estates [--json] [--repo <repo-id>]  Per-repo estate cards: health, CI, security.
  *   help                       Show this help.

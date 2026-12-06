@@ -1057,7 +1057,7 @@ Missing fleet summaries are marked explicitly; flags hidden behind `[opts]` or u
 | <code>phm wiki map [repo] [--focus &lt;node-or-file&gt;] [--json]</code> | Commit-pinned modules, declarations and source relationships for an enrolled repo. | <code>--focus</code>, <code>--json</code> | <code>phm wiki map [repo] [--focus &lt;node-or-file&gt;] --json</code> |
 | <code>phm wiki status [repo]</code> | Wiki freshness: generated at &lt;commit&gt;, N pages stale. | - | - |
 | <code>phm wire --claude-md</code> | Print a CLAUDE.md snippet teaching agents the CLI-first ashlr usage (read-only). | <code>--claude-md</code> | - |
-| <code>phm wire [claude&#124;codex&#124;cursor&#124;all]</code> | Wire ashlr MCP gateway into editor config(s); defaults to detected editors. | - | - |
+| <code>phm wire [claude&#124;codex&#124;cursor&#124;gemini&#124;all]</code> | Wire ashlr MCP gateway into editor config(s); defaults to detected editors. | - | - |
 | <code>phm wire status [claude&#124;codex&#124;cursor&#124;gemini&#124;all]</code> | Read-only report of whether each editor is wired to the ashlr gateway. | - | - |
 | <code>phm work state &lt;id&gt; [--json]</code> | One honest state for a work item: RECEIVED, ASSIGNED, RUNNING, BLOCKED or VERIFIED, with as-of time, source and one line of evidence. | <code>--json</code> | <code>phm work state &lt;id&gt; --json</code> |
 | <code>phm worker setup</code> | Temporarily unavailable and fail-closed before config, enrollment, queue, wizard, or service mutation. | - | - |

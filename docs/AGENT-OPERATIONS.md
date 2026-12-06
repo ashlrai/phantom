@@ -481,7 +481,7 @@ inline terminal approval and explicit Phantom fleet handoff are described in
 read-only fleet server; discover its observation tools with MCP `tools/list`.
 See the [fleet MCP onramp](FLEET-MCP-ONRAMP.md).
 
-`phm wire [claude|codex|cursor|all] [--config <path>] [--json]` registers the
+`phm wire [claude|codex|cursor|gemini|all] [--config <path>] [--json]` registers the
 gateway as server `ashlr-hub` with command `ashlr` and args `["mcp"]`. It backs
 up the target config first and is idempotent.
 
@@ -500,11 +500,13 @@ ashlrcode` still writes the `ashlr` key.
 | Claude Code | `~/.claude.json` | JSON merge into `mcpServers` |
 | Codex | `~/.codex/config.toml` | runs `codex mcp add ashlr-hub -- ashlr mcp` |
 | Cursor | `~/.cursor/mcp.json` | JSON merge into `mcpServers` |
+| Gemini CLI | `~/.gemini/settings.json` | JSON merge into `mcpServers` |
 
 Without a target, or with `all`, it wires only the editors it detects. An
 editor counts as detected when its config exists (`~/.claude` or
-`~/.claude.json`, `~/.codex`, `~/.cursor`) or its CLI (`claude`, `codex`,
-`cursor`) is on `PATH`, so a fresh Claude Code install is found before its
+`~/.claude.json`, `~/.codex`, `~/.cursor`, `~/.gemini`) or its CLI (`claude`,
+`codex`, `cursor`, `gemini`) is on `PATH`, so a fresh Claude Code install is
+found before its
 first run. `phm init --wire` and `phm doctor --fix` use the same
 detection. To test
 without touching real configs, pass one explicit target with `--config`, for
@@ -512,9 +514,9 @@ example `phm wire claude --config /tmp/x/.claude.json` or
 `phm wire codex --config /tmp/x/config.toml` (Codex still needs the `codex` CLI).
 `phm wire --claude-md` prints a CLAUDE.md snippet and writes nothing.
 
-`phm wire status [claude|codex|cursor|all] [--config <path>] [--json]` is read-only: for each client it reports the config path, whether the client is detected, whether the `ashlr-hub` entry is registered, whether it matches what `wire` writes, and whether a `<config>.bak` exists. It reports all three clients unless one is named, never writes or creates files, never runs a vendor CLI (Codex is read from `config.toml`), and never prints entry env values. Exit code 1 means a config could not be read or parsed.
+`phm wire status [claude|codex|cursor|gemini|all] [--config <path>] [--json]` is read-only: for each client it reports the config path, whether the client is detected, whether the `ashlr-hub` entry is registered, whether it matches what `wire` writes, and whether a `<config>.bak` exists. It reports all four clients unless one is named, never writes or creates files, never runs a vendor CLI (Codex is read from `config.toml`), and never prints entry env values. Exit code 1 means a config could not be read or parsed.
 
-`phm wire status gemini` (also included in the default all-client report) reads Gemini CLI's `mcpServers` object from `~/.gemini/settings.json` ([source](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md)). Gemini is status-only for now: `phm wire gemini` refuses and changes nothing, and `phm wire` with no target never includes it. A write path will be dry-run by default with a backup.
+`phm wire gemini` (also included in the default all-client report) writes the same `ashlr-hub` entry into Gemini CLI's `mcpServers` object in `~/.gemini/settings.json` ([source](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md)) through the shared JSON merge path: backup-first, deep-merge, idempotent, and it refuses to overwrite a different `ashlr-hub` entry or an unparseable config.
 
 The Codex check matches `[mcp_servers.ashlr-hub]` in `config.toml` with line-based regexes, not a TOML parser. An entry that uses multi-line `args` or an inline table is reported as `wired, entry differs` even if it is equivalent; re-run `phm wire codex` or inspect it with `codex mcp get ashlr-hub --json`.
 

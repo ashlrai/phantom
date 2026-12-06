@@ -22,6 +22,7 @@ import { RESOURCE_CATALOG, type CatalogResource } from './onboard/catalog.js';
 import type { CliLoginVerdict } from './readiness.js';
 import { listLocalModels, ollamaInstalled } from './run/model-manager.js';
 import { detectEditors, wireEditor } from './integrations/editors.js';
+import type { WritableEditorTarget } from './integrations/editors.js';
 import { getPhantomStatus } from './phantom.js';
 import { runDoctor, prewarmDoctor } from './doctor.js';
 
@@ -100,7 +101,7 @@ async function stepEditors(opts: { wire: boolean }): Promise<OnboardStep> {
   try {
     const editors = detectEditors();
     if (editors.length === 0) {
-      return step('editors', 'skipped', 'No supported editors detected (claude / codex / cursor)');
+      return step('editors', 'skipped', 'No supported editors detected (claude / codex / cursor / gemini)');
     }
     if (!opts.wire) {
       return step(
@@ -109,14 +110,19 @@ async function stepEditors(opts: { wire: boolean }): Promise<OnboardStep> {
         `Detected: ${editors.join(', ')}. Re-run with --wire to register the ashlr MCP gateway.`,
       );
     }
-    // Wire each detected editor — backup-first + idempotent (M18).
+    // Wire each detected editor — backup-first + idempotent (M18). Any failed
+    // target drops the step to 'manual' so onboard never reports 'wired' for a
+    // config it did not land (a malformed settings.json refuses the write).
     const results: string[] = [];
+    let failures = 0;
     for (const editor of editors) {
-      const target = editor as 'claude' | 'codex' | 'cursor';
+      const target = editor as WritableEditorTarget;
       const r = await wireEditor(target, {});
+      if (!r.ok) failures += 1;
       results.push(`${editor}: ${r.detail}`);
     }
-    return step('editors', 'wired', results.join('; '));
+    return step('editors', failures === 0 ? 'wired' : 'manual',
+      results.join('; ') + (failures === 0 ? '' : ' — fix the reported config, then re-run: ashlr wire'));
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return step('editors', 'manual', `Editor detection/wiring failed: ${msg}. Run: ashlr wire`);
