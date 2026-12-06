@@ -1058,6 +1058,54 @@ the honest cells, the cap only guards a pathological ledger or
 future band growth; the block covers the whole retained window,
 not just the `--limit` page, and stays empty when no retained
 outcome's standing finish recorded a diff measurement.
+The report's `cross_reviews` block is the same rollup for the
+standing pull request's newest recorded cross-model review
+verdict: `foldCrossReviewOutcomes`
+(`src/core/router/cross-review-outcomes.ts`) tallies every
+retained-window outcome per recorded verdict — an outcome joins
+the cell its `cross_review.outcome` names, once, since the
+standing `{outcome, at}` evidence comes from a single newest
+recognized `kind:'review'` row joined through the job's standing
+PR claim — reporting jobs, resolved, held and reverted merges,
+the held-merge rate, CI first-pass rate, mean `cost_usd` and
+mean `wall_s` figures, the recorded empty-finish verdict and
+`at_known` (the count whose review record carried a parseable
+`at` timestamp — the staleness signal a consumer weighs against
+the merge timeline, a coverage count, never a rate), each rate
+over its own stated denominator. This is the review-quality
+verdict no other surface shows: the per-job `cross_review=`
+label answers one job at a time, the weight fold tallies verdicts
+only as per-(work_class, lane) group evidence
+(`cross_review_known`/`cross_review`'s approve/reject/failed/
+skipped counts) — a proposal diagnostic that sees only jobs
+carrying a work_class or lane join and never prices the
+verdicts — and the unknown-cohort `unknown_cross_review_*`
+diagnostics explain unresolved jobs without scoring the
+reviewer, while the Devin review-gate ledger (`review_load`) is
+a different producer's observation of the same PRs. So which
+recorded verdicts precede held merges and first-pass CI, which
+precede work that never resolves or still stands empty, and
+whether `failed`/`skipped` — review-process verdicts, not
+judgments of the diff — hide the same outcome profile as the
+judged `approve`/`reject` pair, had no aggregate answer. The
+verdict describes the standing PR's newest recorded review, not
+the job's final state — a job reviewed `reject` that later
+addressed the findings and merged still tallies under `reject`,
+so `merge_rate` is the reviewed cohort's realized yield per
+verdict — correlation, never a causal claim that the verdict
+caused the outcome. An undated review receipt (`at` unparseable)
+still tallies its verdict but joins no `at_known`, and joins the
+outcome at all only while the job has no recorded resolution
+time — the same resolvedAt cutoff the per-job join applies.
+Outcomes with no recorded review join no cell: the untallied
+remainder is the unreviewed cohort — jobs that never claimed a
+PR, whose PR attracted no recorded verdict, whose review
+evidence aged out of the retained tail, or whose ledger was not
+read — never guessed onto a verdict. The four producer words
+partition the cohort. Cells sort by jobs descending then verdict
+and cap at 8; the block covers the whole retained window, not
+just the `--limit` page, and stays empty when no retained
+outcome's standing PR claim carried a recorded review verdict.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
