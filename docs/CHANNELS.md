@@ -1363,7 +1363,33 @@ off switch proven set `degraded` listing just the off item as a floor
 while the red set stays unknown, an unreadable table alone
 `unavailable` with pending null — unknown stays unknown, never an empty
 list passed off as fact — and a clean read `healthy` with the real
-count) — and each
+count) — and chief-of-staff reply deliveries still owed a reconcile
+verdict (the `<runsDir>/cos/<id>.delivery.json` claims
+`deliverCosResult` writes on approval and `reconcileCosDelivery`
+settles by hand — until now the only readers were `phm fleet cos
+status <id>`'s point-in-time lookup, which needed the id already, and
+the desktop's capped newest-50 task list, while `reconcile.jsonl`'s
+backlog fold sees only past reconciles: a reply whose send ended
+'uncertain' — the transport threw, so the reply may or may not have
+reached its channel — or whose 'sending' claim went stale past the
+ten-minute window — a crash mid-send — waited on a `phm fleet
+cos-reconcile` run nothing listed, and the still-open NEEDS-MASON
+approval line pointed at a re-approval the exclusive claim refuses.
+Each claim lists once under its own kind — warn
+`cos-delivery-uncertain` for the unproven outcome, warn
+`cos-delivery-orphaned` for the stale claim — `since` the delivery
+file's mtime, the read's own recorded time, `expiresAt` null: each
+waits for a reconcile verdict, never a guessed deadline; a 'sending'
+claim inside the window may still be in flight and never lists,
+'sent' and 'declined' are settled and never list, the job id is the
+item's own `--job` citation, and no item is Mason-blocking — the
+reconcile verdict is operator bookkeeping that sends nothing. The
+scan applies the private-store gate every bounded record read shares:
+a verified-absent `cos/` dir is `missing`, an unsafe or unlistable one
+`unavailable` — the pending set unknown, never an empty list passed
+off as fact — and a delivery file that cannot be read or prove the
+writer's `{state}` contract, or a scan that hits its file or byte
+bound, reports `degraded` with the proven claims as a floor) — and each
 item carries `act` deep-link commands (`phm fleet
 needs-resolve`, `phm fleet teammate-texts --answered`, `phm fleet
 imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms thread`,
@@ -1395,7 +1421,9 @@ fleet parked`, `phm fleet autopilot --once`, `phm fleet stuck-fixes`,
 fleet worktrees`, `phm fleet dispatch-events`, `phm fleet
 apps-recovery-check`, `phm fleet apps-recovery-state`, `phm trail
 resume`, `phm trail claim`, `phm trail list`, `phm sessions thread`,
-`phm job show`, `phm comms inbox --source fleet-live`). It never claims, replies, or mutates; a source
+`phm job show`, `phm fleet cos status`, `phm fleet cos-reconcile`,
+`phm comms inbox --source fleet-live`, `phm comms inbox --source
+cos-delivery`). It never claims, replies, or mutates; a source
 that cannot be read reports `missing`, `degraded`, or `unavailable` in
 `sources` instead of pretending to be empty, and the list is capped at 200
 items with the remainder counted in `omitted`. The bare view also narrows:

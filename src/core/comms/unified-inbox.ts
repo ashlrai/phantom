@@ -1363,6 +1363,40 @@
  *               list passed off as fact), and a clean read 'healthy'
  *               with a real count. Act: `phm fleet main-health`, plus
  *               `phm fleet main-red-age` for a red repo's age detail.
+ *   cos-delivery  chief-of-staff reply deliveries still owed a reconcile
+ *               verdict — the `<runsDir>/cos/<id>.delivery.json` claims
+ *               `deliverCosResult` writes on approval and
+ *               `reconcileCosDelivery` settles by hand. Until now the
+ *               only readers were `phm fleet cos status <id>`'s
+ *               point-in-time lookup (the agent had to already know the
+ *               id) and the desktop's capped newest-50 task list, while
+ *               `reconcile.jsonl`'s backlog fold sees only PAST
+ *               reconciles — so a reply whose send ended 'uncertain'
+ *               (the transport threw; the reply may or may not have
+ *               reached its channel) or whose 'sending' claim went
+ *               stale past the ten-minute window (a crash mid-send)
+ *               waited on a `phm fleet cos-reconcile` run nothing
+ *               listed, and the still-open NEEDS-MASON approval line
+ *               pointed at a re-approval the exclusive claim refuses.
+ *               Each claim lists once under its own kind — warn
+ *               `cos-delivery-uncertain` for the unproven outcome, warn
+ *               `cos-delivery-orphaned` for the stale claim — `since`
+ *               the delivery file's mtime, the read's own recorded
+ *               time, `expiresAt` null: each waits for a reconcile
+ *               verdict, never a guessed deadline. A 'sending' claim
+ *               inside the window may still be in flight and never
+ *               lists; 'sent' and 'declined' are settled and never
+ *               list. The job id is the item's own `--job` citation.
+ *               The scan applies the private-store gate every bounded
+ *               record read here shares: a verified-absent `cos/` dir
+ *               is 'missing', an unsafe or unlistable one
+ *               'unavailable' — the pending set unknown, never an empty
+ *               list passed off as fact — a delivery file that cannot
+ *               be read or prove the writer's `{state}` contract, and
+ *               a scan that hits its file or byte bound, report
+ *               'degraded' with the proven claims as a floor. Act:
+ *               `phm fleet cos status <id> --json`, then
+ *               `phm fleet cos-reconcile <id> --delivered|--retry`.
  *
  * Ordering is the same deterministic contract the Needs-you surfaces use
  * (decide/needs-you.ts): severity band first, then the pure priority
@@ -1386,6 +1420,7 @@ import { busBodyFallbackSummary, busBodyForumMention, busBodyInReplyTo, busBodyJ
 import { coordinationRowBlocks, listCoordination } from '../agents/claim-store.js';
 import { readPendingProposals, readTeamApprovals, type ProposalApprovalItem, type TeamApprovalItem } from '../approvals/surface.js';
 import { listDrafts, type Draft } from '../cos/drafts.js';
+import { cosDir, isCosJobId } from '../cos/intake.js';
 import { commsRunsRoot, listDrafts as listCommsAgentDrafts, readInbox as readCommsAgentInbox, type CommsDraft, type CommsDraftsRead, type InboxRead } from '../comms-agent/store.js';
 import { compareRanked, needsYouPriorityHeuristic, type AttentionItem, type NeedsYouPriority, type RankedAttentionItem } from '../decide/needs-you.js';
 import { NEEDS_YOU_PRIORITIES } from '../decide/registry.js';
@@ -1501,7 +1536,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked',
   'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
-  'job-control', 'fleet-live', 'fleet-held', 'main-health',
+  'job-control', 'fleet-live', 'fleet-held', 'main-health', 'cos-delivery',
 ] as const;
 export type UnifiedInboxSource = (typeof UNIFIED_INBOX_SOURCES)[number];
 export const isUnifiedInboxSource = (value: string): value is UnifiedInboxSource =>
@@ -1524,7 +1559,8 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * waiting/stale split plus one `parked-group` item per non-dependency
  * parked reason and lane, the `fleet-held` source into the fold's four
  * not-running classes, the `main-health` source into its red-main,
- * guardian-off and guardian-stale verdicts, and `forum-mention` is shared by two sources —
+ * guardian-off and guardian-stale verdicts, the `cos-delivery` source
+ * into its uncertain-outcome and orphaned-claim split, and `forum-mention` is shared by two sources —
  * the `bus` source's live `forum.mention` wake and the `forum` source's
  * durable unanswered-mention post — so `kind` is the finer classification
  * `--kind` filters on. */
@@ -1550,6 +1586,7 @@ export const UNIFIED_INBOX_KINDS = [
   'owner-hold', 'quarantine', 'revert', 'owner-lane-pr',
   'held-launch', 'idle-lane', 'launched-no-finish', 'finished-no-publish',
   'main-red', 'main-guardian-off', 'main-guardian-stale',
+  'cos-delivery-uncertain', 'cos-delivery-orphaned',
 ] as const;
 export type UnifiedInboxKind = (typeof UNIFIED_INBOX_KINDS)[number];
 export const isUnifiedInboxKind = (value: string): value is UnifiedInboxKind =>
@@ -1584,7 +1621,8 @@ export interface UnifiedInboxItem extends AttentionItem {
    * stranded-work row's own job id, a stranded-branches row's own job
    * id, a trail marker's own jobId, a
    * job-control request's own job id, a dispatch-stuck row's own job id,
-   * or a fleet-held job row's own job id (its idle-lane rows name a lane,
+   * a cos-delivery claim's own job id, or a fleet-held job row's own job
+   * id (its idle-lane rows name a lane,
    * never a job).
    * Absent when the item names no job — unknown stays out of a
    * `--job` match rather than being guessed in.
@@ -1982,6 +2020,45 @@ export interface ForumPendingRead {
   skipped: number;
 }
 
+/** One chief-of-staff delivery claim still owed a reconcile verdict — a
+ * `<cos-id>.delivery.json` under the runs dir's `cos/` folder whose last
+ * recorded state is 'uncertain' (the send's outcome was never written) or
+ * 'sending' past the reconcile staleness bound (the exclusive claim was
+ * taken and no outcome ever landed). 'sent' and 'declined' claims are
+ * settled and a 'sending' claim inside the bound may still be in flight —
+ * neither ever reaches this list. */
+export interface CosDeliveryPending {
+  /** The `cos-<32 hex>` job id — the delivery claim's identity and the
+   * item's `--job` citation. */
+  readonly id: string;
+  /** 'uncertain': send outcome unproven. 'sending': stale exclusive claim. */
+  readonly state: 'uncertain' | 'sending';
+  /** ISO of the delivery file's mtime — when this state was last written. */
+  readonly since: string;
+}
+
+/** The resolved cos-delivery read: the `<runsDir>/cos/` delivery-claim scan
+ * mapped onto the unified source states — 'missing' a verified-absent
+ * `cos/` dir (no delivery claim can exist), 'unavailable' an unsafe or
+ * unlistable one (the pending set is unknown, never an empty list),
+ * 'degraded' a scan with skipped off-contract files or a bound hit (the
+ * listed claims are a floor), 'healthy' the full read. `items` holds only
+ * the claims the scan proved pending — in-flight and settled claims never
+ * reach it — and stays empty whenever the state is 'missing'/
+ * 'unavailable'. */
+export interface CosDeliveryPendingRead {
+  state: UnifiedInboxSourceState;
+  items: readonly CosDeliveryPending[];
+  /** Delivery files the bounded scan could not use — unreadable,
+   * non-regular, off-contract or carrying a state outside the writer's
+   * closed vocabulary; any nonzero count degrades the read because a
+   * skipped file may hide a pending claim. */
+  skipped: number;
+  /** The scan hit its file or byte bound — the pending set is a stated
+   * floor, never a fabricated total. */
+  truncated: boolean;
+}
+
 export interface UnifiedInboxOptions {
   /** Shared runs context (`~/.ashlr-runs`): needs-you, teammate text/task and draft stores. */
   runsDir?: string;
@@ -2170,6 +2247,12 @@ export interface UnifiedInboxOptions {
   /** Telegram poll-health seam; default `readTelegramHealth` — the same
    * read `phm comms health --json` serves. */
   readTelegramPoll?: typeof readTelegramHealth;
+  /** Cos-delivery seam; default scans `<runsDir>/cos/*.delivery.json`
+   * through `readCosDeliverySource` — the same claim files
+   * `deliverCosResult`/`reconcileCosDelivery` write and settle, so this
+   * source and `phm fleet cos status` can never disagree on a claim's
+   * state. */
+  readCosDeliveries?: (options: { runsDir?: string; now?: () => number }) => CosDeliveryPendingRead;
   /** Optional narrowing of the returned item list by stored source, severity,
    * blocking, job citation, appearance time or display text. `total`/`omitted`/`items` then
    * describe the matched view and the applied filter echoes on the report;
@@ -7467,6 +7550,183 @@ async function readFleetLiveSource(options: { now?: () => number }): Promise<Fle
   return { state: 'healthy', items: needsYouFrom(holds, read.entries, nowMs) };
 }
 
+/** The cos-delivery claim file contract: `<cos-id>.delivery.json` inside
+ * the runs dir's `cos/` folder — the file `cosDeliveryPath` in
+ * src/core/cos/intake.ts hands `deliverCosResult`'s exclusive claim and
+ * `reconcileCosDelivery`'s verdicts (a 'retry' verdict renames it to
+ * `<id>.delivery.<ms>.reconciled.json`, a name this pattern never
+ * matches, so a retired claim cannot list). The id half is the writer's
+ * own `isCosJobId` shape, re-checked per file so the `--job` citation
+ * stays proven, never assumed. */
+const COS_DELIVERY_FILE = /^cos-[a-f0-9]{32}\.delivery\.json$/;
+/** A delivery claim is one `{state}` object — anything larger is not the
+ * writer's file. */
+const COS_DELIVERY_FILE_MAX_BYTES = 4 * 1024;
+/** The scan bounds, the same order the subagent record scan applies —
+ * the cos dir holds a handful of live claims plus retired
+ * `.reconciled.json` files, so these caps only ever trip on a foreign or
+ * damaged store. */
+const COS_DELIVERY_MAX_FILES = 512;
+const COS_DELIVERY_MAX_BYTES = 4 * 1024 * 1024;
+/** The staleness bound `reconcileCosDelivery` applies to a 'sending'
+ * claim (`STALE_SENDING_MS` in src/core/cos/reconcile.ts — duplicated,
+ * not imported: reconcile.ts sits outside this file's Tier-1 import
+ * closure, the same reason cos-reconcile-backlog.ts duplicates the
+ * writer's vocabularies). A 'sending' claim younger than this may still
+ * be in flight and never lists; past it the claim is exactly what
+ * `phm fleet cos-reconcile` accepts. */
+const COS_DELIVERY_STALE_SENDING_MS = 10 * 60 * 1000;
+/** The writer's closed state vocabulary (`CosDelivery` in
+ * src/core/cos/intake.ts), duplicated for the same closure reason. */
+const COS_DELIVERY_STATES = new Set(['sending', 'sent', 'uncertain', 'declined']);
+
+/**
+ * The real cos-delivery read: a bounded, read-only scan of the runs
+ * dir's `cos/` folder for `<cos-id>.delivery.json` claims — the same
+ * files `deliverCosResult` claims exclusively on approval and
+ * `reconcileCosDelivery` settles by hand, so this source and
+ * `phm fleet cos status <id>` can never disagree on a claim's state.
+ * Each file reads through `readStableRegularFile` under the store dir
+ * as anchor — the same private-storage gate the subagent record scan
+ * applies — and counts only under the writer's contract: a parseable
+ * `{state}` inside the closed vocabulary. 'sent'/'declined' claims are
+ * settled and a 'sending' claim inside the staleness bound may still be
+ * in flight — neither lists; 'uncertain' always lists and 'sending'
+ * lists only once it is old enough for `phm fleet cos-reconcile` to
+ * accept it. A verified-absent `cos/` dir is 'missing' (no delivery
+ * claim was ever recorded); an unsafe or unlistable dir 'unavailable' —
+ * the pending set unknown, never an empty list passed off as fact; a
+ * file that cannot be read or prove the contract, and a scan that hits
+ * its file or byte bound, report 'degraded' with the proven claims as a
+ * floor. The read never writes and takes no lock.
+ */
+function readCosDeliverySource(options: { runsDir?: string; now?: () => number }): CosDeliveryPendingRead {
+  const empty = { items: [] as CosDeliveryPending[], skipped: 0, truncated: false };
+  const dir = cosDir(options.runsDir);
+  let stat;
+  try { stat = lstatSync(dir); }
+  catch (error) {
+    return { state: (error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'missing' : 'unavailable', ...empty };
+  }
+  // The private-storage gate `readStableRegularFile` applies to the anchor:
+  // a symlinked, non-directory, other-writable or foreign-owned store fails
+  // it, so its claims are untrusted — 'unavailable', never a partial list.
+  if (stat.isSymbolicLink() || !stat.isDirectory() ||
+      (process.platform !== 'win32' && (stat.mode & 0o022) !== 0) ||
+      (process.getuid !== undefined && stat.uid !== process.getuid())) {
+    return { state: 'unavailable', ...empty };
+  }
+  let names: string[];
+  try { names = readdirSync(dir); }
+  catch { return { state: 'unavailable', ...empty }; }
+  const nowMs = (options.now ?? Date.now)();
+  const items: CosDeliveryPending[] = [];
+  let skipped = 0;
+  let truncated = false;
+  let bytes = 0;
+  let seen = 0;
+  for (const name of names.filter(n => COS_DELIVERY_FILE.test(n)).sort()) {
+    if (seen >= COS_DELIVERY_MAX_FILES || bytes + COS_DELIVERY_FILE_MAX_BYTES > COS_DELIVERY_MAX_BYTES) {
+      truncated = true;
+      break;
+    }
+    seen += 1;
+    const read = readStableRegularFile(join(dir, name), {
+      anchorPath: dir, maxFileBytes: COS_DELIVERY_FILE_MAX_BYTES,
+      remainingBytes: COS_DELIVERY_MAX_BYTES - bytes,
+    });
+    if (!read.ok) {
+      // 'byte-limit' means the cumulative budget ran out mid-store — more
+      // claims may exist beyond it, so the scan is a floor, not a gap.
+      if (read.reason === 'byte-limit') { truncated = true; break; }
+      skipped += 1;
+      continue;
+    }
+    bytes += read.bytesRead;
+    let state: string | null = null;
+    try {
+      const parsed: unknown = JSON.parse(read.text);
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const value = (parsed as Record<string, unknown>)['state'];
+        if (typeof value === 'string' && COS_DELIVERY_STATES.has(value)) state = value;
+      }
+    } catch { /* falls through to skipped */ }
+    if (state === null || !Number.isFinite(read.mtimeMs) || read.mtimeMs < 0) { skipped += 1; continue; }
+    if (state === 'sent' || state === 'declined') continue;
+    if (state === 'sending' && nowMs - read.mtimeMs <= COS_DELIVERY_STALE_SENDING_MS) continue;
+    const id = name.slice(0, -'.delivery.json'.length);
+    // The filename pattern already implies the writer's id shape; the
+    // explicit check keeps the `--job` citation proven even if the two
+    // regexes ever drift apart.
+    if (!isCosJobId(id)) { skipped += 1; continue; }
+    items.push({ id, state: state as 'uncertain' | 'sending', since: new Date(read.mtimeMs).toISOString() });
+  }
+  return { state: skipped > 0 || truncated ? 'degraded' : 'healthy', items, skipped, truncated };
+}
+
+/**
+ * Chief-of-staff reply deliveries still owed a reconcile verdict — the
+ * `<runsDir>/cos/<id>.delivery.json` claims `deliverCosResult` writes on
+ * approval and `reconcileCosDelivery` settles by hand, read through
+ * `readCosDeliverySource`'s bounded private-store scan. Until now the
+ * only readers were `phm fleet cos status <id>`'s point-in-time lookup —
+ * the agent had to already know the id — and the desktop's capped
+ * newest-50 task list, while `reconcile.jsonl`'s backlog fold sees only
+ * PAST reconciles: a reply whose send ended 'uncertain' (the transport
+ * threw; the reply may or may not have reached its channel) or whose
+ * 'sending' claim went stale past the ten-minute window (a crash
+ * mid-send) waited on a `phm fleet cos-reconcile` run nothing listed,
+ * and the still-open NEEDS-MASON approval line pointed at a re-approval
+ * the exclusive claim refuses. Each claim lists once — warn
+ * `cos-delivery-uncertain` for the unproven outcome, warn
+ * `cos-delivery-orphaned` for the stale claim — `since` the delivery
+ * file's mtime, the read's own recorded time, `expiresAt` null: each
+ * waits for a reconcile verdict, never a guessed deadline. The job id
+ * is the item's own `--job` citation. No item is Mason-blocking — the
+ * reconcile verdict is operator bookkeeping (`phm fleet cos status`
+ * inspects first, then `--delivered` or `--retry` records what was
+ * found; neither sends anything).
+ */
+function cosDeliveryItems(read: NonNullable<UnifiedInboxOptions['readCosDeliveries']>,
+  options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let result: CosDeliveryPendingRead;
+  try { result = read({ runsDir: options.runsDir, now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'missing' || result.state === 'unavailable') {
+    return { report: { state: result.state, pending: pendingCount(result.state, 0) }, items: [] };
+  }
+  const items = result.items.map((entry): Omit<UnifiedInboxItem, 'priority'> => {
+    const orphaned = entry.state === 'sending';
+    return {
+      id: `cos-delivery:${entry.id}`,
+      source: 'cos-delivery',
+      kind: orphaned ? 'cos-delivery-orphaned' : 'cos-delivery-uncertain',
+      severity: 'warn',
+      blocking: false,
+      title: orphaned
+        ? 'Chief-of-staff reply send claim orphaned'
+        : 'Chief-of-staff reply delivery uncertain',
+      detail: oneLine(orphaned
+        ? `exclusive 'sending' claim recorded ${entry.since} with no outcome — stale past the reconcile window, so the send crashed or hung mid-claim`
+        : `send outcome never recorded ('uncertain' since ${entry.since}) — the reply may or may not have reached its channel`,
+        DETAIL_MAX) || null,
+      since: entry.since,
+      expiresAt: null,
+      jobIds: [entry.id],
+      act: [
+        `phm fleet cos status ${entry.id} --json`,
+        `phm fleet cos-reconcile ${entry.id} --delivered`,
+        `phm fleet cos-reconcile ${entry.id} --retry`,
+      ],
+    };
+  });
+  // A seam read that counted skipped damaged files or hit its bound
+  // degrades the source even when it labels itself 'healthy' — partial
+  // coverage never passes as a complete read.
+  const state = result.state === 'healthy' && (result.skipped > 0 || result.truncated) ? 'degraded' : result.state;
+  return { report: { state, pending: pendingCount(state, items.length) }, items };
+}
+
 /**
  * One read-only pass over every pending comms source. Never throws; a failed
  * source reports its state and the rest still list.
@@ -7537,6 +7797,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const fleetLive = await fleetLiveItems(options.readFleetLive ?? readFleetLiveSource, options);
   const fleetHeld = await fleetHeldItems(options.readFleetHeld ?? readFleetHeldSource, options);
   const mainHealth = await mainHealthItems(options.readMainHealth ?? readFleetMainHealth, options);
+  const cosDeliveries = cosDeliveryItems(options.readCosDeliveries ?? readCosDeliverySource, options);
 
   const sources: UnifiedInbox['sources'] = {
     'needs-you': needs.report,
@@ -7596,8 +7857,9 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'fleet-live': fleetLive.report,
     'fleet-held': fleetHeld.report,
     'main-health': mainHealth.report,
+    'cos-delivery': cosDeliveries.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...cosDeliveries.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };
