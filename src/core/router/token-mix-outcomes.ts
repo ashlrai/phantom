@@ -19,10 +19,11 @@
  * sum to one against the recorded total.
  *
  * `phm router outcomes` prints `tokens_total=` per job and the
- * `costs` block bands the recorded total on its tok_* ladder — but
- * until now nothing aggregated the composition behind it. The
- * weight fold reads only `tokens_total_mean` per (work_class,
- * lane) group; every sibling tally reports cost and wall as
+ * `costs` block bands the recorded total on its tok_* ladder, and
+ * the weight proposals report carries the breakdown's composition
+ * shares per (work_class, lane) group as advisory evidence — but
+ * per-lane aggregation of the composition behind the total is
+ * this fold's job. Every sibling tally reports cost and wall as
  * dependent measures. None of them can show that two lanes' equal
  * token totals are not equal bills: cache reads bill at a
  * fraction of fresh input on the metered lanes, so a lane whose

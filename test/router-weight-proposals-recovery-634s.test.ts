@@ -428,6 +428,11 @@ describe('outcome-quality evidence', () => {
       lane_blocked_reasons: null,
       tokens_known: 10,
       tokens_total_mean: 1450,
+      token_mix_known: 0,
+      token_fresh_input_share_mean: null,
+      token_cache_read_share_mean: null,
+      token_cache_write_share_mean: null,
+      token_output_share_mean: null,
       passk_known: 20,
       passk_mean: 0.71,
       acus_known: 0,
@@ -482,6 +487,87 @@ describe('outcome-quality evidence', () => {
     expect(out).toContain('ttm_s=245(10)');
     expect(out).toContain('tokens_total=1450(10)');
     expect(out).toContain('passk=0.71(20)');
+  });
+
+  it('folds the recorded token breakdown into per-group mix shares with coverage counts', async () => {
+    // The finish row's usage block — tokens_in/out/cache_read/cache_write
+    // beside tokens_total — is the breakdown the token-mix outcome fold
+    // already tallies per lane. The weight report carries the same
+    // composition per (work_class, lane) group as advisory evidence: two
+    // groups' equal token totals can be very different effective costs
+    // when one is cache-read-dominated.
+    writeLedger([
+      // in=800 (400 cache-read + 100 cache-write → 300 fresh), out=200, total=1000:
+      // fresh 0.3, cache_read 0.4, cache_write 0.1, output 0.2.
+      ...Array.from({ length: 10 }, (_, i) => event(`synthetic-mix-a-${i}`, 'alpha', 'code', 'MERGED', {
+        tokens_total: 1000, tokens_in: 800, tokens_out: 200, tokens_cache_read: 400, tokens_cache_write: 100,
+      })),
+      // in=500 (100 cache-read + 50 cache-write → 350 fresh), out=500, total=1000:
+      // fresh 0.35, cache_read 0.1, cache_write 0.05, output 0.5.
+      ...Array.from({ length: 10 }, (_, i) => event(`synthetic-mix-b-${i}`, 'alpha', 'code', 'MERGED', {
+        tokens_total: 1000, tokens_in: 500, tokens_out: 500, tokens_cache_read: 100, tokens_cache_write: 50,
+      })),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report.proposals).toHaveLength(1);
+    // The weight still moves on held-merge rate alone; the mix is advisory.
+    expect(report.proposals[0]).toMatchObject({ status: 'proposed', proposed_weight: 0.6 });
+    expect(report.proposals[0].evidence).toMatchObject({
+      tokens_known: 20, tokens_total_mean: 1000,
+      token_mix_known: 20,
+      token_fresh_input_share_mean: 0.325,
+      token_cache_read_share_mean: 0.25,
+      token_cache_write_share_mean: 0.075,
+      token_output_share_mean: 0.35,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('token_mix=20(fresh:0.325,cache_read:0.25,cache_write:0.075,output:0.35)');
+  });
+
+  it('keeps token-mix coverage honest: totals without a complete valid breakdown add no mix evidence', async () => {
+    writeLedger([
+      // Complete breakdowns.
+      ...Array.from({ length: 20 }, (_, i) => event(`synthetic-mixok-${i}`, 'alpha', 'code', 'MERGED', {
+        tokens_total: 1000, tokens_in: 800, tokens_out: 200, tokens_cache_read: 400, tokens_cache_write: 100,
+      })),
+      // tokens_total alone — the tokens-line meter's shape: coverage, no mix.
+      ...Array.from({ length: 4 }, (_, i) => event(`synthetic-mixtotal-${i}`, 'alpha', 'code', 'MERGED', {
+        tokens_total: 900,
+      })),
+      // Partial breakdown — tokens_out never recorded.
+      event('synthetic-mixpartial', 'alpha', 'code', 'MERGED', {
+        tokens_total: 1000, tokens_in: 800, tokens_cache_read: 400, tokens_cache_write: 100,
+      }),
+      // Inconsistent breakdown — the cache subsets exceed tokens_in, so
+      // fresh input would go negative.
+      event('synthetic-mixbad', 'alpha', 'code', 'MERGED', {
+        tokens_total: 1000, tokens_in: 300, tokens_out: 700, tokens_cache_read: 400, tokens_cache_write: 100,
+      }),
+      // A negative component figure is not a recorded share.
+      event('synthetic-mixneg', 'alpha', 'code', 'MERGED', {
+        tokens_total: 1000, tokens_in: 800, tokens_out: -5, tokens_cache_read: 400, tokens_cache_write: 100,
+      }),
+      // A zero recorded total cannot normalize shares.
+      event('synthetic-mixzero', 'alpha', 'code', 'MERGED', {
+        tokens_total: 0, tokens_in: 0, tokens_out: 0, tokens_cache_read: 0, tokens_cache_write: 0,
+      }),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    const e = report.proposals[0].evidence;
+    // Every row recorded a tokens_total (even the zero), so tokens_known
+    // covers all 28; only the 20 complete valid breakdowns join the mix.
+    expect(e.tokens_known).toBe(28);
+    expect(e).toMatchObject({
+      token_mix_known: 20,
+      token_fresh_input_share_mean: 0.3,
+      token_cache_read_share_mean: 0.4,
+      token_cache_write_share_mean: 0.1,
+      token_output_share_mean: 0.2,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('token_mix=20(fresh:0.3,cache_read:0.4,cache_write:0.1,output:0.2)');
   });
 
   it('folds joined cross-review verdicts into group evidence as advisory tallies', async () => {
@@ -788,6 +874,9 @@ describe('outcome-quality evidence', () => {
       publish_wait_known: 0, publish_wait_s_mean: null,
       lane_blocked_known: 0, lane_blocked_reasons: null,
       tokens_known: 0, tokens_total_mean: null,
+      token_mix_known: 0,
+      token_fresh_input_share_mean: null, token_cache_read_share_mean: null,
+      token_cache_write_share_mean: null, token_output_share_mean: null,
       passk_known: 0, passk_mean: null,
       acus_known: 0, acus_mean: null,
       pool_pct_used_known: 0, pool_pct_used_mean: null,

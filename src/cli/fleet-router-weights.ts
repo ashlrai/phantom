@@ -85,6 +85,11 @@ function evidenceSuffix(e: RouterWeightEvidence): string {
     parts.push(`lane_blocked=${e.lane_blocked_known}(${e.lane_blocked_reasons.map(r => `${r.reason}:${r.jobs}`).join(',')})`);
   }
   if (e.tokens_total_mean !== null) parts.push(`tokens_total=${e.tokens_total_mean}(${e.tokens_known})`);
+  if (e.token_mix_known > 0) {
+    parts.push(`token_mix=${e.token_mix_known}` +
+      `(fresh:${e.token_fresh_input_share_mean},cache_read:${e.token_cache_read_share_mean},` +
+      `cache_write:${e.token_cache_write_share_mean},output:${e.token_output_share_mean})`);
+  }
   if (e.diff_files_mean !== null) parts.push(`diff_files=${e.diff_files_mean}(${e.diff_files_known})`);
   if (e.diff_lines_mean !== null) parts.push(`diff_lines=${e.diff_lines_mean}(${e.diff_lines_known})`);
   if (e.passk_mean !== null) parts.push(`passk=${e.passk_mean}(${e.passk_known})`);
