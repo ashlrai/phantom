@@ -9,6 +9,11 @@
  */
 import { scrubSecrets } from '../util/scrub.js';
 import { readSkillCardCorpus } from './skill-records.js';
+import {
+  foldSkillCardJobs,
+  type SkillJobsEvidenceRead,
+  type SkillJobsTally,
+} from './skill-jobs-evidence.js';
 import type {
   TrajectorySkillOutcomeRow,
   TrajectorySkillOutcomeSummary,
@@ -42,6 +47,14 @@ export interface SkillListEntry {
    * absent means unmeasured, never zero.
    */
   outcomes?: TrajectorySkillOutcomeRow;
+  /**
+   * Jobs-ledger outcome tallies for the distinct job ids this card
+   * revision recorded in `sourceJobIds` — the evidence the shadow
+   * skill-nudge drafts cite. Present only when the caller asked for
+   * jobs evidence, the ledger read succeeded and the card recorded
+   * source jobs; absent means unmeasured, never zero.
+   */
+  jobs?: SkillJobsTally;
 }
 
 export interface SkillListReport {
@@ -59,6 +72,13 @@ export interface SkillListReport {
    * ledger health kept them unpublished.
    */
   outcomeState?: 'observed' | 'withheld';
+  /**
+   * Present only when jobs evidence was requested: the health of the
+   * jobs.jsonl tail the per-card source-job tallies were folded from
+   * (`read`, `missing`, `unreadable` or `not-file`) and whether the
+   * bounded tail dropped older bytes.
+   */
+  jobsLedger?: Pick<SkillJobsEvidenceRead, 'state' | 'truncated'>;
   skills: SkillListEntry[];
 }
 
@@ -72,6 +92,14 @@ export interface SkillListOptions {
    * undefined) leaves the report unchanged.
    */
   skillOutcomes?: TrajectorySkillOutcomeSummary | null;
+  /**
+   * Jobs-ledger outcome evidence to join onto each card's recorded
+   * `sourceJobIds` — pass the read from `readSkillJobsEvidence`. An
+   * object reports `jobsLedger` health on the report and joins per-card
+   * `jobs` tallies when its state is `read`; absent leaves the report
+   * unchanged.
+   */
+  jobsEvidence?: SkillJobsEvidenceRead;
 }
 
 export function isSkillCardStatus(value: string): value is SkillCardStatus {
@@ -92,7 +120,7 @@ function newer(a: SkillCard, b: SkillCard): boolean {
   return a.revision !== b.revision ? a.revision > b.revision : a.ts > b.ts;
 }
 
-function entry(card: SkillCard, outcomes?: TrajectorySkillOutcomeRow): SkillListEntry {
+function entry(card: SkillCard, outcomes?: TrajectorySkillOutcomeRow, jobs?: SkillJobsTally): SkillListEntry {
   const evidence = card.verification?.evidenceCount;
   return {
     skillId: text(card.skillId),
@@ -109,6 +137,7 @@ function entry(card: SkillCard, outcomes?: TrajectorySkillOutcomeRow): SkillList
     proposalId: card.proposalId ? text(card.proposalId) : 'unknown',
     attestationPresent: typeof card.attestation === 'string' && card.attestation !== '',
     ...(outcomes ? { outcomes } : {}),
+    ...(jobs ? { jobs } : {}),
   };
 }
 
@@ -147,7 +176,10 @@ export function listSkills(opts: SkillListOptions = {}): SkillListReport {
       }
     }
   }
-  const skills = matched.slice(0, limit).map((card) => entry(card, outcomeRows.get(card.skillId)));
+  const jobsById = opts.jobsEvidence?.state === 'read' ? opts.jobsEvidence.jobsById : undefined;
+  const skills = matched.slice(0, limit).map((card) =>
+    entry(card, outcomeRows.get(card.skillId),
+      jobsById === undefined ? undefined : foldSkillCardJobs(card.sourceJobIds, jobsById)));
   return {
     schemaVersion: 1,
     matched: matched.length,
@@ -157,6 +189,9 @@ export function listSkills(opts: SkillListOptions = {}): SkillListReport {
     invalidRows: corpus ? corpus.invalidRows : 'unknown',
     ...(opts.skillOutcomes !== undefined
       ? { outcomeState: opts.skillOutcomes ? 'observed' as const : 'withheld' as const }
+      : {}),
+    ...(opts.jobsEvidence !== undefined
+      ? { jobsLedger: { state: opts.jobsEvidence.state, truncated: opts.jobsEvidence.truncated } }
       : {}),
     skills,
   };
@@ -170,10 +205,21 @@ function tallyText(counts: Partial<Record<string, number>> | undefined): string 
     .join(', ');
 }
 
+function jobsLedgerNote(report: SkillListReport): string[] {
+  if (report.jobsLedger === undefined) return [];
+  if (report.jobsLedger.state !== 'read') {
+    return [`Job evidence unavailable (jobs ledger ${report.jobsLedger.state}).`];
+  }
+  return report.jobsLedger.truncated
+    ? ['Jobs ledger tail truncated; unseen counts may include aged-out ids.']
+    : [];
+}
+
 export function formatSkillList(report: SkillListReport): string {
   if (report.skills.length === 0) {
     const withheld = report.outcomeState === 'withheld' ? ' Skill outcomes withheld (sample gate or degraded ledger).' : '';
-    return `No skills yet (corpus ${report.corpus}). Skills are written after a verified PR merges.${withheld}`;
+    const notes = jobsLedgerNote(report);
+    return `No skills yet (corpus ${report.corpus}). Skills are written after a verified PR merges.${withheld}${notes.length ? ` ${notes.join(' ')}` : ''}`;
   }
   const lines = [`${report.returned} of ${report.matched} skills (corpus ${report.corpus})`];
   for (const s of report.skills) {
@@ -184,7 +230,12 @@ export function formatSkillList(report: SkillListReport): string {
       const realized = tallyText(s.outcomes.realized);
       lines.push(`           outcomes: ${s.outcomes.selections} ${s.outcomes.selections === 1 ? 'trajectory' : 'trajectories'}${terminal ? ` (${terminal})` : ''}${realized ? `; realized ${realized}` : ''}`);
     }
+    if (s.jobs) {
+      const j = s.jobs;
+      lines.push(`           jobs: ${j.cited} cited, ${j.resolved} resolved (held ${j.held}, reverted ${j.reverted}, failed ${j.failed}, empty ${j.empty}, cancelled ${j.cancelled}), ${j.pending} pending, ${j.unseen} unseen`);
+    }
   }
   if (report.outcomeState === 'withheld') lines.push('Skill outcomes withheld (sample gate or degraded ledger).');
+  lines.push(...jobsLedgerNote(report));
   return lines.join('\n');
 }

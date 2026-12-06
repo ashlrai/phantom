@@ -111,6 +111,7 @@ cards — unknown stays unknown.
 phm skills list --json
 phm skills list --status verified --limit 10
 phm skills list --outcomes --json
+phm skills list --jobs --json
 ```
 
 One obvious path: `list` is read-only and needs no setup. It prints the newest
@@ -238,6 +239,26 @@ historical evidence in the trajectory projection. The report's
 `outcomeState` (`"observed"` or `"withheld"`) describes whether that
 projection is available. A missing card tally represents unknown
 attribution. Plain-text output prints the tallies under each matched skill.
+
+`phm skills list --jobs` joins the other outcome evidence the corpus
+actually carries while the pipeline is dormant. Shadow skill-nudge drafts
+record up to sixteen `sourceJobIds` — the failed jobs whose recurring
+class (or retry/recut) met the drafting bar plus the latest qualifying
+merge — and this flag folds the same jobs-ledger tail the daemon's
+`skill-nudge` job reads (`<runs>/metrics/jobs.jsonl`, bounded to its
+newest bytes, `--runs-dir` overrides the runs dir) through the same
+`skillNudgeJobsFromLedger`, including the standing revert-set join. Each
+card that recorded source jobs receives a `jobs` tally: `cited` distinct
+ids, `resolved` terminal outcomes partitioned into `held` merges,
+`reverted` merges, `failed`, `empty` and `cancelled`, plus `pending`
+jobs with no terminal outcome yet and `unseen` ids the retained tail
+never saw — coverage, not failure, so `cited` always equals
+`resolved + pending + unseen`. The report's `jobsLedger` records the
+ledger read's own state (`read`, `missing`, `unreadable`, `not-file`)
+and whether the tail was truncated; tallies exist only on `read`, and a
+card without recorded source jobs keeps `jobs` absent — unmeasured,
+never zero. This is the per-draft evidence check: whether the jobs a
+shadow skill was distilled from merged, held or were reverted since.
 
 Per-skill outcome counts require at least `MIN_SKILL_OBSERVED_TRAJECTORIES` (3)
 learning-eligible production trajectories with skill-use coverage.

@@ -3,6 +3,9 @@ import { formatSkillList, listSkills, SKILL_LIST_TEXT_CAP } from '../src/core/fl
 import { cmdSkills } from '../src/cli/skills.js';
 import { readSkillCardCorpus } from '../src/core/fleet/skill-records.js';
 import { readSkillTrajectoryOutcomes } from '../src/core/fleet/skill-outcomes.js';
+import { readSkillJobsEvidence } from '../src/core/fleet/skill-jobs-evidence.js';
+import type { SkillJobsEvidenceRead } from '../src/core/fleet/skill-jobs-evidence.js';
+import type { SkillNudgeJob } from '../src/core/fleet/skill-nudge.js';
 import type { TrajectorySkillOutcomeSummary } from '../src/core/autonomy/trajectory-records.js';
 import type { SkillCard } from '../src/core/types.js';
 
@@ -13,6 +16,14 @@ vi.mock('../src/core/fleet/skill-records.js', async importOriginal => {
 vi.mock('../src/core/fleet/skill-outcomes.js', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/core/fleet/skill-outcomes.js')>();
   return { ...actual, readSkillTrajectoryOutcomes: vi.fn(() => null) };
+});
+vi.mock('../src/core/fleet/skill-jobs-evidence.js', async importOriginal => {
+  const actual = await importOriginal<typeof import('../src/core/fleet/skill-jobs-evidence.js')>();
+  return {
+    ...actual,
+    readSkillJobsEvidence: vi.fn(async (): Promise<SkillJobsEvidenceRead> =>
+      ({ state: 'missing', truncated: false, jobsById: new Map() })),
+  };
 });
 
 const digest = 'a'.repeat(64);
@@ -30,6 +41,15 @@ beforeEach(() => {
   vi.mocked(readSkillCardCorpus).mockImplementation(() => ({ cards, sourceState: 'healthy', sourcePresent: true,
     filesScanned: 1, unreadableFiles: 0, invalidRows, bytesScanned: 0, limitExceeded: false }));
   vi.mocked(readSkillTrajectoryOutcomes).mockReturnValue(null);
+  vi.mocked(readSkillJobsEvidence).mockResolvedValue({ state: 'missing', truncated: false, jobsById: new Map() });
+});
+
+const nudgeJob = (id: string, extra: Partial<SkillNudgeJob> = {}): SkillNudgeJob =>
+  ({ id, lane: 'codex', ...extra });
+const jobsRead = (jobs: SkillNudgeJob[], extra: Partial<SkillJobsEvidenceRead> = {}): SkillJobsEvidenceRead => ({
+  state: 'read', truncated: false,
+  jobsById: new Map(jobs.map(j => [j.id, j])),
+  ...extra,
 });
 
 async function run(args: string[]): Promise<{ code: number; out: string }> {
@@ -157,6 +177,57 @@ describe('listSkills outcomes join', () => {
   });
 });
 
+describe('listSkills jobs join', () => {
+  it('joins jobs-ledger tallies onto the card\'s recorded sourceJobIds', () => {
+    cards = [
+      card('skill.nudge.a', {
+        status: 'candidate', source: 'imported',
+        sourceJobIds: ['RQ-HELD', 'RQ-REVERTED', 'RQ-FAILED', 'RQ-PENDING', 'RQ-UNSEEN'],
+      }),
+      card('skill.proposal.b'),
+    ];
+    const report = listSkills({
+      jobsEvidence: jobsRead([
+        nudgeJob('RQ-HELD', { outcome: 'merged' }),
+        nudgeJob('RQ-REVERTED', { outcome: 'merged', reverted: true }),
+        nudgeJob('RQ-FAILED', { outcome: 'failed' }),
+        nudgeJob('RQ-PENDING'),
+      ]),
+    });
+    expect(report.jobsLedger).toEqual({ state: 'read', truncated: false });
+    const a = report.skills.find((s) => s.skillId === 'skill.nudge.a')!;
+    expect(a.jobs).toEqual({
+      cited: 5, resolved: 3, held: 1, reverted: 1, failed: 1, empty: 0, cancelled: 0,
+      pending: 1, unseen: 1,
+    });
+    expect(report.skills.find((s) => s.skillId === 'skill.proposal.b')!.jobs).toBeUndefined();
+  });
+
+  it('reports jobsLedger health without tallies when the ledger was not read', () => {
+    cards = [card('a', { sourceJobIds: ['RQ-A'] })];
+    const report = listSkills({ jobsEvidence: { state: 'missing', truncated: false, jobsById: new Map() } });
+    expect(report.jobsLedger).toEqual({ state: 'missing', truncated: false });
+    expect(report.skills[0]!.jobs).toBeUndefined();
+    expect(formatSkillList(report)).toContain('Job evidence unavailable (jobs ledger missing)');
+  });
+
+  it('marks a truncated tail in text and keeps jobsLedger absent without the option', () => {
+    cards = [card('a', { sourceJobIds: ['RQ-A'] })];
+    const truncated = listSkills({ jobsEvidence: jobsRead([nudgeJob('RQ-A', { outcome: 'merged' })], { truncated: true }) });
+    expect(formatSkillList(truncated)).toContain('tail truncated');
+    expect(listSkills().jobsLedger).toBeUndefined();
+    expect(listSkills().skills[0]!.jobs).toBeUndefined();
+  });
+
+  it('renders the per-card jobs line in plain text', () => {
+    cards = [card('a', { sourceJobIds: ['RQ-A', 'RQ-B'] })];
+    const text = formatSkillList(listSkills({
+      jobsEvidence: jobsRead([nudgeJob('RQ-A', { outcome: 'merged' }), nudgeJob('RQ-B', { outcome: 'failed' })]),
+    }));
+    expect(text).toContain('jobs: 2 cited, 2 resolved (held 1, reverted 0, failed 1, empty 0, cancelled 0), 0 pending, 0 unseen');
+  });
+});
+
 describe('skills list CLI', () => {
   it('prints parseable JSON and exits 0, also when empty', async () => {
     const empty = await run(['list', '--json']);
@@ -201,10 +272,39 @@ describe('skills list CLI', () => {
     expect(readSkillTrajectoryOutcomes).not.toHaveBeenCalled();
   });
 
+  it('joins jobs evidence with --jobs and reports the ledger state', async () => {
+    cards = [card('a', { sourceJobIds: ['RQ-A'] })];
+    vi.mocked(readSkillJobsEvidence).mockResolvedValue(jobsRead([nudgeJob('RQ-A', { outcome: 'merged' })]));
+    const { code, out } = await run(['list', '--jobs', '--json']);
+    expect(code).toBe(0);
+    const report = JSON.parse(out);
+    expect(report.jobsLedger).toEqual({ state: 'read', truncated: false });
+    expect(report.skills[0].jobs).toMatchObject({ cited: 1, resolved: 1, held: 1 });
+    expect(readSkillJobsEvidence).toHaveBeenCalledTimes(1);
+    expect(readSkillJobsEvidence).toHaveBeenCalledWith({});
+  });
+
+  it('forwards --runs-dir to the jobs evidence read', async () => {
+    const { code } = await run(['list', '--jobs', '--runs-dir', '/tmp/phantom-runs', '--json']);
+    expect(code).toBe(0);
+    expect(readSkillJobsEvidence).toHaveBeenCalledWith({ runsDir: '/tmp/phantom-runs' });
+  });
+
+  it('leaves jobsLedger absent without --jobs', async () => {
+    cards = [card('a', { sourceJobIds: ['RQ-A'] })];
+    const report = JSON.parse((await run(['list', '--json'])).out);
+    expect(report.jobsLedger).toBeUndefined();
+    expect(report.skills[0].jobs).toBeUndefined();
+    expect(readSkillJobsEvidence).not.toHaveBeenCalled();
+  });
+
   it.each([
     [['list', '--bogus']], [['list', '--status', 'nope']], [['list', '--limit', '0']], [['list', '--limit', '201']],
     [['list', '--limit']], [['list', '--json', '--json']], [['list', 'extra']], [['list', '--help']],
     [['list', '--outcomes', '--outcomes']], [['list', '--all', '--outcomes']],
+    [['list', '--jobs', '--jobs']], [['list', '--runs-dir']], [['list', '--runs-dir', 'relative/dir']],
+    [['list', '--runs-dir', '/tmp/x', '--runs-dir', '/tmp/y']], [['list', '--all', '--jobs']],
+    [['list', '--all', '--runs-dir', '/tmp/x']],
   ])('refuses bad usage %j with exit 2', async (args) => {
     const { code } = await run(args);
     expect(code).toBe(2);
