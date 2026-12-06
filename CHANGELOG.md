@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 3.30.112 |
-| Latest dated changelog release (2026-12-06) | 3.30.112 |
+| Source package | 3.30.113 |
+| Latest dated changelog release (2026-12-06) | 3.30.113 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -168,6 +168,13 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [3.30.113] - 2026-12-06
+
+
+### Changes
+
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796573937-N17:** ([#12439](https://github.com/ashlrai/phantom/issues/12439)) ([933f730](https://github.com/ashlrai/phantom/commit/933f7301c49483732fe56763c832fd2d9c728139))
 
 ## [3.30.112] - 2026-12-06
 
