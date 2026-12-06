@@ -145,6 +145,12 @@ function evidenceSuffix(e: RouterWeightEvidence): string {
   if (e.repos_known > 0 && e.repos !== null) {
     parts.push(`repos=${e.repos_known}(${e.repos.map(r => `${r.repo}:${r.jobs}`).join(',')})`);
   }
+  if (e.models_known > 0 && e.models !== null) {
+    parts.push(`models=${e.models_known}(${e.models.map(m => `${m.model}:${m.jobs}`).join(',')})`);
+  }
+  if (e.tiers_known > 0 && e.tiers !== null) {
+    parts.push(`tiers=${e.tiers_known}(${e.tiers.map(t => `${t.tier}:${t.jobs}`).join(',')})`);
+  }
   return parts.length === 0 ? '' : ` evidence ${parts.join(' ')}`;
 }
 

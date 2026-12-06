@@ -479,6 +479,10 @@ describe('outcome-quality evidence', () => {
       recovery_children_known: 0,
       recovery_reasons: null,
       spawned_recovery_known: 0,
+      models_known: 20,
+      models: [{ model: 'synthetic-model', jobs: 20 }],
+      tiers_known: 20,
+      tiers: [{ tier: 'work', jobs: 20 }],
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('evidence ci_first_pass=0.8(10)');
@@ -898,6 +902,8 @@ describe('outcome-quality evidence', () => {
       repos_known: 0, repos: null,
       node_outcomes_known: 0, node_verdicts: null,
       recovery_children_known: 0, recovery_reasons: null, spawned_recovery_known: 0,
+      models_known: 20, models: [{ model: 'synthetic-model', jobs: 20 }],
+      tiers_known: 20, tiers: [{ tier: 'work', jobs: 20 }],
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).not.toContain('ci_first_pass=');
@@ -1065,6 +1071,63 @@ describe('outcome-quality evidence', () => {
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('repos=20(phantom:15,ashlrai/lexicon:5)');
     expect(out).toContain('repo mix: phantom:16,ashlrai/lexicon:5,locus:1');
+  });
+
+  it('tallies recorded model and tier labels into group evidence as advisory context', async () => {
+    // The group's held-merge rate pools every recorded executor model and
+    // queue tier; the tallies name that composition without touching the
+    // weight. Jobs without a recorded label stay uncounted — coverage,
+    // never a zero-filled cell — and an overlong recorded value is
+    // skipped, never truncated into a misleading cell.
+    const execRow = (job: string, lane: string, workClass: string, phase: string, model: string | null, tier: string | null): object => ({
+      job, lane, work_class: workClass, phase,
+      ...(model === null ? {} : { model }),
+      ...(tier === null ? {} : { tier }),
+    });
+    writeLedger([
+      ...Array.from({ length: 10 }, (_, i) => execRow(`synthetic-exec-a-${i}`, 'alpha', 'code', 'MERGED', 'model-a', 'work')),
+      ...Array.from({ length: 6 }, (_, i) => execRow(`synthetic-exec-b-${i}`, 'alpha', 'code', 'MERGED', 'model-b', 'fast')),
+      ...Array.from({ length: 4 }, (_, i) => execRow(`synthetic-exec-c-${i}`, 'alpha', 'code', 'MERGED', 'model-a', 'frontier')),
+      // No recorded executor labels: known outcomes that move the group's
+      // merge rate but contribute to neither composition tally.
+      execRow('synthetic-exec-nomodel', 'alpha', 'code', 'MERGED', null, null),
+      execRow('synthetic-exec-notier', 'alpha', 'code', 'MERGED', 'model-c', null),
+      // An overlong recorded model is skipped; its in-bound tier still tallies.
+      execRow('synthetic-exec-long', 'alpha', 'code', 'MERGED', 'x'.repeat(129), 'work'),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    const p = report.proposals[0];
+    expect(p).toMatchObject({ work_class: 'code', lane: 'alpha', known_n: 23, proposed_weight: 0.6 });
+    expect(p.evidence.models_known).toBe(21);
+    expect(p.evidence.models).toEqual([
+      { model: 'model-a', jobs: 14 },
+      { model: 'model-b', jobs: 6 },
+      { model: 'model-c', jobs: 1 },
+    ]);
+    expect(p.evidence.tiers_known).toBe(21);
+    expect(p.evidence.tiers).toEqual([
+      { tier: 'work', jobs: 11 },
+      { tier: 'fast', jobs: 6 },
+      { tier: 'frontier', jobs: 4 },
+    ]);
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('models=21(model-a:14,model-b:6,model-c:1)');
+    expect(out).toContain('tiers=21(work:11,fast:6,frontier:4)');
+  });
+
+  it('keeps executor tallies null when no outcome recorded a model or tier', async () => {
+    writeLedger(Array.from({ length: 20 }, (_, i) => ({
+      job: `synthetic-exec-none-${i}`, lane: 'alpha', work_class: 'code', phase: 'MERGED',
+    })));
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report.proposals[0].evidence).toMatchObject({
+      models_known: 0, models: null, tiers_known: 0, tiers: null,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).not.toContain('models=');
+    expect(out).not.toContain('tiers=');
   });
 
   it('reports null usage tallies when the ledger was not read', async () => {

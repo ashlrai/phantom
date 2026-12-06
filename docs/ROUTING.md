@@ -3415,7 +3415,13 @@ advisory `passk`, the recorded repo mix — `repos_known` counts the
 known-cohort outcomes carrying a recorded `repo` and `repos` breaks
 the count down by repo label (most jobs first), so a group's merge
 rate built wholly on one repo reads differently than one spread
-across the fleet — and the dispatch lane-override tally —
+across the fleet — the recorded executor composition —
+`models_known` counts the known-cohort outcomes carrying a recorded
+`model` and `models` breaks the count down by model label while
+`tiers_known`/`tiers` do the same for the recorded queue `tier`
+(most jobs first), so a group's merge rate carried by one executor
+or pooling several scope budgets reads differently than a spread
+roster — and the dispatch lane-override tally —
 `lane_overrides_known` counts the known-cohort outcomes whose newest
 claim left its recorded lane hint and `lane_override_reasons` breaks
 the count down by recorded reason (`resource_fit`,
