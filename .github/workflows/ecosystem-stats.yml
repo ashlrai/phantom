@@ -39,7 +39,10 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP"
           remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          if git ls-remote --exit-code --heads "$remote" ecosystem-stats >/dev/null; then
+          # A failed remote read is not proof that the data branch is absent.
+          # ls-remote patterns match ref suffixes, so compare the returned ref exactly.
+          refs="$(git ls-remote --heads "$remote" refs/heads/ecosystem-stats)"
+          if awk '$2 == "refs/heads/ecosystem-stats" { found = 1 } END { exit !found }' <<< "$refs"; then
             git clone --quiet --depth 1 --branch ecosystem-stats "$remote" data
           else
             git init --quiet data && git -C data checkout --quiet --orphan ecosystem-stats
