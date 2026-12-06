@@ -70,7 +70,7 @@ describe('completions offer every dispatched verb', () => {
     mcp: ['ecosystem', 'run'],
     models: ['list'],
     notify: ['session'],
-    org: ['show', 'join', 'plan', 'init'],
+    org: ['show', 'join', 'plan', 'init', 'leave'],
     team: ['list', 'add', 'show', 'view', 'join', 'invite', 'remove', 'role', 'link', 'approve', 'deny', 'claim', 'release', 'say'],
     onboard: ['--ecosystem', '--rollback', '--yes', '--json', '--locus-firm'],
     map: ['edges', 'replay'],

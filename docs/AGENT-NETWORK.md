@@ -457,6 +457,19 @@ are refused. Spending stays with each member; nothing here changes billing.
   `--json`): a join with no `--lane` contributes nothing until a re-join names one,
   and the text output gives the re-join that keeps every current opt-in while adding
   the open lanes.
+- `phm org leave --member <id> --machine <id> --json` revokes this computer's opt-in:
+  it removes the `<member>.<machine>.json` record from `~/.ashlr/org/joins/` so
+  `phm org show`/`plan` run here stop counting it. Run it on the computer holding the
+  record — a member's own machine, or the leader's for a copied one. It needs no
+  org.toml and does not check the pair is still declared, because a record copied for
+  a member or machine the file dropped still counts and leave is the only CLI that
+  removes it; a record that no longer matches the join schema is still removed. The
+  reply names the lanes that stopped being contributed (`lanes` under `--json`) and a
+  `next` re-join that restores them at their recorded shares. Leaving is a no-op —
+  `left: false`, exit 0 — when this computer holds no such record. Removal is
+  per-computer: if the record was already delivered into another joins directory, the
+  org there still counts this machine until the same leave runs on that computer (or
+  the file is deleted there).
 - `phm org plan [--queue jobs.json] --json` proposes assignments of queue work
   (`[{"id": "RQ-1", "priority": 3, "costPct": 2, "lane": "claude"}]`) and agent roles to
   maximize merged output per unit of pooled usage. Jobs are ordered by priority per
