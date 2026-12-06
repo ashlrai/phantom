@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates fifty-five local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates sixty-three local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -1526,6 +1526,49 @@
  *               until resolved, never a guessed deadline. A missing file
  *               is an honest empty list; an unreadable or malformed one
  *               reports 'unavailable'. Act: `phm approvals`.
+ *   orchestration  receipts in the leader orchestration journal that can
+ *               never resolve — the `queue/specialists/orchestration.json`
+ *               assignment journal `orchestrateFleet` appends on every
+ *               `phm fleet orchestrate --apply` and the chief-of-staff
+ *               peer-plan apply path, read through the same bounded,
+ *               symlink-refusing `readLedgerFile` the improve lane's
+ *               orchestration backlog applies, at the writer's own 1 MiB
+ *               `readSpecialistFile` bound and under the writer's own
+ *               `journalSchema`, so a file this read calls 'unavailable'
+ *               is exactly the file that makes every apply run throw
+ *               before planning. Until now the only readers were the
+ *               fleet-orchestration-read MCP tool and the backlog's
+ *               recurring-work cells: a send that died mid-flight (a
+ *               'reserved' receipt — the apply loop persists the
+ *               reservation BEFORE `sendPeerMessage` and no code path
+ *               ever transitions it out, so every reserved receipt older
+ *               than the send window is permanent), an assignment no
+ *               finish observation ever released (an 'admitted' receipt
+ *               past the module's own 168-hour outcome window), a
+ *               journal at 80% of the schema's 2000-receipt cap, and a
+ *               candidate file that fails the read or schema each pin a
+ *               specialist busy forever or stop the whole coordination
+ *               cycle — and none had a pending-work surface. Each stuck
+ *               receipt lists once as a warn `orchestration-reserved` or
+ *               `orchestration-stale` naming specialist, job and lane,
+ *               `since` the recorded `assignedAt` (null when unparseable)
+ *               and `expiresAt` null — the receipt waits for journal
+ *               repair or a finish observation, never a guessed
+ *               deadline; the job id is the item's own `--job`
+ *               citation. Each near-cap journal lists once as warn
+ *               `orchestration-capacity` and each unreadable one as warn
+ *               `orchestration-invalid`, both `since`/`expiresAt` null.
+ *               A 'reserved' receipt inside the one-hour send grace is
+ *               not yet provably stuck — a live apply may hold it — so it
+ *               stays unlisted rather than claimed dead. Both writer
+ *               locations are read (the runs-dir specialists directory
+ *               and the `~/.ashlr-runs` default), deduped by directory,
+ *               receipts merged by their sha256 key; every candidate
+ *               verified-absent is 'missing', any unreadable file
+ *               degrades the source with the proven items as a floor,
+ *               and no item is Mason-blocking. Act: `phm fleet
+ *               orchestrate --json` — the advisory rerun that reports
+ *               the same unresolved list.
  *
  * Ordering is the same deterministic contract the Needs-you surfaces use
  * (decide/needs-you.ts): severity band first, then the pure priority
@@ -1640,6 +1683,8 @@ import { forumRoot } from '../fleet/forum/view.js';
 import { readTrailClaims, type TrailClaimsRead, type TrailClaimView } from '../stigmergy.js';
 import { readJobControlLedger } from '../fleet/job-control.js';
 import { JOB_CONTROL_FILE, jobControlRecordLabel, type JobControlLedgerRow } from '../fleet/job-control-types.js';
+import { journalSchema, orchestrationJournalPath, type OrchestrationJournal } from '../fleet/orchestration-journal.js';
+import { readLedgerFile } from '../router/outcomes.js';
 import { FLEET_NEEDS_YOU_LEDGER_KINDS, FLEET_NEEDS_YOU_LEDGER_WINDOW_MS, needsYouFrom } from '../fleet/fleet-needs-you.js';
 import { listRepoHolds } from '../fleet/quarantine.js';
 import { readLedger } from '../authority/ledger.js';
@@ -1659,6 +1704,29 @@ export const isUnifiedInboxItemId = (value: string): boolean =>
 const TITLE_MAX = 160;
 const DETAIL_MAX = 300;
 const SUGGESTED_LEASE_MS = 600_000;
+/** Read bound for one orchestration journal — the same 1 MiB
+ * `readSpecialistFile` applies inside `orchestrateFleet`, so a
+ * 'too-large' verdict here is exactly the verdict the apply loop's own
+ * read reaches. */
+const ORCHESTRATION_JOURNAL_MAX_BYTES = 1024 * 1024;
+/** A 'reserved' receipt younger than this may be a send still inside the
+ * apply window — `sendPeerMessage`'s own 30-second Slack bound sits far
+ * inside the hour — so it stays unlisted rather than claimed stuck;
+ * older is dead by construction since no transition out of 'reserved'
+ * exists. */
+const ORCHESTRATION_RESERVED_GRACE_MS = 3_600_000;
+/** Age past which an 'admitted' receipt counts as stale: the
+ * orchestration module's own 168-hour outcome window
+ * (`buildOutcomeMetrics` `hours: 168` in orchestrate.ts) — far beyond
+ * any legitimate job lifetime. Mirrors ORCHESTRATION_STALE_ADMITTED_MS
+ * in improve/orchestration-backlog.ts, which the comms layer cannot
+ * import without inverting the improve→comms dependency direction. */
+const ORCHESTRATION_STALE_ADMITTED_MS = 7 * 24 * 60 * 60 * 1000;
+/** Total receipts at which a journal lists the capacity item: 80% of
+ * `journalSchema`'s `.max(2000)`, early enough to act before the apply
+ * loop's 'Orchestration receipt capacity reached' throw. Mirrors
+ * ORCHESTRATION_CAPACITY_WARN in improve/orchestration-backlog.ts. */
+const ORCHESTRATION_CAPACITY_WARN = 1600;
 
 /** Every pending-work source the unified view can report, in display order. */
 export const UNIFIED_INBOX_SOURCES = [
@@ -1669,6 +1737,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'queue-defects',
   'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
   'job-control', 'fleet-live', 'fleet-held', 'main-health', 'node-pool', 'pins', 'holds',
+  'orchestration',
 ] as const;
 export type UnifiedInboxSource = (typeof UNIFIED_INBOX_SOURCES)[number];
 export const isUnifiedInboxSource = (value: string): value is UnifiedInboxSource =>
@@ -1719,6 +1788,7 @@ export const UNIFIED_INBOX_KINDS = [
   'main-red', 'main-guardian-off', 'main-guardian-stale',
   'node-pool-blocked', 'node-pool-waiting', 'node-pool-unscoped',
   'staged-pin', 'explicit-hold',
+  'orchestration-reserved', 'orchestration-stale', 'orchestration-invalid', 'orchestration-capacity',
 ] as const;
 export type UnifiedInboxKind = (typeof UNIFIED_INBOX_KINDS)[number];
 export const isUnifiedInboxKind = (value: string): value is UnifiedInboxKind =>
@@ -1754,7 +1824,8 @@ export interface UnifiedInboxItem extends AttentionItem {
    * stranded-work row's own job id, a stranded-branches row's own job
    * id, a trail marker's own jobId, a
    * job-control request's own job id, a dispatch-stuck row's own job id,
-   * or a fleet-held job row's own job id (its idle-lane rows name a lane,
+   * an orchestration receipt's own job id, a fleet-held job row's own job
+   * id (its idle-lane rows name a lane,
    * never a job), or a node-pool row's own drive.nodes job id.
    * Absent when the item names no job — unknown stays out of a
    * `--job` match rather than being guessed in.
@@ -2039,6 +2110,36 @@ export type AppsRecoverySourceRead = ReturnType<typeof readAppsRecoveryInvocatio
 export interface JobControlSourceRead {
   state: UnifiedInboxSourceState;
   rows: readonly JobControlLedgerRow[];
+}
+
+/** One candidate orchestration journal as the read resolved it:
+ * 'missing' a verified-absent `orchestration.json` (orchestration never
+ * ran at that writer location), 'healthy' the file passed the bounded
+ * read and the writer's own `journalSchema`, 'unavailable' a file that
+ * exists but fails either — the same verdict `orchestrateFleet`'s
+ * `readSpecialistFile` + `journalSchema.parse` reaches, so a journal
+ * this read calls 'unavailable' provably makes every apply run throw
+ * before planning. `receipts` is the validated set — empty unless
+ * healthy; the item builder, not the seam, decides which receipts list
+ * as pending. */
+export interface OrchestrationJournalRead {
+  /** Candidate label — which writer location this journal serves ('runs-dir' | 'default'). */
+  readonly label: string;
+  /** The specialists directory the journal lives under. */
+  readonly dir: string;
+  readonly state: 'missing' | 'healthy' | 'unavailable';
+  readonly receipts: readonly OrchestrationJournal['receipts'][number][];
+}
+
+/** The resolved orchestration-journal read: every candidate specialists
+ * directory's `orchestration.json` in writer precedence order — the
+ * runs-dir location `phm fleet orchestrate` resolves and the
+ * `~/.ashlr-runs` default `specialistRosterDirectory()` (the CoS
+ * peer-plan path and the MCP read) shares. The item builder merges the
+ * per-file reads — receipts dedupe by their sha256 key across files —
+ * and folds the per-file states into the source state. */
+export interface OrchestrationSourceRead {
+  readonly journals: readonly OrchestrationJournalRead[];
 }
 
 /** The resolved fleet-live read: the `needsYouFrom` fold's items over
@@ -2407,6 +2508,12 @@ export interface UnifiedInboxOptions {
   /** Telegram poll-health seam; default `readTelegramHealth` — the same
    * read `phm comms health --json` serves. */
   readTelegramPoll?: typeof readTelegramHealth;
+  /** Orchestration-journal seam; default reads both writer locations'
+   * `queue/specialists/orchestration.json` through `readLedgerFile` at
+   * `readSpecialistFile`'s own 1 MiB bound and the writer's `journalSchema`
+   * — the same verdict `orchestrateFleet` reaches, so the two surfaces
+   * can never disagree. */
+  readOrchestration?: (options: { runsDir?: string; now?: () => number }) => Promise<OrchestrationSourceRead>;
   /** Optional narrowing of the returned item list by stored source, severity,
    * blocking, job citation, appearance time or display text. `total`/`omitted`/`items` then
    * describe the matched view and the applied filter echoes on the report;
@@ -8202,6 +8309,199 @@ async function readJobControlSource(options: { runsDir?: string; now?: () => num
 }
 
 /**
+ * Orchestration-journal receipts that can never resolve — the
+ * `queue/specialists/orchestration.json` assignment journal
+ * `orchestrateFleet` (src/core/fleet/orchestrate.ts) appends on every
+ * `phm fleet orchestrate --apply` and the chief-of-staff peer-plan apply
+ * path. The apply loop persists a 'reserved' receipt BEFORE calling
+ * `sendPeerMessage` so a crash cannot duplicate a send — but no code
+ * path ever transitions 'reserved' out, and the (job, lane, queuedAt)
+ * key dedup means the same assignment is never retried: every reserved
+ * receipt older than the send window is a send that died mid-flight,
+ * permanently pinning its specialist in the non-complete busy set (and
+ * in roster.currentJob when the crash landed after the roster write)
+ * while every later apply run lists it under 'unresolved', forcing
+ * attention verdicts and ok:false. An 'admitted' receipt completes only
+ * when a later apply run sees a matching finish outcome inside the
+ * snapshot's bounded outcomes window, so one older than the module's
+ * own 168-hour window is stale beyond any legitimate job lifetime — the
+ * same permanent busy pin. A journal at 80% of the schema's 2000-receipt
+ * cap is days from the apply loop's 'Orchestration receipt capacity
+ * reached' throw, and a candidate file that fails the bounded read or
+ * `journalSchema` makes every apply run throw before planning — the
+ * same verdict `orchestrateFleet`'s own `readSpecialistFile` +
+ * `journalSchema.parse` reaches, since this read applies the same 1 MiB
+ * bound and schema. Until now the only readers were the
+ * fleet-orchestration-read MCP tool (display) and the improve lane's
+ * orchestration backlog (recurring-work cells): the stuck receipts had
+ * no pending-work surface, so `phm comms inbox`, the MCP read and every
+ * agent checking what needs attention saw none of them.
+ *
+ * Each stuck receipt lists once as a warn `orchestration-reserved` or
+ * `orchestration-stale` naming specialist, job and lane — `since` the
+ * recorded `assignedAt` (null when unparseable — unknown stays unknown),
+ * `expiresAt` null since the receipt waits for journal repair or a
+ * finish observation, never a guessed deadline — and the receipt's own
+ * job id is the item's `--job` citation. A 'reserved' receipt inside
+ * the one-hour send grace is not yet provably stuck — a live apply may
+ * still hold it — so it stays unlisted rather than claimed dead. Each
+ * near-cap journal lists once as warn `orchestration-capacity` and each
+ * unreadable one as warn `orchestration-invalid`, `since`/`expiresAt`
+ * null. Both writer locations are read — the runs-dir specialists
+ * directory `phm fleet orchestrate` resolves and the `~/.ashlr-runs`
+ * default `specialistRosterDirectory()` the CoS peer-plan path and MCP
+ * read share — deduped by directory, receipts merged by their sha256
+ * key. Every candidate verified-absent is 'missing' (orchestration
+ * never ran); any unreadable file degrades the source with the proven
+ * items as a floor — the receipt sets inside failed files stay unknown,
+ * never an empty list passed off as fact — and a throwing seam is
+ * 'unavailable'. No item is Mason-blocking: the repair is agent work.
+ * Act: `phm fleet orchestrate --json` — the advisory rerun that reports
+ * the same unresolved list.
+ */
+async function orchestrationItems(
+  read: NonNullable<UnifiedInboxOptions['readOrchestration']>,
+  options: UnifiedInboxOptions,
+): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  const runsDir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let result: OrchestrationSourceRead;
+  try { result = await read({ runsDir, now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  const journals = result.journals ?? [];
+  if (journals.length === 0) return { report: { state: 'unavailable', pending: null }, items: [] };
+  const nowMs = (options.now ?? Date.now)();
+
+  const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
+  const receipts = new Map<string, OrchestrationJournal['receipts'][number]>();
+  const seenDirs = new Set<string>();
+  let sawHealthy = false;
+  let sawUnavailable = false;
+  for (const journal of journals) {
+    // One file reached through two candidate labels lists once.
+    if (seenDirs.has(journal.dir)) continue;
+    seenDirs.add(journal.dir);
+    if (journal.state === 'unavailable') {
+      sawUnavailable = true;
+      items.push({
+        id: `orchestration:invalid:${journal.label}`,
+        source: 'orchestration',
+        kind: 'orchestration-invalid',
+        severity: 'warn',
+        blocking: false,
+        title: oneLine(`Orchestration journal unreadable or off-schema — every apply run throws (${journal.label})`, TITLE_MAX),
+        detail: oneLine(`${orchestrationJournalPath(journal.dir)} exists but fails the bounded read or journalSchema — the receipts inside are unknown and every orchestrateFleet apply run throws before planning`, DETAIL_MAX) || null,
+        since: null,
+        expiresAt: null,
+        act: ['phm fleet orchestrate --json', 'phm comms inbox --source orchestration --json'],
+      });
+      continue;
+    }
+    if (journal.state !== 'healthy') continue;
+    sawHealthy = true;
+    for (const receipt of journal.receipts) {
+      if (!receipts.has(receipt.key)) receipts.set(receipt.key, receipt);
+    }
+    if (journal.receipts.length >= ORCHESTRATION_CAPACITY_WARN) {
+      items.push({
+        id: `orchestration:capacity:${journal.label}`,
+        source: 'orchestration',
+        kind: 'orchestration-capacity',
+        severity: 'warn',
+        blocking: false,
+        title: oneLine(`Orchestration journal at ${journal.receipts.length}/2000 receipts — apply runs nearing hard cap`, TITLE_MAX),
+        detail: oneLine(`${orchestrationJournalPath(journal.dir)} — orchestrateFleet throws 'Orchestration receipt capacity reached' at 2000 and complete receipts are never pruned`, DETAIL_MAX) || null,
+        since: null,
+        expiresAt: null,
+        act: ['phm fleet orchestrate --json', 'phm comms inbox --source orchestration --json'],
+      });
+    }
+  }
+  for (const receipt of receipts.values()) {
+    const assignedMs = Date.parse(receipt.assignedAt);
+    const since = Number.isFinite(assignedMs) && assignedMs >= 0 && assignedMs <= 8_640_000_000_000_000 ? iso(assignedMs) : null;
+    const act = ['phm fleet orchestrate --json', 'phm comms inbox --source orchestration --json'];
+    if (receipt.status === 'reserved') {
+      // Inside the send grace a live apply may still hold the reservation —
+      // only an older one is provably stuck.
+      if (Number.isFinite(assignedMs) && nowMs - assignedMs < ORCHESTRATION_RESERVED_GRACE_MS) continue;
+      items.push({
+        id: `orchestration:reserved:${receipt.key}`,
+        source: 'orchestration',
+        kind: 'orchestration-reserved',
+        severity: 'warn',
+        blocking: false,
+        title: oneLine(`Orchestration send stuck reserved: ${receipt.specialist} → ${receipt.job}`, TITLE_MAX),
+        detail: oneLine(`lane ${receipt.lane} — sendPeerMessage never confirmed; the specialist stays pinned busy and every apply run lists it unresolved`, DETAIL_MAX) || null,
+        since,
+        expiresAt: null,
+        ...jobIdsField([receipt.job]),
+        act,
+      });
+      continue;
+    }
+    if (receipt.status === 'admitted' && Number.isFinite(assignedMs)
+      && nowMs - assignedMs > ORCHESTRATION_STALE_ADMITTED_MS) {
+      items.push({
+        id: `orchestration:stale:${receipt.key}`,
+        source: 'orchestration',
+        kind: 'orchestration-stale',
+        severity: 'warn',
+        blocking: false,
+        title: oneLine(`Orchestration assignment stale admitted: ${receipt.specialist} → ${receipt.job}`, TITLE_MAX),
+        detail: oneLine(`lane ${receipt.lane} — admitted over 7 days ago with no finish observation inside the outcome window; the specialist stays pinned busy`, DETAIL_MAX) || null,
+        since,
+        expiresAt: null,
+        ...jobIdsField([receipt.job]),
+        act,
+      });
+    }
+  }
+  const state: UnifiedInboxSourceState = sawUnavailable ? 'degraded' : sawHealthy ? 'healthy' : 'missing';
+  return { report: { state, pending: pendingCount(state, items.length) }, items };
+}
+
+/** The real orchestration read: both writer locations the journal can
+ * live under — the runs-dir specialists directory `phm fleet
+ * orchestrate` resolves (the explicit runsDir, ASHLR_RUNS_DIR, default
+ * `~/.ashlr-runs`) and the `~/.ashlr-runs` default
+ * `specialistRosterDirectory()` the CoS peer-plan path and the MCP read
+ * share — deduped by directory so one file never lists twice. Each file
+ * goes through `readLedgerFile`'s bounded, symlink-refusing read at
+ * `readSpecialistFile`'s own 1 MiB bound, then the writer's
+ * `journalSchema` — the same verdict `orchestrateFleet` reaches, so an
+ * 'unavailable' journal here is exactly the file that makes every apply
+ * run throw. Read-only: nothing is written and no lock is taken. */
+async function readOrchestrationSource(options: { runsDir?: string; now?: () => number }): Promise<OrchestrationSourceRead> {
+  const runsDir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const candidates = [
+    { label: 'runs-dir', dir: join(runsDir, 'queue', 'specialists') },
+    { label: 'default', dir: join(homedir(), '.ashlr-runs', 'queue', 'specialists') },
+  ];
+  const seen = new Set<string>();
+  const journals: OrchestrationJournalRead[] = [];
+  for (const candidate of candidates) {
+    if (seen.has(candidate.dir)) continue;
+    seen.add(candidate.dir);
+    const read = await readLedgerFile(orchestrationJournalPath(candidate.dir), ORCHESTRATION_JOURNAL_MAX_BYTES);
+    if (read.state === 'missing') {
+      journals.push({ ...candidate, state: 'missing', receipts: [] });
+      continue;
+    }
+    if (read.state !== 'read') {
+      journals.push({ ...candidate, state: 'unavailable', receipts: [] });
+      continue;
+    }
+    try {
+      const journal = journalSchema.parse(JSON.parse(read.text));
+      journals.push({ ...candidate, state: 'healthy', receipts: journal.receipts });
+    } catch {
+      journals.push({ ...candidate, state: 'unavailable', receipts: [] });
+    }
+  }
+  return { journals };
+}
+
+/**
  * The fleet decisions only Mason can clear — the same `needsYouFrom` fold
  * the Verse fleet-live strip's Needs-you drawer serves, over
  * `listRepoHolds` and `readLedger`'s needs-you kinds, so this source and
@@ -8356,6 +8656,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const nodePool = await nodePoolItems(options.readNodePool ?? readNodePoolSource, options);
   const pins = stagedPinItems(options.readStagedPins ?? readStagedPins);
   const holds = holdItems(options.readHolds ?? readHolds);
+  const orchestration = await orchestrationItems(options.readOrchestration ?? readOrchestrationSource, options);
 
   const sources: UnifiedInbox['sources'] = {
     'needs-you': needs.report,
@@ -8420,8 +8721,9 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'node-pool': nodePool.report,
     pins: pins.report,
     holds: holds.report,
+    orchestration: orchestration.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...nodePool.items, ...pins.items, ...holds.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...nodePool.items, ...pins.items, ...holds.items, ...orchestration.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };
