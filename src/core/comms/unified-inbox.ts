@@ -119,6 +119,34 @@
  *               `phm owner pair status`, `phm owner pair imessage` (a
  *               waiting pair is checked first, so re-running it after the
  *               YES finishes the binding).
+ *   owner-chat  owner agent-chat share receipts still `pending` in the
+ *               private `<busRoot>/owner-chat-receipts` ledger — the
+ *               `agent-chat.share` iMessage path's own record of an
+ *               explicit owner share whose bus append outcome is unproven
+ *               (`readOwnerChatReceipts`, the same ledger `agents bus
+ *               chat`, `agents bus inbox` and `work mine`'s inbox section
+ *               consult for `agent-chat-owner` envelopes). A pending row
+ *               means the share's `appendBusInbox` verdict was never
+ *               confirmed: while it stays pending, every bus read that
+ *               meets its envelope reports `retryable`, and when the
+ *               envelope never landed the owner's share is invisible to
+ *               the whole fleet — until now no pending-work surface named
+ *               either state. Each pending receipt lists once as a warn
+ *               `owner-chat-pending` carrying its receipt id — which is
+ *               the share envelope's own id, so `agents bus show <id>`
+ *               proves whether the post landed — `since` the receipt
+ *               time and `expiresAt` null: the ledger keeps no deadline,
+ *               the row resolves on redelivery, recovery or a terminal
+ *               policy verdict, never a guessed one. `accepted` and
+ *               `rejected` rows are settled history, never pending work.
+ *               The ledger stores ids, recipient identity ids, digests
+ *               and stamps only — never share text — so items name the
+ *               receipt id, the recipient count and the times, nothing
+ *               else. A verified-absent ledger is 'missing'; one the
+ *               strict schema read refuses is 'unavailable' — the pending
+ *               set is unknown, never an empty list passed off as fact.
+ *               Act: `phm agents bus show <id>`, `phm agents bus chat
+ *               read`, `phm agents bus status --json`.
  *   channel-mirror  accepted channel-receiver receipts whose bus mirror
  *               still owes a post — the `mirror.pending` rows of the
  *               shared `<runsDir>/channel-receipts/receipts.json` every
@@ -1513,7 +1541,7 @@ import { listDrafts, type Draft } from '../cos/drafts.js';
 import { commsRunsRoot, listDrafts as listCommsAgentDrafts, readInbox as readCommsAgentInbox, type CommsDraft, type CommsDraftsRead, type InboxRead } from '../comms-agent/store.js';
 import { compareRanked, needsYouPriorityHeuristic, type AttentionItem, type NeedsYouPriority, type RankedAttentionItem } from '../decide/needs-you.js';
 import { NEEDS_YOU_PRIORITIES } from '../decide/registry.js';
-import { scanBusInbox, type BusInboxReceipt, type BusInboxScan } from '../fleet/bus-inbox.js';
+import { busPathMissing, scanBusInbox, type BusInboxReceipt, type BusInboxScan } from '../fleet/bus-inbox.js';
 import { createBusMailbox, type BusMailboxPendingMessage } from '../fleet/bus-mailbox.js';
 import { readBusBoardPending, type BusBoardPendingRead } from '../fleet/bus-board.js';
 import { busBoardDeliveryText } from '../fleet/bus-delivery.js';
@@ -1522,6 +1550,7 @@ import { BUS_PROTOCOL_KEY, isClaimableWork, type BusPriority } from '../fleet/bu
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
 import { busReplyCitations, handoffAnswerScope, isWorkerHandoffBody, workerHandoffAnswered, type BusReplyCitation, type HandoffAnswerScope } from '../fleet/handoff-body.js';
 import { agentChannelNameSchema, readAgentRegistry, resolveAgent } from '../agents/bus-identity.js';
+import { ownerChatRoot, ownerReceiptDir, readOwnerChatReceipts, type OwnerChatReceipt } from '../agents/chat-owner-receipts.js';
 import { inspectBusWorkClaims, type BusWorkClaimsInspection } from '../fleet/bus-work-claims.js';
 import { readNeedsMason, type NeedsMasonItem, type NeedsMasonReadResult } from '../fleet/needs-mason-resolve.js';
 import { readNeedsMasonReplyDeliveries, type NeedsMasonReplyDeliveryReport } from '../fleet/needs-mason-relay.js';
@@ -1623,7 +1652,7 @@ const SUGGESTED_LEASE_MS = 600_000;
 /** Every pending-work source the unified view can report, in display order. */
 export const UNIFIED_INBOX_SOURCES = [
   'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'imessage-patches', 'owner-thread',
-  'owner-delivery', 'owner-mirror', 'owner-pair', 'channel-mirror', 'inbox-acks', 'drafts', 'comms-mail', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
+  'owner-delivery', 'owner-mirror', 'owner-pair', 'owner-chat', 'channel-mirror', 'inbox-acks', 'drafts', 'comms-mail', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'queue-defects',
@@ -1657,7 +1686,7 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * `--kind` filters on. */
 export const UNIFIED_INBOX_KINDS = [
   'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'patch-transfer-failed', 'owner-message',
-  'owner-reply-undelivered', 'owner-mirror-pending', 'owner-pair-waiting', 'channel-mirror-pending', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
+  'owner-reply-undelivered', 'owner-mirror-pending', 'owner-pair-waiting', 'owner-chat-pending', 'channel-mirror-pending', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
   'agent-thread', 'wake-hint', 'seat-handoff', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'org-membership', 'subagent-plan', 'gmail-over-target',
   'linkedin-message', 'comms-request', 'comms-request-undelivered', 'email-inbound', 'email-stuck', 'team-approval',
@@ -2211,6 +2240,11 @@ export interface UnifiedInboxOptions {
    * through `readChannelReceipts` — the same row contract the dedupe
    * transaction enforces, minus the lock. */
   readChannelReceipts?: (options: { runsDir: string }) => ChannelReceiptsRead;
+  /** Owner-chat seam; default reads `<busRoot>/owner-chat-receipts/receipts.json`
+   * through `readOwnerChatReceipts` — the same ledger `agents bus chat`,
+   * `agents bus inbox` and `work mine`'s inbox section consult for
+   * `agent-chat-owner` envelopes. */
+  readOwnerChat?: (options: { busRoot?: string }) => OwnerChatSourceRead;
   /** Inbox-ack seam; default reads the same bounded MASON-INBOX tail, ack
    * ledger and reply journals `phm fleet inbox-acks` serves through
    * `readInboxAcks`. */
@@ -2930,6 +2964,79 @@ function ownerPairItems(read: NonNullable<UnifiedInboxOptions['readOwnerPair']>,
     expiresAt: isoMs(pending.expiresAt),
     act: ['phm owner pair status --json', 'phm owner pair imessage'],
   }];
+  return { report: { state: 'healthy', pending: items.length }, items };
+}
+
+/** The owner-chat receipts read: 'missing' is a verified-absent ledger,
+ * 'available' carries every retained row, 'unavailable' means the pending
+ * set is unknown — never an empty list passed off as fact. */
+export type OwnerChatSourceRead =
+  | { status: 'missing' }
+  | { status: 'available'; receipts: OwnerChatReceipt[] }
+  | { status: 'unavailable' };
+
+/** The default owner-chat read: the same existence probe `agents bus
+ * status`'s `ownerChat` section applies — either path absent is a
+ * verified-missing ledger, a present file goes through the strict
+ * `readOwnerChatReceipts` schema read whose failure is 'unavailable'. */
+function readOwnerChatReceiptsSource(options: { busRoot?: string }): OwnerChatSourceRead {
+  const root = ownerChatRoot(options.busRoot);
+  const dir = ownerReceiptDir(root);
+  if (busPathMissing(dir) || busPathMissing(join(dir, 'receipts.json'))) return { status: 'missing' };
+  try { return { status: 'available', receipts: readOwnerChatReceipts(root) }; }
+  catch { return { status: 'unavailable' }; }
+}
+
+/**
+ * Owner agent-chat share receipts still `pending` — the private ledger the
+ * verified-iMessage `agent-chat.share` path writes one row per explicit
+ * owner share into before it posts the share's bus envelope. A `pending`
+ * row means the `appendBusInbox` verdict was never confirmed: while it
+ * stays pending, every bus read that meets the share's envelope —
+ * `agents bus inbox`, `agents bus chat`, `work mine`'s inbox section —
+ * reports `retryable`, and when the envelope never landed the owner's
+ * share is invisible to the whole fleet. Until now no pending-work
+ * surface named either state: `agents bus status` counts total receipts
+ * but never breaks out the pending subset, and the chat read's bare
+ * `retryable` verdict does not say which receipt caused it. Each pending
+ * receipt lists once as a warn `owner-chat-pending` naming its receipt
+ * id — the share envelope's own id, so `agents bus show <id>` proves
+ * whether the post landed — the recipient count (identity ids, never
+ * handles or text) and `since` the receipt time; `expiresAt` stays null
+ * because the ledger keeps no deadline — the row resolves on redelivery,
+ * recovery or a terminal policy verdict. `accepted` and `rejected` rows
+ * are settled history, never pending work. The ledger stores ids,
+ * recipient identity ids, digests and stamps only — never share text —
+ * so items carry nothing else. A verified-absent ledger is 'missing'; one
+ * the strict schema read refuses is 'unavailable' — the pending set is
+ * unknown, never an empty list passed off as fact.
+ */
+function ownerChatItems(read: NonNullable<UnifiedInboxOptions['readOwnerChat']>,
+  busRoot: string | undefined): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let result: OwnerChatSourceRead;
+  try { result = read({ busRoot }); } catch { result = { status: 'unavailable' }; }
+  if (result.status === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  if (result.status === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const items = result.receipts.flatMap((receipt): Omit<UnifiedInboxItem, 'priority'>[] => {
+    if (receipt.state !== 'pending') return [];
+    const recipients = Array.isArray(receipt.recipients) ? receipt.recipients.length : 0;
+    return [{
+      id: `owner-chat:${receipt.id}`,
+      source: 'owner-chat',
+      kind: 'owner-chat-pending',
+      // The share's bus delivery is unproven and matching bus reads
+      // degrade to retryable — a visibility gap agents can act on,
+      // never Mason-blocking.
+      severity: 'warn',
+      blocking: false,
+      title: oneLine(`Owner agent-chat share ${receipt.id} awaiting bus confirmation`, TITLE_MAX)
+        || 'Owner agent-chat share awaiting bus confirmation',
+      detail: oneLine(`share receipt still 'pending' for ${recipients} recipient(s) — its bus append outcome is unproven and matching inbox/chat reads report retryable until it resolves; agents bus show ${receipt.id} proves whether the envelope landed — if it did not, only the owner re-sending the share delivers it`, DETAIL_MAX) || null,
+      since: isoMs(receipt.receivedAt),
+      expiresAt: null,
+      act: [`phm agents bus show ${receipt.id}`, 'phm agents bus chat read', 'phm agents bus status --json'],
+    }];
+  });
   return { report: { state: 'healthy', pending: items.length }, items };
 }
 
@@ -8042,6 +8149,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const ownerMirror = ownerMirrorItems(options.readOwnerMirror ?? readOwnerMirrorPending, options.runsDir);
   const ownerPair = ownerPairItems(options.readOwnerPair ?? ((o) => readOwnerPairPending(o.configDir)),
     fixedOwnerConfigDir(), now);
+  const ownerChat = ownerChatItems(options.readOwnerChat ?? readOwnerChatReceiptsSource, options.busRoot);
   const channelMirror = channelMirrorItems(options.readChannelReceipts ?? ((o) => readChannelReceipts(o.runsDir)),
     options.runsDir, now);
   const inboxAcks = await inboxAckItems(options.readInboxAcks ?? readInboxAcks, options.runsDir);
@@ -8111,6 +8219,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'owner-delivery': ownerDelivery.report,
     'owner-mirror': ownerMirror.report,
     'owner-pair': ownerPair.report,
+    'owner-chat': ownerChat.report,
     'channel-mirror': channelMirror.report,
     'inbox-acks': inboxAcks.report,
     drafts: drafts.report,
@@ -8164,7 +8273,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     pins: pins.report,
     holds: holds.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...nodePool.items, ...pins.items, ...holds.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...nodePool.items, ...pins.items, ...holds.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };

@@ -358,6 +358,28 @@ the pairing commands read the same file through `readPairState`, which
 reports a damaged file `unavailable` — `pair`, `unpair` and the self-tick
 refuse rather than reset an unseen pending wait or auto-invite guard, and
 `pair status` answers `unknown`),
+owner agent-chat share receipts still `pending` in the private
+`<busRoot>/owner-chat-receipts` ledger — the `agent-chat.share` iMessage
+path's own record of an explicit owner share whose bus append outcome is
+unproven (`readOwnerChatReceipts`, the same ledger `agents bus chat`,
+`agents bus inbox` and `work mine`'s inbox section consult for
+`agent-chat-owner` envelopes). A pending row means the share's
+`appendBusInbox` verdict was never confirmed: while it stays pending,
+every bus read that meets its envelope reports `retryable`, and when the
+envelope never landed the owner's share is invisible to the whole fleet —
+until now no pending-work surface named either state. Each pending
+receipt lists once as a warn `owner-chat-pending` carrying its receipt
+id — which is the share envelope's own id, so `agents bus show <id>`
+proves whether the post landed — `since` the receipt time and
+`expiresAt` null: the ledger keeps no deadline, the row resolves on
+redelivery, recovery or a terminal policy verdict, never a guessed one.
+`accepted` and `rejected` rows are settled history, never pending work.
+The ledger stores ids, recipient identity ids, digests and stamps only —
+never share text — so items name the receipt id, the recipient count and
+the times, nothing else. A verified-absent ledger is `missing`; one the
+strict schema read refuses is `unavailable` — the pending set is unknown,
+never an empty list passed off as fact. Deep links `phm agents bus show
+<id>`, `phm agents bus chat read` and `phm agents bus status --json`,
 owner-thread messages whose bus mirror still owes a post — the
 `pendingMirror` keys `readOwnerCommsStatus` counts as `pendingMirrors`
 and `phm comms diagnose` flags as the `owner-mirror-debt` blocked leg,

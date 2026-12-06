@@ -58,6 +58,7 @@ import { replyTextHash } from '../src/core/fleet/mason-outbox.js';
 import type { FleetAssignment, FleetCoordinationPending, FleetMessage, FleetPendingReturn } from '../src/core/fleet/coordination.js';
 import type { ClaimDriftRow, ClaimStoreDrift } from '../src/core/fleet/claim-store-drift.js';
 import { CLAIM_NOTICE_VIEW_ROWS, type ClaimNoticeView } from '../src/core/fleet/claim-notice-view.js';
+import type { OwnerChatReceipt } from '../src/core/agents/chat-owner-receipts.js';
 import type { SessionHandoffList, SessionHandoffListEntry } from '../src/core/agents/session-handoff.js';
 import type { WorkBoardItem, WorkBoardResult } from '../src/core/comms/work-board.js';
 import type { InboxAcksRead, InboxAckReportRow } from '../src/core/fleet/inbox-acks-read.js';
@@ -112,6 +113,10 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
   // verified-absent read so the suite stays hermetic. The source has its own
   // describe block below with an injected reader.
   readOwnerPair: () => ({ status: 'missing' }),
+  // The owner-chat receipts ledger lives under the bus root's private fleet
+  // dir; pin a verified-absent read so the suite stays hermetic. The source
+  // has its own describe block below with an injected reader.
+  readOwnerChat: () => ({ status: 'missing' }),
   // The work board classifies every durable bus envelope as a request, so the
   // fixtures this suite posts would all list as RECEIVED; pin a verified-empty
   // board so only the dedicated describe block exercises the real projection.
@@ -209,6 +214,7 @@ describe('readUnifiedInbox sources', () => {
       sources: {
         'needs-you': { state: 'missing', pending: 0 },
         'owner-pair': { state: 'missing', pending: 0 },
+        'owner-chat': { state: 'missing', pending: 0 },
         'channel-mirror': { state: 'missing', pending: 0 },
         'owner-mirror': { state: 'healthy', pending: 0 },
         'inbox-acks': { state: 'missing', pending: 0 },
@@ -8515,6 +8521,71 @@ describe('readUnifiedInbox owner pair', () => {
     // A pair wait names no job — --job never matches it.
     const byJob = await readPair(pending, { filter: { job: 'job-1' } });
     expect(byJob.items.filter(i => i.source === 'owner-pair')).toHaveLength(0);
+  });
+});
+
+describe('readUnifiedInbox owner chat', () => {
+  type ChatRead = NonNullable<UnifiedInboxOptions['readOwnerChat']>;
+  const receipt = (over: Partial<OwnerChatReceipt> = {}): OwnerChatReceipt => ({
+    id: `owner-chat-${'a'.repeat(32)}`, recipients: [`agt_${'b'.repeat(20)}`],
+    contentDigest: 'c'.repeat(64), envelopeDigest: 'd'.repeat(64),
+    state: 'pending', cursor: 0, receivedAt: now - 60_000, ...over,
+  });
+  const chatOk = (receipts: OwnerChatReceipt[]): ChatRead =>
+    () => ({ status: 'available', receipts });
+  const readChat = (readOwnerChat: UnifiedInboxOptions['readOwnerChat'], extra: Partial<UnifiedInboxOptions> = {}) =>
+    read({ readOwnerChat, ...extra });
+
+  it('lists a pending share receipt as a warn item naming its id and proving act', async () => {
+    const inbox = await readChat(chatOk([receipt()]));
+    expect(inbox.sources['owner-chat']).toEqual({ state: 'healthy', pending: 1 });
+    const item = inbox.items.find(i => i.id === `owner-chat:${receipt().id}`)!;
+    expect(item).toMatchObject({
+      source: 'owner-chat', kind: 'owner-chat-pending', severity: 'warn', blocking: false,
+      since: new Date(now - 60_000).toISOString(), expiresAt: null,
+      act: [`phm agents bus show ${receipt().id}`, 'phm agents bus chat read', 'phm agents bus status --json'],
+    });
+    expect(item.detail).toContain("still 'pending'");
+    expect(item.detail).toContain('retryable');
+    expect(item.jobIds).toBeUndefined();
+  });
+
+  it('never lists accepted or rejected receipts — settled history is not pending work', async () => {
+    const inbox = await readChat(chatOk([
+      receipt({ state: 'accepted', cursor: 7 }),
+      receipt({ state: 'rejected', id: `owner-chat-${'e'.repeat(32)}` }),
+    ]));
+    expect(inbox.sources['owner-chat']).toEqual({ state: 'healthy', pending: 0 });
+    expect(inbox.items.filter(i => i.source === 'owner-chat')).toHaveLength(0);
+  });
+
+  it('reports a verified-absent ledger missing and a real zero pending', async () => {
+    const inbox = await readChat(() => ({ status: 'missing' }));
+    expect(inbox.sources['owner-chat']).toEqual({ state: 'missing', pending: 0 });
+    expect(inbox.items.filter(i => i.source === 'owner-chat')).toHaveLength(0);
+  });
+
+  it('reports an unreadable ledger unavailable — never an empty pending set', async () => {
+    const inbox = await readChat(() => ({ status: 'unavailable' }));
+    expect(inbox.sources['owner-chat']).toEqual({ state: 'unavailable', pending: null });
+    expect(inbox.items.filter(i => i.source === 'owner-chat')).toHaveLength(0);
+  });
+
+  it('degrades to unavailable when the read throws', async () => {
+    const inbox = await read({ readOwnerChat: () => { throw new Error('receipts boom'); } });
+    expect(inbox.sources['owner-chat']).toEqual({ state: 'unavailable', pending: null });
+    expect(inbox.items.filter(i => i.source === 'owner-chat')).toHaveLength(0);
+  });
+
+  it('narrows under --source and --kind like every other source', async () => {
+    const bySource = await readChat(chatOk([receipt()]), { filter: { source: 'owner-chat' } });
+    expect(bySource.items).toHaveLength(1);
+    expect(bySource.items[0]!.source).toBe('owner-chat');
+    const byKind = await readChat(chatOk([receipt()]), { filter: { kind: 'owner-chat-pending' } });
+    expect(byKind.items.map(i => i.id)).toEqual([`owner-chat:${receipt().id}`]);
+    // A share receipt names no job — --job never matches it.
+    const byJob = await readChat(chatOk([receipt()]), { filter: { job: 'job-1' } });
+    expect(byJob.items.filter(i => i.source === 'owner-chat')).toHaveLength(0);
   });
 });
 
