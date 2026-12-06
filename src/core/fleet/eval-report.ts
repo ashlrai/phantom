@@ -6,8 +6,8 @@
  * decisions against frozen job lines. This module extends the same honesty
  * stance to fleet outcomes: every merged PR is scored for what happened
  * after the merge — reverts, regressions and follow-up fixes — then rolled
- * up by lane, tier, lane+tier, repo and model so the weekly report can say
- * which parts of the fleet produce durable work.
+ * up by lane, tier, lane+tier, repo, model and work_class so the weekly
+ * report can say which parts of the fleet produce durable work.
  *
  * Inputs (all read-only):
  *   - the metrics jobs ledger (`~/.ashlr-runs/metrics/jobs.jsonl`):
@@ -23,6 +23,11 @@
  *     overlapping-fix evidence.
  *   - the signed post-merge observation ledger rows (already resolved by the
  *     caller): adverse outcomes keyed by mergeCommit.
+ *   - the work-market decision journal (`<runs>/metrics/work-market.jsonl`,
+ *     optional marketText input): route_decision rows folded per job into
+ *     the market-recorded work_class behind the byWorkClass rollup. The
+ *     fold is router/market-work-class.ts — a leaf this report can import
+ *     without the router outcomes closure.
  *   - an optional caller-supplied community-seat read of the outside-PR
  *     outcome journal (<runs>/metrics/outside-pr-outcomes.jsonl, folded by
  *     router/community-seats.ts): merged non-fleet PRs per attributed agent.
@@ -44,6 +49,7 @@
 
 import { wilsonInterval } from '../eval/router-eval.js';
 import { ONE_ASK_REWARD_WINDOW_MS } from './one-ask-reward.js';
+import { foldRouteDecisionWorkClasses } from '../router/market-work-class.js';
 // Type-only: the caller supplies the already-folded read, so this leaf pulls
 // in no router/outcomes runtime closure for every eval-report importer.
 import type {
@@ -92,6 +98,15 @@ export interface FleetEvalReportInput {
    * the cohort or group rollups. Null/undefined reports 'unreported'.
    */
   communitySeats?: OutsidePrCommunitySeatsRead | null;
+  /**
+   * metrics/work-market.jsonl contents — full text or the newest bounded
+   * tail; null when the ledger is absent/unreadable, undefined when the
+   * caller did not attempt the read ('unreported'). The fold's
+   * route_decision rows supply each job's market-recorded work_class for
+   * the byWorkClass rollup, per-PR workClass and activity attribution;
+   * receipts stamped after untilMs cannot supply evidence.
+   */
+  marketText?: string | EvalReportJobsRead | null;
   /** Report timestamp. */
   nowMs: number;
   /** Look-back length for the merged cohort and activity counters. */
@@ -116,6 +131,13 @@ export interface EvalPullRequest {
   tier: string | null;
   jobRepo: string | null;
   model: string | null;
+  /**
+   * The producing job's market-recorded work_class — the newest
+   * work-market route_decision receipt at or before the window end.
+   * Null when the job has no usable decision row or the market ledger
+   * was not read; never guessed from the job's other fields.
+   */
+  workClass: string | null;
   mergedAt: string | null;
   /** Ledger ttm_s, or mergedAt minus the job's first dispatch timestamp. */
   ttm_s: number | null;
@@ -177,6 +199,16 @@ export interface FleetEvalReport {
      * counts rejected journal lines (null unless state==='read').
      */
     communitySeats: { state: CommunitySeatsState | 'unreported'; truncated: boolean; ignored: number | null };
+    /**
+     * Health of the work-market decision journal behind `byWorkClass`
+     * (<runs>/metrics/work-market.jsonl). 'unreported' means the caller
+     * supplied no marketText — distinct from 'missing' (ledger absent or
+     * unreadable) and 'healthy' (text folded; the fold's tolerant contract
+     * skips malformed lines). `truncated` marks a bounded tail;
+     * `classifiedJobs` counts jobs whose newest in-bound receipt recorded
+     * a route-identifier work_class.
+     */
+    market: { state: 'unreported' | 'missing' | 'healthy'; truncated: boolean; classifiedJobs: number };
   };
   jobs: {
     launched: number;
@@ -223,8 +255,19 @@ export interface FleetEvalReport {
    * merges with no producing job never enter this dimension.
    */
   byModel: EvalGroupRow[];
+  /**
+   * Same rollup keyed by the producing job's market-recorded work_class —
+   * the task-type axis the work market decided and the router weight fold
+   * groups (work_class, lane) proposals on. Jobs whose market decisions
+   * never recorded a usable class land under 'unattributed'; merges with
+   * no producing job never enter this dimension, matching lane/tier/model.
+   * Activity counters attribute through the same per-job class map, so a
+   * class's launched/finished/published flow reads beside its merge
+   * durability. Requires the marketText input; 'unreported' otherwise.
+   */
+  byWorkClass: EvalGroupRow[];
   /** Groups with resolved merges, ranked by Wilson lower bound (most durable first). */
-  ranked: { kind: 'lane' | 'tier' | 'lane+tier' | 'repo' | 'model'; name: string; resolved: number; durabilityRate: number; lowerBound: number }[];
+  ranked: { kind: 'lane' | 'tier' | 'lane+tier' | 'repo' | 'model' | 'work-class'; name: string; resolved: number; durabilityRate: number; lowerBound: number }[];
   pullRequests: EvalPullRequest[];
   /**
    * Community-seat outcome tallies from the outside-PR outcome journal —
@@ -652,6 +695,7 @@ interface CohortEntry {
   laneTier: string;
   repo: string;
   model: string;
+  workClass: string;
 }
 
 const percentile = (sorted: readonly number[], p: number): number =>
@@ -714,6 +758,20 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
     : { jobByUrl: new Map<string, string>(), jobs: new Map<string, JobFold>(),
         outcomes: new Map<string, OutcomeRow>(), activity: [] as ActivityEvent[],
         counts: { rows: 0, events: 0, ignored: 0 } };
+
+  // --- work-market work_class join ---------------------------------------------
+  // The market journals one route_decision per re-decided job; the fold
+  // keeps each job's newest in-bound receipt's class. Receipts stamped
+  // after the window end cannot supply evidence for in-window merges.
+  const marketState: FleetEvalReport['sources']['market']['state'] =
+    input.marketText === undefined ? 'unreported' : input.marketText === null ? 'missing' : 'healthy';
+  const marketTruncated = input.marketText !== null && input.marketText !== undefined && typeof input.marketText === 'object'
+    ? input.marketText.truncated : false;
+  const marketText = input.marketText === undefined || input.marketText === null ? null
+    : typeof input.marketText === 'string' ? input.marketText : input.marketText.text;
+  const workClassByJob = marketText === null
+    ? new Map<string, string>()
+    : foldRouteDecisionWorkClasses(marketText, untilMs / 1000);
 
   // --- gh export --------------------------------------------------------------
   const ghRows: GhPullRequest[] = [];
@@ -851,6 +909,7 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
       tier: route?.tier ?? null,
       jobRepo: route?.repo ?? merged.outcomeRepo,
       model: route?.model ?? null,
+      workClass: merged.jobId !== null ? workClassByJob.get(merged.jobId) ?? null : null,
       mergedAt: merged.mergedAtMs !== null ? new Date(merged.mergedAtMs).toISOString() : null,
       ttm_s: ttmLedger ?? derivedLead,
       ttmSource: ttmLedger !== null ? 'ledger' : derivedLead !== null ? 'derived' : null,
@@ -869,13 +928,14 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
       laneTier: `${route?.lane ?? 'unattributed'}:${route?.tier ?? 'unattributed'}`,
       repo: merged.repo,
       model: route?.model ?? 'unattributed',
+      workClass: pr.workClass ?? 'unattributed',
     });
   }
 
   // --- groups ---------------------------------------------------------------------
   const adverseOf = (d: MergeDurability): boolean => d === 'reverted' || d === 'regressed' || d === 'followed-up';
-  const groups: Record<'lane' | 'tier' | 'laneTier' | 'repo' | 'model', Map<string, GroupAcc>> = {
-    lane: new Map(), tier: new Map(), laneTier: new Map(), repo: new Map(), model: new Map(),
+  const groups: Record<'lane' | 'tier' | 'laneTier' | 'repo' | 'model' | 'workClass', Map<string, GroupAcc>> = {
+    lane: new Map(), tier: new Map(), laneTier: new Map(), repo: new Map(), model: new Map(), workClass: new Map(),
   };
   const bump = (dim: keyof typeof groups, name: string): GroupAcc => {
     const map = groups[dim];
@@ -886,28 +946,32 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
 
   // Windowed activity counters: lane/tier/model come from the row itself,
   // or from the producing job's latest routing row for publish/outcome rows.
+  // work_class has no jobs-ledger field — it joins through the job's newest
+  // market route_decision receipt, the same per-job map the cohort uses.
   for (const a of fold.activity) {
     const lane = a.lane ?? 'unattributed';
     const tier = a.tier ?? 'unattributed';
     const model = a.model ?? 'unattributed';
+    const workClass = (a.jobId !== null ? workClassByJob.get(a.jobId) : undefined) ?? 'unattributed';
+    // 'merged' rows are cohort evidence, not group counters — bumping
+    // dims for them would mint all-zero group rows.
+    if (a.kind === 'merged') continue;
+    const dims = [bump('lane', lane), bump('tier', tier), bump('laneTier', `${lane}:${tier}`), bump('model', model), bump('workClass', workClass)];
     if (a.kind === 'launch') {
-      bump('lane', lane).launched++;
-      bump('tier', tier).launched++;
-      bump('laneTier', `${lane}:${tier}`).launched++;
-      bump('model', model).launched++;
+      for (const g of dims) g.launched++;
     }
     if (a.kind === 'finish') {
-      for (const g of [bump('lane', lane), bump('tier', tier), bump('laneTier', `${lane}:${tier}`), bump('model', model)]) {
+      for (const g of dims) {
         g.finished++;
         if (a.failed) g.failedFinishes++;
         if (a.empty) g.emptyFinishes++;
       }
     }
     if (a.kind === 'publish') {
-      for (const g of [bump('lane', lane), bump('tier', tier), bump('laneTier', `${lane}:${tier}`), bump('model', model)]) g.published++;
+      for (const g of dims) g.published++;
     }
     if (a.kind === 'closed') {
-      for (const g of [bump('lane', lane), bump('tier', tier), bump('laneTier', `${lane}:${tier}`), bump('model', model)]) g.closed++;
+      for (const g of dims) g.closed++;
     }
   }
 
@@ -915,9 +979,9 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
   for (const entry of entries) {
     const { pr } = entry;
     const attributed = pr.jobId !== null;
-    for (const dim of ['lane', 'tier', 'laneTier', 'repo', 'model'] as const) {
+    for (const dim of ['lane', 'tier', 'laneTier', 'repo', 'model', 'workClass'] as const) {
       if (dim !== 'repo' && !attributed) continue;
-      const name = dim === 'lane' ? entry.lane : dim === 'tier' ? entry.tier : dim === 'laneTier' ? entry.laneTier : dim === 'model' ? entry.model : entry.repo;
+      const name = dim === 'lane' ? entry.lane : dim === 'tier' ? entry.tier : dim === 'laneTier' ? entry.laneTier : dim === 'model' ? entry.model : dim === 'workClass' ? entry.workClass : entry.repo;
       const g = bump(dim, name);
       g.merged++;
       if (pr.durability === 'stable') g.stable++;
@@ -991,11 +1055,11 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
     : failedRate < cleanRate ? 'clean-more-adverse'
     : 'even';
 
-  const ranked = (['lane', 'tier', 'laneTier', 'repo', 'model'] as const).flatMap((dim) =>
+  const ranked = (['lane', 'tier', 'laneTier', 'repo', 'model', 'workClass'] as const).flatMap((dim) =>
     sortedGroups(dim)
       .filter((g) => g.durability.resolved > 0)
       .map((g) => ({
-        kind: (dim === 'laneTier' ? 'lane+tier' : dim) as 'lane' | 'tier' | 'lane+tier' | 'repo' | 'model',
+        kind: (dim === 'laneTier' ? 'lane+tier' : dim === 'workClass' ? 'work-class' : dim) as 'lane' | 'tier' | 'lane+tier' | 'repo' | 'model' | 'work-class',
         name: g.name,
         resolved: g.durability.resolved,
         durabilityRate: g.durability.rate!,
@@ -1032,6 +1096,11 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
         truncated: seatsRead?.truncated ?? false,
         ignored: seatsRead?.ignored_rows ?? null,
       },
+      market: {
+        state: marketState,
+        truncated: marketTruncated,
+        classifiedJobs: workClassByJob.size,
+      },
     },
     jobs: jobsCounts,
     merges: {
@@ -1055,6 +1124,7 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
     byLaneTier: sortedGroups('laneTier'),
     byRepo: sortedGroups('repo'),
     byModel: sortedGroups('model'),
+    byWorkClass: sortedGroups('workClass'),
     ranked,
     pullRequests: entries.map((e) => e.pr).sort((a, b) => a.url.localeCompare(b.url)),
     // The section reports only a 'read' journal: 'missing'/'unreadable'/
@@ -1090,7 +1160,7 @@ export function formatFleetEvalReport(report: FleetEvalReport): string {
   const ci = report.ci;
   lines.push(`CI correlation: ${ci.measured ? `clean ${pct(ci.clean.adverseRate)} adverse (${ci.clean.resolved}/${ci.clean.merged} resolved), failed-checks ${pct(ci.failedChecks.adverseRate)} adverse (${ci.failedChecks.resolved}/${ci.failedChecks.merged} resolved) — ${ci.direction}` : 'no check data'}; unknown ${ci.unknown}; ` +
     `job-finish-failed ${pct(ci.jobFinishFailed.adverseRate)} adverse (${ci.jobFinishFailed.resolved}/${ci.jobFinishFailed.merged} resolved)`);
-  for (const [label, rows] of [['By lane', report.byLane], ['By tier', report.byTier], ['By model', report.byModel]] as const) {
+  for (const [label, rows] of [['By lane', report.byLane], ['By tier', report.byTier], ['By model', report.byModel], ['By work class', report.byWorkClass]] as const) {
     if (rows.length === 0) continue;
     lines.push(label + ':');
     for (const g of rows) {
@@ -1162,6 +1232,6 @@ export function formatFleetEvalReport(report: FleetEvalReport): string {
       }
     }
   }
-  lines.push(`Sources: jobs ${report.sources.jobs.state}${report.sources.jobs.truncated ? ' (truncated)' : ''}, gh export ${report.sources.pullRequests.state}, observations ${report.sources.observations.state}, community-seats ${report.sources.communitySeats.state}${report.sources.communitySeats.truncated ? ' (truncated)' : ''}`);
+  lines.push(`Sources: jobs ${report.sources.jobs.state}${report.sources.jobs.truncated ? ' (truncated)' : ''}, gh export ${report.sources.pullRequests.state}, observations ${report.sources.observations.state}, community-seats ${report.sources.communitySeats.state}${report.sources.communitySeats.truncated ? ' (truncated)' : ''}, market ${report.sources.market.state}${report.sources.market.truncated ? ' (truncated)' : ''}`);
   return lines.join('\n');
 }
