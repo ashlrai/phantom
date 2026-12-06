@@ -402,6 +402,29 @@ export interface RouterWeightEvidence {
    */
   tiers_known: number;
   tiers: { tier: string; jobs: number }[] | null;
+  /**
+   * Group outcomes (the known cohort) carrying a recorded batch-session
+   * receipt — `o.batch`, the shared `RQ-BATCH-*` session id joined from
+   * the member's `batch_claim`/`task_outcome` rows or its finish row's
+   * `bundle` link (a later solo claim or unbundled finish clears it).
+   * Batch members share one session and end through the member
+   * `task_outcome` word rather than a per-member finish row, so a
+   * group's held-merge rate built partly on batched work reads
+   * differently than one built on solo dispatches — the batched share
+   * behind the merge figure shows here as advisory context, never
+   * weight input. `batch_size_known` counts the subset whose session
+   * recorded its member count (`o.batch_size`, the wrapper's own
+   * launch/finish `batch_size` joined through the session id — a
+   * member whose session rows aged out of the retained tail
+   * contributes to `batch_members_known` but no size cell) and
+   * `batch_size_mean` reports the mean recorded session size over
+   * that denominator — the batcher's dose axis per group. All stay 0
+   * or null when no outcome recorded batch evidence — never
+   * zero-filled.
+   */
+  batch_members_known: number;
+  batch_size_known: number;
+  batch_size_mean: number | null;
 }
 
 export interface RouterWeightProposalOptions {
@@ -1065,6 +1088,9 @@ interface WeightEvidenceTally {
   modelLabels: Map<string, number>;
   tiersKnown: number;
   tierLabels: Map<string, number>;
+  batchMembers: number;
+  batchSizeKnown: number;
+  batchSizeSum: number;
 }
 
 const freshTally = (): WeightEvidenceTally => ({
@@ -1097,6 +1123,7 @@ const freshTally = (): WeightEvidenceTally => ({
   nodeOutcomes: 0, nodeVerdicts: new Map(),
   recoveryChildren: 0, recoveryReasons: new Map(), spawnedRecoveries: 0,
   modelsKnown: 0, modelLabels: new Map(), tiersKnown: 0, tierLabels: new Map(),
+  batchMembers: 0, batchSizeKnown: 0, batchSizeSum: 0,
 });
 
 /** Top recorded lane-hint blocking codes kept per group, most jobs first. */
@@ -1252,6 +1279,9 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   models: t.modelsKnown === 0 ? null : topJobs(t.modelLabels, 'model', MAX_MODELS),
   tiers_known: t.tiersKnown,
   tiers: t.tiersKnown === 0 ? null : topJobs(t.tierLabels, 'tier', MAX_TIERS),
+  batch_members_known: t.batchMembers,
+  batch_size_known: t.batchSizeKnown,
+  batch_size_mean: t.batchSizeKnown === 0 ? null : round6(t.batchSizeSum / t.batchSizeKnown),
 });
 
 /**
@@ -1266,8 +1296,9 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
  * session-handoff advisories,
  * provider-wall lane holds, slot-throttle detections, node-runner
  * execution verdicts, claude-recovery spawn links, merge-queue
- * friction, the recorded repo mix and the recorded executor
- * model/tier composition)
+ * friction, the recorded repo mix, the recorded executor
+ * model/tier composition and the recorded batch-session membership
+ * and size)
  * as advisory evidence over
  * the same known cohort. Recorded lane-hint blocking codes
  * (`lane_hint_blocked_by`) tally per group as
@@ -1845,6 +1876,20 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
       t.tiersKnown++;
       t.tierLabels.set(o.tier, (t.tierLabels.get(o.tier) ?? 0) + 1);
     }
+    // The batch-session join is execution context like the lane-override
+    // and market joins: `batch` is the shared RQ-BATCH-* session id the
+    // member's batch_claim/task_outcome receipts or its finish row's
+    // bundle link recorded (a later solo claim or unbundled finish
+    // clears it), and `batch_size` the session's recorded member count
+    // resolved through the wrapper's own launch/finish rows — null
+    // when they aged out of the retained tail. Members share one
+    // session and end through the task_outcome word rather than a
+    // per-member finish row, so a group's held-merge rate built partly
+    // on batched work reads differently than one built on solo
+    // dispatches — the batched share and session-size dose show as
+    // advisory context, never the weight.
+    if (o.batch !== null) t.batchMembers++;
+    if (o.batch_size !== null) { t.batchSizeKnown++; t.batchSizeSum += o.batch_size; }
     groups.set(key, g);
     known++;
   }

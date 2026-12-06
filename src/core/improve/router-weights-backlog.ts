@@ -240,6 +240,11 @@ function evidenceText(e: RouterWeightEvidence): string {
   if (e.tiers_known > 0 && e.tiers !== null) {
     parts.push(`tiers=${e.tiers_known}(${e.tiers.map((t) => `${t.tier}:${t.jobs}`).join(',')})`);
   }
+  if (e.batch_members_known > 0) {
+    parts.push(`batch=${e.batch_members_known}` +
+      `(sized:${e.batch_size_known}` +
+      (e.batch_size_mean !== null ? `,size_mean:${round(e.batch_size_mean)}` : '') + ')');
+  }
   return parts.join(', ');
 }
 

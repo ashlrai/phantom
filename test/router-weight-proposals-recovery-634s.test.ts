@@ -483,6 +483,9 @@ describe('outcome-quality evidence', () => {
       models: [{ model: 'synthetic-model', jobs: 20 }],
       tiers_known: 20,
       tiers: [{ tier: 'work', jobs: 20 }],
+      batch_members_known: 0,
+      batch_size_known: 0,
+      batch_size_mean: null,
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('evidence ci_first_pass=0.8(10)');
@@ -863,6 +866,50 @@ describe('outcome-quality evidence', () => {
     expect(out).toContain('lane_overrides=6(resource_fit:4,batch_session:2)');
   });
 
+  it('folds recorded batch-session membership and size into group evidence', async () => {
+    // dispatchd's batcher runs members inside a shared RQ-BATCH-* session:
+    // the member's batch_claim receipt carries the session id and the
+    // wrapper's own launch/finish rows record its member count. The
+    // known cohort's batched share and session-size dose are advisory
+    // evidence — a merge rate built partly on batched work reads
+    // differently than one built on solo dispatches. A member whose
+    // session rows never recorded a size still counts as batched, and a
+    // later solo claim clears membership like every other batch receipt.
+    const SIZED = 'RQ-BATCH-syn0002';
+    const UNSIZED = 'RQ-BATCH-syn0003';
+    writeLedger([
+      ...merged(18),
+      { job: SIZED, event: 'launch', lane: 'alpha', batch_size: 4 },
+      { job: SIZED, event: 'finish', lane: 'alpha', batch_size: 4, wall_s: 900 },
+      ...[0, 1, 2, 3].map(i => ({ job: `synthetic-batchm-${i}`, event: 'batch_claim', batch: SIZED, lane: 'alpha', tier: 'work' })),
+      ...[0, 1, 2, 3].map(i => event(`synthetic-batchm-${i}`, 'alpha', 'code', 'MERGED')),
+      // Membership without a recorded session size: batch_claim only.
+      { job: 'synthetic-batchm-unsized', event: 'batch_claim', batch: UNSIZED, lane: 'alpha', tier: 'work' },
+      event('synthetic-batchm-unsized', 'alpha', 'code', 'MERGED'),
+      // Claimed into a batch then re-dispatched solo: the later claim
+      // clears membership, so the job reads as solo work.
+      { job: 'synthetic-batchm-cleared', event: 'batch_claim', batch: UNSIZED, lane: 'alpha', tier: 'work' },
+      { job: 'synthetic-batchm-cleared', event: 'claim', lane: 'alpha', tier: 'work', work_class: 'code' },
+      event('synthetic-batchm-cleared', 'alpha', 'code', 'MERGED'),
+      // An unknown-cohort member stays out of the known group's tally.
+      { job: 'synthetic-batchm-unq', event: 'batch_claim', batch: SIZED, lane: 'alpha', tier: 'work' },
+      event('synthetic-batchm-unq', 'alpha', 'code', 'VERIFIED'),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    const p = report.proposals[0];
+    expect(p).toMatchObject({ work_class: 'code', lane: 'alpha', known_n: 24 });
+    expect(p.evidence).toMatchObject({
+      batch_members_known: 5,
+      batch_size_known: 4,
+      batch_size_mean: 4,
+    });
+    // Advisory context only: the held-merge weight math never reads it.
+    expect(p.proposed_weight).toBe(0.6);
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('batch=5(sized:4,size_mean:4)');
+  });
+
   it('keeps unrecorded signals null with zero coverage, never zero', async () => {
     writeLedger(merged(20));
     const { report } = await runJson();
@@ -904,6 +951,7 @@ describe('outcome-quality evidence', () => {
       recovery_children_known: 0, recovery_reasons: null, spawned_recovery_known: 0,
       models_known: 20, models: [{ model: 'synthetic-model', jobs: 20 }],
       tiers_known: 20, tiers: [{ tier: 'work', jobs: 20 }],
+      batch_members_known: 0, batch_size_known: 0, batch_size_mean: null,
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).not.toContain('ci_first_pass=');
