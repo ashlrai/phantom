@@ -6334,7 +6334,9 @@ bus source's `readFeed` seam and absent when the feed cannot complete),
 peer-dispatch receipts by their peer-announced
 `jobId`, session-handoff items by their journal's job id, router-queue rows
 by their own READY id, jobs-stuck markers by their own job id, queue-parked
-rows by their own job id plus the gate ids they name, stuck-fix
+rows by their own job id plus the gate ids they name, queue-defect rows by
+their own job id when the row's first cell is a dispatchd-valid non-status
+id, stuck-fix
 rows by their own FIXUP-MAIN job id, stranded-work rows by their own job
 id, stranded-branches rows by their own job id, dispatch-stuck rows by
 their own job id and job-control requests by

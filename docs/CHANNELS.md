@@ -1029,7 +1029,35 @@ is `missing` (verified-empty: no parked rows can exist), an unreadable or
 malformed one `degraded` — the listed rows are a floor, never a complete
 set — and a throwing read `unavailable`, never an empty queue passed off
 as fact; deep links `phm fleet queue-parked`, `phm fleet parked`, `phm
-fleet autopilot --once`) — and FIXUP-MAIN jobs whose published fix PRs
+fleet autopilot --once`) — and ready.tsv rows dispatchd's own launch
+gate provably rejects (the same dispatchd-faithful verdict
+`readReadyDefects` ports from `contrib/mac/dispatchd.py`'s candidate
+pass — the ok-check's five-field, job-id, tier, repo-checkout and
+prompt-under-`queue/prompts` gates plus the
+`work_market.requirements` verdict on the row's requirements cell, or
+on the spec its `queue/router-queue.md` `(attrs)` envelope replaces it
+with — so this source and the dispatcher's `invalid_queue_lines` tick
+count can never disagree: until now a malformed or market-invalid ready
+row was dead work the dispatcher re-counted every tick and never
+launched, visible only as a metric and two fleet commands an agent had
+to already know to run, since the queue-parked source owns PARKED rows,
+the router-queue source lists only router-queue.md's READY rows, and
+`readFleetQueue`'s `malformed` count has no filesystem verdict and a
+different id/tier dialect; each rejected row lists once as warn
+`queue-defect` naming the row's line number — the one stable identity
+a malformed row has — its claimed job id when the first cell is a
+dispatchd-valid non-status id, the repo and tier cells as written and
+the first failing check in plain words; `jobIds` cites that id only
+when provable, so `--job` finds the row under its own job and never
+under a guessed one; `since`/`expiresAt` stay null — ready.tsv rows
+keep no defect timestamp and dead work waits for a queue edit, never a
+guessed deadline; parked rows are held work the queue-parked source
+owns, never defects; a missing `ready.tsv` is `missing`
+(verified-empty: no dead rows can exist), an over-bound or unreadable
+one `degraded` — the listed rows are a floor, `total` staying null —
+and a throwing read `unavailable`, never an empty queue passed off as
+fact; no item is Mason-blocking; deep links `phm fleet ready-bad` and
+`phm fleet queue-lint`) — and FIXUP-MAIN jobs whose published fix PRs
 never reached a terminal outcome (the same `readStuckFixes` fold of
 `<runsDir>/metrics/jobs.jsonl` `phm fleet stuck-fixes` and the needs-you
 strip serve, so the surfaces can never disagree: until now a guardian
@@ -1418,7 +1446,8 @@ queue stuck`, `phm fleet unfed --json`, `phm queue`, `phm jobs stuck`,
 `phm fleet stray-stop --stuck --apply`, `phm fleet
 channel-health`, `phm channels slack status`, `phm imessage doctor`, `phm
 comms health --json`, `phm comms cycle`, `phm fleet queue-parked`, `phm
-fleet parked`, `phm fleet autopilot --once`, `phm fleet stuck-fixes`,
+fleet parked`, `phm fleet autopilot --once`, `phm fleet ready-bad`,
+`phm fleet queue-lint`, `phm fleet stuck-fixes`,
 `phm fleet main-health`, `phm fleet main-red-age`, `phm fleet stranded`, `phm fleet held`, `phm node plan`, `phm node status`, `phm fleet republish`,
 `phm fleet kept-worktrees`, `phm fleet stuck`, `phm queue lane`, `phm
 fleet worktrees`, `phm fleet dispatch-events`, `phm fleet
@@ -1458,7 +1487,8 @@ seat's `node-job` handoff (a `bus-claim` ref is a claim key, never a job), a
 peer-dispatch receipt's job, a session-handoff journal's job id, a
 router-queue row's own READY id, a jobs-stuck marker's own job id, a
 queue-parked row's own job id, one of the gate ids its detail names, or
-one of a parked group's listed job ids, a stuck-fix row's own
+one of a parked group's listed job ids, a queue-defect row's own job id
+when its first cell is a dispatchd-valid non-status id, a stuck-fix row's own
 FIXUP-MAIN job id, a stranded-work row's own job id, a stranded-branches
 row's own job id, a forum
 commitment's `jobId`/`reassignedJobId`, a trail marker's own `jobId`,

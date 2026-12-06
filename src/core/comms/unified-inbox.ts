@@ -919,6 +919,40 @@
  *               read 'unavailable', never an empty queue passed off as
  *               fact. Act: `phm fleet queue-parked`, `phm fleet parked`,
  *               `phm fleet autopilot --once`.
+ *   queue-defects  ready.tsv rows dispatchd's own launch gate provably
+ *               rejects — dead work that sits forever: the dispatcher's
+ *               candidate pass counts each `bad`, keeps it in `rest`,
+ *               never launches it and reports only the aggregate
+ *               `invalid_queue_lines` tick metric. Until now the only
+ *               item-level diagnostics were `phm fleet ready-bad` and
+ *               `phm fleet queue-lint` — places an agent had to already
+ *               know to look — while the queue-parked source lists only
+ *               PARKED rows and the router-queue source only READY rows
+ *               in `queue/router-queue.md`, so a malformed or
+ *               market-invalid row was invisible to the one view an agent
+ *               checks for work. The read ports dispatchd's verdict
+ *               literally — the ok-check (five fields, a dispatchd job
+ *               id, a known tier, a repo checkout under
+ *               `~/Projects/ashlrai` with no `/`, a prompt realpath inside
+ *               `queue/prompts/`) then `work_market.requirements` on the
+ *               requirements cell, with the routed pass's router-queue.md
+ *               `(attrs)` envelope resolution for spec-less rows — so
+ *               this source and the dispatcher's `invalid_queue_lines`
+ *               count can never disagree; `readFleetQueue`'s `malformed`
+ *               is a different dialect verdict and is not reused. Each
+ *               defect lists once as warn `queue-defect` naming the row's
+ *               line, its claimed job id when the first cell is a
+ *               dispatchd-valid non-status id (`jobIds` cites it so
+ *               `--job` finds the row), the repo and tier cells and the
+ *               first failing check — `since`/`expiresAt` stay null:
+ *               ready.tsv rows keep no defect timestamp and dead work
+ *               waits for a queue edit, never a guessed deadline; no item
+ *               is Mason-blocking. A missing `ready.tsv` is 'missing'
+ *               (verified-empty — no dead rows can exist), an over-bound
+ *               or unreadable one 'degraded' — the listed rows are a
+ *               floor, `pending` counts what was found — and a throwing
+ *               read 'unavailable', never an empty queue passed off as
+ *               fact. Act: `phm fleet ready-bad`, `phm fleet queue-lint`.
  *   stuck-fixes  guardian FIXUP-MAIN jobs whose published pull request
  *               never reached a terminal outcome — the same
  *               `findStuckFixes`/`readStuckFixes` fold `phm fleet
@@ -1512,6 +1546,7 @@ import { readStrandedBranches, type StrandedBranch } from '../fleet/stranded-bra
 import { readDispatchStuckJobs, type DispatchStuckRead } from '../fleet/dispatch-stuck.js';
 import type { StuckJob as DispatchStuckJob } from '../fleet/stuck-jobs.js';
 import { isDependencyParkedReason, readFleetQueue, type FleetQueueV1, type ParkedGroup, type ParkedMetDep, type ParkedUnmetDep } from '../fleet/runs-parked-queue.js';
+import { readReadyDefects, readyDefectJobId, type ReadyDefectReason, type ReadyDefectsV1, type ReadyQueueDefect } from '../fleet/ready-defects.js';
 import { readFleetRunsDirState, type FleetRunsDirState } from '../fleet/runs-dir-state.js';
 import type { NotRunningRow } from '../fleet/fleet-held.js';
 import { readFleetMainHealth, type FleetMainHealthV1 } from '../fleet/main-health.js';
@@ -1555,7 +1590,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'owner-delivery', 'owner-mirror', 'owner-pair', 'channel-mirror', 'inbox-acks', 'drafts', 'comms-mail', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
-  'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked',
+  'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'queue-defects',
   'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
   'job-control', 'fleet-live', 'fleet-held', 'main-health', 'node-pool',
 ] as const;
@@ -1599,7 +1634,7 @@ export const UNIFIED_INBOX_KINDS = [
   'send-gate-kill', 'send-gate-pause', 'router-queue-job',
   'stuck-ghost', 'stuck-job',
   'channel-blocked', 'channel-degraded', 'channel-unknown',
-  'parked-dep-waiting', 'parked-dep-stale', 'parked-group', 'stuck-fix',
+  'parked-dep-waiting', 'parked-dep-stale', 'parked-group', 'queue-defect', 'stuck-fix',
   'stranded-worktree', 'stranded-branch', 'dispatch-stuck',
   'apps-recovery-retrying', 'apps-recovery-silent', 'apps-recovery-failed',
   'trail-claim', 'job-control-request',
@@ -1637,7 +1672,8 @@ export interface UnifiedInboxItem extends AttentionItem {
    * blocks, a peer-dispatch receipt's peer-announced `jobId`, a
    * session-handoff journal's job id, a router-queue row's own READY id, a
    * jobs-stuck marker's own job id, a queue-parked row's own job id plus
-   * the gate ids it names, a stuck-fix row's own job id, a
+   * the gate ids it names, a queue-defect row's own job id when its first
+   * cell is a dispatchd-valid non-status id, a stuck-fix row's own job id, a
    * stranded-work row's own job id, a stranded-branches row's own job
    * id, a trail marker's own jobId, a
    * job-control request's own job id, a dispatch-stuck row's own job id,
@@ -1832,6 +1868,20 @@ export interface QueueParkedRead {
   waiting: readonly ParkedUnmetDep[];
   stale: readonly ParkedMetDep[];
   groups: readonly ParkedGroup[];
+}
+
+/** The resolved queue-defects read: `readReadyDefects`'s dead-row scan of
+ * `queue/ready.tsv` mapped onto the unified source states — 'missing' a
+ * verified-absent `ready.tsv` (no dead rows can exist), 'unavailable' any
+ * read failure (the defect set is unknown, never an empty queue),
+ * 'degraded' a partial or over-bound scan (listed rows are a floor),
+ * 'healthy' the full scan. `defects`/`total` stay empty/null whenever the
+ * state is 'missing'/'unavailable'; `total` is null on 'degraded' — the
+ * true count is unknown, never a fabricated number. */
+export interface QueueDefectsRead {
+  state: UnifiedInboxSourceState;
+  total: number | null;
+  defects: readonly ReadyQueueDefect[];
 }
 
 /** The resolved stuck-fixes read: `readStuckFixes`'s ledger fold mapped onto
@@ -2189,6 +2239,11 @@ export interface UnifiedInboxOptions {
    * same bounded read `phm fleet queue-parked` and the autopilot's
    * `stale-parked-deps` gap serve. */
   readQueueParked?: (options: { runsDir?: string; now?: () => number }) => Promise<QueueParkedRead>;
+  /** Queue-defects seam; default reads `<runsDir>/queue/ready.tsv` (plus a
+   * lazy `queue/router-queue.md` envelope read) through `readReadyDefects`
+   * — the dispatchd-faithful dead-row verdict `phm fleet ready-bad` and
+   * `phm fleet queue-lint` diagnose. */
+  readQueueDefects?: (options: { runsDir?: string; now?: () => number }) => Promise<QueueDefectsRead>;
   /** Stuck-fixes seam; default reads `<runsDir>/metrics/jobs.jsonl` through
    * `readStuckFixes` — the same fold `phm fleet stuck-fixes`, `phm fleet
    * main-health`, the verse runs-history route and the web-ui needs-you
@@ -6184,6 +6239,80 @@ async function readQueueParkedSource(options: { runsDir?: string; now?: () => nu
   }
 }
 
+/** The human reason each `ReadyDefectReason` names — the first check
+ * dispatchd's gate failed, in the order the read evaluates them. */
+const QUEUE_DEFECT_REASONS: Record<ReadyDefectReason, string> = {
+  'too-few-fields': 'fewer than five fields',
+  'bad-job-id': 'job id fails the dispatch id rule',
+  'unknown-tier': 'tier is not frontier, work, mid or fast',
+  'repo-path': 'repo cell contains a path separator',
+  'repo-missing': 'repo checkout missing under ~/Projects/ashlrai',
+  'prompt-missing': 'prompt missing or outside queue/prompts',
+  'invalid-requirements': 'invalid market requirements',
+};
+
+/**
+ * Dead rows in the dispatch ready queue — the same dispatchd-faithful
+ * verdict `readReadyDefects` ports, so this source and the dispatcher's
+ * `invalid_queue_lines` count can never disagree. Each rejected row
+ * lists once as warn `queue-defect` — dead work is stuck supply, never
+ * Mason-blocking — naming the row's line, its claimed job id when the
+ * first cell is a dispatchd-valid non-status id, the repo and tier cells
+ * and the first failing check. The item id is the line number: defect
+ * rows have no other stable identity (a malformed row's claimed id may
+ * be absent or duplicated), and the line is unique within the scanned
+ * file. `jobIds` cites the row's own job id only when one is provable,
+ * so `--job` finds it; `since`/`expiresAt` stay null — ready.tsv rows
+ * keep no defect timestamp and dead work waits for a queue edit, never
+ * a guessed deadline.
+ */
+async function queueDefectItems(read: NonNullable<UnifiedInboxOptions['readQueueDefects']>,
+  options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let result: QueueDefectsRead;
+  try { result = await read({ runsDir: dir, now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const degraded = result.state === 'degraded'
+    ? ' · ready.tsv scan incomplete — the defect set may be larger' : '';
+  const items = result.defects.map((defect): Omit<UnifiedInboxItem, 'priority'> => {
+    const jobId = readyDefectJobId(defect);
+    return {
+      id: `queue-defects:${defect.line}`,
+      source: 'queue-defects',
+      kind: 'queue-defect',
+      severity: 'warn',
+      blocking: false,
+      title: oneLine(`Ready queue row ${defect.id ?? `line ${defect.line}`} can never launch: ${QUEUE_DEFECT_REASONS[defect.reason]}`, TITLE_MAX),
+      detail: oneLine(`line ${defect.line} of queue/ready.tsv · repo ${defect.repo ?? 'unknown'} · tier ${defect.tier ?? 'unknown'} — dispatchd counts it invalid_queue_lines every tick and never launches it${degraded}`, DETAIL_MAX) || null,
+      since: null,
+      expiresAt: null,
+      ...jobIdsField(jobId === null ? [] : [jobId]),
+      act: ['phm fleet ready-bad', 'phm fleet queue-lint'],
+    };
+  });
+  return { report: { state: result.state, pending: pendingCount(result.state, result.total ?? items.length) }, items };
+}
+
+/** The real queue-defects read: `readReadyDefects` on the shared runs dir —
+ * the dispatchd-faithful dead-row scan `phm fleet ready-bad` and
+ * `phm fleet queue-lint` diagnose. The read itself never throws on an
+ * absent or unreadable store: `state` carries the verdict — 'missing' a
+ * verified-absent `ready.tsv` (no dead rows can exist), 'degraded' a
+ * partial or over-bound scan (the listed rows are a floor, `total` null)
+ * — and any throw is 'unavailable', never an empty queue passed off as
+ * fact. */
+async function readQueueDefectsSource(options: { runsDir?: string; now?: () => number }): Promise<QueueDefectsRead> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  try {
+    const view: ReadyDefectsV1 = await readReadyDefects({ runsDir: dir, now: options.now });
+    return { state: view.state, total: view.total, defects: view.defects };
+  } catch {
+    return { state: 'unavailable', total: null, defects: [] };
+  }
+}
+
 /** A fix PR stuck this long lists 'high' — the same hour mark the web-ui
  * needs-you strip's urgent band applies to the same rows. */
 const STUCK_FIX_HIGH_MINUTES = 60;
@@ -7840,6 +7969,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const jobsStuck = await jobsStuckItems(options.readJobsStuck ?? readJobsStuckSource, options);
   const channelHealth = await channelHealthItems(options);
   const queueParked = await queueParkedItems(options.readQueueParked ?? readQueueParkedSource, options);
+  const queueDefects = await queueDefectItems(options.readQueueDefects ?? readQueueDefectsSource, options);
   const stuckFixes = await stuckFixItems(options.readStuckFixes ?? readStuckFixesSource, options);
   const strandedWork = await strandedWorkItems(options.readStrandedWork ?? readStrandedWorkSource, options);
   const strandedBranches = await strandedBranchesItems(options.readStrandedBranches ?? readStrandedBranchesSource, options, strandedWork.coveredJobs);
@@ -7900,6 +8030,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'jobs-stuck': jobsStuck.report,
     'channel-health': channelHealth.report,
     'queue-parked': queueParked.report,
+    'queue-defects': queueDefects.report,
     'stuck-fixes': stuckFixes.report,
     'stranded-work': strandedWork.report,
     'stranded-branches': strandedBranches.report,
@@ -7913,7 +8044,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'main-health': mainHealth.report,
     'node-pool': nodePool.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...nodePool.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...nodePool.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };
