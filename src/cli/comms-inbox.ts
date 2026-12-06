@@ -47,7 +47,12 @@ claim-notice pass still owes or can never deliver (each live fleet
 claim with no bound Slack thread — runClaimNoticePass drops every
 notice for it — and each dry-run-planned delivery awaiting a pass,
 the same readClaimNoticeView projection ashlr_comms_claim_notices
-serves) —
+serves) and the fleet's launched-or-staffed-but-not-running fold —
+launches the launcher held, paused, refused or skipped, launches
+quiet past the finish bound, finishes that never produced a publish
+record and lanes at target with nothing running or queued (the same
+fleetNotRunning fold phm fleet held, the fleet API runs view and the
+desktop share) —
 one prioritized list whose
 items carry the deep-link commands that act on them. The bare view's --source keeps
 one source's items, --kind one item kind — the item's own classification,
@@ -68,8 +73,8 @@ in one read (--contains searches title/detail only, never the id, and
 provably name one job id — a bus or mailbox
 body's job citation, a feed job's id, a board task's fleet item or a
 delivery on a job-carrying thread, a conversation thread's jobs, a wake hint's cited job, a teammate
-task's job, a seat's node-job handoff or a feed job its bus-claim handoff key provably blocks, a peer-dispatch receipt's job, a stranded-branches row's own job id, or a job-control
-request's own job id — and --since only items whose
+task's job, a seat's node-job handoff or a feed job its bus-claim handoff key provably blocks, a peer-dispatch receipt's job, a stranded-branches row's own job id, a job-control
+request's own job id, or a fleet-held job row's own job id — and --since only items whose
 recorded appearance time reaches the cutoff (15m, 2h, 1d, epoch ms or an
 ISO time; an item whose store keeps no timestamp never matches, so unknown
 never counts as new), with --before the exclusive upper bound keeping only

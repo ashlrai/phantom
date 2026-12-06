@@ -16,7 +16,7 @@ import { appendDraft as appendCommsDraft, writeInbox as writeCommsInbox, type Co
 import { acquireCoordination } from '../src/core/agents/claim-store.js';
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
-import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
+import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
 import type { NeedsYouItem } from '../src/core/verse/workbench-types.js';
 import { writeSubagentRecord } from '../src/core/subagent/spawn.js';
 import type { ParkedGroup, ParkedMetDep, ParkedUnmetDep } from '../src/core/fleet/runs-parked-queue.js';
@@ -25,6 +25,7 @@ import type { StrandedItem } from '../src/core/fleet/stranded-work.js';
 import type { StrandedBranch } from '../src/core/fleet/stranded-branches.js';
 import type { StuckJob as RunningStuckJob } from '../src/core/fleet/running-stuck.js';
 import type { StuckJob as DispatchStuckJob } from '../src/core/fleet/stuck-jobs.js';
+import type { NotRunningRow } from '../src/core/fleet/fleet-held.js';
 import type { JobControlLedgerRow } from '../src/core/fleet/job-control-types.js';
 import type { ProposalApprovalItem, Section, TeamApprovalItem } from '../src/core/approvals/surface.js';
 import type { SeatHandoff, SeatHandoffPlanEntry, SeatHandoffsPlan } from '../src/core/bots/seats.js';
@@ -126,6 +127,12 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
   // pin a verified-absent view so the suite stays hermetic. The source has
   // its own describe block below with injected views.
   readClaimNotices: async () => claimNoticesView({ source: 'missing' }),
+  // The fleet-held fold resolves launch records and lane/metrics state
+  // under this file's temp runsDir — present but empty, which the fold
+  // honestly reports degraded. Pin a verified-absent read so generic
+  // tests see a stable source line; the fleet-held describe block below
+  // exercises injected reads plus the real runs-dir state.
+  readFleetHeld: async () => ({ state: 'missing' as const, rows: [] }),
   ...extra,
 });
 
@@ -7271,6 +7278,191 @@ describe('readUnifiedInbox dispatch stuck', () => {
     const byJob = await readStuck(pending, { filter: { job: 'RQ-STUCK-2' } });
     expect(byJob.items.filter(i => i.source === 'dispatch-stuck').map(i => i.id))
       .toEqual(['dispatch-stuck:RQ-STUCK-2']);
+  });
+});
+
+describe('readUnifiedInbox fleet held', () => {
+  const heldRead = (over: Partial<FleetHeldSourceRead> = {}): FleetHeldSourceRead => ({
+    state: 'healthy', rows: [], ...over,
+  });
+  const readHeld = (s: FleetHeldSourceRead, extra: Partial<UnifiedInboxOptions> = {}) =>
+    read({ readFleetHeld: async () => s, ...extra });
+  const heldRow = (over: Partial<NotRunningRow> = {}): NotRunningRow => ({
+    job_or_lane: 'RQ-HELD-1', kind: 'held_launch',
+    reason: 'usage reading is stale for this lane',
+    since: new Date(now - 30 * 60_000).toISOString(),
+    unblock: 'Record a current usage percent for this lane', ...over,
+  });
+
+  it('lists each not-running kind under its own kind, severity and acts', async () => {
+    const inbox = await readHeld(heldRead({ rows: [
+      heldRow(),
+      heldRow({ job_or_lane: 'RQ-SILENT-1', kind: 'launched_no_finish',
+        reason: 'No finish recorded more than 60 minutes after launch',
+        unblock: 'Check the job log, then stop or requeue the job',
+        since: new Date(now - 2 * 3_600_000).toISOString() }),
+      heldRow({ job_or_lane: 'RQ-NOPUB-1', kind: 'finished_no_publish',
+        reason: 'Finished with no publish record',
+        unblock: 'Republish this job or requeue it',
+        since: new Date(now - 45 * 60_000).toISOString() }),
+      heldRow({ job_or_lane: 'devin', kind: 'idle_lane',
+        reason: 'Target above 0 with nothing running and nothing queued',
+        unblock: 'Queue work for this lane', since: null }),
+    ] }));
+    expect(inbox.sources['fleet-held']).toEqual({ state: 'healthy', pending: 4 });
+    const items = inbox.items.filter(i => i.source === 'fleet-held');
+    expect(items).toHaveLength(4);
+
+    const held = items.find(i => i.id === 'fleet-held:held-launch:RQ-HELD-1')!;
+    expect(held).toMatchObject({
+      kind: 'held-launch', severity: 'warn', blocking: false,
+      title: 'Job RQ-HELD-1 held at launch',
+      since: new Date(now - 30 * 60_000).toISOString(), expiresAt: null,
+      jobIds: ['RQ-HELD-1'], act: ['phm fleet held'],
+    });
+    expect(held.detail).toContain('usage reading is stale for this lane');
+    expect(held.detail).toContain('Record a current usage percent for this lane');
+
+    const silent = items.find(i => i.id === 'fleet-held:launched-no-finish:RQ-SILENT-1')!;
+    expect(silent).toMatchObject({
+      kind: 'launched-no-finish', severity: 'warn', blocking: false,
+      title: 'Job RQ-SILENT-1 launched but never finished',
+      jobIds: ['RQ-SILENT-1'],
+      act: ['phm fleet held', 'phm job show RQ-SILENT-1'],
+    });
+
+    const noPub = items.find(i => i.id === 'fleet-held:finished-no-publish:RQ-NOPUB-1')!;
+    expect(noPub).toMatchObject({
+      kind: 'finished-no-publish', severity: 'warn', blocking: false,
+      title: 'Job RQ-NOPUB-1 finished but nothing published',
+      jobIds: ['RQ-NOPUB-1'],
+      act: ['phm fleet held', 'phm fleet republish'],
+    });
+
+    // An idle lane names a lane, never a job — no --job citation.
+    const idle = items.find(i => i.id === 'fleet-held:idle-lane:devin')!;
+    expect(idle).toMatchObject({
+      kind: 'idle-lane', severity: 'info', blocking: false,
+      title: 'Lane devin has nothing running or queued',
+      since: null, expiresAt: null,
+      act: ['phm fleet held', 'phm queue'],
+    });
+    expect(idle.jobIds).toBeUndefined();
+  });
+
+  it('reports missing, degraded and unavailable honestly and never lists rows under them', async () => {
+    const missing = await readHeld(heldRead({ state: 'missing', rows: [heldRow()] }));
+    expect(missing.sources['fleet-held']).toEqual({ state: 'missing', pending: 0 });
+    expect(missing.items.filter(i => i.source === 'fleet-held')).toHaveLength(0);
+
+    const unavailable = await readHeld(heldRead({ state: 'unavailable', rows: [heldRow()] }));
+    expect(unavailable.sources['fleet-held']).toEqual({ state: 'unavailable', pending: null });
+    expect(unavailable.items.filter(i => i.source === 'fleet-held')).toHaveLength(0);
+
+    const throwing = await read({ readFleetHeld: async () => { throw new Error('state boom'); } });
+    expect(throwing.sources['fleet-held']).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'fleet-held')).toHaveLength(0);
+
+    // A degraded read still lists every row the fold proved — the lane
+    // roster and finish/publish evidence feed only part of it — with the
+    // floor caveat in the detail.
+    const degraded = await readHeld(heldRead({ state: 'degraded', rows: [heldRow()] }));
+    expect(degraded.sources['fleet-held']).toEqual({ state: 'degraded', pending: 1 });
+    const item = degraded.items.find(i => i.source === 'fleet-held')!;
+    expect(item.detail).toContain('not-running set may be incomplete');
+  });
+
+  it('reads the real runs-dir state: held launch, silent launch, missing publish and idle lane', async () => {
+    mkdirSync(join(runsDir, 'queue'), { recursive: true });
+    mkdirSync(join(runsDir, 'metrics'), { recursive: true });
+    const iso = (ms: number) => new Date(ms).toISOString();
+    // A refused launch record — the verdict line is the last non-empty line.
+    writeFileSync(join(runsDir, 'RQ-HELD-1.launch'), 'lock-dir rmdir: busy\nHELD: usage reading is stale for this lane\n', { mode: 0o600 });
+    utimesSync(join(runsDir, 'RQ-HELD-1.launch'), new Date(now - 30 * 60_000), new Date(now - 30 * 60_000));
+    // A launched record quiet for two hours with no finish event.
+    writeFileSync(join(runsDir, 'RQ-SILENT-1.launch'), 'launched phantom devin frontier\n', { mode: 0o600 });
+    utimesSync(join(runsDir, 'RQ-SILENT-1.launch'), new Date(now - 2 * 3_600_000), new Date(now - 2 * 3_600_000));
+    // status.json: one lane at target 2 with nothing running or queued.
+    writeFileSync(join(runsDir, 'queue', 'status.json'), JSON.stringify({
+      last_tick: iso(now - 60_000), paused: false, mem_free_pct: 50,
+      lanes: { devin: { running: 0, target: 2, queued: 0, held: false, floor: null, ceiling: null, effective_target: null } },
+    }), { mode: 0o600 });
+    // metrics/jobs.jsonl: launch+finish for RQ-NOPUB-1 (non-empty finish,
+    // no publish), a launch for RQ-SILENT-1 (still no finish).
+    writeFileSync(join(runsDir, 'metrics', 'jobs.jsonl'), [
+      JSON.stringify({ job: 'RQ-NOPUB-1', event: 'launch', ts: iso(now - 50 * 60_000), lane: 'devin' }),
+      JSON.stringify({ job: 'RQ-NOPUB-1', event: 'finish', ts: iso(now - 45 * 60_000), lane: 'devin', tokens_total: 1000 }),
+      JSON.stringify({ job: 'RQ-SILENT-1', event: 'launch', ts: iso(now - 2 * 3_600_000), lane: 'devin' }),
+    ].join('\n') + '\n', { mode: 0o600 });
+
+    // `undefined` overrides the shared pin so the default reader resolves
+    // readFleetRunsDirState under this file's temp runsDir.
+    const inbox = await read({ readFleetHeld: undefined });
+    // events/claimed/drop/claudeLane/switches are absent — none feeds the
+    // fold, so the source still reads healthy, never degraded on them.
+    expect(inbox.sources['fleet-held']).toEqual({ state: 'healthy', pending: 4 });
+    const items = inbox.items.filter(i => i.source === 'fleet-held');
+    expect(items.map(i => i.id).sort()).toEqual([
+      'fleet-held:finished-no-publish:RQ-NOPUB-1',
+      'fleet-held:held-launch:RQ-HELD-1',
+      'fleet-held:idle-lane:devin',
+      'fleet-held:launched-no-finish:RQ-SILENT-1',
+    ]);
+    const held = items.find(i => i.id === 'fleet-held:held-launch:RQ-HELD-1')!;
+    expect(held).toMatchObject({ kind: 'held-launch', severity: 'warn', jobIds: ['RQ-HELD-1'], since: iso(now - 30 * 60_000) });
+    expect(held.detail).toContain('usage reading is stale');
+    const silent = items.find(i => i.id === 'fleet-held:launched-no-finish:RQ-SILENT-1')!;
+    expect(silent.detail).toContain('No finish recorded more than 60 minutes after launch');
+    const noPub = items.find(i => i.id === 'fleet-held:finished-no-publish:RQ-NOPUB-1')!;
+    expect(noPub).toMatchObject({ kind: 'finished-no-publish', since: iso(now - 45 * 60_000) });
+    expect(noPub.detail).toContain('Finished with no publish record');
+    const idle = items.find(i => i.id === 'fleet-held:idle-lane:devin')!;
+    expect(idle).toMatchObject({ kind: 'idle-lane', severity: 'info' });
+    expect(idle.jobIds).toBeUndefined();
+    // The lane's last metrics event times the idle row's since.
+    expect(idle.since).toBe(iso(now - 45 * 60_000));
+  });
+
+  it('reports a missing runs dir as missing and an unreadable status or metrics as degraded', async () => {
+    // A verified-absent runs dir: no launch record can exist — missing,
+    // never unavailable.
+    const missing = await read({ runsDir: join(root, 'absent-runs'), readFleetHeld: undefined });
+    expect(missing.sources['fleet-held']).toEqual({ state: 'missing', pending: 0 });
+    expect(missing.items.filter(i => i.source === 'fleet-held')).toHaveLength(0);
+
+    // A present runs dir whose metrics source cannot be read leaves the
+    // finish/publish evidence unproven — degraded, the listed rows a floor.
+    mkdirSync(join(runsDir, 'queue'), { recursive: true });
+    mkdirSync(join(runsDir, 'metrics', 'jobs.jsonl'), { recursive: true });
+    writeFileSync(join(runsDir, 'RQ-HELD-1.launch'), 'HELD: launches paused for this lane\n', { mode: 0o600 });
+    utimesSync(join(runsDir, 'RQ-HELD-1.launch'), new Date(now - 30 * 60_000), new Date(now - 30 * 60_000));
+    const degraded = await read({ readFleetHeld: undefined });
+    expect(degraded.sources['fleet-held'].state).toBe('degraded');
+    expect(degraded.sources['fleet-held'].pending).toBe(1);
+    const item = degraded.items.find(i => i.source === 'fleet-held')!;
+    expect(item.id).toBe('fleet-held:held-launch:RQ-HELD-1');
+    expect(item.detail).toContain('not-running set may be incomplete');
+  });
+
+  it('narrows under --source, --kind and --job like every other source', async () => {
+    const pending = heldRead({ rows: [
+      heldRow(),
+      heldRow({ job_or_lane: 'RQ-NOPUB-1', kind: 'finished_no_publish',
+        reason: 'Finished with no publish record', unblock: 'Republish this job or requeue it' }),
+      heldRow({ job_or_lane: 'devin', kind: 'idle_lane',
+        reason: 'Target above 0 with nothing running and nothing queued', unblock: 'Queue work for this lane' }),
+    ] });
+    const bySource = await readHeld(pending, { filter: { source: 'fleet-held' } });
+    expect(bySource.items).toHaveLength(3);
+    expect(bySource.items.every(i => i.source === 'fleet-held')).toBe(true);
+    const byKind = await readHeld(pending, { filter: { kind: 'finished-no-publish' } });
+    expect(byKind.items.map(i => i.id)).toEqual(['fleet-held:finished-no-publish:RQ-NOPUB-1']);
+    expect(byKind.sources['fleet-held']).toEqual({ state: 'healthy', pending: 3 });
+    // The job id is the item's own citation — --job names it directly;
+    // the idle lane cites no job and never matches.
+    const byJob = await readHeld(pending, { filter: { job: 'RQ-HELD-1' } });
+    expect(byJob.items.filter(i => i.source === 'fleet-held').map(i => i.id))
+      .toEqual(['fleet-held:held-launch:RQ-HELD-1']);
   });
 });
 

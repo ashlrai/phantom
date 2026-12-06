@@ -1279,7 +1279,38 @@ filtered read; either store unreadable or a broken ledger chain is
 `unavailable` with pending null — the same all-or-nothing verdict the
 strip's `needsYouProblem` applies, the complete pending set unknown
 rather than a proven subset passed off as the whole — and a clean
-read of verified-empty stores is `healthy` with a real 0) — and each
+read of verified-empty stores is `healthy` with a real 0) — and jobs and
+lanes the fleet counts as launched or staffed but that are not actually
+running (the same `fleetNotRunning` fold `readFleetRunsDirState` carries
+as `notRunning` — the read `phm fleet held`, the fleet API's runs view and
+the desktop share, so this source and those surfaces can never disagree;
+until now the fold's rows had no item-level surface here: the jobs-stuck
+source reads run markers for jobs still claiming a lane slot, the
+stranded sources need a kept worktree or a pushed branch, and every
+bus/feed/board read looks at work not yet claimed — while a launch the
+launcher HELD/PAUSED/REFUSED/SKIPPED, a launch that went quiet past the
+60-minute finish bound, a finish that never produced a publish record, or
+a lane sitting at target with nothing running and nothing queued waited
+on a `phm fleet held` run an agent had to already know to make. Each row
+lists once under its own kind — warn `held-launch`, warn
+`launched-no-finish`, warn `finished-no-publish`, info `idle-lane` —
+naming the job id or lane, the fold's own reason and its one unblock
+step in the detail, `since` the row's recorded start (null when unknown —
+never a guessed clock) and `expiresAt` null: each waits for its unblock
+step or a queue edit, never a guessed deadline; the three job kinds carry
+the job id as the item's own `--job` citation while an idle lane names a
+lane, never a job, and cites none; item ids keep the fold's kind in the
+ref (`fleet-held:<kind>:<job-or-lane>`) because one job can hold rows of
+two kinds at once. `phm fleet held`'s own verdicts apply through the
+state read: a runs dir that cannot be listed is `missing`
+(verified-absent: no launch record can exist), a throwing read
+`unavailable` — the not-running set unknown, never an empty list passed
+off as fact — and a read whose status or metrics source is not `healthy`
+`degraded` with `pending` the listed rows as a floor, since the lane
+roster and the finish/publish evidence feed only part of the fold
+(launch records are always scanned, and a degraded
+claimed/events/drop/switches/claudeLane source changes no row, only
+detail text); no item is Mason-blocking) — and each
 item carries `act` deep-link commands (`phm fleet
 needs-resolve`, `phm fleet teammate-texts --answered`, `phm fleet
 imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms thread`,
@@ -1306,7 +1337,7 @@ queue stuck`, `phm fleet unfed --json`, `phm queue`, `phm jobs stuck`,
 channel-health`, `phm channels slack status`, `phm imessage doctor`, `phm
 comms health --json`, `phm comms cycle`, `phm fleet queue-parked`, `phm
 fleet parked`, `phm fleet autopilot --once`, `phm fleet stuck-fixes`,
-`phm fleet main-health`, `phm fleet stranded`, `phm fleet republish`,
+`phm fleet main-health`, `phm fleet stranded`, `phm fleet held`, `phm fleet republish`,
 `phm fleet kept-worktrees`, `phm fleet stuck`, `phm queue lane`, `phm
 fleet worktrees`, `phm fleet dispatch-events`, `phm fleet
 apps-recovery-check`, `phm fleet apps-recovery-state`, `phm trail
@@ -1349,7 +1380,9 @@ one of a parked group's listed job ids, a stuck-fix row's own
 FIXUP-MAIN job id, a stranded-work row's own job id, a stranded-branches
 row's own job id, a forum
 commitment's `jobId`/`reassignedJobId`, a trail marker's own `jobId`,
-a job-control request's own job id, or a dispatch-stuck row's own job id —
+a job-control request's own job id, a dispatch-stuck row's own job id, or a
+fleet-held job row's own job id (its idle-lane rows name a lane, never a
+job) —
 and `--since <15m|2h|1d|ISO>` only items whose recorded `since` appearance
 time reaches the cutoff, the same inclusive `>=` match every bus read
 `--since` applies; `--before <15m|2h|1d|ISO>` is the exclusive upper bound
