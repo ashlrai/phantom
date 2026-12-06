@@ -65,17 +65,18 @@ describe('readFleetOrderState — multi-job evidence binding', () => {
     expect(JSON.stringify(body)).not.toContain('RQ-PHX-STOPD1');
   });
 
-  it('a merged sibling with an invalid artifact preceding a merged sibling with a valid pull url yields VERIFIED owned by the latter with exactly that artifact', async () => {
+  it('keeps the order ASSIGNED to the unfinished sibling with an invalid merged artifact and no pr', async () => {
     const t = trace([order('mixed-merged', [
       job('RQ-PHX-BAD01', 'merged', 'claude', UNVERIFIED),
       job('RQ-PHX-GOOD2', 'merged', 'devin', PR),
     ])]);
     const body = await call({ read: async () => t });
     const o = body.orders[0]!;
-    expect(o.state).toBe('VERIFIED');
-    expect(o.pr).toBe(PR);
-    expect(o.owner).toEqual({ job: 'RQ-PHX-GOOD2', lane: 'devin' });
-    expect(JSON.stringify(body)).not.toContain('RQ-PHX-BAD01');
+    expect(o.state).toBe('ASSIGNED');
+    expect(o.evidenceSource).toBe('claim:RQ-PHX-BAD01');
+    expect(o.owner).toEqual({ job: 'RQ-PHX-BAD01', lane: 'claude' });
+    expect(o.pr).toBeNull();
+    expect(JSON.stringify(body)).not.toContain(PR);
     expect(JSON.stringify(body)).not.toContain(UNVERIFIED);
   });
 
