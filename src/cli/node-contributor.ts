@@ -1820,9 +1820,13 @@ function phmLine(phm: ContributorPhm | undefined): string {
  *  heartbeat-stale session, a measured hold, a zero advertised bound, open
  *  work in scope, a fenced gh auth or an advertised agent-CLI cap with no
  *  binary on this machine each earn their own qualifier. An unheld,
- *  unbounded node with an empty scope stays one clause. null means the
- *  registry was not reported — the clause stays silent rather than claiming
- *  "no nodes" it cannot prove. */
+ *  unbounded node with an empty scope stays one clause. The footer names
+ *  the verbs that make a listed node earn — `phm node plan` shows the jobs
+ *  routed into the scope and `phm node pull` claims one — beside the doc
+ *  pointer for keep-alive and rejoin, since "nodes exist" without the
+ *  claim path is a dead end for the compute this line offers. null means
+ *  the registry was not reported — the clause stays silent rather than
+ *  claiming "no nodes" it cannot prove. */
 function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): string {
   if (localNodes === null) return '';
   if (localNodes.length === 0) {
@@ -1888,7 +1892,7 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
   const driftOwners = new Set(drifted.flatMap(n => n.owners));
   const driftNote = drifted.length === 0 ? ''
     : ` Some nodes run a different phm build than this machine: phm node self-update --owner ${driftOwners.size === 1 ? [...driftOwners][0]! : '<scope>'} reports the per-node update plan.`;
-  return ` This machine's local registry holds ${localNodes.length === 1 ? 'a node' : `${localNodes.length} nodes`}: ${nodes.join('; ')} — the compute path that works today; docs/add-a-computer.md has the keep-alive and rejoin.${driftNote}`;
+  return ` This machine's local registry holds ${localNodes.length === 1 ? 'a node' : `${localNodes.length} nodes`}: ${nodes.join('; ')} — the compute path that works today: \`phm node plan --owner <scope>\` lists the jobs routed to them and \`phm node pull --node <nodeId> --session <n>\` claims one; docs/add-a-computer.md has the keep-alive and rejoin.${driftNote}`;
 }
 
 /** status's installed-CLI clause: the community agent CLIs on this machine
