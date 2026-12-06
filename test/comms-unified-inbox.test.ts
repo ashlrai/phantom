@@ -16,7 +16,7 @@ import { appendDraft as appendCommsDraft, writeInbox as writeCommsInbox, type Co
 import { acquireCoordination } from '../src/core/agents/claim-store.js';
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
-import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
+import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type CosDeliveryPending, type CosDeliveryPendingRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
 import type { NeedsYouItem } from '../src/core/verse/workbench-types.js';
 import { writeSubagentRecord } from '../src/core/subagent/spawn.js';
 import type { ParkedGroup, ParkedMetDep, ParkedUnmetDep } from '../src/core/fleet/runs-parked-queue.js';
@@ -6234,6 +6234,147 @@ describe('readUnifiedInbox leader replies', () => {
     // A send-ledger row provably names no job — --job never matches it.
     const byJob = await readReplies(pending, { filter: { job: 'job-1' } });
     expect(byJob.items.filter(i => i.source === 'leader-replies')).toHaveLength(0);
+  });
+});
+
+describe('readUnifiedInbox cos deliveries', () => {
+  const COS_A = `cos-${'a'.repeat(32)}`;
+  const COS_B = `cos-${'b'.repeat(32)}`;
+  const COS_C = `cos-${'c'.repeat(32)}`;
+  const pending = (over: Partial<CosDeliveryPending> = {}): CosDeliveryPending => ({
+    id: COS_A, state: 'uncertain',
+    since: new Date(now - 30 * 60_000).toISOString(),
+    ...over,
+  });
+  const cosRead = (over: Partial<CosDeliveryPendingRead> = {}): CosDeliveryPendingRead => ({
+    state: 'healthy', items: [], skipped: 0, truncated: false, ...over,
+  });
+  const readCos = (r: CosDeliveryPendingRead, extra: Partial<UnifiedInboxOptions> = {}) =>
+    read({ readCosDeliveries: () => r, ...extra });
+
+  it('lists uncertain and orphaned claims as warns with their own kinds, stamps, job citations and acts', async () => {
+    const inbox = await readCos(cosRead({
+      items: [
+        pending({ id: COS_A, state: 'uncertain' }),
+        pending({ id: COS_B, state: 'sending', since: new Date(now - 3 * 3_600_000).toISOString() }),
+      ],
+    }));
+    expect(inbox.sources['cos-delivery']).toEqual({ state: 'healthy', pending: 2 });
+    const items = inbox.items.filter(i => i.source === 'cos-delivery');
+    expect(items).toHaveLength(2);
+
+    const uncertain = items.find(i => i.id === `cos-delivery:${COS_A}`)!;
+    expect(uncertain).toMatchObject({
+      kind: 'cos-delivery-uncertain', severity: 'warn', blocking: false,
+      title: 'Chief-of-staff reply delivery uncertain',
+      since: new Date(now - 30 * 60_000).toISOString(),
+      expiresAt: null, jobIds: [COS_A],
+    });
+    expect(uncertain.detail).toContain('may or may not have reached its channel');
+    expect(uncertain.act).toEqual([
+      `phm fleet cos status ${COS_A} --json`,
+      `phm fleet cos-reconcile ${COS_A} --delivered`,
+      `phm fleet cos-reconcile ${COS_A} --retry`,
+    ]);
+
+    const orphaned = items.find(i => i.id === `cos-delivery:${COS_B}`)!;
+    expect(orphaned).toMatchObject({
+      kind: 'cos-delivery-orphaned', severity: 'warn', blocking: false,
+      title: 'Chief-of-staff reply send claim orphaned',
+      since: new Date(now - 3 * 3_600_000).toISOString(),
+      jobIds: [COS_B],
+    });
+    expect(orphaned.detail).toContain('stale past the reconcile window');
+  });
+
+  it('reports missing and unavailable honestly and never lists seam rows under them', async () => {
+    const missing = await readCos(cosRead({ state: 'missing' }));
+    expect(missing.sources['cos-delivery']).toEqual({ state: 'missing', pending: 0 });
+    expect(missing.items.filter(i => i.source === 'cos-delivery')).toHaveLength(0);
+
+    const unavailable = await readCos(cosRead({ state: 'unavailable', items: [pending()] }));
+    expect(unavailable.sources['cos-delivery']).toEqual({ state: 'unavailable', pending: null });
+    expect(unavailable.items.filter(i => i.source === 'cos-delivery')).toHaveLength(0);
+
+    const degraded = await readCos(cosRead({ state: 'degraded', items: [pending()] }));
+    expect(degraded.sources['cos-delivery']).toEqual({ state: 'degraded', pending: 1 });
+    expect(degraded.items.filter(i => i.source === 'cos-delivery')).toHaveLength(1);
+
+    const throwing = await read({ readCosDeliveries: () => { throw new Error('cos boom'); } });
+    expect(throwing.sources['cos-delivery']).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'cos-delivery')).toHaveLength(0);
+  });
+
+  it('degrades a read that counted skipped files or hit its bound even when it labels itself healthy', async () => {
+    const skipped = await readCos(cosRead({ state: 'healthy', skipped: 2, items: [pending()] }));
+    expect(skipped.sources['cos-delivery']).toEqual({ state: 'degraded', pending: 1 });
+    const truncated = await readCos(cosRead({ state: 'healthy', truncated: true, items: [pending()] }));
+    expect(truncated.sources['cos-delivery']).toEqual({ state: 'degraded', pending: 1 });
+  });
+
+  it('narrows under --source, --kind and --job like every other source', async () => {
+    const r = cosRead({
+      items: [pending({ id: COS_A, state: 'uncertain' }), pending({ id: COS_B, state: 'sending' })],
+    });
+    const bySource = await readCos(r, { filter: { source: 'cos-delivery' } });
+    expect(bySource.items).toHaveLength(2);
+    expect(bySource.items.every(i => i.source === 'cos-delivery')).toBe(true);
+    const byKind = await readCos(r, { filter: { kind: 'cos-delivery-orphaned' } });
+    expect(byKind.items.map(i => i.id)).toEqual([`cos-delivery:${COS_B}`]);
+    const byJob = await readCos(r, { filter: { job: COS_A } });
+    expect(byJob.items.map(i => i.id)).toEqual([`cos-delivery:${COS_A}`]);
+    const byOtherJob = await readCos(r, { filter: { job: 'job-1' } });
+    expect(byOtherJob.items.filter(i => i.source === 'cos-delivery')).toHaveLength(0);
+  });
+
+  it('reads the real cos store: uncertain and stale-sending list, fresh sending and settled claims never do', async () => {
+    const cosDir = join(runsDir, 'cos');
+    mkdirSync(cosDir, { recursive: true, mode: 0o700 });
+    const write = (name: string, state: string, ageMs: number) => {
+      const path = join(cosDir, name);
+      writeFileSync(path, JSON.stringify({ state }), { mode: 0o600 });
+      const t = new Date(now - ageMs);
+      utimesSync(path, t, t);
+    };
+    write(`${COS_A}.delivery.json`, 'uncertain', 30 * 60_000);
+    write(`${COS_B}.delivery.json`, 'sending', 11 * 60_000);
+    write(`${COS_C}.delivery.json`, 'sending', 5 * 60_000); // inside the window — in flight
+    write(`cos-${'d'.repeat(32)}.delivery.json`, 'sent', 3_600_000);
+    write(`cos-${'e'.repeat(32)}.delivery.json`, 'declined', 3_600_000);
+    // A retired claim and a draft are not delivery claims.
+    writeFileSync(join(cosDir, `${COS_A}.delivery.123.reconciled.json`), '{"state":"uncertain"}', { mode: 0o600 });
+    writeFileSync(join(cosDir, `${COS_A}.json`), '{"id":"x"}', { mode: 0o600 });
+    writeFileSync(join(cosDir, 'reconcile.jsonl'), '{"at":"x"}\n', { mode: 0o600 });
+
+    const inbox = await read();
+    expect(inbox.sources['cos-delivery']).toEqual({ state: 'healthy', pending: 2 });
+    const items = inbox.items.filter(i => i.source === 'cos-delivery');
+    expect(items.map(i => i.id).sort()).toEqual([`cos-delivery:${COS_A}`, `cos-delivery:${COS_B}`].sort());
+    expect(items.find(i => i.id === `cos-delivery:${COS_A}`)!.kind).toBe('cos-delivery-uncertain');
+    expect(items.find(i => i.id === `cos-delivery:${COS_B}`)!.kind).toBe('cos-delivery-orphaned');
+    expect(items.find(i => i.id === `cos-delivery:${COS_B}`)!.since).toBe(new Date(now - 11 * 60_000).toISOString());
+  });
+
+  it('degrades on a damaged delivery file and reports missing/unavailable store states', async () => {
+    // Missing: no cos dir at all.
+    const missing = await read();
+    expect(missing.sources['cos-delivery']).toEqual({ state: 'missing', pending: 0 });
+
+    const cosDir = join(runsDir, 'cos');
+    mkdirSync(cosDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(cosDir, `${COS_A}.delivery.json`), 'not json at all\n', { mode: 0o600 });
+    writeFileSync(join(cosDir, `${COS_B}.delivery.json`), '{"state":"bogus"}', { mode: 0o600 });
+    writeFileSync(join(cosDir, `${COS_C}.delivery.json`), '{"state":"uncertain"}', { mode: 0o600 });
+    const degraded = await read();
+    expect(degraded.sources['cos-delivery']).toEqual({ state: 'degraded', pending: 1 });
+    expect(degraded.items.filter(i => i.source === 'cos-delivery').map(i => i.id)).toEqual([`cos-delivery:${COS_C}`]);
+
+    // Unavailable: the cos path is a regular file, not a directory.
+    rmSync(cosDir, { recursive: true });
+    writeFileSync(cosDir, 'x', { mode: 0o600 });
+    const unavailable = await read();
+    expect(unavailable.sources['cos-delivery']).toEqual({ state: 'unavailable', pending: null });
+    expect(unavailable.items.filter(i => i.source === 'cos-delivery')).toHaveLength(0);
   });
 });
 
