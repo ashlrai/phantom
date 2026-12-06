@@ -1594,6 +1594,7 @@
 /test/router-experiment-arms.test.ts @masonwyatt23
 /test/router-gateway.test.ts @masonwyatt23
 /test/router-hint-block-outcomes.test.ts @masonwyatt23
+/test/router-launch-cost-outcomes.test.ts @masonwyatt23
 /test/router-launch-failure-outcomes.test.ts @masonwyatt23
 /test/router-launch-posture-outcomes.test.ts @masonwyatt23
 /test/router-lint.test.ts @masonwyatt23

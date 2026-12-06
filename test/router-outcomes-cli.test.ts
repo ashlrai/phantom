@@ -317,10 +317,11 @@ describe('phm router outcomes', () => {
     const lines = routerOutcomeLines(report);
     expect(lines[0]).toContain('launch_cost=read');
     expect(lines).toContain('launch-cost coverage: retained tail only; launch_cost joins cover the newest bytes');
-    expect(lines[6]).toContain('launch_cost_status=measured');
-    expect(lines[6]).toContain('launch_peak_processes=4');
-    expect(lines[6]).toContain('launch_mean_cpu_pct=12.5');
-    expect(lines[6]).toContain('launch_peak_cpu_pct=40');
+    const outcomeLine = lines.find((l) => l.startsWith('A '))!;
+    expect(outcomeLine).toContain('launch_cost_status=measured');
+    expect(outcomeLine).toContain('launch_peak_processes=4');
+    expect(outcomeLine).toContain('launch_mean_cpu_pct=12.5');
+    expect(outcomeLine).toContain('launch_peak_cpu_pct=40');
 
     const h = harness(canned(read({ outcomes: [outcome('A')], launch_cost_state: 'unreadable' })));
     expect(await cmdRouterOutcomes(['--json'], h.readFn)).toBe(0);
