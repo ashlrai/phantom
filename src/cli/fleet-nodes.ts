@@ -30,7 +30,14 @@ export async function cmdFleetNodes(args: string[]): Promise<number> {
   if (json) console.log(JSON.stringify(snap));
   else {
     console.log(`Nodes (${snap.nodes.length}) · leader: ${snap.leaderId ?? 'none (no live lease)'} · source: ${snap.sourcePath} · observed: ${snap.observedAt ?? 'unknown'}`);
-    for (const n of snap.nodes) console.log(`${n.leader ? '★' : ' '} ${n.id}  ${n.role}  ${n.status}  heartbeat ${formatAge(n.heartbeatAgeMs)}  jobs ${n.liveJobs.length}  gh-auth ${n.ghAuth}  caps ${n.caps.join(',') || '-'}`);
+    for (const n of snap.nodes) {
+      // The gh verdict only decides anything where the node advertises the
+      // gh cap — the same gate `phm nodes` and `phm nodes doctor` apply — so
+      // a node that cannot take GitHub work does not read "gh-auth unknown"
+      // as a caveat it never claimed.
+      const gh = n.caps.includes('gh') ? `  gh-auth ${n.ghAuth}` : '';
+      console.log(`${n.leader ? '★' : ' '} ${n.id}  ${n.role}  ${n.status}  heartbeat ${formatAge(n.heartbeatAgeMs)}  jobs ${n.liveJobs.length}${gh}  caps ${n.caps.join(',') || '-'}`);
+    }
     if (snap.error) console.log(`! ${snap.error}`);
   }
   return snap.error ? 1 : 0;
