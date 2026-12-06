@@ -1310,7 +1310,37 @@ off as fact — and a read whose status or metrics source is not `healthy`
 roster and the finish/publish evidence feed only part of the fold
 (launch records are always scanned, and a degraded
 claimed/events/drop/switches/claudeLane source changes no row, only
-detail text); no item is Mason-blocking) — and each
+detail text); no item is Mason-blocking) — and the main-guardian's
+pending verdicts (the same `readFleetMainHealth` projection `phm fleet
+main-health`, the runs-history route and the Verse needs-you drawer
+share — [`main-health.ts`](../src/core/fleet/main-health.ts) — so this
+source and those surfaces can never disagree: until now a default
+branch the guardian found red with no live fix job — never tried, or
+retries exhausted into `retryHold` — a `MAIN_GUARDIAN_OFF` switch left
+on and a status table gone stale waited on a `phm fleet main-health`
+run an agent had to already know to make, the drawer being a web
+surface invisible to `phm comms inbox`, the MCP read and every CLI
+pending-work check; each verdict lists once under its own kind — high
+`main-red` per red repo whose `fixJobs` the read proves empty (the
+read already retires empty-finished attempts, so a listed row is a
+failure no live job is repairing; a red repo whose fix job is still
+open stays out — that job's own surfaces carry it), warn
+`main-guardian-off` for the switch file and warn `main-guardian-stale`
+for a status table past the 30-minute bound or with no parseable stamp,
+emitted only when the guardian is not off — the switch explains the
+silence; `since` is the repo's `checkedAt` or the table's `statusAt`,
+the read's own recorded times, null when unparseable — never a guessed
+clock — and `expiresAt` null: each waits for a fix, a switch flip or a
+guardian write, never a guessed deadline; no item is Mason-blocking and
+none cites a job — a listed red row has no live fix job by construction;
+item ids keep the verdict in the ref (`main-health:red:<repo>`,
+`main-health:guardian-off`, `main-health:guardian-stale`); the read's
+verdicts apply through the state — an unreadable status table with the
+off switch proven set `degraded` listing just the off item as a floor
+while the red set stays unknown, an unreadable table alone
+`unavailable` with pending null — unknown stays unknown, never an empty
+list passed off as fact — and a clean read `healthy` with the real
+count) — and each
 item carries `act` deep-link commands (`phm fleet
 needs-resolve`, `phm fleet teammate-texts --answered`, `phm fleet
 imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms thread`,
@@ -1337,7 +1367,7 @@ queue stuck`, `phm fleet unfed --json`, `phm queue`, `phm jobs stuck`,
 channel-health`, `phm channels slack status`, `phm imessage doctor`, `phm
 comms health --json`, `phm comms cycle`, `phm fleet queue-parked`, `phm
 fleet parked`, `phm fleet autopilot --once`, `phm fleet stuck-fixes`,
-`phm fleet main-health`, `phm fleet stranded`, `phm fleet held`, `phm fleet republish`,
+`phm fleet main-health`, `phm fleet main-red-age`, `phm fleet stranded`, `phm fleet held`, `phm fleet republish`,
 `phm fleet kept-worktrees`, `phm fleet stuck`, `phm queue lane`, `phm
 fleet worktrees`, `phm fleet dispatch-events`, `phm fleet
 apps-recovery-check`, `phm fleet apps-recovery-state`, `phm trail

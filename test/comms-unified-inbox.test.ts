@@ -16,7 +16,7 @@ import { appendDraft as appendCommsDraft, writeInbox as writeCommsInbox, type Co
 import { acquireCoordination } from '../src/core/agents/claim-store.js';
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
-import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
+import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
 import type { NeedsYouItem } from '../src/core/verse/workbench-types.js';
 import { writeSubagentRecord } from '../src/core/subagent/spawn.js';
 import type { ParkedGroup, ParkedMetDep, ParkedUnmetDep } from '../src/core/fleet/runs-parked-queue.js';
@@ -26,6 +26,7 @@ import type { StrandedBranch } from '../src/core/fleet/stranded-branches.js';
 import type { StuckJob as RunningStuckJob } from '../src/core/fleet/running-stuck.js';
 import type { StuckJob as DispatchStuckJob } from '../src/core/fleet/stuck-jobs.js';
 import type { NotRunningRow } from '../src/core/fleet/fleet-held.js';
+import type { FleetMainHealthRepo } from '../src/core/fleet/main-health.js';
 import type { JobControlLedgerRow } from '../src/core/fleet/job-control-types.js';
 import type { ProposalApprovalItem, Section, TeamApprovalItem } from '../src/core/approvals/surface.js';
 import type { SeatHandoff, SeatHandoffPlanEntry, SeatHandoffsPlan } from '../src/core/bots/seats.js';
@@ -133,6 +134,14 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
   // tests see a stable source line; the fleet-held describe block below
   // exercises injected reads plus the real runs-dir state.
   readFleetHeld: async () => ({ state: 'missing' as const, rows: [] }),
+  // The main-health read resolves the guardian status table, the off
+  // switch and the jobs-ledger fold under this file's temp runsDir —
+  // absent files would report unavailable. Pin a verified-clean read so
+  // generic tests see a stable source line; the main-health describe
+  // block below exercises injected reads plus the real status file.
+  readMainHealth: async () => ({ v: 1 as const, generatedAt: new Date(now).toISOString(),
+    source: 'ok' as const, statusAt: new Date(now).toISOString(), stale: false,
+    guardianOff: false, red: 0, repos: [] }),
   ...extra,
 });
 
@@ -215,6 +224,7 @@ describe('readUnifiedInbox sources', () => {
         proposals: { state: 'healthy', pending: 0 },
         forum: { state: 'missing', pending: 0 },
         'fleet-live': { state: 'healthy', pending: 0 },
+        'main-health': { state: 'healthy', pending: 0 },
       },
     });
   });
@@ -7463,6 +7473,181 @@ describe('readUnifiedInbox fleet held', () => {
     const byJob = await readHeld(pending, { filter: { job: 'RQ-HELD-1' } });
     expect(byJob.items.filter(i => i.source === 'fleet-held').map(i => i.id))
       .toEqual(['fleet-held:held-launch:RQ-HELD-1']);
+  });
+});
+
+describe('readUnifiedInbox main health', () => {
+  const healthRepo = (over: Partial<FleetMainHealthRepo> = {}): FleetMainHealthRepo => ({
+    repo: 'phantom', branch: 'master', sha: '0860bdbb8c', state: 'red',
+    checkedAt: new Date(now - 30 * 60_000).toISOString(),
+    failingCheck: 'npm run typecheck', fixJobs: [], emptyAttempts: 0,
+    retryHold: false, nightlyRed: null, ...over,
+  });
+  const healthRead = (over: Partial<MainHealthSourceRead> = {}): MainHealthSourceRead => ({
+    v: 1, generatedAt: new Date(now).toISOString(), source: 'ok',
+    statusAt: new Date(now - 60_000).toISOString(), stale: false,
+    guardianOff: false, red: 0, repos: [], ...over,
+  });
+  const readHealth = (s: MainHealthSourceRead, extra: Partial<UnifiedInboxOptions> = {}) =>
+    read({ readMainHealth: async () => s, ...extra });
+
+  it('lists red repos with no live fix job under main-red, high and now', async () => {
+    const inbox = await readHealth(healthRead({
+      red: 2,
+      repos: [
+        healthRepo(),
+        healthRepo({ repo: 'locus', branch: 'main', sha: 'abcdef1234',
+          failingCheck: 'cargo test', checkedAt: new Date(now - 20 * 60_000).toISOString(),
+          nightlyRed: 'nightly-red', retryHold: true, emptyAttempts: 2 }),
+        // A red repo whose fix job is still open stays out — that job's
+        // own surfaces carry it.
+        healthRepo({ repo: 'ashlr-md', branch: 'main', fixJobs: ['FIXUP-MAIN-ashlr-md-1'], emptyAttempts: 1 }),
+        healthRepo({ repo: 'lexicon', branch: 'main', state: 'green', failingCheck: null }),
+      ],
+    }));
+    expect(inbox.sources['main-health']).toEqual({ state: 'healthy', pending: 2 });
+    const items = inbox.items.filter(i => i.source === 'main-health');
+    expect(items).toHaveLength(2);
+
+    const phantom = items.find(i => i.id === 'main-health:red:phantom')!;
+    expect(phantom).toMatchObject({
+      kind: 'main-red', severity: 'high', blocking: false, priority: 'now',
+      title: 'phantom master is red — no fix job',
+      since: new Date(now - 30 * 60_000).toISOString(), expiresAt: null,
+      act: ['phm fleet main-health', 'phm fleet main-red-age'],
+    });
+    expect(phantom.detail).toContain('npm run typecheck');
+    expect(phantom.detail).toContain('sha 0860bdb');
+    expect(phantom.jobIds).toBeUndefined();
+
+    const locus = items.find(i => i.id === 'main-health:red:locus')!;
+    expect(locus).toMatchObject({
+      kind: 'main-red', severity: 'high', priority: 'now',
+      title: 'locus main is red — fix retries exhausted',
+      since: new Date(now - 20 * 60_000).toISOString(),
+    });
+    expect(locus.detail).toContain('cargo test');
+    expect(locus.detail).toContain('nightly nightly-red');
+    expect(locus.detail).toContain('2 empty fix attempts');
+  });
+
+  it('lists the guardian-off and guardian-stale verdicts, off suppressing stale', async () => {
+    const off = await readHealth(healthRead({ guardianOff: true, stale: true, statusAt: null }));
+    const offItems = off.items.filter(i => i.source === 'main-health');
+    expect(offItems).toHaveLength(1);
+    expect(offItems[0]).toMatchObject({
+      id: 'main-health:guardian-off', kind: 'main-guardian-off',
+      severity: 'warn', blocking: false, priority: 'today',
+      title: 'Main guardian switched off (MAIN_GUARDIAN_OFF)',
+      since: null, expiresAt: null,
+      act: ['phm fleet main-health'],
+    });
+    expect(offItems[0]!.detail).toContain('MAIN_GUARDIAN_OFF');
+    expect(off.sources['main-health']).toEqual({ state: 'healthy', pending: 1 });
+
+    const stale = await readHealth(healthRead({ stale: true }));
+    const staleItem = stale.items.find(i => i.id === 'main-health:guardian-stale')!;
+    expect(staleItem).toMatchObject({
+      kind: 'main-guardian-stale', severity: 'warn', priority: 'today',
+      title: 'Main guardian status is stale',
+      since: new Date(now - 60_000).toISOString(),
+      act: ['phm fleet main-health'],
+    });
+    expect(staleItem.detail).toContain('30-minute');
+
+    const noStamp = await readHealth(healthRead({ stale: true, statusAt: null }));
+    expect(noStamp.items.find(i => i.id === 'main-health:guardian-stale')).toMatchObject({
+      title: 'Main guardian status has no parseable stamp', since: null,
+    });
+  });
+
+  it('maps the read state honestly: unavailable hides rows, a proven off switch degrades to a floor', async () => {
+    // Rows in an unavailable read are unproven — they never list.
+    const unavailable = await readHealth(healthRead({
+      source: 'unavailable', statusAt: null, stale: true, red: 0,
+      repos: [healthRepo()],
+    }));
+    expect(unavailable.sources['main-health']).toEqual({ state: 'unavailable', pending: null });
+    expect(unavailable.items.filter(i => i.source === 'main-health')).toHaveLength(0);
+
+    // The off switch is proven independently of the status table — the
+    // one known verdict still lists, the red set staying unknown.
+    const degraded = await readHealth(healthRead({
+      source: 'unavailable', statusAt: null, stale: true, guardianOff: true,
+      red: 0, repos: [healthRepo()],
+    }));
+    expect(degraded.sources['main-health']).toEqual({ state: 'degraded', pending: 1 });
+    const item = degraded.items.find(i => i.source === 'main-health')!;
+    expect(item.id).toBe('main-health:guardian-off');
+    expect(item.detail).toContain('status table unreadable');
+
+    const throwing = await read({ readMainHealth: async () => { throw new Error('health boom'); } });
+    expect(throwing.sources['main-health']).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'main-health')).toHaveLength(0);
+  });
+
+  it('narrows under --source, --kind and --id like every other source', async () => {
+    const pending = healthRead({ red: 1, guardianOff: true, repos: [healthRepo()] });
+    const bySource = await readHealth(pending, { filter: { source: 'main-health' } });
+    expect(bySource.items).toHaveLength(2);
+    expect(bySource.items.every(i => i.source === 'main-health')).toBe(true);
+    const byKind = await readHealth(pending, { filter: { kind: 'main-red' } });
+    expect(byKind.items.map(i => i.id)).toEqual(['main-health:red:phantom']);
+    expect(byKind.sources['main-health']).toEqual({ state: 'healthy', pending: 2 });
+    const byId = await readHealth(pending, { filter: { id: 'main-health:guardian-off' } });
+    expect(byId.items.map(i => i.id)).toEqual(['main-health:guardian-off']);
+  });
+
+  it('reads the real status table: red rows, the empty-attempt fold and the off switch', async () => {
+    // The status table stamps local wall time; checkedAt comes back as
+    // the same instant in offset-ISO form.
+    const stamp = (ms: number) => {
+      const d = new Date(ms);
+      const p = (n: number) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    };
+    const iso = (ms: number) => new Date(ms).toISOString();
+    mkdirSync(join(runsDir, 'supervisor'), { recursive: true });
+    mkdirSync(join(runsDir, 'metrics'), { recursive: true });
+    writeFileSync(join(runsDir, 'supervisor', 'status-main-guardian.md'), `# Main guardian status (${stamp(now - 60_000)} ET)
+
+| repo | branch | last SHA checked | state | checked | failing check | open fix jobs | nightly CI red |
+|---|---|---|---|---|---|---|---|
+| phantom | master | 0860bdbb8c | red | ${stamp(now - 30 * 60_000)} | npm run typecheck | FIXUP-MAIN-phantom-a1f |  |
+| locus | main | abcdef1234 | red | ${stamp(now - 20 * 60_000)} | cargo test |  | nightly-red |
+| ashlr-md | main | 6e97fd8537 | green | ${stamp(now - 10 * 60_000)} |  |  |  |
+`, { mode: 0o600 });
+    // The fix job's two empty finishes retire it: phantom's red has no
+    // live repair, so retryHold holds further automatic attempts.
+    writeFileSync(join(runsDir, 'metrics', 'jobs.jsonl'), [
+      JSON.stringify({ job: 'FIXUP-MAIN-phantom-a1f', event: 'launch', ts: iso(now - 50 * 60_000) }),
+      JSON.stringify({ job: 'FIXUP-MAIN-phantom-a1f', event: 'finish', ts: iso(now - 40 * 60_000), empty: true }),
+      JSON.stringify({ job: 'FIXUP-MAIN-phantom-a1f', event: 'finish', ts: iso(now - 35 * 60_000), empty: true }),
+    ].join('\n') + '\n', { mode: 0o600 });
+
+    const inbox = await read({ readMainHealth: undefined });
+    expect(inbox.sources['main-health']).toEqual({ state: 'healthy', pending: 2 });
+    const items = inbox.items.filter(i => i.source === 'main-health');
+    expect(items.map(i => i.id).sort()).toEqual(['main-health:red:locus', 'main-health:red:phantom']);
+    const phantom = items.find(i => i.id === 'main-health:red:phantom')!;
+    expect(phantom).toMatchObject({
+      kind: 'main-red', severity: 'high', priority: 'now',
+      title: 'phantom master is red — fix retries exhausted',
+    });
+    expect(phantom.detail).toContain('2 empty fix attempts');
+    expect(Date.parse(phantom.since!)).toBe(now - 30 * 60_000);
+    const locus = items.find(i => i.id === 'main-health:red:locus')!;
+    expect(locus).toMatchObject({ title: 'locus main is red — no fix job' });
+    expect(locus.detail).toContain('nightly nightly-red');
+    expect(Date.parse(locus.since!)).toBe(now - 20 * 60_000);
+
+    // The off switch adds its verdict beside the red rows.
+    mkdirSync(join(runsDir, 'queue'), { recursive: true });
+    writeFileSync(join(runsDir, 'queue', 'MAIN_GUARDIAN_OFF'), '', { mode: 0o600 });
+    const off = await read({ readMainHealth: undefined });
+    expect(off.sources['main-health']).toEqual({ state: 'healthy', pending: 3 });
+    expect(off.items.filter(i => i.source === 'main-health').map(i => i.id).sort())
+      .toEqual(['main-health:guardian-off', 'main-health:red:locus', 'main-health:red:phantom']);
   });
 });
 

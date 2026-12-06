@@ -52,7 +52,12 @@ launches the launcher held, paused, refused or skipped, launches
 quiet past the finish bound, finishes that never produced a publish
 record and lanes at target with nothing running or queued (the same
 fleetNotRunning fold phm fleet held, the fleet API runs view and the
-desktop share) —
+desktop share) — and the main-guardian's pending verdicts — default
+branches found red with no live fix job (never tried, or retries
+exhausted into a hold), a MAIN_GUARDIAN_OFF switch left on and a status
+table gone stale (the same readFleetMainHealth projection phm fleet
+main-health, the runs-history route and the Verse needs-you drawer
+share) —
 one prioritized list whose
 items carry the deep-link commands that act on them. The bare view's --source keeps
 one source's items, --kind one item kind — the item's own classification,

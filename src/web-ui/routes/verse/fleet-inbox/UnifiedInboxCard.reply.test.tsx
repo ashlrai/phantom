@@ -11,7 +11,7 @@ const needsYou = { ...base, id: 'needs-you:n-1', source: 'needs-you', kind: 'nee
 const healthy = { state: 'healthy', pending: 0 };
 const inbox = () => Response.json({
   schema: 'comms.unified-inbox.v1', generatedAt: new Date().toISOString(), total: 2, omitted: 0,
-  sources: { 'needs-you': healthy, imessage: healthy, 'imessage-patches': healthy, drafts: healthy, bus: healthy }, items: [teammate, needsYou],
+  sources: { 'needs-you': healthy, imessage: healthy, 'imessage-patches': healthy, drafts: healthy, bus: healthy, 'main-health': healthy }, items: [teammate, needsYou],
 });
 
 function stub(replyStatus: number, replyBody: unknown) {

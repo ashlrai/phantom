@@ -1296,6 +1296,46 @@
  *               Mason-blocking. Act: `phm fleet held`, plus `phm queue`
  *               for an idle lane, `phm job show <id>` for a silent
  *               launch and `phm fleet republish` for a missing publish.
+ *   main-health the main-guardian status table's pending verdicts — the
+ *               same `readFleetMainHealth` projection `phm fleet
+ *               main-health`, the runs-history route and the Verse
+ *               needs-you drawer share, so this source and those
+ *               surfaces can never disagree. Until now a default branch
+ *               the guardian found red with no live fix job (never
+ *               tried, or retries exhausted into `retryHold`), a
+ *               `MAIN_GUARDIAN_OFF` switch left on, and a status table
+ *               gone stale waited on a `phm fleet main-health` run an
+ *               agent had to already know to make — the drawer is a
+ *               web surface, invisible to `phm comms inbox`, the MCP
+ *               read and every CLI pending-work check. Each verdict
+ *               lists once under its own kind — high `main-red` per red
+ *               repo with `fixJobs` empty (the read already retires
+ *               empty-finished attempts, so a listed row is a failure
+ *               no live job is repairing; a red repo whose fix job is
+ *               still open stays out — that job's own surfaces carry
+ *               it), warn `main-guardian-off` for the switch file, warn
+ *               `main-guardian-stale` for a status table past the
+ *               30-minute bound or with no parseable stamp (emitted
+ *               only when the guardian is not off — the switch explains
+ *               the silence). `since` is the repo's `checkedAt` or the
+ *               table's `statusAt` — the read's own recorded times, null
+ *               when unparseable, never a guessed clock; `expiresAt`
+ *               stays null: each waits for a fix, a switch flip or a
+ *               guardian write, never a guessed deadline. No item is
+ *               Mason-blocking and none cites a job — a listed red row
+ *               has no live fix job by construction. Item ids keep the
+ *               verdict in the ref (`main-health:red:<repo>`,
+ *               `main-health:guardian-off`, `main-health:guardian-stale`)
+ *               because one repo row and the two guardian verdicts are
+ *               distinct pending facts. The read's own verdicts apply
+ *               through the state: an unreadable status table with the
+ *               off switch proven set reports 'degraded' listing just
+ *               the off item — a floor, since the red set is then
+ *               unknown — an unreadable table alone 'unavailable' with
+ *               `pending` null (unknown stays unknown, never an empty
+ *               list passed off as fact), and a clean read 'healthy'
+ *               with a real count. Act: `phm fleet main-health`, plus
+ *               `phm fleet main-red-age` for a red repo's age detail.
  *
  * Ordering is the same deterministic contract the Needs-you surfaces use
  * (decide/needs-you.ts): severity band first, then the pure priority
@@ -1391,6 +1431,7 @@ import type { StuckJob as DispatchStuckJob } from '../fleet/stuck-jobs.js';
 import { isDependencyParkedReason, readFleetQueue, type FleetQueueV1, type ParkedGroup, type ParkedMetDep, type ParkedUnmetDep } from '../fleet/runs-parked-queue.js';
 import { readFleetRunsDirState, type FleetRunsDirState } from '../fleet/runs-dir-state.js';
 import type { NotRunningRow } from '../fleet/fleet-held.js';
+import { readFleetMainHealth, type FleetMainHealthV1 } from '../fleet/main-health.js';
 import { readChannelHealth } from '../fleet/channel-health.js';
 import { readTelegramHealth, telegramEnabled } from '../integrations/telegram.js';
 import { readAppsRecoveryInvocations } from '../fleet/apps-recovery-invocations.js';
@@ -1431,7 +1472,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked',
   'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
-  'job-control', 'fleet-live', 'fleet-held',
+  'job-control', 'fleet-live', 'fleet-held', 'main-health',
 ] as const;
 export type UnifiedInboxSource = (typeof UNIFIED_INBOX_SOURCES)[number];
 export const isUnifiedInboxSource = (value: string): value is UnifiedInboxSource =>
@@ -1453,7 +1494,8 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * classes, the `queue-parked` source into its dependency-gate
  * waiting/stale split plus one `parked-group` item per non-dependency
  * parked reason and lane, the `fleet-held` source into the fold's four
- * not-running classes, and `forum-mention` is shared by two sources —
+ * not-running classes, the `main-health` source into its red-main,
+ * guardian-off and guardian-stale verdicts, and `forum-mention` is shared by two sources —
  * the `bus` source's live `forum.mention` wake and the `forum` source's
  * durable unanswered-mention post — so `kind` is the finer classification
  * `--kind` filters on. */
@@ -1478,6 +1520,7 @@ export const UNIFIED_INBOX_KINDS = [
   'trail-claim', 'job-control-request',
   'owner-hold', 'quarantine', 'revert', 'owner-lane-pr',
   'held-launch', 'idle-lane', 'launched-no-finish', 'finished-no-publish',
+  'main-red', 'main-guardian-off', 'main-guardian-stale',
 ] as const;
 export type UnifiedInboxKind = (typeof UNIFIED_INBOX_KINDS)[number];
 export const isUnifiedInboxKind = (value: string): value is UnifiedInboxKind =>
@@ -1813,6 +1856,17 @@ export interface FleetHeldSourceRead {
   rows: readonly NotRunningRow[];
 }
 
+/** The resolved main-health read: `readFleetMainHealth`'s own
+ * `fleet.main-health.v1` projection — the identical status-table parse,
+ * off-switch stat and jobs-ledger empty-attempt fold `phm fleet
+ * main-health`, the runs-history route and the Verse needs-you drawer
+ * share. `source` 'unavailable' means the status table itself could not
+ * be read: the red/stale verdicts are then unknown (never an empty list
+ * passed off as fact), while `guardianOff` is still proven — the switch
+ * stat is independent — so the item builder alone decides what a
+ * partially-known read may list. */
+export type MainHealthSourceRead = FleetMainHealthV1;
+
 /** The resolved shared-board read: `BusBoard.pendingAll`'s fleet-wide digest
  * when the store could be read — 'missing' is a verified-empty board (no
  * `state.json` ever written), 'unavailable' an unreadable one, never an
@@ -2066,6 +2120,12 @@ export interface UnifiedInboxOptions {
    * held`, the fleet API's runs view and the desktop share, so the
    * surfaces can never disagree. */
   readFleetHeld?: (options: { runsDir?: string; now?: () => number }) => Promise<FleetHeldSourceRead>;
+  /** Main-health seam; default reads `readFleetMainHealth` on the shared
+   * runs dir — the same status-table parse, off-switch stat and
+   * jobs-ledger fold `phm fleet main-health`, the runs-history route and
+   * the Verse needs-you drawer share, so the surfaces can never
+   * disagree. */
+  readMainHealth?: (options: { runsDir?: string; now?: () => number }) => Promise<MainHealthSourceRead>;
   /** Channel-health seam; default reads `readChannelHealth` — the same
    * slack/imessage bridge projection `phm fleet channel-health` and
    * `phm channels` serve. */
@@ -6298,6 +6358,112 @@ async function readFleetHeldSource(options: { runsDir?: string; now?: () => numb
   return { state: partial ? 'degraded' : 'healthy', rows: state.notRunning ?? [] };
 }
 
+/** The guardian-off verdict as an inbox item — shared by the healthy read
+ * (switch set, status table readable) and the degraded read (switch set,
+ * status table unreadable, `suffix` says so). `since` stays null: the
+ * switch file's set time is not recorded anywhere the read can prove, so
+ * the item's age is unknown rather than guessed. */
+function mainGuardianOffItem(suffix: string): Omit<UnifiedInboxItem, 'priority'> {
+  return {
+    id: 'main-health:guardian-off',
+    source: 'main-health',
+    kind: 'main-guardian-off',
+    severity: 'warn',
+    blocking: false,
+    title: oneLine('Main guardian switched off (MAIN_GUARDIAN_OFF)', TITLE_MAX),
+    detail: oneLine(`queue/MAIN_GUARDIAN_OFF is present — red default branches are not being fixed${suffix}`, DETAIL_MAX) || null,
+    since: null,
+    expiresAt: null,
+    act: ['phm fleet main-health'],
+  };
+}
+
+/** The stale-status verdict as an inbox item — `statusAt` is the table's
+ * own last-write stamp, so it is also the item's `since` (null when the
+ * stamp never parsed — the "no status file" case the drawer names). */
+function mainGuardianStaleItem(statusAt: string | null): Omit<UnifiedInboxItem, 'priority'> {
+  const since = statusAt !== null && !Number.isNaN(Date.parse(statusAt)) ? statusAt : null;
+  return {
+    id: 'main-health:guardian-stale',
+    source: 'main-health',
+    kind: 'main-guardian-stale',
+    severity: 'warn',
+    blocking: false,
+    title: oneLine(statusAt === null
+      ? 'Main guardian status has no parseable stamp'
+      : 'Main guardian status is stale', TITLE_MAX),
+    detail: oneLine(`The status table's last write is ${statusAt ?? 'unknown'} — past the 30-minute bound red mains may be going unseen`, DETAIL_MAX) || null,
+    since,
+    expiresAt: null,
+    act: ['phm fleet main-health'],
+  };
+}
+
+/**
+ * The main-health source: `readFleetMainHealth`'s verdicts mapped onto
+ * the unified source states — the same rows the `phm fleet main-health`
+ * table, the runs-history route and the Verse needs-you drawer print, so
+ * an agent checking "what needs attention" finally sees a red default
+ * branch no fix job is repairing, a switched-off guardian or a stale
+ * status table without already knowing the fleet command to run. A red
+ * repo lists only while `fixJobs` is empty — the read already retires
+ * empty-finished attempts into `emptyAttempts`/`retryHold`, so a listed
+ * row is a failure no live job is repairing and a red repo whose fix is
+ * still open stays out (that job's own surfaces carry it); `retryHold`
+ * rows title as exhausted retries since further automatic attempts are
+ * held. The guardian verdicts mirror the drawer's own fold: off lists
+ * once, and stale lists only when the guardian is not off — the switch
+ * explains the silence. `since` is each row's own recorded time
+ * (`checkedAt`, `statusAt`), null when unparseable — never a guessed
+ * clock — and `expiresAt` stays null: each waits for a fix, a switch
+ * flip or a guardian write. The read's state maps through: an
+ * unreadable status table with the off switch proven set is 'degraded'
+ * listing just the off item — `pending` counts that one proven row as a
+ * floor while the red set stays unknown — an unreadable table alone is
+ * 'unavailable' with pending null, and a clean read is 'healthy' with
+ * the real count.
+ */
+async function mainHealthItems(read: NonNullable<UnifiedInboxOptions['readMainHealth']>,
+  options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let result: MainHealthSourceRead;
+  try { result = await read({ runsDir: dir, now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.source === 'unavailable') {
+    if (!result.guardianOff) return { report: { state: 'unavailable', pending: null }, items: [] };
+    return { report: { state: 'degraded', pending: 1 }, items: [mainGuardianOffItem(' · status table unreadable')] };
+  }
+  const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
+  for (const repo of result.repos) {
+    if (repo.state !== 'red' || repo.fixJobs.length > 0) continue;
+    const since = repo.checkedAt !== null && !Number.isNaN(Date.parse(repo.checkedAt)) ? repo.checkedAt : null;
+    const detail = [
+      repo.failingCheck ?? 'unknown check',
+      `sha ${repo.sha === null ? 'unknown' : repo.sha.slice(0, 7)}`,
+      `checked ${repo.checkedAt ?? 'unknown'}`,
+      ...(repo.nightlyRed === null ? [] : [`nightly ${repo.nightlyRed}`]),
+      ...(repo.retryHold ? [`${repo.emptyAttempts} empty fix attempts — retries held`] : []),
+    ].join(' · ');
+    items.push({
+      id: `main-health:red:${repo.repo}`,
+      source: 'main-health',
+      kind: 'main-red',
+      severity: 'high',
+      blocking: false,
+      title: oneLine(repo.retryHold
+        ? `${repo.repo} ${repo.branch} is red — fix retries exhausted`
+        : `${repo.repo} ${repo.branch} is red — no fix job`, TITLE_MAX),
+      detail: oneLine(detail, DETAIL_MAX) || null,
+      since,
+      expiresAt: null,
+      act: ['phm fleet main-health', 'phm fleet main-red-age'],
+    });
+  }
+  if (result.guardianOff) items.push(mainGuardianOffItem(''));
+  else if (result.stale) items.push(mainGuardianStaleItem(result.statusAt));
+  return { report: { state: 'healthy', pending: pendingCount('healthy', items.length) }, items };
+}
+
 /** The freshness bound a live invocation's verdict is judged against — the
  * same 30-minute `maxAgeMs` `phm fleet apps-recovery-check` callers and the
  * operator glance pass by convention: older than this with no terminal
@@ -7275,6 +7441,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const jobControl = await jobControlItems(options.readJobControl ?? readJobControlSource, options);
   const fleetLive = await fleetLiveItems(options.readFleetLive ?? readFleetLiveSource, options);
   const fleetHeld = await fleetHeldItems(options.readFleetHeld ?? readFleetHeldSource, options);
+  const mainHealth = await mainHealthItems(options.readMainHealth ?? readFleetMainHealth, options);
 
   const sources: UnifiedInbox['sources'] = {
     'needs-you': needs.report,
@@ -7332,8 +7499,9 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'job-control': jobControl.report,
     'fleet-live': fleetLive.report,
     'fleet-held': fleetHeld.report,
+    'main-health': mainHealth.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };
