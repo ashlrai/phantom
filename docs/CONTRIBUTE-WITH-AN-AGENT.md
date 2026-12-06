@@ -713,7 +713,8 @@ and names the scoped `git config --global --add safe.directory
 `tree` (whether the checkout's working tree carries the `src/`,
 `test/`, `scripts/`, `docs/`, `site/` and `queue/` directories plus the
 root files the documented commands cannot run without —
-`package.json`, `package-lock.json`, `tsconfig.json`,
+`package.json`, `package-lock.json`, `pnpm-lock.yaml`,
+`pnpm-workspace.yaml`, `tsconfig.json`,
 `vitest.config.ts`, `vitest.config.mock-compat.ts`,
 `eslint.config.js` and `.mcp.json` —
 the layer `checkout.deps` sits above, since a sparse or partial clone

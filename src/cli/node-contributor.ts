@@ -955,7 +955,13 @@ const TREE_REQUIRED_DIRS = ['src', 'test', 'scripts', 'docs', 'site', 'queue'] a
  *  without — the entries a directory check cannot see. `package.json` is
  *  every npm script's manifest and doc-facts' npm-script read;
  *  `package-lock.json` is `npm ci`'s hard requirement — it refuses
- *  outright without one; `tsconfig.json` is the backend typecheck leg
+ *  outright without one; `pnpm-lock.yaml` and `pnpm-workspace.yaml` are
+ *  `npm run install:worktree`'s pair — the documented install for
+ *  parallel trusted worktrees runs `pnpm install --frozen-lockfile`,
+ *  which refuses without the lockfile and fails
+ *  ERR_PNPM_LOCKFILE_CONFIG_MISMATCH when pnpm-workspace.yaml — the
+ *  manifest carrying the `overrides` the lockfile records — is absent;
+ *  `tsconfig.json` is the backend typecheck leg
  *  verify-changed runs on every src/-touching diff (and `npm run
  *  build`/`typecheck`); `vitest.config.ts` is `npm test`'s lane and
  *  hermetic-HOME setup — without it vitest runs the suites against the
@@ -963,11 +969,11 @@ const TREE_REQUIRED_DIRS = ['src', 'test', 'scripts', 'docs', 'site', 'queue'] a
  *  setupFiles entry, so its absence fails the config load itself;
  *  `eslint.config.js` is the flat config the eslint leg needs — ESLint
  *  refuses to run without one; `.mcp.json` is doc-facts' companion-server
- *  read on the same diffs. A full clone always carries all seven; non-cone
+ *  read on the same diffs. A full clone always carries all nine; non-cone
  *  sparse patterns and partial copies can drop a root file while keeping
  *  every directory, so each takes the same missing-entry verdict the
  *  directories do. */
-const TREE_REQUIRED_FILES = ['package.json', 'package-lock.json', 'tsconfig.json', 'vitest.config.ts', 'vitest.config.mock-compat.ts', 'eslint.config.js', '.mcp.json'] as const;
+const TREE_REQUIRED_FILES = ['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'vitest.config.ts', 'vitest.config.mock-compat.ts', 'eslint.config.js', '.mcp.json'] as const;
 
 const TREE_ENTRY_LIST = [...TREE_REQUIRED_DIRS.map((dir) => `${dir}/`), ...TREE_REQUIRED_FILES].join(', ');
 
