@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { DriveNodes, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
 import { emptyState, isHostStats, isNodeCapacity, type HostStats } from '../src/core/drive/nodes/state.js';
 import type { NodeCapacity } from '../src/core/drive/nodes/capacity.js';
+import type { LocalLaneProbeDeps } from '../src/core/drive/nodes/local-model-caps.js';
 import { cmdNodeFleet, rejoinStandaloneSession } from '../src/cli/node-fleet.js';
 import type { NodeBeatWatchDeps } from '../src/cli/node-beat-watch.js';
 
@@ -300,5 +301,61 @@ describe('phm node join --watch', () => {
     expect(envelopes.some(e => e.watch?.rejoined)).toBe(false);
     expect(envelopes.at(-1)).toMatchObject({ command: 'beat', error: { code: 'session-expired' } });
     expect(store.state.nodes).toEqual([]);
+  });
+
+  it('the session-expired rejoin refreshes local-model caps like a manual join', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'join-watch-lanes-'));
+    try {
+      const configPath = join(dir, 'local-lanes.json');
+      writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, enabled: true }));
+      const GiB = 1024 ** 3;
+      const store = new MemoryStore();
+      // Both records carry the 16 GB plan's local caps as join-time state —
+      // the advertisement a rejoin must refresh, not restore verbatim.
+      const setup = new DriveNodes(store, { now: () => 1_000 });
+      setup.join('shrank', { owners: ['acme'], caps: ['build', 'omlx', 'omlx-work'] });
+      setup.join('disabled', { owners: ['acme'], caps: ['build', 'omlx', 'omlx-work'] });
+      const deps = { store, now: () => 41_000, phmVersion: () => '9.9.9',
+        localLanes: { configPath, totalBytes: () => 8 * GiB, platform: 'darwin', arch: 'arm64',
+          headroom: () => ({ freePercent: 60, swapGb: 0, pressureLevel: 1 as const }) } satisfies LocalLaneProbeDeps };
+      const capsOf = (id: string) => store.state.nodes.find(n => n.nodeId === id)!.caps ?? [];
+      // 'differs': the plan now fits only omlx on 8 GB — the stale omlx-work
+      // tier must not ride the rejoin forward into jobs it cannot serve.
+      expect(await rejoinStandaloneSession('shrank', deps)).not.toBeNull();
+      expect(new Set(capsOf('shrank'))).toEqual(new Set(['build', 'omlx', 'phm-9.9.9']));
+      // 'stale': a disabled config produces no local caps at all — every
+      // omlx-* advertisement drops, the same refresh `phm node lanes` names.
+      writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, enabled: false }));
+      expect(await rejoinStandaloneSession('disabled', deps)).not.toBeNull();
+      expect(new Set(capsOf('disabled'))).toEqual(new Set(['build', 'phm-9.9.9']));
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('the session-expired rejoin keeps local caps through a transient hold or a failed probe', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'join-watch-lanes-keep-'));
+    try {
+      const configPath = join(dir, 'local-lanes.json');
+      writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, enabled: true }));
+      const GiB = 1024 ** 3;
+      const store = new MemoryStore();
+      const setup = new DriveNodes(store, { now: () => 1_000 });
+      setup.join('pressured', { owners: ['acme'], caps: ['build', 'omlx', 'omlx-work'] });
+      setup.join('unreadable', { owners: ['acme'], caps: ['build', 'omlx', 'omlx-work'] });
+      const localLanes: LocalLaneProbeDeps = { configPath, totalBytes: () => 16 * GiB,
+        platform: 'darwin', arch: 'arm64',
+        headroom: () => ({ freePercent: 60, swapGb: 0, pressureLevel: 4 }) };
+      const deps = { store, now: () => 41_000, phmVersion: () => '9.9.9', localLanes };
+      const capsOf = (id: string) => store.state.nodes.find(n => n.nodeId === id)!.caps ?? [];
+      const kept = new Set(['build', 'omlx', 'omlx-work', 'phm-9.9.9']);
+      // Memory pressure is the transient hold localLaneNodeState keeps caps
+      // through: the plan cannot disprove the advertised set, so it rides
+      // forward like a live record's does instead of stranding the lane.
+      expect(await rejoinStandaloneSession('pressured', deps)).not.toBeNull();
+      expect(new Set(capsOf('pressured'))).toEqual(kept);
+      // A probe that cannot run is the same unknown — never a strip reason.
+      localLanes.headroom = () => { throw new Error('sysctl unavailable'); };
+      expect(await rejoinStandaloneSession('unreadable', deps)).not.toBeNull();
+      expect(new Set(capsOf('unreadable'))).toEqual(kept);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

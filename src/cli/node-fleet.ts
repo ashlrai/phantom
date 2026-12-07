@@ -15,7 +15,7 @@ import { isVersionCap, type SelfUpdatePlan } from '../core/drive/nodes/phm-versi
 import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND, contributorDisk, contributorMemory, contributorProviderSignIn, type ContributorDisk, type ContributorMemory } from '../core/drive/nodes/contributor.js';
 import type { HostHeadroom } from '../core/run/host-headroom.js';
 import { allocatableMemoryHeadroom } from '../core/drive/nodes/capacity.js';
-import type { LocalLaneJoinReport, LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
+import type { LocalLaneJoinReport, LocalLaneProbe, LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import { embeddedTaskFromText, nodeTaskArgs } from '../core/drive/nodes/task.js';
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
@@ -1268,18 +1268,22 @@ async function standaloneNodesStore(deps: NodeFleetDeps): Promise<NodesStore> {
  * `laneReport` is what the reply says once local-lanes.json exists — the
  * advertised model/slots or the held reason — null when there is nothing to
  * say (absent or disabled config, failed probe). */
-async function standaloneJoinCaps(requested: readonly string[], deps: NodeFleetDeps): Promise<{ caps: string[]; laneError: string | null; laneInit: string | null; laneReport: LocalLaneJoinReport | null }> {
+async function standaloneJoinCaps(requested: readonly string[], deps: NodeFleetDeps,
+  laneProbe?: LocalLaneProbe | null): Promise<{ caps: string[]; laneError: string | null; laneInit: string | null; laneReport: LocalLaneJoinReport | null }> {
   const [{ localPhmVersion, versionCap, versionFromCaps }, { probeLocalLanePlan, localLaneInitCommand, localLaneJoinReport }] = await Promise.all([
     import('../core/drive/nodes/phm-version.js'), import('../core/drive/nodes/local-model-caps.js')]);
   const reported = versionCap((deps.phmVersion ?? localPhmVersion)());
   const caps = reported === null ? [...requested]
     : [...requested.filter(c => versionFromCaps([c]) === null), reported];
-  const laneProbe = probeLocalLanePlan(deps.localLanes);
-  const localCaps = laneProbe?.plan.caps ?? [];
+  // The session-expired rejoin passes the probe it already paid so the
+  // keep/drop verdict and the caps merged here read one plan — a second read
+  // could straddle a headroom flip and union a stale set back in.
+  const probe = laneProbe === undefined ? probeLocalLanePlan(deps.localLanes) : laneProbe;
+  const localCaps = probe?.plan.caps ?? [];
   return { caps: localCaps.length ? [...new Set([...caps, ...localCaps])] : caps,
-    laneError: laneProbe?.configError ?? null,
-    laneInit: laneProbe === null ? null : localLaneInitCommand(laneProbe),
-    laneReport: localLaneJoinReport(laneProbe) };
+    laneError: probe?.configError ?? null,
+    laneInit: probe === null ? null : localLaneInitCommand(probe),
+    laneReport: localLaneJoinReport(probe) };
 }
 
 /** The watch keep-alive's session-expired recovery on the standalone registry:
@@ -1294,7 +1298,26 @@ export async function rejoinStandaloneSession(nodeId: string, deps: NodeFleetDep
     const nodes = new DriveNodes(await standaloneNodesStore(deps), deps.now ? { now: deps.now } : {});
     const prior = nodes.nodeProfile(nodeId);
     if (prior === null) return null;
-    const { caps } = await standaloneJoinCaps(prior.caps ?? [], deps);
+    // The record's omlx-* caps are join-time state the lane plan owns, not
+    // profile the operator typed: feeding them back as requested caps kept
+    // whatever the plan produced at the ORIGINAL join — a stale tier after
+    // local-lanes.json, the RAM class or the model pick changed — advertised
+    // until a manual leave+join, the dishonest-capacity gap `phm node lanes`
+    // exists to name. Re-derive like a manual rejoin instead: strip the
+    // plan-owned caps and let standaloneJoinCaps merge the plan's current
+    // set. The keeps mirror localLaneNodeState: 'transient' (memory pressure,
+    // unreadable telemetry) cannot disprove the advertised set, so it rides
+    // forward exactly like a live record's caps do, and a probe that cannot
+    // run is the same unknown — only a stable plan verdict lets the fresh
+    // plan decide.
+    const [{ isLocalModelCap }, { localLaneCaps, localLaneNodeState, probeLocalLanePlan }] = await Promise.all([
+      import('../core/local-runtime/omlx/models.js'), import('../core/drive/nodes/local-model-caps.js')]);
+    const laneProbe = probeLocalLanePlan(deps.localLanes);
+    const advertised = localLaneCaps(prior.caps);
+    const keep = laneProbe === null || localLaneNodeState(advertised, laneProbe.plan) === 'transient'
+      ? advertised : [];
+    const { caps } = await standaloneJoinCaps(
+      [...(prior.caps ?? []).filter(c => !isLocalModelCap(c)), ...keep], deps, laneProbe);
     // auth rides the rejoin like owners/caps/slots: rejoin replaces the whole
     // record, so dropping it would reset a reported gh verdict to unreported —
     // gh jobs fenced 'auth' — until a --probe-auth beat lands, and forever when
