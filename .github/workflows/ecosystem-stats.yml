@@ -38,12 +38,19 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          if git ls-remote --exit-code --heads "$remote" ecosystem-stats >/dev/null; then
+          # No token in any URL: gh's credential helper reads GH_TOKEN from the env.
+          remote="https://github.com/${GITHUB_REPOSITORY}.git"
+          gh auth setup-git
+          # A failed lookup is not proof that the data branch is absent: only a
+          # 404 means missing. git/ref (singular) matches the ref exactly.
+          if ref="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/ecosystem-stats" --jq .ref 2>err.txt)"; then
+            [ "$ref" = "refs/heads/ecosystem-stats" ] || { echo "unexpected ref: $ref" >&2; exit 1; }
             git clone --quiet --depth 1 --branch ecosystem-stats "$remote" data
-          else
+          elif grep -q 'HTTP 404' err.txt; then
             git init --quiet data && git -C data checkout --quiet --orphan ecosystem-stats
             git -C data remote add origin "$remote"
+          else
+            echo "ecosystem-stats ref lookup failed:" >&2; cat err.txt >&2; exit 1
           fi
           cp stats/*.json data/
           cat > data/README.md <<'MD'
