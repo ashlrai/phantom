@@ -251,23 +251,6 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
     if (args[0] === 'bridge') return (await import('./node-bridge.js')).cmdNodeBridge(args.slice(1));
     const help = await scopedNodeHelp(args[0], args, fleetVerb);
     console.log(help ?? `${USAGE}\nbootstrap is a planning stub: no VM creation, login, or registry calls.\n\n${NODE_FLEET_USAGE}\n\n${NODE_POOL_HEADER}\n${NODE_EXTRA_USAGE}`);
-    console.log(`${USAGE}\nbootstrap is a planning stub: no VM creation, login, or registry calls.\n\n${NODE_FLEET_USAGE}\n\nMulti-Mac pool (explicit team SSH aliases only):
-phm node pool --role primary|backup --node <id> --owner <scope> --primary <alias> --backup <alias> --json
-phm node join [--node <id>] --owner <scope> --primary <alias> --backup <alias> --json
-phm node join --json (repeat on an already configured Mac)
-phm node watch [--once] --json
-phm node worker --runner /absolute/host-owned-runner [--light] --json
-phm node run-once [--json] < request.json (reviewed runner stdin endpoint)
-phm node light restock [--apply] --json (bounded muse slice; preview by default)
-phm node light status --json (observed completions)
-phm node light run (fixed recipe runner stdin protocol)
-phm node rpc --json (SSH stdin endpoint)
-phm node lanes [--json] (local oMLX lane plan: model pick, caps, backoff)
-phm node capacity [--node <id>] [--out <file>] [--previous <file>] [--json] (measured agents runnable now per harness)
-phm node measure [--json] (print the measured --capacity sample for phm node beat)
-phm node route --capacity <file>... --costs <file> --jobs <file> [--outcomes <file>] [--outcomes-ledger] [--runs-dir <dir>] [--nodes <file>] [--exhausted <p,p>] [--json] (node, provider, model scoring; --outcomes-ledger derives lane merge tallies from metrics/jobs.jsonl)
-phm node self-update [--owner <scope>] [--target <x.y.z>] [--json] (plan only: per-node phm version drift)
-phm node bridge [--owner <scope>] [--apply] [--json] (ready.tsv rows that would offload to nodes and why; dry run by default)`);
     return 0;
   }
   // `beat --watch` / `renew --watch` are dispatcher-level keep-alives, not
