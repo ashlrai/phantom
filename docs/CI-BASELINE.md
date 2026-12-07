@@ -1400,3 +1400,6 @@ Master pass evidence is also withheld when a
 checkout-verified master job fails without a parseable failure identity.
 
 Parsed failures from other master jobs remain available.
+
+A failed workflow also counts as incomplete when its job list
+contains no failed job to account for the workflow verdict.
