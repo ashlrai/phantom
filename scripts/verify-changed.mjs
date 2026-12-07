@@ -5225,7 +5225,7 @@ async function main() {
   } else {
     run('verse sync-I/O lint', 'scripts/check-verse-sync-io.mjs');
   }
-  if A tree that already failed a cheap check cannot pass this run, so the
+  // A tree that already failed a cheap check cannot pass this run, so the
   // typecheck lane — the gate's most expensive step and a machine-wide shared
   // slot other worktrees queue on — is deferred to the rerun after the fix
   // instead of compiling a known-failed tree. Every earlier FAIL still

@@ -197,6 +197,6 @@ describe('phm node enqueue --task-file', () => {
     expect(await cmdNodeFleet('enqueue', [
       '--job', 'text-1', '--owner', 'acme', '--pack', 'codex-file', '--task-file', file,
     ], deps(store))).toBe(0);
-    expect(lines.at(-1)).toBe('Enqueued text-1.');
+    expect(lines.at(-1)).toBe("Enqueued text-1. No live node belongs to owner 'acme'. Run: phm node join --owner acme --watch");
   });
 });
