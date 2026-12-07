@@ -140,6 +140,8 @@ const TAG = /^[\w][\w./-]*$/;
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const DEFAULT_OWNER = 'ashlrai';
 const PAGE = 200;
+/** REST search/issues page size; two pages cover the same 200-PR cap `gh pr list` uses. */
+const SEARCH_PAGE = 100;
 /** Every gh read in this command shares one budget. The tag-stamp read is the
  * first gh call of the command, so it can run on a cold CLI (token refresh,
  * first-run notices) that legitimately passes the 8 s default — and a timeout
@@ -153,6 +155,42 @@ const GH_READ_TIMEOUT_MS = 60_000;
 export function resolveRepo(name: string): string {
   if (!REPO.test(name)) throw new Error('Invalid repo name; use <name> or <owner>/<name>');
   return name.includes('/') ? name : `${DEFAULT_OWNER}/${name}`;
+}
+
+/** Merged PRs through the REST `search/issues` read — the path `gh pr list`
+ *  cannot take, because `gh pr list` speaks GraphQL and GraphQL always needs a
+ *  token, even for public repos. Search results carry no per-PR files, so the
+ *  internal-only file filter stays off on this path (`files` is already
+ *  optional on `MergedPr`). Returns null when any page fails; `complete` is
+ *  true only when every match was fetched. */
+async function mergedPrsViaSearch(cwd: string, slug: string, stamp: string): Promise<{ items: unknown[]; complete: boolean } | null> {
+  // `slug` is the {owner}/{repo} placeholder when the caller runs inside a
+  // clone; search needs a concrete owner/name, so resolve it first.
+  let owner = slug;
+  if (owner.includes('{')) {
+    const name = await runGhAsync(cwd, ['api', 'repos/{owner}/{repo}', '--jq', '.full_name'], undefined, GH_READ_TIMEOUT_MS);
+    if (typeof name !== 'string' || !name.includes('/')) return null;
+    owner = name;
+  }
+  const q = `repo:${owner} is:pr merged:>=${stamp.slice(0, 10)}`;
+  const items: unknown[] = [];
+  let total: number | null = null;
+  for (let page = 1; items.length < PAGE; page++) {
+    const raw = await runGhAsync(cwd, ['api', `search/issues?q=${encodeURIComponent(q)}&sort=updated&order=desc&per_page=${SEARCH_PAGE}&page=${page}`,
+      '--jq', '{total_count, items: [.items[] | {number, title, body, mergedAt: .pull_request.merged_at}]}'], undefined, GH_READ_TIMEOUT_MS);
+    if (raw === null) return null;
+    let parsed: unknown;
+    try { parsed = JSON.parse(raw); } catch { return null; }
+    const rec = asReleaseRecord(parsed);
+    const batch = rec && Array.isArray(rec.items) ? rec.items : null;
+    const reported = rec?.total_count;
+    const count = typeof reported === 'number' && Number.isSafeInteger(reported) ? reported : null;
+    if (batch === null || count === null) return null;
+    total = count;
+    items.push(...batch);
+    if (batch.length < SEARCH_PAGE || items.length >= total) break;
+  }
+  return { items, complete: total !== null && items.length >= total };
 }
 
 /** The real reader: the `gh` CLI, which owns its own credentials. Read-only. */
@@ -186,10 +224,29 @@ export const ghPrSource: PrSource = {
     const raw = await runGhAsync(cwd, ['pr', 'list', ...(repo ? ['--repo', repo] : []), '--state', 'merged', '--search', `merged:>=${stamp.slice(0, 10)}`, '--limit', String(PAGE), '--json', 'number,title,body,mergedAt,files'], undefined, GH_READ_TIMEOUT_MS);
     let list: unknown;
     try { list = raw === null ? null : JSON.parse(raw); } catch { list = null; }
-    if (!Array.isArray(list)) throw new Error('Cannot read merged PRs from GitHub');
+    let items: unknown[];
+    let complete: boolean;
+    if (Array.isArray(list)) {
+      items = list;
+      complete = list.length < PAGE;
+    } else {
+      // `gh pr list` needs a signed-in gh even for public repos; the REST
+      // search read does not, so a contributor with no gh account still gets
+      // notes — just without the per-PR files that sharpen the internal-only
+      // filter. Only when both reads fail does the command error out, and the
+      // auth probe keeps "signed out" distinct from a genuine read failure.
+      const search = await mergedPrsViaSearch(cwd, slug, stamp);
+      if (search === null) {
+        const who = await runGhAsync(cwd, ['api', 'user', '--jq', '.login'], undefined, GH_READ_TIMEOUT_MS);
+        if (who === null) throw new Error('gh cannot reach GitHub — it is not installed, not signed in, offline, or its token was rejected; install gh, then run `gh auth login` or set GH_TOKEN');
+        throw new Error('Cannot read merged PRs from GitHub');
+      }
+      items = search.items;
+      complete = search.complete;
+    }
     const cut = Date.parse(stamp);
     const prs: MergedPr[] = [];
-    for (const item of list) {
+    for (const item of items) {
       const row = asReleaseRecord(item);
       if (!row) continue;
       if (!Number.isSafeInteger(row.number) || typeof row.title !== 'string') continue;
@@ -197,6 +254,6 @@ export const ghPrSource: PrSource = {
       const files = Array.isArray(row.files) ? row.files.flatMap(file => file && typeof (file as { path?: unknown }).path === 'string' ? [(file as { path: string }).path] : []) : undefined;
       prs.push({ number: Number(row.number), title: row.title, body: typeof row.body === 'string' ? row.body : '', mergedAt: typeof row.mergedAt === 'string' ? row.mergedAt : undefined, files });
     }
-    return { prs, complete: list.length < PAGE };
+    return { prs, complete };
   },
 };

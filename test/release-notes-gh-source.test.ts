@@ -79,4 +79,74 @@ describe('ghPrSource.mergedSince', () => {
       .rejects.toThrow('Invalid date; use YYYY-MM-DD');
     expect(gh.runGhAsync).not.toHaveBeenCalled();
   });
+
+  // `gh pr list` speaks GraphQL, which needs a token even for public repos.
+  // When it cannot run, the reader falls back to the REST search/issues read,
+  // which does not — so a signed-out contributor still gets notes, minus the
+  // per-PR files that only sharpen the internal-only filter.
+  const searchPage = (total: number, items: unknown[]) => JSON.stringify({ total_count: total, items });
+  const hit = (number: number, mergedAt = '2026-11-21T00:00:00Z') => ({ number, title: `feat: change ${number}`, body: '', mergedAt });
+
+  it('falls back to REST search when gh pr list cannot run, keeping notes without files', async () => {
+    gh.runGhAsync
+      .mockResolvedValueOnce(null)                                             // pr list: signed-out gh
+      .mockResolvedValueOnce(searchPage(1, [hit(7)]));                          // search page 1
+    const out = await ghPrSource.mergedSince('ashlrai/phantom', '2026-11-20');
+    expect(out.complete).toBe(true);
+    expect(out.prs).toEqual([{ number: 7, title: 'feat: change 7', body: '', mergedAt: '2026-11-21T00:00:00Z', files: undefined }]);
+    expect(gh.runGhAsync).toHaveBeenCalledTimes(2);
+    const searchArg = (gh.runGhAsync.mock.calls[1]![1] as string[])[1]!;
+    expect(decodeURIComponent(searchArg)).toContain('repo:ashlrai/phantom is:pr merged:>=2026-11-20');
+    expect(searchArg).toContain('search/issues?q=');
+    // The fallback read shares the extended budget like every other gh read.
+    expect(gh.runGhAsync).toHaveBeenNthCalledWith(2, expect.any(String), expect.any(Array), undefined, 60_000);
+  });
+
+  it('paginates the search fallback and reports a cut-off list past the cap', async () => {
+    const page = (from: number) => Array.from({ length: 100 }, (_, i) => hit(from + i));
+    gh.runGhAsync
+      .mockResolvedValueOnce(null)                                             // pr list
+      .mockResolvedValueOnce(searchPage(250, page(1)))                         // search page 1
+      .mockResolvedValueOnce(searchPage(250, page(101)));                      // search page 2
+    const out = await ghPrSource.mergedSince('ashlrai/phantom', '2026-11-20');
+    expect(out.prs).toHaveLength(200);
+    expect(out.complete).toBe(false);
+    expect(gh.runGhAsync).toHaveBeenCalledTimes(3);
+    const secondPage = (gh.runGhAsync.mock.calls[2]![1] as string[])[1]!;
+    expect(secondPage).toContain('page=2');
+  });
+
+  it('resolves {owner}/{repo} before searching when the repo is the current clone', async () => {
+    gh.runGhAsync
+      .mockResolvedValueOnce(null)                                             // pr list (no --repo)
+      .mockResolvedValueOnce('ashlrai/phantom')                                // repos/{owner}/{repo}
+      .mockResolvedValueOnce(searchPage(1, [hit(3)]));
+    const out = await ghPrSource.mergedSince(undefined, '2026-11-20');
+    expect(out.prs.map(pr => pr.number)).toEqual([3]);
+    expect(gh.runGhAsync).toHaveBeenNthCalledWith(2, expect.any(String),
+      ['api', 'repos/{owner}/{repo}', '--jq', '.full_name'], undefined, 60_000);
+    const searchArg = (gh.runGhAsync.mock.calls[2]![1] as string[])[1]!;
+    expect(decodeURIComponent(searchArg)).toContain('repo:ashlrai/phantom');
+  });
+
+  it('names a signed-out or unreachable gh when both PR reads fail', async () => {
+    gh.runGhAsync
+      .mockResolvedValueOnce(null)   // pr list
+      .mockResolvedValueOnce(null)   // search page 1
+      .mockResolvedValueOnce(null);  // gh api user probe: no auth at all
+    await expect(ghPrSource.mergedSince('ashlrai/phantom', '2026-11-20'))
+      .rejects.toThrow('gh cannot reach GitHub');
+    expect(gh.runGhAsync).toHaveBeenNthCalledWith(3, expect.any(String),
+      ['api', 'user', '--jq', '.login'], undefined, 60_000);
+  });
+
+  it('keeps the generic read error when gh authenticates but both reads fail', async () => {
+    gh.runGhAsync
+      .mockResolvedValueOnce(null)              // pr list
+      .mockResolvedValueOnce('{not json')       // search page 1: unparseable
+      .mockResolvedValueOnce('masonwyatt23');   // gh api user: auth works
+    await expect(ghPrSource.mergedSince('ashlrai/phantom', '2026-11-20'))
+      .rejects.toThrow('Cannot read merged PRs from GitHub');
+    expect(gh.runGhAsync).toHaveBeenCalledTimes(3);
+  });
 });
