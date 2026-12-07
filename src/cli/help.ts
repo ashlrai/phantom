@@ -1060,6 +1060,9 @@ export function agentDocsText(): string {
   lines.push('thread <id>`/`ashlr fleet bus-thread --id`/`fleet_bus_thread`');
   lines.push('reply-chain read over MCP; read-only, the shared bus filter');
   lines.push('set, rootFound:false stays a proven miss, never an empty chain.');
+  lines.push('Agent bus trail: ashlr_agent_bus_trail — the `phm trail');
+  lines.push('list|show|resume` stigmergy-marker reads over MCP; read-only,');
+  lines.push('missing-vs-unavailable stays honest, claim tokens never surface.');
   lines.push('Agent bus session handoffs: ashlr_agent_bus_session_handoff and');
   lines.push('ashlr_agent_bus_session_handoffs — the `phm checkpoint handoff');
   lines.push('show|list`/`fleet_session_handoff(s)` journal reads over MCP;');
@@ -1139,6 +1142,11 @@ export function agentDocsText(): string {
   lines.push('Slack bridge report (`phm channels slack status`/`fleet_slack_status`)');
   lines.push('over MCP; read-only, no arguments, config.path stays a basename,');
   lines.push('unknown stays unknown, five-second bound.');
+  lines.push('Comms Slack map: ashlr_comms_slack_map — the offline Slack');
+  lines.push('bridge mapping dry-run (`phm channels slack map`/`fleet_slack_map`)');
+  lines.push('over MCP; read-only, optional topic/snapshot, audience gates');
+  lines.push('and send policy evaluated but never admit a send, unknown stays');
+  lines.push('unknown, five-second bound.');
   lines.push('Comms claim notices: ashlr_comms_claim_notices — the Slack');
   lines.push('claim-notice delivery evidence (`phm fleet claim-notices`/');
   lines.push('`fleet_claim_notices`) over MCP; read-only, no arguments, joins');

@@ -641,6 +641,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_agent_bus_trail",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_agent_bus_session_handoff",
       "safety": "read",
     },
@@ -6707,6 +6711,37 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_thread",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "claimKey": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "limit": {
+          "description": "<description>",
+          "maximum": 1024,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "op": {
+          "description": "<description>",
+          "enum": [
+            "list",
+            "show",
+            "resume",
+          ],
+          "type": "string",
+        },
+      },
+      "required": [
+        "op",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_trail",
   },
   {
     "inputSchema": {
