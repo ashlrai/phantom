@@ -2,11 +2,13 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { queueStatusFailureMessage, queueStatusLanes, readQueueStatusDocument } from '../core/fleet/queue-status-read.js';
 
-const USAGE = 'Usage: ashlr fleet lane-stall [--min-minutes N] [--json]\n'
-  + 'List unfinished jobs older than N minutes (default 45) on lanes with running 0, grouped by lane. '
-  + 'Age uses the .line file modification time. N must be a finite nonnegative number. '
-  + 'Reads <ASHLR_RUNS_DIR or ~/.ashlr-runs>/queue. Exits 0 none, 1 stalled or unreadable, 2 bad usage.';
+const USAGE = `Usage: ashlr fleet lane-stall [--min-minutes N] [--json]
+List unfinished jobs older than N minutes (default 45) on lanes with running 0, grouped by lane. 
+Age uses the .line file modification time. N must be a finite nonnegative number. 
+Reads <ASHLR_RUNS_DIR or ~/.ashlr-runs>/queue. Exits 0 none, 1 stalled or the run markers cannot be read, 2 bad usage or queue/status.json cannot be read.
+The status read is classified like the sibling lane reports: a missing status names the probed path and the no-fleet fix, unreadable and invalid say which, and --json prints the failure as {"v":1,"readOnly":true,"error"} on stdout.`;
 
 export interface LaneStallReader {
   runLines(): Promise<Array<{ text: string; mtimeMs: number }>>;
@@ -42,26 +44,45 @@ export function fsLaneStallReader(runsDir: string): LaneStallReader {
   };
 }
 
-/** Missing or invalid running counts are unknown, never inferred to be zero. */
-export async function readFleetLaneStall(reader: LaneStallReader, now: number, minMinutes = 45): Promise<FleetLaneStallView> {
-  const status = JSON.parse(await reader.queueStatus()) as { lanes?: Record<string, { running?: unknown } | null> } | null;
-  if (!status?.lanes || typeof status.lanes !== 'object' || Array.isArray(status.lanes)) throw new Error('invalid lane status');
-  const rows = await reader.runLines();
-  // Read markers after rows, so jobs completed during the scan are excluded.
-  const finished = await reader.finishedJobs();
+/** The status document's lanes map; any other shape is not a dispatchd status. */
+function laneStatusMap(status: unknown): Record<string, { running?: unknown } | null> {
+  const lanes = queueStatusLanes(status);
+  if (lanes === null) throw new Error('invalid lane status');
+  return lanes as Record<string, { running?: unknown } | null>;
+}
+
+/** Pure: group the marker scan's rows by explicitly idle lane. */
+export function fleetLaneStallView(
+  status: unknown,
+  rows: ReadonlyArray<{ text: string; mtimeMs: number }>,
+  finished: ReadonlySet<string>,
+  now: number,
+  minMinutes: number,
+): FleetLaneStallView {
+  const lanes = laneStatusMap(status);
   const groups = new Map<string, Array<{ job: string; ageMinutes: number }>>();
   for (const row of rows) {
     const fields = row.text.trimEnd().split('\t');
     const job = fields[0]?.trim(), lane = fields[2]?.trim();
     const age = (now - row.mtimeMs) / 60_000;
     if (!job || !lane || finished.has(job) || !Number.isFinite(age) || age <= minMinutes
-      || !Object.hasOwn(status.lanes, lane) || status.lanes[lane]?.running !== 0) continue;
+      || !Object.hasOwn(lanes, lane) || lanes[lane]?.running !== 0) continue;
     const jobs = groups.get(lane) ?? [];
     jobs.push({ job, ageMinutes: Math.round(age * 10) / 10 });
     groups.set(lane, jobs);
   }
   return { v: 1, minMinutes, lanes: [...groups].sort(([a], [b]) => a.localeCompare(b))
     .map(([lane, jobs]) => ({ lane, jobs: jobs.sort((a, b) => b.ageMinutes - a.ageMinutes || a.job.localeCompare(b.job)) })) };
+}
+
+/** Missing or invalid running counts are unknown, never inferred to be zero. */
+export async function readFleetLaneStall(reader: LaneStallReader, now: number, minMinutes = 45): Promise<FleetLaneStallView> {
+  const status = JSON.parse(await reader.queueStatus());
+  laneStatusMap(status);
+  const rows = await reader.runLines();
+  // Read markers after rows, so jobs completed during the scan are excluded.
+  const finished = await reader.finishedJobs();
+  return fleetLaneStallView(status, rows, finished, now, minMinutes);
 }
 
 export async function cmdFleetLaneStall(args: string[], deps: FleetLaneStallDeps = {}): Promise<number> {
@@ -79,15 +100,40 @@ export async function cmdFleetLaneStall(args: string[], deps: FleetLaneStallDeps
     }
     minMinutes = Number(raw);
   }
+  const runsDir = deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const reader = deps.reader ?? fsLaneStallReader(runsDir);
+  const now = (deps.now ?? Date.now)();
+  const statusPath = join(runsDir, 'queue', 'status.json');
+  const fail = (error: string): number => {
+    console.log(json ? JSON.stringify({ v: 1, readOnly: true, error }) : error);
+    return 2;
+  };
+  // status.json is the verdict's required input, so its failure is classified
+  // exactly like the sibling lane reports (starved, idle-lanes, lane-idle,
+  // lane-starve, launchable, unfed): missing names the probed path and the
+  // no-fleet fix, unreadable and invalid say which — never the old
+  // content-free sentence for all three. The lanes shape is checked before
+  // the marker reads, the same order readFleetLaneStall applies, so an
+  // invalid document reports 'invalid' even when queue/run is also gone.
+  const status = await readQueueStatusDocument(statusPath, () => reader.queueStatus());
+  if (!status.ok) return fail(queueStatusFailureMessage('phm fleet lane-stall', statusPath, status.failure));
+  try { laneStatusMap(status.status); } catch { return fail(queueStatusFailureMessage('phm fleet lane-stall', statusPath, 'invalid')); }
+  let view: FleetLaneStallView;
   try {
-    const reader = deps.reader ?? fsLaneStallReader(deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'));
-    const view = await readFleetLaneStall(reader, (deps.now ?? Date.now)(), minMinutes);
-    if (json) console.log(JSON.stringify(view));
-    else if (!view.lanes.length) console.log('No stalled lane jobs.');
-    else for (const group of view.lanes) {
-      console.log(`${group.lane} (running 0):`);
-      for (const job of group.jobs) console.log(`  ${job.job}: ${job.ageMinutes} min old`);
-    }
-    return view.lanes.length ? 1 : 0;
-  } catch { console.error('error: cannot read lane stall state from queue/run and queue/status.json'); return 1; }
+    const rows = await reader.runLines();
+    // Read markers after rows, so jobs completed during the scan are excluded.
+    const finished = await reader.finishedJobs();
+    view = fleetLaneStallView(status.status, rows, finished, now, minMinutes);
+  } catch {
+    const error = `Cannot read lane stall markers under ${join(runsDir, 'queue', 'run')}: the directory is missing or cannot be read.`;
+    console.log(json ? JSON.stringify({ v: 1, readOnly: true, error }) : error);
+    return 1;
+  }
+  if (json) console.log(JSON.stringify(view));
+  else if (!view.lanes.length) console.log('No stalled lane jobs.');
+  else for (const group of view.lanes) {
+    console.log(`${group.lane} (running 0):`);
+    for (const job of group.jobs) console.log(`  ${job.job}: ${job.ageMinutes} min old`);
+  }
+  return view.lanes.length ? 1 : 0;
 }
