@@ -1525,3 +1525,6 @@ checks, so the PR reads `unknown` rather than `fresh` — freshness reason
 `incomplete-check`, distinct from `unreadable-log-or-unverified-checkout` —
 and master's known state drops while the run's verified job logs still
 feed failure parsing.
+
+This covers jobless failures and failures visible
+only in an aggregator without checkout proof.
