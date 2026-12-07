@@ -270,6 +270,44 @@ export interface TrajectoryProducerOutcomeSummary {
   backends: TrajectoryProducerOutcomeRow[];
 }
 
+/**
+ * Outcome attribution for one recorded prompt-variant arm across
+ * learning-eligible trajectories. The daemon stamps the dispatch-time
+ * PromptDispatchDecision (arm/classId/mode) onto the route snapshot every
+ * dispatch record carries (RouteSnapshot.promptVariant), so a promoted or
+ * mid-experiment A/B arm's merge rate is measurable from the same
+ * population the pooled tallies count — "did the variant we promoted
+ * actually merge more" is answerable without replaying the ledger.
+ */
+export interface TrajectoryPromptArmOutcomeRow {
+  /** Experiment class the dispatch matched (the recorded classId). */
+  classId: string;
+  /** Prompt variant arm the dispatch ran under (the recorded arm). */
+  arm: string;
+  /** 'promoted' registry winner or deterministic mid-experiment 'ab' bucket. */
+  mode: 'promoted' | 'ab';
+  /** Learning-eligible trajectories attributed to this arm. */
+  trajectories: number;
+  /** Sparse terminal-outcome tally over those trajectories. */
+  terminalOutcomes: Partial<Record<TrajectoryTerminalOutcome, number>>;
+  /** Sparse realized post-merge outcomes observed on merged trajectories. */
+  realizedOutcomes?: Partial<Record<TrajectoryRealizedOutcome, number>>;
+}
+
+/**
+ * Trajectory outcomes split by the prompt-variant arm each record's route
+ * snapshot carried. Same learning-eligible population as
+ * `terminalOutcomes`/`producerOutcomes`, partitioned by recorded prompt
+ * arm instead of pooled or by backend. Emitted only when at least one
+ * record carried a stamp — an install whose dispatches never matched an
+ * experiment class has no arms to attribute, and absent stays absent
+ * rather than an empty claim.
+ */
+export interface TrajectoryPromptArmOutcomeSummary {
+  /** Per-arm rows, most trajectories first. */
+  arms: TrajectoryPromptArmOutcomeRow[];
+}
+
 export interface TrajectoryRouteDiagnosticSummary {
   trajectories: number;
   reasonCounts: Record<GeneratedRepairRouteReason, number>;
@@ -371,6 +409,13 @@ export interface TrajectoryLearningStatus {
    * `realizedOutcomes` — the same source-health rules apply.
    */
   producerOutcomes?: TrajectoryProducerOutcomeSummary;
+  /**
+   * The same outcome tallies partitioned by recorded prompt-variant arm.
+   * Withheld together with `terminalOutcomes` when terminal evidence is
+   * unavailable, and each row's `realizedOutcomes` withheld with
+   * `realizedOutcomes` — the same source-health rules apply.
+   */
+  promptArmOutcomes?: TrajectoryPromptArmOutcomeSummary;
   coverage: PublishedCoverageMetrics;
   routeSpine: Partial<{
     dispatchToDecision: TrajectoryCoverageMetric;
@@ -2280,6 +2325,14 @@ export function summarizeTrajectoryLearning(
     terminalOutcomes: Partial<Record<TrajectoryTerminalOutcome, number>>;
     realizedOutcomes: Partial<Record<TrajectoryRealizedOutcome, number>>;
   }>();
+  const promptArmRows = new Map<string, {
+    classId: string;
+    arm: string;
+    mode: 'promoted' | 'ab';
+    trajectories: number;
+    terminalOutcomes: Partial<Record<TrajectoryTerminalOutcome, number>>;
+    realizedOutcomes: Partial<Record<TrajectoryRealizedOutcome, number>>;
+  }>();
 
   for (const record of productionRecords) {
     terminalOutcomes[record.terminalOutcome]++;
@@ -2300,6 +2353,26 @@ export function summarizeTrajectoryLearning(
         (producer.realizedOutcomes[record.realizedOutcome] ?? 0) + 1;
     }
     producerRows.set(backend, producer);
+    const promptVariant = record.routeSnapshot?.promptVariant;
+    if (promptVariant) {
+      const armKey = JSON.stringify([promptVariant.classId, promptVariant.arm, promptVariant.mode]);
+      const armRow = promptArmRows.get(armKey) ?? {
+        classId: promptVariant.classId,
+        arm: promptVariant.arm,
+        mode: promptVariant.mode,
+        trajectories: 0,
+        terminalOutcomes: {},
+        realizedOutcomes: {},
+      };
+      armRow.trajectories += 1;
+      armRow.terminalOutcomes[record.terminalOutcome] =
+        (armRow.terminalOutcomes[record.terminalOutcome] ?? 0) + 1;
+      if (record.realizedOutcome) {
+        armRow.realizedOutcomes[record.realizedOutcome] =
+          (armRow.realizedOutcomes[record.realizedOutcome] ?? 0) + 1;
+      }
+      promptArmRows.set(armKey, armRow);
+    }
     for (const key of Object.keys(coverageCounts) as Array<keyof TrajectoryRecordCoverage>) {
       if (record.coverage[key]) {
         coverageCounts[key]++;
@@ -2447,6 +2520,27 @@ export function summarizeTrajectoryLearning(
             : {}),
         })),
     },
+    ...(promptArmRows.size > 0
+      ? {
+          promptArmOutcomes: {
+            arms: [...promptArmRows.values()]
+              .sort((a, b) => b.trajectories - a.trajectories
+                || a.classId.localeCompare(b.classId)
+                || a.arm.localeCompare(b.arm)
+                || a.mode.localeCompare(b.mode))
+              .map((row) => ({
+                classId: row.classId,
+                arm: row.arm,
+                mode: row.mode,
+                trajectories: row.trajectories,
+                terminalOutcomes: row.terminalOutcomes,
+                ...(Object.keys(row.realizedOutcomes).length > 0
+                  ? { realizedOutcomes: row.realizedOutcomes }
+                  : {}),
+              })),
+          },
+        }
+      : {}),
     coverage: publishSkillMetrics
       ? { ...coverage, skillUse: rawObservedTrajectoryCoverage }
       : publishedCoverage,

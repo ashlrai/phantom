@@ -553,6 +553,38 @@ describe('Trajectory records', () => {
     });
   });
 
+  it('carries a stamped prompt-variant arm from dispatch evidence into per-arm outcome tallies', () => {
+    const promptVariant = { arm: 'prompt:adaptive', classId: 'docs', mode: 'promoted' as const };
+    const stampedRoute = {
+      backend: 'local-coder',
+      tier: 'local',
+      model: 'qwen',
+      assignedBy: 'test',
+      reason: 'metadata route snapshot',
+      routerPolicyVersion: ROUTER_POLICY_VERSION,
+      promptVariant,
+    };
+    const [record] = listTrajectoryRecords({
+      windowHours: 1000,
+      deps: deps({
+        readDispatchProductionEvents: () => [dispatch({ routeSnapshot: stampedRoute })],
+        readAgentActions: () => [action({ routeSnapshot: stampedRoute })],
+      }),
+    });
+
+    expect(record?.routeSnapshot?.promptVariant).toEqual(promptVariant);
+    const summary = summarizeTrajectoryLearning([record!], 24);
+    expect(summary.promptArmOutcomes?.arms).toEqual([
+      {
+        classId: 'docs',
+        arm: 'prompt:adaptive',
+        mode: 'promoted',
+        trajectories: 1,
+        terminalOutcomes: { merged: 1 },
+      },
+    ]);
+  });
+
   it('does not expose raw evidence details, diffs, stdout, or gate text', () => {
     const records = listTrajectoryRecords({ windowHours: 1000, deps: deps() });
     const json = JSON.stringify(records);

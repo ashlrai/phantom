@@ -83,7 +83,7 @@ const MAX_DIRECTORY_ENTRIES = 2_048;
 const MAX_WRITE_PARTITIONS_PER_CALL = 32;
 const ROUTE_SNAPSHOT_KEYS = new Set([
   'backend', 'tier', 'model', 'assignedBy', 'reason', 'routerPolicyVersion',
-  'selectedSkillIds', 'skillPolicyVersion', 'skillMode',
+  'selectedSkillIds', 'skillPolicyVersion', 'skillMode', 'promptVariant',
 ]);
 const RUN_SUMMARY_KEYS = new Set([
   'runId', 'status', 'outcome', 'proposalCreated', 'proposalId', 'diffFiles',

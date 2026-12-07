@@ -221,6 +221,16 @@ export function routeSnapshot(input: RouteSnapshot | undefined): RouteSnapshot |
     input.skillMode === 'shadow' || input.skillMode === 'active' || input.skillMode === 'disabled'
       ? input.skillMode
       : undefined;
+  const pv = input.promptVariant;
+  const promptVariant =
+    typeof pv === 'object' && pv !== null &&
+    (pv.mode === 'promoted' || pv.mode === 'ab')
+      ? (() => {
+          const arm = boundedText(pv.arm, 80);
+          const classId = boundedText(pv.classId, 80);
+          return arm && classId ? { arm, classId, mode: pv.mode } : undefined;
+        })()
+      : undefined;
   return {
     ...(backend !== undefined ? { backend } : {}),
     ...(tier !== undefined ? { tier } : {}),
@@ -231,6 +241,7 @@ export function routeSnapshot(input: RouteSnapshot | undefined): RouteSnapshot |
     ...(selectedSkillIds ? { selectedSkillIds } : {}),
     ...(skillPolicyVersion ? { skillPolicyVersion } : {}),
     ...(skillMode ? { skillMode } : {}),
+    ...(promptVariant ? { promptVariant } : {}),
   };
 }
 
