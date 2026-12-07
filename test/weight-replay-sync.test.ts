@@ -142,6 +142,7 @@ describe('buildWeightReplayRow', () => {
     expect(row.bootstrap.resamples).toBeGreaterThan(0);
     // Source states are recorded, truncated flags empty on a clean read.
     expect(row.sources['jobs']).toBe('read');
+    expect(row.sources['job_cost']).toBe('missing');
     expect(row.truncated_sources).toEqual([]);
     // Determinism: same evidence + same clock -> byte-identical row.
     expect(buildWeightReplayRow(r, NOW)).toEqual(row);
@@ -157,6 +158,16 @@ describe('buildWeightReplayRow', () => {
     const b = buildWeightReplayRow(grown, NOW);
     expect(b.evidence_sha).not.toBe(a.evidence_sha);
     expect(b.dataset.jobs).toBe(28);
+  });
+
+  it('records a degraded side-ledger join in sources and truncated_sources', () => {
+    const row = buildWeightReplayRow(read({
+      job_cost_state: 'read', job_cost_truncated: true,
+      spend_state: 'unreadable', spend_truncated: false,
+    }), NOW);
+    expect(row.sources['job_cost']).toBe('read');
+    expect(row.sources['spend']).toBe('unreadable');
+    expect(row.truncated_sources).toEqual(['job_cost']);
   });
 });
 

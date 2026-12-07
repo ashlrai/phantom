@@ -177,6 +177,7 @@ export function buildWeightReplayRow(read: RouterOutcomeRead, nowMs: number): We
     launch_cost: read.launch_cost_state,
     cross_review: read.cross_review_state,
     review_signal: read.review_signal_state,
+    job_cost: read.job_cost_state,
   };
   const truncatedFlags: Array<[string, boolean]> = [
     ['jobs', read.truncated],
@@ -189,6 +190,7 @@ export function buildWeightReplayRow(read: RouterOutcomeRead, nowMs: number): We
     ['launch_cost', read.launch_cost_truncated],
     ['cross_review', read.cross_review_truncated],
     ['review_signal', read.review_signal_truncated],
+    ['job_cost', read.job_cost_truncated],
   ];
 
   const evidence = {
