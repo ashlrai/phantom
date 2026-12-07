@@ -13,7 +13,14 @@ type Pr = { number: number; headRefOid: string; headRefName: string; files?: { p
 type Run = { id: number; head_sha: string; workflow_id: number; run_attempt?: number; status: string; conclusion?: string; path?: string; event?: string };
 type Job = { id: number; conclusion?: string | null; head_sha: string };
 type JobLog = { conclusion: Job['conclusion']; text: string };
-type Observation = { pr: Pr; failure: Failure; touched: boolean | null; runId: number };
+type Observation = { pr: Pr; failure: Failure; touched: boolean | null; runId: number; runAttempt?: number };
+
+/** A failed attempt that can name the following rerun (`attempt + 1` stays a safe integer). */
+function recordableRunAttempt(attempt: number | undefined): number | undefined {
+  return attempt !== undefined && Number.isSafeInteger(attempt) && attempt >= 1 && attempt < Number.MAX_SAFE_INTEGER
+    ? attempt
+    : undefined;
+}
 
 // Job and run conclusions that account for a check: it passed, failed, or was
 // deliberately skipped or neutral (path filters, `if:` gates). Anything else --
@@ -4783,7 +4790,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     if (latest.some(r => r.head_sha !== pr.headRefOid)) { freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'stale', reason: 'stale-head' }); continue; }
     let known = true;
     let incomplete = false;
-    const found: (Failure & { runId: number })[] = [];
+    const found: (Failure & { runId: number; runAttempt?: number })[] = [];
     for (const run of latest) {
       if (run.status !== 'completed') { known = false; continue; }
       const evidence = await logs(run, pr.headRefOid);
@@ -4791,10 +4798,11 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // reads unknown.
       if (!evidence) { known = false; continue; }
       if (evidence.incomplete) { known = false; incomplete = true; continue; }
+      const runAttempt = recordableRunAttempt(run.run_attempt);
       for (const log of evidence.entries.filter(l => l.conclusion === 'failure')) {
         const failures = parseBaselineFailures(log.text, repo, auditExceptions);
         if (!failures.length) known = false;
-        found.push(...failures.map(failure => ({ ...failure, runId: run.id })));
+        found.push(...failures.map(failure => ({ ...failure, runId: run.id, ...(runAttempt !== undefined ? { runAttempt } : {}) })));
       }
     }
     freshness.push({ pr: pr.number, head: pr.headRefOid, state: known ? 'fresh' : 'unknown', ...(!known ? { reason: incomplete ? 'incomplete-check' : 'unreadable-log-or-unverified-checkout' } : {}) });
@@ -4850,7 +4858,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
           }
         }
       }
-      observations.push({ pr, failure, touched, runId: failure.runId });
+      observations.push({ pr, failure, touched, runId: failure.runId, ...(failure.runAttempt !== undefined ? { runAttempt: failure.runAttempt } : {}) });
     }
   }
   const ids = [...new Set(observations.map(o => o.failure.testId))].sort();
@@ -4858,7 +4866,10 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     const rows = observations.filter(o => o.failure.testId === testId);
     const { file, names, testId: id, excerpt } = rows[0]!.failure;
     const failure = { file, names, testId: id, excerpt };
-    const runs = [...new Map(rows.map(o => [`${o.pr.headRefOid}:${o.runId}`, { pr: o.pr.number, head: o.pr.headRefOid, runId: o.runId }])).values()];
+    const runs = [...new Map(rows.map(o => [`${o.pr.headRefOid}:${o.runId}`, {
+      pr: o.pr.number, head: o.pr.headRefOid, runId: o.runId,
+      ...(o.runAttempt !== undefined ? { runAttempt: o.runAttempt } : {}),
+    }])).values()];
     const unaffectedRows = rows.filter(o => o.touched === false);
     const unaffected = [...new Set(unaffectedRows.map(o => o.pr.number))];
     const unaffectedHeads = new Set(unaffectedRows.map(o => o.pr.headRefOid.toLowerCase()));

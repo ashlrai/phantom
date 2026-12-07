@@ -665,8 +665,13 @@ for unproven previews; future measurements show clock skew, not zero age.
 
 # CI baseline evidence
 
-Failure groups add `runs: {pr: number, head: string, runId: number}[]`, linking
+Failure groups add `runs: {pr: number, head: string, runId: number, runAttempt?: number}[]`, linking
 only the failed job evidence to its workflow run and current PR head.
+`runAttempt`, when present, is the failed workflow attempt observed on that
+run. Rerun journal rows may carry the same field. Verdict polling reads
+`actions/runs/<runId>/attempts/<runAttempt+1>` when it is present and requires
+the payload `run_attempt` to match; a receipt without it reads the run and
+keeps the attempt-start guard.
 `src/core/fleet/ci-rerun.ts` exports `CiRerunOptions` and
 `runCiRerunMaintenance(opts)`: injectable repositories, cancellation, GitHub,
 analyzer, clock, authority/KILL readers, queue and journal/status paths. Only
@@ -681,8 +686,9 @@ attempts older than 24 hours stop being polled, and each pass checks at most
 eight pending reruns per repository. `success` maps to `pass`, `failure` and
 `timed_out` to `fail`, other completed conclusions to `inconclusive`; runs
 still in progress stay pending, as do reads without a matching run ID and
-head SHA, a nonempty conclusion, or a parseable update time within the
-rerun's freshness guard.
+head SHA, a nonempty conclusion, a `run_attempt` equal to the requested next
+attempt when the call receipt carried `runAttempt`, or a parseable update
+time within the rerun's freshness guard.
 The same module exports `observedAttempts(entries, nowMs)` for journal
 consumers. It returns the earliest visible attempt per case-insensitive
 repository and workflow run ID. Conflicting head SHAs or sets of triggering
