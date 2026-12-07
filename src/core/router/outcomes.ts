@@ -469,6 +469,24 @@ export interface RouterOutcome {
   lane_hint: string | null;
   lane_override: string | null;
   /**
+   * The job's recorded dispatch claim — true when the retained jobs
+   * ledger window carries at least one `claim` or `batch_claim` receipt
+   * for the job: dispatchd's claim metric is the fleet's dispatch-side
+   * claim evidence (the job taken off the ready line into a launch
+   * attempt or batch session, contrib/mac/dispatchd.py), written on
+   * every solo launch claim and every batch member's claim. Sticky-true
+   * like `model`: a later claim re-affirms it and rows of every other
+   * event — launch, finish, decline and terminal verdicts alike —
+   * never clear it, because a claim is a historical dispatch fact the
+   * fold preserves even when the attempt was released or requeued. It
+   * reads false when no retained row recorded a claim — the same
+   * retained-tail lower bound every field carries — and it is the claim
+   * receipt `lane_hint`/`lane_override` cannot express: those join only
+   * when the launch left its hinted lane, while an on-hint claim leaves
+   * the pair null yet still claims the job.
+   */
+  claimed: boolean;
+  /**
    * The job's recorded dispatch-side labels — the tags
    * contrib/mac/dispatchd.py's metric() stamps on every jobs.jsonl row
    * it writes for the job. `sublane` is the fleet's recorded sublane
@@ -2657,7 +2675,7 @@ function foldRouterOutcomesWithCiCoverage(
     const o: RouterOutcome = outcomes.get(j) ?? {
       schema: 'router.outcome.v1', job_id: j, lane: null, model: null, tier: null, work_class: null,
       repo: null, area: null, batch: null, batch_size: null,
-      lane_hint: null, lane_override: null,
+      lane_hint: null, lane_override: null, claimed: false,
       sublane: null, ab: null, arm: null,
       merged: null, reverted: null, ci_first_pass: null, cost_usd: null, pool_pct_used: null, wall_s: null,
       tokens_total: null, acus: null, tokens_in: null, tokens_out: null,
@@ -2727,6 +2745,10 @@ function foldRouterOutcomesWithCiCoverage(
     // fold applies.
     const claimEvent = str(r, ...EVENT_NAME_KEYS)?.toLowerCase();
     if (claimEvent !== undefined && CLAIM_EVENTS.has(claimEvent)) {
+      // The claim receipt itself is dispatch evidence independent of the
+      // override pair below: every claim/batch_claim row claims the job,
+      // on-hint or overridden alike, and the flag never clears.
+      o.claimed = true;
       const reason = str(r, 'lane_override');
       if (reason === null) {
         o.lane_hint = null;

@@ -32,7 +32,7 @@ function runsDir(ledger?: string): string {
 function outcome(job_id: string, over: Partial<RouterOutcome> = {}): RouterOutcome {
   return {
     schema: 'router.outcome.v1', job_id, lane: 'alpha', model: 'm1', tier: 'work', work_class: null, repo: null, area: null, batch: null, batch_size: null,
-    lane_hint: null, lane_override: null,
+    lane_hint: null, lane_override: null, claimed: false,
     sublane: null, ab: null, arm: null,
     merged: true, reverted: null, ci_first_pass: true, cost_usd: 1.5, pool_pct_used: null, wall_s: 600,
     tokens_total: null, acus: null, tokens_in: null, tokens_out: null,
@@ -221,7 +221,7 @@ describe('phm router outcomes', () => {
     expect(lines[18]).toContain('mix_lane=alpha jobs=1');
     // One handoff cell (A's recorded rate-limit advisory) renders after the covers cells and before the outcome rows.
     expect(lines[19]).toBe('handoff_trigger=rate-limit handoff_lane=codex-personal handoff_target=unknown jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=unknown wall_s_mean=unknown empty=unknown landed=0 diverged=0');
-    expect(lines[20]).toContain('B lane=unknown model=unknown tier=unknown work_class=docs repo=unknown lane_hint=unknown lane_override=unknown sublane=unknown ab=unknown arm=unknown merged=true reverted=unknown');
+    expect(lines[20]).toContain('B lane=unknown model=unknown tier=unknown work_class=docs repo=unknown lane_hint=unknown lane_override=unknown claimed=false sublane=unknown ab=unknown arm=unknown merged=true reverted=unknown');
     expect(lines[20]).toContain('task_outcome=unknown skipped=unknown skip_reason=unknown skip_code=unknown deferred=unknown defer_reason=unknown defer_repeat_of=unknown noop=unknown noop_reason=unknown noop_repeat_of=unknown lane_hint_blocked_by=unknown market_lane=unknown market_preferred=unknown market_override=unknown market_reasons=unknown market_rejected=unknown market_view=unknown handoff_trigger=unknown handoff_lane=unknown handoff_target=unknown provider_wall_trigger=unknown provider_wall_pattern=unknown provider_wall_lane=unknown pool_kind=unknown pool_mem_free_pct=unknown pool_swap_gb=unknown node_outcome=unknown node_id=unknown node_pack=unknown session_pool_outcome=unknown session_pool_id=unknown recovery_parent=unknown recovery_reason=unknown spawned_recovery=unknown spawned_recovery_child=unknown launch_cost_status=unknown launch_peak_processes=unknown launch_mean_cpu_pct=unknown launch_peak_cpu_pct=unknown merge_queue=unknown');
     expect(lines[21]).toContain('work_class=unknown repo=ashlrai/phantom lane_hint=unknown');
     expect(lines[21]).toContain('lane_hint_blocked_by=[quota_exhausted,saturated] market_lane=beta market_preferred=alpha market_override=resource_fit market_reasons=[no_runnable_lane,global_admission] market_rejected=[alpha:quota_exhausted+held;beta]');

@@ -3006,7 +3006,7 @@ function outcomeLine(o: RouterOutcome): string {
   return [
     o.job_id,
     `lane=${text(o.lane)}`, `model=${text(o.model)}`, `tier=${text(o.tier)}`, `work_class=${text(o.work_class)}`, `repo=${text(o.repo)}`,
-    `lane_hint=${text(o.lane_hint)}`, `lane_override=${text(o.lane_override)}`,
+    `lane_hint=${text(o.lane_hint)}`, `lane_override=${text(o.lane_override)}`, `claimed=${o.claimed === true}`,
     `sublane=${text(o.sublane)}`, `ab=${text(o.ab)}`, `arm=${text(o.arm)}`,
     `merged=${text(o.merged)}`, `reverted=${text(o.reverted)}`, `ci_first_pass=${text(o.ci_first_pass)}`,
     `cost_usd=${text(o.cost_usd)}`, `pool_pct_used=${text(o.pool_pct_used)}`, `acus=${text(o.acus)}`, `modeled_cost_usd=${text(o.modeled_cost_usd)}`, `wall_s=${text(o.wall_s)}`, `ttm_s=${text(o.ttm_s)}`, `queue_wait_s=${text(o.queue_wait_s)}`, `ci_wall_s=${text(o.ci_wall_s)}`, `publish_wait_s=${text(o.publish_wait_s)}`, `publish_class=${text(o.publish_class)}`, `publish_inferred=${text(o.publish_inferred)}`, `batch_size=${text(o.batch_size)}`, `tokens_total=${text(o.tokens_total)}`, `passk=${text(o.passk)}`,

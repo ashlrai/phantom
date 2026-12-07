@@ -29,7 +29,11 @@
  * "Dispatched" means the retained rows carry positive evidence the job
  * was claimed, launched, ran or reached a PR — boundary stamps
  * (queue_wait_s/ci_wall_s/publish_wait_s), finish/usage fields, a
- * recorded claim override, a node-runner verdict, merge-queue friction,
+ * recorded claim override or claim receipt (`claimed` — the outcome
+ * fold's flag for a surviving `claim`/`batch_claim` row, which an
+ * on-hint solo claim leaves otherwise invisible: it writes no model,
+ * no batch/area label and no override pair), a
+ * node-runner verdict, merge-queue friction,
  * CI/review verdicts, revert evidence, or a launch row's model. Market
  * decisions, lane hints, provider-wall/pool receipts and skip/defer/noop
  * verdicts are decision- or detection-time evidence and never count as
@@ -80,11 +84,13 @@ function hasDispatchEvidence(o: RouterOutcome): boolean {
     || o.tokens_cache_read !== null || o.tokens_cache_write !== null
     || o.usage_source !== null || o.usage_missing !== null
     || o.failure_class !== null || o.lane_override !== null || o.node_outcome !== null
+    || o.claimed === true
     || o.merge_queue !== null || o.ci_first_pass !== null
     || o.reverted === true
-    // A launch row is the only jobs-ledger writer of `model`; an enqueue or
-    // market decision never carries one, so a recorded model means the job
-    // reached dispatch even when every other stamp is absent.
+    // A launch row's model — and a batch_claim's per-member model — is
+    // dispatch-side evidence an enqueue or market decision never carries,
+    // so a recorded model means the job reached dispatch even when every
+    // other stamp is absent.
     || o.model !== null;
 }
 

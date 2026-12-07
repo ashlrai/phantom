@@ -2051,6 +2051,17 @@ override reason without a recorded hint joins with `lane_hint` null.
 Advisory `failover` receipts carry the same field names under a
 different vocabulary (`failover_*` codes, hint = the failed lane) and
 never join. Both stay `null` when no claim row recorded an override.
+`claimed` is the claim receipt itself: true once the retained window
+carries at least one `claim`/`batch_claim` row for the job — the
+dispatchd claim metric that takes the job off the ready line into a
+launch attempt or batch session — and it never clears, because a claim
+is a historical dispatch fact preserved even when the attempt was
+released or requeued. It is the evidence the override pair cannot
+express: an on-hint claim leaves `lane_hint`/`lane_override` null yet
+still claims the job, and a solo claim writes no `model`/`batch`/`area`
+label the way a `batch_claim` does. It reads `false` when no retained
+row recorded a claim — the same retained-tail lower bound every field
+carries.
 `tokens_total` is the finish row's recorded usage total
 (`tokens_total`/`tokensTotal`): newest explicit row wins like `cost_usd`
 and `wall_s`, and it

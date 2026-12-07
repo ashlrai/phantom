@@ -479,6 +479,16 @@ market's `resource_fit`/`unknown_preference`/`preferred_lane_fallback`
 codes or `batch_session` for a member that moved lanes with its
 session; the newest claim stands, so a later on-hint claim clears an
 earlier override, and advisory `failover` receipts never join), the
+recorded dispatch claim itself (`claimed` — true once the retained
+window carries at least one `claim`/`batch_claim` receipt for the
+job, dispatchd's claim metric taking it off the ready line into a
+launch attempt or batch session; sticky-true like `model` since a
+claim is a historical dispatch fact preserved even when the attempt
+was released or requeued, and the evidence the override pair cannot
+express — an on-hint solo claim leaves the pair null and writes no
+`model`/`batch`/`area` label yet still claims the job; it reads false
+when no retained row recorded a claim, the same retained-tail lower
+bound every field carries), the
 dispatch-stamped job labels (`sublane`/`ab`/`arm` — the tags
 dispatchd's `metric()` writes on every jobs row for the job: the
 recorded sublane word, `fable` when the job's `.base.meta` declares
