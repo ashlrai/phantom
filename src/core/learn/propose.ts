@@ -24,6 +24,7 @@ import { join } from 'node:path';
 import type { FleetEngine } from '../fleet/fleet-types.js';
 import type { LaneHealthV1 } from '../fleet/lane-health.js';
 import { readDispatchEventsLog } from '../fleet/dispatch-events-read.js';
+import { isNodePoolLedgerRow } from '../fleet/jobs-ledger-dialect.js';
 import { firstLedgerString, isPlainRecord, LEDGER_EVENT_KEYS, LEDGER_JOB_KEYS, LEDGER_LANE_KEYS, parseLedgerTs } from '../metrics/loop.js';
 import { LOCAL_EVAL_EXERCISABLE, startExperiment, unexercisableReason } from './experiments.js';
 import {
@@ -106,6 +107,8 @@ const TIER_KEYS = ['tier', 'size'] as const;
 // and never erases a recorded revert.
 const REVERT_NAMES: ReadonlySet<string> = new Set(['revert', 'reverted']);
 const REVERT_TS_KEYS = ['reverted_at', 'revertedAt'] as const;
+/** Batch session wrappers carry aggregate telemetry; members keep their own job ids. */
+const BATCH_SESSION_PREFIX = 'RQ-BATCH-';
 
 /** Ledger lane / pool names → the fleet engine that runs them; null when a lane names none. */
 export function laneEngine(lane: string | null): FleetEngine | null {
@@ -158,7 +161,13 @@ function revertTsOf(row: Record<string, unknown>, at: number): number | null {
 
 /**
  * Fold ledger text (jobs.jsonl or the dispatch event log) into one fact per
- * job inside (now - windowMs, now]. Newest terminal row wins, except that a
+ * job inside (now - windowMs, now]. Rows that are not job outcomes never
+ * count — declined launches (`launched:false`), node-pool and session-pool
+ * producer rows (a different ledger dialect whose `outcome:'failed'` finish
+ * receipts would otherwise read as fleet failures) and RQ-BATCH session
+ * wrappers (members carry their own job ids) — the same exclusions the
+ * sibling jobs-ledger folds (metrics/reward-feed, router/outcomes) apply.
+ * Newest terminal row wins, except that a
  * merge is final — unless revert evidence (reverted:true, a reverted_at /
  * revertedAt stamp, or a revert/reverted event or phase name, the vocabulary
  * the sibling outcome folds share) is stamped at or after the merge, in which
@@ -175,9 +184,11 @@ export function foldOutcomes(texts: readonly (string | null)[], now: number, win
       let raw: unknown;
       try { raw = JSON.parse(line); } catch { continue; }
       if (!isPlainRecord(raw)) continue;
+      if (raw['launched'] === false) continue;
       const id = firstLedgerString(raw, LEDGER_JOB_KEYS);
+      if (id === null || id.startsWith(BATCH_SESSION_PREFIX) || isNodePoolLedgerRow(raw)) continue;
       const at = tsOf(raw);
-      if (id === null || at === null || at > now || at <= now - windowMs) continue;
+      if (at === null || at > now || at <= now - windowMs) continue;
       const revertTs = revertTsOf(raw, at);
       if (revertTs !== null && revertTs <= now) {
         const prev = reverts.get(id);
