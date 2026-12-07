@@ -24,7 +24,9 @@
  * `phm fleet coordination` and the unified inbox coordination source
  * read, the claim-store
  * drift verdict comparing the claim journal with the coordination table it
- * is dual-written to, the channel adapter registry every channel-addressed
+ * is dual-written to, the stigmergy trail marker store `work mine`'s
+ * trail section, the unified inbox trail source and the `phm trail`
+ * verbs read, the channel adapter registry every channel-addressed
  * send's delivery decision consults, and the outbound send gate `localWriteGate` applies
  * before every bus write lands. Each
  * section reports its own real state; a section that cannot be read reports
@@ -70,6 +72,7 @@ import { handoffPressure } from './session-handoff-schema.js';
 import { probeLocalWriteGate, type LocalWriteGateProbe } from './send-gate.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { realHome } from '../real-home.js';
+import { readTrailClaims, type TrailClaimsRead } from '../stigmergy.js';
 import { orgRunsRoot } from '../org/agent-plane-reader.js';
 import { previewOrgOutbox } from '../org/agent-plane-outbox.js';
 import type { BusWorkMineBoardOptions } from './bus-work-mine.js';
@@ -102,6 +105,16 @@ export interface UnifiedBusStatusOptions {
    * bus `root` override. Only the file probe runs here: record contents,
    * parent sessions and dispatch state stay with the async subagent reads. */
   subagents?: { dir?: string };
+  /** Stigmergy trail store directory override for the `trail` section —
+   * the same `trailDir` seam `work mine`'s trail section
+   * (`BusWorkMineOptions.trail.dir`) and the unified inbox trail source
+   * (`trailDir` option) resolve; default `trailDir()`'s
+   * `<ashlr home>/stigmergy`, the host-enrolled store the `phm trail`
+   * verbs write — never relocated by the bus `root` override. Only the
+   * marker-count probe runs here: claim keys, owners, notes, worktrees,
+   * checkpoints and resume stay with the `phm trail`, `work mine` and
+   * inbox reads. */
+  trail?: { dir?: string };
   /** Peer bindings path override — the same `PeerBusOptions.bindings`
    * `peers list` and every authenticated peer verb resolves; default
    * `agentnetPaths().bindings` under `realHome()`. A `root` override does
@@ -645,6 +658,40 @@ export interface UnifiedBusStatus {
      * are a floor; null when the store state is unknown. */
     truncated: boolean | null;
   };
+  /** Stigmergy trail store (`<dir>/claims/*.json` under `trailDir()`'s
+   * `<ashlr home>/stigmergy` resolution or the probe's `trail.dir`
+   * override — the same root `work mine`'s trail section, the unified
+   * inbox trail source and the `phm trail` verbs read) behind those
+   * surfaces' stalled-work pickup: the environment claims (`repo:`/
+   * `path:`/`queue:`/`pr:` keys) an agent holds or abandoned, each marker
+   * carrying a heartbeat, note, worktree and resumable-checkpoint slot.
+   * The probe runs the same `readTrailClaims` scan those consumers share
+   * — the private-directory gate, the TRAIL_MAX_CLAIMS bound and the
+   * per-marker strict validation — so a claims dir that is not a private
+   * directory of this user, cannot be listed, or holds damaged markers is
+   * named here instead of leaving status green while `work mine`'s trail
+   * section reports `trail-store-unavailable` and the unified inbox trail
+   * source reports unavailable. Counts only — never claim keys, owners,
+   * notes, worktrees, checkpoints or job ids. */
+  trail: {
+    source: 'missing' | 'available' | 'unavailable';
+    /** Valid trail markers retained — live plus expired; 0 on a
+     * verified-missing store, null when the store cannot be inspected. */
+    claims: number | null;
+    /** Markers whose lease is still held at the probe's clock — held
+     * work, not pickup backlog; same null rule as `claims`. */
+    live: number | null;
+    /** Markers whose lease lapsed — the stalled-work pickup set `work
+     * mine`'s trail section and the unified inbox trail source list;
+     * same null rule. */
+    expired: number | null;
+    /** Marker files that failed the stable read or strict validation —
+     * degraded evidence, never counted as claims; same null rule. */
+    unreadable: number | null;
+    /** The bounded scan did not cover every retained marker — the counts
+     * are a floor; null when the store state is unknown. */
+    truncated: boolean | null;
+  };
   /** Channel adapter registry (`listChannelRegistry`, the same read
    * `agents bus channels list`, `agents bus channels test` and the
    * comms-agent adapter probe serve) behind every channel-addressed send's
@@ -1005,6 +1052,39 @@ function inspectSubagentStore(dir: string | undefined): UnifiedBusStatus['subage
     } catch { unreadable += 1; }
   }
   return { source: 'available', records, unsettled, unreadable, truncated };
+}
+
+/** The trail probe: `readTrailClaims` under the same dir resolution the
+ * `phm trail` verbs, `work mine`'s trail section and the unified inbox
+ * trail source apply — the probe's `trail.dir` override when set, else
+ * `trailDir()`'s `<ashlr home>/stigmergy`, a host-enrolled store a bus
+ * `root` override never relocates. The read already classifies the store
+ * tri-state, applies the private-directory gate, bounds the scan at
+ * TRAIL_MAX_CLAIMS and counts damaged markers in `unreadable`, so a sick
+ * claims dir is named here instead of leaving status green while `work
+ * mine` reports `trail-store-unavailable` and the inbox trail source
+ * reports unavailable. An unclassifiable clock reports unavailable like
+ * the peer-inbox probe — live/expired classification cannot be proven
+ * against a clock that is not a valid instant. Counts only — never claim
+ * keys, owners, notes, worktrees, checkpoints or job ids. */
+function probeTrailStore(dir: string | undefined, nowMs: number): UnifiedBusStatus['trail'] {
+  const unavailable: UnifiedBusStatus['trail'] =
+    { source: 'unavailable', claims: null, live: null, expired: null, unreadable: null, truncated: null };
+  if (!Number.isSafeInteger(nowMs) || nowMs < 0) return unavailable;
+  let result: TrailClaimsRead;
+  try { result = readTrailClaims({ dir, now: nowMs }); }
+  catch { return unavailable; }
+  if (result.state === 'unavailable') return unavailable;
+  if (result.state === 'missing') {
+    return { source: 'missing', claims: 0, live: 0, expired: 0, unreadable: 0, truncated: false };
+  }
+  let live = 0;
+  let expired = 0;
+  for (const claim of result.claims) {
+    if (claim.status === 'live') live += 1; else expired += 1;
+  }
+  return { source: 'available', claims: result.claims.length, live, expired,
+    unreadable: result.unreadable, truncated: result.truncated };
 }
 
 /** Compose the dependency reads. Each probe is isolated: one failing
@@ -1413,6 +1493,22 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
     subagents = { source: 'unavailable', records: null, unsettled: null, unreadable: null, truncated: null };
   }
 
+  // The stigmergy trail store behind `work mine`'s trail section, the
+  // unified inbox trail source and the `phm trail` verbs — the
+  // environment-claim markers (`repo:`/`path:`/`queue:`/`pr:` keys) an
+  // agent holds or abandoned, the stalled-work pickup surface no other
+  // fleet-wide probe named, so a sick claims dir left status green while
+  // those reads reported unavailable. `readTrailClaims` is the same
+  // bounded scan those consumers share under the same `trailDir`
+  // resolution; the probe's own try keeps a throwing read from hiding the
+  // channel verdict or vice versa.
+  let trail: UnifiedBusStatus['trail'];
+  try {
+    trail = probeTrailStore(options.trail?.dir, now());
+  } catch {
+    trail = { source: 'unavailable', claims: null, live: null, expired: null, unreadable: null, truncated: null };
+  }
+
   // The channel adapter registry behind every channel-addressed send's
   // delivery decision — `agents bus channels list`/`test` answer it on a
   // separate dispatch path, so the health probe names it here too: which
@@ -1439,5 +1535,5 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   // fail-closed rule the send path itself applies.
   const sendGate = probeLocalWriteGate();
 
-  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, workerHandoffs, contextReplies, sessionHandoffs, fleetCoordination, orgOutbox, forum, subagents, channels, sendGate };
+  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, workerHandoffs, contextReplies, sessionHandoffs, fleetCoordination, orgOutbox, forum, subagents, trail, channels, sendGate };
 }

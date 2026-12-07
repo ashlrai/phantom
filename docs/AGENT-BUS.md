@@ -3285,7 +3285,7 @@ coordinates scope only — holding one never permits a merge, a push, or
 spending, and the claimed body is still untrusted data, never executed.
 
 **Status.** `phm agents bus status [--json]` is a read-only probe of the
-twenty-seven dependencies every verb above touches plus the outbound send
+twenty-eight dependencies every verb above touches plus the outbound send
 gate every write verb passes through: the message store (retained/live/expired
 counts against its caps through the same tolerant inspection every sibling
 bus read runs — one damaged retained row is skipped and counted in
@@ -3521,7 +3521,27 @@ awaiting its result — an `unreadable` count of record-pattern files that
 failed the read or validation and a `truncated` flag marking every count
 a floor when the bounded scan stopped early; 0 counts on a
 verified-missing store, null when uninspectable, never parent ids, task
-digests, write scopes, models or reason codes), the channel adapter
+digests, write scopes, models or reason codes), the stigmergy trail
+store `<dir>/claims` under `trailDir()`'s `<ashlr home>/stigmergy`
+resolution — or the probe's `trail.dir` override, the same seam `work
+mine`'s trail section and the unified inbox trail source resolve, a
+host-enrolled store the bus `root` override never relocates — holding
+the environment claims (`repo:`/`path:`/`queue:`/`pr:` keys) an agent
+holds or abandoned that `phm trail` verbs write and `work mine`'s trail
+section, the unified inbox trail source and `phm trail list` read, the
+stalled-work pickup surface the probe used to leave unreported so a
+sick claims dir left status green while those reads reported
+unavailable. The probe runs the same `readTrailClaims` scan those
+consumers share — the private-directory gate, the TRAIL_MAX_CLAIMS
+bound and the per-marker strict validation (`source` plus retained
+`claims` — live plus expired — split into `live` markers still held at
+the probe's clock and `expired` markers whose lease lapsed into the
+pickup set, an `unreadable` count of damaged marker files and a
+`truncated` flag marking every count a floor when the bounded scan did
+not cover the store; 0 counts on a verified-missing store, null when
+the store cannot be inspected or the clock cannot classify leases,
+never claim keys, owners, notes, worktrees, checkpoints or job ids),
+the channel adapter
 registry `listChannelRegistry` reads — the same projection `agents bus
 channels list`, `agents bus channels test` and the comms-agent adapter
 probe serve — behind every channel-addressed send's delivery decision
