@@ -1517,3 +1517,11 @@ run per workflow.
 Each workflow
 run must also have a positive integer workflow ID before the analyzer can
 select the newest run per workflow.
+
+Missing, unrecognized, and other conclusions
+such as `cancelled`, `timed_out`, and `stale` make the job incomplete
+even when its log is absent or empty: the run cannot prove the ref's
+checks, so the PR reads `unknown` rather than `fresh` — freshness reason
+`incomplete-check`, distinct from `unreadable-log-or-unverified-checkout` —
+and master's known state drops while the run's verified job logs still
+feed failure parsing.
