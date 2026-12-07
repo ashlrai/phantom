@@ -310,8 +310,13 @@ authority surface (`src/core/learn/propose.ts`).
    dispatchd `event:'finish'` receipt counts as failed on its own recorded
    evidence — a nonzero exit status (the watchdog's 124 themes `timeout`,
    matching its `launch_timeout` label), a pool error or a classified cause
-   (`failure_reason`/`failure_class`) — the solo job's only terminal record
-   when no PR publishes; a clean exit-0 finish with a diff stays in flight.
+   (`failure_reason`/`failure_class`), or an `empty:true` flag that does not
+   carry the producer's `no_diff` verdict — the solo job's only terminal
+   record when no PR publishes; a clean exit-0 finish with a diff stays in
+   flight, and so does the legitimate no-op empty `classify_empty` calls
+   "never a failure" (the recorded `empty_class` wins, rows predating the
+   field re-derive from `exit_code`/`pool_error`, and `error`/`unknown` or
+   unproven empties still count).
    The publish station's recorded verdict joins the same way the outcome
    fold's `publish_class` does: the newest recognized `class` per job wins,
    and a `denied`/`abort_*` refusal — produced work that never became a PR —

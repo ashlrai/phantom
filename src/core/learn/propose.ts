@@ -114,6 +114,20 @@ const FINISH_EXIT_KEYS = ['exit_code', 'exitCode'] as const;
  * flattens to 'failed_with_work').
  */
 const FINISH_CAUSE_KEYS = ['failure_reason', 'failureReason', 'pool_error', 'poolError', 'failure_class', 'failureClass'] as const;
+/**
+ * The finish row's recorded empty-diff classification — dispatchd's
+ * `classify_empty` closed vocabulary (`no_diff`/`error`/`unknown`,
+ * contrib/mac/launch_precheck.py). The sibling folds read the same field
+ * the same way (routing/outcome-learning.ts `ledgerEmptyFailureKind`,
+ * router/outcomes.ts `emptyClass`): the recorded label wins when it is in
+ * the vocabulary; rows written before the field existed re-derive it from
+ * the row's own `exit_code`/`pool_error` evidence — a pool error or a
+ * nonzero exit is `error`, a clean zero exit the healthy `no_diff`
+ * no-op, anything else `unknown`.
+ */
+const EMPTY_CLASS_KEYS = ['empty_class', 'emptyClass'] as const;
+const EMPTY_CLASSES: ReadonlySet<string> = new Set(['no_diff', 'error', 'unknown']);
+const EMPTY_POOL_KEYS = ['pool_error', 'poolError'] as const;
 const TIER_KEYS = ['tier', 'size'] as const;
 // Revert evidence uses the same field vocabulary the sibling outcome folds
 // honor (router/outcomes.ts, metrics/reward-feed.ts): a reverted:true flag, a
@@ -202,6 +216,46 @@ function finishReceiptFailed(row: Record<string, unknown>, event: string): boole
 }
 
 /**
+ * The finish row's empty-diff verdict, mirroring the sibling folds'
+ * `ledgerEmptyFailureKind`/`emptyClass` readers and dispatchd's own
+ * `classify_empty`: the recorded `empty_class` wins when it carries the
+ * closed vocabulary; rows written before the field existed re-derive it
+ * from the same `exit_code`/`pool_error` evidence — a pool error or a
+ * nonzero exit is `error`, a clean zero exit the healthy `no_diff`
+ * no-op, anything else `unknown`. Null when the row's `empty` flag is
+ * not the explicit true — absent, false and null are unmeasured or
+ * non-empty, never a class.
+ */
+function emptyFinishClass(row: Record<string, unknown>): 'no_diff' | 'error' | 'unknown' | null {
+  if (row['empty'] !== true) return null;
+  const recorded = firstLedgerString(row, EMPTY_CLASS_KEYS);
+  if (recorded !== null && EMPTY_CLASSES.has(recorded)) return recorded as 'no_diff' | 'error' | 'unknown';
+  let exitCode: number | null = null;
+  for (const key of FINISH_EXIT_KEYS) {
+    const v = row[key];
+    if (typeof v === 'number' && Number.isFinite(v)) { exitCode = v; break; }
+  }
+  const exitIsInt = exitCode !== null && Number.isInteger(exitCode);
+  if (EMPTY_POOL_KEYS.some((key) => Boolean(row[key])) || (exitIsInt && exitCode !== 0)) return 'error';
+  if (exitIsInt && exitCode === 0) return 'no_diff';
+  return 'unknown';
+}
+
+/**
+ * Whether the row's `empty:true` flag is failure evidence. Every empty
+ * finish counts — except the `no_diff` verdict: dispatchd's
+ * `classify_empty` calls a clean exit-0 finish with no pool error "a
+ * legitimate no-op... never a failure", and the sibling outcome folds
+ * already read it that way. The exemption lifts only the bare flag — a
+ * failure state, a nonzero exit or a classified cause on the same row
+ * still counts through the other terms, so contradictory evidence never
+ * hides behind a `no_diff` label.
+ */
+function emptyIsFailure(row: Record<string, unknown>): boolean {
+  return row['empty'] === true && emptyFinishClass(row) !== 'no_diff';
+}
+
+/**
  * The publish receipt's recorded verdict class. reap-one.sh's RESULT-line
  * fold emits a closed set — `pr`, `archived`, `empty`, `denied`, `unknown`
  * — plus `abort_<word>` gate refusals (`abort_secret_shape` the
@@ -274,8 +328,14 @@ export function dispatchEventOutcomeRows(text: string | null): string | null {
  * sibling jobs-ledger folds (metrics/reward-feed, router/outcomes) apply.
  * A dispatchd `event:'finish'` receipt also counts as failed on its own
  * recorded evidence — a nonzero exit status, a pool error or a classified
- * cause label (finishReceiptFailed) — the solo job's only terminal record
- * when no PR publishes; a clean exit-0 finish with a diff stays in flight.
+ * cause label (finishReceiptFailed), or an `empty:true` flag that does not
+ * carry the producer's `no_diff` verdict (emptyFinishClass: the recorded
+ * `empty_class` wins, rows predating the field re-derive from the same
+ * `exit_code`/`pool_error` evidence `classify_empty` reads) — the solo
+ * job's only terminal record when no PR publishes; a clean exit-0 finish
+ * with a diff stays in flight, and so does the legitimate no-op empty the
+ * classifier calls "never a failure" — it folds to nothing rather than
+ * minting an `empty`-theme failure the prompt overlay cannot fix.
  * The publish station's recorded verdict joins the same way the outcome
  * fold's `publish_class` does: every in-window publish receipt contributes
  * its newest recognized `class`, and a `denied`/`abort_*` refusal — produced
@@ -329,7 +389,7 @@ export function foldOutcomes(texts: readonly (string | null)[], now: number, win
         }
       }
       const merged = state === 'MERGED' || event === 'merged';
-      const failed = !merged && (FAILED_STATES.has(state) || FAILED_STATES.has(event.toUpperCase()) || raw['empty'] === true || finishReceiptFailed(raw, event));
+      const failed = !merged && (FAILED_STATES.has(state) || FAILED_STATES.has(event.toUpperCase()) || emptyIsFailure(raw) || finishReceiptFailed(raw, event));
       if (!merged && !failed) continue;
       const prev = jobs.get(id);
       if (prev?.merged || (prev && prev.at > at)) continue;
