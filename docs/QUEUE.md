@@ -1287,8 +1287,10 @@ Dispatcher rows (`job repo lane tier prompt [requirements]`) count toward
 the lane the work market's hint resolves to — the requirements cell's
 `preferred_lane`, or the matching `router-queue.md` `(attrs)` envelope for a
 spec-less row, wins over the lane column; an explicit `null` or empty lane
-cell is lane-open shared supply reported once as `open_rows` (`openRows` in
-the core result and `openRows` in `fleet.launchable.v1`), and a row the
+cell is lane-open shared supply reported once as `open_rows`, split into
+`open_filler`/`open_real` under the same `FILLER_ID` rule each lane's
+`filler`/`real` split uses (`openRows`/`openFiller`/`openReal` in the core
+result, and `openRows` in `fleet.launchable.v1`), and a row the
 market would reject is dead work, never counted. Rows in any other dialect
 keep the tolerant lane-column read. Each job contributes once, using its first
 valid ready row across all supported formats, including lane-open rows.

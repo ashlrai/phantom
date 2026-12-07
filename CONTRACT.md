@@ -141,9 +141,12 @@ tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?)`
 to their prompt bodies so an envelope-less row's `sizeHint` resolves through
 dispatchd's `_size_hint` prompt-file leg (`promptSizeHint`); a job absent
 from the map keeps an unmodelled null size hint. `findStarvedLanes` returns
-`{ lanes, openRows }`, and its lanes plus the `fleet.lane-starve.v1` CLI
-report expose `ready`, `filler`, and `real` as nullable counts and
-`open_rows`. An empty snapshot yields numeric zeroes.
+`{ lanes, openRows, openFiller, openReal }`, and its lanes plus the
+`fleet.lane-starve.v1` CLI report expose `ready`, `filler`, and `real` as
+nullable counts and `open_rows` split into `open_filler`/`open_real` (report:
+`open_filler`/`open_real`) under the same `FILLER_ID` rule — lane-open supply
+counts filler and real work separately, never a guessed zero. An empty
+snapshot yields numeric zeroes.
 The optional `market` argument carries the dispatcher's market inputs
 (`slots`, `models`, `budget`, `adaptive`, `hold`, `routerQueue`,
 `batchSessions`, `claudeRecoveries`, `resourceLive`, `promptTexts`, `nowMs` —
