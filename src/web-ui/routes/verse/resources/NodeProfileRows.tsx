@@ -25,22 +25,23 @@ export function nodeRowSummary(n: NodeRow): string {
   return `${n.id} ${n.status}${cap ? ` · ${cap}` : ''} · ${beat}`;
 }
 
-export function NodeProfileRows({ enabled = true }: { enabled?: boolean }) {
+/** `expanded` false is the narrow rail: name and state only, the full summary on hover. */
+export function NodeProfileRows({ enabled = true, expanded = true }: { enabled?: boolean; expanded?: boolean }) {
   const query = useQuery(nodesQuery);
   const refetch = useRefetch(nodesQuery);
   usePollWhileVisible(refetch, POLL_MS, { enabled });
   const rows = profileNodeRows(query.data?.nodes);
   if (!enabled || rows.length === 0) return null;
   return (
-    <div className={styles.group} data-node-profiles role="group" aria-label="Node resources">
+    <div className={styles.group} data-node-profiles data-expanded={expanded || undefined} role="group" aria-label="Node resources">
       {rows.map((n) => (
         <button key={n.id} type="button" className={styles.row} data-state={n.status} data-node-id={n.id}
-          aria-label={`${nodeRowSummary(n)}. Open fleet nodes`} onClick={() => setVerseSection('fleet')}>
+          aria-label={`${nodeRowSummary(n)}. Open fleet nodes`} title={expanded ? undefined : nodeRowSummary(n)} onClick={() => setVerseSection('fleet')}>
           <span className={styles.line}>
             <span className={styles.name}>{n.profile!.label}</span>
             <span className={styles.state}>{n.status}</span>
           </span>
-          <span className={styles.meta}>{nodeRowSummary(n)}</span>
+          {expanded ? <span className={styles.meta}>{nodeRowSummary(n)}</span> : null}
         </button>
       ))}
     </div>

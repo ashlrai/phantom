@@ -10,6 +10,7 @@ import { closeInterjectDialog, postInterjection, takeInterjectPrefill, useInterj
 import { inboxTailQuery } from './interject-queries.js';
 import { mintInterjectRequestId } from './interject-request.js';
 import styles from './interject-dialog.module.css';
+import { keyHint } from '../shell/command-keys.js';
 
 function errorMessage(error: unknown): string {
   if (error instanceof VerseMutationLockedError) return 'Unlock actions with the mutation token first.';
@@ -98,7 +99,7 @@ function InterjectDialogBody() {
         {landed !== null ? <p className={styles.landed} role="status">{landedText(landed, newestPass, now)}</p> : null}
         <div className={styles.actions}>
           <Button onClick={closeInterjectDialog}>Cancel</Button>
-          <Button variant="primary" type="submit" busy={busy} disabled={landed !== null}>Send (⌘↵)</Button>
+          <Button variant="primary" type="submit" busy={busy} disabled={landed !== null}>Send ({keyHint('⌘↵')})</Button>
         </div>
       </form>
     </Dialog>

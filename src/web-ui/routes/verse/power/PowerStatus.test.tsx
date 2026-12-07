@@ -34,11 +34,13 @@ describe('computer power status', () => {
   });
   it('malformed optional power data cannot create a control or awake claim', () => {
     mocks.power = { ...state, requested: 'yes' }; render(<PowerStatus />);
-    expect(screen.getByLabelText('Computer power: Host power unavailable')).toBeTruthy();
+    // No power item at all: no label, no control, and no awake claim.
+    expect(screen.queryByLabelText(/^Computer power:/)).toBeNull();
     expect(screen.queryByRole('checkbox', { hidden: true })).toBeNull();
+    expect(screen.queryByText(/awake/i)).toBeNull();
   });
   it('a browser cannot invent or change host power', () => {
-    mocks.power = null; render(<PowerStatus />); expect(screen.getByLabelText('Computer power: Host power unavailable')).toBeTruthy();
+    mocks.power = null; render(<PowerStatus />); expect(screen.queryByLabelText(/^Computer power:/)).toBeNull();
     expect(screen.queryByRole('checkbox', { hidden: true })).toBeNull(); expect(mocks.send).not.toHaveBeenCalled();
   });
 });

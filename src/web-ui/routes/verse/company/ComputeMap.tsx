@@ -17,7 +17,9 @@ import { openDockPane } from '../dock/dock-store.js';
 import { agentBusPageQuery } from '../fleet-bus/agent-bus-queries.js';
 import { fleetOrgMapQuery } from '../fleet/org-map-query.js';
 import { advanceCores, fresh, isFleetCompute, isFleetSessionMap, loadRatio, type CoreHistory, type MapSession } from './compute-model.js';
+import type { FleetLaneView } from '../../../../core/fleet/lane-console.js';
 import { ProviderBadge } from '../../../components/primitives/ProviderBadge.js';
+import { Switch } from '../../../components/primitives/Switch.js';
 import { elapsedTime } from '../../../lib/relative-time.js';
 import { ComputeScene3D, OrgMessages } from './ComputeScene3D.js';
 import { ComputeFlow } from './ComputeFlow.js';
@@ -52,6 +54,25 @@ const HEAT_WARM = 0.7;
 const HEAT_HOT = 0.999;
 export function heatBand(ratio: number): 'hot' | 'warm' | 'cool' {
   return ratio >= 1 ? 'hot' : ratio >= HEAT_WARM ? 'warm' : 'cool';
+}
+
+/**
+ * Does a lane card have anything to show? With no reading at all it is one
+ * honest line ("No readings yet …") instead of five separate "unknown"s; any
+ * single known value brings back the full card, so nothing known is hidden.
+ */
+export function laneHasReadings(
+  lane: {
+    liveJobs?: FleetLaneView['liveJobs'];
+    slotTarget?: FleetLaneView['slotTarget'];
+    hold?: FleetLaneView['hold'];
+    credit: Pick<FleetLaneView['credit'], 'resetAt' | 'observedAt'>;
+  },
+  compute: FleetCompute['lanes'][string] | undefined,
+): boolean {
+  return lane.liveJobs != null || lane.slotTarget != null || lane.hold != null
+    || compute?.hardCap != null || compute?.quotaOk != null
+    || lane.credit.resetAt != null || lane.credit.observedAt != null;
 }
 
 /** The lane card's edge colour. A hold outranks quota; a lane with neither reading stays unknown, never green. */
@@ -208,8 +229,9 @@ export function ComputeMap({ visible, host }: Pick<PaneProps, 'visible'> & Parti
     <header><p>PHANTOM / LIVE FLEET</p><h2>The company at work</h2><p>Compute → lanes → agents. Every reading carries its source time.</p></header>
     <div className={styles.toolbar} role="group" aria-label="Map controls">
       {(['2D', '3D'] as const).map(m => <button type="button" key={m} aria-pressed={mode === m} onClick={() => setMode(m)}>{m}</button>)}
-      <label><input type="checkbox" checked={group} onChange={e => setGroup(e.target.checked)} />Group lanes</label>
-      <label><input type="checkbox" checked={heat} onChange={e => setHeat(e.target.checked)} />Capacity heat</label>
+      <Switch checked={group} onChange={setGroup} label="Group lanes" />
+      <Switch checked={heat} onChange={setHeat} label="Capacity heat" />
+      <button type="button" onClick={() => { refreshCompute(); refreshSessions(); refreshLanes(); refreshOrg(); }}>Refresh fleet</button>
       <button type="button" onClick={() => host ? host.openPane('fleet-bus') : openDockPane('fleet-bus')}>Agent bus</button>
     </div>
     {mode === '3D' && <div className={styles.toolbar}>

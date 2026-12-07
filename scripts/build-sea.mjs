@@ -268,7 +268,18 @@ const BUN = process.env.ASHLR_BUN_PATH ??
     if (existsSync(wellKnown)) return wellKnown;
     try {
       const out = execSync(isWin ? 'where bun' : 'which bun', { encoding: 'utf8' });
-      return out.split(/\r?\n/).map((s) => s.trim()).find(Boolean) ?? (isWin ? 'bun.exe' : null);
+      const found = out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      if (!isWin) return found[0] ?? null;
+      // `where` lists npm's extensionless sh shim and bun.cmd before any real
+      // binary; spawnSync can run neither. Prefer a real .exe, else the one
+      // an npm global shim points at (<prefix>/node_modules/bun/bin/bun.exe).
+      const exe = found.find((p) => p.toLowerCase().endsWith('.exe'));
+      if (exe) return exe;
+      for (const shim of found) {
+        const behind = join(dirname(shim), 'node_modules', 'bun', 'bin', 'bun.exe');
+        if (existsSync(behind)) return behind;
+      }
+      return 'bun.exe';
     } catch {
       return isWin ? 'bun.exe' : null;
     }
