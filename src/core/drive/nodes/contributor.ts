@@ -1750,15 +1750,12 @@ function contributorOrderedFixes(v: ContributorReadiness): ContributorBlocker[] 
   if (gitRepoRoot !== null && v.gitRepo === 'blocked') {
     fixes.push({ verdict: 'gitRepo', fix: `Run \`git -C ${gitRepoRoot} status\` inside the checkout to see why git refuses it — a completed refusal blocks branch, commit and push until it is resolved.` });
   }
-  // The registry route gates the same `npm ci` the deps verdict prescribes:
-  // naming "run npm ci" while the registry is unreachable would send the
-  // contributor into a fetch failure, so the route fix leads.
-  if (v.npmRegistry === 'unreachable') {
-    fixes.push({ verdict: 'npmRegistry', fix: 'Restore the route to the npm registry — `npm ci`, `npm install -g` and `npx` fail the same way the status read did; check the network, proxy, SSL-inspection settings and any registry override (`.npmrc`, `npm_config_registry`), then re-run status.' });
-  }
-  // The tree verdict leads the deps verdict it gates: `npm ci` installs
-  // node_modules but cannot produce the entries a partial
-  // checkout never materialized, so naming "run npm ci" on a sparse or
+  // The tree verdict leads the deps verdict it gates — and the registry
+  // route fix that sits between them: `npm ci` installs node_modules but
+  // cannot produce the entries a partial checkout never materialized, and
+  // a tree missing package.json or the lockfile dead-ends `npm ci` at the
+  // manifest read before the registry is ever contacted, so naming "run
+  // npm ci" — or only restoring the registry route — on a sparse or
   // incomplete tree prescribes a fix that leaves every documented command
   // still unable to run. 'sparse' names the materialize fix outright;
   // 'partial' covers the causes sparse-checkout cannot explain.
@@ -1767,6 +1764,14 @@ function contributorOrderedFixes(v: ContributorReadiness): ContributorBlocker[] 
   }
   if (v.tree === 'partial') {
     fixes.push({ verdict: 'tree', fix: 'Restore the checkout\'s source tree — entries the documented commands run from are absent and sparse-checkout does not explain it (a tarball, copied directory or deleted files); re-clone `git clone https://github.com/ashlrai/phantom.git` or restore the missing entries, then `npm ci`.' });
+  }
+  // The registry route gates the same `npm ci` the deps verdict prescribes:
+  // naming "run npm ci" while the registry is unreachable would send the
+  // contributor into a fetch failure, so the route fix leads deps — but it
+  // follows the tree verdict, since a partial tree can lack the manifest
+  // `npm ci` reads before the registry route ever matters.
+  if (v.npmRegistry === 'unreachable') {
+    fixes.push({ verdict: 'npmRegistry', fix: 'Restore the route to the npm registry — `npm ci`, `npm install -g` and `npx` fail the same way the status read did; check the network, proxy, SSL-inspection settings and any registry override (`.npmrc`, `npm_config_registry`), then re-run status.' });
   }
   if (v.checkout?.present === true && v.checkout.deps === 'missing') {
     fixes.push({ verdict: 'deps', fix: 'Run `npm ci` inside the checkout — dependencies are not installed, so `npm test`, `npm run dev` and `npx tsx` cannot resolve packages yet.' });
