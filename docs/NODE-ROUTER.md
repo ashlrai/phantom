@@ -1227,7 +1227,12 @@ No public broker is deployed, so the command is a plan, not a service:
   `beat` and `pull` report — `running` counts the jobs whose claims the node
   still holds live, the same actionable-claim count `phm node status` reports
   as `routerSlots.running`, so work in flight reads apart from the `openJobs`
-  still waiting — and `usage`, `slots`, `slotsBound`, `held` and `auth` appear
+  still waiting — `fenced` carries the fenced complement beside `openJobs`
+  (the same `{ jobs, caps, auth, declined, capsNeeded }` breakdown an empty
+  `pull` reports, present only when at least one job waits behind a cap,
+  auth or decline fence, so `openJobs: 0` beside it names a fenced queue
+  while `openJobs: 0` without it reads an empty queue) — and `usage`,
+  `slots`, `slotsBound`, `held` and `auth` appear
   only when a join or beat recorded them, so an unmeasured node stays unknown
   rather than reading as an all-clear. `usage` is the live load the node last
   self-reported on a heartbeat, in permille (0-1000) — the same `usage`

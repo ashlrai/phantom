@@ -1912,6 +1912,20 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     const held = typeof n.held === 'string' ? `, held ${n.held}` : '';
     const slots = n.slots === 0 ? ', slots 0' : '';
     const open = n.openJobs > 0 ? `, ${n.openJobs} open ${n.openJobs === 1 ? 'job' : 'jobs'} in scope` : '';
+    // The fenced complement of open: work in this node's scopes it cannot
+    // take — the same breakdown an empty pull reports — so "0 open jobs"
+    // reads empty-queue vs fenced-queue, and the caps a --caps rejoin could
+    // advertise are named. Absent means no fenced work (the count is always
+    // computed on the standalone registry), never unmeasured. The clause
+    // mirrors `phm node status`'s `fenced=N (kinds) needs caps`.
+    const f = n.fenced;
+    const fencedKinds = f === undefined ? [] : [
+      f.caps > 0 ? 'caps' : null, f.auth > 0 ? 'auth' : null, f.declined > 0 ? 'declined' : null,
+    ].filter((c): c is string => c !== null);
+    const fencedNeeded = f !== undefined && f.capsNeeded.length > 0 ? ` needs ${f.capsNeeded.join(',')}` : '';
+    const fenced = f !== undefined && f.jobs > 0
+      ? `, ${f.jobs} fenced${fencedKinds.length ? ` (${fencedKinds.join(', ')})` : ''}${fencedNeeded}`
+      : '';
     const running = n.running > 0 ? `, ${n.running} ${n.running === 1 ? 'job' : 'jobs'} running` : '';
     // The node's self-reported load (permille) is the base term of the
     // router's placement load beside the claim load `running` counts — a
@@ -1955,7 +1969,7 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     // the rejoin for an expired session, the keep-alive beat for a stale
     // heartbeat — so the status line hands over the fix, not just the state.
     const recovery = n.recovery === undefined ? '' : ` — run: ${n.recovery}`;
-    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${lanes}) ${session}${held}${slots}${open}${running}${load}${auth}${unverified}${localLane}${signedOut}${phmDrift}${recovery}`;
+    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${lanes}) ${session}${held}${slots}${open}${fenced}${running}${load}${auth}${unverified}${localLane}${signedOut}${phmDrift}${recovery}`;
   });
   // Only a node advertising an OLDER build is self-update's rejoin case —
   // 'ahead' is newer, not stale, and unreported/unknown attach no drift —

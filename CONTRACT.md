@@ -3762,7 +3762,14 @@ Those rows also carry `usage`, the live load the node last self-reported on a
 heartbeat in permille (0-1000) — the same `usage` `phm node status`/`list`
 report and `planRoutes` seeds its placement load with — present only when a
 beat recorded one, so an absent field reads "never self-reported", never a
-guessed 0.
+guessed 0. Those rows also carry `fenced`, the same fenced complement the
+`NodeView` field carries: the routable jobs in the record's own owner scopes
+that carry at least one cap, auth or decline fence, as `{ jobs, caps, auth,
+declined, capsNeeded }` — present only when at least one job is fenced, so an
+`openJobs: 0` beside it names work waiting behind a fence the node does not
+satisfy while `openJobs: 0` without it reads an empty queue. The standalone
+registry always computes the count, so an absent field is a verified empty,
+never an unmeasured zero.
 Profile-restoring rejoin hints (`phm node status`/`list`, `phm nodes`,
 `phm node contributor status`, `phm node self-update`, the lanes refresh
 reports) print `slotsBound`, never the measured `slots`, so a transient

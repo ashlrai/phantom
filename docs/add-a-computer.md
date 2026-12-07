@@ -493,7 +493,12 @@ live or expired, sorted by node id; each carries `nodeId`, `owners`,
 `session`, `sessionLive` (the session is within its TTL), `routingLive`
 (the heartbeat is fresh enough for the router to send work), `openJobs`
 (routable jobs waiting for the node) and `running` (its live claims), and
-— present only when the read has something to say — `usage` (the live
+— present only when the read has something to say — `fenced` (the fenced
+complement of `openJobs` — the same `{ jobs, caps, auth, declined,
+capsNeeded }` breakdown an empty `pull` reports, present only when at
+least one job waits behind a cap, auth or decline fence, so `openJobs: 0`
+beside it names a fenced queue while `openJobs: 0` without it reads an
+empty queue), `usage` (the live
 load the node last self-reported on a heartbeat, in permille 0-1000 — the
 same `usage` `phm node status`/`list` report and the router's placement
 load seeds with, present only when a beat recorded one so an absent field
