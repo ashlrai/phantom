@@ -1854,7 +1854,14 @@ const INSTALL_SMOKE_NAMES: Record<string, string> = { commit: INSTALL_SMOKE_COMM
 const INSTALL_SMOKE_INPUTS: Record<string, readonly string[]> = {
   [INSTALL_SMOKE_COMMIT_NAMES]: [INSTALL_SMOKE_FILE, '.github/workflows/ci.yml', 'package.json', 'package-lock.json', 'bin/ashlr'],
   [INSTALL_SMOKE_RELEASE_NAMES]: [INSTALL_SMOKE_FILE, '.github/workflows/ci.yml'],
-};
+
+  '(install-smoke) commit': [
+    INSTALL_SMOKE_FILE,
+    'package.json', 'package-lock.json', 'npm-shrinkwrap.json', '.npmrc',
+    'bin/ashlr', '.github/workflows/ci.yml',
+  ],
+
+  '(install-smoke) release': [INSTALL_SMOKE_FILE, '.github/workflows/ci.yml'],};
 
 function parseInstallSmokeFailures(log: string): Failure[] {
   const out: Failure[] = [];
