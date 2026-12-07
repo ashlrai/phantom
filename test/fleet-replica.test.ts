@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdFleetLaneSlots } from '../src/cli/fleet-lane-slots.js';
 import { cmdOrg } from '../src/cli/org.js';
 import { cmdReposRank } from '../src/cli/repos-rank.js';
-import { fleetReplicaStatus, machineReport, serveFleetReplica, syncFleetReplica } from '../src/core/fleet/fleet-replica.js';
+import { fleetReplicaStatus, machineReport, readFleetLiveReplica, serveFleetReplica, syncFleetReplica } from '../src/core/fleet/fleet-replica.js';
 import { renderOrgTreeText } from '../src/core/fleet/org-tree.js';
 import { listManagedRepos, requestRepoPriority } from '../src/core/fleet/repos-manager.js';
 import { readFleetOrgMap } from '../src/core/verse/fleet-org-map-api.js';
@@ -125,6 +125,27 @@ describe('authenticated fleet projection across two homes', () => {
     const leader = (await readFleetOrgMap()).tree;
     expect(leader.leader).toEqual(worker.leader);
     expect(leader.lanes).toEqual(expect.arrayContaining([expect.objectContaining({ lane: 'gemini-neon', machine: 'muse', running: 1 })]));
+  });
+
+  it('reports unobserved leader lane slots as unknown, not a measured zero, through the replica', async () => {
+    useHost('leader-mac');
+    put('.ashlr/fleet/runtime/tick.json', {
+      v: 1, at: new Date(NOW - 11 * 60_000).toISOString(), capabilityKind: null, dryRun: false,
+      standing: { grantId: 'fixture', stageId: 'work', switch: 'autonomous' },
+      lanes: [{ lane: 'claude-cli', slots: 4, busy: 0, capReason: null }], presence: { state: 'unknown' },
+      holdProduction: null, pausedRepos: [], waitingVerify: null, openPrsByRepo: null, ledgerHead: null, held: [], watch: { available: false, reason: null },
+    });
+    useHost('muse');
+    await syncFleetReplica({ leader: 'leader-mac', ssh: leaderRpc });
+    const live = readFleetLiveReplica();
+    expect(live?.laneSlotsObserved).toBe(false);
+    expect(live?.lanes.every(lane => lane.slots === null)).toBe(true);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    expect(await cmdFleetLaneSlots(['--json'])).toBe(0);
+    expect(JSON.parse(log.mock.lastCall![0]).lanes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ lane: 'claude-cli', machine: 'leader-mac', slots: null,
+        capReason: expect.stringContaining('Governed by leader grant #28 on leader-mac') }),
+    ]));
   });
 
   it('preserves the last good sample, then reports null facts on expiry', async () => {
