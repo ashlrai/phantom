@@ -23,11 +23,6 @@ export interface CoordinationInboxFilters {
   kind?: 'message' | 'proposal';
   /** One owner/name repo, compared case-insensitively; messages carry no repo and never match it. */
   repo?: string;
-  /** Exact sender label to drop; proposals carry no sender and stay listed. */
-  /** Exact sender label dropped — the inverted twin of `from`: proposals
-   * carry no sender, so nothing proves one came from the excluded label and
-   * they stay listed, the same rule every bus read's `--exclude-from`
-   * applies. */
   /** Inclusive lower bound on the record's `at` stamp, epoch ms. */
   since?: number;
   /** Exclusive upper bound on the record's `at` stamp, epoch ms. */
@@ -74,14 +69,6 @@ export function parseCoordinationInboxFilters(input: CoordinationInboxFilterInpu
     // normalized to the lowercase key the stored repo compares under.
     if (!REPO.test(input.repo)) return { ok: false };
     filters.repo = input.repo.toLowerCase();
-  }
-  if (input.excludeFrom !== undefined) {
-    if (!IDENT.test(input.excludeFrom)) return { ok: false };
-    filters.excludeFrom = input.excludeFrom;
-  }
-  if (input.excludeFrom !== undefined) {
-    if (!IDENT.test(input.excludeFrom)) return { ok: false };
-    filters.excludeFrom = input.excludeFrom;
   }
   if (input.since !== undefined) {
     const since = parseSince(input.since, now);
@@ -136,17 +123,6 @@ function inboxPage<T>(rows: T[]): { shown: T[]; coverage: CoordinationInboxCover
  * view's message and proposal matchers keep. Each class keeps the first 50
  * matches in ledger order and reports counts before and beyond the cap.
  * An unknown board has empty lists and null counts.
- * read, and `--exclude-from` drops posts the named sender label wrote under
- * the same exact match — proposals carry no sender, so an exclusion read
- * keeps them. Naming one label in both `--from` and `--exclude-from`
- * matches no message. An unknown board stays unknown with empty lists —
- * filters never fabricate rows.
- * read, while `--exclude-from` drops only posts the excluded label wrote —
- * proposals stay listed because no sender is recorded to exclude, the same
- * inverted twin every bus read's sender filter pair applies and the same
- * exact-label rule `work mine`'s coordination section follows. An unknown
- * board stays unknown with empty lists — filters never
- * fabricate rows.
  */
 export function projectCoordinationInbox(board: FleetBoard, agent: string, filters: CoordinationInboxFilters = {}): CoordinationInboxView {
   if (board.state === 'unknown') {
