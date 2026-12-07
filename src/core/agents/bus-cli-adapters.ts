@@ -1182,6 +1182,8 @@ export function frameCommsInbox(cli: BusCli, result: CommsInboxResult): string {
 export function frameCommsRequests(cli: BusCli, lines: readonly string[]): string {
   return frameFormattedLines(cli, COMMS_REQUESTS_FRAME_BEGIN, COMMS_REQUESTS_FRAME_END, lines,
     omitted => `(${omitted} more request lines not shown; read the requests ledger again)`);
+}
+
 /** Recipient/source clip inside one outbound-draft frame row — the same bound the comms drafts fields take. */
 const OUTBOUND_DRAFT_FRAME_FIELD_MAX = 160;
 /** Subject clip inside one outbound-draft frame row — the comms drafts subject bound. */
