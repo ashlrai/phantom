@@ -1468,3 +1468,7 @@ repeated across unaffected PRs -- or printed by master itself -- groups
 Every explicit checkout receipt in a job log must identify the analyzed
 head, including logs that contain both a `git log` echo and a source-binding
 receipt.
+
+When a log contains explicit checkout proofs, every source-binding receipt
+and every echoed `git log -1 --format=%H` command must confirm the analyzed
+head.
