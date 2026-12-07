@@ -121,7 +121,7 @@ const defaults: StatusDigestSources = {
 function gatherNodeRuns(read: ((nowMs: number) => NodeResultsSummary) | undefined, nowMs: number): NodeResultsSummary | undefined {
   if (read === undefined) return undefined;
   try { return read(nowMs); } catch {
-    return { v: 1, authority: 'none', status: 'unavailable', asOf: new Date(nowMs).toISOString(), windowMs: 0, inWindow: 0, newest: null, unreadable: 0, truncated: false, reason: 'reader-failed' };
+    return { v: 1, authority: 'none', status: 'unavailable', asOf: new Date(nowMs).toISOString(), windowMs: 0, inWindow: 0, newest: null, unreadable: 0, truncated: false, matched: 0, scanBounded: false, reason: 'reader-failed' };
   }
 }
 

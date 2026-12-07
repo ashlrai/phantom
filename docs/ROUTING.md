@@ -4172,7 +4172,16 @@ decisions replay `unobserved` because live folds carry no counterfactual
 arms. `phm fleet router-weights` surfaces the newest row as
 `latest_replay` in `--json` (with `replay_state` reporting the journal
 read) and as a `replay …` line in text, so the recorded verdict sits
-beside the proposals it evaluates.
+beside the proposals it evaluates. `phm improve discover` folds the
+same journal into backlog items (`weightReplayBacklogItems` in
+`src/core/improve/weight-replay-backlog.ts`): a divergence cell when
+the newest in-window row shows the learned table rerouting at least
+eight recorded decisions — every one 'unobserved' because live folds
+carry no counterfactual arms — covering at least two percent of the
+folded dataset over a non-neutral weight table, and journal-health
+cells (unreadable or non-file journal, armed-but-never-recorded,
+all-lines-invalid, newest row future-dated) that emit only while
+`foundry.selfImprove === true`.
 
 ## Revert outcome scan
 

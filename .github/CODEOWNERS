@@ -605,8 +605,8 @@
 /test/harness-dispatch-api-model-311.test.ts @masonwyatt23
 /test/harness-dispatch-threading-311.test.ts @masonwyatt23
 /test/harness-store-hardening-310.test.ts @masonwyatt23
-/test/health-api.recut-loop.test.ts @masonwyatt23
 /test/health-api-recut-loop.test.ts @masonwyatt23
+/test/health-api.recut-loop.test.ts @masonwyatt23
 /test/helpers/authority-310b.ts @masonwyatt23
 /test/helpers/fixture-custody.ts @masonwyatt23
 /test/helpers/fleet-github-310b.ts @masonwyatt23
@@ -939,6 +939,7 @@
 /test/improve-usage-readings-backlog.test.ts @masonwyatt23
 /test/improve-vision-playbook-backlog.test.ts @masonwyatt23
 /test/improve-wb-action-audit-backlog.test.ts @masonwyatt23
+/test/improve-weight-replay-backlog.test.ts @masonwyatt23
 /test/improve-worked-ledger-backlog.test.ts @masonwyatt23
 /test/improve-worktree-reap-backlog.test.ts @masonwyatt23
 /test/improve-worktree-retire-backlog.test.ts @masonwyatt23

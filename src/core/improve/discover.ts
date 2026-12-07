@@ -4190,7 +4190,29 @@
  *     outnumber observed picks and degraded reason codes on observed
  *     decisions (routeExplainBacklogItems below), so a dark or degraded
  *     typed-routing service becomes work instead of sitting in
- *     `phm route explain`'s digest, a report someone had to run.
+ *     `phm route explain`'s digest, a report someone had to run;
+ *   - the learned-weight replay journal's counterfactual verdict and
+ *     pipeline health: the weight-replay-sync off-tick job's
+ *     router.weight-replay.v1 rows in metrics/router-weight-replay.jsonl
+ *     — the learned weight table versus the logged baseline replayed
+ *     over the live outcome fold — whose only reader was
+ *     `phm fleet router-weights`' latest_replay, a report a human had
+ *     to run (weightReplayBacklogItems below). A divergence cell emits
+ *     when the newest in-window row shows the learned table rerouting
+ *     at least eight recorded decisions — every one 'unobserved'
+ *     because live folds carry no counterfactual arms — covering at
+ *     least two percent of the folded dataset over a non-neutral
+ *     weight table; journal-health cells (unreadable or non-file
+ *     journal, armed-but-never-recorded, all-lines-invalid, newest row
+ *     future-dated) emit only while foundry.selfImprove === true, the
+ *     missing-row cell additionally requiring a readable jobs ledger
+ *     so a dormant fleet's absent journal stays silent; rows outside
+ *     the seven-day window or past the one-minute skew ceiling are
+ *     stale or corrupt evidence, truncated tails and a hit line cap
+ *     are stated as recorded floors, fields the row validator does not
+ *     check read tolerantly with absent staying absent, and items emit
+ *     only for the fleet's own repository since the journal describes
+ *     this install's routing machinery;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -4460,6 +4482,7 @@ import { batchAreaBacklogItems } from './batch-area-backlog.js';
 import { batchCohortBacklogItems } from './batch-cohort-backlog.js';
 import { launchPressureBacklogItems } from './launch-pressure-backlog.js';
 import { taskChurnBacklogItems } from './task-churn-backlog.js';
+import { weightReplayBacklogItems } from './weight-replay-backlog.js';
 import { promptVariantBacklogItems } from './prompt-variant-backlog.js';
 import { stewardBacklogItems } from './steward-backlog.js';
 import { modelRadarRunBacklogItems } from './model-radar-run-backlog.js';
@@ -8651,6 +8674,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // bounds; items emit only for the fleet's own repository since the
   // ledgers describe this install's routing machinery.
   await feed('routerWeightBacklogItems', () => routerWeightBacklogItems({ repo }));
+
+  // Learned-weight replay verdicts and journal health
+  // (weightReplayBacklogItems below): the weight-replay-sync off-tick
+  // job appends router.weight-replay.v1 rows — the learned table vs
+  // the logged baseline over the live outcome fold — whose only reader
+  // was `phm fleet router-weights`' latest_replay, a report a human
+  // had to run. A divergence cell emits when the newest in-window row
+  // shows the table rerouting >=8 recorded decisions — every one
+  // 'unobserved' since live folds carry no counterfactual arms —
+  // covering >=2% of the folded dataset over a non-neutral table;
+  // journal-health cells emit only while foundry.selfImprove === true,
+  // the missing-row cell additionally requiring a readable jobs
+  // ledger; rows outside the window or past the skew ceiling are
+  // stale or corrupt evidence, truncated tails are stated as recorded
+  // floors, and items emit only for the fleet's own repository since
+  // the journal describes this install's routing machinery.
+  await feed('weightReplayBacklogItems', () => weightReplayBacklogItems({ repo }));
 
   // Batch source-area outcome evidence (batchAreaBacklogItems below):
   // dispatchd's batch_claim rows stamp the shared batch's area_of
