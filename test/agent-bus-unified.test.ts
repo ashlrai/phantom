@@ -13,7 +13,6 @@ import {
 } from '../src/core/agents/bus-unified.js';
 import { readBusWorkFeed } from '../src/core/agents/bus-work-feed-read.js';
 import { readBusWorkMine } from '../src/core/agents/bus-work-mine.js';
-import { acquireCoordination, listCoordination } from '../src/core/agents/claim-store.js';
 import { acquireCoordination, claimBoard, listCoordination } from '../src/core/agents/claim-store.js';
 import { mutateBusWorkClaim } from '../src/core/fleet/bus-work-claims.js';
 import {
