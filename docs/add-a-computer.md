@@ -734,6 +734,10 @@ capabilities (`--requires gh` also needs a `--probe-auth` heartbeat reporting
 `ok`) and carries secret names, never values; a job no live node can take
 stays pending and `plan` prints the fix. See the
 [node router guide](NODE-ROUTER.md) for routing, leases and fencing.
+live enrollment. Both report this machine's local-registry nodes; `leave`'s
+text names them as nodes it does not touch, with the `phm node leave` that
+retires one — the contributor fleet and this local enrollment are separate.
+The
 
 ## Leave
 
