@@ -2311,13 +2311,16 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).toBe('Heartbeat recorded for box (leader).');
       // Two in-scope jobs this node can run: the beat names the count — the same
       // `open` an empty pull reports — and the pull that claims it, in text and
-      // in the --json envelope a `beat --watch` loop prints each pass.
+      // in the --json envelope a `beat --watch` loop prints each pass. The
+      // reply's session completes the nodeId+session pair every session verb
+      // fences on, so the text hint is the paste-ready pull — `phm node pull`
+      // refuses without --node and --session.
       executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
       executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme'], nodes());
       expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session], deps)).toBe(0);
-      expect(last(lines)).toBe('Heartbeat recorded for box (leader); 2 open jobs fit this node — phm node pull.');
+      expect(last(lines)).toBe(`Heartbeat recorded for box (leader); 2 open jobs fit this node — phm node pull --node box --session ${session}.`);
       expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
-      expect(JSON.parse(last(lines))).toMatchObject({ command: 'beat', nodeId: 'box', open: 2 });
+      expect(JSON.parse(last(lines))).toMatchObject({ command: 'beat', nodeId: 'box', session: Number(session), open: 2 });
     } finally { vi.restoreAllMocks(); }
   });
   it('beat --json reports the session deadline it just renewed', async () => {

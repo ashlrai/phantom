@@ -826,9 +826,15 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       : slots === 0 ? '; this node advertises zero job slots' : '';
     // `open` rides only when it says something — the same count an empty pull
     // reports — so a keep-alive pass names waiting work instead of reading as
-    // an idle node; "fit" keeps it eligibility, never a slot reservation.
+    // an idle node; "fit" keeps it eligibility, never a slot reservation. The
+    // reply's session completes the pull command: `phm node pull` refuses
+    // without --node and --session, so the hint names the paste-ready form —
+    // the same flags this beat just ran under.
     const open = typeof out['open'] === 'number' && out['open'] > 0 ? out['open'] : null;
-    const work = open === null ? '' : `; ${open} open job${open === 1 ? '' : 's'} fit this node — phm node pull`;
+    const session = typeof out['session'] === 'number' ? out['session'] : null;
+    const pullCmd = session === null ? 'phm node pull'
+      : `phm node pull --node ${String(out['nodeId'])} --session ${session}`;
+    const work = open === null ? '' : `; ${open} open job${open === 1 ? '' : 's'} fit this node — ${pullCmd}`;
     return `Heartbeat recorded for ${String(out['nodeId'])}${out['leader'] === true ? ' (leader)' : ''}${auth}${admission}${work}.`;
   }
   if (verb === 'plan') {

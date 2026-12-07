@@ -672,7 +672,12 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
           }
         }
       } catch { /* the beat already landed; the work count is an annotation */ }
-      return { nodeId: s.nodeId, leader: beat.leader?.nodeId === s.nodeId, expiresAt: beat.expiresAt,
+      // `session` rides the reply so the envelope carries the same
+      // nodeId+session pair join and pull's claim report — every session
+      // verb's fencing inputs — and the keep-alive's open-work line can name
+      // the paste-ready pull instead of a bare `phm node pull` the caller
+      // still has to complete with the flags it just beat under.
+      return { nodeId: s.nodeId, session: s.session, leader: beat.leader?.nodeId === s.nodeId, expiresAt: beat.expiresAt,
         ...(beat.slots === undefined ? {} : { slots: beat.slots }),
         ...(beat.held === undefined ? {} : { held: beat.held }),
         ...(open === undefined ? {} : { open }),
