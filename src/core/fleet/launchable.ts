@@ -9,7 +9,8 @@
  * a spec-less row — so a row the market would reject is dead work, never
  * launchable, and each surviving row counts toward the lane its resolved
  * hint names (requirements `preferred_lane` wins over the lane column; an
- * explicit null or empty lane cell is lane-open supply any lane may take).
+ * explicit null or empty lane cell is lane-open supply for the lanes that
+ * accept open work — never the local lanes).
  * On top of that the launch-specific fences apply: jobs marked `drop` or
  * `defer` in queue/skipped-empty.tsv never launch, filler rows wait while
  * queue/FILLER_HOLD exists, and a row whose prompt file is absent cannot
@@ -32,12 +33,15 @@
  * is absent or unparseable the market is unmeasured: `launchable` keeps
  * the prompt-filtered hint count, `openSupply`/`blocked`/`scored` stay
  * null, and the verdict falls back to the global lane-open count — the
- * status-quo approximation, never a guessed zero.
+ * status-quo approximation, never a guessed zero. The fallback still
+ * knows the one market rule measurement cannot change: the local lanes
+ * (`codex-local`, `omlx`) run explicitly hinted jobs only, so lane-open
+ * rows never count toward them.
  */
 import { dispatcherAdmissionHeadroom, laneLaunchTarget } from './lane-launch-target.js';
 import { FILLER_ID } from './lane-starve.js';
 import {
-  derivedRowCodes, marketContext, marketLaneView, parseReadyMarketRows,
+  derivedRowCodes, LOCAL_LANES, marketContext, marketLaneView, parseReadyMarketRows,
   type ReadyMarketRow, type UnfedMarketInputs,
 } from './unfed-market.js';
 
@@ -73,7 +77,7 @@ export interface LaunchableLane {
 export interface LaunchablePlan {
   /** Lanes sorted by name; `launchable` counts only rows whose prompt file exists. */
   lanes: LaunchableLane[];
-  /** Lane-open rows whose prompt file exists — shared supply any lane may take. */
+  /** Lane-open rows whose prompt file exists — shared supply for the lanes that accept open work. */
   openRows: number;
   /**
    * status.json's `last_tick` as ISO-8601, or null when absent or
@@ -255,12 +259,15 @@ export async function planLaunchable(
 /**
  * Exit status for the live verdict: a stale or unproven-fresh snapshot
  * cannot support one — the same rule `phm fleet unfed` applies. Lane-open
- * rows are shared supply the market may place on any lane, so a lane is
- * under-supplied only when even all of them could not fill it. When the
- * market was measured each lane counts only the open rows it would not
- * reject (`openSupply`); unmeasured, the global `openRows` stands in.
+ * rows are shared supply the market may place on any lane that accepts
+ * open work — never a local lane — so a lane is under-supplied only when
+ * even all of them could not fill it. When the market was measured each
+ * lane counts only the open rows it would not reject (`openSupply`);
+ * unmeasured, the global `openRows` stands in for every lane except the
+ * local lanes, which the market's explicit-hint rule bars from open
+ * supply whether measured or not.
  */
 export function launchableExitCode(plan: LaunchablePlan): 0 | 1 | 2 {
   if (plan.statusFresh !== true) return 2;
-  return plan.lanes.some(l => l.free > l.launchable + (l.openSupply ?? plan.openRows)) ? 1 : 0;
+  return plan.lanes.some(l => l.free > l.launchable + (l.openSupply ?? (LOCAL_LANES.has(l.lane) ? 0 : plan.openRows))) ? 1 : 0;
 }

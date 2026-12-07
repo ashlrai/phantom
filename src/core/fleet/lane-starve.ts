@@ -100,7 +100,7 @@ export interface StarvedLane {
 export interface StarvedLanes {
   /** Starved lanes sorted by name. */
   lanes: StarvedLane[];
-  /** Lane-open market rows — runnable supply any lane may take; null when ready.tsv is absent. */
+  /** Lane-open market rows — runnable supply for the lanes that accept open work; null when ready.tsv is absent. */
   openRows: number | null;
   /**
    * Market-evaluated ready rows carrying the `.diskguard` mark across every

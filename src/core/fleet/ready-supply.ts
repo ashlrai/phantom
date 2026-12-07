@@ -15,7 +15,7 @@ export interface ReadySupplyLane {
   oldestPhxId: string | null;
 }
 
-/** Lane-open supply: ready rows carrying no honest lane hint, which the market may place on any lane. */
+/** Lane-open supply: ready rows carrying no honest lane hint, which the market may place on any lane that accepts open work. */
 export interface ReadySupplyUnhinted {
   total: number;
   /** Of those, rows whose id marks Phantom work — the same RQ-PHX- rule `totals` uses. */
@@ -76,8 +76,9 @@ export async function readReadySupply(opts: { runsDir?: string; now?: () => Date
     // dialect natively, including its PARKED-<reason>[.<lane>] encodings, and
     // resolves a spec-less row's lane through its router-queue.md envelope.
     const parsed = parseReadyTsv(source.text, router.state === 'healthy' ? router.text : null, true);
-    // Lane-open rows are real supply the market can place anywhere; the fleet
-    // queue already counts them in `ready`. Classify them by the same RQ-PHX-
+    // Lane-open rows are real supply the market can place on any lane that
+    // accepts open work; the fleet queue already counts them in `ready`.
+    // Classify them by the same RQ-PHX-
     // id rule the lane totals use — they have no lane to attribute.
     const unhintedPhantom = parsed.unhintedRows.filter(row => row.id.startsWith('RQ-PHX-')).length;
     return summarizeReadySupply(parsed.rows, {

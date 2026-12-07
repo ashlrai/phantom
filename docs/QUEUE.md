@@ -1350,8 +1350,9 @@ requirements cell's `preferred_lane` — or the matching `router-queue.md`
 `(attrs)` envelope for a spec-less row — wins over the lane column, an
 explicit `null` — or an empty lane cell — is lane-open, and a row the market
 would reject (bad job id, repo, tier or spec) is dead work, never launchable.
-Lane-open rows are shared supply any lane may take and are reported once as
-`openRows` (the text output names the count). The first eligible row for each
+Lane-open rows are shared supply for the lanes that accept open work —
+never the local lanes, which need an explicit hint — and are reported once
+as `openRows` (the text output names the count). The first eligible row for each
 job ID determines its hint in this report. Duplicate copies cannot fill
 additional slots or contribute to both lane-hinted and lane-open supply.
 The report also excludes parked rows,
@@ -1412,8 +1413,9 @@ explanations.
 `lane-starve` exits 1 when it finds a starved lane; `launchable` exits 1 when
 a fresh snapshot shows any lane with more free slots than launchable rows
 plus lane-open supply — a lane is under-supplied only when even all open
-rows the market would place on it (every open row when unmeasured) could
-not fill it. Both exit 0 otherwise and 2 for invalid arguments,
+rows the market would place on it could not fill it (every open row when
+the market is unmeasured and the lane accepts open work; the local lanes
+never take lane-open rows). Both exit 0 otherwise and 2 for invalid arguments,
 unreadable required data, or — for `launchable` — a snapshot whose
 `statusFresh` is not true.
 Their JSON schemas are `fleet.lane-starve.v1` and `fleet.launchable.v1`.
@@ -1548,7 +1550,6 @@ The command exits 1 when a lane is starved. The same data is the `starved` objec
 plus read-level `open_rows` — the lane-open READY rows (no lane hint) the market
 may place on eligible executors that accept open work. Open supply keeps a free
 lane that accepts it from reading as starved.
-may place on any lane. Open supply keeps a free lane from reading as starved.
 Usage-journal quota expires at its recorded reset even if the reading's
 freshness deadline is later. Once it expires, remaining quota stays unknown
 unless another source supplies a usable reading, and the expired reading no
@@ -2388,7 +2389,8 @@ time, which stays unknown when the pool's burn rate has too few readings rather 
 leaves the ready count unknown and suppresses the `supply_low` alert. An observed empty file counts as zero. Ready jobs
 are counted by the lane the work market resolves for the row — its requirements `preferred_lane`, read from the row's
 spec or its router-queue.md envelope when the row carries no spec, else the lane column. Lane-open rows are shared
-supply any pool may take: they count toward every pool's hours of work and are reported once as `open_rows`, never
+supply the pools that accept open work may take: they count toward each accepting pool's hours of work — never a
+local pool's, which runs explicitly hinted jobs only — and are reported once as `open_rows`, never
 inside a pool's own `ready`. Rows the market would reject never count as supply and are reported as `invalid_rows`.
 The first valid dispatcher row for each job ID determines its hint, including
 when the hint leaves the job lane-open. Duplicate copies add no supply.
@@ -2580,7 +2582,7 @@ is dead work — counted in `malformed`, never open supply. A repeat means at
 least two matching records; it does not prove
 a job is still blocked. `phm fleet ready-supply` reports the same lane-open
 rows as `unhinted` (`total`, `phantom`, `filler` split by the `RQ-PHX-` id
-rule): supply the market can place on any lane, which the planner counts
+rule): supply the market can place on any lane that accepts open work, which the planner counts
 toward its supply floor. The plain-text command shows the same repeat counts.
 Counts cover the bounded readable queue and log snapshot, before display
 limits; check `sources` for missing or degraded evidence. Unavailable health

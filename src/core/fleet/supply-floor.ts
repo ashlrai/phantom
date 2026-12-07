@@ -51,9 +51,10 @@ export async function runSupplyFloor(o: AutofillTickOptions, view: LaneSnapshotV
     const router = await readSource(join(queue, 'router-queue.md'), 2 * 1024 * 1024, false);
     const ready = await readSource(join(queue, 'ready.tsv'), 2 * 1024 * 1024, false);
     if (router.state === 'degraded' || ready.state === 'degraded') return rows;
-    // Lane-open READY rows are shared supply the market may place on any lane;
-    // like fleet.launchable's under-supply check they count toward each lane's
-    // waiting depth. Unknown or absent credits nothing — supply is never invented.
+    // Lane-open READY rows are shared supply the market may place on any lane
+    // that accepts open work; like fleet.launchable's under-supply check they
+    // count toward each lane's waiting depth. Unknown or absent credits
+    // nothing — supply is never invented.
     // Local lanes cannot take shared rows (judgeLane's rule), so they get no credit.
     const openRows = typeof view.openRows === 'number' && Number.isSafeInteger(view.openRows) && view.openRows > 0 ? view.openRows : 0;
     let existing = router.text + '\n' + ready.text;

@@ -107,6 +107,21 @@ describe('buildQueueSupply', () => {
     expect(supplyLowLine(data)).toBeNull();
   });
 
+  it('never counts lane-open rows toward a local pool — the market needs an explicit hint there', () => {
+    // codex-local runs explicitly hinted jobs only (local_execution_required):
+    // the 24 lane-open rows are shared supply for claude but can never reach
+    // it, so its hours of work stay zero and it reads empty, not supplied.
+    const data = supply(
+      [lane('claude', { usedPct: 40, burnPctPerHour: 0.6 }), lane('codex-local', { usedPct: 40, burnPctPerHour: 0.2 })],
+      {}, { claude: 12, 'codex-local': 12 }, 24);
+    expect(row(data, 'claude')).toMatchObject({ state: 'healthy', ready: 0, hours_queued: 12 });
+    const local = row(data, 'codex-local');
+    expect(local).toMatchObject({ state: 'empty', ready: 0, hours_queued: 0, supply_low: true });
+    expect(local.verdict).toContain('0 jobs queued');
+    expect(local.verdict).not.toContain('lane-open');
+    expect(supplyLowLine(data)).toBe('supply_low: Codex local (0 queued, 60% left): add work');
+  });
+
   it('supply_low still fires when the only work left is a trickle of lane-open rows', () => {
     // Same behind-pool fixture as the supply_low test; one lane-open row is about 30 min of work.
     const data = supply([lane('claude', { usedPct: 72, resetAt: at(31), burnPctPerHour: 0.3 })], {}, { claude: 12 }, 1);
