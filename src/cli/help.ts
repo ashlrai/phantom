@@ -1710,6 +1710,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
   { cmd: 'usage producers [--since 6h] [--json]', desc: 'Who started jobs: each dispatcher lane and outside loop, with jobs, models, wall minutes, PRs published and merged. Unknown where no record says.', topic: 'observability' },
   { cmd: 'usage history --lane <id> [--json] [--runs-dir <abs>]', desc: 'Read seven days of measured per-lane allowance history.', topic: 'observability' },
   { cmd: 'usage sensors [--json] [--refresh] [--file <snapshot>]', desc: 'Per-lane usage readings with age and stale status. A reading at or after staleAfter is unknown and is not headroom. Refresh uses official APIs and CLIs only.', topic: 'observability' },
+  { cmd: 'usage pools [--json] [--runs-dir <abs>]', desc: 'Read every pool and write state/pools-balance.json (pools-balance.v1) for the router. Missing credentials stay unmeasured. A hard spend limit is confirmed only when the provider API returns one at or below the balance.', topic: 'observability' },
   { cmd: 'route explain [--json]', desc: 'Read dispatcher pools, route-moves-per-hour and the typed-decision journal digest.', topic: 'autonomy' },
   { cmd: 'route decide --input <file|-> [--root <directory>] --json', desc: 'Suggest a schema-validated route without changing launch behavior.', topic: 'autonomy' },
   { cmd: 'pools [--text]', desc: 'Per resource: burn from the last 6 h of readings, when it runs empty or how much goes unused, and a plain verdict (slow down, add work). JSON (pools.v1) by default.', topic: 'observability' },

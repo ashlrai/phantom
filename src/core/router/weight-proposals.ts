@@ -9,6 +9,7 @@ import type {
 } from './community-seats.js';
 import type { ControllerQualityRead, ControllerQualityReceipt, ControllerQualityState } from './controller-quality.js';
 import { rankTallyEntries, type RouterOutcome, type RouterOutcomeRead } from './outcomes.js';
+import { MEMORY_GUARD } from '../resources/lane-autopilot.js';
 
 // Advisory router-weight proposals from recorded outcomes. Recovered from the pure proposal slice of
 // PR #6794 (head f9e484e87ec2d01f155cc280e818d2e98519dbe7, src/core/router/tune.ts). Math only: no I/O,
@@ -45,8 +46,8 @@ export interface RouterWeightBaseline { work_class: string; lane: string; weight
  * on held-merge rate alone — this block only reports the other signals the
  * ledger already records so an operator sees merge quality (CI retries,
  * review load, cost, wall time, merge latency, queue-admission wait, CI
- * wall, publish-station wait, token usage, eval pass^k) before applying
- * anything.
+ * wall, publish-station wait, launch host posture, token usage, eval
+ * pass^k) before applying anything.
  */
 export interface RouterWeightEvidence {
   /** Group outcomes carrying a recorded CI first-pass verdict. */
@@ -192,6 +193,37 @@ export interface RouterWeightEvidence {
   launch_peak_processes_mean: number | null;
   launch_cpu_pct_mean: number | null;
   launch_cpu_pct_peak_mean: number | null;
+  /**
+   * Group outcomes (the known cohort) whose standing launch receipt
+   * recorded a usable host free-memory percentage — jobs.jsonl `launch`
+   * rows' `mem_free_pct` joined as `launch_mem_free_pct` (bounded
+   * [0,100]): the fleet's own memory_pressure reading at the tick that
+   * dispatched the job, the environmental sibling of the launch-cost
+   * probe's first-minute CPU/process figures. `launch_mem_free_pct_mean`
+   * is the mean over `launch_mem_free_known`; null when none recorded.
+   * `launch_swap_known`/`launch_swap_gb_mean` are the same coverage and
+   * mean for the receipt's `swap_gb` (non-negative GB used) — a
+   * different unit than every cost figure, never summed with them.
+   * The pair describes the dispatching host: lanes whose work runs off
+   * this machine (cloud executors, node-pool and remote rows that
+   * carry no readings) keep both null, and batch members read null
+   * because they never get their own `launch` rows — the shared
+   * RQ-BATCH-* wrapper's receipt keys to the wrapper job — coverage,
+   * never a guessed posture. `launch_pressured` counts the same
+   * cohort's outcomes
+   * whose recorded vitals crossed a severe leg — free below
+   * MEMORY_GUARD.lowFreePct or swap above MEMORY_GUARD.swapBackstopGb,
+   * the same lines the launch-pressure backlog's pressured cohort
+   * applies — so a group's held-merge rate resting on launches the
+   * fleet's own guard called severe reads differently than one built
+   * on headroom dispatches. Advisory context like every other
+   * evidence field, never the weight.
+   */
+  launch_mem_free_known: number;
+  launch_mem_free_pct_mean: number | null;
+  launch_swap_known: number;
+  launch_swap_gb_mean: number | null;
+  launch_pressured: number;
   /** Group outcomes with a recorded finish-row `diff_files` count. */
   diff_files_known: number;
   /** Mean recorded diff_files over diff_files_known; null when none recorded. */
@@ -1225,6 +1257,9 @@ interface WeightEvidenceTally {
   launchPeakSum: number; launchPeakKnown: number;
   launchCpuSum: number; launchCpuKnown: number;
   launchCpuPeakSum: number; launchCpuPeakKnown: number;
+  launchMemFreeSum: number; launchMemFreeKnown: number;
+  launchSwapSum: number; launchSwapKnown: number;
+  launchPressured: number;
   diffFilesSum: number; diffFilesKnown: number;
   diffLinesSum: number; diffLinesKnown: number;
   usageMissingKnown: number;
@@ -1303,6 +1338,8 @@ const freshTally = (): WeightEvidenceTally => ({
   launchCost: 0, launchCostMeasured: 0,
   launchPeakSum: 0, launchPeakKnown: 0, launchCpuSum: 0, launchCpuKnown: 0,
   launchCpuPeakSum: 0, launchCpuPeakKnown: 0,
+  launchMemFreeSum: 0, launchMemFreeKnown: 0,
+  launchSwapSum: 0, launchSwapKnown: 0, launchPressured: 0,
   diffFilesSum: 0, diffFilesKnown: 0, diffLinesSum: 0, diffLinesKnown: 0, usageMissingKnown: 0,
   laneOverrides: 0, overrideReasons: new Map(),
   marketRejected: 0, rejectedReasons: new Map(),
@@ -1475,6 +1512,11 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   launch_peak_processes_mean: t.launchPeakKnown === 0 ? null : round6(t.launchPeakSum / t.launchPeakKnown),
   launch_cpu_pct_mean: t.launchCpuKnown === 0 ? null : round6(t.launchCpuSum / t.launchCpuKnown),
   launch_cpu_pct_peak_mean: t.launchCpuPeakKnown === 0 ? null : round6(t.launchCpuPeakSum / t.launchCpuPeakKnown),
+  launch_mem_free_known: t.launchMemFreeKnown,
+  launch_mem_free_pct_mean: t.launchMemFreeKnown === 0 ? null : round6(t.launchMemFreeSum / t.launchMemFreeKnown),
+  launch_swap_known: t.launchSwapKnown,
+  launch_swap_gb_mean: t.launchSwapKnown === 0 ? null : round6(t.launchSwapSum / t.launchSwapKnown),
+  launch_pressured: t.launchPressured,
   diff_files_known: t.diffFilesKnown,
   diff_files_mean: t.diffFilesKnown === 0 ? null : round6(t.diffFilesSum / t.diffFilesKnown),
   diff_lines_known: t.diffLinesKnown,
@@ -2059,6 +2101,19 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
       if (o.launch_mean_cpu_pct !== null) { t.launchCpuKnown++; t.launchCpuSum += o.launch_mean_cpu_pct; }
       if (o.launch_peak_cpu_pct !== null) { t.launchCpuPeakKnown++; t.launchCpuPeakSum += o.launch_peak_cpu_pct; }
     }
+    // The launch receipt's host vitals are the dispatch environment
+    // behind the group's merge evidence — the same newest-launch-stands
+    // pair the launch-pressure cohort feed reads, kept as per-signal
+    // coverage and means like every other evidence field. The
+    // pressured count applies the fleet's own MEMORY_GUARD severe
+    // legs — the same lines launch-pressure-backlog's pressured
+    // cohort uses — so a group whose merges were dispatched under
+    // recorded host pressure reads differently than one built on
+    // headroom launches. Advisory context, never the weight.
+    if (o.launch_mem_free_pct !== null) { t.launchMemFreeKnown++; t.launchMemFreeSum += o.launch_mem_free_pct; }
+    if (o.launch_swap_gb !== null) { t.launchSwapKnown++; t.launchSwapSum += o.launch_swap_gb; }
+    if ((o.launch_mem_free_pct !== null && o.launch_mem_free_pct < MEMORY_GUARD.lowFreePct)
+        || (o.launch_swap_gb !== null && o.launch_swap_gb > MEMORY_GUARD.swapBackstopGb)) t.launchPressured++;
     if (o.diff_files !== null) { t.diffFilesKnown++; t.diffFilesSum += o.diff_files; }
     if (o.diff_lines !== null) { t.diffLinesKnown++; t.diffLinesSum += o.diff_lines; }
     if (o.usage_missing !== null) t.usageMissingKnown++;

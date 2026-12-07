@@ -3930,6 +3930,23 @@ not `partial`), and `launch_peak_processes_mean`,
 `launch_cpu_pct_mean`/`launch_cpu_pct_peak_mean` report the mean
 recorded first-minute peak process count and mean/peak CPU (percent
 of one core) — a fourth unit never mixed with the cost figures —
+the launch host-posture evidence — `launch_mem_free_known`/
+`launch_swap_known` count the known-cohort outcomes whose standing
+`launch` receipt recorded a usable `mem_free_pct`/`swap_gb` reading
+(the fleet's own `memory_pressure`/`vm.swapusage` sample dispatchd
+stamps on every launch it writes; the newest launch row stands, and
+a launch whose readings came back unmeasured clears an earlier
+launch's figures, so lanes whose work runs off this machine and
+batch members read null rather than a guessed posture),
+`launch_mem_free_pct_mean`/`launch_swap_gb_mean` report the mean
+recorded free-memory percentage and swap figure — a fifth and sixth
+unit, never summed with the cost figures — and `launch_pressured`
+counts the same cohort's outcomes whose recorded vitals crossed a
+severe leg (free below the fleet's `MEMORY_GUARD.lowFreePct` line or
+swap above `MEMORY_GUARD.swapBackstopGb`, the same lines the
+launch-pressure backlog's pressured cohort applies), so a group's
+held-merge rate resting on launches the fleet's own guard called
+severe reads differently than one built on headroom dispatches —
 mean `wall_s`, mean
 recorded `ttm_s` (merge latency), mean recorded `queue_wait_s` (the
 job's queue-admission wait from its arrival stamp to first dispatch —

@@ -448,6 +448,11 @@ describe('outcome-quality evidence', () => {
       launch_peak_processes_mean: null,
       launch_cpu_pct_mean: null,
       launch_cpu_pct_peak_mean: null,
+      launch_mem_free_known: 0,
+      launch_mem_free_pct_mean: null,
+      launch_swap_known: 0,
+      launch_swap_gb_mean: null,
+      launch_pressured: 0,
       diff_files_known: 0,
       diff_files_mean: null,
       diff_lines_known: 0,
@@ -1048,6 +1053,8 @@ describe('outcome-quality evidence', () => {
       modeled_cost_known: 0, modeled_cost_usd_mean: null,
       launch_cost_known: 0, launch_cost_measured: 0,
       launch_peak_processes_mean: null, launch_cpu_pct_mean: null, launch_cpu_pct_peak_mean: null,
+      launch_mem_free_known: 0, launch_mem_free_pct_mean: null,
+      launch_swap_known: 0, launch_swap_gb_mean: null, launch_pressured: 0,
       diff_files_known: 0, diff_files_mean: null,
       diff_lines_known: 0, diff_lines_mean: null,
       usage_missing_known: 0,
@@ -3650,6 +3657,72 @@ describe('job-cost-model evidence', () => {
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('job_cost=missing');
     expect(out).toContain('job-cost coverage: job-cost-model.jsonl missing');
+  });
+});
+
+describe('launch host-posture evidence', () => {
+  /** A jobs.jsonl `launch` receipt row in the shape contrib/mac/dispatchd.py appends. */
+  const launchRow = (job: string, extra: Record<string, unknown> = {}): object => ({
+    job, lane: 'alpha', event: 'launch', ...extra,
+  });
+
+  it('folds the standing launch vitals into per-group evidence with per-signal coverage and severe-leg counts', async () => {
+    // dispatchd stamps mem_free_pct/swap_gb on every launch receipt; the
+    // outcome fold keeps the newest launch row's bounded readings. The
+    // weight report carries the same dispatch environment per
+    // (work_class, lane) group so a merge rate resting on launches the
+    // fleet's own MEMORY_GUARD lines called severe reads differently
+    // than one built on headroom dispatches.
+    const job = (i: number): string => `synthetic-MERGED-alpha-code-${i}`;
+    const ledger: object[] = [...merged(20)];
+    // Headroom launches: free 50..59, swap 1..5.5.
+    for (let i = 0; i < 10; i++) {
+      ledger.push(launchRow(job(i), { mem_free_pct: 50 + i, swap_gb: 1 + i * 0.5 }));
+    }
+    // Severe launches: free 20..15 (below lowFreePct 25) and swap 50..55
+    // (above swapBackstopGb 48) — both legs crossed.
+    for (let i = 0; i < 6; i++) {
+      ledger.push(launchRow(job(10 + i), { mem_free_pct: 20 - i, swap_gb: 50 + i }));
+    }
+    // A swap-only severe launch: mem_free_pct unrecorded, swap 49 over
+    // the backstop — joins swap coverage and the pressured count, never
+    // the free-mean denominator.
+    ledger.push(launchRow(job(16), { swap_gb: 49 }));
+    // A launch whose readings came back unmeasured clears the earlier
+    // launch's figures — both vitals stay null for this job.
+    ledger.push(launchRow(job(17), { mem_free_pct: 80, swap_gb: 10 }));
+    ledger.push(launchRow(job(17)));
+    writeLedger(ledger);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report.proposals).toHaveLength(1);
+    expect(report.proposals[0].evidence).toMatchObject({
+      // Free coverage is the 16 jobs whose standing launch row recorded
+      // mem_free_pct: 10 headroom + 6 severe. Job 16 recorded swap only;
+      // jobs 17-19 stayed unrecorded.
+      launch_mem_free_known: 16,
+      launch_mem_free_pct_mean: 40.625, // (545 + 105) / 16
+      // Swap coverage adds job 16's 49: 17 jobs, mean (32.5 + 315 + 49) / 17.
+      launch_swap_known: 17,
+      launch_swap_gb_mean: 23.323529,
+      // The seven severe-leg outcomes: six with both legs crossed plus
+      // job 16's swap-only crossing.
+      launch_pressured: 7,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('launch_host=free_pct:40.625(16),swap_gb:23.323529(17),pressured:7');
+  });
+
+  it('keeps launch host-posture evidence empty when no launch row recorded vitals', async () => {
+    writeLedger(merged(20));
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report.proposals[0].evidence).toMatchObject({
+      launch_mem_free_known: 0, launch_mem_free_pct_mean: null,
+      launch_swap_known: 0, launch_swap_gb_mean: null, launch_pressured: 0,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).not.toContain('launch_host=');
   });
 });
 
