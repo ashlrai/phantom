@@ -4521,10 +4521,12 @@ label, and the result's `owner` field (`ref`, resolved `identity` or null,
 mistaken for identity proof. A set `excludeOwner` drops one holder under the
 same identity-label rule, inverted — the result's `excludeOwner` field
 reports the same resolution — so "what do the other seats hold" is one
-read. A set `contains` keeps claims whose `key`, `sourceId` or
-`repo`/`branch`/`path` target fields carry the needle as a case-insensitive
-substring — the same `busReadContains`/`busReadContainsMatch` rule every
-bus read's `--contains` applies. A set `since`/`before` keeps claims whose
+read. A set `contains` keeps claims whose `key`, `owner`, `origin`,
+`sourceId` or `repo`/`branch`/`path` target fields carry the needle as a
+case-insensitive substring — every text field the row renders, the same
+all-text-fields rule `work claims --contains` and `work statuses
+--contains` keep — the same `busReadContains`/`busReadContainsMatch` rule
+every bus read's `--contains` applies. A set `since`/`before` keeps claims whose
 recorded `started` — the lease's ISO acquisition time, stable across
 renewals — lands inside the `[since, before)` window: `since` is the
 inclusive `>=` bound and `before` the exclusive `<` bound every bus read's
