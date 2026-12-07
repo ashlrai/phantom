@@ -302,14 +302,19 @@ ashlr benchmark run --task multi-file-rename --trials 1 --concurrency 1 \
 harness experiments. It never adopts a harness, never spends, and touches no
 authority surface (`src/core/learn/propose.ts`).
 
-1. **Read.** The last 7 days of `metrics/jobs.jsonl` and the dispatch event
-   log under the runs dir, plus `phm lanes health` (error rate per lane). Rows
+1. **Read.** The last 7 days of `metrics/jobs.jsonl` and the runs-root
+   `dispatch-events.log`, plus `phm lanes health` (error rate per lane). Rows
    that are not job outcomes — declined launches (`launched:false`),
    node-pool/session-pool producer rows and `RQ-BATCH-*` session wrappers —
-   never count; the same exclusions the sibling jobs-ledger folds apply. One
-   fact per job: the newest terminal row wins and a merge is final — unless
-   revert evidence (`reverted:true`, a `reverted_at`/`revertedAt` stamp, or a
-   `revert`/`reverted` event or phase name, the vocabulary the sibling
+   never count; the same exclusions the sibling jobs-ledger folds apply. The
+   event log contributes its `REAP TIMEOUT <job> lane=… age=… limit=…` kill
+   verdicts as timeout failures — the fleet's terminal record for jobs the
+   watchdog killed past their lane's runtime limit, which jobs.jsonl's
+   stateless finish rows cannot verdict; admission and skip lines
+   (`DONE-NOOP`, `SKIP_*`) and launch-infrastructure deaths (`LAUNCH_GAVE_UP`)
+   stay out. One fact per job: the newest terminal row wins and a merge is
+   final — unless revert evidence (`reverted:true`, a `reverted_at`/`revertedAt`
+   stamp, or a `revert`/`reverted` event or phase name, the vocabulary the sibling
    outcome folds share) is stamped at or after the merge, in which case the
    merge did not hold and the job counts as failed.
 2. **Cluster.** Failed jobs group by engine, tier and reason theme (`timeout`,

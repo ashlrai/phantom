@@ -1,8 +1,9 @@
 /**
  * Harness self-improvement loop v1: `phm learn propose`.
  *
- * Reads the last 7 days of fleet outcomes (metrics/jobs.jsonl and the dispatch
- * event log) plus `phm lanes health`, clusters the failures by
+ * Reads the last 7 days of fleet outcomes (metrics/jobs.jsonl and the
+ * runs-root dispatch event log's reap-timeout kill verdicts) plus
+ * `phm lanes health`, clusters the failures by
  * engine / tier / reason theme, and turns the worst clusters into at most
  * MAX_HYPOTHESES bounded HarnessConfigV1 patch hypotheses (prompt overlay,
  * effort, sampling, routing weights). Every hypothesis passes the registry's
@@ -21,9 +22,9 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { parseDispatchEventLine } from '../fabric/dispatch-events.js';
 import type { FleetEngine } from '../fleet/fleet-types.js';
 import type { LaneHealthV1 } from '../fleet/lane-health.js';
-import { readDispatchEventsLog } from '../fleet/dispatch-events-read.js';
 import { isNodePoolLedgerRow } from '../fleet/jobs-ledger-dialect.js';
 import { firstLedgerString, isPlainRecord, LEDGER_EVENT_KEYS, LEDGER_JOB_KEYS, LEDGER_LANE_KEYS, parseLedgerTs } from '../metrics/loop.js';
 import { LOCAL_EVAL_EXERCISABLE, startExperiment, unexercisableReason } from './experiments.js';
@@ -109,6 +110,11 @@ const REVERT_NAMES: ReadonlySet<string> = new Set(['revert', 'reverted']);
 const REVERT_TS_KEYS = ['reverted_at', 'revertedAt'] as const;
 /** Batch session wrappers carry aggregate telemetry; members keep their own job ids. */
 const BATCH_SESSION_PREFIX = 'RQ-BATCH-';
+/** Job-id / lane shapes the sibling dispatch-events.log folds apply to this journal. */
+const EVENT_JOB_ID = /^[A-Za-z0-9._-]{1,128}$/;
+const EVENT_LANE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$/;
+/** The watchdog's kill verdict body: `TIMEOUT <job> lane=<lane> age=<n>s limit=<n>s` (kind REAP). */
+const REAP_KILL = /^TIMEOUT (\S+) lane=(\S+) age=\d+s limit=\d+s$/;
 
 /** Ledger lane / pool names → the fleet engine that runs them; null when a lane names none. */
 export function laneEngine(lane: string | null): FleetEngine | null {
@@ -160,8 +166,45 @@ function revertTsOf(row: Record<string, unknown>, at: number): number | null {
 }
 
 /**
- * Fold ledger text (jobs.jsonl or the dispatch event log) into one fact per
- * job inside (now - windowMs, now]. Rows that are not job outcomes never
+ * Job-outcome rows the runs-root dispatch event log carries that jobs.jsonl
+ * cannot: dispatchd's job_watchdog kills a job past its lane's runtime limit,
+ * and the kill's finish row records only `exit_code:124` — no state field —
+ * so a kill whose diff was not empty (or whose ledger rows aged out of the
+ * tail) never reaches the fold, and a killed job cannot merge (no RESULT, no
+ * publish). The `REAP TIMEOUT <job> lane=<lane> age=<age>s limit=<limit>s`
+ * verdict line is the fleet's own terminal record of that failure; each
+ * becomes one synthetic ledger row (`state:'TIMEOUT'`, `reason:'reap_timeout'`
+ * → the timeout theme, `lane` → engine, no tier → 'unknown') and flows through
+ * the same window, newest-wins, merge-final and revert rules as a jobs.jsonl
+ * row.
+ *
+ * Every other kind stays out on purpose: DONE-NOOP and the SKIP_* verdicts
+ * are admission and skip receipts — the launched:false exclusion's text twin
+ * — and LAUNCH_GAVE_UP is a dispatch-infrastructure death no harness patch
+ * can fix. The kill's SIGTERM/SIGKILL/escalation lines are the same decision's
+ * sub-steps, not new jobs, and fail the verdict-body contract. Rows without a
+ * parseable stamp or a contract-shaped job/lane are skipped.
+ */
+export function dispatchEventOutcomeRows(text: string | null): string | null {
+  if (text === null) return null;
+  const rows: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const parsed = parseDispatchEventLine(line);
+    if (!parsed.ok || parsed.event.kind !== 'REAP') continue;
+    const kill = REAP_KILL.exec(parsed.event.message);
+    if (kill === null) continue;
+    const job = kill[1]!;
+    const lane = kill[2]!;
+    if (!EVENT_JOB_ID.test(job) || (lane !== '?' && !EVENT_LANE.test(lane))) continue;
+    rows.push(JSON.stringify({ ts: parsed.event.at, job, lane, state: 'TIMEOUT', reason: 'reap_timeout' }));
+  }
+  return rows.length === 0 ? null : rows.join('\n');
+}
+
+/**
+ * Fold ledger text (jobs.jsonl rows, or the synthetic rows
+ * dispatchEventOutcomeRows derives from the dispatch event log) into one
+ * fact per job inside (now - windowMs, now]. Rows that are not job outcomes never
  * count — declined launches (`launched:false`), node-pool and session-pool
  * producer rows (a different ledger dialect whose `outcome:'failed'` finish
  * receipts would otherwise read as fleet failures) and RQ-BATCH session
@@ -341,6 +384,7 @@ export interface ProposeOptions {
   laneHealth?: LaneHealthV1 | null;
   /** Ledger text overrides (tests); absent = read the runs dir. */
   jobsText?: string | null;
+  /** Runs-root dispatch-events.log text override (tests); absent = read <runsDir>/dispatch-events.log. */
   eventsText?: string | null;
   /** Base config override (tests); absent = the active harness. */
   base?: HarnessConfigV1;
@@ -376,10 +420,12 @@ export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<
   const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
   const [jobsText, eventsText] = await Promise.all([
     opts.jobsText !== undefined ? opts.jobsText : readTail(join(runsDir, 'metrics', 'jobs.jsonl')),
-    opts.eventsText !== undefined ? opts.eventsText : readDispatchEventsLog(runsDir),
+    // The job-verdict stream is the runs-ROOT log dispatchd/restock ev() appends to —
+    // never queue/dispatch-events.log, the planner's separate stream.
+    opts.eventsText !== undefined ? opts.eventsText : readTail(join(runsDir, 'dispatch-events.log')),
   ]);
   const windowMs = PROPOSE_WINDOW_DAYS * DAY_MS;
-  const jobs = foldOutcomes([jobsText, eventsText], now.getTime(), windowMs);
+  const jobs = foldOutcomes([jobsText, dispatchEventOutcomeRows(eventsText)], now.getTime(), windowMs);
   const health = opts.laneHealth ?? null;
   const clusters = clusterFailures(jobs, health);
   const base = opts.base ?? activeHarnessConfig();
