@@ -245,7 +245,13 @@ describe('phm router outcomes', () => {
     // before the outcome rows, observations summing the recorded
     // magnitudes (two blocker reasons, four check observations, two
     // failed observations).
-    expect(lines.slice(6, 14)).toEqual([
+    // The recorded blockers also fold into two merge_queue_reason cells.
+    expect(lines.filter(l => l.startsWith('merge_queue_reason='))).toEqual([
+      'merge_queue_reason=conflict jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown conflicts=1 check_failures=1 retries=1 recuts=0',
+      'merge_queue_reason=required_checks jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown conflicts=1 check_failures=1 retries=1 recuts=0',
+    ]);
+    const s0 = lines.findIndex(l => l.startsWith('merge_signal='));
+    expect(lines.slice(s0, s0 + 8)).toEqual([
       'merge_signal=auto_merge_enabled jobs=1 observations=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown',
       'merge_signal=blocked jobs=1 observations=2 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown',
       'merge_signal=check_failed jobs=1 observations=2 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown',
@@ -255,9 +261,9 @@ describe('phm router outcomes', () => {
       'merge_signal=required_check_failed jobs=1 observations=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown',
       'merge_signal=retried jobs=1 observations=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown',
     ]);
-    expect(lines[14]).toBe('wall_band=secs_300_899 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown');
-    expect(lines[15]).toBe('cost_signal=cost_usd cost_band=usd_1_4 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown figure_mean=1.5');
-    expect(lines[17]).toContain('merge_queue=events:5,blocked:[required_checks,conflict],conflicts:1,check_failures:2,required_check_failures:1,checks_passed:1,check_observations:4,retries:1,retry_failures:0,recuts:0,auto_merge:enabled');
+    expect(lines[s0 + 8]).toBe('wall_band=secs_300_899 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown');
+    expect(lines[s0 + 9]).toBe('cost_signal=cost_usd cost_band=usd_1_4 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown figure_mean=1.5');
+    expect(lines[s0 + 13]).toContain('merge_queue=events:5,blocked:[required_checks,conflict],conflicts:1,check_failures:2,required_check_failures:1,checks_passed:1,check_observations:4,retries:1,retry_failures:0,recuts:0,auto_merge:enabled');
 
     const h = harness(canned(read({ outcomes: [outcome('A')], merge_events_state: 'unreadable' })));
     expect(await cmdRouterOutcomes(['--json'], h.readFn)).toBe(0);
