@@ -1,9 +1,24 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { summarizeRebases, readRebaseStatus } from '../src/core/fleet/rebase-status.js';
 import type { GitRunner } from '../src/core/verse/git-ops.js';
 import { mkdtemp, writeFile, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+vi.mock('../src/core/verse/git-ops.js', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../src/core/verse/git-ops.js')>();
+  return {
+    ...mod,
+    defaultGitRunner: vi.fn(async () => ({
+      code: 0,
+      stdout: JSON.stringify([
+        { number: 1, title: 'bridge: one', mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY', createdAt: '2026-11-07T11:00:00Z', headRefOid: 'abcdef0123456789' },
+        { number: 2, title: 'bridge: two', mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY', createdAt: '2026-11-07T11:00:00Z', headRefOid: 'bbbbbbb0000000' },
+      ]),
+      stderr: '', timedOut: false, truncated: false, missing: false,
+    })),
+  };
+});
 
 const now = Date.parse('2026-11-07T12:00:00Z');
 const pr = (number: number, extra = {}) => ({ number, title: 'bridge: work', mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY', createdAt: '2026-11-07T11:00:00Z', headRefOid: 'abcdef0123456789', ...extra });
