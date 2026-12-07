@@ -20,10 +20,9 @@
  * (null) rather than overstating the evidence; a reader that failed outright
  * is still named as "unknown (reader failed)".
  */
-import { parseOrderAt } from '../../cli/fleet-orders.js';
+import { parseOrderAt, type OrderTraceV1 } from './order-trace.js';
 import type { WorkItemState } from '../comms/work-item-state.js';
 import { classifyOrder, type LiveJobIds } from './order-work-state.js';
-import type { OrderTraceV1 } from './order-trace.js';
 import type { LaneTargetsV1 } from './runs-lane-targets.js';
 
 /** The reporting contract's look-back for "recent" inbox orders, in ms. */

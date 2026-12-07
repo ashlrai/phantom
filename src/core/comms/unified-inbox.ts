@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates sixty-four local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates sixty-five local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -1359,6 +1359,38 @@
  *               unchanged, so the act links inspect (`phm sessions
  *               thread`, `phm job show`) rather than re-issue. Act:
  *               `phm sessions thread <job>`, `phm job show <job>`.
+ *   orders       Mason's timestamped inbox orders no job serves — the
+ *               uncovered half of the `readOrderTrace` fold `phm fleet
+ *               orders [--uncovered]` and `phm fleet order-state` share.
+ *               Every MASON-INBOX entry `orderKey` can timestamp becomes
+ *               an order, and a prompt file (`RQ-*.prompt`, or
+ *               `queue/prompts/RQ-*.md`) whose body cites the order's
+ *               `MM-DD HH:MM` key — channel-compatible when the prompt
+ *               names one — is the only coverage the trace knows. An
+ *               order with `jobs: []` is work Mason asked for that
+ *               nothing picked up: it listed only under `phm fleet
+ *               orders --uncovered`, a verb an agent had to already know
+ *               to run, so a dropped order sat invisible in the one view
+ *               agents check for work. Each uncovered order lists once
+ *               as a warn `order-uncovered` — `since` the order's own
+ *               `at` parsed as America/New_York wall time (null when it
+ *               does not parse — unknown stays unknown) and `expiresAt`
+ *               null: an unserved order waits for a planner or
+ *               `phm fleet order-state`'s blocked verdict, never a
+ *               guessed deadline. The trace never carries order text
+ *               bodies, so titles name only the timestamp and channel —
+ *               nothing Mason wrote leaves the store. Only the inbox and
+ *               prompt legs decide coverage: a tail-truncated or failed
+ *               inbox read, or a prompt scan that could not finish,
+ *               degrades the source — pending stays a stated floor,
+ *               never a complete count — a verified-absent MASON-INBOX
+ *               is 'missing' (no order was ever recorded), a throwing
+ *               trace read is 'unavailable' (the uncovered set unknown,
+ *               never an empty list passed off as fact), and the
+ *               `publishes`/`queue` legs — which classify covered
+ *               orders' jobs — can never change the uncovered verdict.
+ *               Act: `phm fleet orders --uncovered`, `phm fleet
+ *               order-state`.
  *   claim-notices  Slack claim-transition notices the claim-notice pass
  *               still owes or can never deliver — the same
  *               `readClaimNoticeView` projection `ashlr_comms_claim_notices`,
@@ -1754,6 +1786,7 @@ import { forumRoot } from '../fleet/forum/view.js';
 import { readTrailClaims, type TrailClaimsRead, type TrailClaimView } from '../stigmergy.js';
 import { readJobControlLedger } from '../fleet/job-control.js';
 import { JOB_CONTROL_FILE, jobControlRecordLabel, type JobControlLedgerRow } from '../fleet/job-control-types.js';
+import { parseOrderAt, readOrderTrace, type OrderTraceV1 } from '../fleet/order-trace.js';
 import { journalSchema, orchestrationJournalPath, type OrchestrationJournal } from '../fleet/orchestration-journal.js';
 import { readLedgerFile } from '../router/outcomes.js';
 import { FLEET_NEEDS_YOU_LEDGER_KINDS, FLEET_NEEDS_YOU_LEDGER_WINDOW_MS, needsYouFrom } from '../fleet/fleet-needs-you.js';
@@ -1807,7 +1840,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'devin-consumption', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'queue-defects',
   'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
-  'job-control', 'fleet-live', 'fleet-held', 'main-health', 'node-pool', 'pins', 'holds',
+  'job-control', 'orders', 'fleet-live', 'fleet-held', 'main-health', 'node-pool', 'pins', 'holds',
   'orchestration',
 ] as const;
 export type UnifiedInboxSource = (typeof UNIFIED_INBOX_SOURCES)[number];
@@ -1853,7 +1886,7 @@ export const UNIFIED_INBOX_KINDS = [
   'parked-dep-waiting', 'parked-dep-stale', 'parked-group', 'queue-defect', 'stuck-fix',
   'stranded-worktree', 'stranded-branch', 'dispatch-stuck',
   'apps-recovery-retrying', 'apps-recovery-silent', 'apps-recovery-failed',
-  'trail-claim', 'job-control-request',
+  'trail-claim', 'job-control-request', 'order-uncovered',
   'owner-hold', 'quarantine', 'revert', 'owner-lane-pr',
   'held-launch', 'idle-lane', 'launched-no-finish', 'finished-no-publish',
   'main-red', 'main-guardian-off', 'main-guardian-stale',
@@ -2553,6 +2586,11 @@ export interface UnifiedInboxOptions {
    * through `readJobControlLedger` — the same fold `phm sessions thread`
    * renders, so the two surfaces can never disagree. */
   readJobControl?: (options: { runsDir?: string; now?: () => number }) => Promise<JobControlSourceRead>;
+  /** Order-trace seam; default reads `readOrderTrace` — the same
+   * MASON-INBOX-orders × prompt-citation fold `phm fleet orders` and
+   * `phm fleet order-state` share, so the uncovered verdict can never
+   * disagree with those surfaces. */
+  readOrders?: typeof readOrderTrace;
   /** Fleet-live seam; default reads `listRepoHolds` plus `readLedger`'s
    * needs-you kinds and folds both through `needsYouFrom` — the same fold
    * and stores the Verse fleet-live strip's Needs-you drawer serves, so
@@ -8597,6 +8635,86 @@ async function readJobControlSource(options: { runsDir?: string; now?: () => num
 }
 
 /**
+ * One uncovered Mason order as an inbox item. The trace order carries no
+ * text body — `readOrderTrace` never reads one into the fold — so the
+ * title names only the timestamp and channel and the detail adds the
+ * order's other attributions (a `alsoChannels` sibling surface — a
+ * `requestId` is secret-shaped, so `oneLine`'s scrub would redact it and
+ * a redacted citation is no citation; it still feeds the item id), each
+ * already store-safe labels. `since` is `order.at` parsed as the
+ * America/New_York wall time `orderKey` validated — null when it does
+ * not parse, unknown stays unknown — and
+ * `expiresAt` stays null: an unserved order waits for a planner or an
+ * operator, never a guessed deadline. The item names no job by
+ * definition (`jobs` is empty), so no `jobIds`/`channels`/`topics`
+ * citation is set — an uncovered order has nothing to cite. The id
+ * hashes the order's full identity (`at`, `source`, `requestId`,
+ * `alsoChannels`) because `at` holds a space the item-id alphabet
+ * excludes; two same-minute same-channel orders still hash apart on
+ * `requestId`/`alsoChannels`, and a true duplicate is the same order.
+ */
+function uncoveredOrderItem(order: OrderTraceV1['orders'][number]): Omit<UnifiedInboxItem, 'priority'> {
+  const atMs = parseOrderAt(order.at);
+  const facts: string[] = [];
+  if (order.alsoChannels !== undefined && order.alsoChannels.length > 0) {
+    facts.push(`also via ${order.alsoChannels.join(', ')}`);
+  }
+  return {
+    id: `orders:${createHash('sha256')
+      .update(`${order.at}|${order.source}|${order.requestId ?? ''}|${(order.alsoChannels ?? []).join(',')}`, 'utf8')
+      .digest('hex').slice(0, 16)}`,
+    source: 'orders',
+    kind: 'order-uncovered',
+    severity: 'warn',
+    blocking: false,
+    title: oneLine(`Mason order ${order.at} (${order.source}) has no serving job`, TITLE_MAX),
+    detail: oneLine(facts.join(' · '), DETAIL_MAX) || null,
+    since: atMs !== null && Number.isFinite(atMs) ? iso(atMs) : null,
+    expiresAt: null,
+    act: ['phm fleet orders --uncovered', 'phm fleet order-state'],
+  };
+}
+
+/**
+ * Mason's timestamped inbox orders no job serves — the uncovered half of
+ * the `readOrderTrace` fold `phm fleet orders [--uncovered]` reports and
+ * `phm fleet order-state` classifies, so this source and those surfaces
+ * can never disagree on which orders are dropped. Until now an order
+ * with `jobs: []` listed only under a verb an agent had to already know
+ * to run: work Mason asked for that no prompt ever cited sat invisible
+ * in the one view agents check for work. Each order the trace leaves
+ * with an empty `jobs` array lists once as a warn `order-uncovered`;
+ * covered orders never list here — their classification belongs to
+ * `phm fleet order-state`. Only the inbox and prompt legs decide
+ * coverage: `sources.inbox` 'missing' is a verified-absent MASON-INBOX
+ * (no order was ever recorded) and reports 'missing' with pending 0; a
+ * tail-truncated or failed inbox read, or a prompt scan that could not
+ * list or finish reading every in-window prompt, degrades the source —
+ * an unseen older entry could add uncovered orders and an unseen prompt
+ * could have cited one this read calls uncovered, so pending stays a
+ * stated floor, never a complete count. The `publishes`/`queue` legs
+ * classify covered orders' jobs and cannot change `jobs.length`, so
+ * they never degrade this source. A throwing trace read is
+ * 'unavailable' — the uncovered set unknown, never an empty list passed
+ * off as fact.
+ */
+async function orderItems(read: NonNullable<UnifiedInboxOptions['readOrders']>,
+  options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let trace: OrderTraceV1;
+  try { trace = await read({ runsDir: dir, now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (trace.sources.inbox === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  const items = trace.orders
+    .filter((order) => order.jobs.length === 0)
+    .map(uncoveredOrderItem);
+  const degraded = trace.sources.inbox === 'degraded' || trace.sources.prompts === 'degraded';
+  const state: UnifiedInboxSourceState = degraded ? 'degraded' : 'healthy';
+  return { report: { state, pending: pendingCount(state, items.length) }, items };
+}
+
+
+/**
  * Orchestration-journal receipts that can never resolve — the
  * `queue/specialists/orchestration.json` assignment journal
  * `orchestrateFleet` (src/core/fleet/orchestrate.ts) appends on every
@@ -8940,6 +9058,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const forum = await forumItems(options.readForumPending ?? readForumPendingSource, now, bus.covered.mentionWakes);
   const trail = trailItems(options.readTrail ?? readTrailClaims, options);
   const jobControl = await jobControlItems(options.readJobControl ?? readJobControlSource, options);
+  const orders = await orderItems(options.readOrders ?? readOrderTrace, options);
   const fleetLive = await fleetLiveItems(options.readFleetLive ?? readFleetLiveSource, options);
   const fleetHeld = await fleetHeldItems(options.readFleetHeld ?? readFleetHeldSource, options);
   const mainHealth = await mainHealthItems(options.readMainHealth ?? readFleetMainHealth, options);
@@ -9006,6 +9125,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     forum: forum.report,
     trail: trail.report,
     'job-control': jobControl.report,
+    orders: orders.report,
     'fleet-live': fleetLive.report,
     'fleet-held': fleetHeld.report,
     'main-health': mainHealth.report,
@@ -9014,7 +9134,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     holds: holds.report,
     orchestration: orchestration.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...nodePool.items, ...pins.items, ...holds.items, ...orchestration.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...nodePool.items, ...pins.items, ...holds.items, ...orchestration.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };

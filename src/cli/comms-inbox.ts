@@ -38,7 +38,7 @@ expired stigmergy trail markers (phm trail claims whose lease lapsed —
 stalled work any agent can resume or re-claim), job-control steering
 requests the dispatcher never acknowledged (phm job pause|resume|stop|move
 requests still standing at requested in queue/job-control.jsonl — an
-operator's steer nothing applied), finished jobs whose publish pushed
+operator's steer nothing applied), and Mason's timestamped inbox orders no job serves (the readOrderTrace orders whose jobs array is empty applied), finished jobs whose publish pushed
 codex-bridge/<job> and then aborted before a pull request opened —
 whether or not a kept worktree still exists (phm jobs stranded) —
 fleet-live decisions only Mason can
@@ -66,7 +66,7 @@ no node can ever pull (the same planRoutes verdict phm node plan, phm
 node status and phm node pull share over the node registry) — and
 packages staged under ~/.ashlr-runs/staged awaiting Security pin review
 plus Mason's explicit holds from $ASHLR_HOME/holds.json (the same
-readStagedPins/readHolds sections phm approvals projects) —
+readStagedPins/readHolds sections phm approvals projects) — and Mason's timestamped inbox orders no job serves (the readOrderTrace orders whose jobs array is empty — work the owner asked for that no prompt ever cited, the same uncovered set phm fleet orders --uncovered reports) —
 one prioritized list whose
 items carry the deep-link commands that act on them. The bare view's --source keeps
 one source's items, --kind one item kind — the item's own classification,
