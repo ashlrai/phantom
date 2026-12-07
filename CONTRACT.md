@@ -6637,11 +6637,6 @@ page reads — `comms bus read|watch --body-kind`, `fleet bus-follow
 keys on; exact and case-sensitive, a kindless body never matching) —
 `result`, the `busBodyResultOutcome` own-field outcome match the
 `WORK_RESULT_OUTCOMES` vocabulary `phm messages --result`, `agents
-messages --result`, `fleet messages`, `bus recent`,
-`fleet_agent_messages`'s `result`, `comms bus read|watch --result` and the
-work feed's `--result` share
-`fleet_agent_messages`'s `result`, `comms bus read|watch --result`,
-`fleet_bus_inbox`'s `result` and the work feed's `--result` share
 messages --result`, `fleet messages`, `bus recent`, `phm bus inbox
 --result`, `comms bus read|watch --result`, `fleet_bus_inbox`'s `result`,
 `fleet_agent_messages`'s `result` and the work feed's `--result` share
