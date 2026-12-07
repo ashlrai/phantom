@@ -565,7 +565,15 @@ still owns the outcome, so the job hides like a held one would, while a
 terminal report (`complete`/`failed`) means the worker answered and only the
 announcer can move the status — the item then cites the result receipt
 (`agents bus show <id>`) and says the report was made instead of reading as
-abandoned; feed-job items of every kind also carry the newest result's
+abandoned. The same divergence applies to an open (`queued`/`rescheduled`)
+job whose newest `work.result` reports a terminal outcome NEWER than the
+last status move: the reported dispatch already answered but the announcer
+never posted the status, so the job lists as a warn reconciliation item
+citing the result receipt — no claim act, since a claimant would redo
+reported-done work — while a result the last status already reflects, an
+in-flight report, or a job already `done`/`failed`/`terminated` stays
+claimable or hidden exactly as before; feed-job items of every kind also
+carry the newest result's
 outcome in their detail — read
 through the same projection as `phm agents bus work feed`), plus a refused
 work feed itself — one high item naming the retained receipt the projection

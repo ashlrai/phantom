@@ -284,10 +284,13 @@
  *               section also lists open agent-bus v2 work-feed jobs (queued or
  *               rescheduled `work.post` announcements with at least one claim
  *               key not fully held), jobs the feed shows `blocked` or
- *               `failed`, jobs that declare no claim keys at all, and
+ *               `failed`, jobs that declare no claim keys at all,
  *               `running`/`idle` announcements whose declared keys provably
  *               lost every live hold — stalled work only the announcer can
- *               move — read
+ *               move — and open jobs whose newest `work.result` reports a
+ *               terminal `complete`/`failed` outcome newer than the last
+ *               status move, which list as reported-outcome reconciliation
+ *               citing the result receipt instead of claimable work — read
  *               through the same projection `phm agents bus work feed` serves —
  *               act: `phm agents bus claim acquire` — and, from the durable
  *               per-job work-status registry the same coordination table
@@ -1946,7 +1949,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { busWorkFeedHoldIndex, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
+import { busWorkFeedHoldIndex, busWorkJobDivergedResult, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
 import { busBodyFallbackSummary, busBodyForumMention, busBodyInReplyTo, busBodyJobIds, busBodySummary, readAllWakes,
   type AgentWakeRow, type AllWakesPage } from '../agents/bus-unified.js';
 import { coordinationRowBlocks, listCoordination, type WorkStatusView } from '../agents/claim-store.js';
@@ -4163,7 +4166,14 @@ const STATUS_DETAIL_MAX = 160;
  * shown live hold on any of them — the status says progress while
  * coordination proves nobody holds the scope, so the announcement is stalled
  * and only its announcer can move it; truncated, unavailable or absent hold
- * coverage can never prove that, so unproven stalls stay hidden. Unknown
+ * coverage can never prove that, so unproven stalls stay hidden. An open job
+ * whose newest `work.result` reports a terminal outcome (`complete`/`failed`)
+ * newer than the last status move is the same kind of pending reconciliation:
+ * the reported dispatch already answered but the announcer never posted the
+ * status, so it lists as a warn item citing the result receipt — no claim
+ * act, since a claimant would redo reported-done work — while `reserved`/
+ * `admitted` reports and results the last status already reflects stay
+ * claimable exactly as before. Unknown
  * holds list open candidates under 'degraded' rather than hiding them. A refused feed
  * lists one high item naming the retained receipt the projection blamed —
  * every announced job is hidden and every work verb refuses until that
@@ -4326,6 +4336,40 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
     const held = heldKeys.get(job.id);
     const freeKeys = holdsKnown ? job.claimKeys.filter(key => !held?.has(key)) : job.claimKeys;
     if (freeKeys.length === 0) continue;
+    // An open job whose newest work.result reports a terminal outcome newer
+    // than the last status move is reported-done work still reading open:
+    // the dispatch already answered and only the announcer can post the
+    // work.status that reconciles it, so it lists as reconciliation — citing
+    // the result receipt — instead of as fresh claimable work a claimant
+    // would redo. `reserved`/`admitted` reports and results the last status
+    // already reflects stay claimable exactly as before.
+    const diverged = busWorkJobDivergedResult(job);
+    if (diverged !== undefined) {
+      items.push({
+        id: `bus-feed:${job.id}`,
+        source: 'bus',
+        kind: 'bus-work',
+        severity: post?.priority === 'P0' ? 'high' : 'warn',
+        blocking: false,
+        title: oneLine(job.title, TITLE_MAX) || `bus work ${job.id}`,
+        detail: cap(`owner ${job.owner} · ${job.provider} · ${job.repo} · ${job.status}` +
+          (job.detail === undefined ? '' : ` — ${oneLine(job.detail, 140)}`) +
+          ` · work.result ${diverged.outcome}` +
+          (diverged.reason === undefined ? '' : ` (${oneLine(diverged.reason, 64)})`) +
+          ` reported by ${oneLine(diverged.from, 96)} — newer than the last status; ` +
+          'only the announcer can reconcile it', DETAIL_MAX),
+        since: iso(diverged.receivedAt),
+        expiresAt: post ? iso(post.expiresAt) : null,
+        jobIds: [job.id],
+        ...channelsField(busAddressChannels(job.to)),
+        ...topicsField(busAddressTopics(job.to)),
+        act: [
+          `phm agents bus show ${diverged.id}`,
+          `phm agents bus work feed --job ${job.id} --claims`,
+        ],
+      });
+      continue;
+    }
     const claimKey = freeKeys.find(key => key.startsWith('queue:')) ?? freeKeys[0]!;
     // The feed job carries the announcement's own title; the receipt scan only
     // adds priority and expiry the projection does not keep.
