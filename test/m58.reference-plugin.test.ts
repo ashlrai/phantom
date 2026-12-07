@@ -319,7 +319,7 @@ describe('wrapScanner integration (REAL wrapper)', () => {
     // A FIXME that contains a fake secret token in its message
     const repo = makeTmpRepo({
       'src/bad.ts':
-        '// FIXME(eve): remove sk-abcdefghijklmnopqrstuvwx1234567890ABCDEF from config\nexport {};\n',
+        '// FIXME(eve): remove sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE from config\nexport {};\n',
     });
     try {
       const mod = await import('../examples/plugins/backlog-scanner/index.js');
@@ -333,7 +333,7 @@ describe('wrapScanner integration (REAL wrapper)', () => {
 
       expect(items.length).toBeGreaterThan(0);
       for (const item of items) {
-        expect(item.title).not.toContain('sk-abcdefghijklmnopqrstuvwx1234567890ABCDEF');
+        expect(item.title).not.toContain('sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE');
         expect(item.title).toContain('[REDACTED]');
       }
     } finally {

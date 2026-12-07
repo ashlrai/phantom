@@ -92,7 +92,7 @@ describe('routerWeightBacklogItems', () => {
       work_class: 'judgment', phase: 'MERGED', wall_s: 300 + i, ttm_s: 3600,
       tokens_total: 40000 + i * 100, diff_files: 3, diff_lines: 90, cost_usd: 0.4,
       acus: 1.2, ci_first_pass: i % 5 !== 0, usage_missing: 'devin-sessions-missing',
-      repo: 'ashlrai/phantom',
+      repo: 'ashlrai/phantom', sublane: 'fable',
     });
     const richClosed = (i: number): string => J({
       job: `ev-c-claude-bulk-${i}`, lane: 'claude', model: 'synthetic-model', tier: 'work',
@@ -150,7 +150,7 @@ describe('routerWeightBacklogItems', () => {
     for (const signal of [
       'wall_s=', 'ttm_s=', 'tokens_total=', 'diff_files=', 'diff_lines=',
       'cost_usd=', 'acus=', 'ci_first_pass=', 'usage_missing=20', 'repos=',
-      'models=20(synthetic-model:20)', 'tiers=20(work:20)',
+      'models=20(synthetic-model:20)', 'tiers=20(work:20)', 'sublanes=20(fable:20)',
       'batch=1(sized:1,size_mean:4)',
       'session_pool=1(lease-expiry:1)',
     ]) {

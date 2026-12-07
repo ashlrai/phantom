@@ -78,6 +78,21 @@ export async function readQueueStatusReport<T>(
 }
 
 /**
+ * The status document's `lanes` map, or null when the parsed value is not a
+ * dispatchd status shape. Every lane report validates the same rule — the
+ * document is an object carrying a non-array `lanes` object — so the check
+ * lives here once instead of being re-spelled per command. Per-lane field
+ * validation stays with each projection: a lane row of any shape is the
+ * caller's evidence to judge, never this helper's to reject.
+ */
+export function queueStatusLanes(status: unknown): Record<string, unknown> | null {
+  if (typeof status !== 'object' || status === null || Array.isArray(status)) return null;
+  const lanes = (status as Record<string, unknown>)['lanes'];
+  return typeof lanes === 'object' && lanes !== null && !Array.isArray(lanes)
+    ? lanes as Record<string, unknown> : null;
+}
+
+/**
  * The operator-facing sentence for a classified failure, naming the exact
  * path probed. `command` is the phm spelling (`phm fleet starved`) so the
  * no-fleet fix reads as a runnable next step — the same sentence

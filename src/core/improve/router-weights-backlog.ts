@@ -250,6 +250,9 @@ function evidenceText(e: RouterWeightEvidence): string {
   if (e.tiers_known > 0 && e.tiers !== null) {
     parts.push(`tiers=${e.tiers_known}(${e.tiers.map((t) => `${t.tier}:${t.jobs}`).join(',')})`);
   }
+  if (e.sublanes_known > 0 && e.sublanes !== null) {
+    parts.push(`sublanes=${e.sublanes_known}(${e.sublanes.map((s) => `${s.sublane}:${s.jobs}`).join(',')})`);
+  }
   if (e.batch_members_known > 0) {
     parts.push(`batch=${e.batch_members_known}` +
       `(sized:${e.batch_size_known}` +

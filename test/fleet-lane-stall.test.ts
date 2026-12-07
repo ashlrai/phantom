@@ -63,9 +63,22 @@ it('loads through the fleet registry and documents defaults without reading', as
   expect(log).toHaveBeenCalledWith(expect.stringContaining('default 45'));
 });
 
-it.each(['null', '{}', '{"lanes":[]}', 'invalid'])('fails safely for unreadable status %s', async status => {
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-  expect(await cmdFleetLaneStall([], { reader: { ...reader(), queueStatus: async () => status } })).toBe(1);
+it.each(['null', '{}', '{"lanes":[]}', 'invalid'])('reports invalid status as an error: %s', async status => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  expect(await cmdFleetLaneStall([], { reader: { ...reader(), queueStatus: async () => status }, runsDir: '/runs' })).toBe(2);
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('/runs/queue/status.json is not a valid dispatchd status document'));
+});
+
+it('classifies a missing status like the sibling lane reports, naming the probed path and the no-fleet fix', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const enoent = Object.assign(new Error('missing'), { code: 'ENOENT' });
+  const r: LaneStallReader = { ...reader(), queueStatus: async () => { throw enoent; } };
+  expect(await cmdFleetLaneStall(['--json'], { reader: r, runsDir: '/runs' })).toBe(2);
+  const out = JSON.parse(log.mock.calls[0]![0]);
+  expect(out).toMatchObject({ v: 1, readOnly: true });
+  expect(out.error).toContain('No dispatcher status at /runs/queue/status.json');
+  expect(out.error).toContain('phm fleet lane-stall');
+  expect(r.runLines).not.toHaveBeenCalled();
 });
 
 it('reads real TSV fields, mtime and job-id completion markers under the configured runs directory', async () => {
@@ -86,7 +99,8 @@ it('reads real TSV fields, mtime and job-id completion markers under the configu
     expect(await cmdFleetLaneStall(['--json'], { now: () => now })).toBe(1);
     expect(JSON.parse(log.mock.calls[0]![0]).lanes).toEqual([{ lane: 'idle', jobs: [{ job: 'OLD', ageMinutes: 80 }] }]);
     await rm(run, { recursive: true });
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    log.mockClear();
     expect(await cmdFleetLaneStall([], { runsDir: root })).toBe(1);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining(`Cannot read lane stall markers under ${join(root, 'queue', 'run')}`));
   } finally { await rm(root, { recursive: true, force: true }); }
 });

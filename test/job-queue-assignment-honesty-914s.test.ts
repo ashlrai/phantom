@@ -52,7 +52,10 @@ it('retains launch, exit, and publish precedence over queue evidence', async () 
   expect(await readJobWorkState(job, { runsDir: await host(exit) })).toMatchObject({ state: 'BLOCKED', source: `queue/run/${job}.rc` });
   const url = 'https://github.com/example/fake/pull/1';
   const result = await readJobWorkState(job, { runsDir: await host({ ...exit, [`${job}.publish`]: `RESULT PR ${url}\n` }) });
-  expect(result).toMatchObject({ state: 'VERIFIED', detail: url, source: `${job}.publish` });
+  // A bare RESULT PR line still outranks queue, launch and exit evidence, but
+  // since #8764 (915s) it reads BLOCKED until head and test proof exist.
+  expect(result).toMatchObject({ state: 'BLOCKED', source: `${job}.publish`,
+    detail: `PR published; head and test verification evidence unavailable: ${url}` });
   expect(formatWorkState(result)).toContain(url);
 });
 

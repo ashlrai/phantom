@@ -184,6 +184,7 @@ export const REAL_IO_TEST_FILES = [
   'test/standby-takeover-e2e.test.ts', // Drives the real lease/snapshot/relay/readiness Python scripts in real child processes.
   'test/gitignore-routing-eval.test.ts', // Runs git check-ignore against repository paths.
   'test/fleet-diff-scan.test.ts', // Creates real git worktrees and reads staged/unstaged diffs.
+  'test/fleet-stranded.test.ts', // Creates real temp git repos (git init/commit/branch via execFileSync) for verifyAgainstMain coverage, plus real runs-dir fixtures.
   'test/lane-quota-text.test.ts', // runs the dispatcher against temporary lane fixtures in Python
   'test/agent-bus-reply-file.test.ts', // execFileSync runs the bus-reply-file example as a real child
   'test/agent-context-replay.test.ts', // spawnSync runs the context-replay example as a real child

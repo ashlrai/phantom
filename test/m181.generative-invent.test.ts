@@ -295,7 +295,7 @@ describe('inventWorkItems — never-throws', () => {
 
 describe('scrubSecrets', () => {
   it('redacts sk- style API keys', () => {
-    const result = scrubSecrets('token: sk-abc123xyz456def789ghi0jklmnopqrst');
+    const result = scrubSecrets('token: sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEF');
     expect(result).not.toMatch(/sk-abc/);
     expect(result).toContain('[REDACTED]');
   });
@@ -315,7 +315,7 @@ describe('inventWorkItems — secrets scrubbed from output', () => {
   it('scrubs secrets that appear in the model response title', async () => {
     const items_raw = [
       {
-        title: 'Fix auth with sk-abc123xyz456def789ghi0jklmnopqrst key',
+        title: 'Fix auth with sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEF key',
         rationale: 'Important capability',
         boldness: 'First of its kind',
         sketch: 'Wire into the auth module',

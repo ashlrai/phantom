@@ -59,7 +59,7 @@ describe('status preflight', () => {
 
   it('blocked and degraded refuse wrapping with preflight-blocked and show ids only', () => {
     for (const [code, verdict] of [[1, 'blocked'], [2, 'degraded']] as const) {
-      const r = recorder(code, doc(verdict, false, ['invalid-config', 'sk-live-abcdef0123456789']));
+      const r = recorder(code, doc(verdict, false, ['invalid-config', 'sk-live-FAKEFAKEFAKEFAKE']));
       const s = gatherPreflightStatus({ env: on, runner: r.runner, phantom: ok })!;
       expect(s).toEqual({ verdict, exit: code, vaultProbed: false, spawn: 'unwrapped', reason: 'preflight-blocked', checkIds: ['invalid-config'] });
       const line = formatPreflightStatusLine(s);

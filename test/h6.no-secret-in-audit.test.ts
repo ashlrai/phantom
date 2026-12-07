@@ -134,11 +134,11 @@ function rawAuditBytes(home: string): string {
 
 const SECRET_BEARER = 'Bearer abcDEF1234567890ghIJKLmnop';
 const SECRET_APIKEY = 'api_key=s3cr3tValue0123456789';
-const SECRET_SK = 'sk-abcdefghijklmnop0123456789ABCD';
-const SECRET_GHP = 'ghp_abcdefghijklmnop0123456789ABCDEF12';
+const SECRET_SK = 'sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFA';
+const SECRET_GHP = 'ghp_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFA';
 const SECRET_AKIA = 'AKIAIOSFODNN7EXAMPLE';
 const SECRET_JWT =
-  'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
+  'eyJAAAAAAAAAAAAAAAAA.eyJAAAAAAAAAAAAAAAAA.FAKEFAKEFAKE';
 const SECRET_HEX64 =
   'deadbeefcafef00ddeadbeefcafef00ddeadbeefcafef00ddeadbeefcafef00d';
 
