@@ -474,7 +474,10 @@ plan (`--json` emits it as one object), `join` exits 1 naming the paths
 that work today — this document's local node, a fork pull request and the
 team pool by invitation — and `status`/`leave` answer truthfully
 (`enrolled:false`, `left:false`) so scripts never mistake the stub for a
-live enrollment. `status` also reports this machine's readiness for those
+live enrollment. Both report this machine's local-registry nodes; `leave`'s
+text names them as nodes it does not touch, with the `phm node leave` that
+retires one — the contributor fleet and this local enrollment are separate.
+`status` also reports this machine's readiness for those
 paths: `runtime` (the Node.js verdict — `supported:false` names the stable
 22.15.0+ floor upgrade before `npm ci`, the test suites or `phm node join`
 assume it), `phm` (this build's version and its drift against the
@@ -698,24 +701,7 @@ guide doc through the `today` list, so the first surface already answers where
 the pickable work is listed, whether this machine is ready to contribute and
 which doc walks the flow; every verb's
 `--json` answer carries them too.
-paths: `localNodes`, `installedClis`, `ghAuth` (the GitHub CLI sign-in
-`gh auth login` provides once), `providerSignIn` (the codex/claude
-sign-in verdicts a bare `phm node join` advertises lanes from — `ok`,
-`signed-out`, `unknown` or `absent` per provider) and `localLanes` (the
-local-model lane verdict — the sign-in-free compute path: `advertised`,
-`held`, `available`, `disabled`, `invalid`, `unsupported` or `unknown`).
 The [node router guide](NODE-ROUTER.md) has the contract.
-To report measured capacity, generate the sample on this computer and pass it to
-each beat: `--capacity "$(phm node measure)"`. When `phm node measure` exits 1
-the node is held; omit `--capacity` on that beat. See the
-[node router guide](NODE-ROUTER.md).
-
-Check that `laptop` appears live with the intended caps and, for GitHub jobs,
-that its auth is `ok`. A join does not start a worker or recurring heartbeat.
-Repeat the heartbeat comfortably within 30 seconds to keep the session live;
-if it expires, join again and use the new session number — `beat` and `pull`
-both answer `session-expired` once it lapses. Omit `--probe-auth` if this node
-does not need GitHub authentication.
 
 ## Run one job
 
@@ -727,16 +713,16 @@ joined here:
 ```sh
 phm node enqueue --job smoke-1 --owner acme --json
 phm node plan --owner acme
-phm node pull --node laptop --session 1 --json
+phm node pull --node <nodeId> --session 1 --json
 ```
 
-`plan` prints `smoke-1 -> laptop` while the node is live and eligible. `pull`
+`plan` prints `smoke-1 -> <nodeId>` while the node is live and eligible. `pull`
 returns the job and a `claim` carrying `token` and `leaderToken`; copy both
 into `complete` (and `renew`, for real work — the lease lives 30 seconds, so
 renew before it lapses or the job can be pulled again):
 
 ```sh
-phm node complete --job smoke-1 --node laptop --session 1 --token <token> --leader-token <leader-token> --result done --json
+phm node complete --job smoke-1 --node <nodeId> --session 1 --token <token> --leader-token <leaderToken> --result done --json
 phm node status --owner acme --json
 ```
 
@@ -745,10 +731,6 @@ capabilities (`--requires gh` also needs a `--probe-auth` heartbeat reporting
 `ok`) and carries secret names, never values; a job no live node can take
 stays pending and `plan` prints the fix. See the
 [node router guide](NODE-ROUTER.md) for routing, leases and fencing.
-live enrollment. Both report this machine's local-registry nodes; `leave`'s
-text names them as nodes it does not touch, with the `phm node leave` that
-retires one — the contributor fleet and this local enrollment are separate.
-The
 
 ## Leave
 
