@@ -1508,3 +1508,7 @@ aggregator.
 
 Runs on other branches at that SHA are excluded before selecting one
 run per workflow.
+
+Each workflow
+run must also have a positive integer workflow ID before the analyzer can
+select the newest run per workflow.
