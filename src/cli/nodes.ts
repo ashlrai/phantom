@@ -34,7 +34,8 @@ const USAGE = `Usage: phm nodes [--json] [--discover] [--can-take <lane>]
 
 One row per known computer: reachable or not, whether Phantom is running there,
 free memory, CPU headroom, lanes, free slots, running jobs, open work its live
-sessions could claim and a plain-words state.
+sessions could claim, the fenced work waiting behind cap, auth or decline
+fences and a plain-words state.
 This computer's row also names advertised agent-CLI caps whose binary is not at
 Phantom's checked install paths (unverified caps ...) — the same live check
 phm node status/list re-run; a peer's caps are checked on that computer by
@@ -90,6 +91,17 @@ const unknownOr = <T>(value: T | 'unknown', show: (known: T) => string): string 
 
 function line(node: NodeRow, unverified?: ReadonlyMap<string, readonly string[]>): string {
   const missing = unverified?.get(node.name);
+  // The fenced complement of open, in the same `fenced=N (kinds) needs caps`
+  // vocabulary `phm node status` and an empty `pull` report: shown only as a
+  // real count, so "open 0 | fenced 2 (caps) needs gh" reads a fenced queue
+  // where "open 0" alone read an empty one.
+  const fenced = node.fencedJobs;
+  const fencedTag = typeof fenced === 'object' && fenced.jobs > 0 ? (() => {
+    const kinds = [fenced.caps > 0 ? 'caps' : null, fenced.auth > 0 ? 'auth' : null,
+      fenced.declined > 0 ? 'declined' : null].filter((c): c is string => c !== null);
+    const needed = fenced.capsNeeded.length > 0 ? ` needs ${fenced.capsNeeded.join(',')}` : '';
+    return `fenced ${fenced.jobs}${kinds.length ? ` (${kinds.join(', ')})` : ''}${needed}`;
+  })() : null;
   return [
     `${node.name}${node.isSelf ? ' (this computer)' : ''}: ${node.state}`,
     `memory free ${unknownOr(node.freeMemoryBytes, bytes => `${(bytes / 1024 ** 3).toFixed(1)} GB`)}`,
@@ -122,6 +134,7 @@ function line(node: NodeRow, unverified?: ReadonlyMap<string, readonly string[]>
     // would be noise, and a machine with no live session has nothing to
     // report, not a verified zero.
     ...(typeof node.openJobs === 'number' ? [`open ${node.openJobs}`] : []),
+    ...(fencedTag === null ? [] : [fencedTag]),
   ].join(' | ');
 }
 
