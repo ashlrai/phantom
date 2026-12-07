@@ -737,7 +737,7 @@ pub fn reclaim_orphan(port: u16) -> Reclaim {
 
     let desktop_alive = process_is_alive(record.desktop_pid);
     let sidecar_alive = process_is_alive(record.sidecar_pid);
-    let path_matches = sidecar_identity_matches(record, sidecar_alive);
+    let path_matches = sidecar_identity_matches(&record, sidecar_alive);
 
     let facts = LivenessFacts {
         desktop_alive,
@@ -746,7 +746,7 @@ pub fn reclaim_orphan(port: u16) -> Reclaim {
     };
 
     if should_reclaim(&record, port, facts) {
-        if !kill_recorded_sidecar(record) {
+        if !kill_recorded_sidecar(&record) {
             clear();
             return Reclaim::StaleRecordCleared;
         }
