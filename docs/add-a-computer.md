@@ -687,6 +687,12 @@ guide doc through the `today` list, so the first surface already answers where
 the pickable work is listed, whether this machine is ready to contribute and
 which doc walks the flow; every verb's
 `--json` answer carries them too.
+paths: `localNodes`, `installedClis`, `ghAuth` (the GitHub CLI sign-in
+`gh auth login` provides once), `providerSignIn` (the codex/claude
+sign-in verdicts a bare `phm node join` advertises lanes from — `ok`,
+`signed-out`, `unknown` or `absent` per provider) and `localLanes` (the
+local-model lane verdict — the sign-in-free compute path: `advertised`,
+`held`, `available`, `disabled`, `invalid`, `unsupported` or `unknown`).
 The [node router guide](NODE-ROUTER.md) has the contract.
 
 ## Leave
