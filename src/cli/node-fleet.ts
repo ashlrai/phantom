@@ -1882,6 +1882,25 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         const unverified = unverifiedCliCaps(caps as string[], deps.cliBinaryDeps ?? {});
         if (unverified.length > 0) out['unverifiedCaps'] = unverified;
       }
+      // A join into a scope already holding routable work names it: the
+      // keep-alive line says how to stay live, but a first-run node also needs
+      // to know there is work to pull and the command that takes it. Count the
+      // jobs the router assigns to this node — the same planRoutes read pull
+      // makes, so the count is exactly what successive `phm node pull`s can
+      // hand out, never a guess at the queue. The owner fence inside the
+      // router scopes every assignment to the joined owners, so one unscoped
+      // plan covers them all; nodes already live keep their better routes and
+      // only this node's assignments count. Best-effort like the enqueue
+      // route annotation: a plan that cannot run leaves the bare join reply.
+      try {
+        const nodeId = String(out['nodeId']);
+        const routed = drive.plan().filter(route => route.nodeId === nodeId).length;
+        if (routed > 0) out['routedJobs'] = routed;
+      } catch {
+        // The join already succeeded; a route count that cannot be planned is
+        // an annotation, not a reason to fail it — the same degrade the
+        // enqueue route annotation uses.
+      }
       // A mistyped --owner lands silently at join: the node joins a scope the
       // store may not know while populated ones exist, and only a later
       // status/list on the empty scope names them. The join is the first
@@ -1921,25 +1940,6 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       const nodeId = flags.get('--node'), session = flags.get('--session');
       if (nodeId !== undefined && session !== undefined) {
         out['next'] = `phm node pull --node ${nodeId} --session ${session}`;
-      }
-      // A join into a scope already holding routable work names it: the
-      // keep-alive line says how to stay live, but a first-run node also needs
-      // to know there is work to pull and the command that takes it. Count the
-      // jobs the router assigns to this node — the same planRoutes read pull
-      // makes, so the count is exactly what successive `phm node pull`s can
-      // hand out, never a guess at the queue. The owner fence inside the
-      // router scopes every assignment to the joined owners, so one unscoped
-      // plan covers them all; nodes already live keep their better routes and
-      // only this node's assignments count. Best-effort like the enqueue
-      // route annotation: a plan that cannot run leaves the bare join reply.
-      try {
-        const nodeId = String(out['nodeId']);
-        const routed = drive.plan().filter(route => route.nodeId === nodeId).length;
-        if (routed > 0) out['routedJobs'] = routed;
-      } catch {
-        // The join already succeeded; a route count that cannot be planned is
-        // an annotation, not a reason to fail it — the same degrade the
-        // enqueue route annotation uses.
       }
     }
     // A fresh enqueue's reply is the bare id; the job it queued is the same one
