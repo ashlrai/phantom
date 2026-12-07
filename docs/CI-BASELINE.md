@@ -1403,3 +1403,6 @@ Parsed failures from other master jobs remain available.
 
 A failed workflow also counts as incomplete when its job list
 contains no failed job to account for the workflow verdict.
+
+The analyzer ignores failure-shaped output from successful
+and neutral jobs when determining whether a test failed on master.
