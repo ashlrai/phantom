@@ -16,6 +16,14 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ---
 
+## [3.30.116](https://github.com/ashlrai/phantom/compare/v3.30.115...v3.30.116) (2026-12-07)
+
+
+### Fixes
+
+* **ci:** check the ecosystem-stats branch by exact ref ([bc786ad](https://github.com/ashlrai/phantom/commit/bc786ad4d226e7fe7a46838d07667a2df8a1b928))
+* list Devin consumption in the inbox source summary ([#12503](https://github.com/ashlrai/phantom/issues/12503)) ([8fb575a](https://github.com/ashlrai/phantom/commit/8fb575ac5c7f0edd2ea20fe508e0f7ed441ea1ff))
+
 ## [Unreleased]
 
 ### Since v3.30.40
