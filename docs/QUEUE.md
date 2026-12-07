@@ -2380,15 +2380,16 @@ untouched. Older records that omit the admission timestamp still use
 ## Is each pool fed?
 
 Run `phm queue supply` for one plain line per pool: usage left, hours to reset, jobs queued for the pool, its starts
-per hour over the last 6 hours, and the hours of work queued (ready jobs divided by starts per hour). Pools that need work
+per hour over the last 6 hours, and the hours of work queued (the pool's hinted ready jobs plus lane-open rows, divided by starts per hour). Pools that need work
 come first: "Claude: 0 jobs queued, 16% left, about 3 hours of usage idle" or "codex-personal: 104 jobs queued, plan used
 up until Sat 3:30 PM". `--json` returns `queue.supply.v1` for agents. It is read-only and built from `phm pools`, the
 ready queue and the dispatch events. A figure that cannot be read is `null` and shown as unknown — including the idle
 time, which stays unknown when the pool's burn rate has too few readings rather than reporting the bare time to reset. A missing `ready.tsv`
 leaves the ready count unknown and suppresses the `supply_low` alert. An observed empty file counts as zero. Ready jobs
 are counted by the lane the work market resolves for the row — its requirements `preferred_lane`, read from the row's
-spec or its router-queue.md envelope when the row carries no spec, else the lane column — so a job the market leaves
-lane-open, or one it would reject, is not counted.
+spec or its router-queue.md envelope when the row carries no spec, else the lane column. Lane-open rows are shared
+supply any pool may take: they count toward every pool's hours of work and are reported once as `open_rows`, never
+inside a pool's own `ready`. Rows the market would reject never count as supply and are reported as `invalid_rows`.
 The first valid dispatcher row for each job ID determines its hint, including
 when the hint leaves the job lane-open. Duplicate copies add no supply.
 A resolved hint is format-checked, not membership-checked: a job can name a lane no pool row reports (a mistyped or
@@ -2404,8 +2405,9 @@ six-hour window. Otherwise the launch rate and the duration of a nonempty
 queue stay unknown. A nonempty queue with unavailable launch coverage or zero
 observed starts has an `unknown` supply verdict and suppresses the
 `supply_low` alert. If `phm pools waste` flags that pool for quota waste, it
-suggests checking the lane and shows the observed job count. An observed
-empty ready queue still has zero hours of work.
+suggests checking the lane and shows the jobs that pool could take, hinted
+rows plus shared lane-open supply. An observed empty ready queue, with no
+lane-open rows, still has zero hours of work.
 
 ## Which producer earns its slots?
 

@@ -10,7 +10,7 @@
  *   sign-in    the lane is held and its held reason says sign in: "sign in to Gemini once: run gemini in a terminal"
  *   lane-held  the lane is held for another reason: "lane held: <reason>"
  *   add-work   the queue is short: "queue more work for Claude"
- *   check-lane work is queued but the pool is not spending it: "Claude has 9 jobs queued but is not taking them: check the lane"
+ *   check-lane work this pool could take (hinted rows plus lane-open supply) is queued but the pool is not spending it: "Claude has 9 jobs queued but is not spending it: check the lane"
  * Only a sign-in needs Mason; every other fix is the fleet's own.
  */
 import { poolLabel } from '../usage/runway.js';
@@ -60,8 +60,8 @@ export interface PoolsWasteV1 {
 
 export interface PoolsWasteInput {
   view: Pick<PoolsViewV1, 'pools' | 'generatedAt'>;
-  /** Null when the queue could not be read: the fix then reads as "queue more work". */
-  supply: Pick<QueueSupplyV1, 'pools'> | null;
+  /** Null when the queue could not be read: the fix then reads as "queue more work". Lane-open rows (`open_rows`) are shared supply a pool can take. */
+  supply: Pick<QueueSupplyV1, 'pools' | 'open_rows'> | null;
   /** Why each held lane is held, from the dispatcher status; absent or null when not given. */
   heldReasons?: Readonly<Record<string, string | null>>;
 }
@@ -89,11 +89,14 @@ function fixFor(row: PoolRow, label: string, input: PoolsWasteInput): { kind: Wa
   if (signIn !== null) return { kind: 'sign-in', fix: signIn };
   if (row.held === true) return { kind: 'lane-held', fix: `lane held: ${reason || 'no reason recorded'}` };
   const queued = input.supply?.pools.find(p => p.id === row.id);
-  if (queued?.state === 'unknown' && queued.ready !== null && queued.ready > 0) {
-    return { kind: 'check-lane', fix: `${label} has ${queued.ready} ${queued.ready === 1 ? 'job' : 'jobs'} queued with unknown coverage: check the lane` };
+  // Lane-open rows are shared supply the market may place on this pool too.
+  const available = queued !== undefined && queued.ready !== null ? queued.ready + (input.supply?.open_rows ?? 0) : null;
+  const jobs = (n: number): string => `${n} ${n === 1 ? 'job' : 'jobs'}`;
+  if (queued?.state === 'unknown' && available !== null && available > 0) {
+    return { kind: 'check-lane', fix: `${label} has ${jobs(available)} queued with unknown coverage: check the lane` };
   }
-  if (queued && queued.ready !== null && queued.ready > 0 && queued.state === 'healthy') {
-    return { kind: 'check-lane', fix: `${label} has ${queued.ready} ${queued.ready === 1 ? 'job' : 'jobs'} queued but is not spending it: check the lane` };
+  if (queued !== undefined && available !== null && available > 0 && queued.state === 'healthy') {
+    return { kind: 'check-lane', fix: `${label} has ${jobs(available)} queued but is not spending it: check the lane` };
   }
   return { kind: 'add-work', fix: `queue more work for ${label}` };
 }
