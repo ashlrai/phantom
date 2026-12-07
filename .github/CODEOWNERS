@@ -1596,6 +1596,7 @@
 /test/router-diff-size-outcomes.test.ts @masonwyatt23
 /test/router-empty-class-outcomes.test.ts @masonwyatt23
 /test/router-empty-tag-outcomes.test.ts @masonwyatt23
+/test/router-empty-verdict-outcomes.test.ts @masonwyatt23
 /test/router-eval-dataset.test.ts @masonwyatt23
 /test/router-eval-harness.test.ts @masonwyatt23
 /test/router-experiment-arms.test.ts @masonwyatt23
