@@ -259,6 +259,10 @@ and tool arguments and outputs never leave the log — only the name,
 verdict and duration are recorded. First-write-wins dedup on the emitted
 content keeps the fold idempotent. `pr.rated` remains
 manual or producer-less until its own ingest lands.
+unreadable-journal rule apply. `pr.opened` remains unemitted (the jobs
+ledger records no honest opened timestamp) and the `tool.called` kind
+awaits its own ingest; `pr.rated` rows come from the caller-driven
+`phm metrics rate` verb described below.
 
 Consumers fold the same journal into work: `tool.called` rows feed the
 `toolCalledBacklogItems` improvement-backlog fold
@@ -335,6 +339,23 @@ Ships with `localModelRater(complete)` (any injected local endpoint) and a
 The caller injects the client and resolves credentials through Phantom
 Secrets. Phantom ships no key and makes no network call here.
 
+`phm metrics rate [--rate N] [--limit N]` is the shipped caller-driven
+surface (`src/core/metrics/pr-rating.ts`): it reads the `pr.merged` rows
+already in the journal, skips PRs carrying an `llm-judge` rating (a
+`human` rating does not block — the blend averages every recorded
+rating), gates the rest through the deterministic `sampled()` hash,
+fetches each candidate's title and body with one bounded
+`gh pr view --json title,body`, and grades the fetched set through
+`gradeBatch` with `localModelRater` over the model router (auto route,
+bulk task, low difficulty). gh misses, rater failures and `recordEvent`
+refusals are counted and dropped, never fabricated; `--limit` caps gh
+fetches — and therefore model calls — per run. Each accepted rating is
+appended as a `pr.rated` row under the `pr-rating:<repo>#<n>`
+pseudo-session with the rater's id as agent; `model` stays absent
+because `gradeBatch` does not attribute a completion to a rating under
+concurrency. Nothing runs automatically — schedule the verb (or wire a
+later iteration's daemon job) to keep the family fed.
+
 ## 4. Attribution and allocation
 
 `rollup()` aggregates value, tokens, wall time and cost by every attribution
@@ -399,4 +420,10 @@ proposals withhold agent identities and measurements from public PR text.
   `pr.rated`, CI first-pass detail and `gh` coverage
   remain),
   LLM-judge rubric job, DuckDB projection, Verse dashboard, team sharing.
+  lifecycle plus the honest token split via `session-telemetry-sync`,
+  and outside-agent merges via `outside-pr-telemetry-sync`;
+  `pr.opened`, `tool.called`, CI first-pass detail and `gh` coverage
+  remain), the caller-driven `phm metrics rate` grading surface for
+  `pr.rated` (automatic scheduling of it is still open),
+  DuckDB projection, Verse dashboard, team sharing.
 * Phase 3: LP allocator wired into dispatch; per-process A/B experiments.
