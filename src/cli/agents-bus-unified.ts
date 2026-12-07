@@ -31,6 +31,7 @@ import { redactFields as redactFollowFields } from './fleet-bus-follow.js';
 import { BUS_THREAD_READ_LIMIT_MAX, type BusThreadResult } from '../core/fleet/bus-thread-context.js';
 import { claimNextBusWork, type BusNextResult } from '../core/fleet/bus-next-claim.js';
 import { waitClaimBusWork } from '../core/fleet/bus-wait-claim.js';
+import { BUS_SEND_PROVIDERS, sendBusProviderMessage } from '../core/agents/bus-provider-send.js';
 import { wireAwaitCancel } from '../core/util/await-support.js';
 import { mutateBusWorkClaim, type BusClaimRequest, type BusClaimResult as BusMessageClaimResult } from '../core/fleet/bus-work-claims.js';
 import { scrubSecrets } from '../core/util/scrub.js';
@@ -38,7 +39,7 @@ import { BUS_PRIORITIES, type BusPriority } from '../core/fleet/bus-envelope.js'
 import { parseSince } from '../core/fleet/agent-messages.js';
 import { seatParticipants } from '../core/bots/seats.js';
 
-export const AGENTS_BUS_UNIFIED_VERBS = new Set(['id', 'dm', 'post', 'channel', 'handoff', 'wake', 'inbox', 'follow', 'wakes', 'hops', 'show', 'thread', 'adapters', 'claim', 'work', 'status', 'dead-letters']);
+export const AGENTS_BUS_UNIFIED_VERBS = new Set(['id', 'dm', 'post', 'channel', 'handoff', 'wake', 'send', 'inbox', 'follow', 'wakes', 'hops', 'show', 'thread', 'adapters', 'claim', 'work', 'status', 'dead-letters']);
 
 export const AGENTS_BUS_UNIFIED_HELP = `ashlr agents bus id register [<handle>] [--cli <cli>] [--provider <p>] [--model <m>] [--alias <label>]... [--display <name>]
 ashlr agents bus id list [--frame <cli>]
@@ -54,6 +55,7 @@ ashlr agents bus channel heartbeat <name> --state online|offline [--topic <t>] [
 ashlr agents bus channel presence <name> [--topic <t>] [--member <agent>]
 ashlr agents bus handoff --to <agent> --task <job id> --prompt <text> [--from <agent>] [--priority ..] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
 ashlr agents bus wake --to <agent> --reason <text> [--job <id>] [--from <agent>] [--priority P0..P3] [--id <id>] [--ttl <ms>]
+ashlr agents bus send --provider <codex|devin|grok|claude> --to <allowlisted-id> --text <text> [--thread <id> | --task <id> | --org <id> --session <id>]
 ashlr agents bus inbox [<agent>] [--after <cursor>] [--limit <1..100>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--matched] [--frame <cli>]
 ashlr agents bus follow [<agent>] [--after <cursor>] --duration-ms <1..3600000> [--interval-ms <100..60000>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--until-reply] --json
 ashlr agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--from <agent>] [--exclude-from <agent>] [--to <ref>] [--with <agent>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--referent <resolved|unresolved>] [--frame <cli>]
@@ -1157,7 +1159,7 @@ const VALUE_FLAGS = new Set(['--from', '--to', '--text', '--priority', '--thread
   '--job', '--title', '--repo', '--claim', '--tier', '--scope', '--acceptance', '--status', '--detail', '--ref',
   '--result', '--with', '--duration-ms', '--interval-ms', '--referent',
   '--kind', '--channel', '--contains', '--exclude-from', '--exclude-owner', '--reply-to', '--in-reply-to', '--body-kind',
-  '--announcer', '--exclude-announcer', '--wait-ms', '--state']);
+  '--announcer', '--exclude-announcer', '--wait-ms', '--state', '--org', '--session']);
 const MULTI = new Set(['--alias', '--member', '--claim', '--ref']);
 const BOOL_FLAGS = new Set(['--json', '--wake', '--no-wake', '--claims', '--open', '--claimable', '--jobs', '--matched', '--all', '--no-seats', '--until-reply']);
 const MESSAGE_CLAIM_ACTIONS = ['acquire', 'renew', 'release', 'complete'] as const;
@@ -1723,6 +1725,19 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       const result = await sendWakeRequest({ ...send, from: actor('--from'), to: required('--to'),
         reason: required('--reason'), jobId: one('--job') }, options);
       return finish(result, 'id' in result ? `${result.status}: ${result.id} -> ${result.to} (wake ${result.wake})` : '');
+    }
+    if (verb === 'send') {
+      noExtra(1);
+      const provider = one('--provider');
+      if (provider === undefined || !(BUS_SEND_PROVIDERS as readonly string[]).includes(provider)) {
+        throw new UsageError(`--provider must be one of ${BUS_SEND_PROVIDERS.join(', ')}.`);
+      }
+      const result = await sendBusProviderMessage({
+        provider, to: required('--to'), text: required('--text'),
+        thread: one('--thread'), task: one('--task'), org: one('--org'), session: one('--session'),
+      });
+      out(json ? JSON.stringify(result) : `${result.status}: ${result.reason}`);
+      return result.status === 'sent' ? 0 : result.status === 'invalid' ? 2 : 1;
     }
     if (verb === 'inbox') {
       noExtra(2);

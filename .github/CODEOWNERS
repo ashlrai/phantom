@@ -312,6 +312,7 @@
 /test/build-sea-worker.test.ts @masonwyatt23
 /test/bus-loop-active-control-01sole2.test.ts @masonwyatt23
 /test/bus-mirror-dispatch.test.ts @masonwyatt23
+/test/bus-provider-send.test.ts @masonwyatt23
 /test/bus-transport-router.test.ts @masonwyatt23
 /test/bus-wake-queue-custody.test.ts @masonwyatt23
 /test/cap-removal.test.ts @masonwyatt23
