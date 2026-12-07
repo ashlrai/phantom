@@ -12,7 +12,7 @@ afterEach(() => { for (const dir of fixtures.splice(0)) rmSync(dir, { recursive:
 
 // The single optional Windows job executes the actual PowerShell entrypoint.
 // Network and npm are inert fixtures; session PATH mode avoids registry writes.
-describe('Windows release installer execution', () => {
+describe.skipIf(process.platform !== 'win32')('Windows release installer execution', () => {
   function fixture() {
     const dir = mkdtempSync(join(tmpdir(), 'phantom install [fixture] '));
     fixtures.push(dir);

@@ -12,7 +12,7 @@ afterEach(() => { for (const dir of fixtures.splice(0)) rmSync(dir, { recursive:
 
 // Execute the shipped POSIX entrypoint with inert tools. No network, real npm
 // install, user configuration or native service manager is touched.
-describe('release installer execution', () => {
+describe.skipIf(process.platform === 'win32')('release installer execution', () => {
   function fixture() {
     const dir = mkdtempSync(join(tmpdir(), 'phantom install '));
     fixtures.push(dir);

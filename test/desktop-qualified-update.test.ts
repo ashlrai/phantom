@@ -161,6 +161,18 @@ describe.skipIf(process.platform === 'win32')('signed paired installed update ad
     f.deps.authorityWindowOpen=()=>false;
     expect(inspectQualifiedDesktopUpdate(f.id,f.deps)).toMatchObject({state:'blocked',reason:'authority-bump-queued',requiresReapproval:true});
   });
+  it('denies when the deploy window closes after admission is captured', async () => {
+    const f = fixture();
+    f.admission.surfaceDigest = 'e'.repeat(64);
+    let open = true;
+    f.deps.authorityWindowOpen = () => open;
+    f.deps.verifyParent = async () => { open = false; return true; };
+    const install = vi.fn(async () => 'applied' as const);
+    expect(await applyQualifiedDesktopUpdate(f.id, f.deps, install)).toMatchObject({
+      state: 'blocked', reason: 'authority-bump-queued',
+    });
+    expect(install).not.toHaveBeenCalled();
+  });
   it('an open deploy window still requires reapproval and does not skip host work',()=>{
     const f=fixture();
     f.admission.surfaceDigest='e'.repeat(64);

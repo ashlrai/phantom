@@ -1016,7 +1016,7 @@ export async function applyQualifiedDesktopUpdate(stageId: string, deps: Desktop
     const automatic = supportsOwnedPause(deps, expected, initialCensus) && Boolean(deps.ownedResident?.()?.runtime.pid);
     const fresh = () => {
       const now = deps.admission();
-      const deploy = deployAdmissionReason(now, surface, windowOpen);
+      const deploy = deployAdmissionReason(now, surface, deps.authorityWindowOpen?.() ?? false);
       if (deploy) hold(deploy);
       if (!automatic) return freshAdmission(deps, expected, undefined);
       const host = deps.hostCensus?.();
