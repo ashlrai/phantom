@@ -16,7 +16,8 @@ import { appendDraft as appendCommsDraft, writeInbox as writeCommsInbox, type Co
 import { acquireCoordination, setWorkStatus } from '../src/core/agents/claim-store.js';
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
-import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type NodePoolJobRow, type NodePoolSourceRead, type OrchestrationJournalRead, type OrchestrationSourceRead, type QueueDefectsRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
+import { readUnifiedInbox, UNIFIED_INBOX_KINDS, UNIFIED_INBOX_MAX_ITEMS, UNIFIED_INBOX_SOURCES, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type NodePoolJobRow, type NodePoolSourceRead, type OrchestrationJournalRead, type OrchestrationSourceRead, type QueueDefectsRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
+import { readUnifiedInboxView } from '../src/web-ui/routes/verse/fleet-inbox/unified-inbox-model.js';
 import type { NeedsYouItem } from '../src/core/verse/workbench-types.js';
 import { writeSubagentRecord } from '../src/core/subagent/spawn.js';
 import type { ParkedGroup, ParkedMetDep, ParkedUnmetDep } from '../src/core/fleet/runs-parked-queue.js';
@@ -10339,5 +10340,38 @@ describe('readUnifiedInbox node pool', () => {
     } finally {
       rmSync(poolDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('web-ui inbox model vocabulary parity', () => {
+  // The Verse Inbox pane, the feed badge and every other web surface parse
+  // GET /api/verse/comms/inbox through readUnifiedInboxView, whose private
+  // SOURCES/KINDS lists narrow each item defensively — an item whose kind
+  // the list does not know is dropped silently while the response's `total`
+  // still counts it, so the pane under-reports with no error anywhere.
+  // leader-reply-unclaimed shipped backend-side without the model entry and
+  // its items never rendered. The model keeps its own copy on purpose (the
+  // web bundle must not import the backend reader), so this parity check is
+  // the guard: every source and kind readUnifiedInbox can emit must survive
+  // the web model's narrowing, or the next added kind fails here instead of
+  // vanishing from Mason's UI.
+  const response = (items: Record<string, unknown>[]) => ({
+    schema: 'comms.unified-inbox.v1', generatedAt: '2026-11-09T12:00:00Z',
+    total: items.length, omitted: 0, sources: {}, items,
+  });
+  const base = { severity: 'info', blocking: false, title: 't', since: null, expiresAt: null, act: [] };
+
+  it('accepts every kind the unified inbox can emit', () => {
+    const items = UNIFIED_INBOX_KINDS.map(kind => ({ ...base, id: `kind:${kind}`, source: 'needs-you', kind }));
+    const view = readUnifiedInboxView(response(items));
+    expect(view && !view.unavailable && view.items.map(i => i.id).sort())
+      .toEqual(items.map(i => i.id).sort());
+  });
+
+  it('accepts every source the unified inbox can emit', () => {
+    const items = UNIFIED_INBOX_SOURCES.map(source => ({ ...base, id: `source:${source}`, source, kind: 'needs-you' }));
+    const view = readUnifiedInboxView(response(items));
+    expect(view && !view.unavailable && view.items.map(i => i.id).sort())
+      .toEqual(items.map(i => i.id).sort());
   });
 });
