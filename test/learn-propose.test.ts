@@ -198,6 +198,39 @@ describe('learn propose: ledger fold and clustering', () => {
     expect(stale.size).toBe(0);
   });
 
+  it('folds dispatchd finish receipts as failures on their recorded evidence', () => {
+    const finish = (job: string, fields: Record<string, unknown>) =>
+      JSON.stringify({ event: 'finish', job, lane: 'codex', ts: at(1), ...fields });
+    const jobs = foldOutcomes([[
+      // A diff-producing run that exited nonzero: the solo job's only terminal
+      // record — no state row ever follows a no-PR failure.
+      finish('RQ-F1', { exit_code: 1, empty: false, diff_files: 3 }),
+      // A recorded pool error is failure evidence even on a clean exit.
+      finish('RQ-F2', { exit_code: 0, empty: false, pool_error: 'rate-limit' }),
+      // The watchdog's 124 themes timeout, matching dispatchd's launch_timeout label.
+      finish('RQ-F3', { exit_code: 124, empty: false }),
+      // A devin classified cause with no other label still counts.
+      finish('RQ-F4', { exit_code: -9, empty: false, failure_class: 'failed_with_work' }),
+      // Clean finishes stay in flight: exit 0, a diff, no failure fields.
+      finish('RQ-OK1', { exit_code: 0, empty: false, diff_files: 2, pool_error: null, failure_reason: null }),
+      // A clean no-op empty finish still reads failed-empty as before.
+      finish('RQ-E1', { exit_code: 0, empty: true }),
+    ].join('\n')], NOW.getTime(), 7 * DAY);
+    expect(jobs.get('RQ-F1')).toMatchObject({ failed: true, merged: false, theme: 'other', engine: 'codex' });
+    expect(jobs.get('RQ-F2')).toMatchObject({ failed: true, theme: 'capacity' });
+    expect(jobs.get('RQ-F3')).toMatchObject({ failed: true, theme: 'timeout' });
+    expect(jobs.get('RQ-F4')).toMatchObject({ failed: true, theme: 'other' });
+    expect(jobs.has('RQ-OK1')).toBe(false);
+    // empty:true with a null classified reason stays the empty theme, not a guess.
+    expect(jobs.get('RQ-E1')).toMatchObject({ failed: true, theme: 'empty' });
+    // A later merge is the final state over an earlier finish failure.
+    const merged = foldOutcomes([[
+      finish('RQ-M1', { exit_code: 1, empty: false }),
+      JSON.stringify({ job: 'RQ-M1', lane: 'codex', outcome: 'MERGED', ts: at(0.5) }),
+    ].join('\n')], NOW.getTime(), 7 * DAY);
+    expect(merged.get('RQ-M1')?.merged).toBe(true);
+  });
+
   it('clusters by engine / tier / theme, worst first, weighting by lane error rate', () => {
     const jobs = foldOutcomes([LEDGER], NOW.getTime(), 7 * DAY);
     const health = { lanes: [{ lane: 'grok-cli', errorRate: 1 }] } as never;

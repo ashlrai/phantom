@@ -306,11 +306,16 @@ authority surface (`src/core/learn/propose.ts`).
    `dispatch-events.log`, plus `phm lanes health` (error rate per lane). Rows
    that are not job outcomes — declined launches (`launched:false`),
    node-pool/session-pool producer rows and `RQ-BATCH-*` session wrappers —
-   never count; the same exclusions the sibling jobs-ledger folds apply. The
-   event log contributes its `REAP TIMEOUT <job> lane=… age=… limit=…` kill
-   verdicts as timeout failures — the fleet's terminal record for jobs the
-   watchdog killed past their lane's runtime limit, which jobs.jsonl's
-   stateless finish rows cannot verdict; admission and skip lines
+   never count; the same exclusions the sibling jobs-ledger folds apply. A
+   dispatchd `event:'finish'` receipt counts as failed on its own recorded
+   evidence — a nonzero exit status (the watchdog's 124 themes `timeout`,
+   matching its `launch_timeout` label), a pool error or a classified cause
+   (`failure_reason`/`failure_class`) — the solo job's only terminal record
+   when no PR publishes; a clean exit-0 finish with a diff stays in flight.
+   The event log contributes its `REAP TIMEOUT <job> lane=… age=… limit=…`
+   kill verdicts as timeout failures — the fleet's terminal record for jobs
+   the watchdog killed past their lane's runtime limit whose finish rows
+   aged out of the retained tail; admission and skip lines
    (`DONE-NOOP`, `SKIP_*`) and launch-infrastructure deaths (`LAUNCH_GAVE_UP`)
    stay out. One fact per job: the newest terminal row wins and a merge is
    final — unless revert evidence (`reverted:true`, a `reverted_at`/`revertedAt`
