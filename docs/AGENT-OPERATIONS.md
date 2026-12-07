@@ -1373,6 +1373,17 @@ closed unmerged — at least three inside the window, with closures
 superseded by a same-key merge dropped first — into self-targeted
 backlog items quoting the landed merges as the denominator; see
 [core/improve/outside-pr-closed-backlog.ts](../src/core/improve/outside-pr-closed-backlog.ts).
+Each row's `areas` field — the directory-surface labels the sync's
+bounded per-PR files read derives through `pr-areas.ts` — is folded per
+(repository, area) cell as well, over the submission cohort the
+community-seat fold defines (in-window merges plus non-superseded
+closures): `phm improve discover` emits self-targeted items when outside
+submissions touching one surface keep failing to land — at least three
+reverted merges plus closed-unmerged PRs inside the window — a cut no
+per-repo or per-agent sibling can see when the failures spread across
+both. Rows carrying no area labels join no cell, kept merges quote as
+the landed denominator, and degraded scan coverage is quoted; see
+[core/improve/outside-pr-area-backlog.ts](../src/core/improve/outside-pr-area-backlog.ts).
 The scan receipts themselves — the sync's own per-pass coverage report
 (`sourceState`, the standing revert ledger's read state, and per-repo
 read health) — are folded one level up as well, since the sibling
