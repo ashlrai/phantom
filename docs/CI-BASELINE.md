@@ -1464,3 +1464,7 @@ evidence apply: a qualifying master pass resolves a one-off flake on an
 unaffected singleton to `probable-flake`/`rerun-failed`, while a flake
 repeated across unaffected PRs -- or printed by master itself -- groups
 `shared-baseline` for a stabilization fix.
+
+Every explicit checkout receipt in a job log must identify the analyzed
+head, including logs that contain both a `git log` echo and a source-binding
+receipt.
