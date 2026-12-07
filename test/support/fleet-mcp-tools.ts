@@ -65,6 +65,7 @@ export const FLEET_MCP_TOOL_NAMES: readonly string[] = Object.freeze([
   'fleet_slack_replies',
   'fleet_slack_evidence',
   'fleet_slack_status',
+  'fleet_slack_map',
   'fleet_lanes',
   'fleet_unfed',
   'fleet_usage_resets',
