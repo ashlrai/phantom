@@ -168,6 +168,13 @@ function evidenceText(e: RouterWeightEvidence): string {
       (e.launch_cpu_pct_peak_mean !== null ? `,cpu_pct_peak:${e.launch_cpu_pct_peak_mean}` : '') +
       ')');
   }
+  if (e.launch_mem_free_known > 0 || e.launch_swap_known > 0) {
+    const host: string[] = [];
+    if (e.launch_mem_free_pct_mean !== null) host.push(`free_pct:${round(e.launch_mem_free_pct_mean)}(${e.launch_mem_free_known})`);
+    if (e.launch_swap_gb_mean !== null) host.push(`swap_gb:${round(e.launch_swap_gb_mean)}(${e.launch_swap_known})`);
+    host.push(`pressured:${e.launch_pressured}`);
+    parts.push(`launch_host=${host.join(',')}`);
+  }
   if (e.wall_s_mean !== null) parts.push(`wall_s=${round(e.wall_s_mean)}(${e.wall_known})`);
   if (e.ttm_s_mean !== null) parts.push(`ttm_s=${round(e.ttm_s_mean)}(${e.ttm_known})`);
   if (e.queue_wait_s_mean !== null) parts.push(`queue_wait_s=${round(e.queue_wait_s_mean)}(${e.queue_wait_known})`);
