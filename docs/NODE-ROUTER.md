@@ -165,7 +165,12 @@ keeps the session live (a pool store's fix stays the plain join — `join
 --watch` is refused there) — unless a node in the scope holds a live session
 whose heartbeat went stale and could take the job once it beats, when the fix
 is the `phm node beat --watch` that restores routing instead, since a join
-there fails `node-live` while the session lives.
+there fails `node-live` while the session lives; or the scope's session has
+expired outright, when the fix is that dead record's own rejoin —
+`phm node join --node <id>` carrying every owner scope, the record's caps
+merged with the job's `--requires` and its `--slots` bound — since the bare
+first join would run but silently drop the profile the record last
+advertised.
 
 To send real work instead of an empty claim, embed the task text in the job:
 
