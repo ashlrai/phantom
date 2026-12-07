@@ -102,4 +102,12 @@ describe('lane class share', () => {
     expect(await cmdFleetClassShare([], async () => { throw new Error('private path'); }, now)).toBe(1);
     expect(output).toHaveBeenCalledWith('fleet class-share: metrics unavailable');
   });
+
+  it('reports unavailable metrics as a schema document under --json', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await cmdFleetClassShare(['--json'], async () => { throw new Error('private path'); }, now)).toBe(1);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({ schema: 'fleet.class-share.v1', error: 'metrics unavailable' });
+    expect(error).not.toHaveBeenCalled();
+  });
 });
