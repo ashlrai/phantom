@@ -92,7 +92,7 @@ curl -fsSL https://raw.githubusercontent.com/ashlrai/phantom/master/scripts/inst
 Register the per-user daemon after install:
 
 The installers default to the complete npm package and verify the staged
-payload before installing it. See [platform installation](CROSS-PLATFORM.md)
+payload before installing it. See [platform installation](https://github.com/ashlrai/phantom/blob/master/docs/CROSS-PLATFORM.md)
 for version pins, native CLI assets and service troubleshooting.
 
 | OS | Service | Command |
