@@ -57,8 +57,14 @@ export async function cmdNodeBridge(args: string[]): Promise<number> {
     const operatorMessage = /^(?:Invalid |Drive |(?:Universe|Private) storage|Unsafe drive|Cannot create filesystem root)/;
     const message = error instanceof Error && operatorMessage.test(error.message)
       ? error.message : 'Node bridge unavailable or misconfigured.';
+    // The local bridge reads the same ~/.ashlr/nodes store as the fleet verbs;
+    // its state-file failures get the same file fix, not the config fix.
+    const storeState = /^(?:Unsafe drive nodes state|Drive nodes state file is corrupt|Invalid drive nodes state|Drive nodes state capacity exceeded)$/.test(message);
     if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'bridge',
-      error: { code: 'error', message, fix: `Check ${await bridgeConfigLabel()} and the node pool config.` } }));
+      error: { code: 'error', message,
+        fix: storeState
+          ? 'The node store file ~/.ashlr/nodes/nodes.json failed its integrity checks — unsafe file, damaged JSON, invalid state, or over the 16 MiB bound. Inspect it; if it cannot be repaired, move it aside and rejoin — the store never resets its records on its own.'
+          : `Check ${await bridgeConfigLabel()} and the node pool config.` } }));
     else console.error(message);
     return 1;
   }
