@@ -861,6 +861,7 @@
     "src/core/comms/requests-mcp.ts",
     "src/core/comms/requests.ts",
     "src/core/comms/slack-evidence-mcp.ts",
+    "src/core/comms/slack-map-mcp.ts",
     "src/core/comms/slack-replies-mcp.ts",
     "src/core/comms/slack-status-mcp.ts",
     "src/core/comms/teammate-context-evidence.ts",

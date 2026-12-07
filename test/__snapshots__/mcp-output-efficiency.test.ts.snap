@@ -457,6 +457,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_comms_slack_map",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_comms_claim_notices",
       "safety": "read",
     },
@@ -3704,6 +3708,24 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_comms_slack_status",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "snapshot": {
+          "description": "<description>",
+          "type": "object",
+        },
+        "topic": {
+          "description": "<description>",
+          "minLength": 1,
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "ashlr_comms_slack_map",
   },
   {
     "inputSchema": {
