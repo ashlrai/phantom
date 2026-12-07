@@ -7051,7 +7051,7 @@ row per entry. With `--json`, `framed` accompanies the full
 log. The flag is available only on inbox reads.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
-read-only probe over the twenty-seven dependencies the unified verbs touch — the
+read-only probe over the twenty-eight dependencies the unified verbs touch — the
 message store (the tolerant `inspectBusInbox` read every sibling probe
 shares — one damaged retained row is skipped and counted in `skipped`
 rather than failing the whole section `unavailable` while `deadLetters`,
@@ -7253,7 +7253,23 @@ count of record-pattern files that failed the read or validation and a
 `truncated` flag marking every count a floor when the bounded scan
 stopped early; 0 counts on a verified-missing store, null when
 uninspectable, never parent ids, task digests, write scopes, models or
-reason codes), the channel adapter
+reason codes), the stigmergy trail store (`readTrailClaims` over
+`<dir>/claims` under `trailDir()`'s `<ashlr home>/stigmergy` resolution —
+or the probe's `trail.dir` override, the same seam `work mine`'s trail
+section (`BusWorkMineOptions.trail.dir`) and the unified inbox trail
+source (`trailDir` option) resolve — the host-enrolled marker store the
+`phm trail` verbs write that a bus `root` override never relocates; the
+same bounded scan those consumers share — the private-directory gate,
+the TRAIL_MAX_CLAIMS bound and the per-marker strict validation;
+`source` plus retained `claims` — live plus expired — split into `live`
+markers still held at the probe's clock and `expired` markers whose
+lease lapsed into the stalled-work pickup set `work mine` and the inbox
+trail source list, an `unreadable` count of damaged marker files and a
+`truncated` flag marking every count a floor when the bounded scan did
+not cover the store; 0 counts on a verified-missing store, null when
+the store cannot be inspected or the clock cannot classify leases,
+never claim keys, owners, notes, worktrees, checkpoints or job ids), the
+channel adapter
 registry
 (`listChannelRegistry` over the process-local adapter table — the same
 read `agents bus channels list`, `agents bus channels test` and the

@@ -11,6 +11,7 @@ import { readBusDeadLetters } from '../src/core/agents/bus-dead-letters.js';
 import { announceWork, sendDirectMessage, sendHandoff, sendWakeRequest, type UnifiedBusOptions } from '../src/core/agents/bus-unified.js';
 import { writeOwnerChatReceipts, type OwnerChatReceipt } from '../src/core/agents/chat-owner-receipts.js';
 import { acquireCoordination, releaseLiveClaimByOwner } from '../src/core/agents/claim-store.js';
+import { claimTrail } from '../src/core/stigmergy.js';
 import { appendBusInbox, inspectBusInbox, listBusInboxAfter, BUS_INBOX_MAX_MESSAGES } from '../src/core/fleet/bus-inbox.js';
 import { BusBoard } from '../src/core/fleet/bus-board.js';
 import { createBusMailbox } from '../src/core/fleet/bus-mailbox.js';
@@ -34,6 +35,7 @@ function setup(at = 1_000): UnifiedBusStatusOptions & { clock: { now: number }; 
     seats: { home: join(base, 'seat-home') },
     forum: { root: join(base, 'forum') },
     subagents: { dir: join(base, 'subagents') },
+    trail: { dir: join(base, 'stigmergy') },
     // The fleet coordination ledger never derives from `root` — its own
     // locator or this override — so every test gets a per-test ledger path
     // instead of sharing the worker home's default one.
@@ -76,6 +78,9 @@ describe('readUnifiedBusStatus', () => {
     expect(status.forum).toEqual({ source: 'missing', posts: 0, threads: 0, channels: 0, wakes: 0 });
     // A verifiably absent subagent store holds no records: 0 is proven.
     expect(status.subagents).toEqual({ source: 'missing', records: 0, unsettled: 0,
+      unreadable: 0, truncated: false });
+    // A verifiably absent trail store holds no markers: 0 is proven.
+    expect(status.trail).toEqual({ source: 'missing', claims: 0, live: 0, expired: 0,
       unreadable: 0, truncated: false });
     // A verifiably absent dispatch journal holds no receipts: 0 is proven.
     expect(status.peerDispatch).toEqual({ source: 'missing', receipts: 0, unpublished: 0 });
@@ -734,6 +739,70 @@ describe('subagents section', () => {
     expect(status.subagents.records).toBe(500);
     expect(status.subagents.unsettled).toBe(500);
     expect(status.subagents.truncated).toBe(true);
+  });
+});
+
+describe('trail section', () => {
+  const trailDir = (options: UnifiedBusStatusOptions) => options.trail!.dir!;
+  const claim = (options: UnifiedBusStatusOptions, claimKey: string, over: Record<string, unknown> = {}) =>
+    claimTrail({ claimKey, owner: 'job-1', dir: trailDir(options), now: 1_000, ...over });
+
+  it('reports a verified-missing store with real zeros and never creates it', () => {
+    const options = setup();
+    expect(readUnifiedBusStatus(options).trail)
+      .toEqual({ source: 'missing', claims: 0, live: 0, expired: 0, unreadable: 0, truncated: false });
+    expect(existsSync(trailDir(options))).toBe(false);
+  });
+
+  it('splits retained markers into live and expired at the probe clock', () => {
+    const options = setup();
+    // Both markers are stamped at now=1_000; at the probe's frozen 2_000
+    // the 60s lease still holds and the 1ms lease has lapsed into the
+    // stalled-work pickup set.
+    expect(claim(options, 'repo:example/live', { leaseMs: 60_000 }).status).toBe('claimed');
+    expect(claim(options, 'repo:example/dead', { owner: 'job-2', leaseMs: 1 }).status).toBe('claimed');
+    options.clock.now = 2_000;
+
+    const status = readUnifiedBusStatus(options);
+    expect(status.trail).toEqual({ source: 'available', claims: 2, live: 1, expired: 1,
+      unreadable: 0, truncated: false });
+    // Counts only — the probe never carries claim keys, owners or notes.
+    expect(JSON.stringify(status.trail)).not.toContain('repo:example');
+    // The probe stays read-only and isolated: the bus store still reports missing.
+    expect(status.store.source).toBe('missing');
+  });
+
+  it('counts a damaged marker file as unreadable, never a claim', () => {
+    const options = setup();
+    expect(claim(options, 'repo:example/live', { leaseMs: 60_000 }).status).toBe('claimed');
+    // A record-pattern file that fails the strict marker parse is degraded
+    // evidence — the same failure `readTrailClaims` counts for `phm trail
+    // list` and the unified inbox trail source — never a retained claim.
+    writeFileSync(join(trailDir(options), 'claims', `${'b'.repeat(64)}.json`), '{broken', { mode: 0o600 });
+    options.clock.now = 2_000;
+
+    expect(readUnifiedBusStatus(options).trail)
+      .toEqual({ source: 'available', claims: 1, live: 1, expired: 0, unreadable: 1, truncated: false });
+  });
+
+  it('reports an unsafe claims path as unavailable with every count null', () => {
+    const options = setup();
+    // A regular file where the claims directory belongs fails the
+    // private-directory gate — the marker set is unknown, never an empty list.
+    mkdirSync(trailDir(options), { recursive: true });
+    writeFileSync(join(trailDir(options), 'claims'), 'not a directory', { mode: 0o600 });
+    expect(readUnifiedBusStatus(options).trail)
+      .toEqual({ source: 'unavailable', claims: null, live: null, expired: null, unreadable: null, truncated: null });
+    expect(readUnifiedBusStatus(options).store.source).toBe('missing');
+  });
+
+  it('reports unavailable when the probe clock cannot classify leases', () => {
+    const options = setup();
+    expect(claim(options, 'repo:example/live', { leaseMs: 60_000 }).status).toBe('claimed');
+    // A negative instant still yields a valid asOf but cannot prove which
+    // side of a lease boundary a marker sits on — unknown stays unknown.
+    options.clock.now = -1;
+    expect(readUnifiedBusStatus(options).trail.source).toBe('unavailable');
   });
 });
 
@@ -1749,6 +1818,9 @@ describe('phm agents bus status', () => {
     // the CLI forwards no override, so only the section's honest shape is
     // asserted here; the describe block above pins every state.
     expect(json.subagents.source).toMatch(/^(missing|available|unavailable)$/);
+    // The trail store resolves under the worker home's stigmergy dir the
+    // same way — the CLI forwards no override, so only the honest shape.
+    expect(json.trail.source).toMatch(/^(missing|available|unavailable)$/);
     expect(json.channels).toEqual({ source: 'available', adapters: [
       { id: 'bus', adapterRegistered: true, healthy: true },
       { id: 'slack', adapterRegistered: false, healthy: 'unknown' },
@@ -1784,6 +1856,7 @@ describe('phm agents bus status', () => {
     expect(lines.join('\n')).toContain('fleetCoordination missing messages=0 proposals=0 returns=0');
     expect(lines.join('\n')).toContain('orgOutbox missing pending=0');
     expect(lines.join('\n')).toMatch(/subagents (missing|available|unavailable) records=/);
+    expect(lines.join('\n')).toMatch(/trail (missing|available|unavailable) claims=/);
     expect(lines.join('\n')).toContain('channels bus=ok slack=no-adapter imessage=no-adapter email=no-adapter telegram=no-adapter handoff=ok');
     expect(lines.join('\n')).toContain('sendGate open kill=inactive:missing pause=clear');
     expect(lines.join('\n')).toContain('wakes missing hints=0 skipped=0 truncated=false');
