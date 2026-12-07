@@ -46,15 +46,17 @@ function outcome(job_id: string, over: Partial<RouterOutcome> = {}): RouterOutco
     launch_mem_free_pct: null, launch_swap_gb: null,
     launch_fail_reason: null, launch_fail_class: null, launch_fail_action: null, launch_fail_attempt: null,
     node_outcome: null, node_id: null, node_pack: null,
+    session_pool_outcome: null, session_pool_id: null,
     recovery_parent: null, recovery_reason: null,
     spawned_recovery: null, spawned_recovery_child: null,
     merge_queue: null, cross_review: null, review_load: null,
     launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
+    modeled_cost_usd: null,
     task_hash: null, prompt_hash: null, base_sha: null, rebase_hash: null,
     publish_class: null, publish_inferred: null,
     passk: null,
     ...over,
-  };
+  } as RouterOutcome;
 }
 
 function read(over: Partial<RouterOutcomeRead> = {}): RouterOutcomeRead {
@@ -70,9 +72,10 @@ function read(over: Partial<RouterOutcomeRead> = {}): RouterOutcomeRead {
     launch_cost_state: 'missing', launch_cost_truncated: false,
     cross_review_state: 'missing', cross_review_truncated: false,
     review_signal_state: 'missing', review_signal_truncated: false,
+    job_cost_state: 'missing', job_cost_truncated: false,
     outcomes: [], malformed_rows: 0, unattached_rows: 0, ambiguous_urls: 0, session_rows: 0, truncated: false,
     ...over,
-  };
+  } as RouterOutcomeRead;
 }
 
 describe('foldSublaneOutcomes', () => {

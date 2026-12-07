@@ -57,11 +57,12 @@ function outcome(job_id: string, over: Partial<RouterOutcome> = {}): RouterOutco
     spawned_recovery: null, spawned_recovery_child: null,
     merge_queue: null, cross_review: null, review_load: null,
     launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
+    modeled_cost_usd: null,
     task_hash: null, prompt_hash: null, base_sha: null, rebase_hash: null,
     publish_class: null, publish_inferred: null,
     passk: null,
     ...over,
-  };
+  } as RouterOutcome;
 }
 
 function read(over: Partial<RouterOutcomeRead> = {}): RouterOutcomeRead {
@@ -77,9 +78,10 @@ function read(over: Partial<RouterOutcomeRead> = {}): RouterOutcomeRead {
     launch_cost_state: 'missing', launch_cost_truncated: false,
     cross_review_state: 'missing', cross_review_truncated: false,
     review_signal_state: 'missing', review_signal_truncated: false,
+    job_cost_state: 'missing', job_cost_truncated: false,
     outcomes: [], malformed_rows: 0, unattached_rows: 0, ambiguous_urls: 0, session_rows: 0, truncated: false,
     ...over,
-  };
+  } as RouterOutcomeRead;
 }
 
 type ReadOpts = Parameters<typeof readRouterOutcomes>[0];
@@ -186,7 +188,7 @@ describe('phm router outcomes', () => {
       malformed_rows: 3, unattached_rows: 1, ambiguous_urls: 2, session_rows: 4,
     }), 100);
     const lines = routerOutcomeLines(report);
-    expect(lines[0]).toBe('router outcomes state=read eval=missing spend=missing market=missing empty_tags=missing merge_events=missing revert_ledger=missing authority=missing reward=missing launch_cost=missing cross_review=missing review_signal=missing jobs=2 shown=2 truncated=false malformed=3 unattached=1 ambiguous_urls=2 session_rows=4');
+    expect(lines[0]).toBe('router outcomes state=read eval=missing spend=missing market=missing empty_tags=missing merge_events=missing revert_ledger=missing authority=missing reward=missing launch_cost=missing cross_review=missing review_signal=missing job_cost=missing jobs=2 shown=2 truncated=false malformed=3 unattached=1 ambiguous_urls=2 session_rows=4');
     expect(lines[1]).toBe(`ledger ${report.path}`);
     // One lane cell (A's recorded 'alpha') renders between the model and tier rows.
     expect(lines[3]).toBe('lane=alpha jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=unknown wall_s_mean=unknown empty=unknown');
@@ -343,6 +345,22 @@ describe('phm router outcomes', () => {
     const h = harness(canned(read({ outcomes: [outcome('A')], launch_cost_state: 'unreadable' })));
     expect(await cmdRouterOutcomes(['--json'], h.readFn)).toBe(0);
     expect(JSON.parse(h.out())).toMatchObject({ launch_cost_state: 'unreadable', launch_cost_truncated: false });
+  });
+
+  it('surfaces job-cost ledger health and cut-tail coverage in JSON and text', async () => {
+    const report = buildRouterOutcomesReport(read({
+      outcomes: [outcome('A', { modeled_cost_usd: 1.375 })],
+      job_cost_state: 'read', job_cost_truncated: true,
+    }), 100);
+    expect(report).toMatchObject({ job_cost_state: 'read', job_cost_truncated: true });
+    const lines = routerOutcomeLines(report);
+    expect(lines[0]).toContain('job_cost=read');
+    expect(lines).toContain('job-cost coverage: retained tail only; modeled_cost_usd joins cover the newest bytes');
+    expect(lines.find((l) => l.startsWith('A '))).toContain('modeled_cost_usd=1.375');
+
+    const h = harness(canned(read({ outcomes: [outcome('A')], job_cost_state: 'unreadable' })));
+    expect(await cmdRouterOutcomes(['--json'], h.readFn)).toBe(0);
+    expect(JSON.parse(h.out())).toMatchObject({ job_cost_state: 'unreadable', job_cost_truncated: false });
   });
 
   it('surfaces empty-tag ledger health and cut-tail coverage in JSON and text', async () => {
