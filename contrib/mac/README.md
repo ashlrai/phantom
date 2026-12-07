@@ -1240,3 +1240,33 @@ sha-pinned by Security: re-pin publish.sh and arm_gate.py after install. Fixture
 ```sh
 python3 -B -m unittest contrib/mac/tests/test_arm_gate.py -v
 ```
+
+## Repo reaper (REPO-REAP-1)
+
+`repo_reap.py` is the standing job that reaps duplicates of repo content, because the codebase is the source of
+truth: merged or stale linked worktrees, duplicate clones (the configured canonical clone is kept), git-ignored
+`dist`, `build`, `out`, `target` and `coverage` directories, old tool-cache entries, and logs whose exact bytes are
+already a blob in a canonical repo. dispatchd spawns it detached at most every 30 minutes, never while `PAUSE` is
+set, and always as a dry-run (the hook never passes `--apply`). `touch ~/.ashlr-runs/REPO_REAP_OFF` stops the spawn.
+The report is `queue/repo-reap.json`.
+
+```
+python3 contrib/mac/repo_reap.py run --json                       # dry-run, the default
+python3 contrib/mac/repo_reap.py run --config repo-reap.json --apply   # deletes only when live_enabled is true too
+```
+
+Going live takes two switches (`"live_enabled": true` in the config and `--apply`), and the dispatchd hook has
+neither, so enabling it is a separate Security-pinned change. Rules, each enforced in code and covered by
+`tests/test_repo_reap.py`:
+
+- Unpushed commits go through the fork-only `publish.sh` first; a failed or unconfirmed publish holds the target.
+  `publish.sh` has no stash input, so a clone that owns stashes is held (a worktree removal never touches the shared
+  stashes), as is a clone with unpublished commits outside the checked-out branch or tags that exist only locally.
+- Never touched: `Desktop` (so `dhs` and `rde-other`), Docker data, Documents, Downloads, Pictures, Movies, Music,
+  `Library/Messages`, keychains, and any `.codex*` path. Roots that are `/`, `$HOME`, a symlink or protected are rejected.
+- git runs through an allowlist (no push, fetch, tag, reset, checkout, branch, update-ref, gc or `--force`), worktrees on
+  master or main are held, and the module never signals a process or calls `launchctl`.
+- Only explicit config roots are read, one level deep (build outputs three levels inside a repo); there is no scan of
+  `/` or `$HOME`. A missing process-cwd inventory holds everything.
+- The DISKGUARD100G floor is untouched; the report only shows free space against it.
+- Box roots are empty by default. Masbot is cleaning the box, so coordinate with Masbot before adding any.
