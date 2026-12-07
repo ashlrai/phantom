@@ -44,6 +44,7 @@ export const REAL_IO_LANE_TIMEOUT_MS = 60_000;
  */
 export const REAL_IO_TEST_FILES = [
   'test/claim-notice-return-burst-490s.test.ts', // 55 real claim acquisitions/returns, durable ledger writes and restart replay.
+  'test/fleet-bundle-m2.test.ts', // Sets and clears a real macOS immutable flag on a temporary fixture.
   'test/update-release-directory.test.ts', // Extracts real archives and smoke-tests a candidate executable.
   'test/channel-health-ingress-failure-322s.test.ts', // Spawns real ingress health probes.
   'test/comms-confirm-http-original-264s.test.ts', // Runs confirmation transport child processes.

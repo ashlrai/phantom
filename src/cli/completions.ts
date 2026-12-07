@@ -41,7 +41,7 @@ export const TOP_LEVEL_COMMANDS: string[] = [
   'cloud',
   // 3.15 Devin lane.
   'devin',
-  'bots',
+  'bots', 'bundle',
   'openai-agents',
   'agents',
   'benchmark', 'queue', 'issues', 'incident', 'chain', 'select', 'job', 'pool', 'admission',
@@ -145,6 +145,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
   config: ['get', 'set', 'path', 'effective'],
   mcp: ['list', 'doctor', 'install', 'ecosystem', 'run', 'fleet'],
   run: ['show'],
+  bundle: ['export', 'inspect', 'import'],
   router: ['rank', 'serve', 'models', 'pick', 'config', 'catalog', 'outcomes'],
   spec: ['new', 'list', 'show', 'refine'],
   swarm: ['show', 'verify', 'approve', 'rollback', 'pilot', 'pilot-report'],

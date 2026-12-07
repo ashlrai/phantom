@@ -1170,6 +1170,7 @@
     "src/core/fleet/git-observations.ts",
     "src/core/fleet/goal-drift-ideas.ts",
     "src/core/fleet/goal-metrics.ts",
+    "src/core/fleet/grants.ts",
     "src/core/fleet/graph-seed.ts",
     "src/core/fleet/grok-ultra-runway.ts",
     "src/core/fleet/grok-ultra-store.ts",
