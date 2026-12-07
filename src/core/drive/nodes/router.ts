@@ -101,6 +101,50 @@ export function openJobsForNode(state: NodesState, node: NodeRecord, owners?: Re
   return open;
 }
 
+/** The fenced complement of `openJobsForNode`: routable jobs inside the
+ * node's owner scopes (and the caller's `owners` filter, when given) that
+ * carry at least one cap, auth or decline fence — the work `open` leaves
+ * out and the reason an empty pull can read as a fenced queue rather than
+ * an empty one. The breakdown mirrors the `fenced` block an empty `pull`
+ * reports: `jobs` counts fenced jobs while `caps`/`auth`/`declined` count
+ * the fence kinds (a job fenced on two kinds counts once in `jobs` and once
+ * in each kind), and `capsNeeded` is the sorted union of required caps a
+ * `--caps` rejoin could advertise — version-report caps excluded, the same
+ * rule pull applies. `declined` is session-scoped: it names jobs this
+ * node's CURRENT session declined, so an expired record's stale session
+ * still answers for the record it carries. Present only where the registry
+ * is standalone — the same rule `openJobs` follows. */
+export function fencedJobsForNode(
+  state: NodesState,
+  node: NodeRecord,
+  owners?: ReadonlySet<string>,
+): { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[] } {
+  const now = state.observedAt;
+  const fencedBy = { caps: 0, auth: 0, declined: 0 };
+  const capsNeeded = new Set<string>();
+  let jobs = 0;
+  for (const job of state.jobs) {
+    if (job.owner === undefined || node.owners?.includes(job.owner) !== true) continue;
+    if (owners !== undefined && !owners.has(job.owner)) continue;
+    if (!routable(job, now)) continue;
+    const blockers = jobBlockers(node, job);
+    if (blockers.length === 0) continue;
+    jobs++;
+    for (const b of blockers) {
+      const kind = b.split(':')[0];
+      if (kind === 'caps') {
+        fencedBy.caps++;
+        if (b.startsWith('caps:')) {
+          for (const cap of b.slice(5).split(',')) if (!isVersionCap(cap)) capsNeeded.add(cap);
+        }
+      } else if (kind === 'auth') fencedBy.auth++;
+      else if (kind === 'declined') fencedBy.declined++;
+    }
+  }
+  return { jobs, caps: fencedBy.caps, auth: fencedBy.auth, declined: fencedBy.declined,
+    capsNeeded: [...capsNeeded].sort() };
+}
+
 /** The parenthetical plan/status note for a job still awaiting a taker that
  * declares secret NAMES, or null when it declares none. Every shipped
  * automated runner — the pool worker, the reference runner and the light

@@ -846,7 +846,8 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   }
   if (verb === 'status' || verb === 'list') {
     const nodes = out['nodes'] as { nodeId: string; live: boolean; routingLive?: boolean; session?: number; usage: number | null; auth: string; caps: string[]; lanes?: string[];
-      slots?: number; capacity?: { held?: string | null }; openJobs?: number }[];
+      slots?: number; capacity?: { held?: string | null }; openJobs?: number;
+      fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[] } }[];
     const jobs = out['jobs'] as { id: string; state: string; claimedBy?: string; completedBy?: string; producerWithdrawn?: true; secrets?: string[]; enqueuedAt?: number; requires?: string[]; pack?: string }[];
     const asOf = out['asOf'];
     const scope = (out['owners'] as string[]).join(',');
@@ -960,8 +961,25 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       const lanes = n.lanes ?? n.caps.filter(c => !isVersionCap(c));
       return lanes.length === 0 ? ' — no work lanes: only jobs with no --requires route here' : '';
     };
+    // The fenced complement of open=: scoped routable jobs this node cannot
+    // take because of a cap, auth or decline fence — the reason an empty pull
+    // can read as a fenced queue rather than an empty one. The clause names
+    // the fence kinds and the caps a --caps rejoin could advertise, the same
+    // breakdown pull's fenced block carries; absent (never zero) on a pool
+    // witness, matching openJobs.
+    const fencedFor = (n: { fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[] } }): string => {
+      const f = n.fenced;
+      if (f === undefined || f.jobs === 0) return '';
+      const kinds = [
+        f.caps > 0 ? 'caps' : null,
+        f.auth > 0 ? 'auth' : null,
+        f.declined > 0 ? 'declined' : null,
+      ].filter((c): c is string => c !== null);
+      const needed = f.capsNeeded !== undefined && f.capsNeeded.length > 0 ? ` needs ${f.capsNeeded.join(',')}` : '';
+      return ` — fenced=${f.jobs}${kinds.length ? ` (${kinds.join(', ')})` : ''}${needed}`;
+    };
     const lines = [`Owner scope: ${scope}`,
-      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${n.usage ?? 'unknown'} auth=${n.auth} slots=${n.slots ?? 'unbounded'}${n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${noLanesFor(n)}${unverifiedFor(n.nodeId)}${signedOutFor(n.nodeId)}${laneFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}`),
+      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${n.usage ?? 'unknown'} auth=${n.auth} slots=${n.slots ?? 'unbounded'}${n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`}${fencedFor(n)} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${noLanesFor(n)}${unverifiedFor(n.nodeId)}${signedOutFor(n.nodeId)}${laneFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}`),
       ...jobs.map(j => {
         // A secrets job awaiting a taker — pending, or running on a claim no
         // live session can act on — completes only through a manual pull, so

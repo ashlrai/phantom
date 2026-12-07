@@ -3744,6 +3744,13 @@ that carry no cap, auth or decline fence — the same eligibility count `beat`'s
 `open` and an empty `pull` report, independent of the node's own liveness. A
 pool witness's jobs claim through the pool worker rather than `phm node pull`,
 so the field stays absent there exactly as `beat` omits `open`. A status
+`NodeView` also carries `fenced` on a standalone registry: the complement of
+`openJobs`, the routable jobs in the same scope intersection that carry at
+least one cap, auth or decline fence, broken down as `{ jobs, caps, auth,
+declined, capsNeeded }` — the same counts and sorted caps union an empty
+`pull`'s `fenced` block reports (`capsNeeded` excludes `phm-<version>`
+build markers, which no `--caps` list can advertise). It is absent on a pool
+witness and whenever `openJobs` is. A status
 `NodeView` carries both slot readings: `slots`, the effective admission
 bound measured beats can move (a capacity hold reports 0), and `slotsBound`,
 the durable `--slots` the join or last rejoin advertised — the same

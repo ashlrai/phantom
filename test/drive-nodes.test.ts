@@ -2692,6 +2692,39 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).not.toContain('no work lanes');
     } finally { vi.restoreAllMocks(); }
   });
+  it('status reports each node\'s fenced complement beside openJobs', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const nodes = new DriveNodes(store);
+      const deps = { store, phmVersion: () => '9.9.9' };
+      // worker advertises 'build' only: 'fits' is open work, 'needs-gh' is
+      // fenced on the gh cap (and its auth fence), 'needs-aider' on aider and
+      // 'needs-build' on a phm-<version> marker — the same fence kinds an
+      // empty pull breaks down.
+      executeNodeFleet('join', ['--node', 'worker', '--owner', 'acme', '--caps', 'build'], nodes);
+      executeNodeFleet('enqueue', ['--job', 'fits', '--owner', 'acme', '--requires', 'build'], nodes);
+      executeNodeFleet('enqueue', ['--job', 'needs-gh', '--owner', 'acme', '--requires', 'gh'], nodes);
+      executeNodeFleet('enqueue', ['--job', 'needs-aider', '--owner', 'acme', '--requires', 'aider,build'], nodes);
+      executeNodeFleet('enqueue', ['--job', 'needs-build', '--owner', 'acme', '--requires', 'phm-99.0.0'], nodes);
+      expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], deps)).toBe(0);
+      const view = JSON.parse(last(lines)) as { nodes: { nodeId: string; openJobs?: number;
+        fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[] } }[] };
+      const worker = view.nodes.find(n => n.nodeId === 'worker')!;
+      expect(worker.openJobs).toBe(1);
+      // jobs counts fenced jobs; caps/auth count fence kinds (needs-gh carries
+      // both); capsNeeded unions the addable caps and drops the version
+      // marker no --caps list can advertise — the pull fenced rule.
+      expect(worker.fenced).toEqual({ jobs: 3, caps: 3, auth: 1, declined: 0, capsNeeded: ['aider', 'gh'] });
+      // Text mode names the count, the fence kinds and the caps a rejoin adds.
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain('open=1 — fenced=3 (caps, auth) needs aider,gh');
+      // --json stays the bare scoped view: the fenced block rides the node.
+      expect(await cmdNodeFleet('list', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain('fenced=3');
+    } finally { vi.restoreAllMocks(); }
+  });
   it('status keeps the self-update owner placeholder for a multi-scope view', async () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
