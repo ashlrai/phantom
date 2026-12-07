@@ -292,6 +292,22 @@ import { foldRouteDecisionWorkClasses, recordedWorkClass } from './market-work-c
 // `cross_review_state` reports the ledger's health and
 // `cross_review_truncated` marks a cut tail; anything but 'read' leaves
 // every cross_review null — unknown, never a guessed review.
+// The job-cost-model ledger joins under the same runs dir —
+// <runs>/metrics/job-cost-model.jsonl, the ops-side cost projection's
+// ashlr.job-cost-model/v1 journal (growth_exports.py, fleet machinery
+// not shipped in this repo): one row per finish pricing the job's
+// recorded token usage — `modeledValueUsd` against the model's list
+// price or plan-window share for subscription lanes, `realSpendUsd`
+// for the metered lane's verified api-spend figure. `foldJobCosts`
+// keeps each job's summed modeled value (the producer's own per-job
+// aggregate sums the same rows) and the read joins it as
+// modeled_cost_usd — the only per-job dollar estimate subscription
+// lanes produce, since their finish rows carry no cost_usd. The
+// figure is a modeled estimate, never billed spend: a different unit
+// than cost_usd, acus and pool_pct_used, never summed with them.
+// `job_cost_state` reports the ledger's health and
+// `job_cost_truncated` marks a cut tail; anything but 'read' leaves
+// modeled_cost_usd null — unknown, never a zeroed or guessed cost.
 
 /** Newest-bytes bound retained from the append-only jobs ledger. */
 export const ROUTER_OUTCOME_LEDGER_LIMIT = 16 * 1024 * 1024;
@@ -315,6 +331,13 @@ const ROUTER_REWARD_LEDGER_RELATIVE = join('metrics', 'reward-signals.jsonl');
  * under the ASHLR home root.
  */
 export const ROUTER_LAUNCH_COST_LEDGER_RELATIVE = join('metrics', 'launch-cost.jsonl');
+/**
+ * The job-cost-model ledger's path relative to the runs dir —
+ * `<runs>/metrics/job-cost-model.jsonl`, the ops-side cost projection's
+ * ashlr.job-cost-model/v1 journal. Like the other runs-dir side
+ * ledgers it is not joined under the ASHLR home root.
+ */
+export const ROUTER_JOB_COST_LEDGER_RELATIVE = join('metrics', 'job-cost-model.jsonl');
 /**
  * The cross-review ledger's path relative to the ASHLR home root —
  * `<ashlr>/fleet/cross-review.jsonl`, the audit journal
@@ -1364,6 +1387,23 @@ export interface RouterOutcome {
   launch_peak_processes: number | null;
   launch_mean_cpu_pct: number | null;
   launch_peak_cpu_pct: number | null;
+  /**
+   * The job-cost-model ledger's summed modeled USD estimate for the
+   * job — metrics/job-cost-model.jsonl's ashlr.job-cost-model/v1 rows
+   * (the ops-side growth_exports.py cost projection), joined by
+   * readRouterOutcomes under `job_cost_state`. Each recorded row
+   * prices one finish's token usage — `modeledValueUsd` against the
+   * model's list price or plan-window share — so a job's finishes sum
+   * into this figure, matching the producer's own per-job aggregate.
+   * Rows that recorded no modeled value (unpriced model, missing
+   * usage, the metered lane's real-spend rows) contribute nothing and
+   * stay indistinguishable from absent rows. A modeled estimate,
+   * never a billed figure: a different unit than cost_usd, acus and
+   * pool_pct_used, never summed with them. Null when no row for the
+   * job recorded a modeled value or the ledger was not read —
+   * unknown, never a zeroed or guessed cost.
+   */
+  modeled_cost_usd: number | null;
   /**
    * The job's recorded attempt identity — the `attempt_identity`/
    * `with_prompt` spread contrib/mac/dispatchd.py's `claim_identity`
@@ -2645,6 +2685,7 @@ function foldRouterOutcomesWithCiCoverage(
       spawned_recovery: null, spawned_recovery_child: null,
       merge_queue: null, cross_review: null, review_load: null,
       launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
+      modeled_cost_usd: null,
       task_hash: null, prompt_hash: null, base_sha: null, rebase_hash: null,
       publish_class: null, publish_inferred: null,
       passk: null,
@@ -4199,6 +4240,36 @@ function* launchCostReceipts(text: string): Generator<{
 }
 
 /**
+ * Folds job-cost-model.jsonl text into per-job summed modeled USD.
+ * A row counts only as ashlr.job-cost-model/v1 evidence: the exact
+ * schema, a bounded job identifier and a finite non-negative
+ * modeledValueUsd — the only figure this join consumes. The producer's
+ * realSpendUsd duplicates the api-spend cost_usd join, and its reason,
+ * method, inputs and confidence fields stay unconsulted. Rows with a
+ * null modeledValueUsd — unpriced models, missing usage, the metered
+ * lane's real-spend rows — contribute nothing and are
+ * indistinguishable from absent rows. Malformed JSON, other schemas
+ * and rows failing any check are skipped — never recorded raw, never
+ * guessed. The map keys on the row's recorded job id and sums across
+ * its finishes, matching the producer's own per-job aggregate; a job
+ * whose rows all lack a modeled value never enters the map.
+ */
+export function foldJobCosts(text: string): Map<string, number> {
+  const costs = new Map<string, number>();
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    const r = parseJsonObjectLine(line);
+    if (r === null) continue;
+    const job = str(r, 'job');
+    const modeled = r['modeledValueUsd'];
+    if (r['schema'] !== 'ashlr.job-cost-model/v1' || job === null || !REWARD_JOB_ID.test(job) ||
+        typeof modeled !== 'number' || !Number.isFinite(modeled) || modeled < 0) continue;
+    costs.set(job, (costs.get(job) ?? 0) + modeled);
+  }
+  return costs;
+}
+
+/**
  * The cross-model review verdict vocabulary — the producer's closed
  * ReviewOutcome set (src/core/fleet/cross-review.ts). Kept as a local
  * copy for the same reason the merge-event vocabulary is: a producer-side
@@ -4583,6 +4654,19 @@ export interface RouterOutcomeRead extends RouterOutcomeFold {
    */
   review_signal_truncated: boolean;
   /**
+   * Health of the job-cost-model.jsonl tail behind the modeled_cost_usd
+   * joins. Anything but 'read' means no cost-model rows joined —
+   * outcomes keep modeled_cost_usd null, never a guessed or zeroed
+   * cost figure.
+   */
+  job_cost_state: Exclude<LedgerReadState, 'too-large'>;
+  /**
+   * True when the job-cost-model tail exceeded the retained bound:
+   * joined modeled values cover only the newest bytes, so older
+   * finishes' modeled spend reads unpriced.
+   */
+  job_cost_truncated: boolean;
+  /**
    * True when the ledger exceeded the retained tail: the fold, and so every
    * count on this read, covers only the newest ROUTER_OUTCOME_LEDGER_LIMIT
    * bytes — a lower bound on the full history, never a claimed total.
@@ -4791,6 +4875,22 @@ function unionRevertKeys(authority: ReadonlySet<string> | undefined, scan: Reado
  * health and `review_signal_truncated` marks a cut tail; anything but
  * 'read' leaves every `review_load` null — unknown, never a guessed
  * review load.
+ * A tenth ledger joins under the runs dir —
+ * `<runsDir>/metrics/job-cost-model.jsonl`
+ * (`ROUTER_JOB_COST_LEDGER_RELATIVE`), the ops-side cost projection's
+ * `ashlr.job-cost-model/v1` journal (growth_exports.py, fleet machinery
+ * not shipped in this repo). `foldJobCosts` keeps each job's summed
+ * `modeledValueUsd` — exact schema, a bounded job identifier and a
+ * finite non-negative modeled value — and the read joins it as
+ * `modeled_cost_usd`. The producer's `realSpendUsd` duplicates the
+ * api-spend `cost_usd` join and stays unconsulted, as do reason,
+ * method, inputs and confidence. Rows with a null modeled value
+ * contribute nothing. The figure is a modeled estimate, never billed
+ * spend, and a different unit than `cost_usd`, `acus` and
+ * `pool_pct_used`. Rows naming jobs outside the jobs window never
+ * create outcomes. `job_cost_state` reports the ledger's health and
+ * `job_cost_truncated` marks a cut tail; anything but 'read' leaves
+ * `modeled_cost_usd` null — unknown, never a zeroed or guessed cost.
  */
 export async function readRouterOutcomes(opts: {
   runsDir?: string;
@@ -4853,6 +4953,9 @@ export async function readRouterOutcomes(opts: {
   const reviewSignalRead = await readLedgerTail(join(ashlarRoot, ROUTER_REVIEW_SIGNAL_LEDGER_RELATIVE));
   const reviewSignalState = reviewSignalRead.state;
   const reviewSignalTruncated = tailTruncated(reviewSignalRead);
+  const jobCostRead = await readLedgerTail(join(runsDir, ROUTER_JOB_COST_LEDGER_RELATIVE));
+  const jobCostState = jobCostRead.state;
+  const jobCostTruncated = tailTruncated(jobCostRead);
   const revertLedger = await liveRevertOutcomeKeys(opts.ashlarDir, reportStartedAt);
   // The authority join resolves beside the other side-ledger reads so both
   // return paths report its health: a live snapshot maps chain ok/empty/
@@ -4874,7 +4977,8 @@ export async function readRouterOutcomes(opts: {
       reward_state: rewardState, reward_truncated: rewardTruncated,
       launch_cost_state: launchCostState, launch_cost_truncated: launchCostTruncated,
       cross_review_state: crossReviewState, cross_review_truncated: crossReviewTruncated,
-      review_signal_state: reviewSignalState, review_signal_truncated: reviewSignalTruncated, truncated: false };
+      review_signal_state: reviewSignalState, review_signal_truncated: reviewSignalTruncated,
+      job_cost_state: jobCostState, job_cost_truncated: jobCostTruncated, truncated: false };
   }
   const ambiguousCiJobs = new Set<string>();
   const mergeEvents = mergeEventsRead.state === 'read' ? parseMergeEvents(mergeEventsRead.text, reportStartedAt) : undefined;
@@ -4932,6 +5036,13 @@ export async function readRouterOutcomes(opts: {
       o.launch_peak_cpu_pct = ev.peakCpuPct;
     }
   }
+  if (jobCostRead.state === 'read') {
+    const costs = foldJobCosts(jobCostRead.text);
+    for (const o of folded.outcomes) {
+      const modeled = costs.get(o.job_id);
+      if (modeled !== undefined) o.modeled_cost_usd = modeled;
+    }
+  }
   if (marketRead.state === 'read') {
     const decisions = foldRouteDecisions(marketRead.text, marketThrough);
     const advisories = foldMarketHandoffAdvisories(marketRead.text, marketThrough);
@@ -4983,5 +5094,6 @@ export async function readRouterOutcomes(opts: {
     launch_cost_state: launchCostState, launch_cost_truncated: launchCostTruncated,
     cross_review_state: crossReviewState, cross_review_truncated: crossReviewTruncated,
     review_signal_state: reviewSignalState, review_signal_truncated: reviewSignalTruncated,
+    job_cost_state: jobCostState, job_cost_truncated: jobCostTruncated,
     truncated: read.truncated };
 }
