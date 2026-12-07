@@ -348,6 +348,21 @@ exposure stamps nothing; queue rewrites go through the dispatcher's
 never throws, and writes only `queue/router-queue.md` under the runs
 dir; `phm improve experiment stamp [--apply] [--json]` runs the same
 pass by hand.
+A `weight-replay-sync` off-tick job on the same `selfImprove` cadence
+folds the same bounded outcome projection `phm eval dataset` uses into a
+router-eval.v1 dataset, replays both the learned weight table
+`phm fleet router-weights` proposes and the `logged` baseline policy
+through the eval harness, and appends one `router.weight-replay.v1` row
+to `<runs>/metrics/router-weight-replay.jsonl`
+(`src/core/router/weight-replay-sync.ts`) — the counterfactual verdict
+those commands could only produce by hand, now recorded on real traffic.
+The comparison is in-sample evidence (the weights were computed from the
+same window — an upper bound on fit, never held-out proof), changed
+decisions replay `unobserved` since live folds carry no counterfactual
+arms, dedup is by content hash rather than clock so an unchanged evidence
+window appends nothing, and `phm fleet router-weights` surfaces the
+newest row as `latest_replay`. It is best-effort, never throws, and
+writes only under the runs dir.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;
@@ -443,6 +458,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `learn-propose`   | 1 min            | `TICK_PHASE_LEARN_PROPOSE_MS`; resident off-tick jobs-ledger → harness-hypothesis feed |
 | `judge-lessons`  | 1 min            | `TICK_PHASE_JUDGE_LESSONS_MS`; resident off-tick judge-trace → ACE judge-playbook lesson feed (acePlaybook only) |
 | `experiment-stamp` | 1 min       | `TICK_PHASE_EXPERIMENT_STAMP_MS`; resident off-tick live-exposure → router-queue.md arm-label writer |
+| `weight-replay-sync` | 2 min        | `TICK_PHASE_WEIGHT_REPLAY_SYNC_MS`; resident off-tick learned-weight replay feed |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |
 | `capacity`       | 30 s             | `TICK_PHASE_CAPACITY_MS`; internally probed             |

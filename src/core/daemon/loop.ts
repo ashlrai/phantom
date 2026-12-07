@@ -238,6 +238,7 @@ import {
   TICK_PHASE_EVAL_PRS_EXPORT_MS,
   TICK_PHASE_EXPERIMENT_STAMP_MS,
   TICK_PHASE_MODEL_RACE_MS,
+  TICK_PHASE_WEIGHT_REPLAY_SYNC_MS,
   TICK_BUDGET_MS,
 } from './tick-phases.js';
 import { launchOffTickJob, cancelOffTickJobs, offTickJobsSnapshot } from './off-tick-jobs.js';
@@ -5035,6 +5036,17 @@ export async function tick(
         const { snapshotScorecardIfDue } = await import('../fleet/scorecard.js');
         snapshotScorecardIfDue();
       }, { deadlineMs: TICK_PHASE_SCORECARD_SNAPSHOT_MS, parentSignal: opts.signal, log: phaseLog });
+      // Learned-weight replay producer: fold the same outcome ledgers into a
+      // router-eval.v1 dataset, replay the weight proposals' table and the
+      // logged baseline through the eval harness, and journal the comparison
+      // to metrics/router-weight-replay.jsonl — the counterfactual verdict
+      // `phm fleet router-weights` and `phm eval router --policy weights`
+      // could only produce by hand. In-sample evidence, deduplicated by
+      // content hash; best-effort; launchOffTickJob keeps it single-flight.
+      launchOffTickJob('weight-replay-sync', async signal => {
+        const { syncWeightReplay } = await import('../router/weight-replay-sync.js');
+        await syncWeightReplay({ signal });
+      }, { deadlineMs: TICK_PHASE_WEIGHT_REPLAY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // ACE judge playbook producer: distill the judge-trace ledger's
       // qualified verdict↔outcome record into 'judge' playbook lessons —
       // the channel manager.ts renders into every judgeProposal prompt
