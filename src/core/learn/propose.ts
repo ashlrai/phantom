@@ -2,7 +2,8 @@
  * Harness self-improvement loop v1: `phm learn propose`.
  *
  * Reads the last 7 days of fleet outcomes (metrics/jobs.jsonl — state rows,
- * empty finishes and dispatchd's finish receipts — and the
+ * empty finishes, dispatchd's finish receipts and the publish station's
+ * recorded verdicts — and the
  * runs-root dispatch event log's reap-timeout kill verdicts) plus
  * `phm lanes health`, clusters the failures by
  * engine / tier / reason theme, and turns the worst clusters into at most
@@ -201,6 +202,31 @@ function finishReceiptFailed(row: Record<string, unknown>, event: string): boole
 }
 
 /**
+ * The publish receipt's recorded verdict class. reap-one.sh's RESULT-line
+ * fold emits a closed set — `pr`, `archived`, `empty`, `denied`, `unknown`
+ * — plus `abort_<word>` gate refusals (`abort_secret_shape` the
+ * secret-shape gate among them), so the producer vocabulary sits inside
+ * one bounded lowercase label shape — the same shape
+ * src/core/router/outcomes.ts applies for `publish_class`. `denied`
+ * and `abort_*` mean produced work never became a PR — a terminal
+ * refusal, not a pending attempt — while `pr`/`archived`/`empty`/
+ * `unknown` stay non-failure (a PR is a success; the rest are
+ * non-refusal or unknown publish outcomes).
+ */
+const PUBLISH_CLASS = /^[a-z][a-z0-9_-]{0,63}$/;
+
+/** Whether the row is a publish-station receipt under the outcome fold's predicate. */
+function isPublishReceipt(state: string, event: string): boolean {
+  return state === 'PUBLISHED' ||
+    ((event === 'publish' || event === 'published') && state !== 'MERGED' && state !== 'CLOSED');
+}
+
+/** The publish station's recorded refusal verdicts — `denied` and `abort_*`. */
+function publishRefused(cls: string): boolean {
+  return cls === 'denied' || cls.startsWith('abort_');
+}
+
+/**
  * Job-outcome rows the runs-root dispatch event log carries that jobs.jsonl
  * cannot: dispatchd's job_watchdog kills a job past its lane's runtime limit,
  * and the kill's finish row records only `exit_code:124` — no state field.
@@ -250,6 +276,13 @@ export function dispatchEventOutcomeRows(text: string | null): string | null {
  * recorded evidence — a nonzero exit status, a pool error or a classified
  * cause label (finishReceiptFailed) — the solo job's only terminal record
  * when no PR publishes; a clean exit-0 finish with a diff stays in flight.
+ * The publish station's recorded verdict joins the same way the outcome
+ * fold's `publish_class` does: every in-window publish receipt contributes
+ * its newest recognized `class`, and a `denied`/`abort_*` refusal — produced
+ * work that never became a PR — counts the job failed when no merge or
+ * earlier failure already stands. The refusal's class label feeds the
+ * reason theme, so `abort_timeout` themes timeout and `abort_quota`
+ * capacity like the finish-receipt causes do.
  * Newest terminal row wins, except that a
  * merge is final — unless revert evidence (reverted:true, a reverted_at /
  * revertedAt stamp, or a revert/reverted event or phase name, the vocabulary
@@ -261,6 +294,7 @@ export function dispatchEventOutcomeRows(text: string | null): string | null {
 export function foldOutcomes(texts: readonly (string | null)[], now: number, windowMs: number): Map<string, JobFact> {
   const jobs = new Map<string, JobFact>();
   const reverts = new Map<string, { at: number; theme: FailureTheme }>();
+  const publishes = new Map<string, { at: number; cls: string; lane: string | null; tier: string | null }>();
   for (const text of texts) {
     for (const line of (text ?? '').split(/\r?\n/)) {
       if (!line.trim()) continue;
@@ -281,6 +315,19 @@ export function foldOutcomes(texts: readonly (string | null)[], now: number, win
       }
       const state = stateOf(raw);
       const event = (firstLedgerString(raw, LEDGER_EVENT_KEYS) ?? '').toLowerCase();
+      // Publish receipts are non-terminal rows, so they are collected before
+      // the merged/failed gate below skips them — the same predicate and
+      // bounded class shape the outcome fold applies for publish_class.
+      // Newest stamp wins; a same-stamp later row replaces it (file order).
+      if (isPublishReceipt(state, event)) {
+        const cls = raw['class'];
+        if (typeof cls === 'string' && PUBLISH_CLASS.test(cls)) {
+          const prevPub = publishes.get(id);
+          if (prevPub === undefined || at >= prevPub.at) {
+            publishes.set(id, { at, cls, lane: firstLedgerString(raw, LEDGER_LANE_KEYS), tier: firstLedgerString(raw, TIER_KEYS) });
+          }
+        }
+      }
       const merged = state === 'MERGED' || event === 'merged';
       const failed = !merged && (FAILED_STATES.has(state) || FAILED_STATES.has(event.toUpperCase()) || raw['empty'] === true || finishReceiptFailed(raw, event));
       if (!merged && !failed) continue;
@@ -317,6 +364,26 @@ export function foldOutcomes(texts: readonly (string | null)[], now: number, win
       job.theme = revert.theme;
       job.at = revert.at;
     }
+  }
+  // A publish-gate refusal is the job's terminal record when no merge or
+  // earlier failure already stands: the newest recognized publish class
+  // decides, so a republish's `pr`/`archived`/`empty`/`unknown` verdict
+  // supersedes an earlier abort exactly like the outcome fold's
+  // publish_class. A job that already merged stays merged — the merge is
+  // final — and one already failed keeps its first failure's theme. The
+  // refusal's class label is the reason, so abort_timeout themes timeout
+  // and abort_quota capacity; lane and tier join only when the receipt
+  // recorded them.
+  for (const [id, pub] of publishes) {
+    if (!publishRefused(pub.cls) || jobs.has(id)) continue;
+    jobs.set(id, {
+      engine: laneEngine(pub.lane),
+      tier: (pub.tier ?? 'unknown').toLowerCase().slice(0, 24),
+      at: pub.at,
+      merged: false,
+      failed: true,
+      theme: failureTheme(pub.cls),
+    });
   }
   return jobs;
 }

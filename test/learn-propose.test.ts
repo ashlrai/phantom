@@ -231,6 +231,63 @@ describe('learn propose: ledger fold and clustering', () => {
     expect(merged.get('RQ-M1')?.merged).toBe(true);
   });
 
+  it('folds publish-gate refusals as failures and keeps non-refusal verdicts out', () => {
+    const pub = (job: string, cls: string | null, daysAgo = 1, extra: Record<string, unknown> = {}) =>
+      JSON.stringify({ event: 'publish', job, lane: 'codex', class: cls, ts: at(daysAgo), ...extra });
+    const jobs = foldOutcomes([[
+      // Terminal refusals: denied and abort_* gate verdicts.
+      pub('RQ-P1', 'denied'),
+      pub('RQ-P2', 'abort_secret_shape'),
+      pub('RQ-P3', 'abort_timeout', 1, { tier: 'work' }),
+      // Non-refusal verdicts never count.
+      pub('RQ-P4', 'pr'),
+      pub('RQ-P5', 'archived'),
+      pub('RQ-P6', 'empty'),
+      pub('RQ-P7', 'unknown'),
+      // A republish's non-refusal verdict supersedes an earlier abort.
+      pub('RQ-P8', 'abort_quota', 2),
+      pub('RQ-P8', 'pr', 1),
+      // A later refusal supersedes an earlier non-refusal verdict.
+      pub('RQ-P9', 'pr', 2),
+      pub('RQ-P9', 'denied', 1),
+      // A held merge stands over an earlier refusal — merge is final.
+      pub('RQ-P10', 'abort_other', 3),
+      JSON.stringify({ job: 'RQ-P10', lane: 'codex', outcome: 'MERGED', ts: at(1) }),
+      // An earlier failure keeps its own theme over a later refusal.
+      JSON.stringify({ job: 'RQ-P11', lane: 'codex', outcome: 'FAILED', reason: 'timed out', ts: at(3) }),
+      pub('RQ-P11', 'denied', 1),
+      // Classes outside the bounded shape never join — the standing verdict survives.
+      pub('RQ-P12', 'abort:quota'),
+      pub('RQ-P12', 'NOT A CLASS!', 0.5),
+      pub('RQ-P15', 'denied', 2),
+      pub('RQ-P15', 'bogus class!', 1),
+      // A phase-spelled publish receipt counts the same.
+      JSON.stringify({ job: 'RQ-P13', lane: 'grok', phase: 'PUBLISHED', class: 'abort_timeout', ts: at(1) }),
+      // The reconciler's terminal copies are merge evidence, never a second publish.
+      JSON.stringify({ job: 'RQ-P14', event: 'publish', outcome: 'MERGED', class: 'pr', ts: at(1) }),
+      // Publish rows outside the window stay out.
+      pub('RQ-OLD', 'denied', 9),
+    ].join('\n')], NOW.getTime(), 7 * DAY);
+    expect(jobs.get('RQ-P1')).toMatchObject({ failed: true, merged: false, theme: 'other', engine: 'codex', tier: 'unknown' });
+    expect(jobs.get('RQ-P2')).toMatchObject({ failed: true, theme: 'other' });
+    expect(jobs.get('RQ-P3')).toMatchObject({ failed: true, theme: 'timeout', tier: 'work' });
+    expect(jobs.get('RQ-P9')).toMatchObject({ failed: true, theme: 'other' });
+    expect(jobs.get('RQ-P13')).toMatchObject({ failed: true, theme: 'timeout', engine: 'grok-cli' });
+    expect(jobs.get('RQ-P15')).toMatchObject({ failed: true, theme: 'other' });
+    for (const id of ['RQ-P4', 'RQ-P5', 'RQ-P6', 'RQ-P7', 'RQ-P8', 'RQ-P12', 'RQ-OLD']) {
+      expect(jobs.has(id)).toBe(false);
+    }
+    expect(jobs.get('RQ-P10')?.merged).toBe(true);
+    expect(jobs.get('RQ-P11')).toMatchObject({ failed: true, theme: 'timeout' });
+    expect(jobs.get('RQ-P14')?.merged).toBe(true);
+    // The refusals cluster like any other failure evidence: six minted by
+    // publish verdicts plus RQ-P11's pre-existing finish failure.
+    const clusters = clusterFailures(jobs, null);
+    expect(clusters.reduce((n, c) => n + c.failures, 0)).toBe(7);
+    expect(clusters.find((c) => c.key === 'codex/unknown/other')?.failures).toBe(4);
+    expect(clusters.find((c) => c.key === 'codex/work/timeout')?.failures).toBe(1);
+  });
+
   it('clusters by engine / tier / theme, worst first, weighting by lane error rate', () => {
     const jobs = foldOutcomes([LEDGER], NOW.getTime(), 7 * DAY);
     const health = { lanes: [{ lane: 'grok-cli', errorRate: 1 }] } as never;
