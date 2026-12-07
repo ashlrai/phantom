@@ -93,12 +93,19 @@ interface JobFact {
 
 const FAILED_STATES = new Set([
   'FAILED', 'FAIL', 'FAILURE', 'ERROR', 'TIMEOUT', 'TIMED_OUT', 'TIMED-OUT', 'CRASHED', 'STUCK', 'ABORTED',
-  'CLOSED', 'REVERTED', 'REJECTED', 'EMPTY', 'DONE-NOOP', 'EMPTY_DONE', 'SKIPPED-EMPTY', 'NOOP',
+  'CLOSED', 'REVERT', 'REVERTED', 'REJECTED', 'EMPTY', 'DONE-NOOP', 'EMPTY_DONE', 'SKIPPED-EMPTY', 'NOOP',
 ]);
 const STATE_KEYS = ['state', 'outcome', 'status', 'phase', 'result', 'conclusion'] as const;
 const TS_KEYS = ['ts', 'timestamp', 'at', 'time', 'mergedAt', 'closedAt', 'recordedAt', 'updatedAt'] as const;
 const REASON_KEYS = ['reason', 'error', 'failure', 'failure_reason', 'cause', 'detail'] as const;
 const TIER_KEYS = ['tier', 'size'] as const;
+// Revert evidence uses the same field vocabulary the sibling outcome folds
+// honor (router/outcomes.ts, metrics/reward-feed.ts): a reverted:true flag, a
+// parseable reverted_at/revertedAt stamp, or a revert/reverted name on the
+// event keys or the phase keys. An explicit reverted:false is not evidence
+// and never erases a recorded revert.
+const REVERT_NAMES: ReadonlySet<string> = new Set(['revert', 'reverted']);
+const REVERT_TS_KEYS = ['reverted_at', 'revertedAt'] as const;
 
 /** Ledger lane / pool names → the fleet engine that runs them; null when a lane names none. */
 export function laneEngine(lane: string | null): FleetEngine | null {
@@ -134,14 +141,34 @@ function tsOf(row: Record<string, unknown>): number | null {
   return null;
 }
 
+const hasRevertName = (row: Record<string, unknown>): boolean =>
+  [...LEDGER_EVENT_KEYS, ...STATE_KEYS].some((key) => {
+    const value = row[key];
+    return typeof value === 'string' && REVERT_NAMES.has(value.trim().toLowerCase());
+  });
+
+/** When the row records a revert: the explicit stamp when present, else the row's own stamp. */
+function revertTsOf(row: Record<string, unknown>, at: number): number | null {
+  for (const key of REVERT_TS_KEYS) {
+    const stamp = parseLedgerTs(row[key]);
+    if (stamp !== null) return stamp;
+  }
+  return row['reverted'] === true || hasRevertName(row) ? at : null;
+}
+
 /**
  * Fold ledger text (jobs.jsonl or the dispatch event log) into one fact per
  * job inside (now - windowMs, now]. Newest terminal row wins, except that a
- * merge is final. Rows without a job id, a stamp in the window, or a terminal
- * state are skipped; so are torn lines.
+ * merge is final — unless revert evidence (reverted:true, a reverted_at /
+ * revertedAt stamp, or a revert/reverted event or phase name, the vocabulary
+ * the sibling outcome folds share) is stamped at or after the merge, in which
+ * case the merge did not hold and the job reads as failed. A non-terminal row
+ * can still carry revert evidence; rows without a job id or a stamp in the
+ * window, and torn lines, are skipped.
  */
 export function foldOutcomes(texts: readonly (string | null)[], now: number, windowMs: number): Map<string, JobFact> {
   const jobs = new Map<string, JobFact>();
+  const reverts = new Map<string, { at: number; theme: FailureTheme }>();
   for (const text of texts) {
     for (const line of (text ?? '').split(/\r?\n/)) {
       if (!line.trim()) continue;
@@ -151,6 +178,13 @@ export function foldOutcomes(texts: readonly (string | null)[], now: number, win
       const id = firstLedgerString(raw, LEDGER_JOB_KEYS);
       const at = tsOf(raw);
       if (id === null || at === null || at > now || at <= now - windowMs) continue;
+      const revertTs = revertTsOf(raw, at);
+      if (revertTs !== null && revertTs <= now) {
+        const prev = reverts.get(id);
+        if (prev === undefined || revertTs > prev.at) {
+          reverts.set(id, { at: revertTs, theme: failureTheme(firstLedgerString(raw, REASON_KEYS) ?? 'reverted') });
+        }
+      }
       const state = stateOf(raw);
       const event = (firstLedgerString(raw, LEDGER_EVENT_KEYS) ?? '').toLowerCase();
       const merged = state === 'MERGED' || event === 'merged';
@@ -167,6 +201,21 @@ export function foldOutcomes(texts: readonly (string | null)[], now: number, win
         failed,
         theme: failureTheme(reason),
       });
+    }
+  }
+  // A merge is final only while it holds: revert evidence stamped at or after
+  // the merge means the merged work did not hold, so the job reads as failed —
+  // the same verdict a REVERTED row carries, arriving late. A revert stamped
+  // before the merge is a re-land and leaves the merge held. A second merge
+  // row after a revert stays hidden by the merge-final rule above; the fold
+  // cannot verify a re-land it never sees.
+  for (const [id, revert] of reverts) {
+    const job = jobs.get(id);
+    if (job !== undefined && job.merged && revert.at >= job.at) {
+      job.merged = false;
+      job.failed = true;
+      job.theme = revert.theme;
+      job.at = revert.at;
     }
   }
   return jobs;
