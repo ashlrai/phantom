@@ -4163,7 +4163,8 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       const data = await json<{ workflow_runs: Run[]; total_count: number }>(`${endpoint}&page=${page}`);
       if (!data || !Array.isArray(data.workflow_runs) || !Number.isSafeInteger(data.total_count) || data.total_count < 0) return null;
       for (const row of data.workflow_runs) {
-        if (row === null || typeof row !== 'object' || !Number.isSafeInteger(row.id) || row.id <= 0 || seen.has(row.id)) return null;
+        if (row === null || typeof row !== 'object' || !Number.isSafeInteger(row.id) || row.id <= 0 ||
+            !Number.isSafeInteger(row.workflow_id) || row.workflow_id <= 0 || seen.has(row.id)) return null;
         seen.add(row.id);
         all.push(row);
       }
