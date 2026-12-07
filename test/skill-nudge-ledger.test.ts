@@ -498,7 +498,7 @@ describe('skillNudgeJobsFromLedger', () => {
     const retry = (job: string) => [
       line({ job, event: 'recut_admission', action: 'ready' }),
       launch(job, 'devin'),
-      finish(job, { failure_class: 'quota' }, 'devin'),
+      line({ job, event: 'launch_failed', lane: 'devin', reason: 'quota', ts: '2026-10-28T14:00:00Z' }),
     ];
     const text = [
       launch('RQ-MERGED'), outcome('RQ-MERGED', 'MERGED'), ...retry('RQ-MERGED'),
@@ -510,6 +510,21 @@ describe('skillNudgeJobsFromLedger', () => {
       { id: 'RQ-MERGED', lane: 'codex', outcome: 'merged' },
       { id: 'RQ-RETRIED', lane: 'devin', outcome: 'merged', retries: 1, recuts: 1, failureClass: 'quota' },
     ]);
+  });
+
+  it('lets a later receipt verdict supersede an earlier merge in ledger order', () => {
+    const text = [
+      launch('RQ-T1'), outcome('RQ-T1', 'MERGED'),
+      launch('RQ-T1', 'codex', '2026-10-28T13:00:00-0400'),
+      finish('RQ-T1', { failure_class: 'quota' }, 'codex'),
+      launch('RQ-T2'), outcome('RQ-T2', 'MERGED'),
+      line({ event: 'publish', job: 'RQ-T2', lane: 'codex', class: 'abort_quota', ts: '2026-10-28T16:00:00Z' }),
+    ].join('\n');
+    const byId = new Map(skillNudgeJobsFromLedger(text).map(job => [job.id, job]));
+    // A re-dispatched attempt's finish failure and a late publish refusal are
+    // the job's latest terminal records — positional, like a later CLOSED row.
+    expect(byId.get('RQ-T1')).toMatchObject({ outcome: 'failed', retries: 1, failureClass: 'quota' });
+    expect(byId.get('RQ-T2')).toMatchObject({ outcome: 'failed', failureClass: 'abort_quota' });
   });
 
   it('counts only distinct timestamped launch failure retries', () => {
@@ -533,6 +548,109 @@ describe('skillNudgeJobsFromLedger', () => {
     expect(skillNudgeJobsFromLedger(text)).toEqual([
       { id: job, lane: 'codex', outcome: 'merged', failureClass: 'timeout' },
     ]);
+  });
+
+  it('resolves failed from finish failure evidence without any phase row', () => {
+    const text = [
+      launch('RQ-X1'), finish('RQ-X1', { exit_code: 1, failure_class: null, failure_reason: null, pool_error: null }),
+      launch('RQ-X2'), finish('RQ-X2', { exit_code: 0, failure_class: 'quota' }),
+      launch('RQ-X3'), finish('RQ-X3', { exit_code: 0, failure_reason: 'provider_rate_limit' }),
+      launch('RQ-X4'), finish('RQ-X4', { exit_code: 0, empty: false }),
+      launch('RQ-X5'), line({ event: 'launch_terminal', job: 'RQ-X5', lane: 'codex', reason: 'spawn-failed' }),
+    ].join('\n');
+    const byId = new Map(skillNudgeJobsFromLedger(text).map(job => [job.id, job]));
+    expect(byId.get('RQ-X1')).toMatchObject({ outcome: 'failed' });
+    expect(byId.get('RQ-X1')).not.toHaveProperty('failureClass');
+    expect(byId.get('RQ-X2')).toMatchObject({ outcome: 'failed', failureClass: 'quota' });
+    expect(byId.get('RQ-X3')).toMatchObject({ outcome: 'failed', failureClass: 'provider_rate_limit' });
+    // A clean nonzero-work finish and launch machinery stay unresolved.
+    expect(byId.get('RQ-X4')).not.toHaveProperty('outcome');
+    expect(byId.get('RQ-X5')).not.toHaveProperty('outcome');
+  });
+
+  it('resolves empty finishes by the recorded or derived empty class', () => {
+    const text = [
+      launch('RQ-E1'), finish('RQ-E1', { exit_code: 0, empty: true, empty_class: 'no_diff' }),
+      launch('RQ-E2'), finish('RQ-E2', { exit_code: 1, empty: true, empty_class: 'error' }),
+      launch('RQ-E3'), finish('RQ-E3', { exit_code: 0, empty: true, empty_class: 'unknown' }),
+      launch('RQ-E4'), finish('RQ-E4', { exit_code: null, empty: true }),
+      launch('RQ-E5'), finish('RQ-E5', { exit_code: 0, empty: true, empty_class: 'no_diff', pool_error: 'rate_limit' }),
+      launch('RQ-E6'), finish('RQ-E6', { exit_code: 0, empty: true, empty_class: 'no_diff', failure_reason: 'agent_exit_nonzero' }),
+    ].join('\n');
+    const byId = new Map(skillNudgeJobsFromLedger(text).map(job => [job.id, job]));
+    expect(byId.get('RQ-E1')).toMatchObject({ outcome: 'empty' });
+    expect(byId.get('RQ-E2')).toMatchObject({ outcome: 'failed' });
+    expect(byId.get('RQ-E3')).toMatchObject({ outcome: 'failed' });
+    // No exit status recorded derives unknown — failure-conservative like the siblings.
+    expect(byId.get('RQ-E4')).toMatchObject({ outcome: 'failed' });
+    // A no_diff label never hides contradictory pool-error or cause evidence.
+    expect(byId.get('RQ-E5')).toMatchObject({ outcome: 'failed' });
+    expect(byId.get('RQ-E6')).toMatchObject({ outcome: 'failed' });
+  });
+
+  it('lets a later phase verdict supersede a receipt-resolved failure', () => {
+    const text = [
+      launch('RQ-S1'), finish('RQ-S1', { failure_class: 'quota' }),
+      launch('RQ-S1', 'codex', '2026-10-28T13:00:00-0400'), outcome('RQ-S1', 'MERGED'),
+      launch('RQ-S2'),
+      line({ event: 'launch_failed', job: 'RQ-S2', lane: 'codex', reason: 'launch_timeout', action: 'give_up', attempt: 3, ts: '2026-10-28T10:30:00-0400' }),
+      outcome('RQ-S2', 'MERGED'),
+      launch('RQ-S3'),
+      line({ event: 'publish', job: 'RQ-S3', lane: 'codex', class: 'abort_secret_shape', ts: '2026-10-28T11:00:00-0400' }),
+      outcome('RQ-S3', 'MERGED'),
+    ].join('\n');
+    const byId = new Map(skillNudgeJobsFromLedger(text).map(job => [job.id, job]));
+    expect(byId.get('RQ-S1')).toMatchObject({ outcome: 'merged', retries: 1, failureClass: 'quota' });
+    expect(byId.get('RQ-S2')).toMatchObject({ outcome: 'merged', failureClass: 'launch_timeout' });
+    expect(byId.get('RQ-S3')).toMatchObject({ outcome: 'merged', failureClass: 'abort_secret_shape' });
+  });
+
+  it('keeps phase fields authoritative over receipt evidence on the same row', () => {
+    const text = [
+      launch('RQ-P1'), line({ event: 'finish', job: 'RQ-P1', lane: 'codex', exit_code: 1, phase: 'MERGED', ts: '2026-10-28T12:00:00-0400' }),
+      launch('RQ-P2'), line({ event: 'publish', job: 'RQ-P2', lane: 'codex', class: 'denied', outcome: 'MERGED', ts: '2026-10-28T12:00:00-0400' }),
+    ].join('\n');
+    const byId = new Map(skillNudgeJobsFromLedger(text).map(job => [job.id, job]));
+    expect(byId.get('RQ-P1')).toMatchObject({ outcome: 'merged' });
+    expect(byId.get('RQ-P2')).toMatchObject({ outcome: 'merged' });
+  });
+
+  it('resolves launch_failed give_up as failed and keeps its reason as the class', () => {
+    const text = [
+      launch('RQ-G1'),
+      line({ event: 'launch_failed', job: 'RQ-G1', lane: 'codex', reason: 'local_backend_unavailable', class: 'permanent', action: 'give_up', attempt: 3, ts: '2026-10-28T10:30:00-0400' }),
+      launch('RQ-G2'),
+      line({ event: 'launch_failed', job: 'RQ-G2', lane: 'codex', reason: 'launch_timeout', action: 'retry', attempt: 1, ts: '2026-10-28T10:30:00-0400' }),
+    ].join('\n');
+    const byId = new Map(skillNudgeJobsFromLedger(text).map(job => [job.id, job]));
+    expect(byId.get('RQ-G1')).toMatchObject({ outcome: 'failed', failureClass: 'local_backend_unavailable' });
+    expect(byId.get('RQ-G2')).not.toHaveProperty('outcome');
+    expect(byId.get('RQ-G2')).toMatchObject({ failureClass: 'launch_timeout' });
+  });
+
+  it('resolves publish-station refusals as failed and keeps the refusal class', () => {
+    const text = [
+      launch('RQ-B1'), finish('RQ-B1', { exit_code: 0, empty: false }),
+      line({ event: 'publish', job: 'RQ-B1', lane: 'codex', class: 'denied', ts: '2026-10-28T11:00:00-0400' }),
+      launch('RQ-B2'),
+      line({ event: 'published', job: 'RQ-B2', lane: 'codex', class: 'abort_secret_shape', ts: '2026-10-28T11:00:00-0400' }),
+      launch('RQ-B3'),
+      line({ event: 'publish', job: 'RQ-B3', lane: 'codex', class: 'pr', url: 'https://github.com/ashlrai/phantom/pull/900', ts: '2026-10-28T11:00:00-0400' }),
+      launch('RQ-B4'),
+      line({ event: 'publish', job: 'RQ-B4', lane: 'codex', class: 'empty', ts: '2026-10-28T11:00:00-0400' }),
+      launch('RQ-B5'),
+      line({ event: 'publish', job: 'RQ-B5', lane: 'codex', class: 'DENIED', ts: '2026-10-28T11:00:00-0400' }),
+      launch('RQ-B6'),
+      line({ event: 'publish', job: 'RQ-B6', lane: 'codex', class: 'not a label at all!!', ts: '2026-10-28T11:00:00-0400' }),
+    ].join('\n');
+    const byId = new Map(skillNudgeJobsFromLedger(text).map(job => [job.id, job]));
+    expect(byId.get('RQ-B1')).toMatchObject({ outcome: 'failed', failureClass: 'denied' });
+    expect(byId.get('RQ-B2')).toMatchObject({ outcome: 'failed', failureClass: 'abort_secret_shape' });
+    // Non-refusal publish verdicts and unbounded class spellings stay unresolved.
+    for (const id of ['RQ-B3', 'RQ-B4', 'RQ-B5', 'RQ-B6']) {
+      expect(byId.get(id)).not.toHaveProperty('outcome');
+      expect(byId.get(id)).not.toHaveProperty('failureClass');
+    }
   });
 });
 
@@ -668,6 +786,25 @@ describe('syncSkillNudgesFromJobsLedger', () => {
     expect(cards).toHaveLength(1);
     expect(cards[0]).toMatchObject({ status: 'candidate', source: 'imported',
       trigger: 'codex: recover from quota', sourceJobIds: ['RQ-F1', 'RQ-F2', 'RQ-F3', 'RQ-REC'] });
+  });
+
+  it('seeds recovery drafts from finish-receipt failures that never reached a phase row', async () => {
+    const failed = (id: string, n: string) => [
+      launch(id, 'codex', `2026-10-28T10:0${n}:00-0400`),
+      finish(id, { failure_class: 'quota', exit_code: 1, empty: false }),
+    ];
+    const text = [
+      ...failed('RQ-F1', '1'), ...failed('RQ-F2', '2'), ...failed('RQ-F3', '3'),
+      launch('RQ-REC', 'codex'), finish('RQ-REC', { failure_class: 'quota', exit_code: 1 }),
+      launch('RQ-REC', 'codex', '2026-10-28T13:00:00-0400'), outcome('RQ-REC', 'MERGED'),
+    ].join('\n');
+    const result = await syncSkillNudgesFromJobsLedger({ jobsText: text, now: NOW });
+    expect(result).toMatchObject({ state: 'read', folded: 4, candidates: 1 });
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({
+      trigger: 'codex: recover from quota',
+      sourceJobIds: ['RQ-F1', 'RQ-F2', 'RQ-F3', 'RQ-REC'],
+    });
   });
 
   it('is idempotent across repeated syncs', async () => {
