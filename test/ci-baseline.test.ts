@@ -173,6 +173,25 @@ describe('CI baseline evidence', () => {
     },
   );
 
+  it('queues a baseline fix when current master reproduces an unaffected singleton', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({ count: 1, flaky: true, extraMasterJob: 'cancelled' }).gh);
+    expect(report.master.known).toBe(false);
+    expect(report.groups).toHaveLength(1);
+    expect(report.groups[0]).toMatchObject({
+      testId: 'test/example.test.ts > owner status reports delivery',
+      classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', unaffectedPrs: [1],
+    });
+    expect(report.groups[0]?.brief).toContain('Blocked PRs: 1.');
+    expect(report.updates).toEqual([expect.objectContaining({ pr: 1, ready: false })]);
+  });
+  it('requires independence before using a matching master failure to queue a fix', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({ count: 1, imports: "import helper from '#helper';" }).gh);
+    expect(report.groups[0]).toMatchObject({
+      classification: 'unknown', action: 'unknown', master: 'fail', unaffectedPrs: [],
+    });
+    expect(report.updates).toEqual([]);
+  });
+
   it('groups independent failures and keeps analysis read-only', async () => {
     const { gh, calls } = github();
     const report = await analyzeCiBaseline('owner/repo', gh);
