@@ -234,6 +234,15 @@ describe('CI baseline evidence', () => {
     expect(calls.some(c => c.includes('PUT'))).toBe(false);
     expect(report.updates.every(u => !u.ready)).toBe(true);
   });
+  it('does not count two PRs on the same head as independent failures', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({ sharedHead: true, pass: true }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.groups).toEqual([expect.objectContaining({
+      classification: 'unknown', action: 'unknown', prs: [1, 2], unaffectedPrs: [1, 2], master: 'pass',
+    })]);
+    expect(report.updates).toEqual([]);
+  });
+
   it('withholds a master fix when multiple unaffected PRs share one workflow run', async () => {
     const { gh } = github({ sharedRun: true, pass: true });
     const report = await analyzeCiBaseline('owner/repo', gh);
