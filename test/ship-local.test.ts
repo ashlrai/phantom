@@ -417,7 +417,7 @@ describe('runSteps', () => {
   it('completes a full run against the fake io and waits for /verse/', async () => {
     const { io, calls, logs } = fakeIo();
     let polls = 0;
-    io.fetchStatus = async () => (++polls < 3 ? null : 200);
+    io.fetchStatus = (async () => (++polls < 3 ? null : 200)) as typeof io.fetchStatus;
     const steps = planShip(gatherContext({ dryRun: false, native: false, allowDirty: false }, io));
     expect(await runSteps(steps, io, { dryRun: false }), logs.join('\n')).toBe(0);
     expect(polls).toBe(4);
@@ -632,7 +632,7 @@ describe('verified local Tauri producer (stub security/codesign, no Mac required
   it.each(['missing-public', 'wrong-identifier'])('refuses an incomplete or foreign bundle before signing: %s', problem => {
     fixture((root, app, exec) => {
       const invoke = (bin: string, args: string[], options: unknown) => {
-        const result = exec(bin, args, options);
+        const result = (exec as (bin: string, args: string[], options: unknown) => { status?: number; stdout?: string })(bin, args, options);
         if (bin === 'cargo' && problem === 'missing-public') rmSync(join(app, 'Contents/Resources/public'), {recursive: true});
         if (bin === '/usr/bin/plutil' && problem === 'wrong-identifier') return {status: 0, stdout: 'foreign.app'};
         return result;
@@ -734,6 +734,36 @@ describe('identity-bound Phantom native migration', () => {
     }
     f.processes(''); await expect(requireLocalQuiescence(f.io)).resolves.toBeUndefined();
     expect(f.calls.some((c) => ['kill', 'osascript', 'launchctl'].includes(c[0]!))).toBe(false);
+  });
+  it('accepts only the matching transaction-owned Stop and still checks leases', async () => {
+    const f = appIo();
+    f.kill(false);
+    const updatePause = {stage:'a'.repeat(32),manifest:'b'.repeat(64),nonce:'c'.repeat(32),deadline:42};
+    const io = {...f.io, updatePause, ownsUpdatePause:() => true, lstat:(path:string) =>
+      path.endsWith('/DESKTOP_UPDATE_STOP') ? {isFile:true,isSymbolicLink:false} : f.io.lstat(path),
+      readBoundedFile:() => JSON.stringify(updatePause) + '\n'};
+    await expect(requireLocalQuiescence(io)).resolves.toBeUndefined();
+    f.unknown(1);
+    await expect(requireLocalQuiescence(io)).rejects.toThrow(/leases/);
+    f.unknown(0);
+    await expect(requireLocalQuiescence({...io, updatePause:{...updatePause, nonce:'d'.repeat(32)}})).rejects.toThrow(/ownership|owns/);
+    f.kill(true);
+    await expect(requireLocalQuiescence(io)).rejects.toThrow(/ownership|owns/);
+  });
+  it('runs the final pause-budget check after preparation and before either exclusive move', async () => {
+    const f = appIo();
+    const selected = selectLocalApp(HASH, f.io);
+    f.kill(false);
+    await expect(installLocalApp({
+      ...nativeInput(selected),
+      beginUpdatePause: async () => {
+        expect(f.calls.some(call => call.includes('archive-check')) ||
+          f.calls.some(call => call.includes('-k'))).toBe(true);
+        f.kill(true);
+      },
+      atSwitch: () => { throw new Error('owned-pause-cap-expired'); },
+    }, f.io)).rejects.toThrow('owned-pause-cap-expired');
+    expect(f.calls.some(call => call[0] === 'exclusive-rename')).toBe(false);
   });
   it.each(['.resource-quota-refresh-pending.json', '.resource-quota-refresh.lock'])('holds installation while quota collector %s remains, without reading its contents', async name => {
     const f = appIo(); const selected = selectLocalApp(HASH, f.io);
@@ -933,7 +963,7 @@ describe('local Workbench alias admission', () => {
     f.entries.set(`${HOME}/.local/bin/ashlr`, existing);
     f.entries.set(`${HOME}/.local/bin/phantom`, {target: '/secrets/phantom', dev: 1, ino: 3, isSymbolicLink: true});
     const created = createLocalAliases(inspectLocalAliases(f.io), f.io);
-    expect(created.map(a => a.path)).toEqual([`${HOME}/.local/bin/phm`]);
+    expect(created.map((alias: { path: string }) => alias.path)).toEqual([`${HOME}/.local/bin/phm`]);
     expect(f.entries.get(`${HOME}/.local/bin/ashlr`)).toBe(existing);
     expect(f.entries.get(`${HOME}/.local/bin/phantom`)?.target).toBe('/secrets/phantom');
     removeCreatedAliases(created, f.io);

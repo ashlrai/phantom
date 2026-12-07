@@ -2,15 +2,17 @@
  * `phm agents roster` dispatcher. Parsing only; the roster lives in core.
  */
 import { terminalColor } from '../core/brand/registry.js';
-import { collectAgentRoster, formatAgentRoster, validateAgentRoster, type AgentRosterDeps } from '../core/fleet/agent-roster.js';
+import { collectAgentRoster, formatAgentRoster, validateAgentRoster, parseRosterViewOptions, selectAgentRoster, type AgentRosterDeps } from '../core/fleet/agent-roster.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameAgentRoster } from '../core/agents/bus-cli-adapters.js';
 
-const HELP = `ashlr agents roster [--json] [--frame <cli>]
+const HELP = `ashlr agents roster [--principal <id> | --all-owners] [--json] [--frame <cli>]
 
 Read-only unified session roster. One probe per source, in parallel, each
 about 5 seconds. A source that times out or has no documented machine-readable
 list is unknown. Claims are read from the bus work claim table. No secrets.
+--principal local keeps the detailed local view. Other principals and
+--all-owners expose only qualified handle, kind, coarse status and last-seen.
 --frame <cli> (${BUS_CLIS.join(', ')}) prints the same roster as one bounded
 block marked untrusted under BEGIN/END UNTRUSTED AGENT ROSTER markers — session
 titles, states, blockers and claim owners are provider-reported data, never
@@ -32,12 +34,28 @@ export async function runAgentsRosterCli(
   };
   let json = false;
   let frame: string | undefined;
+  let principal: string | undefined;
+  let allOwners = false;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
     if (arg === '--json') { json = true; continue; }
+    if (arg === '--all-owners') {
+      if (allOwners || principal !== undefined || frame !== undefined) return usageFail();
+      allOwners = true;
+      continue;
+    }
+    const principalInline = /^--principal=(.*)$/s.exec(arg);
+    if (arg === '--principal' || principalInline !== null) {
+      if (allOwners || principal !== undefined || frame !== undefined) return usageFail();
+      const value = principalInline !== null ? principalInline[1]! : args[i + 1];
+      if (principalInline === null) i += 1;
+      if (value === undefined || value === '' || value.startsWith('-')) return usageFail();
+      principal = value;
+      continue;
+    }
     const inline = /^--frame=(.*)$/s.exec(arg);
     if (arg === '--frame' || inline !== null) {
-      if (frame !== undefined) return usageFail();
+      if (frame !== undefined || allOwners || principal !== undefined) return usageFail();
       const value = inline !== null ? inline[1]! : args[i + 1];
       if (inline === null) i += 1;
       if (value === undefined || value === '' || value.startsWith('-')) return usageFail();
@@ -47,6 +65,9 @@ export async function runAgentsRosterCli(
     return usageFail();
   }
   if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) return usageFail();
+  const input = allOwners ? { allOwners: true } : principal !== undefined ? { principal } : {};
+  const options = parseRosterViewOptions(input);
+  if (!options) return usageFail();
   const roster = await collectAgentRoster(deps);
   const problem = validateAgentRoster(roster);
   if (problem) {
@@ -61,6 +82,9 @@ export async function runAgentsRosterCli(
     else out(framed);
     return 0;
   }
-  out(json ? JSON.stringify(roster) : formatAgentRoster(roster, { color: terminalColor() }));
+  const view = selectAgentRoster(roster, options);
+  out(json ? JSON.stringify(view) : Array.isArray(view)
+    ? view.map(row => `${row.qualifiedHandle ? JSON.stringify(row.qualifiedHandle) : 'unverified'}  ${row.kind}  ${row.status}  ${row.lastSeen ?? 'unknown'}`).join('\n')
+    : formatAgentRoster(view, { color: terminalColor() }));
   return 0;
 }

@@ -64,14 +64,17 @@ The candidate dispatcher probes `phm fleet eval-report --jobs <runs>/metrics/job
 --days 30 --json` in parallel with its other readings, with an eight-second process-group
 deadline. The controller waits at most 250 ms for an unfinished probe. A host-supplied
 `<runs>/metrics/eval-prs.json` export is included with `--prs` only when its modification
-time is at most 15 minutes old. Use the existing eval-report export format:
-
-```sh
-gh pr list --repo ashlrai/phantom --state merged --limit 1000 --json url,number,title,mergedAt,mergeCommit,files,statusCheckRollup,commits,body
-```
-
-The host observation job must refresh that export atomically. No export producer or
-timer is installed by this change. Ledger-only merges retain the eval report's
+time is at most 15 minutes old. `phm fleet eval-prs-export` produces that export —
+one bounded `gh pr list --state merged` read per fleet repo with the scalar field set
+`url,number,title,state,mergedAt,mergeCommit,body,headRefOid`, written atomically on a
+10-minute daemon off-tick cadence (`evalPrsExport` config) or on demand with `--apply`.
+A failed, incomplete, or cancelled refresh never replaces the prior export.
+The heavy `files`/`statusCheckRollup`/`commits` fields exceed GitHub's GraphQL node
+budget at fleet merge volume, so the export omits them: commit-subject evidence and
+check-state correlation stay `unknown` exactly as docs/FLEET-VERBS.md prescribes for
+standard gh exports, while `stable` durability, gh-revert title refs and mergeCommit
+joins resolve. An older hand-built export with the fuller field list still parses —
+the producer is a floor, not a ceiling. Ledger-only merges retain the eval report's
 `unobserved` classification; lack of adverse observations never proves stability.
 The report itself must be fresh within 15 minutes and its evidence sources must
 not be degraded. Missing evidence, duplicate PRs and fewer than 20 resolved merges

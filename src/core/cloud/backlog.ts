@@ -8,11 +8,11 @@
  * (evidence newer than the prompt the task investigated). A merged end
  * releases on that stamp alone; a no-change end also waits out the first
  * retry window, so a misfiring feed cannot spend a session every pass.
- * Ordering is priority, then measured metric leverage
- * per area kind, then —
- * for kinds the metric ledger never measured — merge/revert outcomes folded
- * from the tasks' own post-merge evidence (improve/area-outcomes.ts), then
- * file order.
+ * A launch that stamped `backlogInputs` holds a no-change outcome until
+ * those inputs change, even after the retry window. Ordering is priority,
+ * then measured metric leverage per area kind, then — for kinds the metric
+ * ledger never measured — merge/revert outcomes folded from the tasks' own
+ * post-merge evidence (improve/area-outcomes.ts), then file order.
  *
  * File: `{ "v": 1, "items": CloudBacklogItem[] }`, 0600, at most
  * CLOUD_BACKLOG_MAX_USER_ITEMS items. Readers validate every item and skip
@@ -23,6 +23,7 @@ import { join } from 'node:path';
 import { kindLeverage, readLedger, scoreOutcomes, validateMetricSpec, type MetricSpec } from '../improve/outcomes.js';
 import { AREA_REVERT_DEMOTE_MIN, areaPickTier, backlogAreaOutcomes, type AreaOutcomeCell } from '../improve/area-outcomes.js';
 import { writePrivateFileAtomic } from '../verse/preferences.js';
+import { backlogInputsKey, validBacklogInputs } from './backlog-inputs.js';
 import { BUILTIN_IMPROVEMENT_BACKLOG } from './improvement-backlog.js';
 import { cloudHome, ensureCloudDirectory, listCloudTasks, readCloudJsonFile } from './store.js';
 import {
@@ -147,7 +148,7 @@ interface Claim {
  * Devin session is working on is never also handed to a cloud session, and
  * the reverse.
  */
-export type BacklogClaimTask = Pick<CloudTaskV1, 'id' | 'backlogItemId' | 'createdAt' | 'updatedAt'> & Partial<Pick<CloudTaskV1, 'report' | 'repo' | 'pr' | 'supersededBy' | 'intake' | 'outcome'>> & {
+export type BacklogClaimTask = Pick<CloudTaskV1, 'id' | 'backlogItemId' | 'createdAt' | 'updatedAt'> & Partial<Pick<CloudTaskV1, 'report' | 'repo' | 'pr' | 'supersededBy' | 'intake' | 'outcome' | 'backlogInputs'>> & {
   /** A cloud state, or Devin's extra in-progress `blocked` (waiting for Mason). */
   state: CloudTaskState | 'blocked';
 };
@@ -192,6 +193,14 @@ function claimOf(item: CloudBacklogItem, tasks: readonly BacklogClaimTask[], now
   if (!task) return { claimedBy: null, lastState: null };
   // A Devin session waiting for Mason is still in progress.
   const state: CloudTaskState = task.state === 'blocked' ? 'running' : task.state;
+  // A stamped empty outcome holds until the inputs the session ran differ.
+  // Tasks launched before stamps existed keep the assertedAt window below.
+  if (task.report?.status === 'no-change' && (RETRYABLE.includes(state) || state === 'merged')) {
+    const ran = validBacklogInputs(task.backlogInputs);
+    if (ran !== null) {
+      return { claimedBy: ran !== backlogInputsKey(item) ? null : task.id, lastState: state };
+    }
+  }
   // A session that reported "no-change" found the work already done; closing
   // its empty PR must not put the item back in rotation every few days — it
   // takes the dedicated branch below instead of this backoff ladder.

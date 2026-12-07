@@ -27,8 +27,8 @@ const {
   viewPrWithReconciliationMock: vi.fn(),
 }));
 
-vi.mock('node:child_process', async (importOriginal) => ({
-  ...await importOriginal<typeof import('node:child_process')>(),
+vi.mock('node:child_process', () => ({
+  execFile: vi.fn(),
   execFileSync: (...args: unknown[]) => execFileSyncMock(...args),
 }));
 
@@ -196,7 +196,7 @@ function makeProposal(): Proposal {
       createdAt: '2026-07-14T00:01:00.000Z',
       detail: `signed remote handoff intent persisted for ${BRANCH}@${HEAD}`,
     },
-  } as Proposal;
+  } as unknown as Proposal;
 }
 
 beforeEach(() => {

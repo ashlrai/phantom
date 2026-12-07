@@ -96,6 +96,7 @@ raise RuntimeError('unexpected inspection transport')
         candidate = candidate.replace('/usr/bin/python3 -I "$R/bin/host_session_tick.py"', f'/usr/bin/python3 {self.shim} -I "$R/bin/host_session_tick.py"')
         (self.bins/'launch.sh').write_text(candidate)
         self.dispatch = self.bins/'dispatchd.py'; self.dispatch.write_bytes((HOST/'dispatchd.candidate.py').read_bytes())
+        (self.bins/'desktop_update_interlock.py').write_bytes((SOURCE/'contrib/mac/desktop_update_interlock.py').read_bytes())
         self.children=[]; self.level='2'; self.selection='1'
     def tearDown(self):
         for child in self.children:
