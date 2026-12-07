@@ -300,6 +300,20 @@ function liveSession(nodes: DriveNodes, nodeId: string): number | null {
   } catch { return null; }
 }
 
+/** The live record's session and owner scopes from one snapshot — the join
+ * `node-live` refusal's detail. null exactly when liveSession is null (no live
+ * record, or the read failed), so the refusal names scopes only a live record
+ * can prove; a racing expiry between the join attempt and this read degrades
+ * to the same bare refusal rather than naming a stale session. */
+function liveNodeDetail(nodes: DriveNodes, nodeId: string): { session: number; owners: string[] } | null {
+  try {
+    const state = nodes.snapshot();
+    const node = state.nodes.find(n => n.nodeId === nodeId);
+    if (node === undefined || node.expiresAt <= state.observedAt) return null;
+    return { session: node.session, owners: [...(node.owners ?? [])] };
+  } catch { return null; }
+}
+
 /** The session a node id's stored record sits under when that record is dead —
  * expired, the only way a stored record fails liveSession (one record per node
  * id: join replaces the whole set). Read-only like liveSession; null when the
@@ -574,10 +588,19 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       const prior = nodes.nodeProfile(nodeId);
       const joined = nodes.join(nodeId, profile);
       if (!joined) {
-        const live = liveSession(nodes, nodeId);
+        const live = liveNodeDetail(nodes, nodeId);
+        // A live record's owner scopes are the profile a leave+rejoin would
+        // silently drop, so the refusal names them and the --owner list that
+        // keeps them — the onboarding case of a machine already running a node
+        // the contributor wants to add a scope to. Scopes only; caps and slots
+        // stay out of the fix (the rejoin's own reply names what it drops).
+        const served = live !== null && live.owners.length > 0 ? ` serving owners ${live.owners.join(', ')}` : '';
+        const keep = live !== null && live.owners.length > 0
+          ? ` Re-join keeping them: phm node join --node ${nodeId} --owner ${[...live.owners].sort().join(',')},<new-scope>`
+          : '';
         throw new UsageError('node-live', 'A live node already uses that ID.',
           live === null ? 'Pick another --node, wait for its lease to expire, or run phm node leave from that node.'
-            : `It is live as session ${live}: keep it with --session ${live} on beat, pull and leave, or run phm node leave --node ${nodeId} --session ${live} to replace it.`, 1);
+            : `It is live as session ${live.session}${served}: keep it with --session ${live.session} on beat, pull and leave, or run phm node leave --node ${nodeId} --session ${live.session} to replace it.${keep}`, 1);
       }
       const dropped = joinDrops(prior, profile);
       // The restore command keeps the new profile and adds back what it

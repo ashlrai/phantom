@@ -950,6 +950,11 @@ describe('live-session recovery hints', () => {
     expect(err.code).toBe('node-live');
     expect(err.fix).toContain(`session ${session}`);
     expect(err.fix).toContain(`phm node leave --node laptop --session ${session}`);
+    // The refusal names the scopes the live record serves and the --owner
+    // list that keeps them on re-join, so adding a scope never silently drops
+    // the ones the node already advertised.
+    expect(err.fix).toContain('serving owners acme');
+    expect(err.fix).toContain('phm node join --node laptop --owner acme,<new-scope>');
   });
   it('beat and pull under a replaced session name the live one', () => {
     const f = fixture();
