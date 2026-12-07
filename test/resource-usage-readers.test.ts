@@ -61,6 +61,15 @@ describe('capacity snapshot rail source', () => {
     const partial = { ...good, windows: [...good.windows, { ...good.windows[0]!, id: 'codex_codex_secondary', usedPercent: null }] };
     expect(await capacitySource('codex-personal', { personal: 'codex-personal' }, () => snapshot(partial)).read(NOW)).toMatchObject({ used: 25 });
   });
+  it('caps a provider deadline at the observation age boundary', async () => {
+    const good = { ...seat('personal', 'codex'), staleAfter: reset };
+    const observationDeadline = Date.parse(good.observedAt!) + 15 * 60_000;
+    const source = capacitySource('codex-personal', { personal: 'codex-personal' }, () => snapshot(good));
+    expect(await source.read(observationDeadline - 1)).toMatchObject({
+      stale_after: new Date(observationDeadline).toISOString(),
+    });
+    expect(await source.read(observationDeadline)).toBeNull();
+  });
   it('does not replace a fresh direct Claude reading with the snapshot', async () => {
     const sources = defaultResourceLiveSources({ runsDir: scratch(), readCapacity: () => snapshot(seat('max', 'claude')),
       readClaudeQuota: async () => ({ v: 1, observedAt, reason: 'ok', fresh: true, windows: [{ id: 'seven_day', usedPct: 71, resetAt: reset }] }) });
