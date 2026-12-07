@@ -293,6 +293,21 @@ describe('conversations from messages', () => {
     expect(filterConversations(list, { topic: 'deploy', agent: 'grok' })).toEqual([]);
   });
 
+  it('topic matches the stored member topic and does not re-parse the projected to label', () => {
+    const list = buildConversations([
+      // The bus read stored the topic it parsed off the raw envelope. The
+      // projected to name no longer parses, and the filter still keeps the thread.
+      say('a', 'leader', 'dev deploy', 0, { kind: 'ask', topic: 'deploy' }),
+      // A projected label that parses as a group address carries no topic
+      // field when the read could not prove one, so it stays out.
+      say('b', 'claude', 'group:dev:deploy', 1, { kind: 'status' }),
+      // The stored topic wins when the projected label parses to a different one.
+      say('c', 'grok', 'group:ops:alerts', 2, { kind: 'status', topic: 'deploy' }),
+    ], NOW);
+    expect(filterConversations(list, { topic: 'deploy' }).map(c => c.id).sort()).toEqual(['a', 'c']);
+    expect(filterConversations(list, { topic: 'alerts' })).toEqual([]);
+  });
+
   it('priority keeps whole threads where a member message carries that band', () => {
     const list = buildConversations([
       say('a', 'leader', 'claude', 0, { kind: 'ask', priority: 'P0' }),

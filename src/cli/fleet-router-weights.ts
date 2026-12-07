@@ -107,6 +107,17 @@ function evidenceSuffix(e: RouterWeightEvidence): string {
       (e.market_lanes !== null && e.market_lanes.length > 0
         ? `,lanes:${e.market_lanes.map(l => `${l.lane}:${l.jobs}`).join(',')}` : '') + ')');
   }
+  if (e.market_view_known > 0 && e.market_view !== null) {
+    const v = e.market_view;
+    const figures: string[] = [];
+    if (v.utilization_mean !== null) figures.push(`util:${v.utilization_mean}(${v.utilization_known})`);
+    if (v.empty_rate_mean !== null) figures.push(`empty_rate:${v.empty_rate_mean}(${v.empty_rate_known})`);
+    if (v.yield_rate_mean !== null) figures.push(`yield_rate:${v.yield_rate_mean}(${v.yield_rate_known})`);
+    if (v.latency_s_mean !== null) figures.push(`latency_s:${v.latency_s_mean}(${v.latency_known})`);
+    if (v.postures.length > 0) figures.push(`postures:${v.postures.map(p => `${p.posture}:${p.jobs}`).join(',')}`);
+    if (v.cost_classes.length > 0) figures.push(`cost_classes:${v.cost_classes.map(c => `${c.cost_class}:${c.jobs}`).join(',')}`);
+    parts.push(`market_view=${e.market_view_known}` + (figures.length > 0 ? `(${figures.join(',')})` : ''));
+  }
   if (e.handoff_known > 0) {
     parts.push(`handoff=${e.handoff_known}` +
       (e.handoff_triggers !== null && e.handoff_triggers.length > 0
@@ -163,6 +174,10 @@ function evidenceSuffix(e: RouterWeightEvidence): string {
     parts.push(`batch=${e.batch_members_known}` +
       `(sized:${e.batch_size_known}` +
       (e.batch_size_mean !== null ? `,size_mean:${e.batch_size_mean}` : '') + ')');
+  }
+  if (e.experiment_arms_known > 0 && e.experiment_arms !== null) {
+    parts.push(`experiment_arms=${e.experiment_arms_known}` +
+      `(${e.experiment_arms.map(a => `${a.ab ?? '-'}/${a.arm ?? '-'}:${a.jobs}`).join(',')})`);
   }
   return parts.length === 0 ? '' : ` evidence ${parts.join(' ')}`;
 }

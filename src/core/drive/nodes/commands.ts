@@ -827,9 +827,6 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
             declined: fencedBy.declined,
             ...(capsNeeded.size ? { capsNeeded: [...capsNeeded].sort() } : {}) } } : {}),
           ...(heldClaims.length ? { heldClaims } : {}) };
-        // session may hear "no job" — a stale one must rejoin first.
-        if (!nodes.sessionLive(s)) throw stale;
-        return { pulled: false };
       }
       const { claim, job } = pulled;
       return { pulled: true, job, claim: { jobId: claim.jobId, nodeId: claim.nodeId, session: claim.session,

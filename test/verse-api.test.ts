@@ -763,7 +763,7 @@ describe('GET /api/verse/sessions/:id/events (SSE)', () => {
     const { port, handle, mutate } = await boot();
     const auth = await readSseAuth(handle);
     const session = await createSession(port, mutate);
-    const secret = 'sk-abcdefghijklmnopqrstuvwxyz123456';
+    const secret = 'sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE';
     engine.emit(session.id, { type: 'error', turnId: null, message: `leaked ${secret}` });
     const out = await collectSse(
       port,

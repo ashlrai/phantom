@@ -833,7 +833,7 @@ describe('POST /api/verse/sessions/:id/context-mode', () => {
 // ---------------------------------------------------------------------------
 
 describe('POST /api/verse/sessions/:id/handoff-preview', () => {
-  const SECRET = 'sk-abcdefghijklmnopqrstuvwxyz123456';
+  const SECRET = 'sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE';
 
   async function seeded(port: number, mutate: Mutate): Promise<VerseSession> {
     const session = await create(port, mutate, { title: 'Billing migration' });
@@ -1299,7 +1299,7 @@ describe('/api/verse/memory', () => {
 
   it('flags content the sanitizer changed, and refuses a save that would write placeholders over secrets', async () => {
     const { port, read, mutate } = await boot();
-    const secret = 'sk-abcdefghijklmnopqrstuvwxyz012345';
+    const secret = 'sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE';
     const raw = `# Notes\n- scratch lives in ${tmpHome}/scratch\n- test key ${secret}\n`;
     const write = await post(port, mutate, '/api/verse/memory', { projectPath: repo, content: raw });
     expect(write.status, write.body).toBe(200);

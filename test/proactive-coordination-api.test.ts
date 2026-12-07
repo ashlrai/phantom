@@ -63,7 +63,7 @@ describe('provider-neutral local coordination API', () => {
     const profile = await profiles.create({ identity: { provider: 'arbitrary', accountId: 'a', agentId: 'one' }, displayName: 'One' });
     const input = { tenantId: 'tenant', projectBindingId: 'project', taskKey: 'task', goal: 'A goal', acceptance: ['A check'], capabilityIds: [], profileId: profile.id };
     expect((await request({ ...input, evidence: [{ excerpt: 'Imported client context' }] }, { path: `${PROACTIVE_COORDINATION_PATH}/packet` })).status).toBe(400);
-    expect((await request({ ...input, goal: 'token=sk-abcdefghijklmnopqrstuv1234567890' }, { path: `${PROACTIVE_COORDINATION_PATH}/packet` })).status).toBe(400);
+    expect((await request({ ...input, goal: 'token=sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE' }, { path: `${PROACTIVE_COORDINATION_PATH}/packet` })).status).toBe(400);
     expect((await request({ ...input, deadline: '2020-01-01T00:00:00Z' }, { path: `${PROACTIVE_COORDINATION_PATH}/packet` })).status).toBe(400);
     expect((await request({ kind: 'create', commandId: 'substitute', expectedRevision: 0,
       task: { tenantId: input.tenantId, projectBindingId: input.projectBindingId, taskKey: input.taskKey,
