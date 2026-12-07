@@ -18,6 +18,7 @@ import { fixedOwnerRunsDir } from '../comms/owner-channel.js';
 import { markLinkedInAnswered } from '../comms/linkedin-drop.js';
 import { readUnifiedInbox, type UnifiedInbox, type UnifiedInboxOptions } from '../comms/unified-inbox.js';
 import { parseUnifiedInboxQuery, UNIFIED_INBOX_QUERY_PARAMS } from '../comms/unified-inbox-query.js';
+import '../comms/unified-inbox-apps-recovery.js';
 
 export const VERSE_COMMS_INBOX_PATH = '/api/verse/comms/inbox';
 const SCHEMA = 'comms.unified-inbox.v1';

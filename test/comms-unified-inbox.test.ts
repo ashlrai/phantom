@@ -17,6 +17,7 @@ import { acquireCoordination, setWorkStatus } from '../src/core/agents/claim-sto
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
 import { readUnifiedInbox, UNIFIED_INBOX_KINDS, UNIFIED_INBOX_MAX_ITEMS, UNIFIED_INBOX_SOURCES, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type NodePoolJobRow, type NodePoolSourceRead, type OrchestrationJournalRead, type OrchestrationSourceRead, type QueueDefectsRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions, type CosDeliveryPending, type CosDeliveryPendingRead, type AutofixIncidentPending, type AutofixIncidentsSourceRead} from '../src/core/comms/unified-inbox.js';
+import '../src/core/comms/unified-inbox-apps-recovery.js';
 import { readUnifiedInboxView } from '../src/web-ui/routes/verse/fleet-inbox/unified-inbox-model.js';
 import type { NeedsYouItem } from '../src/core/verse/workbench-types.js';
 import { writeSubagentRecord } from '../src/core/subagent/spawn.js';
