@@ -8,12 +8,13 @@
  *                    market resolves for it — requirements preferred_lane, or the row's
  *                    router-queue.md envelope when the spec names none, else the lane
  *                    column. Parked rows are held out of launch. Lane-open rows are
- *                    shared supply any pool may take: they count toward every pool's
- *                    hours of work and are reported once as `open_rows`. Rows the
+ *                    shared supply for the pools that accept open work — never the
+ *                    local lanes, which run explicitly hinted jobs only — and are
+ *                    reported once as `open_rows`. Rows the
  *                    market would reject are reported as `invalid_rows` and never
  *                    counted as supply;
  *   starts per hour  LAUNCH lines of dispatch-events.log over the last 6 hours.
- * "Hours of work queued" = (hinted ready jobs + lane-open rows) / starts per hour: the
+ * "Hours of work queued" = (hinted ready jobs + lane-open rows a pool may take) / starts per hour: the
  * work this pool could take at its recent start rate. A source that cannot be read is
  * null and shown as unknown, never as zero. Ready jobs whose resolved lane hint names
  * no pool row are counted under `ready_unpooled` with the lane names under
@@ -29,7 +30,7 @@ import { defaultRunsDir } from './landed-closes-read.js';
 import type { PoolRow, PoolsViewV1 } from './pools-view.js';
 import { readReadyText } from './ready-row-edit.js';
 import { readSource } from './runs-parked-queue.js';
-import { parseReadyMarketRows } from './unfed-market.js';
+import { LOCAL_LANES, parseReadyMarketRows } from './unfed-market.js';
 
 export const QUEUE_SUPPLY_SCHEMA = 'queue.supply.v1';
 /** How far back launches are counted to get a pool's starts per hour. */
@@ -56,7 +57,7 @@ export interface SupplyRow {
   ready: number | null;
   /** Launches per hour over the last 6 hours; null when the launch log could not be read. */
   starts_per_hour: number | null;
-  /** Work this pool could take at its recent start rate: (ready + lane-open rows) / starts_per_hour. 0 when nothing can run here; null when either input is unknown or nothing has started lately. */
+  /** Work this pool could take at its recent start rate: (ready + lane-open rows, none for a local lane) / starts_per_hour. 0 when nothing can run here; null when either input is unknown or nothing has started lately. */
   hours_queued: number | null;
   /** Hours the usage left would last at the current burn (capped at the reset): the time it sits idle with no work; null when the burn or a bound is unknown — never the bare time to reset. */
   idle_hours: number | null;
@@ -81,7 +82,7 @@ export interface QueueSupplyV1 {
   ready_unpooled: number | null;
   /** The distinct unmatched lane hints, sorted; empty when none or when the queue could not be read. */
   unpooled_lanes: string[];
-  /** Lane-open ready jobs: shared supply the market may place on any pool. The same jobs count toward every pool's hours of work and are reported once here, never inside a pool's `ready`. Null when the queue could not be read. */
+  /** Lane-open ready jobs: shared supply the market may place on any pool that accepts open work — never the local lanes. The same jobs count toward each accepting pool's hours of work and are reported once here, never inside a pool's `ready`. Null when the queue could not be read. */
   open_rows: number | null;
   /** Ready rows the market would reject before launch (bad job id, tier or spec): dead work, never counted as supply. Null when the queue could not be read. */
   invalid_rows: number | null;
@@ -93,7 +94,7 @@ export interface QueueSupplyInput {
   view: Pick<PoolsViewV1, 'pools' | 'generatedAt'>;
   /** Ready jobs per lane the market resolves; null when ready.tsv could not be read. Keys may name lanes with no pool row — they surface under `ready_unpooled`, never inside a pool's `ready`. */
   readyByLane: Readonly<Record<string, number>> | null;
-  /** Lane-open ready jobs (shared supply any pool may take). Omitted counts as 0 when the queue was read, and as unknown when `readyByLane` is null. */
+  /** Lane-open ready jobs (shared supply the market may place on any pool that accepts open work). Omitted counts as 0 when the queue was read, and as unknown when `readyByLane` is null. */
   openRows?: number | null;
   /** Ready rows the market would reject. Same unknown rule as `openRows`. */
   invalidRows?: number | null;
@@ -126,9 +127,12 @@ const atRisk = (row: PoolRow): boolean => row.wasteRisk === 'high' || row.wasteR
 function rowFor(pool: PoolRow, input: QueueSupplyInput, nowMs: number, windowH: number): SupplyRow {
   const label = poolLabel(pool.id);
   const ready = input.readyByLane === null ? null : input.readyByLane[pool.id] ?? 0;
-  // Lane-open rows are shared supply: the market may place them on any pool,
-  // so each pool's available work is its hinted rows plus all of them.
-  const open = ready === null ? 0 : input.openRows ?? 0;
+  // Lane-open rows are shared supply, but only for pools that accept open
+  // work: the market requires an explicit hint for the local lanes
+  // (codex-local, omlx — local_execution_required), so a local pool's
+  // available work is its hinted rows alone — the same exclusion
+  // lane-starved, lane-supply and the other open-supply readers apply.
+  const open = ready === null || LOCAL_LANES.has(pool.id) ? 0 : input.openRows ?? 0;
   const available = ready === null ? null : ready + open;
   const launchCount = input.startsByLane === null ? null : input.startsByLane[pool.id] ?? 0;
   const starts = launchCount === null ? null : launchCount / windowH;
@@ -191,7 +195,7 @@ export function buildQueueSupply(input: QueueSupplyInput): QueueSupplyV1 {
   const openRows = queueKnown ? input.openRows ?? 0 : null;
   const invalidRows = queueKnown ? input.invalidRows ?? 0 : null;
   const gaps = [
-    'Each job ID is counted at most once, using the first valid dispatcher row. Its lane comes from preferred_lane in the row\'s spec or router-queue.md envelope, or from the lane column when neither applies. Lane-open jobs are shared supply: they count toward every pool\'s hours of work and are reported once as open_rows. Rows the market would reject are reported as invalid_rows and never count as supply.',
+    'Each job ID is counted at most once, using the first valid dispatcher row. Its lane comes from preferred_lane in the row\'s spec or router-queue.md envelope, or from the lane column when neither applies. Lane-open jobs are shared supply: they count toward the hours of work of every pool that accepts open work — never a local lane — and are reported once as open_rows. Rows the market would reject are reported as invalid_rows and never count as supply.',
     `Starts per hour is the last ${windowH} hours of launches, so a pool that has not launched lately shows its hours of work as unknown.`,
   ];
   if (invalidRows !== null && invalidRows > 0) {
@@ -242,7 +246,7 @@ export function supplyLowLine(data: QueueSupplyV1): string | null {
   const low = data.pools.filter(row => row.supply_low);
   if (low.length === 0) return null;
   const part = (row: SupplyRow): string => {
-    const available = (row.ready ?? 0) + (data.open_rows ?? 0);
+    const available = (row.ready ?? 0) + (LOCAL_LANES.has(row.id) ? 0 : data.open_rows ?? 0);
     const queued = available === 0 ? '0 queued' : `${available} queued, about ${span(row.hours_queued ?? 0)} of work`;
     return `${row.label} (${queued}, ${Math.round(row.left_pct ?? 0)}% left)`;
   };
@@ -296,7 +300,7 @@ async function readStarts(path: string, nowMs: number): Promise<Record<string, n
 export interface ReadySupplyCounts {
   /** Resolved lane hint → ready jobs the market routes there. Each job is counted once. */
   byLane: Record<string, number>;
-  /** Lane-open jobs: shared supply the market may place on any pool. */
+  /** Lane-open jobs: shared supply the market may place on any pool that accepts open work. */
   openRows: number;
   /** Rows the market would reject before launch (bad job id, tier or spec): dead work, never counted as supply. */
   invalidRows: number;
@@ -307,8 +311,9 @@ export interface ReadySupplyCounts {
  * preferred_lane — or its router-queue.md envelope for a spec-less row —
  * wins over the lane column. The first valid dispatcher row for a job id
  * decides the hint, including when that hint is lane-open. A later copy
- * adds nothing. An open (null) hint is shared supply. A row the market
- * would reject is dead work, never supply. Status-first ready.tsv rows
+ * adds nothing. An open (null) hint is shared supply — the market places
+ * it only on lanes that accept open work, never a local lane. A row the
+ * market would reject is dead work, never supply. Status-first ready.tsv rows
  * (`READY job lane tier repo prompt`) are not dispatcher jobs —
  * dispatchd's ok-check needs the repo in cell 2 — so they are dropped
  * before the market-row parse, which would otherwise misread their cells

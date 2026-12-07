@@ -31,7 +31,7 @@ export interface LaneStarveReport {
   schema: typeof FLEET_LANE_STARVE_SCHEMA;
   readOnly: true;
   filler_hold: boolean;
-  /** Lane-open ready rows any lane may take; null when ready.tsv is absent. */
+  /** Lane-open ready rows any lane that accepts open work may take; null when ready.tsv is absent. */
   open_rows: number | null;
   /** Market-evaluated ready rows carrying the dispatcher's .diskguard mark; null when queue/run cannot be listed. */
   disk_guarded_rows: number | null;

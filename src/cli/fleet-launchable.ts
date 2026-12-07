@@ -11,7 +11,8 @@ const MAX_BYTES = 8 * 1024 * 1024;
 const ROUTER_QUEUE_MAX_BYTES = 32 * 1024 * 1024;
 const USAGE = `Usage: ashlr fleet launchable [--json]
 Count ready jobs that can start per lane and compare them with free slots.
-Lane-open ready rows are shared supply any lane may take. Reads
+Lane-open ready rows are shared supply for the lanes that accept open
+work — never the local lanes, which need an explicit hint. Reads
 ~/.ashlr-runs/queue (override with ASHLR_RUNS_DIR). When the work-market
 inputs (queue/slots.json, models.json, queue/budget-overrides.json,
 queue/adaptive.json, HOLD) are readable, each lane replays its surviving
@@ -131,7 +132,7 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   }));
   else {
     console.log(rows.map(l => laneText(l)).join('\n') || 'No lanes.');
-    if (openRows > 0) console.log(`${openRows} lane-open row(s) can start on any lane.`);
+    if (openRows > 0) console.log(`${openRows} lane-open row(s) can start on any lane that accepts open work.`);
     if (plan.statusFresh === false) {
       console.log(plan.statusAsOf === null
         ? 'Status snapshot age unknown: status.json has no readable last_tick; counts above are the last published state.'

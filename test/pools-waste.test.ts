@@ -66,6 +66,14 @@ describe('buildPoolsWaste', () => {
     expect(data.top!.fix).toContain('30 jobs queued');
   });
 
+  it('does not count lane-open rows as work a local pool could take', () => {
+    // omlx runs explicitly hinted jobs only (local_execution_required): the
+    // 30 lane-open rows cannot reach it, so the fix is more hinted work —
+    // not "check the lane" for supply it can never launch.
+    const data = check([lane('omlx', { usedPct: 40, burnPctPerHour: 6 })], {}, {}, 30);
+    expect(data.top).toMatchObject({ pool: 'omlx', fix_kind: 'add-work', fix: 'queue more work for Omlx' });
+  });
+
   it('raises no alert for a healthy pool', () => {
     const data = check([lane('claude', { usedPct: 70, burnPctPerHour: 5 })], { claude: 4 });
     expect(data).toMatchObject({ alerts: [], top: null, ok: ['claude'], unknown: [] });

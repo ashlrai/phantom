@@ -260,7 +260,21 @@ describe('fleet launchable', () => {
       { lane: 'beta', free: 1, launchable: 1 },
     ] });
     expect(await cmdFleetLaunchable([])).toBe(1);
-    expect(log.mock.calls.map((call: unknown[]) => String(call[0])).join('\n')).toContain('1 lane-open row(s) can start on any lane.');
+    expect(log.mock.calls.map((call: unknown[]) => String(call[0])).join('\n')).toContain('1 lane-open row(s) can start on any lane that accepts open work.');
+  });
+  it('never credits lane-open supply to a local lane, measured or not', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    status({ claude: { target: 1, running: 0 }, 'codex-local': { target: 1, running: 0 } });
+    writeFileSync(join(queue, 'ready.tsv'), row('RQ-OPEN', '', prompt));
+    // No slots.json: the market is unmeasured, but the explicit-hint rule for
+    // local lanes is static — the one open row can only fill claude's slot,
+    // so codex-local's free slot is under-supplied.
+    expect(await cmdFleetLaunchable(['--json'])).toBe(1);
+    expect(report()).toMatchObject({ openRows: 1, lanes: [
+      { lane: 'claude', free: 1, launchable: 0, openSupply: null },
+      { lane: 'codex-local', free: 1, launchable: 0, openSupply: null },
+    ] });
   });
   it('counts free slots against the shed launch target', async () => {
     status({ shed: { target: 4, running: 3, effective_target: 3 }, room: { target: 4, running: 2, effective_target: 3 } });

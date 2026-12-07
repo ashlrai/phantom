@@ -872,8 +872,9 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
 
   // ── 1. ready.tsv — queue depth (+ live/merge fallback evidence) ──────────
   let queueRows: FleetLaneQueueRow[] = [];
-  // Lane-open READY rows: open market supply any lane may claim. Null until
-  // ready.tsv parses — an unread queue cannot say whether open work waits.
+  // Lane-open READY rows: open market supply any lane that accepts open work
+  // may claim. Null until ready.tsv parses — an unread queue cannot say
+  // whether open work waits.
   let openQueueRows: number | null = null;
   try {
     const text = await readBounded(join(queueDir, 'ready.tsv'), MAX_QUEUE_FILE_BYTES);
