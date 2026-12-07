@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getLaneModelSnapshot, parseModelsJson, resolveLaneModel } from '../src/core/fleet/lane-models.js';
 import { cmdFleetLaneModels, formatLaneModels } from '../src/cli/fleet-lane-models.js';
+import { cmdFleet } from '../src/cli/fleet-entry.js';
 
 let dir: string;
 beforeEach(async () => {
@@ -92,5 +93,25 @@ it('cli emits --json and a table through --runs-dir, refusing bad options', asyn
     expect(logs[0]).toContain('gpt-5.4-codex');
     expect(logs[0]).toContain('MISMATCH');
     expect(await Promise.all([cmdFleetLaneModels(['--bogus']), cmdFleetLaneModels(['--runs-dir', 'relative/path'])])).toEqual([2, 2]);
+  } finally { console.log = log; process.stderr.write = err; }
+});
+
+it('fleet lane-models dispatches through the fleet entry to the module', async () => {
+  // Regression: a FLEET_VERB_OPTIONS entry used to shadow the convention
+  // loader while the switch had no case, so `fleet lane-models` answered
+  // "unknown fleet subcommand". Drive the real entry, not the module direct.
+  await seed(MODELS, [launch('codex-local', 'gpt-5.3-codex', 'frontier')]);
+  const logs: string[] = [];
+  const [log, err] = [console.log, process.stderr.write];
+  console.log = (msg?: unknown) => { logs.push(String(msg)); };
+  process.stderr.write = (() => true) as typeof process.stderr.write;
+  try {
+    expect(await cmdFleet(['lane-models', '--json', '--runs-dir', dir])).toBe(0);
+    const snap = JSON.parse(logs.pop()!);
+    expect(snap.schema).toBe('fleet.lane-models.v1');
+    expect(snap.lanes.find((l: { lane: string }) => l.lane === 'codex-local').mismatch).toBe(true);
+    logs.length = 0;
+    expect(await cmdFleet(['lane-models', '--help'])).toBe(0);
+    expect(logs[0]).toContain('usage: ashlr fleet lane-models');
   } finally { console.log = log; process.stderr.write = err; }
 });
