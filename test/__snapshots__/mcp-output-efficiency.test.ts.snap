@@ -507,6 +507,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "append",
     },
     {
+      "name": "ashlr_comms_health",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_forum",
       "safety": "read",
     },
@@ -4029,6 +4033,7 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_comms_notify_route",
+    "name": "ashlr_comms_health",
   },
   {
     "inputSchema": {

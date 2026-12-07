@@ -1168,6 +1168,9 @@ export function agentDocsText(): string {
   lines.push('read-only, status/type/kind/id/since/before/contains/limit');
   lines.push('filters, missing stays a verified-empty ledger and');
   lines.push('unavailable stays unavailable — never an invented list.');
+  lines.push('Comms health: ashlr_comms_health — the comms transport health');
+  lines.push('read (`phm comms health`/`fleet_comms_health`) over MCP; read-only,');
+  lines.push('no arguments, token presence only, unknown stays unknown.');
   lines.push('Wiki tools (commit-pinned repo knowledge, read-only): phm_wiki_map reads a');
   lines.push('source map for one enrolled repo, phm_wiki_ecosystem reads relationships across');
   lines.push('the signed repository scope, and phm_wiki_brain reads system-map evidence and');
