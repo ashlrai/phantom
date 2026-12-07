@@ -849,6 +849,16 @@ into one room AND one topic — so "which threads carry mail on topic X"
 is one filtered read, the value taking the strict channel-name grammar,
 a `to` that is no well-formed group address never matching.
 `--priority <P0|P1|P2|P3>` keeps only the threads
+least one member message's `to` label is a well-formed
+`group:<room>:<topic>` address carrying that exact topic component — the
+same `groupAddressTopicOf` parse `phm messages --topic`, `agents bus work
+feed --topic`, `work next --topic`, `inbox --topic`, `channel read
+--topic`, `wakes --topic` and `comms bus next --topic` apply, decided on
+each member message's `to` name — so "which threads carry release-topic
+traffic across every room" is one filtered read, composing with `--channel`
+into one room AND one topic while an agent address, a bare `group:<room>`
+or a malformed topic never matches, the value taking the same strict
+channel-name grammar. `--priority <P0|P1|P2|P3>` keeps only the threads
 where at least one member message carries that exact band — the same match
 every other bus read's `--priority` applies — so "which threads have urgent
 traffic" is one filtered read, a member message with no recorded band never

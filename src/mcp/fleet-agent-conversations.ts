@@ -64,6 +64,7 @@ export interface FleetAgentConversationsArgs {
   /** Keep only threads where at least one member message is addressed to `group:<channel>:*` — the shared `--channel` rule. */
   channel?: string;
   /** Keep only threads where at least one member message is addressed to a well-formed `group:<room>:<topic>` label carrying this exact topic component — the shared `--topic` rule. */
+  /** Keep only threads where at least one member message's `to` label parses to this exact topic through the shared `groupAddressTopicOf` — the shared `--topic` rule. */
   topic?: string;
   /** Keep only threads where at least one member message carries this exact P0..P3 band — the shared `--priority` rule. */
   priority?: BusPriority;
