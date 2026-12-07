@@ -1829,7 +1829,18 @@ window every bus read applies, and `--contains` searches the rendered
 row fields — job id, owner, provider, repo, status and each claim key —
 under the shared bus rule, so a match is always visible in the row it
 selects. Every field is structured — no free-text detail ever leaves the
-store — so a secret-shaped value is unfindable by construction. `--limit`
+store — so a secret-shaped value is unfindable by construction. Each
+shown row also joins the live coordination holds over its declared claim
+keys — `held`/`heldKeys`/`freeKeys` and a `holders` list naming each
+blocking claim's owner, lease deadline and origin, capped per row with
+`holdersTruncated` marking the cut — the same `busWorkFeedClaimOverlapIndex`
+verdict `work mine`'s statuses section and the feed's `--claims` join
+compute over the same `listCoordination` read, coverage always complete
+because the coordination table lists every claim row. A job the feed no
+longer projects therefore answers "who holds its claims" in the one read
+that still lists it — `claim list --job` cannot resolve a feed-forgotten
+job's scope, so this join is the only surface that pairs a registry row's
+last status with its live claim state. `--limit`
 pages the filtered list (1–512, the registry's own row bound so a page
 can cover the whole table) and reports `matched`/`omitted` honestly, and
 `--frame <cli>` prints the same rows as one bounded block under BEGIN/END

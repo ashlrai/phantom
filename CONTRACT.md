@@ -4585,7 +4585,19 @@ prints it.
 `work.status` post writes through `setWorkStatus`, one row per job id
 (`WorkStatusView` `{jobId, owner, provider, repo, claimKeys, status,
 updatedAt}`) that survives feed retention, so the last recorded status of
-a job the feed no longer shows still answers. It returns the rows sorted
+a job the feed no longer shows still answers. Each returned row is a
+`BusWorkStatusRow` — the registry fields plus live claim coverage: `held`
+(true when a declared key has a live coordination hold), `heldKeys` and
+`freeKeys` (the `claimKeys` partition in declaration order) and `holders`
+(each blocking claim's `claimKey`, `owner`, `leaseUntil` and `origin`,
+capped at `BUS_WORK_STATUS_HOLDERS_MAX` per row with `holdersTruncated`
+marking the cut) — the same `busWorkFeedClaimOverlapIndex` verdict
+`work mine`'s statuses section and the feed's `--claims` join compute
+over the same `listCoordination` read, coverage always complete because
+the coordination table lists every claim row. A job the feed no longer
+projects therefore answers "who holds its claims" in the one read that
+still lists it — `claim list --job` cannot resolve a feed-forgotten
+job's scope. It returns the rows sorted
 newest `updatedAt` first (job id breaking ties) with `source` of
 `missing` (verified empty), `available` or `unavailable` (statuses
 unknown, not absent), plus `asOf`. A malformed `job`, `owner`,
@@ -4615,7 +4627,8 @@ page), the same honest-truncation pair `claim list --limit` reports;
 `phm agents bus work statuses [--job] [--owner] [--exclude-owner]
 [--status] [--repo] [--since] [--before] [--contains] [--limit] [--frame
 <cli>]` prints it — one line per row (`jobId status=… owner=… provider=…
-repo=… updated=<iso> keys=…`) plus the `statuses=… source=… as-of=…`
+repo=… updated=<iso> keys=… held=… free=… heldkeys=… holders=…`) plus the
+`statuses=… source=… as-of=…`
 summary — exit 0 ok, 2 invalid, 1 unavailable; `--frame` renders the same
 lines as one bounded block under BEGIN/END UNTRUSTED AGENT BUS WORK
 STATUSES markers, carried as `framed` beside the JSON result.

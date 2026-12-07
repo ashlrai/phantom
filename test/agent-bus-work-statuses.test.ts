@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { listBusWorkStatuses } from '../src/core/agents/bus-statuses.js';
-import { setWorkStatus } from '../src/core/agents/claim-store.js';
+import { acquireCoordination, setWorkStatus } from '../src/core/agents/claim-store.js';
 import { registerAgentIdentity, stableAgentId } from '../src/core/agents/bus-identity.js';
 import { runAgentsBusUnified } from '../src/cli/agents-bus-unified.js';
 
@@ -140,6 +140,25 @@ describe('listBusWorkStatuses', () => {
     expect(listBusWorkStatuses({ root, now: NOW, limit: 513 })).toMatchObject({ status: 'invalid' });
   });
 
+  it('joins live coordination holds over each row\'s declared claim keys', () => {
+    const root = tempDir('bus-statuses-');
+    status(root, 'RQ-HELD', { claimKeys: ['queue:RQ-HELD', 'repo:free/repo'], updatedAt: NOW });
+    status(root, 'RQ-FREE', { claimKeys: ['queue:RQ-FREE'], updatedAt: NOW - 1_000 });
+    // A live claim on one declared key blocks it; the sibling stays free.
+    expect(acquireCoordination({ root, origin: 'message', key: 'queue:RQ-HELD', owner: 'other-seat',
+      sourceId: 'env-1', leaseMs: 60_000, leaseUntil: NOW + 60_000, now: NOW }).status).toBe('acquired');
+    const listed = listBusWorkStatuses({ root, now: NOW });
+    if (listed.status !== 'ok') throw new Error('expected ok');
+    const held = listed.statuses.find(row => row.jobId === 'RQ-HELD');
+    expect(held).toMatchObject({ held: true, heldKeys: ['queue:RQ-HELD'], freeKeys: ['repo:free/repo'],
+      holdersTruncated: false });
+    expect(held?.holders).toEqual([{ claimKey: 'queue:RQ-HELD', owner: 'other-seat',
+      leaseUntil: NOW + 60_000, origin: 'message' }]);
+    const free = listed.statuses.find(row => row.jobId === 'RQ-FREE');
+    expect(free).toMatchObject({ held: false, heldKeys: [], freeKeys: ['queue:RQ-FREE'],
+      holders: [], holdersTruncated: false });
+  });
+
   it('keeps an unreadable table unavailable rather than zero', () => {
     const root = tempDir('bus-statuses-');
     status(root, 'RQ-1');
@@ -196,5 +215,17 @@ describe('agents bus work statuses', () => {
     expect(await cli(['work', 'statuses', '--limit', '513'])).toMatchObject({ code: 2 });
     expect(await cli(['work', 'statuses', '--frame', 'bogus-cli'])).toMatchObject({ code: 2 });
     expect(await cli(['work', 'statuses', 'extra-positional'])).toMatchObject({ code: 2 });
+  });
+
+  it('renders live claim coverage on the human line', async () => {
+    status(root, 'RQ-HELD', { claimKeys: ['queue:RQ-HELD', 'repo:free/repo'], status: 'running', updatedAt: NOW });
+    expect(acquireCoordination({ root, origin: 'message', key: 'queue:RQ-HELD', owner: 'other-seat',
+      sourceId: 'env-1', leaseMs: 60_000, leaseUntil: NOW + 60_000, now: NOW }).status).toBe('acquired');
+    const human = await cli(['work', 'statuses', '--job', 'RQ-HELD'], {}, false);
+    expect(human.code).toBe(0);
+    expect(human.text).toContain('held=yes');
+    expect(human.text).toContain('free=repo:free/repo');
+    expect(human.text).toContain('heldkeys=queue:RQ-HELD');
+    expect(human.text).toContain('holders=queue:RQ-HELD>other-seat@');
   });
 });

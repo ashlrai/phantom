@@ -161,9 +161,10 @@ describe('ashlr_agent_bus_work_statuses read', () => {
     expect(page.statuses.map(row => row.jobId)).toEqual(['RQ-NEW', 'RQ-MID', 'RQ-OLD', 'RQ-DONE']);
     expect(page.statuses[0]).toMatchObject({ jobId: 'RQ-NEW', owner: 'dot-main', provider: 'devin',
       repo: 'ashlrai/phantom', status: 'running', updatedAt: NOW, claimKeys: ['queue:RQ-NEW'] });
-    // Every registry field is structured — the free-text status detail never leaves the store.
+    // Every registry and hold-join field is structured — the free-text status detail never leaves the store.
     expect(Object.keys(page.statuses[0]!).sort())
-      .toEqual(['claimKeys', 'jobId', 'owner', 'provider', 'repo', 'status', 'updatedAt']);
+      .toEqual(['claimKeys', 'freeKeys', 'held', 'heldKeys', 'holders', 'holdersTruncated',
+        'jobId', 'owner', 'provider', 'repo', 'status', 'updatedAt']);
   });
 
   it('keeps one row per job id — a reposted status upserts the recorded row', async () => {

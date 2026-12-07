@@ -10,16 +10,23 @@
  * listing the rows themselves. Every field is structured — job id, owner
  * label, provider, repo slug, claim keys, a `WORK_STATUSES` member and an
  * epoch-ms stamp — so a `--contains` match is always visible in the row
- * it selects and no free-text detail ever leaves the store. Rows sort
+ * it selects and no free-text detail ever leaves the store. Each shown
+ * row also joins the live coordination holds over its declared claim
+ * keys — the same `busWorkFeedClaimOverlapIndex` verdict `work mine`'s
+ * statuses section and the feed's `--claims` join apply — so a
+ * feed-forgotten job's last status answers "who holds its claims" in the
+ * one read that still lists it, coverage always complete because the
+ * same `listCoordination` call that produced the rows lists every claim.
+ * Rows sort
  * newest `updatedAt` first (job id breaks ties), the recency order a
  * status registry read wants; `source` keeps the store state honest —
  * `missing` is a verified-empty table, `unavailable` means statuses are
  * unknown, not absent.
  */
-import { COORDINATION_STATUS_MAX_ROWS, listCoordination, type WorkStatusView } from './claim-store.js';
+import { COORDINATION_STATUS_MAX_ROWS, listCoordination, type CoordinationOrigin, type WorkStatusView } from './claim-store.js';
 import { readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
 import { busReadContains, busReadContainsMatch } from './bus-unified.js';
-import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
+import { busWorkFeedClaimOverlapIndex, busWorkFeedRepoKey } from './bus-work-feed-read.js';
 import { WORK_STATUSES } from './bus-v2-schema.js';
 
 export interface BusWorkStatusesOptions {
@@ -85,6 +92,38 @@ export interface BusWorkStatusesOptions {
 /** The statuses registry's own row bound — a page can cover the whole table. */
 export const BUS_WORK_STATUSES_LIMIT_MAX = COORDINATION_STATUS_MAX_ROWS;
 
+/** One live coordination hold blocking a status row's declared claim key — who holds it and until when, never fencing tokens or lease source ids. */
+export interface BusWorkStatusHold {
+  /** The status row's declared claim key the hold blocks — the same key `claimKeys` carries. */
+  claimKey: string;
+  /** Owner label of the blocking claim — a coordination name, never a resolved identity. */
+  owner: string;
+  /** Epoch-ms lease deadline the hold runs until. */
+  leaseUntil: number;
+  /** Claim origin class — `resource`, `message`, `team`, `board` or `queue`, the same union the coordination view reports. */
+  origin: CoordinationOrigin | 'queue';
+}
+
+/**
+ * A registry row plus its live claim coverage — the same join `agents bus
+ * work mine`'s statuses section computes over the same coordination read,
+ * so the standalone list and the digest can never disagree on which of a
+ * job's declared keys are held. `held` is true when a declared key has a
+ * live hold; `heldKeys`/`freeKeys` partition `claimKeys` in declaration
+ * order; `holders` names each blocking claim capped at
+ * `BUS_WORK_STATUS_HOLDERS_MAX` per row and `holdersTruncated` marks the
+ * cut. Hold coverage is always complete here — a statuses row exists only
+ * when the coordination read is `available`, which lists every claim row —
+ * so the tri-state the feed sections report never applies.
+ */
+export interface BusWorkStatusRow extends WorkStatusView {
+  held: boolean;
+  heldKeys: string[];
+  freeKeys: string[];
+  holders: BusWorkStatusHold[];
+  holdersTruncated: boolean;
+}
+
 /** How an `owner`/`excludeOwner` filter resolved, so a label match is never mistaken for identity proof. */
 export interface BusWorkStatusesOwnerMatch {
   /** The routing ref exactly as passed. */
@@ -96,7 +135,7 @@ export interface BusWorkStatusesOwnerMatch {
 }
 
 export type BusWorkStatusesResult =
-  | { status: 'ok'; source: 'missing' | 'available'; statuses: WorkStatusView[]; asOf: string;
+  | { status: 'ok'; source: 'missing' | 'available'; statuses: BusWorkStatusRow[]; asOf: string;
       owner?: BusWorkStatusesOwnerMatch; excludeOwner?: BusWorkStatusesOwnerMatch;
       /** Rows the filters kept before a `limit` page — present only when `limit` was given. */
       matched?: number;
@@ -107,6 +146,8 @@ export type BusWorkStatusesResult =
 const OWNER_LABEL = /^[\x21-\x7e]{1,256}$/;
 /** The printable routing-label bound job ids share — the feed `--job` grammar: 1-128 chars. */
 const JOB_LABEL = /^[\x21-\x7e]{1,128}$/;
+/** Live hold entries one status row shows before `holdersTruncated` marks the cut — the same per-row cap `work mine`'s statuses section applies. */
+const BUS_WORK_STATUS_HOLDERS_MAX = 20;
 
 /** The status-row fields `contains` searches: the row's own rendered text, never a field the list hides. */
 function busWorkStatusRowContains(row: WorkStatusView, needle: string): boolean {
@@ -187,7 +228,33 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
   // honest-truncation pair `claim list --limit` reports.
   const page = limit === undefined ? { statuses: rows } :
     { statuses: rows.slice(0, limit), matched: rows.length, omitted: rows.length - Math.min(limit, rows.length) };
-  return { status: 'ok', source: listed.source, statuses: page.statuses, asOf,
+  // Every shown row joins the live coordination holds over its declared
+  // claim keys — the same `busWorkFeedClaimOverlapIndex` verdict
+  // `work mine`'s statuses section and the feed's `--claims` join apply,
+  // over the same `listCoordination` read that produced the rows, so the
+  // standalone list and the digest can never disagree on which keys are
+  // held. Coverage is complete whenever the read is `available`: the
+  // coordination table lists every claim row, so `heldKeys`/`freeKeys`
+  // are exact and only the per-row holder detail list is capped.
+  const blockingRows = busWorkFeedClaimOverlapIndex(listed.claims.filter(row => row.live));
+  const statuses: BusWorkStatusRow[] = page.statuses.map(row => {
+    const heldKeys: string[] = [];
+    const freeKeys: string[] = [];
+    for (const key of row.claimKeys) {
+      (blockingRows(key).length === 0 ? freeKeys : heldKeys).push(key);
+    }
+    const holders: BusWorkStatusHold[] = [];
+    let holdersTruncated = false;
+    for (const key of heldKeys) {
+      for (const claim of blockingRows(key)) {
+        if (holders.length >= BUS_WORK_STATUS_HOLDERS_MAX) { holdersTruncated = true; break; }
+        holders.push({ claimKey: key, owner: claim.owner, leaseUntil: claim.leaseUntil, origin: claim.origin });
+      }
+      if (holdersTruncated) break;
+    }
+    return { ...row, held: heldKeys.length > 0, heldKeys, freeKeys, holders, holdersTruncated };
+  });
+  return { status: 'ok', source: listed.source, statuses, asOf,
     ...(page.matched === undefined ? {} : { matched: page.matched, omitted: page.omitted }),
     ...(ownerMatch === undefined ? {} : { owner: ownerMatch }),
     ...(excludeOwnerMatch === undefined ? {} : { excludeOwner: excludeOwnerMatch }) };

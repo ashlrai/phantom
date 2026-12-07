@@ -535,7 +535,13 @@ WORK_STATUSES member, --repo the same owner/name slug grammar, --owner
 and --exclude-owner the same identity-label resolution claim list
 applies, --since/--before bound updatedAt as the [since, before)
 window, --contains searches the rendered row fields under the shared
-bus rule, and rows sort newest updatedAt first. --limit <1..512> pages
+bus rule, and rows sort newest updatedAt first. Every shown row also
+joins the live coordination holds over its declared claim keys —
+held=yes/no, the free and held key split, and holders= naming each
+blocking claim's owner, lease deadline and origin, the same verdict
+work mine's statuses section computes — so a feed-forgotten job's last
+status answers who holds its claims in the one read that still lists
+it. --limit <1..512> pages
 the filtered list and reports matched/omitted honestly, and --frame
 prints the same rows as one bounded block under BEGIN/END UNTRUSTED
 AGENT BUS WORK STATUSES markers.
@@ -2307,10 +2313,18 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       const excludeNote = result.excludeOwner === undefined ? '' :
         ` excludeOwner=${result.excludeOwner.ref} identity=${result.excludeOwner.identity ?? 'label'} registry=${result.excludeOwner.registry}`;
       const pageNote = result.matched === undefined ? '' : ` matched=${result.matched} omitted=${result.omitted ?? 0}`;
+      const statusHolders = (row: (typeof result.statuses)[number]): string =>
+        row.holders.length === 0 ? 'none' :
+          row.holders.map(hold => `${hold.claimKey}>${hold.owner}@${new Date(hold.leaseUntil).toISOString()}/${hold.origin}`).join(',') +
+          (row.holdersTruncated ? '+truncated' : '');
       const lines = [
         ...result.statuses.map(row =>
           `${row.jobId} status=${row.status} owner=${row.owner} provider=${row.provider} repo=${row.repo}` +
-          ` updated=${new Date(row.updatedAt).toISOString()} keys=${row.claimKeys.length === 0 ? 'none' : row.claimKeys.join(',')}`),
+          ` updated=${new Date(row.updatedAt).toISOString()} keys=${row.claimKeys.length === 0 ? 'none' : row.claimKeys.join(',')}` +
+          ` held=${row.held ? 'yes' : 'no'}` +
+          ` free=${row.freeKeys.length === 0 ? 'none' : row.freeKeys.join(',')}` +
+          ` heldkeys=${row.heldKeys.length === 0 ? 'none' : row.heldKeys.join(',')}` +
+          ` holders=${statusHolders(row)}`),
         `statuses=${result.statuses.length} source=${result.source}${ownerNote}${excludeNote}${pageNote} as-of=${result.asOf}`,
       ];
       const framed = frame === undefined ? undefined : frameBusWorkStatuses(frame as BusCli, lines);
