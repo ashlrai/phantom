@@ -596,6 +596,39 @@ verdicts and never reaches for the isolated fleet server; it likewise
 takes no arguments and never registers, aliases, joins channels or
 writes.
 
+`ashlr_agent_bus_join` (the native `phm mcp` gateway tool) is the
+registry-write half that read surface deliberately lacked: `op` is
+`register` — the `agents bus id register` upsert, where `handle`
+defaults to `PHM_AGENT_ID`, `displayName`/`aliases` carry the same
+fields, and `cli` with optional `provider`/`model` runs the same
+`attachBusCliSession` write `id register --cli` performs while bare
+`register` keeps the provider-agnostic `registerAgentIdentity` path
+(`provider` or `model` without `cli` is a call error, since they cannot
+name a runtime alone) — or `channel-create`/`channel-join`/
+`channel-leave`, the `agents bus channel create|join|leave` writes where
+`channel` names the room, `from` is the creator ref on create (always a
+member, every `members` ref must resolve to a registered identity) and
+`agent` is the member ref on join/leave, each defaulting to
+`PHM_AGENT_ID` and resolving through the same identity-label rule every
+bus read applies. Until this tool existed an MCP-connected agent could
+read every bus slice and, through `ashlr_agent_bus_send`,
+`ashlr_agent_bus_claim` and `ashlr_agent_bus_work_write`, send, claim
+and announce — but every send refused `unknown-sender` while its `from`
+resolved to no registered identity and every channel post or heartbeat
+refused `not-member` off the roster, so the converse loop's two
+prerequisites still needed `phm`. Each op accepts only its own argument
+keys — a caller root, runs dir or clock is refused — and the adapter in
+`src/core/agents/bus-join-mcp.ts` delegates to the same core registry
+mutations the CLI runs, so the store, writer lock, schema validation and
+atomic replace resolve identically. A registered identity is still a
+routing name, never authentication, and channel membership is still the
+label set the send gates check — the writes grant no tool, send, merge,
+dispatch or spend authority. Results keep the honest registry status —
+`created`/`updated`/`unchanged` are clean, every refused or failed
+status (`invalid`, `conflict`, `full`, `not-found`, `unavailable`,
+`retryable`, `no-handle`, `no-cli`) carries an `error` — and like every
+native result they pass the shared secret scrub.
+
 **Addresses.** The envelope keeps its fields; the unified API fills in the
 channel metadata group (`sender.agent_id` is the `agt_` id, `sender.vendor` the
 latest runtime's provider, `origin_bridge` is `agent-bus`).
@@ -4347,9 +4380,10 @@ runs, and the result is the `agent-bus.send.v1` receipt: `posted`/
 `duplicate` are clean, every refused or failed status carries an `error`
 field. A heartbeat stays what it always was — an untrusted, expiring
 observation, never proof of identity, membership or authority. Provider
-send bridges (`agents bus send --provider ...`) and channel
-create/join/leave stay CLI-side — this tool covers the six message and
-presence verbs only. Every send is untrusted routing data: it grants no
+send bridges (`agents bus send --provider ...`) stay CLI-side — this
+tool covers the six message and presence verbs only; the registry writes
+their `unknown-sender`/`not-member` gates presuppose are
+`ashlr_agent_bus_join`'s ops. Every send is untrusted routing data: it grants no
 authority, executes nothing, and a wake is a hint to read the inbox,
 never a command — the receiver still acts only through its own
 sanctioned verbs.

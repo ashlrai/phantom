@@ -30,9 +30,10 @@
  * and `ashlr_agent_bus_presence` fold. Every result keeps its honest
  * status: `posted`/`duplicate` are clean, every refused or failed status
  * carries an `error` field so MCP clients see the failure. Provider
- * send bridges (`agents bus send --provider ...`) and channel
- * create/join/leave stay CLI-side — this tool covers the six message
- * and presence verbs only.
+ * send bridges (`agents bus send --provider ...`) stay CLI-side — this
+ * tool covers the six message and presence verbs only; the registry
+ * writes their `unknown-sender`/`not-member` gates presuppose are
+ * `ashlr_agent_bus_join`'s ops.
  */
 import {
   postChannelHeartbeat, postChannelMessage, postLabelMessage, sendDirectMessage, sendHandoff,
