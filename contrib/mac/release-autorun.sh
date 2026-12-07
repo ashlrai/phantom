@@ -40,17 +40,17 @@ export HOME="$_RH"; unset _RH
 REPO=ashlrai/phantom; R=${RA_ROOT_SELFTEST:-$HOME/.ashlr-runs}; ST=$R/release-sign; D=$ST/autorun
 GH=${RA_GH_SELFTEST:-/opt/homebrew/bin/gh}; RS=${RA_RS_SELFTEST:-$R/bin/release-sign.sh}; SCRUB=$R/bin/scrub.pl
 [ -f $R/RELEASE_AUTORUN_OFF ] && exit 0
-if [ -e "$R/RELEASE_AUTORUN_DESKTOP_UPDATE_OFF" ] || [ -L "$R/RELEASE_AUTORUN_DESKTOP_UPDATE_OFF" ]; then exit 0; fi
 mkdir -p -m 700 "$ST" "$D"; L=$D/autorun.log
 log(){ echo "$(date '+%F %T') $*" | /usr/bin/perl "$SCRUB" >> "$L"; }
 # Fleet KILL (~/.ashlr/KILL), same sentinel as ashlr stop. Present or unreadable dir fails closed before any network.
 KILL=${RA_KILL_SELFTEST:-$HOME/.ashlr/KILL}
 if [ -L "$KILL" ] || [ -e "$KILL" ]; then log "fleet KILL present; release train stopped"; exit 0; fi
 KILL_DIR=$(dirname "$KILL")
+if [ -e "$KILL_DIR" ] && [ ! -r "$KILL_DIR" ]; then log "fleet KILL directory unreadable; fail closed"; exit 0; fi
+if [ -e "$R/RELEASE_AUTORUN_DESKTOP_UPDATE_OFF" ] || [ -L "$R/RELEASE_AUTORUN_DESKTOP_UPDATE_OFF" ]; then exit 0; fi
 UPDATE_STOP=$KILL_DIR/DESKTOP_UPDATE_STOP
 update_held(){ [ -L "$UPDATE_STOP" ] || [ -e "$UPDATE_STOP" ] || { [ -e "$KILL_DIR" ] && [ ! -x "$KILL_DIR" ]; }; }
 if update_held; then log "desktop update interlock present or unreadable; release train stopped"; exit 0; fi
-if [ -e "$KILL_DIR" ] && [ ! -r "$KILL_DIR" ]; then log "fleet KILL directory unreadable; fail closed"; exit 0; fi
 mkdir "$D/lock" 2>/dev/null || exit 0; trap 'rmdir "$D/lock" 2>/dev/null' EXIT
 [ -d "$ST/lock" ] && { log "release-sign running, skip"; exit 0; }
 G(){ "$GH" api --hostname github.com -H 'Accept: application/vnd.github+json' "$1"; }   # GET only

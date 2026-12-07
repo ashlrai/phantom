@@ -51,7 +51,13 @@ wait
                 try: return Path(path).read_text()
                 except OSError: return ''
             events=[]
-            context=dict(glob=glob, os=os, re=re, RUN=str(run), R=str(root), alive=set(), rd=rd, ev=events.append)
+            class _Interlock:
+                DEFERRED = 'deferred.tsv'
+                @staticmethod
+                def held(_home):
+                    return False
+            context=dict(glob=glob, os=os, re=re, RUN=str(run), R=str(root), alive=set(), rd=rd, ev=events.append,
+                         _reconcile_only=False, desktop_update_interlock=_Interlock, H=str(root), Q=str(root/'queue'))
             exec(block, context)
             self.assertEqual(context['requeue'], ['job\trepo\tdevin\twork\tprompt'])
             self.assertFalse((run/'job.dispatched').exists())
