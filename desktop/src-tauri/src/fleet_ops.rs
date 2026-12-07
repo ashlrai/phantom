@@ -595,11 +595,29 @@ fn combined(result: &ChildResult) -> String {
 
 fn random_hex(bytes: usize) -> Result<String, String> {
     let mut buf = vec![0u8; bytes];
+    fill_random(&mut buf)?;
+    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[cfg(unix)]
+fn fill_random(buf: &mut [u8]) -> Result<(), String> {
     let mut file =
         std::fs::File::open("/dev/urandom").map_err(|e| format!("no randomness: {e}"))?;
-    file.read_exact(&mut buf)
-        .map_err(|e| format!("no randomness: {e}"))?;
-    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
+    file.read_exact(buf).map_err(|e| format!("no randomness: {e}"))
+}
+
+/// Windows has no /dev/urandom: the system-preferred CNG generator, hand-declared
+/// (like the macOS frameworks elsewhere) so no crate is added.
+#[cfg(windows)]
+fn fill_random(buf: &mut [u8]) -> Result<(), String> {
+    #[link(name = "bcrypt")]
+    extern "system" {
+        fn BCryptGenRandom(algorithm: *mut std::ffi::c_void, buffer: *mut u8, len: u32, flags: u32) -> i32;
+    }
+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+    let len = u32::try_from(buf.len()).map_err(|_| "no randomness: request too large".to_string())?;
+    let status = unsafe { BCryptGenRandom(std::ptr::null_mut(), buf.as_mut_ptr(), len, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+    if status == 0 { Ok(()) } else { Err(format!("no randomness: BCryptGenRandom status {status:#x}")) }
 }
 
 /// PURE: the gesture file body the CLI parses.
@@ -617,6 +635,7 @@ fn mint_gesture(home: &Path, op: &str) -> Result<String, String> {
     builder.recursive(true);
     #[cfg(unix)]
     builder.mode(0o700);
+    // Windows: the directory inherits the user profile's private ACL.
     builder
         .create(&dir)
         .map_err(|e| format!("could not prepare the gesture directory: {e}"))?;
@@ -629,6 +648,7 @@ fn mint_gesture(home: &Path, op: &str) -> Result<String, String> {
     options.write(true).create_new(true);
     #[cfg(unix)]
     options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    // Windows: create_new already refuses an existing file or link at this name.
     let mut file = options
         .open(dir.join(format!("{name}.json")))
         .map_err(|e| format!("could not write the gesture token: {e}"))?;

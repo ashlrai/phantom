@@ -5,6 +5,7 @@ import { apiGet } from '../../../data/client.js';
 import { useQuery } from '../../../data/hooks.js';
 import type { QueryDef } from '../../../data/queries.js';
 import type { MergeGraphReport } from '../../../../core/fleet/merge-graph.js';
+import styles from './MergeGraph.module.css';
 
 /** GET /api/verse/fleet/control/merge-graph (core/verse/fleet-merge-graph-api.ts); read-only. */
 export const mergeGraphQuery: QueryDef<MergeGraphReport> = {
@@ -19,9 +20,11 @@ export function MergeGraph() {
   const chartStatus = status === 'idle' || status === 'loading' ? { kind: 'loading' as const }
     : !lanes || status === 'error' ? { kind: 'unknown' as const, reason: 'Merge data is unknown.' }
       : !lane ? { kind: 'unknown' as const, reason: 'No merges in the last 24 hours.' } : { kind: 'ready' as const };
-  return <section aria-label="Merges by lane">
-    <h2>Merges by lane · last 24 hours</h2>
-    <p>Hourly counts and median time from opening to merge. The current hour is partial; missing times are unknown.</p>
+  return <section aria-label="Merges by lane" className={styles.panel}>
+    <div className={styles.header}>
+      <h2>Merges by lane · last 24 hours</h2>
+      <p>Hourly counts and median time from opening to merge. The current hour is partial; missing times are unknown.</p>
+    </div>
     {lanes && lanes.length > 0 ? <label>Lane <select value={lane?.lane} onChange={event => setSelected(event.target.value)}>{lanes.map(item => <option key={item.lane} value={item.lane}>{item.lane}</option>)}</select></label> : null}
     <AreaTrend title="PRs merged per hour" status={chartStatus} height={180} series={[{ id: 'merges', label: 'Merges', color: CHART_SEQUENTIAL, points: lane?.buckets.map(bucket => ({ x: Date.parse(bucket.start), y: bucket.merges })) ?? [] }]} />
     <AreaTrend title="Median open-to-merge time (minutes)" status={chartStatus} height={180} series={[{ id: 'median', label: 'Minutes', color: CHART_SEQUENTIAL, points: lane?.buckets.map(bucket => ({ x: Date.parse(bucket.start), y: bucket.medianSeconds === null ? null : bucket.medianSeconds / 60 })) ?? [] }]} />

@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, expect, it, vi } from 'vitest';
 import { evictAll } from '../../../data/cache.js';
 import type { FleetCompute } from '../../../../core/fleet/compute-view.js';
-import { ComputeMap } from './ComputeMap.js';
+import { ComputeMap, laneHasReadings } from './ComputeMap.js';
 import { advanceCores, isFleetCompute, isFleetSessionMap } from './compute-model.js';
 import { at, lane, NOW, sessions } from './company.test-support.js';
 import type { MapSession } from '../../../../core/fleet/sessions-view.js';
@@ -206,4 +206,16 @@ it('renders node-pool hosts with oversubscription, caps and unknown slots', asyn
   expect(within(region).getByText('Oversubscription unknown')).toBeInTheDocument();
   expect(within(region).getByText('muse + muse-w2')).toBeInTheDocument();
   expect(within(region).getByText(/Caps: none reported/)).toBeInTheDocument();
+});
+
+it('collapses a lane with no reading at all into one line, and keeps the full card once anything is known', () => {
+  const blank = { ...lane, liveJobs: null, slotTarget: null, hold: null, credit: { ...lane.credit, resetAt: null, observedAt: null } };
+  expect(laneHasReadings(blank, undefined)).toBe(false);
+  expect(laneHasReadings(blank, { hardCap: null, quotaOk: null })).toBe(false);
+  // Any single known value brings the full card back: nothing known is hidden.
+  expect(laneHasReadings({ ...blank, liveJobs: 0 }, undefined)).toBe(true);
+  expect(laneHasReadings(blank, { hardCap: 4, quotaOk: null })).toBe(true);
+  expect(laneHasReadings(blank, { hardCap: null, quotaOk: false })).toBe(true);
+  expect(laneHasReadings({ ...blank, credit: { ...blank.credit, observedAt: at() } }, undefined)).toBe(true);
+  expect(laneHasReadings(lane, undefined)).toBe(true);
 });

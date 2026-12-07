@@ -52,6 +52,7 @@ import type { VerseTerminalAssistMode } from '../../../data/api-types.js';
 import type { InputEditorFactory } from './input-editor.js';
 import { inputVisible, isOperatorKeystroke, nextPromptPhase, type PromptPhase } from './input-model.js';
 import styles from './TerminalPanel.module.css';
+import { keyHint } from '../shell/command-keys.js';
 
 // Dictation (voice/): lazy. The terminal is the `verbatim` surface — the
 // words go in exactly as heard, and are NEVER followed by Enter.
@@ -591,7 +592,7 @@ export const TerminalLeaf = forwardRef<LeafHandle, TerminalLeafProps>(function T
     if (clean.includes('\n') && !view.bracketedPaste()) {
       // Without bracketed paste a shell would RUN each line as it arrives.
       deps.writeClipboard(clean).then(
-        () => propsRef.current.onNotice({ tone: 'info', text: 'That command has several lines, so it was copied instead: paste it with ⌘V.' }),
+        () => propsRef.current.onNotice({ tone: 'info', text: `That command has several lines, so it was copied instead: paste it with ${keyHint('⌘V')}.` }),
         () => propsRef.current.onNotice({ tone: 'error', text: 'That command has several lines and could not be pasted safely.' }),
       );
     } else {
