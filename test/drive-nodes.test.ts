@@ -2721,6 +2721,7 @@ describe('beat --capacity sample honesty', () => {
       const err = failure(() => executeNodeFleet('beat', beatArgs(worker.session, bad), f.a));
       expect(err).toMatchObject({ code: 'bad-capacity', exit: 2 });
       expect(err.fix).toContain('phm node measure');
+      expect(err.fix).toContain('--slots 0');
     }
   });
   it('reads an empty --capacity as no sample — the $(phm node measure) paste when measure exits 1', () => {
@@ -2791,6 +2792,7 @@ describe('beat --capacity sample honesty', () => {
       const err = failure(() => executeNodeFleet('beat', beatArgs(worker.session, bad), f.a));
       expect(err).toMatchObject({ code: 'bad-capacity', exit: 2 });
       expect(err.fix).toContain('phm node measure');
+      expect(err.fix).toContain('--slots 0');
     }
   });
 });
