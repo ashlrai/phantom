@@ -20,7 +20,7 @@ With no verb, lists every pending comms item — unresolved needs-you lines
 phm needs-you resolve --auto), needs-you
 answers not confirmed in the planner inbox or with unreadable delivery receipts,
 unanswered iMessage
-teammate texts, unsettled Dot/Instinct teammate tasks, owner-thread messages awaiting a recorded reply, recorded owner
+teammate texts, unsettled Dot/Instinct teammate tasks, unsettled teammate-responder receipts (reply attempts still claimed, drafted or sending, and work requests whose queue append never confirmed), owner-thread messages awaiting a recorded reply, recorded owner
 replies whose channel fanout is not fully delivered, owner-thread messages
 whose bus mirror still owes a post, a live iMessage
 owner-pairing wait, owner agent-chat share receipts still pending bus
