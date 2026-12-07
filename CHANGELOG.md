@@ -16,6 +16,25 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ---
 
+## [3.30.117](https://github.com/ashlrai/phantom/compare/v3.30.116...v3.30.117) (2026-12-07)
+
+
+### Features
+
+* write pools-balance.v1 for the router gate ([#12548](https://github.com/ashlrai/phantom/issues/12548)) ([641888d](https://github.com/ashlrai/phantom/commit/641888daa23ccf1bba7089eda0e2dc8aaa61dd13))
+
+
+### Fixes
+
+* **nodes:** recognize the installed dispatcher tick interlock ([#12569](https://github.com/ashlrai/phantom/issues/12569)) ([34f118e](https://github.com/ashlrai/phantom/commit/34f118ed4ef54162a04332d28cda7c8799742aa4))
+
+
+### Changes
+
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796628886-N17:** ([#12571](https://github.com/ashlrai/phantom/issues/12571)) ([639674a](https://github.com/ashlrai/phantom/commit/639674ae73848f2b5e54846b5c7377e786bfa247))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796629292-N17:** ([#12570](https://github.com/ashlrai/phantom/issues/12570)) ([982f6da](https://github.com/ashlrai/phantom/commit/982f6da912a4523868fc55328ec918ce5825e1f0))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796630018-N17:** ([#12572](https://github.com/ashlrai/phantom/issues/12572)) ([e3708f6](https://github.com/ashlrai/phantom/commit/e3708f68bb3dd256eb128c51ce0552e7587f38b2))
+
 ## [Unreleased]
 
 ### Since v3.30.40
