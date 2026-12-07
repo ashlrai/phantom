@@ -82,6 +82,10 @@ describe('readUnifiedBusStatus', () => {
     // A verifiably absent trail store holds no markers: 0 is proven.
     expect(status.trail).toEqual({ source: 'missing', claims: 0, live: 0, expired: 0,
       unreadable: 0, truncated: false });
+    // A verifiably absent dispatch-events feed proves nothing to mirror:
+    // real zeros, and the cursor was never evaluated.
+    expect(status.busMirror).toEqual({ state: 'missing', pending: 0, stale: 0,
+      cursor: null, pendingSince: null, omitted: null, windowed: null });
     // A verifiably absent dispatch journal holds no receipts: 0 is proven.
     expect(status.peerDispatch).toEqual({ source: 'missing', receipts: 0, unpublished: 0 });
     // A verifiably absent coordination ledger holds no live rows: 0 is proven.
@@ -803,6 +807,65 @@ describe('trail section', () => {
     // side of a lease boundary a marker sits on — unknown stays unknown.
     options.clock.now = -1;
     expect(readUnifiedBusStatus(options).trail.source).toBe('unavailable');
+  });
+});
+
+describe('busMirror section', () => {
+  const runsRoot = (options: UnifiedBusStatusOptions) => options.runsRoot!;
+  const stamp = (ms: number): string => {
+    const d = new Date(ms);
+    const p = (n: number): string => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  };
+  const writeEvents = (options: UnifiedBusStatusOptions, lines: string[]) => {
+    mkdirSync(runsRoot(options), { recursive: true });
+    writeFileSync(join(runsRoot(options), 'dispatch-events.log'), `${lines.join('\n')}\n`, { mode: 0o600 });
+  };
+  const writeCursor = (options: UnifiedBusStatusOptions, text: string) => {
+    mkdirSync(join(runsRoot(options), 'queue'), { recursive: true });
+    writeFileSync(join(runsRoot(options), 'queue', 'bus-mirror.cursor'), text, { mode: 0o600 });
+  };
+
+  it('counts uncovered dispatch events pending with the cursor state, never event text or job ids', () => {
+    const options = setup();
+    const now = Date.parse('2026-11-07T12:00:00Z');
+    options.clock.now = now;
+    writeEvents(options, [
+      `${stamp(now - 10 * 60_000)} LAUNCH RQ-PHX-A1 phantom claude frontier`,
+      `${stamp(now - 60_000)} PUBLISHED RQ-PHX-A1 pr opened`,
+      `${stamp(now - 30_000)} INBOX new entry from mason`,
+    ]);
+    const status = readUnifiedBusStatus(options);
+    // No cursor recorded: every feed event pends; only the 10-minute-old
+    // one proves older than the 5-minute stale bound.
+    expect(status.busMirror).toEqual({ state: 'ok', pending: 3, stale: 1,
+      cursor: 'missing', pendingSince: new Date(now - 10 * 60_000).toISOString(),
+      omitted: 0, windowed: false });
+    // Counts and cursor state only — the probe never carries event text,
+    // job tokens or envelope ids.
+    expect(JSON.stringify(status.busMirror)).not.toContain('RQ-PHX');
+    expect(status.store.source).toBe('missing');
+  });
+
+  it('keeps the pending count exact under an unreadable cursor and reports the state', () => {
+    const options = setup();
+    const now = Date.parse('2026-11-07T12:00:00Z');
+    options.clock.now = now;
+    writeEvents(options, [`${stamp(now - 60_000)} LAUNCH RQ-PHX-A1 x`]);
+    writeCursor(options, '{"at":"2026-11-07 10:00:00","key":');
+    expect(readUnifiedBusStatus(options).busMirror)
+      .toMatchObject({ state: 'ok', pending: 1, stale: 0, cursor: 'unreadable' });
+  });
+
+  it('reports unavailable when the events file cannot be proven, never a guessed count', () => {
+    const options = setup();
+    // A directory where dispatch-events.log belongs fails the regular-file
+    // check — the tail is unobserved, so pending is unknown, never 0.
+    mkdirSync(join(runsRoot(options), 'dispatch-events.log'), { recursive: true });
+    expect(readUnifiedBusStatus(options).busMirror)
+      .toEqual({ state: 'unavailable', pending: null, stale: null, cursor: null,
+        pendingSince: null, omitted: null, windowed: null });
+    expect(readUnifiedBusStatus(options).store.source).toBe('missing');
   });
 });
 
