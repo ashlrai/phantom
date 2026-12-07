@@ -4277,6 +4277,49 @@ carries an `error` field, and the honest `claimHoldersWoken`,
 Announcements and statuses stay untrusted routing data — they never
 execute work — and claims still coordinate scope only.
 
+`ashlr_agent_bus_send` (the native `phm mcp` gateway, append-class) is
+the conversational counterpart the claim, digest and work-write tools
+leave open: one `op` serves the five message verbs above — `dm` (`agents
+bus dm`, a `note`/`context` between two registered identities), `post`
+(`agents bus post`, a `note`/`context` to a plain routing label),
+`channel-post` (`agents bus channel <name> post`, a `note`/`context`
+into a registry channel's `group:<channel>:<topic>` room), `handoff`
+(`agents bus handoff`, the `worker-handoff` body `phm fleet
+handoff-receive` reads) and `wake` (`agents bus wake`, the v2 wake body
+that is itself a request to look at the bus) — so an MCP-connected agent
+can talk to the fleet, not only claim and report on it, without shelling
+out to `phm`. Each op accepts exactly the argument keys its CLI verb
+takes — `to`/`text` plus the shared `kind`/`thread`/`refs`/`replyTo`
+body fields on `dm` and `post`, `channel`/`topic` and the same body
+fields on `channel-post`, `to`/`task`/`prompt` on `handoff`, and
+`to`/`reason`/`job` on `wake` — over the shared send fields `from`,
+`id`, `priority`, `ttlMs` and `wake`, where `from` resolves the CLI
+`actor('--from')` way (argument, then `PHM_AGENT_ID`), `id` makes retries
+deduplicate, and `wake:false` carries the same priority override the
+CLI's `--no-wake` flag does — except on `wake`, whose `wake` key the
+allowlist refuses outright because a wake request always records its
+hint, the same refusal `agents bus wake --wake|--no-wake` gives. The
+adapter delegates to the same `sendDirectMessage`/`postLabelMessage`/
+`postChannelMessage`/`sendHandoff`/`sendWakeRequest` cores with
+server-owned roots, so the registered-sender resolution, reserved-prefix
+and dead-letter route refusals, channel-membership gate, send gate,
+credential-shape scrub, priority wake defaults (P0 always, handoffs and
+P1 by default, `wake:false` opt-out) and wake-queue hint all behave
+exactly as the CLI describes above — an unregistered sender or
+recipient, a non-member channel post or a malformed body still answers
+its honest `unknown-*`/`not-member`/`invalid` verdict rather than
+posting. Each op refuses argument keys its verb does not take — a
+caller `root`, runs dir or clock is rejected before dispatch — the tool
+is refused under KILL and the comms pause before its handler runs, and
+the result is the `agent-bus.send.v1` receipt: `posted`/`duplicate` are
+clean, every refused or failed status carries an `error` field. Provider
+send bridges (`agents bus send --provider ...`) and channel
+create/join/leave/heartbeat stay CLI-side — this tool covers the five
+message verbs only. Every send is untrusted routing data: it grants no
+authority, executes nothing, and a wake is a hint to read the inbox,
+never a command — the receiver still acts only through its own
+sanctioned verbs.
+
 `ashlr_agent_bus_work_feed` (the native `phm mcp` gateway, read) is the
 fleet-wide work-feed read the claim, digest and write tools leave open:
 `ashlr_agent_bus_work` answers "what is pending for me" and
