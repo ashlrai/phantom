@@ -66,6 +66,8 @@ import type { ClaimDriftRow, ClaimStoreDrift } from '../src/core/fleet/claim-sto
 import { CLAIM_NOTICE_VIEW_ROWS, type ClaimNoticeView } from '../src/core/fleet/claim-notice-view.js';
 import type { OwnerChatReceipt } from '../src/core/agents/chat-owner-receipts.js';
 import type { SessionHandoffList, SessionHandoffListEntry } from '../src/core/agents/session-handoff.js';
+import { createAgentSession, type AgentSession, type SessionInspection } from '../src/core/agents/session.js';
+import { QueueStore } from '../src/core/queue/store.js';
 import type { LeaderAssignment } from '../src/core/agents/leader-office.js';
 import type { WorkBoardItem, WorkBoardResult } from '../src/core/comms/work-board.js';
 import type { InboxAcksRead, InboxAckReportRow } from '../src/core/fleet/inbox-acks-read.js';
@@ -9789,6 +9791,111 @@ describe('readUnifiedInbox subagents', () => {
     // --job never matches, even when the label looks like one.
     const byJob = await read({ ...pending, filter: { job: 'session-123' } });
     expect(byJob.items.filter(i => i.source === 'subagents')).toHaveLength(0);
+  });
+});
+
+describe('readUnifiedInbox agent-sessions', () => {
+  const AT = '2026-11-07T10:00:00.000Z';
+  const turn = (jobId: string, queueStatus: AgentSession['turns'][number]['queueStatus']) =>
+    ({ turn: 1, jobId, source: 'create' as const, queuedAt: AT, queueStatus });
+  const session = (id: string, over: Partial<AgentSession> = {}): AgentSession => ({
+    schema: 'agent-session.v1', id, status: 'rescheduling',
+    agent: { id: 'helper', version: 2 }, environmentId: 'local', queueDir: '/tmp/q',
+    createdAt: AT, updatedAt: AT, turns: [turn('J1', 'BLOCKED')], skippedLines: 0,
+    ...over,
+  });
+  const inspection = (sessions: AgentSession[], over: Partial<SessionInspection> = {}): SessionInspection =>
+    ({ state: 'available', sessions, errors: [], ...over });
+
+  it('lists rescheduling sessions and hides in-flight or settled ones', async () => {
+    const inbox = await read({
+      readAgentSessions: async () => inspection([
+        session('sesn_1111111111111111'),
+        session('sesn_2222222222222222', { status: 'running', turns: [turn('J2', 'READY')] }),
+        session('sesn_3333333333333333', { status: 'idle', turns: [turn('J3', 'DONE')] }),
+        session('sesn_4444444444444444', { status: 'terminated', terminatedAt: AT, turns: [turn('J4', 'DONE')] }),
+      ]),
+    });
+    expect(inbox.sources['agent-sessions']).toEqual({ state: 'healthy', pending: 1 });
+    const items = inbox.items.filter(i => i.source === 'agent-sessions');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      id: 'agent-sessions:sesn_1111111111111111',
+      kind: 'agent-session-rescheduling', severity: 'warn', blocking: false,
+      title: 'Agent session sesn_1111111111111111: rescheduling',
+      since: AT, expiresAt: null, jobIds: ['J1'],
+      act: ['phm sessions resume sesn_1111111111111111', 'phm sessions show sesn_1111111111111111'],
+    });
+    expect(items[0]!.detail).toContain('helper v2');
+    expect(items[0]!.detail).toContain('turn 1 job J1 BLOCKED');
+    // The blocked turn's queue job is the item's --job citation.
+    const byJob = await read({
+      readAgentSessions: async () => inspection([session('sesn_1111111111111111')]),
+      filter: { job: 'J1' },
+    });
+    expect(byJob.items.filter(i => i.source === 'agent-sessions')).toHaveLength(1);
+    const byOtherJob = await read({
+      readAgentSessions: async () => inspection([session('sesn_1111111111111111')]),
+      filter: { job: 'J9' },
+    });
+    expect(byOtherJob.items.filter(i => i.source === 'agent-sessions')).toHaveLength(0);
+  });
+
+  it('reports missing, degraded and unavailable honestly, never an empty pass-off', async () => {
+    const missing = await read({ readAgentSessions: async () => ({ state: 'missing' as const, sessions: [], errors: [] }) });
+    expect(missing.sources['agent-sessions']).toEqual({ state: 'missing', pending: 0 });
+
+    // An unreadable session log could hide a rescheduling verdict — degraded.
+    const errored = await read({
+      readAgentSessions: async () => inspection([session('sesn_1111111111111111')], { errors: [{ id: 'sesn_ffffffffffffffff', error: 'torn' }] }),
+    });
+    expect(errored.sources['agent-sessions']).toEqual({ state: 'degraded', pending: 1 });
+    expect(errored.items.filter(i => i.source === 'agent-sessions')).toHaveLength(1);
+
+    // A session whose queue cannot be read keeps its last observed verdict
+    // and says so; the unverified state degrades the source.
+    const queueDown = await read({
+      readAgentSessions: async () => inspection([session('sesn_1111111111111111', { queueError: 'queue.v1.json unreadable' })]),
+    });
+    expect(queueDown.sources['agent-sessions']).toEqual({ state: 'degraded', pending: 1 });
+    const item = queueDown.items.find(i => i.source === 'agent-sessions')!;
+    expect(item.detail).toContain('queue unreadable');
+
+    const unavailable = await read({ readAgentSessions: async () => ({ state: 'unavailable' as const, sessions: [], errors: [] }) });
+    expect(unavailable.sources['agent-sessions']).toEqual({ state: 'unavailable', pending: null });
+    expect(unavailable.items.filter(i => i.source === 'agent-sessions')).toHaveLength(0);
+
+    const throwing = await read({ readAgentSessions: async () => { throw new Error('boom'); } });
+    expect(throwing.sources['agent-sessions']).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'agent-sessions')).toHaveLength(0);
+  });
+
+  it('reads real session logs and live queue state through agentSessionsDir', async () => {
+    const sessionsDir = join(root, 'agent-sessions');
+    const queueDir = join(root, 'queue');
+    const queue = new QueueStore(queueDir);
+    await queue.add({ id: 'J1', status: 'READY', priority: 'P1', pool: 'claude', tier: 'work', repo: 'phantom',
+      scope: 'Write the session doc', acceptance: 'Doc exists', deps: [], claims: [] });
+    const { id } = await createAgentSession(
+      { agentId: 'helper', agentVersion: 1, environmentId: 'local', jobId: 'J1', queueDir }, { dir: sessionsDir });
+
+    // A running turn is in flight, not pending.
+    let inbox = await read({ agentSessionsDir: sessionsDir });
+    expect(inbox.sources['agent-sessions']).toEqual({ state: 'healthy', pending: 0 });
+
+    await queue.claim('J1', 'worker');
+    await queue.finish('J1', 'worker', { reason: 'flaky test' });
+    inbox = await read({ agentSessionsDir: sessionsDir });
+    expect(inbox.sources['agent-sessions']).toEqual({ state: 'healthy', pending: 1 });
+    const item = inbox.items.find(i => i.source === 'agent-sessions')!;
+    expect(item).toMatchObject({ id: `agent-sessions:${id}`, kind: 'agent-session-rescheduling', jobIds: ['J1'] });
+
+    // An external `phm queue replay` adopts the retry as the next turn —
+    // the fresh fold sees running, so the item clears without any log write.
+    await queue.replay({ ids: ['J1'] });
+    inbox = await read({ agentSessionsDir: sessionsDir });
+    expect(inbox.sources['agent-sessions']).toEqual({ state: 'healthy', pending: 0 });
+    expect(inbox.items.filter(i => i.source === 'agent-sessions')).toHaveLength(0);
   });
 });
 

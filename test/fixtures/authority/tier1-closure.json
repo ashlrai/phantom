@@ -683,6 +683,7 @@
     "src/core/agents/session-handoff-repo.ts",
     "src/core/agents/session-handoff-schema.ts",
     "src/core/agents/session-handoff.ts",
+    "src/core/agents/session.ts",
     "src/core/agents/slack-audience.ts",
     "src/core/agents/slack-evidence-bundle.ts",
     "src/core/agents/slack-inbound.ts",
