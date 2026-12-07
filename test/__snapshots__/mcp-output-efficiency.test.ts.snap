@@ -503,6 +503,8 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
     {
       "name": "ashlr_comms_notify_route",
       "safety": "read",
+      "name": "ashlr_comms_agent_intake",
+      "safety": "append",
     },
     {
       "name": "ashlr_forum",
@@ -3321,6 +3323,23 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "additionalProperties": false,
       "properties": {
         "before": {
+        "document": {
+          "description": "<description>",
+          "type": "object",
+        },
+      },
+      "required": [
+        "document",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_comms_agent_intake",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "author": {
           "description": "<description>",
           "type": "string",
         },

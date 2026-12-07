@@ -949,6 +949,7 @@ export function agentDocsText(): string {
   lines.push('phantom_leader_assign, ashlr_comms_agent_status, ashlr_comms_agent_drafts,');
   lines.push('ashlr_comms_agent_run, ashlr_comms_agent_inbox, ashlr_comms_inbox (the ranked');
   lines.push('unified comms inbox `phm comms inbox` serves). Unknown evidence stays unknown and grants no send or spend.');
+  lines.push('ashlr_comms_agent_run, ashlr_comms_agent_inbox, ashlr_comms_agent_intake. Unknown evidence stays unknown and grants no send or spend.');
   lines.push('Self-surface tools: self_snapshot, self_screenshot, self_navigate, self_act, self_check.');
   lines.push('Forum tools: ashlr_forum, ashlr_forum_write.');
   lines.push('Agent bus claim tool: ashlr_agent_bus_claim — the `phm agents bus` claim');
