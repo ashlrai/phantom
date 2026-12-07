@@ -154,6 +154,32 @@ describe('learn propose: ledger fold and clustering', () => {
     expect(jobs.get('RQ-MEMBER-1')).toMatchObject({ merged: true });
   });
 
+  it('never lets a batch member\'s task_outcome word mint a job verdict', () => {
+    const member = (job: string, word: string, daysAgo = 1) =>
+      JSON.stringify({ event: 'task_outcome', job, batch: 'RQ-BATCH-ABC', lane: 'claude', repo: 'o/r', outcome: word, reason: 'bridge notes verdict', ts: at(daysAgo) });
+    const jobs = foldOutcomes([[
+      // Every closed word is bookkeeping: the requeue words send the line
+      // back to ready.tsv and done/skipped hand the member to its own
+      // publish — 'failed' included, so none mints a terminal job state.
+      member('RQ-T1', 'failed'),
+      member('RQ-T2', 'deferred'),
+      member('RQ-T3', 'unreported'),
+      member('RQ-T4', 'done'),
+      member('RQ-T5', 'skipped'),
+      // The member's own terminal rows still fold: an older session word
+      // never masks a newer real failure, and a merge stays final.
+      member('RQ-T6', 'failed', 2),
+      JSON.stringify({ job: 'RQ-T6', lane: 'claude', outcome: 'FAILED', reason: 'timed out', ts: at(1) }),
+      member('RQ-T7', 'failed', 2),
+      JSON.stringify({ job: 'RQ-T7', lane: 'claude', outcome: 'MERGED', ts: at(0.5) }),
+    ].join('\n')], NOW.getTime(), 7 * DAY);
+    for (const id of ['RQ-T1', 'RQ-T2', 'RQ-T3', 'RQ-T4', 'RQ-T5']) {
+      expect(jobs.has(id)).toBe(false);
+    }
+    expect(jobs.get('RQ-T6')).toMatchObject({ failed: true, theme: 'timeout' });
+    expect(jobs.get('RQ-T7')?.merged).toBe(true);
+  });
+
   it('emits one synthetic timeout row per reap-timeout kill verdict and skips every other shape', () => {
     expect(dispatchEventOutcomeRows(null)).toBeNull();
     expect(dispatchEventOutcomeRows('')).toBeNull();
