@@ -1,4 +1,6 @@
 /* global process, Buffer */
+// Imports compiled dist/core. The fast gate does not build, so selection
+// leaves this file to the full lane, which runs it after `npm run build`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';

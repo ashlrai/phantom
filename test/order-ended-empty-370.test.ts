@@ -20,7 +20,7 @@ describe('endedEmptyBlocker', () => {
   it('blocks a single launched job that ended empty, as of the outcome ts', () => {
     const o = order([job('launched', 'RQ-FAKE-ONE', { endedEmptyAt: EMPTY })]);
     expect(endedEmptyBlocker(o, GEN)).toEqual({ dependency: 'job RQ-FAKE-ONE ended empty', source: 'metrics/jobs.jsonl', at: EMPTY });
-    expect(classifyOrder(o, GEN, NOW)).toEqual({ state: 'BLOCKED', asOf: EMPTY, source: 'metrics/jobs.jsonl', missing: [] });
+    expect(classifyOrder(o, GEN, NOW)).toEqual({ state: 'BLOCKED', owner: 'fake-lane', asOf: EMPTY, source: 'metrics/jobs.jsonl', missing: [] });
   });
 
   it('sorts ids, caps at three, and uses the newest ts', () => {
@@ -44,11 +44,13 @@ describe('endedEmptyBlocker', () => {
     expect(endedEmptyBlocker(order([]), GEN)).toBeUndefined();
   });
 
-  it('leaves a merged order VERIFIED', () => {
+  it('blocks on the unfinished empty job after a sibling merge', () => {
     const url = 'https://github.com/fake-org/fake-repo/pull/7';
     const o = order([job('merged', 'RQ-A', { url }), job('launched', 'RQ-B', { endedEmptyAt: EMPTY })]);
+    // A merged sibling is progress, so the whole-order blocker stands down.
     expect(endedEmptyBlocker(o, GEN)).toBeUndefined();
-    expect(classifyOrder(o, GEN, NOW).state).toBe('VERIFIED');
+    // Classification ignores finished children. The remaining empty launch blocks the order.
+    expect(classifyOrder(o, GEN, NOW)).toEqual({ state: 'BLOCKED', owner: 'fake-lane', asOf: EMPTY, source: 'metrics/jobs.jsonl', missing: [] });
   });
 
   it('ignores job ids outside the strict RQ shape', () => {
@@ -89,7 +91,7 @@ describe('readOrderTrace ended-empty rows', () => {
     const trace = await read();
     const o = trace.orders[0]!;
     expect(o.jobs).toEqual([{ id: 'RQ-FAKE-ONE', lane: 'fake-lane', state: 'launched', url: null, endedEmptyAt: EMPTY }]);
-    expect(classifyOrder(o, trace.generatedAt, NOW)).toEqual({ state: 'BLOCKED', asOf: EMPTY, source: 'metrics/jobs.jsonl', missing: [] });
+    expect(classifyOrder(o, trace.generatedAt, NOW)).toEqual({ state: 'BLOCKED', owner: 'fake-lane', asOf: EMPTY, source: 'metrics/jobs.jsonl', missing: [] });
   });
 
   it('ignores a malformed ts and a non-RQ id', async () => {

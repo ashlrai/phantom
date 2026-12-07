@@ -4867,7 +4867,7 @@ async function main() {
         }
       })
       : null;
-    githubContractTests = githubContractSuites(changed, (path) => {
+    const contractSuites = githubContractSuites(changed, (path) => {
       try {
         return statSync(resolve(root, path)).isFile();
       } catch (error) {
@@ -4875,6 +4875,15 @@ async function main() {
         throw error;
       }
     }, suiteIndex);
+    // Same set as DIST_BOUND_NODE in .github/scripts/ci-fast-select.mjs.
+    // These suites import compiled dist/ and run from check:pack-contracts
+    // after the full lane's build, not from this no-build contract step.
+    const distBoundContracts = new Set(['.github/tests/ci-pack-smoke.test.mjs']);
+    const deferredContracts = contractSuites.filter((suite) => distBoundContracts.has(suite));
+    githubContractTests = contractSuites.filter((suite) => !distBoundContracts.has(suite));
+    if (deferredContracts.length > 0) {
+      console.log(`PASS github contract tests deferred until a core build: ${deferredContracts.join(', ')}`);
+    }
     repoNodeTests = repoNodeTestSuites(changed, listRepoNodeTestSuites(root));
     // The registrar scan reads every test/ suite's source — skip it entirely
     // unless a colocated backend suite actually changed.

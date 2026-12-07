@@ -310,6 +310,18 @@ test('.github file edits select the contract suites that read them', (t) => {
   assert.deepEqual(codeowners.node, []);
 });
 
+test('pack-smoke stays out of the fast gate because it imports compiled dist', (t) => {
+  const { dir, commit } = repo(t, {
+    '.github/workflows/ci.yml': 'on: push\n',
+    '.github/tests/ci-pack-smoke.test.mjs': "readFileSync(new URL('../workflows/ci.yml', import.meta.url));\n",
+    '.github/tests/release-train.test.mjs': "import { readdirSync } from 'node:fs';\nreaddirSync(new URL('../workflows/', import.meta.url));\n",
+  });
+  commit('seed');
+  const selected = planned(dir, ['.github/workflows/ci.yml']);
+  assert.deepEqual(selected.node, ['.github/tests/release-train.test.mjs']);
+  assert.deepEqual(selected.deferred, ['.github/tests/ci-pack-smoke.test.mjs']);
+});
+
 test('script edits select suites through transitive contract-module imports', (t) => {
   const { dir, commit } = repo(t, {
     '.github/scripts/ci-fast-run.mjs': "import { shared } from './ci-shared.mjs';\nexport const run = shared;\n",

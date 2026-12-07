@@ -130,6 +130,11 @@ export function needsDist(cwd, file) {
   }
   return /require-built-dist/.test(text);
 }
+// These node suites import compiled dist/. The fast gate does not build;
+// check:pack-contracts runs them after `npm run build` on the full lane.
+const DIST_BOUND_NODE = new Set([
+  '.github/tests/ci-pack-smoke.test.mjs',
+]);
 const TEST_FILE = /^test\/(?:[^/]+\/)*[^/]+\.test\.ts$/;
 const SOURCE_FILE = /^(?:src|test|desktop)\/.+\.(?:ts|tsx|mjs|js)$/;
 // Desktop component tests run under vitest.config.web.ts's desktop project,
@@ -582,6 +587,11 @@ export function selectRelated({ cwd, paths, cap = MAX_RELATED_TESTS, graph = nul
   for (const p of alive) if (TEST_FILE.test(p)) add(p); // changed tests first
   for (const p of alive) if (WEB_TEST.test(p)) add(p, false, web);
   const domain = domainTests(paths, existing, paths.some((p) => p.startsWith('.github/') || p.includes('scripts/')) ? githubScriptDependents(cwd, existing) : null);
+  const node = [];
+  for (const file of domain.node) {
+    if (DIST_BOUND_NODE.has(file)) deferred.push(file);
+    else node.push(file);
+  }
   for (const t of domain.tests) add(t); // named Tier-1 tests are never capped away
   // A diff touching a recorded closure member — the snapshot itself, or a
   // prefix where a new file becomes a root — can grow the authority import
@@ -629,7 +639,7 @@ export function selectRelated({ cwd, paths, cap = MAX_RELATED_TESTS, graph = nul
       if (add(item.file, true, item.web ? web : ranked)) used += 1;
     }
     for (const source of sources) if (!sourceHasTest(graph, source, webFiles)) orphans.push(source);
-    return { tests: ranked, web, capped, deferred, node: domain.node, orphans };
+    return { tests: ranked, web, capped, deferred, node, orphans };
   }
   for (const p of sources) {
     const stem = p.replace(/\.(?:ts|tsx|mjs|js)$/, '').split('/').pop();
@@ -646,7 +656,7 @@ export function selectRelated({ cwd, paths, cap = MAX_RELATED_TESTS, graph = nul
     web,
     capped: Math.max(0, ranked.length - limit),
     deferred,
-    node: domain.node,
+    node,
     orphans,
   };
 }
@@ -743,14 +753,20 @@ function broaden({ cwd, paths, reason, extraRequired = [] }) {
   const domain = domainTests(paths, existing, paths.some((p) => p.startsWith('.github/') || p.includes('scripts/')) ? githubScriptDependents(cwd, existing) : null);
   const changed = paths.filter((path) => TEST_FILE.test(path) && existing.has(path));
   const picked = selectFallback({ cwd, requiredTests: [...extraRequired, ...changed, ...domain.tests] });
+  const node = [];
+  const deferred = [];
+  for (const file of domain.node) {
+    if (DIST_BOUND_NODE.has(file)) deferred.push(file);
+    else node.push(file);
+  }
   return {
     mode: 'fallback',
     reason,
     ...picked,
-    node: domain.node,
+    node,
     web: pinnedWeb(paths, webTests(cwd)),
     capped: 0,
-    deferred: [],
+    deferred,
   };
 }
 
