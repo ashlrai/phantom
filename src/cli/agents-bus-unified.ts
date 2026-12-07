@@ -61,6 +61,10 @@ ashlr agents bus hops [--from <agent>] [--to <agent>] [--exclude-from <agent>] [
 ashlr agents bus dead-letters [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--priority P0..P3] [--id <id>] [--reason <${BUS_DEAD_LETTER_REASONS.join('|')}>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>] [--topic <topic>] [--body-kind <kind>] [--limit <1-100>] [--frame <cli>]
 ashlr agents bus show <id> [--frame <cli>]
 ashlr agents bus thread <id> [--to <ref>] [--from <ref>] [--exclude-from <ref>] [--with <ref>] [--channel <name>] [--topic <topic>] [--job <id>] [--priority P0..P3] [--thread <t>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_THREAD_READ_LIMIT_MAX}>] [--frame <cli>]
+ashlr agents bus follow [<agent>] [--after <cursor>] --duration-ms <1..3600000> [--interval-ms <100..60000>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] --json
+ashlr agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--from <agent>] [--exclude-from <agent>] [--priority P0..P3] [--channel <name>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>]
+ashlr agents bus show <id>
+ashlr agents bus thread <id>
 ashlr agents bus adapters
 ashlr agents bus claim acquire --key <claimKey> --lease-ms <1..3600000> [--owner <label>] [--id <opId>]
 ashlr agents bus claim renew --key <claimKey> --token <64hex> --lease-ms <1..3600000>
@@ -225,6 +229,14 @@ label like --channel — a claim-holder wh-… hint's bare owner label
 parses to no topic — so it counts in matched inside the queue-tail
 match and needs no referent resolution. "Which of my pending mail /
 which wake hints concern group:eng:alerts" is one filtered read on each.
+member of simply has no mail to show. --topic on inbox keeps only mail
+addressed to a well-formed group:<room>:<topic> label carrying that exact
+topic component — the same groupAddressTopicOf parse channel read
+--topic, work feed --topic, work next --topic and comms bus next --topic
+apply — so it composes with --channel into one room and one topic, and
+mail addressed to an agent label, a bare group:<room> or a malformed
+address never matches; the value takes the same strict channel-name
+grammar --channel does; follow applies the same filter to its stream.
 --contains on inbox and channel
 read keeps only rows whose scrubbed one-line summary — the same text
 the frame renders per row — carries the needle as a case-insensitive
@@ -1758,6 +1770,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         thread: one('--thread'), from: one('--from'), excludeFrom: one('--exclude-from'), with: one('--with'),
         priority: priorityArg(), kind: kindArg(), job: one('--job'), since: sinceArg(), before: beforeArg(),
         channel: one('--channel'), topic: one('--topic'), contains: one('--contains'), inReplyTo, id: one('--id'),
+        channel: one('--channel'), topic: one('--topic'), contains: one('--contains'), inReplyTo: one('--in-reply-to'), id: one('--id'),
         bodyKind: one('--body-kind'), result: resultArg(),
         ...(untilReply ? { untilReply: true } : {}),
       };

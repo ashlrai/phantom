@@ -944,6 +944,14 @@ name and validated by the same strict channel-name grammar — so it
 composes with `--channel` into one room AND one topic ("which of my
 pending mail concerns `group:eng:alerts`"), and a DM, legacy label or
 deeper `group:` label parses to no topic and never matches. `--contains` keeps only mail whose scrubbed
+has no mail to show. `--topic` keeps only mail addressed to a well-formed
+`group:<room>:<topic>` label carrying that exact topic component — the
+same `groupAddressTopicOf` parse `channel read --topic`, `work feed
+--topic`, `work next --topic` and `comms bus next --topic` apply,
+decided on the raw routing label so it composes with `--channel` into
+one room and one topic; mail addressed to an agent label, a bare
+`group:<room>` or a malformed address never matches, and the value takes
+the same strict channel-name grammar `--channel` does. `--contains` keeps only mail whose scrubbed
 one-line summary — the same text the `--frame` read renders per row —
 carries the needle as a case-insensitive substring, whitespace collapsed
 on both sides, so "did anyone send me mail about X" is one filtered read
