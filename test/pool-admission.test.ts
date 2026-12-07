@@ -169,6 +169,17 @@ describe('readAdmission and phm pool admission', () => {
     expect(fresh).toMatchObject({ running: 0, cap: 22 });
     expect(fresh.staleSnapshot).toBeUndefined();
   });
+  it('a fresh v2 snapshot with no readable admit verdict is named, not silently probed', async () => {
+    // dispatchd always writes admit as a boolean; a v2 file missing it or carrying
+    // another shape is a dispatcher snapshot on disk that cannot be the live
+    // verdict, so it must surface like a stale one instead of reading as a legacy host.
+    for (const admit of [undefined, 'yes', 1]) {
+      await writeFile(join(queue, 'admission.json'), JSON.stringify({ schema: 'dispatchd.admission.v2', admit, ts: '2026-11-02T11:59:00+0000', cap: 22, running: 0 }));
+      const r = await readAdmission(probes());
+      expect(r).toMatchObject({ running: 4, cap: 6, adaptiveCap: null, staleSnapshot: { ts: '2026-11-02T11:59:00+0000', ageSeconds: 60 } });
+      expect(r.snapshot).toBeUndefined();
+    }
+  });
   it('counts only .base files whose worktree directory exists', async () => {
     const wt = join(dir, 'wt-1'); await mkdir(wt);
     await writeFile(join(dir, 'RQ-A.base'), `abc x ${wt} devin\n`);
