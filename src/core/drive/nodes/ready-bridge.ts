@@ -411,11 +411,19 @@ function leaseHeldBy(host: NodeBridgeHost, job: string, owner: string): boolean 
 export function nodeBridgeReadiness(host: NodeBridgeHost): string | null {
   if (['KILL', 'PAUSE'].some(n => existsSync(join(host.runsRoot, n))) || existsSync(join(queueDir(host), 'NODE_BRIDGE_OFF'))) return 'stopped';
   if (!existsSync(join(queueDir(host), 'ready.tsv'))) return 'queue-absent';
-  const dispatcher = readText(join(host.runsRoot, 'bin', 'dispatchd.py'));
+  const bin = join(host.runsRoot, 'bin');
+  const dispatcher = readText(join(bin, 'dispatchd.py'));
   if (dispatcher === null) return 'dispatcher-absent';
   // The installed dispatcher must honor the lease protocol this bridge relies on.
+  // Newer dispatchers acquire the same flock through their installed interlock helper.
+  const helper = dispatcher.includes('desktop_update_interlock.tick_claim(Q)')
+    ? readText(join(bin, 'desktop_update_interlock.py')) : null;
+  const holdsTickLock = dispatcher.includes('dispatchd.tick.lock') ||
+    (helper !== null && helper.includes('def tick_claim(') &&
+      helper.includes('Path(queue) / "dispatchd.tick.lock"') &&
+      helper.includes('fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)'));
   if (!dispatcher.includes('SKIP_BATCHED') || !dispatcher.includes('LEASE_ORPHANED') ||
-      !dispatcher.includes('dispatchd.tick.lock') || !dispatcher.includes('batcher.BATCH_PREFIX')) return 'dispatcher-lease-unsupported';
+      !holdsTickLock || !dispatcher.includes('batcher.BATCH_PREFIX')) return 'dispatcher-lease-unsupported';
   return null;
 }
 
