@@ -497,7 +497,7 @@ describe('M343 agent action ledger', () => {
 
     recordAgentAction(makeEvent({
       action: 'secret-action',
-      summary: `${rawCanary} Authorization Bearer sk-supersecretsecretsecret`,
+      summary: `${rawCanary} Authorization Bearer sk-FAKEFAKEFAKEFAKEFAKEFAK`,
       reason: `${rawCanary} token=ghp_1234567890abcdefABCDEF leaked by tool`,
       routeSnapshot: {
         backend: 'codex',
@@ -505,7 +505,7 @@ describe('M343 agent action ledger', () => {
         assignedBy: 'router',
         reason: rawCanary,
       },
-      tags: [rawCanary, 'secret=sk-supersecretsecretsecret'],
+      tags: [rawCanary, 'secret=sk-FAKEFAKEFAKEFAKEFAKEFAK'],
       counts: { [rawCanary]: 1 },
     }));
 
@@ -527,7 +527,7 @@ describe('M343 agent action ledger', () => {
     expect(events[0]!.counts).toBeUndefined();
     const raw = readFileSync(join(dir, '2026-07-08.jsonl'), 'utf8');
     expect(raw).not.toContain(rawCanary);
-    expect(raw).not.toContain('sk-supersecretsecretsecret');
+    expect(raw).not.toContain('sk-FAKEFAKEFAKEFAKEFAKEFAK');
     expect(raw).not.toContain('ghp_1234567890abcdefABCDEF');
     expect(raw).toContain('"proseDigest":"sha256:');
   });

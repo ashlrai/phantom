@@ -4116,7 +4116,34 @@ cell). Batch members share one session and end through the member
 group's held-merge rate built partly on batched work reads
 differently than one built on solo dispatches — the batched share
 and session-size dose behind the merge figure, advisory context
-like every other evidence field, never the weight. The weight
+like every other evidence field, never the weight. The same evidence
+block also tallies the market's recorded lane view —
+`market_view_known` counts the known-cohort outcomes whose newest
+`route_decision` recorded a `ranking_inputs` entry for the lane that
+ran (the `lane_view()` snapshot `choose()` sorted the eligible lanes
+on at decision time) and `market_view` breaks the recorded views
+down per signal — `utilization`/`empty_rate`/`yield_rate`/`latency_s`
+each with its own coverage count and mean over the views that
+recorded the figure, plus the `posture`/`cost_class` label tallies
+(most jobs first) — so a group's held-merge rate resting on lanes
+the market itself read as saturated, slow or costly shows the
+decision-time market reading behind it, advisory context like every
+other evidence field, never the weight. The weight
+like every other evidence field, never the weight. The same
+evidence block also tallies the dispatch-stamped experiment labels —
+`experiment_arms_known` counts the known-cohort outcomes carrying a
+recorded `ab` or `arm` (the router-queue line's `ab=`/`arm=`
+attributes, the TERRA-AB-1 experiment vocabulary dispatchd's
+metric() stamps on every jobs.jsonl row and the outcome fold joins
+newest-recognized-wins in the bounded job-tag shape) and
+`experiment_arms` breaks the count down by recorded `(ab, arm)`
+pair, most jobs first — the same honest key `foldExperimentArms`
+uses, so an arm recorded without its experiment tag (or vice versa)
+keeps its own cell with the missing half null. A group's
+held-merge rate pooling an experiment's control and treatment arms
+reads differently than a single-arm cohort — the arm composition
+behind the merge figure, advisory context like every other evidence
+field, never the weight. The weight
 math
 still moves on
 held-merge rate alone; the evidence is context for whoever applies a

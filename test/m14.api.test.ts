@@ -33,9 +33,9 @@ import type { AshlrConfig, Proposal, WebServerOptions } from '../src/core/types.
 import { buildAutonomyEvidencePack, persistAutonomyEvidencePack } from '../src/core/autonomy/evidence-pack.js';
 import { evaluateAutonomyPolicy } from '../src/core/autonomy/policy.js';
 
-const API_SECRET_A = 'sk-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-const API_SECRET_B = 'github_pat_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
-const API_SECRET_C = 'glpat-cccccccccccccccccccccccc';
+const API_SECRET_A = 'sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE';
+const API_SECRET_B = 'github_pat_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFA';
+const API_SECRET_C = 'glpat-FAKEFAKEFAKEFAKEFAKEFAKE';
 
 // ---------------------------------------------------------------------------
 // Module mocks

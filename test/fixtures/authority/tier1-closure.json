@@ -1056,7 +1056,6 @@
     "src/core/fleet/bus-envelope.ts",
     "src/core/fleet/bus-feed.ts",
     "src/core/fleet/bus-follow-stream.ts",
-    "src/core/fleet/bus-group-address.ts",
     "src/core/fleet/bus-group-exchange.ts",
     "src/core/fleet/bus-group.ts",
     "src/core/fleet/bus-hop-summary.ts",

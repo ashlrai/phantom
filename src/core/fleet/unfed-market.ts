@@ -801,11 +801,13 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
 }
 
 /** dispatchd's Devin scope gate (devin_route): fires when the scope is
- * provably out — repo not eligible, or an envelope-declared size over
- * sm_max_lines (or unbounded) — and the row would leave Devin: any
- * non-devin hint, or a devin hint while a fallback lane stays open. A
- * devin-hinted row with every fallback held or absent keeps its deferred
- * verdict instead. Prompt-file sizes stay unmodelled. */
+ * provably out — repo not eligible, or a size hint over sm_max_lines (or
+ * unbounded, whether the router-queue.md envelope or the prompt-file leg
+ * proved it) — and the row would leave Devin: any non-devin hint, or a
+ * devin hint while a fallback lane stays open. A devin-hinted row with
+ * every fallback held or absent keeps its deferred verdict instead. A row
+ * whose caller never read a prompt body keeps sizeHint null — unmodelled,
+ * never a guessed bound. */
 function devinScopeUnavailable(
   row: ReadyMarketRow,
   gates: { devinRoute: DevinRouteGate | null; devinFallbackOpen: boolean },

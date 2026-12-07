@@ -554,6 +554,33 @@ describe('cmdFleetLaneStarve', () => {
       lane: 'claude', scored: 2, blocked: { missing_capability: 1, quota_exhausted: 2 },
     });
   });
+  it('reads prompt-file size declarations for envelope-less rows like dispatchd', async () => {
+    const promptDir = join(dir, 'queue', 'prompts');
+    mkdirSync(promptDir, { recursive: true });
+    const promptPath = join(promptDir, 'RQ-A.md');
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      last_tick: new Date(NOW).toISOString(),
+      lanes: { 'codex-local': { running: 0, target: 2, queued: 1 } },
+    }));
+    writeFileSync(join(dir, 'queue', 'slots.json'), '{}');
+    writeFileSync(join(dir, 'queue', 'ready.tsv'),
+      ['RQ-A', 'phantom', 'codex-local', 'mid', promptPath].join('\t') + '\n');
+    const lane = async () => JSON.parse((await run()).lines[0]!).lanes[0];
+
+    // An oversize prompt declaration fires the local scope gate exactly like
+    // dispatchd's _size_hint prompt leg — and like `phm fleet unfed` reports.
+    writeFileSync(promptPath, 'RQ-A (P1, pool=codex-local, size<=100): too big for local\n');
+    expect((await lane()).blocked).toEqual({ local_scope_unavailable: 1 });
+
+    // A small declared size passes the gate.
+    writeFileSync(promptPath, 'RQ-A (P1, pool=codex-local, size<=40): scoped local work\n');
+    expect((await lane()).blocked).toEqual({ deferred_after_selection: 1 });
+
+    // No prompt file at all resolves like dispatchd's empty read: unbounded,
+    // so the scope gate still fires — never a guessed pass.
+    rmSync(promptPath);
+    expect((await lane()).blocked).toEqual({ local_scope_unavailable: 1 });
+  });
   it('prints the top blocked codes in plain text', async () => {
     writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
       last_tick: new Date(NOW).toISOString(),
