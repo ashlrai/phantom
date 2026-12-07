@@ -273,6 +273,7 @@ describe('exportEvalPrs', () => {
     expect(search).toBe('merged:>=2026-11-24');
     expect(list[list.indexOf('--json') + 1]).toBe(EVAL_PRS_FIELDS);
     // The heavy fields that break gh's node budget stay out.
+    expect(EVAL_PRS_FIELDS.split(',')).toContain('author');
     expect(EVAL_PRS_FIELDS).not.toContain('statusCheckRollup');
     expect(EVAL_PRS_FIELDS).not.toContain('files');
     expect(EVAL_PRS_FIELDS).not.toContain('commits');

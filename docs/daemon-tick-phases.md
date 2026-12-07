@@ -297,8 +297,9 @@ opts out). One bounded `gh pr list --state merged` read per discovered
 fleet repo with the light scalar field set — the heavy
 `files`/`statusCheckRollup`/`commits` fields exceed GitHub's GraphQL
 node budget at fleet merge volume, so commit-subject and check evidence
-stay honestly absent while `stable` durability, gh-revert title refs and
-mergeCommit joins resolve (`src/core/fleet/eval-prs-export.ts`). The
+stay honestly absent while `stable` durability, gh-revert title refs,
+mergeCommit joins and the recorded author login resolve
+(`src/core/fleet/eval-prs-export.ts`). The
 write is atomic under `metrics/`. A failed, incomplete, over-cap, or
 cancelled pass leaves the previous complete export in place.
 `phm fleet eval-prs-export` runs the same producer by hand
