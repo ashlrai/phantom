@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates sixty-three local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates sixty-four local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -81,6 +81,26 @@
  *               partial evidence and the source reports 'degraded', never
  *               a complete verdict. Act:
  *               `phm comms thread`, `phm comms send-owner --reply-to`.
+ *   owner-reply  PLAN-LOG reply sends the owner-reply ledger still records
+ *               'pending' — `<runsDir>/leader/owner-reply.json`, the
+ *               per-entry send state `phm owner reply` and the owner-live
+ *               tick's plan-reply leg write under the `plan-<16 hex>`
+ *               reply ids `planReplyId` derives from each PLAN-LOG
+ *               heading (`readOwnerReplyLedger`, split into its own leaf
+ *               for the Tier-1 closure like `owner-pair-pending`). The
+ *               send marks 'pending' before `transport.deliver` and only a
+ *               'refused' verdict deletes the key, so a crash or thrown
+ *               deliver between the writes leaves 'pending' forever —
+ *               every later pass answers 'Previous send is unconfirmed;
+ *               not sending twice.' and the iMessage may or may not have
+ *               reached Mason. Each pending key lists once as a warn
+ *               `owner-reply-unconfirmed` naming the reply through the
+ *               same bounded plan-log read the sender uses — a scrubbed
+ *               snippet and entry time when the read still holds it, an
+ *               honest unresolved note when it does not; the ledger keeps
+ *               no timestamps, so `since` stays null and `expiresAt` is
+ *               always null. Act: `phm owner reply --dry-run --json`,
+ *               `phm fleet owner-live --json`.
  *   owner-mirror  owner-thread messages whose bus mirror still owes a post —
  *               the `pendingMirror` keys `readOwnerCommsStatus` counts as
  *               `pendingMirrors` and `phm comms diagnose` flags as the
@@ -1624,6 +1644,7 @@ import { ownerChatRoot, ownerReceiptDir, readOwnerChatReceipts, type OwnerChatRe
 import { inspectBusWorkClaims, type BusWorkClaimsInspection } from '../fleet/bus-work-claims.js';
 import { readNeedsMason, type NeedsMasonItem, type NeedsMasonReadResult } from '../fleet/needs-mason-resolve.js';
 import { readNeedsMasonReplyDeliveries, type NeedsMasonReplyDeliveryReport } from '../fleet/needs-mason-relay.js';
+import { readPlanLogReplies } from '../fleet/mason-outbox.js';
 import { loadConfigReadOnly, loadConfigReadOnlyStrict } from '../config.js';
 import type { AshlrConfig } from '../types.js';
 import { assertMetadata } from '../connectors/profile.js';
@@ -1634,6 +1655,7 @@ import { readLinkedInDrop, type LinkedInMessage } from './linkedin-drop.js';
 import { readOwnerAwaitingReplies, readOwnerMirrorPending, readOwnerUndeliveredReplies, type OwnerAwaitingReplies, type OwnerMirrorPendingRead, type OwnerUndeliveredReplies } from './owner-thread.js';
 import { fixedOwnerConfigDir, fixedOwnerRunsDir } from './owner-channel.js';
 import { readOwnerPairPending, type OwnerPairPendingRead } from './owner-pair-pending.js';
+import { readOwnerReplyLedger, type OwnerReplyLedgerRead } from './owner-reply-ledger.js';
 import { readInboxAcks, type InboxAcksRead } from '../fleet/inbox-acks-read.js';
 import { inboxEntryMs } from '../fleet/inbox-ack-match.js';
 import { commsRequestAgeStartMs, commsRequestTtlMs, DEFAULT_REQUEST_TTL_HOURS, readCommsRequests, type CommsRequest, type CommsRequestsRead } from './requests.js';
@@ -1748,7 +1770,7 @@ const ORCHESTRATION_CAPACITY_WARN = 1600;
 /** Every pending-work source the unified view can report, in display order. */
 export const UNIFIED_INBOX_SOURCES = [
   'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'imessage-patches', 'owner-thread',
-  'owner-delivery', 'owner-mirror', 'owner-pair', 'owner-chat', 'channel-mirror', 'inbox-acks', 'drafts', 'comms-mail', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
+  'owner-delivery', 'owner-reply', 'owner-mirror', 'owner-pair', 'owner-chat', 'channel-mirror', 'inbox-acks', 'drafts', 'comms-mail', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'queue-defects',
@@ -1783,7 +1805,7 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * `--kind` filters on. */
 export const UNIFIED_INBOX_KINDS = [
   'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'patch-transfer-failed', 'owner-message',
-  'owner-reply-undelivered', 'owner-mirror-pending', 'owner-pair-waiting', 'owner-chat-pending', 'channel-mirror-pending', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
+  'owner-reply-undelivered', 'owner-reply-unconfirmed', 'owner-mirror-pending', 'owner-pair-waiting', 'owner-chat-pending', 'channel-mirror-pending', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
   'agent-thread', 'wake-hint', 'seat-handoff', 'seat-notice', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'org-membership', 'subagent-plan', 'gmail-over-target',
   'linkedin-message', 'comms-request', 'comms-request-undelivered', 'email-inbound', 'email-stuck', 'team-approval',
@@ -2356,6 +2378,10 @@ export interface UnifiedInboxOptions {
   readOwnerAwaiting?: (options: { runsDir: string }) => OwnerAwaitingReplies;
   /** Undelivered-reply seam; default reads the same owner thread plus its delivery receipts. */
   readOwnerUndelivered?: (options: { runsDir: string }) => OwnerUndeliveredReplies;
+  /** PLAN-LOG reply-ledger seam; default reads `<runsDir>/leader/owner-reply.json`
+   * through `readOwnerReplyLedger` — the same state file `phm owner reply` and
+   * the owner-live tick's plan-reply leg mark 'pending'/'sent' under. */
+  readOwnerReply?: (options: { runsDir: string }) => OwnerReplyLedgerRead;
   /** Bus-mirror seam; default reads the same owner thread's `pendingMirror`
    * list `readOwnerCommsStatus` counts as `pendingMirrors` — each recorded
    * key resolved to its live message through `readOwnerMirrorPending`. */
@@ -2929,6 +2955,92 @@ function ownerDeliveryItems(read: NonNullable<UnifiedInboxOptions['readOwnerUnde
     };
   });
   return { report: { state: partialCoverage ? 'degraded' : 'healthy', pending: items.length }, items };
+}
+
+/** The PLAN-LOG path the plan-reply send resolves when no `--plan-log` flag
+ * overrides it: `comms.leaderPlanLogPath` config first, then
+ * `<runsDir>/leader/PLAN-LOG.md` — the same fallback `sendOwnerPlanReply`
+ * applies. An unreadable config keeps the runs-dir default. */
+function ownerPlanLogPath(runsDir: string): string {
+  try {
+    const configured = loadConfigReadOnly().comms?.leaderPlanLogPath;
+    if (typeof configured === 'string' && configured !== '') return configured;
+  } catch { /* an unreadable config keeps the runs-dir default */ }
+  return join(runsDir, 'leader', 'PLAN-LOG.md');
+}
+
+/** How many trailing PLAN-LOG entries the pending-id resolution scans — far
+ * beyond any realistic pending count; the read itself is tail-bounded, so a
+ * larger window never widens the I/O. */
+const OWNER_REPLY_PLAN_LOG_ENTRIES = 200;
+
+/**
+ * PLAN-LOG reply sends the owner-reply ledger still records 'pending' —
+ * `<runsDir>/leader/owner-reply.json`, the per-entry send state `phm owner
+ * reply` and the owner-live tick's plan-reply leg write under the
+ * `plan-<16 hex>` reply ids `planReplyId` derives from each PLAN-LOG
+ * heading. The send marks 'pending' before `transport.deliver` and only a
+ * 'refused' verdict deletes the key — a crash or thrown deliver between the
+ * two writes leaves 'pending' forever, and every later pass answers
+ * 'Previous send is unconfirmed; not sending twice.' for that entry: the
+ * iMessage may or may not have reached Mason and until now no pending-work
+ * surface named the stuck send. Each pending key lists once as a warn
+ * `owner-reply-unconfirmed` — agent work to reconcile the unproven send,
+ * never Mason-blocking — naming the reply through the same bounded
+ * plan-log read the sender uses (`readPlanLogReplies` against the resolved
+ * `comms.leaderPlanLogPath`/runs-dir path): a scrubbed snippet and the
+ * entry's recorded time when the read still holds it, an honest unresolved
+ * note when it does not. The ledger itself keeps no timestamps, so `since`
+ * stays null — the send attempt's time is unknown — and `expiresAt` is
+ * always null: nothing expires the debt, only a reconciled resend or a
+ * deliberate state edit resolves it. Acts are the inspect reads — `phm
+ * owner reply --dry-run --json` shows the current entry and the blocked
+ * verdict, `phm fleet owner-live --json` the hourly leg's report. A
+ * verified-absent ledger is 'missing' (no send was ever recorded), a file
+ * that cannot be read, parsed or validated 'unavailable' — a pending send
+ * it may hide stays unknown, never an empty ledger passed off as fact.
+ */
+async function ownerReplyItems(
+  read: NonNullable<UnifiedInboxOptions['readOwnerReply']>,
+  runsDir: string | undefined,
+): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  const dir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let result: OwnerReplyLedgerRead;
+  try { result = read({ runsDir: dir }); } catch { result = { status: 'unavailable' }; }
+  if (result.status !== 'ok') {
+    return { report: { state: result.status, pending: result.status === 'missing' ? 0 : null }, items: [] };
+  }
+  // Resolve each pending id back to its PLAN-LOG entry through the same
+  // bounded read the sender uses — best-effort: a rotated-out or moved log
+  // leaves the id unresolved, never a guessed text.
+  const log = await readPlanLogReplies({ file: ownerPlanLogPath(dir), fileOrder: true, limit: OWNER_REPLY_PLAN_LOG_ENTRIES });
+  const byId = new Map(log.entries.filter(entry => entry.id !== undefined).map(entry => [entry.id!, entry]));
+  const items = result.pending.map((id): Omit<UnifiedInboxItem, 'priority'> => {
+    const entry = byId.get(id);
+    const snippet = entry === undefined ? '' : oneLine(entry.text, 120);
+    return {
+      id: `owner-reply:${id}`,
+      source: 'owner-reply',
+      kind: 'owner-reply-unconfirmed',
+      severity: 'warn',
+      // Reconciling an unproven owner send is agent work; nothing here
+      // blocks Mason or other work.
+      blocking: false,
+      title: 'iMessage PLAN-LOG reply unconfirmed',
+      detail: oneLine(
+        `plan reply ${id}` +
+        (entry === undefined
+          ? ' · reply text not in the current plan-log read'
+          : ` · "${snippet}" · entry ${entry.at !== '' ? entry.at : 'unknown'}`) +
+        ' · send outcome never recorded — the iMessage may or may not have reached Mason; reconcile before resend',
+        DETAIL_MAX) || null,
+      // The ledger keeps no send timestamp, so the attempt's time is unknown.
+      since: null,
+      expiresAt: null,
+      act: ['phm owner reply --dry-run --json', 'phm fleet owner-live --json'],
+    };
+  });
+  return { report: { state: 'healthy', pending: items.length }, items };
 }
 
 /**
@@ -8692,6 +8804,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const patchTransfers = patchTransferItems(options.readPatchReceipts ?? readPatchReceipts, options.runsDir, now);
   const ownerThread = ownerThreadItems(options.readOwnerAwaiting ?? readOwnerAwaitingReplies, options.runsDir);
   const ownerDelivery = ownerDeliveryItems(options.readOwnerUndelivered ?? readOwnerUndeliveredReplies, options.runsDir);
+  const ownerReply = await ownerReplyItems(options.readOwnerReply ?? ((o) => readOwnerReplyLedger(o.runsDir)), options.runsDir);
   const ownerMirror = ownerMirrorItems(options.readOwnerMirror ?? readOwnerMirrorPending, options.runsDir);
   const ownerPair = ownerPairItems(options.readOwnerPair ?? ((o) => readOwnerPairPending(o.configDir)),
     fixedOwnerConfigDir(), now);
@@ -8765,6 +8878,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'imessage-patches': patchTransfers.report,
     'owner-thread': ownerThread.report,
     'owner-delivery': ownerDelivery.report,
+    'owner-reply': ownerReply.report,
     'owner-mirror': ownerMirror.report,
     'owner-pair': ownerPair.report,
     'owner-chat': ownerChat.report,
@@ -8822,7 +8936,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     holds: holds.report,
     orchestration: orchestration.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...nodePool.items, ...pins.items, ...holds.items, ...orchestration.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...nodePool.items, ...pins.items, ...holds.items, ...orchestration.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };

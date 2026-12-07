@@ -54,7 +54,7 @@ import type { SentReceipt } from '../src/core/agents/slack-reply-binding.js';
 import type { LeaderThreadUndeliveredItem, LeaderThreadUndeliveredRead } from '../src/core/vision/leader-thread.js';
 import type { LeaderNetworkDigestFact, LeaderNetworkRequestFact, LeaderNetworkStateRead } from '../src/core/agents/leader-network-read.js';
 import type { LeaderReplyPending, LeaderRepliesLedgerRead } from '../src/core/comms/leader-replies-ledger.js';
-import { replyTextHash } from '../src/core/fleet/mason-outbox.js';
+import { planReplyId, replyTextHash } from '../src/core/fleet/mason-outbox.js';
 import type { FleetAssignment, FleetCoordinationPending, FleetMessage, FleetPendingReturn } from '../src/core/fleet/coordination.js';
 import type { ClaimDriftRow, ClaimStoreDrift } from '../src/core/fleet/claim-store-drift.js';
 import { CLAIM_NOTICE_VIEW_ROWS, type ClaimNoticeView } from '../src/core/fleet/claim-notice-view.js';
@@ -2279,6 +2279,80 @@ describe('owner-delivery undelivered replies in the unified inbox', () => {
       expect(inbox.sources['owner-delivery']).toEqual({ state: 'degraded', pending: 1 });
       expect(inbox.items.filter(i => i.source === 'owner-delivery')).toHaveLength(1);
     }
+  });
+});
+
+describe('owner-reply plan-send ledger in the unified inbox', () => {
+  const readReply = (readOwnerReply: UnifiedInboxOptions['readOwnerReply'], extra: Partial<UnifiedInboxOptions> = {}) =>
+    read({ readOwnerReply, ...extra });
+
+  const planHeading = '2026-11-21 04:00 ET, Opus leader pass 9';
+  const planId = planReplyId(planHeading);
+  const planLogEntry = `## ${planHeading}\n**Reply for Mason**: "Update nine\nAll quiet."\n`;
+  const writeLeaderFile = (name: string, text: string) => {
+    mkdirSync(join(runsDir, 'leader'), { recursive: true });
+    writeFileSync(join(runsDir, 'leader', name), text, { mode: 0o600 });
+  };
+
+  it('lists each pending send once as a warn item resolved through the plan-log read', async () => {
+    writeLeaderFile('PLAN-LOG.md', planLogEntry);
+    writeLeaderFile('owner-reply.json', JSON.stringify({ [planId]: 'pending', 'plan-bbbbbbbbbbbbbbbb': 'sent' }));
+    const inbox = await read();
+    const items = inbox.items.filter(i => i.source === 'owner-reply');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      id: `owner-reply:${planId}`, kind: 'owner-reply-unconfirmed', severity: 'warn', blocking: false,
+      title: 'iMessage PLAN-LOG reply unconfirmed',
+      since: null, expiresAt: null,
+      act: ['phm owner reply --dry-run --json', 'phm fleet owner-live --json'],
+    });
+    expect(items[0]!.detail).toContain('Update nine All quiet.');
+    expect(items[0]!.detail).toContain(planId);
+    expect(items[0]!.detail).toContain('2026-11-21 04:00');
+    expect(inbox.sources['owner-reply']).toEqual({ state: 'healthy', pending: 1 });
+    // The --source/--kind filters see the item like every other source's.
+    expect((await read({ filter: { source: 'owner-reply' } })).items.map(i => i.id)).toEqual([`owner-reply:${planId}`]);
+    expect((await read({ filter: { kind: 'owner-reply-unconfirmed' } })).items.map(i => i.id)).toEqual([`owner-reply:${planId}`]);
+  });
+
+  it('reports an honest unresolved note when the plan-log read no longer holds the reply', async () => {
+    const inbox = await readReply(() => ({ status: 'ok' as const, pending: ['plan-0123456789abcdef', 'plan-ffffffffffffffff'] }));
+    expect(inbox.sources['owner-reply']).toEqual({ state: 'healthy', pending: 2 });
+    const items = inbox.items.filter(i => i.source === 'owner-reply');
+    expect(items).toHaveLength(2);
+    for (const item of items) {
+      expect(item).toMatchObject({ kind: 'owner-reply-unconfirmed', severity: 'warn', blocking: false, since: null, expiresAt: null });
+      expect(item.detail).toContain('reply text not in the current plan-log read');
+    }
+  });
+
+  it('lists nothing for a sent-only ledger and reports a verified-absent file missing', async () => {
+    writeLeaderFile('owner-reply.json', JSON.stringify({ [planId]: 'sent' }));
+    const settled = await read();
+    expect(settled.sources['owner-reply']).toEqual({ state: 'healthy', pending: 0 });
+    expect(settled.items.filter(i => i.source === 'owner-reply')).toHaveLength(0);
+    rmSync(join(runsDir, 'leader', 'owner-reply.json'));
+    const absent = await read();
+    expect(absent.sources['owner-reply']).toEqual({ state: 'missing', pending: 0 });
+    expect(absent.items.filter(i => i.source === 'owner-reply')).toHaveLength(0);
+  });
+
+  it('reports a malformed or shape-invalid ledger unavailable — the pending set stays unknown', async () => {
+    for (const text of ['not json', JSON.stringify({ 'not-a-plan-id': 'pending' }), JSON.stringify({ [planId]: 'maybe' })]) {
+      writeLeaderFile('owner-reply.json', text);
+      writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- fake needs-you line\n');
+      const inbox = await read();
+      expect(inbox.sources['owner-reply']).toEqual({ state: 'unavailable', pending: null });
+      expect(inbox.items.filter(i => i.source === 'owner-reply')).toHaveLength(0);
+      expect(inbox.items.filter(i => i.source === 'needs-you')).toHaveLength(1);
+      rmSync(join(runsDir, 'NEEDS-MASON.md'));
+    }
+  });
+
+  it('degrades to unavailable when the seam throws', async () => {
+    const inbox = await read({ readOwnerReply: () => { throw new Error('ledger boom'); } });
+    expect(inbox.sources['owner-reply']).toEqual({ state: 'unavailable', pending: null });
+    expect(inbox.items.filter(i => i.source === 'owner-reply')).toHaveLength(0);
   });
 });
 
