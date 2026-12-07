@@ -1454,3 +1454,13 @@ analyzed head, including when both formats appear.
 
 The PR still
 needs dependency evidence that its changes leave the failing check unaffected.
+
+A partial summary alone leaves the named test
+unknown on master, so it cannot justify a singleton rerun or mark a shared
+failure ready for a branch update.
+
+Because it names a real test, the usual dependency closure and pass
+evidence apply: a qualifying master pass resolves a one-off flake on an
+unaffected singleton to `probable-flake`/`rerun-failed`, while a flake
+repeated across unaffected PRs -- or printed by master itself -- groups
+`shared-baseline` for a stabilization fix.
