@@ -136,7 +136,9 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
       }
     } else if (endpoint.includes('/actions/runs?')) {
       const isMaster = endpoint.includes(master);
-      const conclusion = (isMaster ? options.masterRunConclusion : undefined) ?? options.runConclusion;
+      const jobConclusion = isMaster ? options.masterJobConclusion : options.prJobConclusion;
+      const defaultConclusion = jobConclusion ?? (isMaster && options.pass ? 'success' : 'failure');
+      const conclusion = (isMaster ? options.masterRunConclusion : undefined) ?? options.runConclusion ?? defaultConclusion;
       const run: Record<string, unknown> = { id: isMaster ? 1 : secondPr ? 102 : 2, workflow_id: 1, status: 'completed', head_sha: isMaster ? master : options.stale ? master : prHead, ...(conclusion !== undefined ? { conclusion } : {}) };
       const event = isMaster ? options.masterEvent : options.prEvent;
       if (event !== undefined) run['event'] = event;
@@ -554,6 +556,32 @@ describe('CI baseline evidence', () => {
       expect(report.master.known).toBe(false);
       expect(report.freshness).toMatchObject([{ state: 'unknown', reason: 'incomplete-check' }]);
       expect(report.groups).toEqual([]);
+    },
+  );
+  it.each([undefined, null, '', 'unrecognized'])(
+    'withholds freshness when a job or workflow conclusion is %j',
+    async conclusion => {
+      const { gh } = github({ count: 1 });
+      const report = await analyzeCiBaseline('owner/repo', async args => {
+        const response = await gh(args);
+        const endpoint = args[1] ?? '';
+        if (endpoint.includes('/actions/runs?') && endpoint.includes('branch=master')) {
+          const payload = JSON.parse(response.stdout);
+          payload.workflow_runs[0].conclusion = conclusion;
+          return { ...response, stdout: JSON.stringify(payload) };
+        }
+        if (endpoint.includes('/runs/2/jobs?')) {
+          const payload = JSON.parse(response.stdout);
+          payload.jobs[0].conclusion = conclusion;
+          return { ...response, stdout: JSON.stringify(payload) };
+        }
+        return response;
+      });
+      expect(report.master.known).toBe(false);
+      expect(report.freshness).toMatchObject([{ state: 'unknown', reason: 'incomplete-check' }]);
+      // Master-observed failures still emit their own group; no open PR may
+      // be attributed a baseline from the withheld run.
+      expect(report.groups.filter(g => g.prs.length > 0)).toEqual([]);
     },
   );
   it.each(['startup_failure', 'cancelled', 'timed_out', 'action_required', 'stale'])(
@@ -4237,11 +4265,11 @@ describe('CI baseline evidence', () => {
       if (!endpoint.includes('/actions/runs?') || !endpoint.includes(`head_sha=${master}`)) return gh(args);
       pages += 1;
       const pad = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({
-        id: from + i, workflow_id: 1, status: 'completed', head_sha: master,
+        id: from + i, workflow_id: 1, status: 'completed', conclusion: 'success', head_sha: master,
         path: '.github/workflows/ci.yml',
       }));
       const workflow_runs = pages === 1
-        ? [{ id: 1, workflow_id: 1, status: 'completed', head_sha: master, path: '.github/workflows/ci.yml' }, ...pad(2, 99)]
+        ? [{ id: 1, workflow_id: 1, status: 'completed', conclusion: 'success', head_sha: master, path: '.github/workflows/ci.yml' }, ...pad(2, 99)]
         : pad(101, 50);
       return { ok: true, stdout: JSON.stringify({ total_count: 150, workflow_runs }), stderr: '' };
     });

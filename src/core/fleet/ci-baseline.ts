@@ -15,13 +15,12 @@ type Job = { id: number; conclusion?: string | null; head_sha: string };
 type JobLog = { conclusion: Job['conclusion']; text: string };
 type Observation = { pr: Pr; failure: Failure; touched: boolean | null; runId: number };
 
-// Job conclusions that mean the check never reached a verdict: cancelled,
-// timed out, awaiting action, failed to start, or marked stale. Their logs
-// may be partial or absent, so they are incomplete evidence — the run
-// cannot prove the ref's checks and reads unknown, never clean. `skipped`
-// and `neutral` are deliberate non-verdicts (path filters, `if:` gates,
-// required-check-neutral), not incomplete checks, and stay ignored.
-const INCOMPLETE_CONCLUSIONS = new Set(['cancelled', 'timed_out', 'action_required', 'startup_failure', 'stale']);
+// Job and run conclusions that account for a check: it passed, failed, or was
+// deliberately skipped or neutral (path filters, `if:` gates). Anything else --
+// cancelled, timed out, awaiting action, failed to start, stale, or a missing,
+// null or unrecognized value -- never reached a verdict, so its logs may be
+// partial or absent: the run cannot prove the ref's checks and reads unknown,
+// never clean.
 const COMPLETE_JOB_CONCLUSIONS = new Set<Job['conclusion']>(['success', 'failure', 'skipped', 'neutral']);
 
 // Master-tip workflow runs that automate releases and operations rather than
@@ -4195,7 +4194,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     // still applies when every listed job reached a verdict. A failed
     // workflow without a failed job has an unexplained failure.
     const incomplete = data.jobs.some(job => !COMPLETE_JOB_CONCLUSIONS.has(job.conclusion)) ||
-      (run.conclusion !== undefined && INCOMPLETE_CONCLUSIONS.has(run.conclusion)) ||
+      !COMPLETE_JOB_CONCLUSIONS.has(run.conclusion) ||
       (run.conclusion === 'failure' && !data.jobs.some(job => job.conclusion === 'failure'));
     const result: JobLog[] = [];
     for (const job of data.jobs) {
