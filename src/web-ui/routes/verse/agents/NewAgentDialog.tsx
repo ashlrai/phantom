@@ -27,6 +27,7 @@ import { checkSpawnForm, seatRows, titleFromPrompt, type SpawnForm } from './age
 import { describeContextError } from '../context/use-token-gate.js';
 import { fetchWorkspaceConfig, type SpawnAttempt, type SpawnInput } from './agents-queries.js';
 import styles from './Agents.module.css';
+import { formatChord, parseChord } from '../shell/command-keys.js';
 
 export interface NewAgentDialogProps {
   open: boolean;
@@ -266,7 +267,7 @@ export function NewAgentDialog({ open, multi, projects, seats, initialRoot, busy
             {count > 1 ? `Start ${count} agents` : 'Start agent'}
           </Button>
         </div>
-        <p className={styles.keyHint}>⌘ Return starts {count > 1 ? 'them' : 'it'}.</p>
+        <p className={styles.keyHint}>{formatChord(parseChord('mod+enter'))} starts {count > 1 ? 'them' : 'it'}.</p>
       </form>
       )}
     </Dialog>

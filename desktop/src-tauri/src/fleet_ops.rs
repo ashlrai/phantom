@@ -610,11 +610,14 @@ pub fn gesture_body(op: &str, created_ms: u128) -> String {
 /// Write a one-time gesture token after the operator clicked the native
 /// dialog; returns its name (32 hex) for `ASHLR_NATIVE_GESTURE`.
 fn mint_gesture(home: &Path, op: &str) -> Result<String, String> {
+    #[cfg(unix)]
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let dir = home.join(GESTURE_DIR_RELATIVE);
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder
         .create(&dir)
         .map_err(|e| format!("could not prepare the gesture directory: {e}"))?;
     let name = random_hex(16)?;
@@ -622,11 +625,11 @@ fn mint_gesture(home: &Path, op: &str) -> Result<String, String> {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    let mut file = options
         .open(dir.join(format!("{name}.json")))
         .map_err(|e| format!("could not write the gesture token: {e}"))?;
     file.write_all(gesture_body(op, created_ms).as_bytes())
@@ -732,9 +735,19 @@ pub fn resident_dialog_text(op: FleetOp, cli: &Path, plan: &ResidentPlan) -> (St
         installed_awake,
         action,
         cli.display(),
-        unsafe { libc::geteuid() },
+        current_uid(),
     );
     (title.to_string(), body)
+}
+
+#[cfg(unix)]
+fn current_uid() -> u32 {
+    unsafe { libc::geteuid() }
+}
+
+#[cfg(not(unix))]
+fn current_uid() -> u32 {
+    0
 }
 
 fn resident_command(cli: &Cli, sub: &str) -> String {

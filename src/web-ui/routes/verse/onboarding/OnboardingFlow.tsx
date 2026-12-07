@@ -52,6 +52,7 @@ import { verseBootstrapQuery } from '../verse-bootstrap-query.js';
 import { SECTION_ICON } from '../verse-icons.js';
 import { SECTION_BLURBS } from '../section-blurbs.js';
 import { WORK_MODES } from '../shell/work-mode.js';
+import { commandShortcut, detectKeyPlatform } from '../shell/command-keys.js';
 import { RAIL_SECTIONS, requestVerseCommand, setVerseSection } from '../verse-ui-store.js';
 import { LiveCapacityStrip } from '../usage/CapacityStrip.js';
 import { tidyProse } from '../autonomy/format.js';
@@ -109,6 +110,12 @@ function StepBody({ children }: { children: ReactNode }) {
   return <div className={styles.body}>{children}</div>;
 }
 
+/** A command's shortcut as this platform prints it (⌘K on macOS, Ctrl+K elsewhere); nothing when it has no key. */
+function Keys({ command }: { command: string }) {
+  const text = commandShortcut(command);
+  return text ? <kbd className={styles.kbd}>{text}</kbd> : null;
+}
+
 // ---------------------------------------------------------------------------
 // Step 1 — what the rail is
 // ---------------------------------------------------------------------------
@@ -123,12 +130,12 @@ function WelcomeStep() {
         ))}
       </p>
       {/*
-        The five rail surfaces, in ⌘1–⌘5 order, with the same one-line blurbs
+        The rail surfaces, in shortcut order, with the same one-line blurbs
         the missing-section fallback uses — one description per surface, not
         a second copy that drifts. Settings, Apps and Usage live in the gear.
       */}
       <ul className={styles.sections}>
-        {RAIL_SECTIONS.map((entry, index) => {
+        {RAIL_SECTIONS.map((entry) => {
           const Icon = SECTION_ICON[entry.id];
           return (
             <li key={entry.id} className={styles.sectionRow}>
@@ -137,7 +144,7 @@ function WelcomeStep() {
               </span>
               <span className={styles.sectionText}>
                 <span className={styles.sectionName}>
-                  {entry.label} <kbd className={styles.kbd}>⌘{index + 1}</kbd>
+                  {entry.label} <Keys command={`surface.${entry.id}`} />
                 </span>
                 <span className={styles.sectionBlurb}>{SECTION_BLURBS[entry.id]}</span>
               </span>
@@ -146,7 +153,7 @@ function WelcomeStep() {
         })}
       </ul>
       <p className={styles.sectionBlurb}>
-        <kbd className={styles.kbd}>⌘K</kbd> runs anything by name · <kbd className={styles.kbd}>⌘J</kbd> is everything
+        <Keys command="palette.open" /> runs anything by name · <Keys command="needs-you.open" /> is everything
         waiting on you · Settings, Apps &amp; Accounts and Usage are under the gear.
       </p>
     </StepBody>
@@ -269,6 +276,7 @@ function AutonomyStep() {
   const mode = modeWord(status);
   const chip = grantChip(status, Date.now());
   const setup = useSetupChecklist(status?.grant.state === 'none');
+  const onMac = detectKeyPlatform() === 'mac';
   const needsSetup = !status || (status.grant.state === 'none' && setup.readiness !== 'ready');
   const command = nextCommand(setup.report) ?? AUTONOMY_SETUP_COMMAND;
   const fix = (
@@ -301,8 +309,8 @@ function AutonomyStep() {
       </div>
       <p className={styles.findingDetail}>{detail}</p>
       <p className={styles.lead}>
-        The switch on Command <kbd className={styles.kbd}>⌘1</kbd> — Off, Propose, Autonomous — decides what the fleet
-        may do on its own. Raising it past your grant asks for Touch ID; lowering it never does.
+        The switch on Command <Keys command="surface.command" /> — Off, Propose, Autonomous — decides what the fleet
+        may do on its own. Raising it past your grant asks {onMac ? 'for Touch ID' : 'you to confirm'}; lowering it never does.
       </p>
       {needsSetup ? (
         <>
@@ -314,7 +322,7 @@ function AutonomyStep() {
           <p className={styles.aside} role={copied === false ? 'alert' : undefined}>
             {copied === false
               ? 'The clipboard is not available here — select the command and copy it by hand.'
-              : 'Run it in a terminal. It stops for what only you can do — sudo, Touch ID, GitHub — and --dry-run prints every step first.'}
+              : `Run it in a terminal. It stops for what only you can do — ${onMac ? 'sudo, Touch ID, GitHub' : 'administrator rights, GitHub'} — and --dry-run prints every step first.`}
           </p>
         </>
       ) : chip.action ? (
@@ -327,7 +335,7 @@ function AutonomyStep() {
         </Button>
       )}
       <p className={styles.aside}>
-        <kbd className={styles.kbd}>⌘K</kbd> “Autonomy: …” and “Approve grant…” work from any surface.
+        <Keys command="palette.open" /> “Autonomy: …” and “Approve grant…” work from any surface.
       </p>
     </StepBody>
   );
@@ -373,7 +381,7 @@ function StopsStep() {
   return (
     <StepBody>
       <p className={styles.lead}>
-        Fleet <kbd className={styles.kbd}>⌘2</kbd> has three stop controls. They are not interchangeable, and the
+        Fleet <Keys command="surface.fleet" /> has three stop controls. They are not interchangeable, and the
         difference is the most important thing on this screen.
       </p>
       <ul className={styles.findings}>
@@ -402,7 +410,7 @@ function FinishStep() {
     <StepBody>
       <FirstResultGuide />
       <p className={styles.lead}>
-        Settings <kbd className={styles.kbd}>⌘,</kbd> carries theme, accent hue, density, display font, corner radius
+        Settings <Keys command="section.settings" /> carries theme, accent hue, density, display font, corner radius
         and reduced motion. Every change applies as you make it — there is no save button.
       </p>
       <Button

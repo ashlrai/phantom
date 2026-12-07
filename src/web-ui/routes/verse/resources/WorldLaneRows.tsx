@@ -21,6 +21,7 @@ import { extraIdentity, sameWorldLaneRow, WORLD_LANE_STALE_MS, worldLaneRows, ty
 import styles from './WorldLaneRows.module.css';
 import { BurnSparkline } from './BurnSparkline.js';
 import { PoolAllowanceBar } from './LaneAllowanceCards.js';
+import { laneReading } from './lane-allowance-model.js';
 
 const AGE_CLOCK_MS = 60_000;
 
@@ -192,6 +193,9 @@ export function WorldLaneRows({ expanded, enabled = true, now: fixedNow, onLive,
   snapshot?: unknown;
 }) {
   const provided = snapshot !== undefined;
+  // Lanes with no reading yet fold behind one "+N" control, so a new install's
+  // rail is not a column of question marks; one click shows them all.
+  const [showUnread, setShowUnread] = useState(false);
   const sectionVisible = useSectionVisible();
   const documentVisible = useDocumentVisible();
   const visible = sectionVisible && documentVisible;
@@ -218,17 +222,34 @@ export function WorldLaneRows({ expanded, enabled = true, now: fixedNow, onLive,
   const capacityAge = capacity ? now - Date.parse(capacity.generated_at) : Infinity;
   const showCapacity = capacity && capacityAge >= 0 && capacityAge < 5 * 60_000;
   if (!live || rows.length === 0 && !pools?.length && !showCapacity) return null;
+  // Lanes and pool allowances with no reading fold behind the same one control.
+  const unmeasuredPools = (pools ?? []).filter((row) => !laneReading(row, now).hasUsage);
+  const shownPools = showUnread ? pools ?? [] : (pools ?? []).filter((row) => laneReading(row, now).hasUsage);
+  const unreadCount = rows.filter((row) => row.freshness === 'unknown').length + unmeasuredPools.length;
+  const shown = showUnread ? rows : rows.filter((row) => row.freshness !== 'unknown');
+  const unreadLabel = `${showUnread ? 'Hide' : 'Show'} ${unreadCount} ${unreadCount === 1 ? 'lane' : 'lanes'} with no usage reading yet`;
   return (
     <div className={styles.group} data-expanded={expanded || undefined} data-world-lanes role="group" aria-label="Lane resources">
-      {pools?.length ? <PoolAllowanceBar lanes={pools} expanded={expanded} now={now} /> : null}
+      {!expanded && (rows.length > 0 || (pools?.length ?? 0) > 0) ? <span className={styles.caption} aria-hidden="true">Usage</span> : null}
+      {shownPools.length ? <PoolAllowanceBar lanes={shownPools} expanded={expanded} now={now} /> : null}
       {showCapacity ? <CapacityAdvice plan={capacity} now={now} expanded={expanded} /> : null}
-      {expanded ? providerGroups(rows).map((group) => (
+      {expanded ? providerGroups(shown).map((group) => (
         <div key={group.engine} className={styles.provider} role="group" aria-label={`${PROVIDER[group.engine]} resources`}>
           <span className={styles.providerName} aria-hidden="true"><Mark engine={group.engine} /> {PROVIDER[group.engine]}</span>
           {group.rows.map((row) => <LaneButton key={row.key} row={row} expanded now={now} />)}
         </div>
-      )) : rows.map((row) => <LaneButton key={row.key} row={row} expanded={false} now={now} />)}
-      {expanded && rows.some((row) => row.bar.more !== null) ? <p className={styles.key} data-lane-key>
+      )) : shown.map((row) => <LaneButton key={row.key} row={row} expanded={false} now={now} />)}
+      {unreadCount > 0 ? (
+        <Tooltip label={unreadLabel} placement="right" disabled={expanded}>
+          <button type="button" className={styles.moreToggle} data-unread-toggle aria-expanded={showUnread}
+            aria-label={unreadLabel} onClick={() => setShowUnread((value) => !value)}>
+            {expanded
+              ? `${showUnread ? 'Hide' : 'Show'} not measured yet (${unreadCount})`
+              : showUnread ? '−' : `+${unreadCount}`}
+          </button>
+        </Tooltip>
+      ) : null}
+      {expanded && shown.some((row) => row.bar.more !== null) ? <p className={styles.key} data-lane-key>
         <span><WindowBarSwatch part="used" />used</span>
         <span><WindowBarSwatch part="more" />more by the reset</span>
         <span><WindowBarSwatch part="unused" />unused then</span>

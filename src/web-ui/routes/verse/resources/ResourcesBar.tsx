@@ -64,6 +64,7 @@ import { projectResourceDisplay, type ResourceDisplayView } from './resource-dis
 import { LazyProviderResourceGroups } from './useResourceDisplayClock.js';
 import { firstReadSession, markFirstReadAttempted, shouldAutoCheck } from './first-read.js';
 import { refreshAccountReading } from '../useSeatsRefresh.js';
+import { commandShortcut } from '../shell/command-keys.js';
 
 type Level = RailLevel;
 
@@ -309,7 +310,7 @@ function RowTip({ row }: { row: BarRow }) {
       {row.detail.map((line) => (
         <div key={line} className={styles.tipLine}>{line}</div>
       ))}
-      <div className={styles.tipHint}>Click for Resources · ⌘.</div>
+      <div className={styles.tipHint}>Click for Resources · {commandShortcut('resources.toggle')}</div>
     </div>
   );
 }
@@ -372,6 +373,7 @@ export function ResourcesBar({ expanded, now: fixedNow }: { expanded: boolean; n
   // 0: ordinary; 1: provider pending/unavailable; 2: provider ready.
   const [providerView, setProviderView] = useState(0);
   const [showEvidence, setShowEvidence] = useState(false);
+  const [showUnreadAccounts, setShowUnreadAccounts] = useState(false);
   const [dragged, setDragged] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState('');
@@ -560,7 +562,7 @@ export function ResourcesBar({ expanded, now: fixedNow }: { expanded: boolean; n
             </div>;
           })}
           <div className={styles.tipLine}>Automatic use held · billing, account binding and signed API authority need verification.</div>
-          <div className={styles.tipHint}>Click for Resources · ⌘.</div>
+          <div className={styles.tipHint}>Click for Resources · {commandShortcut('resources.toggle')}</div>
         </div>
       }>
         <button type="button" className={styles.row} data-level="unknown"
@@ -584,7 +586,7 @@ export function ResourcesBar({ expanded, now: fixedNow }: { expanded: boolean; n
               <div className={styles.tipHead}><BrandMark brand="claude" size={14} /><strong>Cloud estimate</strong></div>
               <div className={styles.tipSummary}>{formatUsd(cloud.remainingUsd)} of {formatUsd(cloud.totalUsd)} left · estimate</div>
               <div className={styles.tipLine}>{formatMetric(cloud.running)} running · {formatMetric(cloud.sessionsToday)} today</div>
-              <div className={styles.tipHint}>Click for Resources · ⌘.</div>
+              <div className={styles.tipHint}>Click for Resources · {commandShortcut('resources.toggle')}</div>
             </div>
           }
           placement="right"
@@ -625,7 +627,7 @@ export function ResourcesBar({ expanded, now: fixedNow }: { expanded: boolean; n
               {devinUsage ? <div className={styles.tipLine}>{formatAcu(devinUsage.reported)} reported usage + adjustment · {formatAcu(devinUsage.held)} held exposure</div> : null}
               {devinAccountingKnown ? <div className={styles.tipLine}>{formatMetric(devin.budget.running)} running · {formatMetric(devin.budget.sessionsToday)} today</div> : null}
               {devinNewChatPause ? <div className={styles.tipLine}>New chats paused: {devinNewChatPause}</div> : null}
-              <div className={styles.tipHint}>Click for Resources · ⌘.</div>
+              <div className={styles.tipHint}>Click for Resources · {commandShortcut('resources.toggle')}</div>
             </div>
           }
           placement="right"
@@ -670,7 +672,14 @@ export function ResourcesBar({ expanded, now: fixedNow }: { expanded: boolean; n
   // The glance is one world-model lane per row.
   const demotedAccount = (key: string) => worldLive && key.startsWith('account:');
   const evidenceCount = ordered.filter(entry => demotedAccount(entry.key) || !primaryIds.has(entry.key)).length;
-  const visible = ordered.filter(entry => demotedAccount(entry.key) ? expanded && showEvidence : primaryIds.has(entry.key) || !expanded || showEvidence);
+  // In the collapsed rail (icons only), an account with no usage reading yet
+  // folds behind one "+N" control, as the lane rows do, so a new install's rail
+  // is not a column of empty meters. The expanded bar names every row and keeps them all.
+  const unreadAccounts = new Set(expanded ? [] : rows.filter(row => row.engine !== 'local' && row.level === 'unknown' && !row.display?.usage.current).map(row => `account:${row.key}`));
+  const foldedUnread = (key: string) => !showUnreadAccounts && !demotedAccount(key) && unreadAccounts.has(key);
+  const unreadAccountCount = ordered.filter(entry => !demotedAccount(entry.key) && unreadAccounts.has(entry.key)).length;
+  const unreadAccountLabel = `${showUnreadAccounts ? 'Hide' : 'Show'} ${unreadAccountCount} ${unreadAccountCount === 1 ? 'account' : 'accounts'} with no usage reading yet`;
+  const visible = ordered.filter(entry => !foldedUnread(entry.key) && (demotedAccount(entry.key) ? expanded && showEvidence : primaryIds.has(entry.key) || !expanded || showEvidence));
   const ids = visible.map(entry => entry.key);
   const providerOf = (engine: string) => engine === 'codex' ? 'openai' : engine === 'claude' ? 'anthropic' : engine === 'grok' ? 'xai' : engine === 'devin' ? 'devin' : 'local';
   const descriptors: ProviderResourceDescriptor[] = ordered.map(entry => {
@@ -744,6 +753,16 @@ export function ResourcesBar({ expanded, now: fixedNow }: { expanded: boolean; n
           renderResource={resource => <div data-resource-id={resource.resourceId}>{entryByKey.get(resource.resourceId)?.content}</div>} />
       </Suspense> : null}
       {providerView === 2 && expanded ? null : ordinaryRows}
+      {providerView === 2 && expanded || unreadAccountCount === 0 ? null : (
+        <Tooltip label={unreadAccountLabel} placement="right" disabled={expanded}>
+          <button type="button" className={styles.unreadToggle} data-unread-accounts aria-expanded={showUnreadAccounts}
+            aria-label={unreadAccountLabel} onClick={() => setShowUnreadAccounts(value => !value)}>
+            {expanded
+              ? `${showUnreadAccounts ? 'Hide' : 'Show'} not measured yet (${unreadAccountCount})`
+              : showUnreadAccounts ? '−' : `+${unreadAccountCount}`}
+          </button>
+        </Tooltip>
+      )}
       {expanded && providerView !== 2 && evidenceCount > 0 ? <button type="button" className={styles.densityToggle}
         aria-expanded={showEvidence} onClick={() => setShowEvidence(value => !value)}>
         <span>Usage sources and budgets ({evidenceCount})</span>{showEvidence ? <IconChevronUp /> : <IconChevronDown />}

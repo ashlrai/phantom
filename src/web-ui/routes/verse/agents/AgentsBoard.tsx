@@ -27,6 +27,7 @@ import { useQuery, useRefetch, useRefresh } from '../../../data/hooks.js';
 import { describeContextError, useTokenGate } from '../context/use-token-gate.js';
 import { openPaneInChat } from '../dock/dock-store.js';
 import { usePollWhileVisible, useSectionVisible } from '../shell/section-visibility.js';
+import { commandShortcut } from '../shell/command-keys.js';
 import { ENGINE_LABEL } from '../verse-model.js';
 import { cancelVerseTurn, verseBootstrapQuery } from '../verse-queries.js';
 import { openVerseSession } from '../verse-ui-store.js';
@@ -298,8 +299,8 @@ export function AgentsBoard() {
           <Button size="sm" variant="ghost" onClick={() => runBulk('read', markReadTargets(cards), 'Mark all read')} busy={busy === 'bulk:read'} title="Needs you is never cleared by this">
             Mark all read
           </Button>
-          <Button size="sm" variant="subtle" onClick={() => openNewAgent(true)} title="⇧⌘N">Same task on N seats</Button>
-          <Button size="sm" variant="primary" onClick={() => openNewAgent(false)} title="⌘N">New agent</Button>
+          <Button size="sm" variant="subtle" onClick={() => openNewAgent(true)} title={commandShortcut('agents.new-multi')}>Same task on N seats</Button>
+          <Button size="sm" variant="primary" onClick={() => openNewAgent(false)} title={commandShortcut('chat.new')}>New agent</Button>
         </div>
       </header>
 
@@ -337,7 +338,7 @@ export function AgentsBoard() {
         ) : allCards.length === 0 ? (
           <EmptyState
             title="No agents yet"
-            body="Start one with ⌘N: it gets its own worktree and branch, runs the repo’s setup, and shows up here while it works."
+            body={`Start one with ${commandShortcut('chat.new') ?? 'New agent'}: it gets its own worktree and branch, runs the repo’s setup, and shows up here while it works.`}
             action={<Button variant="primary" size="sm" onClick={() => openNewAgent(false)}>New agent</Button>}
           />
         ) : cards.length === 0 ? (
@@ -387,7 +388,7 @@ export function AgentsBoard() {
         ) : null}
       </div>
       <p className={styles.keyHint}>
-        ←→↑↓ move · Enter open · Space details · x select · e mark read · r resolve · s stop · ⌘N new agent · ⇧⌘N same task on N seats
+        ←→↑↓ move · Enter open · Space details · x select · e mark read · r resolve · s stop · {commandShortcut('chat.new')} new agent · {commandShortcut('agents.new-multi')} same task on N seats
       </p>
 
       <NewAgentDialog

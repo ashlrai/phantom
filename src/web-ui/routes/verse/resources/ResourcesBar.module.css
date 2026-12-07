@@ -210,3 +210,17 @@
 .providerGroup summary:focus-visible { outline: 2px solid var(--focus-ring, var(--accent-500)); outline-offset: 2px; }
 .usageStamp { color: var(--text-secondary); font-size: var(--text-2xs-size, 11px); line-height: 1.45; text-align: left; }
 .bar[data-compact] .usageStamp { display: none; }
+
+/* The "+N" that folds accounts with no usage reading yet (expanded: a text toggle). */
+.unreadToggle {
+  align-self: stretch;
+  padding: 3px var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-2xs-size, 11px);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+  text-align: left;
+}
+.unreadToggle:hover { background: var(--bg-hover); color: var(--text-primary); }
+.unreadToggle:focus-visible { outline: 2px solid var(--focus-ring, var(--accent-500)); outline-offset: -2px; }
+.bar:not([data-expanded]) .unreadToggle { align-self: center; text-align: center; }

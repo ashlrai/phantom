@@ -24,6 +24,7 @@ import { Card, CardNote, MicroLabel } from './Surface.js';
 import type { ConfirmSpec, SurfaceActions } from './actions.js';
 import styles from './command.module.css';
 import { formatDateTime } from '../../../components/format/locale-format.js';
+import { commandShortcut } from '../shell/command-keys.js';
 
 export function vetoConfirm(action: Pick<LeaderAction, 'summary' | 'status'>): ConfirmSpec {
   return {
@@ -122,7 +123,7 @@ export function LeaderCard({ read, loading, actions, seatNames, burnLine }: { bu
         <>
           {memo?.dryRun ? <span className={styles.dryRun}>Dry run</span> : null}
           <button type="button" className={styles.linkButton} onClick={() => goToSection('mind', null)} aria-keyshortcuts="Meta+4">
-            Open Mind <kbd className={styles.kbd}>⌘4</kbd>
+            Open Mind <kbd className={styles.kbd}>{commandShortcut('surface.mind')}</kbd>
           </button>
         </>
       }

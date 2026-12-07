@@ -392,6 +392,21 @@ describe('custom resource order', () => {
 
   const ids = (container: HTMLElement) => [...container.querySelectorAll('[data-resource-id]')].map(row => row.getAttribute('data-resource-id'));
 
+  it('folds accounts with no reading behind one +N in the collapsed rail, and lists them all when expanded', () => {
+    const rail = renderBar(<ResourcesBar expanded={false} />);
+    const visibleIds = () => [...rail.container.querySelectorAll('[data-resource-id]:not([hidden])')].map(row => row.getAttribute('data-resource-id'));
+    expect(visibleIds()).toEqual(['codex-personal:sessions', 'budget:cloud']);
+    const toggle = screen.getByRole('button', { name: 'Show 2 accounts with no usage reading yet' });
+    expect(toggle).toHaveTextContent('+2');
+    fireEvent.click(toggle);
+    expect(visibleIds()).toEqual(['account:codex-a', 'account:codex-b', 'codex-personal:sessions', 'budget:cloud']);
+    expect(toggle).toHaveAccessibleName('Hide 2 accounts with no usage reading yet');
+    rail.unmount();
+
+    renderBar(<ResourcesBar expanded />);
+    expect(screen.queryByRole('button', { name: /accounts? with no usage reading yet/ })).toBeNull();
+  });
+
   // The personal session-log resource participates in the same saved order.
   it('moves independent accounts with keyboard controls and restores the same DOM order', () => {
     const first = renderBar(<ResourcesBar expanded />);
@@ -402,6 +417,8 @@ describe('custom resource order', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Work Codex moved to position 1 of 4.');
     first.unmount(); reloadResourceOrderForTest();
     const reloaded = renderBar(<ResourcesBar expanded={false} />);
+    // The collapsed rail folds accounts with no reading yet behind "+N"; open it.
+    fireEvent.click(screen.getByRole('button', { name: /^Show \d+ accounts? with no usage reading yet$/ }));
     expect(ids(reloaded.container)).toEqual(['account:codex-b', 'account:codex-a', 'codex-personal:sessions', 'budget:cloud']);
     fireEvent.click(screen.getByRole('button', { name: 'Move Work Codex down' }));
     expect(ids(reloaded.container)).toEqual(['account:codex-a', 'account:codex-b', 'codex-personal:sessions', 'budget:cloud']);
