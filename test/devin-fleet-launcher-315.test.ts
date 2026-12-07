@@ -287,7 +287,7 @@ describe('runDevinFleetTick', () => {
     expect(body['max_acu_limit']).toBe(10);
     expect(String(body['prompt'])).toContain('chosen by the Phantom fleet from its backlog (item leader-memo-1-0');
     const [launched] = listDevinTasks();
-    expect(launched).toMatchObject({ origin: 'fleet', requestedBy: 'fleet', backlogItemId: 'leader-memo-1-0', state: 'running' });
+    expect(launched).toMatchObject({ origin: 'fleet', requestedBy: 'fleet', backlogItemId: 'leader-memo-1-0', backlogInputs: expect.stringMatching(/^[0-9a-f]{16}$/), state: 'running' });
     expect(rows.map((r) => r.data.topic)).toEqual(['devin:fleet-launch', 'devin:fleet-launched']);
     expect(rows[0]).toMatchObject({ kind: 'note', actor: 'daemon', grantId: live!.grantId, repo: REPO });
 

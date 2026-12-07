@@ -59,8 +59,33 @@ it.each(['null', '{}', '{"lanes":[]}', 'bad'])('reports invalid status as an err
   try {
     await mkdir(join(root, 'queue', 'run'), { recursive: true });
     await writeFile(join(root, 'queue', 'status.json'), status);
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdFleetStranded([], { runsDir: root })).toBe(2);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining(`${join(root, 'queue', 'status.json')} is not a valid dispatchd status document`));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('classifies a missing status like the sibling lane reports, naming the probed path and the no-fleet fix', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'stranded-missing-'));
+  try {
+    await mkdir(join(root, 'queue', 'run'), { recursive: true });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdFleetStranded(['--json'], { runsDir: root })).toBe(2);
+    const out = JSON.parse(log.mock.calls[0]![0]);
+    expect(out).toMatchObject({ schema: 'fleet.stranded.work.v1', readOnly: true });
+    expect(out.error).toContain(`No dispatcher status at ${join(root, 'queue', 'status.json')}`);
+    expect(out.error).toContain('phm fleet stranded');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('reports a missing run directory separately from a missing status', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'stranded-norun-'));
+  try {
+    await mkdir(join(root, 'queue'), { recursive: true });
+    await writeFile(join(root, 'queue', 'status.json'), JSON.stringify({ lanes: { idle: { running: 0 } } }));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await cmdFleetStranded([], { runsDir: root })).toBe(1);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining(`Cannot read stranded run markers under ${join(root, 'queue', 'run')}`));
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

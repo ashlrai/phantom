@@ -161,6 +161,15 @@ export interface AshlrConfig {
   notify?: NotifyTarget;
   ciRerun?: { enabled?: boolean; intervalMinutes?: number; repos?: string[]; maxPerHour?: number };
   /**
+   * Producer for <runs>/metrics/eval-prs.json — the gh-shaped merged-PR
+   * export dispatchd's eval-report probe feeds `phm fleet eval-report --prs`
+   * and, through it, the fleet controller's post-merge quality weights.
+   * Runs on the off-tick maintenance cadence (default every 10 min, inside
+   * dispatchd's 900 s freshness bound); repos default to the discovered
+   * fleet surface. Optional; absent behaves like enabled with defaults.
+   */
+  evalPrsExport?: { enabled?: boolean; intervalMinutes?: number; days?: number; limit?: number; repos?: string[] };
+  /**
    * M45: multi-backend engine fleet (v4 Foundry). ENTIRELY OPT-IN - when absent,
    * behavior is unchanged (builtin only; external engines run raw as today).
    * When present, external engines run SANDBOXED with diff capture and the fleet
@@ -1301,6 +1310,19 @@ export interface AshlrConfig {
    * `ashlr devin connect` turns it on after storing the key in the macOS
    * Keychain. The API key is NEVER read from or written to this file.
    */
+  /**
+   * Standing-grant policy the owner has not finished choosing.
+   * Absent values stay at the compiled ceilings: a 30-day lifetime and a
+   * low local-enforcement risk bound. Neither value can rise above the ceiling.
+   */
+  authority?: {
+    /** Draft lifetime in milliseconds. Absent uses the compiled ceiling. */
+    grantLifetimeMs?: number;
+    /** Local-enforcement risk bound. Absent uses the compiled ceiling. */
+    localEnforcementMaxRisk?: 'low' | 'medium';
+    /** When true, a different authority-surface digest may install in this window. */
+    deployWindowOpen?: boolean;
+  };
   devin?: {
     enabled?: boolean;
     /** Devin Review requests per local day; default 5, 0 disables reviews. */

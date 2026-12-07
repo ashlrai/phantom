@@ -3,6 +3,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readStrandedWork, strandedWorkText, STRANDED_DEFAULT_DAYS, STRANDED_MAX_DAYS, type StrandedWorkReport } from '../core/fleet/stranded-work.js';
+import { queueStatusFailureMessage, queueStatusLanes, readQueueStatusDocument } from '../core/fleet/queue-status-read.js';
 
 export interface StrandedRun { id: string; lane: string; ageMinutes: number }
 export interface StrandedReport { v: 1; minutes: number; runs: StrandedRun[] }
@@ -15,14 +16,20 @@ const usage = 'Usage: ashlr fleet stranded [--days N] [--verify] [--minutes N] [
   + 'and whose publish step stopped. Each item has a cause (abort after push, gate stop, abort other, unknown) and one next step. '
   + '--verify also compares each pushed branch with the local main branch (read-only git, no network) and marks work that is already on main.\n'
   + 'Also lists unfinished runs older than --minutes N (default 90) on lanes reporting running 0, oldest first. '
-  + 'Age uses the .line modification time. N must be a finite nonnegative number. Read-only.';
+  + 'Age uses the .line modification time. N must be a finite nonnegative number. Read-only.\n'
+  + 'The queue/status.json read is classified like the sibling lane reports: a missing status names the probed path and the no-fleet fix, unreadable and invalid say which, and a status failure exits 2.';
 
-export async function readFleetStranded(options: StrandedOptions = {}, minutes = 90): Promise<StrandedReport> {
-  const root = options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
-  const runDir = join(root, 'queue', 'run');
-  const status = JSON.parse(await readFile(join(root, 'queue', 'status.json'), 'utf8')) as { lanes?: Record<string, { running?: unknown } | null> } | null;
-  if (!status?.lanes || typeof status.lanes !== 'object' || Array.isArray(status.lanes)) throw new Error('invalid lane status');
-  const now = options.now ?? Date.now();
+type StrandedLanes = Record<string, { running?: unknown } | null>;
+
+/** The status document's lanes map; any other shape is not a dispatchd status. */
+function strandedLaneMap(status: unknown): StrandedLanes {
+  const lanes = queueStatusLanes(status);
+  if (lanes === null) throw new Error('invalid lane status');
+  return lanes as StrandedLanes;
+}
+
+/** Unfinished .line markers on lanes the status document reports running 0. */
+async function strandedRunMarkers(runDir: string, lanes: StrandedLanes, now: number, minutes: number): Promise<StrandedRun[]> {
   const names = await readdir(runDir);
   const rows = await Promise.all(names.filter(name => name.endsWith('.line') && name.length > 5).map(async name => {
     const path = join(runDir, name);
@@ -31,10 +38,15 @@ export async function readFleetStranded(options: StrandedOptions = {}, minutes =
   }));
   // Recheck completion after reading the run markers to narrow the scan race.
   const finished = new Set((await readdir(runDir)).filter(name => name.endsWith('.fin')).map(name => name.slice(0, -4)));
-  const runs = rows.filter(row => row.lane && Number.isFinite(row.ageMinutes) && row.ageMinutes > minutes
-    && !finished.has(row.id) && Object.hasOwn(status.lanes!, row.lane) && status.lanes![row.lane]?.running === 0)
+  return rows.filter(row => row.lane && Number.isFinite(row.ageMinutes) && row.ageMinutes > minutes
+    && !finished.has(row.id) && Object.hasOwn(lanes, row.lane) && lanes[row.lane]?.running === 0)
     .sort((a, b) => b.ageMinutes - a.ageMinutes || a.id.localeCompare(b.id));
-  return { v: 1, minutes, runs };
+}
+
+export async function readFleetStranded(options: StrandedOptions = {}, minutes = 90): Promise<StrandedReport> {
+  const root = options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const status = JSON.parse(await readFile(join(root, 'queue', 'status.json'), 'utf8')) as { lanes?: Record<string, { running?: unknown } | null> | null } | null;
+  return { v: 1, minutes, runs: await strandedRunMarkers(join(root, 'queue', 'run'), strandedLaneMap(status), options.now ?? Date.now(), minutes) };
 }
 
 export async function cmdFleetStranded(args: string[], options: StrandedOptions = {}): Promise<number> {
@@ -55,14 +67,43 @@ export async function cmdFleetStranded(args: string[], options: StrandedOptions 
     if (raw === undefined || !/^\d+(\.\d+)?$/.test(raw) || !Number.isFinite(Number(raw))) { console.error(usage); return 2; }
     minutes = Number(raw);
   }
+  const root = options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const statusPath = join(root, 'queue', 'status.json');
+  const runDir = join(root, 'queue', 'run');
+  const fail = (error: string): number => {
+    console.log(json ? JSON.stringify({ schema: 'fleet.stranded.work.v1', readOnly: true, error }) : error);
+    return 2;
+  };
+  // status.json feeds the run-marker half (the running-0 lane gate) and the
+  // kept-worktree list, so its failure is classified exactly like the sibling
+  // lane reports: missing names the probed path and the no-fleet fix,
+  // unreadable and invalid say which — never the old content-free sentence
+  // for all three. The lanes shape is checked before the marker reads, the
+  // same order readFleetStranded applies.
+  const status = await readQueueStatusDocument(statusPath, path => readFile(path, 'utf8'));
+  if (!status.ok) return fail(queueStatusFailureMessage('phm fleet stranded', statusPath, status.failure));
+  let lanes: StrandedLanes;
+  try { lanes = strandedLaneMap(status.status); } catch { return fail(queueStatusFailureMessage('phm fleet stranded', statusPath, 'invalid')); }
+  let report: StrandedReport;
   try {
-    const report = await readFleetStranded(options, minutes);
-    const work = await readStrandedWork({ days, verify, runsDir: options.runsDir, now: options.now, checkoutRoot: options.checkoutRoot });
-    if (json) { console.log(JSON.stringify({ ...report, ...work } satisfies StrandedCliReport)); return 0; }
-    for (const line of strandedWorkText(work)) console.log(line);
-    if (!report.runs.length) console.log('No stranded runs.');
-    else console.log(`Unfinished runs on idle lanes (older than ${minutes} minutes): ${report.runs.length}`);
-    for (const run of report.runs) console.log(`${run.id}\t${run.lane}\t${run.ageMinutes.toFixed(1)} min old`);
-    return 0;
-  } catch { console.error('error: cannot read stranded runs from queue/run and queue/status.json'); return 1; }
+    report = { v: 1, minutes, runs: await strandedRunMarkers(runDir, lanes, options.now ?? Date.now(), minutes) };
+  } catch {
+    const error = `Cannot read stranded run markers under ${runDir}: the directory is missing or cannot be read.`;
+    console.log(json ? JSON.stringify({ schema: 'fleet.stranded.work.v1', readOnly: true, error }) : error);
+    return 1;
+  }
+  let work: StrandedWorkReport;
+  try {
+    work = await readStrandedWork({ days, verify, runsDir: options.runsDir, now: options.now, checkoutRoot: options.checkoutRoot });
+  } catch {
+    const error = 'Cannot read the stranded work report.';
+    console.log(json ? JSON.stringify({ schema: 'fleet.stranded.work.v1', readOnly: true, error }) : error);
+    return 1;
+  }
+  if (json) { console.log(JSON.stringify({ ...report, ...work } satisfies StrandedCliReport)); return 0; }
+  for (const line of strandedWorkText(work)) console.log(line);
+  if (!report.runs.length) console.log('No stranded runs.');
+  else console.log(`Unfinished runs on idle lanes (older than ${minutes} minutes): ${report.runs.length}`);
+  for (const run of report.runs) console.log(`${run.id}\t${run.lane}\t${run.ageMinutes.toFixed(1)} min old`);
+  return 0;
 }

@@ -28,10 +28,13 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import type { AshlrConfig, Proposal, TaskSpec } from '../src/core/types.js';
+import type { AshlrConfig, Proposal } from '../src/core/types.js';
+import type { TaskSpec } from '../src/core/simple-conductor-task-store.js';
+import { writePrivateFileAtomically } from '../src/core/util/private-file-write.js';
+import { assurePrivateStoragePath } from '../src/core/util/private-storage.js';
 
 vi.mock('../src/core/daemon/activation-permit.js', () => ({
   liveConductorActivationAuthorized: () => true,
@@ -105,9 +108,9 @@ vi.mock('../src/core/sandbox/policy.js', () => ({
 }));
 
 // listProposals
-const mockListProposals = vi.fn(() => []);
-const mockLoadProposal = vi.fn((id: string) => ({ id, status: 'pending' }));
-const mockListProposalsDetailed = vi.fn(() => {
+const mockListProposals = vi.fn((..._args: unknown[]) => []);
+const mockLoadProposal = vi.fn((id: unknown) => ({ id: String(id ?? ''), status: 'pending' }));
+const mockListProposalsDetailed = vi.fn((..._args: unknown[]) => {
   const ids = mockRunEngineSandboxed.mock.calls.length > 0 || mockRunApiModelSandboxed.mock.calls.length > 0
     ? ['prop-1', 'prop-m300-a1', 'prop-m300-s1']
     : [];
@@ -127,11 +130,11 @@ const mockListProposalsDetailed = vi.fn(() => {
 vi.mock('../src/core/inbox/store.js', () => ({
   ensureProposalInbox: () => true,
   listProposals: (...args: unknown[]) => mockListProposals(...args),
-  loadProposal: (...args: unknown[]) => mockLoadProposal(...args),
+  loadProposal: (...args: unknown[]) => mockLoadProposal(args[0]),
   listProposalsDetailed: (...args: unknown[]) => mockListProposalsDetailed(...args),
 }));
 
-const mockVerifyPendingAuthority = vi.fn(() => true);
+const mockVerifyPendingAuthority = vi.fn((..._args: unknown[]) => true);
 vi.mock('../src/core/inbox/pending-authority.js', () => ({
   isAuthoritativeDurablePendingProposal: (...args: unknown[]) =>
     mockVerifyPendingAuthority(...args),
@@ -196,8 +199,15 @@ function readTasks(): TaskSpec[] {
 
 function writeTasks(tasks: TaskSpec[]): void {
   const dir = join(tmpHome, '.ashlr');
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'tasks.json'), JSON.stringify(tasks, null, 2) + '\n', 'utf8');
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { mode: 0o700 });
+    const assurance = assurePrivateStoragePath(dir, 'directory', 'secure-created', { anchorPath: tmpHome });
+    expect(assurance.ok, assurance.reason).toBe(true);
+  }
+  writePrivateFileAtomically(join(dir, 'tasks.tmp'), join(dir, 'tasks.json'), `${JSON.stringify(tasks, null, 2)}\n`, {
+    anchorPath: tmpHome,
+    label: 'M300 task fixture',
+  });
 }
 
 function baseTask(overrides: Partial<TaskSpec> = {}): TaskSpec {
@@ -228,7 +238,7 @@ beforeEach(() => {
   mockRunAutoMergePass.mockResolvedValue({ merged: 0, skipped: 0 });
   mockRunEngineSandboxed.mockResolvedValue(defaultSandboxResult);
   mockRunApiModelSandboxed.mockResolvedValue(defaultSandboxResult);
-  mockLoadProposal.mockImplementation((id: string) => ({ id, status: 'pending' }));
+  mockLoadProposal.mockImplementation((id: unknown) => ({ id: String(id), status: 'pending' }));
   mockVerifyPendingAuthority.mockReturnValue(true);
   // Default: cli-agent for all engines
   mockResolveEngineSpec.mockImplementation((engine: string) => ({ id: engine, kind: 'cli-agent', tier: 'frontier' }));
@@ -236,7 +246,7 @@ beforeEach(() => {
 
 afterEach(() => {
   process.env.HOME = origHome;
-  rmSync(tmpHome, { recursive: true, force: true });
+  rmSync(tmpHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 // ---------------------------------------------------------------------------
@@ -246,7 +256,7 @@ afterEach(() => {
 describe('M300 [D1] exhausted claude → reroutes to codex', () => {
   it('dispatches to codex when claude is exhausted', async () => {
     const cfg = makeConfig();
-    writeTasks([baseTask({ engine: 'claude' })]);
+    expect(() => writeTasks([baseTask({ engine: 'claude' })]), 'M300 task fixture setup').not.toThrow();
 
     mockGetResourceSnapshot.mockResolvedValue(makeSnapshot([
       { backend: 'claude', availability: 'exhausted' },
@@ -262,12 +272,20 @@ describe('M300 [D1] exhausted claude → reroutes to codex', () => {
     const { runSimpleConductor } = await import('../src/core/simple-conductor.js');
     const result = await runSimpleConductor(cfg, { once: true, dryRun: false, allowCloud: false });
 
-    expect(result.errors).toHaveLength(0);
-    expect(result.proposalsFiled).toBe(1);
+    const diagnostic = `M300 conductor: ${JSON.stringify({
+      errors: result.errors,
+      tasksAttempted: result.tasksAttempted,
+      activationRefused: result.activationRefused,
+      taskStoreUnavailable: result.taskStoreUnavailable,
+      killSwitchTripped: result.killSwitchTripped,
+      deferred: result.deferred,
+    })}`;
+    expect(result.errors, diagnostic).toHaveLength(0);
+    expect(result.proposalsFiled, diagnostic).toBe(1);
     // runEngineSandboxed was called with 'codex', NOT 'claude'
-    expect(mockRunEngineSandboxed).toHaveBeenCalledOnce();
+    expect(mockRunEngineSandboxed, diagnostic).toHaveBeenCalledOnce();
     const [calledEngine] = mockRunEngineSandboxed.mock.calls[0]!;
-    expect(calledEngine).toBe('codex');
+    expect(calledEngine, diagnostic).toBe('codex');
   });
 
   it('dispatches to codex when claude is throttled', async () => {

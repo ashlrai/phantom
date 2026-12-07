@@ -90,6 +90,7 @@ imports, individual files, semantics or contract coverage.
 - `src/core/bots/`
 - `src/core/brand/`
 - `src/core/bridge/`
+- `src/core/bundles/`
 - `src/core/caps/`
 - `src/core/ci/`
 - `src/core/classify/`

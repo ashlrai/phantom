@@ -7,6 +7,7 @@ import { ensurePrivateDirectory, readPrivateFileCapped, writePrivateFileAtomic }
 import { killSwitchOn } from '../sandbox/policy.js';
 import { isPaused } from './pause.js';
 import { readOwnerLiveStatus } from './owner-live-status.js';
+import { isOwnerReplyLedger } from './owner-reply-ledger.js';
 import { postOwnerNotice, type OwnerThreadOptions } from './owner-thread.js';
 export async function sendOwnerPlanReply(options: OwnerThreadOptions, input: { dryRun?: boolean; planLog?: string } = {}) {
   const result = (status: 'sent' | 'duplicate' | 'dry-run' | 'blocked' | 'no-reply', reason: string, text?: string) => ({ schema: 'owner.reply.v1' as const, status, reason, ...(text ? { text, destination: 'paired owner on iMessage' } : {}) });
@@ -30,8 +31,8 @@ export async function sendOwnerPlanReply(options: OwnerThreadOptions, input: { d
     const read = readPrivateFileCapped(file, 1024 * 1024);
     if (existsSync(file) && (!read || read.truncated)) throw new Error('unreadable state');
     const state: unknown = read ? JSON.parse(read.text) : {};
-    if (!state || typeof state !== 'object' || Array.isArray(state) || Object.entries(state).some(([k, v]) => !/^plan-[a-f0-9]{16}$/.test(k) || (v !== 'sent' && v !== 'pending'))) throw new Error('invalid state');
-    const keys = state as Record<string, 'sent' | 'pending'>;
+    if (!isOwnerReplyLedger(state)) throw new Error('invalid state');
+    const keys = state;
     const mirror = async () => {
       try {
         const notice = await postOwnerNotice({ text: reply.text, idempotencyKey: `plan-reply:${reply.id}` }, options);

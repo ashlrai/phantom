@@ -4,7 +4,7 @@ import { VerseMutationLockedError } from '../verse-queries.js';
 
 const LANES = ['claude', 'codex-personal', 'devin', 'codex-local'];
 const TIERS = ['frontier', 'work', 'mid', 'fast'];
-// Mirrors drop-job-writer.ts; tested against the core source without bundling Node APIs.
+// Mirrors drop-job-contract.ts; tested against the core source without bundling Node APIs.
 export const DENIED_TOKENS = ['.github/', '/.codex', 'auth.json', 'CODEOWNERS'] as const;
 const USAGE = 'Use /job [lane=…] [tier=…] <what to build>';
 

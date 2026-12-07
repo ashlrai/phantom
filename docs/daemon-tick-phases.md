@@ -274,6 +274,22 @@ makes it independent. The snapshot self-throttles to one append per 24h
 against the persisted journal, so most launches are a bounded history
 read; it is best-effort, never throws, and writes only under
 `~/.ashlr`.
+An `eval-prs-export` off-tick job refreshes
+`<runs>/metrics/eval-prs.json` — the gh-shaped merged-PR export
+dispatchd's eval-report probe feeds `phm fleet eval-report --prs` and,
+through it, the fleet controller's post-merge quality weights — on a
+wall-clock interval (default 10 min, `evalPrsExport.intervalMinutes`,
+inside dispatchd's 900 s freshness bound; `evalPrsExport.enabled: false`
+opts out). One bounded `gh pr list --state merged` read per discovered
+fleet repo with the light scalar field set — the heavy
+`files`/`statusCheckRollup`/`commits` fields exceed GitHub's GraphQL
+node budget at fleet merge volume, so commit-subject and check evidence
+stay honestly absent while `stable` durability, gh-revert title refs and
+mergeCommit joins resolve (`src/core/fleet/eval-prs-export.ts`). The
+write is atomic under `metrics/`. A failed, incomplete, over-cap, or
+cancelled pass leaves the previous complete export in place.
+`phm fleet eval-prs-export` runs the same producer by hand
+(dry-run default, `--apply` writes).
 A `learn-propose` off-tick job on the same `selfImprove` cadence runs the
 `phm learn propose` dry-run fold — the last 7 days of `metrics/jobs.jsonl`
 plus the dispatch event log clustered by engine / tier / failure theme —
@@ -299,19 +315,6 @@ and share bars; unqualified or in-flight outcomes never fold, a missing
 or degraded trace source withholds every lesson, and stable lesson text
 lets addDelta's dedupe reinforce a recurring pattern through hits. It is
 best-effort, never throws, and writes only the playbook journal.
-A `scorecard-snapshot` off-tick job on the same `selfImprove` cadence
-calls `snapshotScorecardIfDue` (`src/core/fleet/scorecard.ts`), which
-computes the '7d' and '30d' `computeFleetScorecard` windows and appends
-them to `~/.ashlr/scorecard-history/<YYYY-MM>.jsonl` — the journal the
-Growth charts, the fleet-history API, `readScorecardTrend` and the
-scorecard trend/history backlog feeds read. The sync self-throttles to
-one pass per 24h against the persisted journal (not in-process state),
-so it is safe beside the Verse fleet-history service's own hourly
-demand-driven calls, and it never throws; the job is best-effort and
-launchOffTickJob keeps it single-flight. Before this job the ONLY
-writer was that Verse service, so journal freshness depended on someone
-viewing the console — now the resident daemon's self-improvement
-cadence keeps it fed whether or not the console is open.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;
@@ -402,9 +405,9 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `ci-boundary-sync` | 2 min          | `TICK_PHASE_CI_BOUNDARY_SYNC_MS`; resident off-tick gh → jobs.jsonl CI-boundary feed |
 | `judge-playbook-sync` | 1 min       | `TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS`; resident off-tick judge-trace → playbook lesson feed, acePlaybook-gated |
 | `scorecard-snapshot` | 2 min          | `TICK_PHASE_SCORECARD_SNAPSHOT_MS`; resident off-tick fleet scorecard → scorecard-history journal feed |
+| `eval-prs-export` | 2 min          | `TICK_PHASE_EVAL_PRS_EXPORT_MS`; interval-gated resident off-tick gh → metrics/eval-prs.json feed |
 | `learn-propose`   | 1 min            | `TICK_PHASE_LEARN_PROPOSE_MS`; resident off-tick jobs-ledger → harness-hypothesis feed |
 | `judge-lessons`  | 1 min            | `TICK_PHASE_JUDGE_LESSONS_MS`; resident off-tick judge-trace → ACE judge-playbook lesson feed (acePlaybook only) |
-| `scorecard-snapshot` | 2 min        | `TICK_PHASE_SCORECARD_SNAPSHOT_MS`; resident off-tick fleet scorecard → scorecard-history journal feed |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |
 | `capacity`       | 30 s             | `TICK_PHASE_CAPACITY_MS`; internally probed             |
