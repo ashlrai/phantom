@@ -1432,3 +1432,6 @@ update still requires evidence that the master fix landed.
 
 One unaffected fresh PR is sufficient when verified logs for
 the current master commit record the same failure identity.
+
+A checkout step with an unverifiable ref leaves the run
+unknown even when the job emits no recognizable check results.
