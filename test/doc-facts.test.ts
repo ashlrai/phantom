@@ -81,6 +81,7 @@ const DOCS = [
   'docs/OWNER-ASSIST.md',
   'docs/RELIABILITY.md',
   'docs/RESOURCE-POOLS.md',
+  'docs/POOLS-BALANCE.md',
   'docs/contracts/CONTRACT-SELECTOR.md',
   'docs/verify-changed.md',
   // Operating guides AGENTS.md and README.md link to. A linked guide stays

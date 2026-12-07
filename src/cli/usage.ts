@@ -16,6 +16,7 @@
  */
 
 import { cmdUsageSensors } from './usage-sensors.js';
+import { cmdUsagePools } from './usage-pools.js';
 import { cmdUsageLive } from './usage-live.js';
 import { cmdUsageResourceLive } from './usage-resource-live.js';
 import { cmdUsageResourceEvidence } from './usage-resource-evidence.js';
@@ -213,6 +214,7 @@ export async function cmdUsage(args: string[]): Promise<number> {
     return 0;
   }
   if (args[0] === 'sensors') return cmdUsageSensors(args.slice(1));
+  if (args[0] === 'pools') return cmdUsagePools(args.slice(1));
   if (args[0] === 'live') return cmdUsageLive(args.slice(1));
   if (args[0] === 'resource-live') return cmdUsageResourceLive(args.slice(1));
   if (args[0] === 'resource-evidence') return cmdUsageResourceEvidence(args.slice(1));
@@ -291,6 +293,8 @@ function printUsage(): void {
   console.log('  phm usage limits [--json] shows every provider account: used percent, flagged limits and reset times.');
   console.log('  phm usage producers [--since 6h] [--json] shows who started jobs: each lane and outside loop.');
   console.log('  phm usage validate <file> [--json] checks usage-reading.v1 JSONL records.');
+  console.log('  phm usage pools [--json] [--runs-dir <abs>]');
+  console.log('  reads every pool and writes state/pools-balance.json for the router.');
   console.log('  phm usage sensors --json [--refresh] [--file <snapshot>]');
   console.log('  prints each lane reading, its age and whether it is stale.');
   console.log('  A reading at or after staleAfter is unknown and is not headroom.');
