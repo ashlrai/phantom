@@ -639,9 +639,9 @@ admitted page like every other bus read's reply-citation filter; a
 thread-root message and every non-`peer.message` body never match.
 `peers work-feed` accepts
 the shared work-feed query instead —
-`--claims`, `--open`, `--claimable`, `--status`, `--job`, `--repo`,
-`--provider`, `--tier`, `--to`, `--with`, `--owner`, `--exclude-owner`,
-`--channel`, `--topic`, `--result`, `--id`,
+`--claims`, `--open`, `--claimable`, `--diverged`, `--status`, `--job`,
+`--repo`, `--provider`, `--tier`, `--to`, `--with`, `--owner`,
+`--exclude-owner`, `--channel`, `--topic`, `--result`, `--id`,
 `--since`, `--before`, `--contains` and `--limit` — the same
 `parseBusWorkFeedQuery` validation `phm fleet work-feed` and the feed
 HTTP/MCP surfaces apply, projected through `readPeerFleet`'s authenticated

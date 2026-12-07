@@ -42,6 +42,8 @@ export interface BusWorkFeedQueryInput {
   topic?: string;
   /** Newest `work.result` citation outcome to keep; one of WORK_RESULT_OUTCOMES. */
   result?: string;
+  /** Keep only jobs whose newest `work.result` citation diverges from the last status move; literal `true` like `open`/`claimable`, implying no claims join. */
+  diverged?: string;
   /** Retained envelope wire id to keep; matches the job's postId/statusId/result citations. */
   id?: string;
   open?: string;
@@ -61,9 +63,10 @@ const invalid = (error: string): BusWorkFeedQuery => ({ ok: false, error });
 
 /**
  * Validate one work-feed query into the claims-join flag and the view filter
- * set. `claims`, `open` and `claimable` accept only the literal `true` — the
- * same strictness the endpoint's `claims` parameter always had — and `open`
- * or `claimable` imply the claims join exactly like the CLI flags. `repo`
+ * set. `claims`, `open`, `claimable` and `diverged` accept only the literal
+ * `true` — the same strictness the endpoint's `claims` parameter always had —
+ * and `open` or `claimable` imply the claims join exactly like the CLI flags
+ * (`diverged` needs none: the verdict reads the job's own citations). `repo`
  * normalizes through `busWorkFeedRepoKey` (the lowercase `owner/name` claim-key
  * rule), `since` and `before` parse through the shared `parseSince` grammar
  * (15m, 2h, 1d, epoch ms or an ISO time) — `since` inclusive, `before`
@@ -76,7 +79,11 @@ const invalid = (error: string): BusWorkFeedQuery => ({ ok: false, error });
  * `group:<room>:<topic>` announcement address, the `groupAddressTopicOf`
  * match `work next --topic` applies. `result` keeps
  * jobs whose newest `work.result` citation carries that outcome — one of the
- * `WORK_RESULT_OUTCOMES` codes — `id` keeps only jobs whose retained
+ * `WORK_RESULT_OUTCOMES` codes — `diverged` keeps only jobs whose newest
+ * `work.result` citation reports a terminal outcome newer than the job's
+ * last status move while the job still reads open — the
+ * `busWorkJobDivergedResult` verdict the unified inbox's reconciliation
+ * items share — `id` keeps only jobs whose retained
  * envelope citations (the `work.post` announcement, newest `work.status`
  * receipt or newest `work.result` receipt) include that wire id — the same
  * `busWorkFeedJobCitesEnvelope` match the feed `--id` flag and the `work
@@ -93,9 +100,10 @@ export function parseBusWorkFeedQuery(
 ): BusWorkFeedQuery {
   const flag = (value: string | undefined): boolean | undefined | 'invalid' =>
     value === undefined ? undefined : value === 'true' ? true : 'invalid';
-  const claims = flag(input.claims), open = flag(input.open), claimable = flag(input.claimable);
-  if (claims === 'invalid' || open === 'invalid' || claimable === 'invalid') {
-    return invalid('claims, open and claimable take only the value true.');
+  const claims = flag(input.claims), open = flag(input.open), claimable = flag(input.claimable),
+    diverged = flag(input.diverged);
+  if (claims === 'invalid' || open === 'invalid' || claimable === 'invalid' || diverged === 'invalid') {
+    return invalid('claims, open, claimable and diverged take only the value true.');
   }
   const filters: BusWorkFeedViewFilters = {};
   if (input.status !== undefined) {
@@ -184,6 +192,7 @@ export function parseBusWorkFeedQuery(
   }
   if (open === true) filters.open = true;
   if (claimable === true) filters.claimable = true;
+  if (diverged === true) filters.diverged = true;
   let limit: number | undefined;
   if (input.limit !== undefined) {
     if (!/^[0-9]+$/.test(input.limit)) return invalid(`limit takes an integer from 1 to ${BUS_WORK_FEED_LIMIT_MAX}.`);

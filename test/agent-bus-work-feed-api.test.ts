@@ -59,7 +59,7 @@ describe('GET /api/verse/agent-bus/work-feed', () => {
     for (const query of ['?after=0', '?limit=0', '?limit=201', '?limit=abc', '?limit=', '?limit=1.5', '?limit=-1',
       '?claims=1', '?claims=false', '?claims', '?claims=true&claims=true',
       '?status=bogus', '?status=QUEUED', '?job=', '?repo=not-a-repo', '?provider=bogus', '?provider=DEVIN',
-      '?tier=bogus', '?tier=FAST', '?to=', '?with=', '?with=has%20space', '?with=peer', '?to=leaders&with=has%20space', '?owner=', '?excludeOwner=', '?excludeOwner=has%20space', '?since=not-a-time', '?before=not-a-time', '?before=', '?contains=', '?channel=', '?channel=Bad%20Name', '?channel=UPPER', '?topic=', '?topic=Bad%20Name', '?topic=UPPER', '?result=', '?result=bogus', '?result=COMPLETE', '?id=', '?id=has%20space', '?open=false', '?claimable=1',
+      '?tier=bogus', '?tier=FAST', '?to=', '?with=', '?with=has%20space', '?with=peer', '?to=leaders&with=has%20space', '?owner=', '?excludeOwner=', '?excludeOwner=has%20space', '?since=not-a-time', '?before=not-a-time', '?before=', '?contains=', '?channel=', '?channel=Bad%20Name', '?channel=UPPER', '?topic=', '?topic=Bad%20Name', '?topic=UPPER', '?result=', '?result=bogus', '?result=COMPLETE', '?id=', '?id=has%20space', '?open=false', '?claimable=1', '?diverged=false', '?diverged=1', '?diverged=',
       '?status=queued&status=done', '?bogus=1']) {
       expect((await request(`${FEED}${query}`)).status, query).toBe(400);
     }
@@ -218,6 +218,17 @@ describe('GET /api/verse/agent-bus/work-feed filters', () => {
     // job-b has no retained result and never matches.
     expect(ids((await feedRequest('?result=complete')).wire)).toEqual(['job-a']);
     expect(ids((await feedRequest('?result=failed')).wire)).toEqual([]);
+    // diverged keeps only jobs whose newest work.result reports a terminal
+    // outcome newer than the last status move while the job reads open —
+    // job-a's complete report (receivedAt 1500) postdates its updatedAt
+    // (1000) on a still-queued job; job-b is done and never diverges. The
+    // verdict needs no claims join, so the reader runs unjoined like a
+    // plain read.
+    const diverged = await feedRequest('?diverged=true');
+    expect(ids(diverged.wire)).toEqual(['job-a']);
+    expect(diverged.workFeed).toHaveBeenCalledWith();
+    expect(ids((await feedRequest('?diverged=true&result=failed')).wire)).toEqual([]);
+    expect(ids((await feedRequest('?diverged=true&status=done')).wire)).toEqual([]);
     // id keeps jobs whose retained envelope citations include the wire id —
     // the post announcement, newest status receipt or newest result receipt.
     expect(ids((await feedRequest('?id=post-1')).wire)).toEqual(['job-a']);

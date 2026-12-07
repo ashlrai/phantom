@@ -65,6 +65,13 @@ describe('team peer mesh', () => {
     announce('feed-post-b', 'RQ-FEED-B', { repo: 'other/repo', provider: 'devin', claimKeys: ['repo:other/repo'],
       dispatch: { tier: 'fast', scope: 'the scope', acceptance: 'the check' } }, now + 1);
     announce('feed-post-c', 'RQ-FEED-C', {}, now + 2, 'group:release:deploy');
+    // A terminal work.result newer than RQ-FEED-A's last status move while the
+    // job still reads queued — the diverged verdict --diverged filters to.
+    appendBusInbox({ id: 'feed-result-a', from: 'agent:worker', to: 'leaders', priority: 'P2', ttl: 60000,
+      body: { kind: 'work.result', jobId: 'RQ-FEED-A', claimKey: 'queue:RQ-FEED-A',
+        queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', outcome: 'complete' } },
+    { root, now: () => now + 3 });
     const feed = (query?: PeerWorkFeedQuery) => {
       const view = readPeerFleet('work-feed', session(), options(), query);
       if (!('jobs' in view)) throw new Error(`feed refused: ${JSON.stringify(view)}`);
@@ -98,6 +105,11 @@ describe('team peer mesh', () => {
       // excludeOwnerMatch is the owner predicate inverted — every announced
       // job here carries owner 'agent0', so excluding it empties the view.
       [{ excludeOwnerMatch: busWorkFeedOwnerMatcher('agent0', { root }) }, []],
+      // diverged keeps only the job whose newest work.result reports a
+      // terminal outcome newer than its last status move — RQ-FEED-A's
+      // complete report postdates its post with no status move; the other
+      // jobs carry no result and never match.
+      [{ diverged: true }, ['RQ-FEED-A']],
     ] as const) {
       expect(ids(feed({ claims: false, filters }))).toEqual(expected);
     }
@@ -116,6 +128,12 @@ describe('team peer mesh', () => {
     expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ matched: 1, omitted: 0, jobs: [{ id: 'RQ-FEED-B' }] });
     expect(await cmdAgentnet(['peers', 'work-feed', '--claims', '--open', '--json'], options(), session())).toBe(0);
     expect(JSON.parse(log.mock.calls.at(-1)![0] as string).claims.source).toBe('missing');
+    // --diverged maps to the same verdict filter the other feed surfaces take
+    // and needs no claims join — the page carries no claims block.
+    expect(await cmdAgentnet(['peers', 'work-feed', '--diverged', '--json'], options(), session())).toBe(0);
+    const divergedFeed = JSON.parse(log.mock.calls.at(-1)![0] as string) as { jobs: { id: string }[]; claims?: unknown };
+    expect(divergedFeed.jobs.map(job => job.id)).toEqual(['RQ-FEED-A']);
+    expect(divergedFeed.claims).toBeUndefined();
     // --frame attaches the same bounded untrusted block phm fleet work-feed
     // frames — the feed's own WORK FEED markers around the formatted lines.
     expect(await cmdAgentnet(['peers', 'work-feed', '--frame', 'claude', '--json'], options(), session())).toBe(0);
