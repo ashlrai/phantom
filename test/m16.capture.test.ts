@@ -332,7 +332,7 @@ describe('summarizeForGenome — pure function', () => {
       goal: 'Multi-task run',
       tasks: [
         { id: 't1', goal: 'Set AKIAIOSFODNN7EXAMPLE for s3', status: 'done' },
-        { id: 't2', goal: 'Use sk-proj-tasksecrettoken9999 key', status: 'done' },
+        { id: 't2', goal: 'Use sk-proj-FAKEFAKEFAKEFAKEFAK key', status: 'done' },
       ],
     });
     expect(result).not.toMatch(/AKIA[0-9A-Z]{16}/);

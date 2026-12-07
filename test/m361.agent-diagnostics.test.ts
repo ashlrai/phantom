@@ -62,8 +62,8 @@ describe('M361 metadata-only agent diagnostics', () => {
     const legacy = 'raw legacy output must remain operator-owned\n';
     writeFileSync(legacyPath, legacy, { mode: 0o644 });
 
-    const rawOutput = 'RAW_STDOUT=ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\ndiff --git a/secret b/secret';
-    const rawError = 'Unauthorized token=sk-proj-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    const rawOutput = 'RAW_STDOUT=ghp_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE\ndiff --git a/secret b/secret';
+    const rawError = 'Unauthorized token=sk-proj-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE';
     const input = {
       runId: 'attempt-018f6d2e-7c50-4f15-8a2c-6efc97fb87a1',
       engine,

@@ -269,8 +269,8 @@ describe('wrapScanner', () => {
           id: 'secret',
           repo,
           source: 'todo',
-          title: 'found sk-abcdefghijklmnopqrstuvwx1234567890ABCDEF in code',
-          detail: 'token: sk-abcdefghijklmnopqrstuvwx1234567890ABCDEF',
+          title: 'found sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE in code',
+          detail: 'token: sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE',
           value: 3,
           effort: 2,
           tags: [],
@@ -279,9 +279,9 @@ describe('wrapScanner', () => {
       },
     };
     const items = await wrapScanner('p', scanner)('/repo');
-    expect(items[0]!.title).not.toContain('sk-abcdefghijklmnopqrstuvwx1234567890ABCDEF');
+    expect(items[0]!.title).not.toContain('sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE');
     expect(items[0]!.title).toContain('[REDACTED]');
-    expect(items[0]!.detail).not.toContain('sk-abcdefghijklmnopqrstuvwx1234567890ABCDEF');
+    expect(items[0]!.detail).not.toContain('sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE');
     expect(items[0]!.detail).toContain('[REDACTED]');
   });
 

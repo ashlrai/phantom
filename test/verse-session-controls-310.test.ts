@@ -361,7 +361,7 @@ describe('defaults for new chats', () => {
     writeControlDefaults(root, { effort: 'high', permissionMode: 'plan' });
     writeControlDefaults(root, { seatId: 'codex-a', effort: 'xhigh' });
     const file = join(root, 'control-defaults.json');
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
     const defaults = readControlDefaults(root);
     expect(defaults).toEqual({ global: { effort: 'high', permissionMode: 'plan' }, seats: { 'codex-a': { effort: 'xhigh' } } });
     expect(initialControlsFor(defaults, SEATS.codex)).toEqual({ effort: 'xhigh', permissionMode: 'plan' });
@@ -520,9 +520,9 @@ describe('attachment store', () => {
     const item = store.save('sess-1', { name: '../../etc/pass wd?.txt', mime: 'text/plain', dataBase64: b64('hello') });
     const dir = join(root, 'attachments', 'sess-1');
     expect(store.dirFor('sess-1')).toBe(dir);
-    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    if (process.platform !== 'win32') expect(statSync(dir).mode & 0o777).toBe(0o700);
     const file = join(dir, '0a0b0c0d-pass_wd_.txt');
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(readFileSync(file, 'utf8')).toBe('hello');
     expect(item).toMatchObject({ id: '0a0b0c0d', sessionId: 'sess-1', name: 'pass_wd_.txt', mime: 'text/plain', bytes: 5, ref: `@${file}` });
     expect(store.list('sess-1').map((a) => a.id)).toEqual(['0a0b0c0d']);
@@ -612,7 +612,7 @@ describe('turn queue', () => {
     expect(() => q.enqueue('s', 'four')).toThrow(/up to 3/);
     expect(q.get('s').items.map((i) => i.text)).toEqual(['zero', 'one', 'two']);
     const file = join(root, 'queues', 's.json');
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
     // A fresh process reads the same queue back.
     expect(createTurnQueue(root).get('s').items.map((i) => i.text)).toEqual(['zero', 'one', 'two']);
     expect(q.take('s')?.text).toBe('zero');

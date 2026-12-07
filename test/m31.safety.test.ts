@@ -197,7 +197,7 @@ describe('invariant 5 — secrets never leave through the native surface', () =>
       project: null,
       source: 'hub',
       title: 'leaked secret fixture',
-      text: 'api key is sk-abcdefghijklmnopqrstuvwx1234567890ABCDEF and more',
+      text: 'api key is sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE and more',
       tags: [],
       ts: new Date().toISOString(),
     };
@@ -205,7 +205,7 @@ describe('invariant 5 — secrets never leave through the native surface', () =>
 
     const r = await callNativeTool('ashlr_recall', { query: 'leaked secret fixture' });
     const text = resultText(r);
-    expect(text).not.toContain('sk-abcdefghijklmnopqrstuvwx1234567890ABCDEF');
+    expect(text).not.toContain('sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE');
     expect(text).toContain('[REDACTED]');
   });
 

@@ -1106,7 +1106,7 @@ describe('M342 dispatch production ledger', () => {
       itemId: 'legacy-pre-envelope',
       ts: new Date().toISOString(),
       title: 'LEGACY_PRIVATE_NARRATIVE',
-      reason: 'Authorization Bearer sk-legacy-private-token',
+      reason: 'Authorization Bearer sk-FAKEFAKEFAKEFAKEFAKE',
     });
     legacy.runEventSummary = { ...legacy.runEventSummary! };
     delete legacy.runEventSummary.actionCounts;
@@ -1142,7 +1142,7 @@ describe('M342 dispatch production ledger', () => {
       },
     });
     expect(JSON.stringify(detailed.summary)).not.toContain('LEGACY_PRIVATE_NARRATIVE');
-    expect(JSON.stringify(detailed.summary)).not.toContain('sk-legacy-private-token');
+    expect(JSON.stringify(detailed.summary)).not.toContain('sk-FAKEFAKEFAKEFAKEFAKE');
   });
 
   it.each(LEGACY_ENVELOPE_MISMATCHES)(
@@ -4298,7 +4298,7 @@ describe('M342 dispatch production ledger', () => {
 
     recordDispatchProduction(makeEvent({
       itemId: 'secret-item',
-      routeReason: 'Authorization Bearer sk-supersecretsecretsecret',
+      routeReason: 'Authorization Bearer sk-FAKEFAKEFAKEFAKEFAKEFAK',
       reason: 'token=ghp_1234567890abcdefABCDEF leaked by tool',
     }));
 
@@ -4307,7 +4307,7 @@ describe('M342 dispatch production ledger', () => {
     expect(events).toHaveLength(1);
     expect(events[0]!.itemId).toBe('secret-item');
     const raw = readFileSync(join(dir, '2026-07-08.jsonl'), 'utf8');
-    expect(raw).not.toContain('sk-supersecretsecretsecret');
+    expect(raw).not.toContain('sk-FAKEFAKEFAKEFAKEFAKEFAK');
     expect(raw).not.toContain('ghp_1234567890abcdefABCDEF');
     expect(raw).not.toContain('[REDACTED]');
     expect(raw).toMatch(/"(?:routeReason|reason)":"d1_[a-f0-9]{64}"/);
@@ -7217,7 +7217,7 @@ describe('M342 dispatch production ledger', () => {
       JSON.stringify(makeEvent({
         itemId: 'legacy-secret',
         routeReason: 'token=ghp_1234567890abcdefABCDEF',
-        reason: 'Authorization Bearer sk-supersecretsecretsecret',
+        reason: 'Authorization Bearer sk-FAKEFAKEFAKEFAKEFAKEFAK',
       })) + '\n',
       'utf8',
     );
@@ -7226,7 +7226,7 @@ describe('M342 dispatch production ledger', () => {
     const summary = summarizeDispatchProductionYield([event]);
 
     expect(event.routeReason).not.toContain('ghp_1234567890abcdefABCDEF');
-    expect(summary?.topReasons[0]?.reason).not.toContain('sk-supersecretsecretsecret');
+    expect(summary?.topReasons[0]?.reason).not.toContain('sk-FAKEFAKEFAKEFAKEFAKEFAK');
     expect(JSON.stringify(summary)).not.toContain('[REDACTED]');
     expect(summary?.topReasons).toEqual([{ reason: 'empty-diff', count: 1 }]);
   });

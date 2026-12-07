@@ -776,7 +776,7 @@ describe('M183 — secrets scrubbed from taste critic prompt', () => {
 
     const { scoreTaste } = await import('../src/core/fleet/taste-critic.js?' + randomUUID());
     const proposal = makeProposal({
-      diff: '+OPENAI_API_KEY=sk-abc123def456ghi789jkl012mno345pqr678stu\n+password=supersecret123456789',
+      diff: '+OPENAI_API_KEY=sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAK\n+password=supersecret123456789',
       summary: 'token: Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.something.long_token_here_abc123xyz',
     });
 
