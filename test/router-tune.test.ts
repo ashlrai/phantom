@@ -229,6 +229,36 @@ describe('tuneRouterWeights', () => {
     expect(readFileSync(join(root, 'metrics', 'router-weights.jsonl'), 'utf8').trim().split('\n')).toHaveLength(3);
   });
 
+  it('tallies hinted, overridden and diverged decision evidence per cohort', async () => {
+    // The outcome fold's market join keys on a numeric epoch ts, so these
+    // route_decision rows carry one — the string-ts helper above only feeds
+    // the report's own work_class/chosen_lane fallback fold.
+    const ts = Math.floor(Date.parse('2026-11-16T00:00:00Z') / 1000);
+    const mkt = (jobId: string, fields: Record<string, unknown>): string =>
+      JSON.stringify({ schema: 'work-market.v1', event: 'route_decision', job: jobId, ts, ...fields });
+    const jobs = [
+      job('j1', 'lane-a', true),
+      job('j2', 'lane-a', true),
+      job('j3', 'lane-a', false),
+      job('j4', 'lane-b', true),
+    ].join('\n');
+    const market = [
+      // hinted and landed: declared hint, market agreed, lane-a ran.
+      mkt('j1', { chosen_lane: 'lane-a', preferred_lane: 'lane-a', work_class: 'bulk' }),
+      // hinted and overridden: declared a different hint, market moved off it.
+      mkt('j2', { chosen_lane: 'lane-a', preferred_lane: 'lane-x', override: { reason: 'resource_fit' }, work_class: 'bulk' }),
+      // diverged: market chose lane-b but the job ran on lane-a.
+      mkt('j3', { chosen_lane: 'lane-b', work_class: 'bulk' }),
+      // landed with no hint or override.
+      mkt('j4', { chosen_lane: 'lane-b', work_class: 'bulk' }),
+    ].join('\n');
+    const root = runsDir(jobs, market);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({ attempts: 3, hinted: 2, overridden: 1, diverged: 1 });
+    expect(byLane['lane-b']).toMatchObject({ attempts: 1, hinted: 0, overridden: 0, diverged: 0 });
+  });
+
   it('rejects invalid parameters and relative roots', async () => {
     const root = runsDir();
     await expect(tuneRouterWeights({ runsDir: root, minSample: 0 })).rejects.toThrow(RangeError);

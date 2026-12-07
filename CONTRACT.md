@@ -2318,7 +2318,12 @@ rate, is refused with a status and `weight: null`, never guessed. Merge
 evidence matches the sibling outcome folds: a recorded revert resolves the
 outcome but never counts as a held merge — each cohort reports `reverted`,
 and `merged`, `merge_rate`, the pool rate, `cost_per_merged_usd` and every
-emitted weight rest on held merges only. Proposed weights are the cohort
+emitted weight rest on held merges only. Each cohort also reports three
+decision-fidelity coverage counts over its members — `hinted` (standing
+route_decision recorded a `preferred_lane`), `overridden` (recorded an
+`override.reason`) and `diverged` (running lane differs from the decision's
+`chosen_lane`, both recorded) — counts, not rates, honest zero when no member
+carried the evidence. Proposed weights are the cohort
 merge rate over the work-class pool merge rate clamped
 to `1 ± maxShift` (defaults 5 and 0.1). `apply` appends deduplicated
 `router.weights.v1` rows to `metrics/router-weights.jsonl` (0600); the journal
