@@ -51,7 +51,11 @@ export async function cmdFleetJobClassShare(args: string[], readJobs = readJobCl
   try {
     report = jobClassShare(await readJobs(root), hours, now);
   } catch {
-    console.error('fleet job-class-share: metrics unavailable');
+    // --json consumers parse stdout: the failure is a schema document, the
+    // same shape fleet bet-trace and fleet admission emit, never the thrown
+    // error's text.
+    if (json) console.log(JSON.stringify({ schema: 'fleet.job-class-share.v1', error: 'metrics unavailable' }));
+    else console.error('fleet job-class-share: metrics unavailable');
     return 1;
   }
   console.log(json ? JSON.stringify(report) : [

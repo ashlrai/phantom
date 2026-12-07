@@ -57,7 +57,7 @@ The scripts detect the architecture and install the complete npm package after
 verifying the staged payload's SHA-512 integrity (and a GitHub attestation when
 `gh` is installed). Native CLI assets are an explicit opt-in until their console
 and worker bundles are qualified. An optional provider failure in `phm doctor`
-is reported separately from installation. See [platform installation](CROSS-PLATFORM.md)
+is reported separately from installation. See [platform installation](https://github.com/ashlrai/phantom/blob/master/docs/CROSS-PLATFORM.md)
 for version selection, the verifier hook and service registration behavior.
 
 The per-user daemon:

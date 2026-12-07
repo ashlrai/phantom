@@ -48,7 +48,11 @@ export async function cmdFleetClassShare(args: string[], readJobs = readClassSha
       `Malformed rows: ${report.malformed}`].join('\n'));
     return 0;
   } catch {
-    console.error('fleet class-share: metrics unavailable');
+    // --json consumers parse stdout: the failure is a schema document, the
+    // same shape fleet bet-trace and fleet admission emit, never the thrown
+    // error's text.
+    if (json) console.log(JSON.stringify({ schema: 'fleet.class-share.v1', error: 'metrics unavailable' }));
+    else console.error('fleet class-share: metrics unavailable');
     return 1;
   }
 }

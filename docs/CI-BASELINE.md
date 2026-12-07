@@ -621,7 +621,9 @@ group is suppressed. Each gate's inputs are the script, its import
 closure and the workflow file that defines its step (`.github/workflows/ci.yml`
 for the ci.yml gates, `.github/workflows/release-flow-metrics.yml` for
 the metrics recorder), with no
-vitest harness ambient set; `ci-qualification-lane`'s import closure is node
+vitest harness ambient set; `ci-os-typecheck` adds `package.json` and
+its `PROJECTS` producers (`ci-fast-inputs` and `ci-dep-graph`), and
+`ci-qualification-lane`'s import closure is node
 builtins only, so its inputs are seeded with the report-shaping surface
 instead (package/TypeScript manifests, vitest configs, `test-ci`/`test-ci-sharded`
 wrappers and shard plan, progress reporter, tool-path module, lane-membership
@@ -1223,7 +1225,8 @@ pass. The scan caps open PRs and jobs at 100 each and pages workflow-run
 listings up to 500 runs (five 100-run pages), since scheduled ops runs can
 put hundreds on one quiet tip. A run or job listing supplies evidence only
 when its item count matches `total_count` and each item has a distinct,
-valid ID. Incomplete or capped listings leave that evidence unknown.
+valid ID. Workflow IDs must also be positive safe integers
+before runs can be grouped; malformed rows leave that evidence unknown. Incomplete or capped listings leave that evidence unknown.
 Master reproduction remains an explicit step in the fix brief.
 
 Groups also come from master evidence alone. The observation groups

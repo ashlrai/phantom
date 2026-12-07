@@ -28,6 +28,26 @@ function rows(spec: { n: number; lane: string; tier: string; state: string; reas
   }));
 }
 
+/** Merge/revert pairs: only a merge no revert evidence postdates stays merged. */
+const REVERT_LEDGER = [
+  // A revert verdict row after the merge: the merge did not hold.
+  JSON.stringify({ job: 'rv', lane: 'claude', outcome: 'MERGED', ts: at(3) }),
+  JSON.stringify({ job: 'rv', lane: 'claude', event: 'reverted', reason: 'post-merge ci red', ts: at(1) }),
+  // A reverted_at stamp on the merge row itself, after the merge stamp.
+  JSON.stringify({ job: 'rs', lane: 'codex', outcome: 'MERGED', ts: at(2), reverted_at: at(1) }),
+  // A reverted:true marker on a later non-terminal row.
+  JSON.stringify({ job: 'rt', lane: 'grok', outcome: 'MERGED', ts: at(4) }),
+  JSON.stringify({ job: 'rt', lane: 'grok', phase: 'publish', ts: at(2), reverted: true }),
+  // Reverts stamped BEFORE the merge are re-lands: the merge still holds.
+  JSON.stringify({ job: 'rl', lane: 'devin', outcome: 'REVERTED', reason: 'bad merge', ts: at(5) }),
+  JSON.stringify({ job: 'rl', lane: 'devin', outcome: 'MERGED', ts: at(2) }),
+  JSON.stringify({ job: 'rs2', lane: 'local', outcome: 'MERGED', ts: at(3), reverted_at: at(6) }),
+  // An explicit reverted:false is not evidence.
+  JSON.stringify({ job: 'ok', lane: 'local', outcome: 'MERGED', ts: at(1), reverted: false }),
+  // A bare revert marker with no verdict row invents no job fact.
+  JSON.stringify({ job: 'ghost', lane: 'claude', phase: 'publish', ts: at(1), reverted: true }),
+].join('\n');
+
 /** Four failure clusters plus merges and rows that must be ignored. */
 const LEDGER = [
   ...rows({ n: 5, lane: 'claude', tier: 'work', state: 'FAILED', reason: 'timed out after 40m', prefix: 'a' }),
@@ -67,6 +87,19 @@ describe('learn propose: ledger fold and clustering', () => {
     expect([...clusterFailures(jobs, null)]).toHaveLength(0);
   });
 
+  it('reads a merge postdated by revert evidence as failed and a pre-merge revert as a re-land', () => {
+    const jobs = foldOutcomes([REVERT_LEDGER], NOW.getTime(), 7 * DAY);
+    // Post-merge revert evidence flips the merge to failed, theme from the revert row.
+    expect(jobs.get('rv')).toMatchObject({ merged: false, failed: true, theme: 'checks' });
+    expect(jobs.get('rs')).toMatchObject({ merged: false, failed: true, theme: 'checks' });
+    expect(jobs.get('rt')).toMatchObject({ merged: false, failed: true, theme: 'checks' });
+    // Reverts stamped before the merge, explicit reverted:false and unverdicted markers change nothing.
+    for (const id of ['rl', 'rs2', 'ok']) expect(jobs.get(id)?.merged).toBe(true);
+    expect(jobs.has('ghost')).toBe(false);
+    // The reverted merges feed the same failure clusters a REVERTED verdict would.
+    expect(clusterFailures(jobs, null).reduce((n, c) => n + c.failures, 0)).toBe(3);
+  });
+
   it('clusters by engine / tier / theme, worst first, weighting by lane error rate', () => {
     const jobs = foldOutcomes([LEDGER], NOW.getTime(), 7 * DAY);
     const health = { lanes: [{ lane: 'grok-cli', errorRate: 1 }] } as never;
@@ -94,6 +127,11 @@ describe('learn propose: hypotheses', () => {
     expect(report.applied).toBe(false);
     expect(report.submitted).toEqual([]);
     expect(existsSync(harnessDir())).toBe(false);
+  });
+
+  it('counts a merge postdated by revert evidence as failed in the report totals', async () => {
+    const report = await proposeHarnessChanges({ now: NOW, jobsText: REVERT_LEDGER, eventsText: null });
+    expect(report.totals).toEqual({ jobs: 6, merged: 3, failed: 3 });
   });
 
   it('refuses invalid patches instead of clamping them', () => {

@@ -701,7 +701,7 @@ const STATIC_FAILURE_INPUTS: Record<string, readonly string[]> = {
   '.github/scripts/ci-green-reuse.mjs': ['.github/workflows/ci.yml'],
   '.github/scripts/ci-mcp-selection.mjs': ['.github/workflows/ci.yml'],
   '.github/scripts/ci-os-paths.mjs': ['.github/workflows/ci.yml'],
-  '.github/scripts/ci-os-typecheck.mjs': ['.github/workflows/ci.yml'],
+  '.github/scripts/ci-os-typecheck.mjs': ['.github/workflows/ci.yml', 'package.json', '.github/scripts/ci-fast-inputs.mjs', '.github/scripts/ci-dep-graph.mjs'],
   // release-flow-metrics.yml's weekly "Record the window" step runs the
   // metrics script outside ci.yml; its step definition is likewise a
   // direct input alongside the script's import closure.
@@ -4163,7 +4163,8 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       const data = await json<{ workflow_runs: Run[]; total_count: number }>(`${endpoint}&page=${page}`);
       if (!data || !Array.isArray(data.workflow_runs) || !Number.isSafeInteger(data.total_count) || data.total_count < 0) return null;
       for (const row of data.workflow_runs) {
-        if (row === null || typeof row !== 'object' || !Number.isSafeInteger(row.id) || row.id <= 0 || seen.has(row.id)) return null;
+        if (row === null || typeof row !== 'object' || !Number.isSafeInteger(row.id) || row.id <= 0 ||
+            !Number.isSafeInteger(row.workflow_id) || row.workflow_id <= 0 || seen.has(row.id)) return null;
         seen.add(row.id);
         all.push(row);
       }

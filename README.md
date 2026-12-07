@@ -12,7 +12,7 @@ Bring signed-in coding CLIs, supported cloud and API resources, and tool-capable
 [![Latest release](https://img.shields.io/github/v/release/ashlrai/phantom?sort=semver)](https://github.com/ashlrai/phantom/releases/latest)
 [![Discord](https://img.shields.io/badge/Discord-The%20Dev%20Shack-5865F2?logo=discord&logoColor=white)](https://discord.gg/jBQrSU6XeD)
 
-[Quickstart](#quickstart) · [Documentation](docs/README.md) · [For agents](https://github.com/ashlrai/phantom/blob/master/docs/AGENT-MCP-CLI.md) · [Guided onboarding](docs/ECOSYSTEM-ONBOARDING.md)
+[Quickstart](#quickstart) · [Documentation](docs/README.md) · [For agents](https://github.com/ashlrai/phantom/blob/master/docs/AGENT-MCP-CLI.md) · [Guided onboarding](https://github.com/ashlrai/phantom/blob/master/docs/ECOSYSTEM-ONBOARDING.md)
 
 **macOS · Windows · Linux** — run the [CLI and browser workbench](#quickstart) on any of the three. A [native desktop app](#the-desktop-app-macos) is available for Apple silicon Macs; provider and daemon capabilities vary by platform.
 

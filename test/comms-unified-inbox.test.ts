@@ -1120,6 +1120,76 @@ describe('stalled work-feed jobs in the bus source', () => {
   });
 });
 
+describe('reported-outcome divergence in the bus source', () => {
+  const workResult = (jobId: string, outcome: string, reason?: string) =>
+    postV2Body({ kind: 'work.result', jobId, claimKey: `queue:${jobId}`,
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      outcome, ...(reason === undefined ? {} : { reason }) }, { from: 'agent:worker-9' });
+
+  it('lists an open job whose newest work.result reports a terminal outcome as reconciliation, not claimable', async () => {
+    postJob('RQ-DIVERGED', { title: 'fake diverged job' });
+    now += 60_000;
+    const resultId = workResult('RQ-DIVERGED', 'complete');
+    const inbox = await read();
+    const items = inbox.items.filter(i => i.source === 'bus');
+    expect(items.map(i => i.id)).toEqual(['bus-feed:RQ-DIVERGED']);
+    const item = items[0]!;
+    expect(item).toMatchObject({
+      kind: 'bus-work', severity: 'warn', blocking: false,
+      title: 'fake diverged job', since: new Date(now).toISOString(),
+    });
+    expect(item.detail).toContain('work.result complete reported by agent:worker-9');
+    expect(item.detail).toContain('newer than the last status');
+    expect(item.detail).toContain('only the announcer can reconcile it');
+    expect(item.act).toEqual([`phm agents bus show ${resultId}`, 'phm agents bus work feed --job RQ-DIVERGED --claims']);
+    // Reported-done work is not fresh claimable work: no claim act is offered.
+    expect(item.act.join(' ')).not.toContain('claim acquire');
+    expect(inbox.sources.bus).toEqual({ state: 'healthy', pending: 1 });
+  });
+
+  it('flags a failed report the same way and keeps a P0 announcement high', async () => {
+    postJob('RQ-DIVERGED-P0', { priority: 'P0' });
+    now += 60_000;
+    const resultId = workResult('RQ-DIVERGED-P0', 'failed', 'repo-not-allowed');
+    const inbox = await read();
+    const item = inbox.items.find(i => i.id === 'bus-feed:RQ-DIVERGED-P0')!;
+    expect(item.severity).toBe('high');
+    expect(item.detail).toContain('work.result failed (repo-not-allowed) reported by agent:worker-9');
+    expect(item.act[0]).toBe(`phm agents bus show ${resultId}`);
+    expect(item.act.join(' ')).not.toContain('claim acquire');
+  });
+
+  it('keeps an open job claimable when the last status already reflects the report', async () => {
+    // The owner saw the complete report and rescheduled the job afterwards:
+    // the status move postdates the result, so nothing diverges.
+    postJob('RQ-RECONCILED');
+    now += 60_000;
+    workResult('RQ-RECONCILED', 'complete');
+    now += 60_000;
+    postStatus('RQ-RECONCILED', 'rescheduled');
+    const inbox = await read();
+    const item = inbox.items.find(i => i.id === 'bus-feed:RQ-RECONCILED')!;
+    expect(item.detail).toContain('result complete reported by agent:worker-9');
+    expect(item.act[0]).toContain('claim acquire');
+  });
+
+  it('keeps in-flight reports claimable and hides a terminal-status job entirely', async () => {
+    postJob('RQ-INFLIGHT-OPEN');
+    now += 60_000;
+    workResult('RQ-INFLIGHT-OPEN', 'admitted');
+    postJob('RQ-TERMINAL', { title: 'fake done job' });
+    now += 60_000;
+    workResult('RQ-TERMINAL', 'complete');
+    now += 60_000;
+    postStatus('RQ-TERMINAL', 'done');
+    const inbox = await read();
+    const items = inbox.items.filter(i => i.source === 'bus');
+    expect(items.map(i => i.id)).toEqual(['bus-feed:RQ-INFLIGHT-OPEN']);
+    expect(items[0]!.act[0]).toContain('claim acquire');
+  });
+});
+
 describe('work-status registry rows in the bus source', () => {
   // The durable per-job registry `setWorkStatus` writes — one row per job id
   // holding the last accepted `work.status` — outlives the retained feed

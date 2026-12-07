@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { projectBusWorkFeed } from '../src/core/agents/bus-work-feed.js';
-import { busWorkFeedExchangeMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch, formatBusWorkFeed, formatBusWorkFeedJob, projectBusWorkFeedView,
+import { busWorkFeedExchangeMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch, busWorkJobDivergedResult, formatBusWorkFeed, formatBusWorkFeedJob, projectBusWorkFeedView,
   sliceBusWorkFeedView, type BusWorkFeedClaims, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../src/core/agents/bus-work-feed-read.js';
 import { createAgentChannel, registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 import { workFeedSchema, type Participant, WORK_STATUSES } from '../src/core/agents/bus-v2-schema.js';
@@ -888,5 +888,31 @@ describe('work-feed job line rendering', () => {
     expect(scope).toHaveLength(200);
     expect(scope.endsWith('…')).toBe(true);
     expect(tag).toContain('acceptance="one two"');
+  });
+});
+
+describe('busWorkJobDivergedResult', () => {
+  const job = (over: Partial<BusWorkFeedJob> = {}): BusWorkFeedJob => ({
+    id: 'job', owner: 'agent', to: 'leaders', provider: 'devin', repo: 'a/b',
+    title: 'Review', claimKeys: ['repo:a/b'], status: 'queued', updatedAt: 100,
+    postId: 'm-1', statusId: null, ...over,
+  });
+  const result = (outcome: 'reserved' | 'admitted' | 'complete' | 'failed', receivedAt: number) =>
+    ({ id: 'm-9', from: 'agent:worker', outcome, receivedAt });
+
+  it('returns the citation only for a terminal outcome newer than the last status move', () => {
+    expect(busWorkJobDivergedResult(job({ result: result('complete', 200) }))?.id).toBe('m-9');
+    expect(busWorkJobDivergedResult(job({ status: 'running', result: result('failed', 200) }))?.outcome).toBe('failed');
+    // A result the last status already reflects — or an older one — never flags.
+    expect(busWorkJobDivergedResult(job({ updatedAt: 300, result: result('complete', 200) }))).toBeUndefined();
+    expect(busWorkJobDivergedResult(job({ updatedAt: 200, result: result('complete', 200) }))).toBeUndefined();
+    // In-flight outcomes and a job already terminal never diverge.
+    expect(busWorkJobDivergedResult(job({ result: result('admitted', 200) }))).toBeUndefined();
+    expect(busWorkJobDivergedResult(job({ result: result('reserved', 200) }))).toBeUndefined();
+    expect(busWorkJobDivergedResult(job({ status: 'done', updatedAt: 50, result: result('complete', 200) }))).toBeUndefined();
+    expect(busWorkJobDivergedResult(job({ status: 'failed', updatedAt: 50, result: result('failed', 200) }))).toBeUndefined();
+    expect(busWorkJobDivergedResult(job({ status: 'terminated', updatedAt: 50, result: result('complete', 200) }))).toBeUndefined();
+    // No retained result: nothing to diverge from.
+    expect(busWorkJobDivergedResult(job())).toBeUndefined();
   });
 });

@@ -150,6 +150,31 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
 }
 
 describe('CI baseline evidence', () => {
+  it.each([
+    ['master', `/actions/runs?head_sha=${master}`],
+    ['PR', '/actions/runs?branch=feature'],
+  ])('withholds %s evidence when run grouping has invalid workflow IDs', async (source, endpoint) => {
+    const { gh } = github({ count: 1, pass: true });
+    for (const workflowId of [undefined, null, 0, -1, '1', 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      const report = await analyzeCiBaseline('owner/repo', async args => {
+        const result = await gh(args);
+        if (!args[1]?.includes(endpoint)) return result;
+        const page = JSON.parse(result.stdout);
+        const run = { ...page.workflow_runs[0], workflow_id: workflowId };
+        page.workflow_runs = [run, { ...run, id: 99, status: 'in_progress' }];
+        page.total_count = page.workflow_runs.length;
+        return { ...result, stdout: JSON.stringify(page) };
+      });
+      if (source === 'master') {
+        expect(report.master.known).toBe(false);
+        expect(report.groups[0]).toMatchObject({ classification: 'unknown', master: 'unknown' });
+      } else {
+        expect(report.master.known).toBe(true);
+        expect(report.freshness[0]?.state).toBe('unknown');
+        expect(report.groups).toEqual([]);
+      }
+    }
+  });
   it('parses desktop project labels and suite paths', () => {
     // vitest.config.web.ts's desktop project prints `|desktop|` labels and
     // `desktop/` paths; they are the same vitest evidence shapes as the
@@ -2788,6 +2813,72 @@ describe('CI baseline evidence', () => {
     // A singleton unaffected failure can never prove a master pass.
     const singleton = await analyzeCiBaseline('owner/repo', github({ osPaths: true, count: 1, pass: true, contents }).gh);
     expect(singleton.groups[0]).toMatchObject({ classification: 'unknown', action: 'unknown' });
+  });
+
+  it('groups ci-os-typecheck crashes, suppresses on tsc diagnostics and attributes producer inputs', async () => {
+    const typecheckLog = [
+      '##[group]Run node .github/scripts/ci-os-typecheck.mjs',
+      'node .github/scripts/ci-os-typecheck.mjs',
+      'shell: /usr/bin/bash -e {0}',
+      'env:',
+      '  PROJECTS: bogus',
+      '##[endgroup]',
+      'Error: unknown typecheck project set: bogus',
+      '##[error]Process completed with exit code 1.',
+    ].join('\n');
+    const failures = parseBaselineFailures(typecheckLog, 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual(['.github/scripts/ci-os-typecheck.mjs > (os-typecheck)']);
+    expect(failures[0]).toMatchObject({ file: '.github/scripts/ci-os-typecheck.mjs', names: '(os-typecheck)' });
+    expect(failures[0]?.excerpt).toContain('unknown typecheck project set: bogus');
+    // Real tsc diagnostics inside the step own the failure and suppress (os-typecheck).
+    const tscStep = [
+      '##[group]Run node .github/scripts/ci-os-typecheck.mjs',
+      'node .github/scripts/ci-os-typecheck.mjs',
+      'shell: /usr/bin/bash -e {0}',
+      '##[endgroup]',
+      "src/core/foo.ts(41,9): error TS2322: Type 'string' is not assignable to type 'number'.",
+      '##[error]Process completed with exit code 1.',
+    ].join('\n');
+    expect(parseBaselineFailures(tscStep, 'owner/repo').map(f => f.testId)).toEqual(['src/core/foo.ts > (typecheck)']);
+    const masterSha = 'a'.repeat(40), headSha = 'b'.repeat(40), secondHeadSha = 'd'.repeat(40);
+    const logFor = (sha: string) => `/usr/bin/git log -1 --format=%H\n${sha}\n${typecheckLog}`;
+    const ghFor = (touched: string): CloudGh => async args => {
+      const endpoint = args[1] ?? '';
+      const secondPr = endpoint.includes('branch=second-feature') || endpoint.includes('/runs/3/');
+      const prHeadSha = secondPr ? secondHeadSha : headSha;
+      const json = (value: unknown) => ({ ok: true, stdout: JSON.stringify(value), stderr: '' });
+      const text = (stdout: string) => ({ ok: true, stdout, stderr: '' });
+      if (args[0] === 'pr') return json([{ number: 1, headRefOid: headSha, headRefName: 'feature', files: [{ path: touched }] }, { number: 2, headRefOid: secondHeadSha, headRefName: 'second-feature', files: [{ path: touched }] }]);
+      if (endpoint.includes('/branches/')) return json({ commit: { sha: masterSha } });
+      if (endpoint.includes('/actions/runs?head_sha=')) return json({ total_count: 1, workflow_runs: [{ id: 1, workflow_id: 1, status: 'completed', head_sha: masterSha, conclusion: 'failure' }] });
+      if (endpoint.includes('/actions/runs?branch=')) return json({ total_count: 1, workflow_runs: [{ id: secondPr ? 3 : 2, workflow_id: 1, status: 'completed', head_sha: prHeadSha, conclusion: 'failure' }] });
+      if (endpoint.includes('/jobs?')) return json({ total_count: 1, jobs: [{ id: endpoint.includes('/runs/1/') ? 10 : secondPr ? 30 : 20, conclusion: 'failure', head_sha: endpoint.includes('/runs/1/') ? masterSha : prHeadSha }] });
+      if (endpoint.includes('/jobs/10/logs')) return text(logFor(masterSha));
+      if (endpoint.includes('/jobs/20/logs')) return text(logFor(headSha));
+      if (endpoint.includes('/jobs/30/logs')) return text(logFor(secondHeadSha));
+      if (endpoint.includes('/contents/.github/scripts/ci-os-typecheck.mjs')) {
+        return json({ encoding: 'base64', content: Buffer.from("import { spawnSync } from 'node:child_process';\n").toString('base64') });
+      }
+      if (endpoint.includes('/contents/')) return { ok: false, stdout: '', stderr: 'HTTP 404: Not Found' };
+      throw new Error(`unexpected call ${args.join(' ')}`);
+    };
+    const shared = await analyzeCiBaseline('owner/repo', ghFor('docs/README.md'));
+    expect(shared.groups).toHaveLength(1);
+    expect(shared.groups[0]).toMatchObject({
+      testId: '.github/scripts/ci-os-typecheck.mjs > (os-typecheck)',
+      classification: 'shared-baseline',
+      action: 'queue-master-fix',
+    });
+    for (const touched of [
+      '.github/workflows/ci.yml',
+      '.github/scripts/ci-os-typecheck.mjs',
+      'package.json',
+      '.github/scripts/ci-fast-inputs.mjs',
+      '.github/scripts/ci-dep-graph.mjs',
+    ]) {
+      const caused = await analyzeCiBaseline('owner/repo', ghFor(touched));
+      expect(caused.groups[0]?.action, touched).toBe('pr-caused');
+    }
   });
 
   it('parses site job node --check failures per checked file', () => {

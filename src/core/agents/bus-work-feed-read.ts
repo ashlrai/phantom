@@ -89,6 +89,36 @@ export function busWorkFeedJobHold(
   return { freeKeys, heldKeys, claimable };
 }
 
+/** Feed statuses that end a job's open life — `done`, `failed` or
+ * `terminated`. A job already in one has reconciled whatever its newest
+ * `work.result` reported, so no divergence can be pending. */
+const BUS_FEED_TERMINAL_STATUSES: ReadonlySet<WorkJob['status']> = new Set(['done', 'failed', 'terminated']);
+
+/** `work.result` outcomes reporting the dispatch ended. `reserved`/`admitted`
+ * are in-flight evidence — the peer pipeline still owns the outcome — and
+ * never diverge from an open status. */
+const BUS_FEED_RESULT_TERMINAL: ReadonlySet<WorkResultOutcome> = new Set(['complete', 'failed']);
+
+/**
+ * The newest retained `work.result` citation when it reports a terminal
+ * dispatch outcome (`complete`/`failed`) NEWER than the job's last status
+ * move — the divergence `work feed --result` exists to surface: reported
+ * evidence the announcer never turned into a status, so the job still reads
+ * open while its dispatch already answered and only the announcer can post
+ * the `work.status` that reconciles it. A result at or before `updatedAt`
+ * is already reflected in — or older than — the status the owner last
+ * chose, and a job already terminal has reconciled, so neither flags.
+ * `receivedAt` is receipt-clock evidence, not cursor order, and the verdict
+ * moves no status and grants no authority: it names the receipt a reader
+ * should check before treating the open job as fresh claimable work.
+ */
+export function busWorkJobDivergedResult(job: BusWorkFeedJob): WorkFeedResultCitation | undefined {
+  const result = job.result;
+  if (result === undefined || !BUS_FEED_RESULT_TERMINAL.has(result.outcome) ||
+      BUS_FEED_TERMINAL_STATUSES.has(job.status)) return undefined;
+  return result.receivedAt > job.updatedAt ? result : undefined;
+}
+
 /**
  * The hold evidence behind one claims join, shared by the feed annotation
  * and the `work mine` digest: the coverage state, the shown held keys grouped

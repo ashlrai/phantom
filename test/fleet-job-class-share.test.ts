@@ -162,4 +162,12 @@ describe('cmdFleetJobClassShare', () => {
     expect(await cmdFleetJobClassShare([], async () => { throw new Error('private path'); }, now)).toBe(1);
     expect(error).toHaveBeenCalledWith('fleet job-class-share: metrics unavailable');
   });
+
+  it('reports unavailable metrics as a schema document under --json', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await cmdFleetJobClassShare(['--json'], async () => { throw new Error('private path'); }, now)).toBe(1);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({ schema: 'fleet.job-class-share.v1', error: 'metrics unavailable' });
+    expect(error).not.toHaveBeenCalled();
+  });
 });

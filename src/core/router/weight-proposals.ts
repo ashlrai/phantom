@@ -256,6 +256,49 @@ export interface RouterWeightEvidence {
   market_lane_none: number;
   market_lanes: { lane: string; jobs: number }[] | null;
   /**
+   * Group outcomes (the known cohort) whose newest route_decision
+   * recorded a `preferred_lane` — the job's declared lane hint the
+   * market evaluated (an open hint records null inside the decision
+   * and contributes nothing). `market_preferred` tallies the recorded
+   * hint lanes over the same cohort, most jobs first — which lanes
+   * the group's decided work declared, the hint side of the
+   * (`market_preferred` → `market_lane`) pair the chosen-lane
+   * tallies above only show the far end of. Null when no outcome
+   * recorded a hint — never zero-filled.
+   */
+  market_preferred_known: number;
+  market_preferred: { lane: string; jobs: number }[] | null;
+  /**
+   * Group outcomes (the known cohort) whose newest route_decision
+   * recorded an override verdict — `market_override`, the market's
+   * own `resource_fit`/`unknown_preference`/`preferred_lane_fallback`
+   * reason for picking a lane other than the job's preferred hint:
+   * the decision-side sibling of the claim-side `lane_override`
+   * tally, on the same jobs whose chosen-lane agree/diverge split
+   * `market_lane_*` already reports. `market_override_reasons` tallies
+   * the recorded override codes over the same cohort, most jobs
+   * first. Null when no outcome recorded an override — never
+   * zero-filled.
+   */
+  market_overrides_known: number;
+  market_override_reasons: { reason: string; jobs: number }[] | null;
+  /**
+   * Group outcomes (the known cohort) whose newest route_decision
+   * recorded a non-empty `reason_codes` list — the market's own
+   * verdict for why the decision resolved as it did (`preferred_lane`/
+   * `healthy_capacity` behind a chosen lane, `no_runnable_lane`,
+   * `hysteresis_*` holds, `global_admission`/`invalid_requirements`).
+   * `market_reasons` tallies the recorded codes over the same cohort —
+   * each job contributes each code once — most jobs first, so a group
+   * whose decisions kept resolving on capacity or rank shows the
+   * recorded why behind its routing. Queue-side diagnostic context
+   * like the other market joins: it names how the market decided the
+   * group's work and never the weight. Null when no outcome recorded
+   * codes — never zero-filled.
+   */
+  market_reasons_known: number;
+  market_reasons: { reason: string; jobs: number }[] | null;
+  /**
    * Group outcomes (the known cohort) carrying the fleet's recorded
    * session-handoff advisory — dispatchd's `session_handoff_advisory`
    * provider-wall verdicts joined as `handoff_trigger`: a `rate-limit`
@@ -1182,6 +1225,12 @@ interface WeightEvidenceTally {
   marketLaneDiverge: number;
   marketLaneNone: number;
   marketLaneLabels: Map<string, number>;
+  marketPreferredKnown: number;
+  marketPreferredLabels: Map<string, number>;
+  marketOverridesKnown: number;
+  marketOverrideReasons: Map<string, number>;
+  marketReasonsKnown: number;
+  marketReasonLabels: Map<string, number>;
   handoff: number;
   handoffTriggers: Map<string, number>;
   providerWall: number;
@@ -1245,6 +1294,9 @@ const freshTally = (): WeightEvidenceTally => ({
   marketRejected: 0, rejectedReasons: new Map(),
   marketDecisions: 0, marketLaneKnown: 0, marketLaneAgree: 0,
   marketLaneDiverge: 0, marketLaneNone: 0, marketLaneLabels: new Map(),
+  marketPreferredKnown: 0, marketPreferredLabels: new Map(),
+  marketOverridesKnown: 0, marketOverrideReasons: new Map(),
+  marketReasonsKnown: 0, marketReasonLabels: new Map(),
   handoff: 0, handoffTriggers: new Map(),
   providerWall: 0, providerWallTriggers: new Map(),
   pool: 0, poolKinds: new Map(),
@@ -1272,6 +1324,10 @@ const MAX_BLOCKED_REASONS = 8;
 const MAX_REJECTED_REASONS = 8;
 /** Top recorded market chosen lanes kept per group, most jobs first. */
 const MAX_MARKET_LANES = 8;
+/** Top recorded market preferred lanes kept per group, most jobs first. */
+const MAX_MARKET_PREFERRED = 8;
+/** Top recorded market reason codes kept per group, most jobs first. */
+const MAX_MARKET_REASONS = 8;
 /** Top recorded merge-queue blocker codes kept per group, most jobs first. */
 const MAX_MERGE_QUEUE_REASONS = 8;
 
@@ -1418,6 +1474,12 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   market_lane_diverge: t.marketLaneDiverge,
   market_lane_none: t.marketLaneNone,
   market_lanes: t.marketLaneKnown === 0 ? null : topJobs(t.marketLaneLabels, 'lane', MAX_MARKET_LANES),
+  market_preferred_known: t.marketPreferredKnown,
+  market_preferred: t.marketPreferredKnown === 0 ? null : topJobs(t.marketPreferredLabels, 'lane', MAX_MARKET_PREFERRED),
+  market_overrides_known: t.marketOverridesKnown,
+  market_override_reasons: t.marketOverridesKnown === 0 ? null : topJobs(t.marketOverrideReasons, 'reason', MAX_OVERRIDE_REASONS),
+  market_reasons_known: t.marketReasonsKnown,
+  market_reasons: t.marketReasonsKnown === 0 ? null : topJobs(t.marketReasonLabels, 'reason', MAX_MARKET_REASONS),
   handoff_known: t.handoff,
   handoff_triggers: t.handoff === 0 ? null : topJobs(t.handoffTriggers, 'trigger', MAX_HANDOFF_TRIGGERS),
   provider_wall_known: t.providerWall,
@@ -2015,6 +2077,34 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
         if (o.market_lane === o.lane) t.marketLaneAgree++;
         else t.marketLaneDiverge++;
         t.marketLaneLabels.set(o.market_lane, (t.marketLaneLabels.get(o.market_lane) ?? 0) + 1);
+      }
+      // The same newest route_decision's hint, override verdict and
+      // reason codes are the decision's why behind the chosen-lane
+      // split above: which lane the job declared (`market_preferred`),
+      // the market's own reason for picking off-preference
+      // (`market_override`, the decision-side sibling of the
+      // claim-side lane_override tally) and the recorded reason_codes
+      // the decision resolved on. Each is queue-side diagnostic
+      // context like the lane split — it names how the market decided
+      // the group's work and never the weight. The hint joins only
+      // when recorded (an open hint reads null inside the decision),
+      // the override only when the market recorded one, and each
+      // reason code once per job — a recorded empty list or missing
+      // field contributes nothing, matching the unknown cohort's
+      // market tallies.
+      if (o.market_preferred !== null) {
+        t.marketPreferredKnown++;
+        t.marketPreferredLabels.set(o.market_preferred, (t.marketPreferredLabels.get(o.market_preferred) ?? 0) + 1);
+      }
+      if (o.market_override !== null) {
+        t.marketOverridesKnown++;
+        t.marketOverrideReasons.set(o.market_override, (t.marketOverrideReasons.get(o.market_override) ?? 0) + 1);
+      }
+      if (o.market_reasons !== null && o.market_reasons.length > 0) {
+        t.marketReasonsKnown++;
+        for (const code of o.market_reasons) {
+          t.marketReasonLabels.set(code, (t.marketReasonLabels.get(code) ?? 0) + 1);
+        }
       }
     }
     // The same newest route_decision's ranking_inputs entry for the
