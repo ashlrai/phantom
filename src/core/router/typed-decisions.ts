@@ -53,7 +53,7 @@ const boundedCount = (v: unknown): number | null => {
   return n !== null && n <= MAX_METRIC ? n : null;
 };
 
-interface JournalDecision {
+export interface JournalDecision {
   lane: string;
   model: string;
   effort: string;
@@ -86,6 +86,52 @@ function decisionFrom(raw: unknown): JournalDecision | null {
     codes.push(code);
   }
   return { lane, model, effort, speed_tier: speedTier, reason_codes: codes };
+}
+
+/**
+ * One journal row that passed the exact producer contract: schema
+ * route.explain.v1, the route.explain event (event/type/kind alias),
+ * advisory:true, a finite non-negative epoch-second ts and a status inside
+ * the observed/unavailable vocabulary — plus, on observed rows only, a
+ * decision passing the producer's own allowlist. `row` is the parsed record
+ * so consumers can read the optional bounded metrics (duration_ms,
+ * attempts, candidate_count) the digest tallies separately; `decision` is
+ * null on unavailable rows, which carry none by producer contract.
+ */
+export interface TypedDecisionSample {
+  ts: number;
+  status: 'observed' | 'unavailable';
+  decision: JournalDecision | null;
+  row: Record<string, unknown>;
+}
+
+/**
+ * Validate one parsed journal value into a TypedDecisionSample. Returns
+ * null for anything the producer could not have written — malformed JSON
+ * shapes, wrong schema/event, missing advisory flag, bad ts or status, and
+ * observed rows whose decision fails the allowlist. Row-level consumers
+ * (the typed-decisions digest, the improvement backlog's recurring-
+ * failure fold) share this one contract so a row can never be valid
+ * evidence for one and corrupt for the other.
+ */
+export function typedDecisionSampleFrom(raw: unknown): TypedDecisionSample | null {
+  if (!isLedgerRecord(raw) || raw['schema'] !== TYPED_DECISIONS_ROW_SCHEMA ||
+      firstTrimmedString(raw, 'event', 'type', 'kind') !== 'route.explain' ||
+      raw['advisory'] !== true) {
+    return null;
+  }
+  const ts = raw['ts'];
+  const status = raw['status'];
+  if (typeof ts !== 'number' || !Number.isFinite(ts) || ts < 0 ||
+      typeof status !== 'string' || !STATUSES.has(status)) {
+    return null;
+  }
+  if (status === 'unavailable') {
+    return { ts, status: 'unavailable', decision: null, row: raw };
+  }
+  const decision = decisionFrom(raw['decision']);
+  if (decision === null) return null;
+  return { ts, status: 'observed', decision, row: raw };
 }
 
 export interface TypedTally { key: string; decisions: number }
@@ -189,42 +235,26 @@ export function foldTypedDecisions(text: string, path: string, truncated: boolea
   for (const line of text.split('\n')) {
     const trimmed = line.trim();
     if (trimmed === '') continue;
-    const row = parseJsonObjectLine(trimmed);
-    if (row === null || row['schema'] !== TYPED_DECISIONS_ROW_SCHEMA ||
-        firstTrimmedString(row, 'event', 'type', 'kind') !== 'route.explain' ||
-        row['advisory'] !== true) {
+    const sample = typedDecisionSampleFrom(parseJsonObjectLine(trimmed));
+    if (sample === null) {
       digest.invalid_rows += 1;
       continue;
-    }
-    const ts = row['ts'];
-    const status = row['status'];
-    if (typeof ts !== 'number' || !Number.isFinite(ts) || ts < 0 ||
-        typeof status !== 'string' || !STATUSES.has(status)) {
-      digest.invalid_rows += 1;
-      continue;
-    }
-    let decision: JournalDecision | null = null;
-    if (status === 'observed') {
-      decision = decisionFrom(row['decision']);
-      if (decision === null) {
-        digest.invalid_rows += 1;
-        continue;
-      }
     }
     digest.records += 1;
-    digest.oldest_ts = digest.oldest_ts === null ? ts : Math.min(digest.oldest_ts, ts);
-    digest.newest_ts = digest.newest_ts === null ? ts : Math.max(digest.newest_ts, ts);
-    if (status === 'unavailable') {
+    digest.oldest_ts = digest.oldest_ts === null ? sample.ts : Math.min(digest.oldest_ts, sample.ts);
+    digest.newest_ts = digest.newest_ts === null ? sample.ts : Math.max(digest.newest_ts, sample.ts);
+    if (sample.status === 'unavailable') {
       digest.unavailable += 1;
       continue;
     }
     digest.observed += 1;
-    incrementTally(lanes, decision!.lane);
-    incrementTally(models, decision!.model);
-    for (const code of new Set(decision!.reason_codes)) incrementTally(reasons, code);
-    recordMetric(duration, row['duration_ms']);
-    recordMetric(attempts, row['attempts']);
-    recordMetric(candidates, row['candidate_count']);
+    const decision = sample.decision!;
+    incrementTally(lanes, decision.lane);
+    incrementTally(models, decision.model);
+    for (const code of new Set(decision.reason_codes)) incrementTally(reasons, code);
+    recordMetric(duration, sample.row['duration_ms']);
+    recordMetric(attempts, sample.row['attempts']);
+    recordMetric(candidates, sample.row['candidate_count']);
   }
   digest.lanes = tallyOut(lanes);
   digest.models = tallyOut(models);

@@ -1825,6 +1825,20 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   audit-trail, desktop-console, fleet-self-tick, repair-handoff,
   catalog-refresh, mcp-gateway, routines, rate-limit, queue-visit,
   devin-review, custody, launch-cost, knowledge-outcome, knowledge-serve, playbook-outcome, landed-close, live-config, delivery-receipts, postrun, git-contention, job-latency, job-reissue, route-shadow, producer-maintenance, session-handoff, session-lease, disk-maintenance, self-tick-log, batch-tuning, batch-lifecycle and research-intake items carry priority 3;
+  and the typed-routing observation journal's recurring failures, the
+  dispatcher's per-tick `phm route decide` samples journaled to
+  `metrics/route.explain.jsonl` under the fleet runs directory (otherwise
+  only visible through `phm route explain`'s typed_decisions digest, a
+  report someone had to run). An 'unavailable' service cell becomes an
+  item while unavailable samples reach the recurring bar inside the
+  7-day window AND outnumber the window's observed picks — the signature
+  of a dark typed-routing service — and each degraded reason code
+  (schema-invalid, schema-retry, backend-unavailable, deadline,
+  deterministic-fallback) becomes an item at the same recurring bar on
+  observed decisions; healthy state codes like no-candidates and
+  admission-blocked never emit, rows count only under the same producer
+  contract the digest validates, and a missing or unreadable journal
+  emits nothing.
   fleet items name the fleet repo label in the prompt, nightly items keep the
   proposal's advisory framing and name the evidence record ids to
   inspect, policy items keep the suggestion's advisory framing and name
@@ -2378,7 +2392,11 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   jobs-ledger tail, keep the wire-the-seam-or-run-the-review-pass
   framing with the owner-side no-change escape for a since-landed
   intake, and emit only for the fleet's own repository since the
-  corpus describes this install's phantom checkout. They
+  corpus describes this install's phantom checkout. Typed-routing items
+  name the observation journal and the `phm route explain` digest, keep the
+  find-why-the-service-or-its-backends-degrade framing, and emit only
+  for the fleet's own repository since the journal is this install's
+  dispatcher machinery. They
   launch only for the repository self-improvement is pointed at.
 - **Claims.** An item is claimed by its newest task. It becomes available
   again 3 days after that task ends `closed`, `failed` or `expired` —

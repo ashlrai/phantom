@@ -4157,6 +4157,13 @@
  *     refreshes re-assert rather than twin, and items emit only for
  *     the fleet's own repository since goals and the merge journal
  *     describe this install's fleet;
+ *   - the typed-routing observation journal's recurring failures: the
+ *     dispatcher's per-tick `phm route decide` samples journaled to
+ *     metrics/route.explain.jsonl — 'unavailable' service rows that
+ *     outnumber observed picks and degraded reason codes on observed
+ *     decisions (routeExplainBacklogItems below), so a dark or degraded
+ *     typed-routing service becomes work instead of sitting in
+ *     `phm route explain`'s digest, a report someone had to run.
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -4387,6 +4394,7 @@ import { cruiseAlertsBacklogItems } from './cruise-alerts-backlog.js';
 import { cruiseActionsBacklogItems } from './cruise-actions-backlog.js';
 import { growthBacklogItems } from './growth-backlog.js';
 import { northstarBacklogItems } from './northstar-backlog.js';
+import { routeExplainBacklogItems } from './route-explain-backlog.js';
 import { readStandingRevertKeys } from './revert-ledger.js';
 import { reviewBlocksBacklogItems } from './review-blocks-backlog.js';
 import { capacityHistoryBacklogItems } from './capacity-history-backlog.js';
@@ -9965,6 +9973,21 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since goals and the merge journal
   // describe this install's fleet.
   await feed('goalDriftBacklogItems', () => goalDriftBacklogItems({ repo }));
+
+  // Typed-routing observation journal: the dispatcher's per-tick
+  // `phm route decide` samples — recurring 'unavailable' service rows
+  // (the call itself failing: missing CLI, sample-budget timeout,
+  // invalid envelope) and recurring degraded reason codes on observed
+  // picks (schema-invalid/-retry, backend-unavailable, deadline,
+  // deterministic-fallback) — become backlog items too. Until now they
+  // only ever reached `phm route explain`'s typed_decisions digest, a
+  // report someone had to run and read; a dark or degraded typed-routing
+  // service looked identical to a healthy one until someone opened it.
+  // Same bounded journal tail read and the same producer-contract row
+  // validation the digest applies; the service cell emits only while
+  // unavailable outnumbers observed inside the window, a code only at
+  // the recurring bar, and only for the fleet's own repository.
+  await feed('routeExplainBacklogItems', () => routeExplainBacklogItems({ repo }));
   return { items, errors };
 }
 
