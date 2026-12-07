@@ -1497,3 +1497,7 @@ owns — the release-train KILL stop, the pinned npm-cli integrity check,
 canonical-npm admission resolution, signed draft-asset provenance and the
 protected PATCH — so a failed dispatch could only mark masterKnown false,
 never group.
+
+When several PRs
+point to the same failing workflow run, that execution counts once and the
+group stays `unknown` if it lacks another independent failure.

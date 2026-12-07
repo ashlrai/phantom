@@ -200,6 +200,20 @@ describe('CI baseline evidence', () => {
     expect(calls.some(c => c.includes('PUT'))).toBe(false);
     expect(report.updates.every(u => !u.ready)).toBe(true);
   });
+  it('withholds a master fix when multiple unaffected PRs share one workflow run', async () => {
+    const { gh } = github({ sharedRun: true, pass: true });
+    const report = await analyzeCiBaseline('owner/repo', gh);
+    expect(report.freshness.map(pr => pr.state)).toEqual(['fresh', 'fresh']);
+    expect(report.groups).toHaveLength(1);
+    expect(report.groups[0]).toMatchObject({
+      unaffectedPrs: [1, 2],
+      classification: 'unknown',
+      action: 'unknown',
+      master: 'pass',
+    });
+    expect(report.updates).toEqual([]);
+  });
+
   it('keeps same-head PR failures from establishing a shared baseline', async () => {
     const report = await analyzeCiBaseline('owner/repo', github({ sameHead: true, pass: true }).gh);
     expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
