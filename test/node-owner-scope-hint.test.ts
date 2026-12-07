@@ -371,7 +371,7 @@ describe('unrouted-job join fixes carry --watch on the standalone path', () => {
       // too. This node's zero came from a beat, not a --slots 0 join, so the
       // rejoin carries no --slots: printing the live zero would pin a
       // transient bound the next measured beat would have re-derived.
-      expect(fixOf(out, 'j2'), verb).toBe("No node owned by 'ops' advertises every required cap (build). On box, rejoin with: phm node join --node box --owner ops --caps build --watch");
+      expect(fixOf(out, 'j2'), verb).toBe("No node owned by 'ops' advertises every required cap (build). On box, leave and rejoin — phm node leave --node box --session 1; then rejoin with: phm node join --node box --owner ops --caps build --watch");
       // The capacity fix names no join command, so it is never rewritten —
       // and a beat-advertised zero gets the per-beat remedy, not the
       // declared-bound one.
