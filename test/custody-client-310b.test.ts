@@ -331,7 +331,7 @@ describe('tokens — shape-checked, cached in memory, never echoed', () => {
       install(() => ok({ token: malformed, expiresAt: new Date(Date.now() + 3_000_000).toISOString() }));
       const error = await githubToken('ashlrai/bad-shape').catch((e: unknown) => e as Error);
       expect(error).toMatchObject({ code: 'bad-output' });
-      expect(error.message).not.toContain(malformed);
+      expect((error as Error).message).not.toContain(malformed);
     }
     install(() => ok({ token: ghs, expiresAt: new Date(Date.now() + 5 * 60 * 60_000).toISOString() }));
     await expect(githubToken('ashlrai/y')).rejects.toMatchObject({ code: 'bad-output' });
@@ -343,7 +343,7 @@ describe('tokens — shape-checked, cached in memory, never echoed', () => {
     install(() => refuse('github', `GitHub token request failed with HTTP 422: token ${ghs} rejected`, 7));
     const error = await githubToken('ashlrai/fleet-canary').catch((e: unknown) => e as Error);
     expect(error).toMatchObject({ code: 'github' });
-    expect(error.message).not.toContain(ghs);
+    expect((error as Error).message).not.toContain(ghs);
   });
 
   it('returns the Claude token only when it is one opaque line', async () => {

@@ -11,7 +11,7 @@ import * as scrub from '../src/core/util/scrub.js';
 
 let home: string;
 const principal = 'own_' + 'a'.repeat(32);
-const connector = (url = 'https://tools.example.test/mcp') => ({ id: 'helper', kind: 'mcp-http', url, credentials: [{ binding: 'GH_TOKEN', name: 'github-access' }] });
+const connector = (url = 'https://tools.example.test/mcp') => ({ id: 'helper', kind: 'mcp-http' as const, url, credentials: [{ binding: 'GH_TOKEN', name: 'github-access' }] });
 function tool(value: unknown = connector()): Bundle {
   return { schema: 'phantom.bundle.v1', version: 1, kind: 'tool', principal, parts: [bundlePart('connector', 'connectors/helper.json', canonicalBundleJson(value))] };
 }

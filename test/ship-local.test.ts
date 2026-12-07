@@ -417,7 +417,7 @@ describe('runSteps', () => {
   it('completes a full run against the fake io and waits for /verse/', async () => {
     const { io, calls, logs } = fakeIo();
     let polls = 0;
-    io.fetchStatus = async () => (++polls < 3 ? null : 200);
+    io.fetchStatus = (async () => (++polls < 3 ? null : 200)) as typeof io.fetchStatus;
     const steps = planShip(gatherContext({ dryRun: false, native: false, allowDirty: false }, io));
     expect(await runSteps(steps, io, { dryRun: false }), logs.join('\n')).toBe(0);
     expect(polls).toBe(4);
@@ -632,7 +632,7 @@ describe('verified local Tauri producer (stub security/codesign, no Mac required
   it.each(['missing-public', 'wrong-identifier'])('refuses an incomplete or foreign bundle before signing: %s', problem => {
     fixture((root, app, exec) => {
       const invoke = (bin: string, args: string[], options: unknown) => {
-        const result = exec(bin, args, options);
+        const result = (exec as (bin: string, args: string[], options: unknown) => { status?: number; stdout?: string })(bin, args, options);
         if (bin === 'cargo' && problem === 'missing-public') rmSync(join(app, 'Contents/Resources/public'), {recursive: true});
         if (bin === '/usr/bin/plutil' && problem === 'wrong-identifier') return {status: 0, stdout: 'foreign.app'};
         return result;
@@ -963,7 +963,7 @@ describe('local Workbench alias admission', () => {
     f.entries.set(`${HOME}/.local/bin/ashlr`, existing);
     f.entries.set(`${HOME}/.local/bin/phantom`, {target: '/secrets/phantom', dev: 1, ino: 3, isSymbolicLink: true});
     const created = createLocalAliases(inspectLocalAliases(f.io), f.io);
-    expect(created.map(a => a.path)).toEqual([`${HOME}/.local/bin/phm`]);
+    expect(created.map((alias: { path: string }) => alias.path)).toEqual([`${HOME}/.local/bin/phm`]);
     expect(f.entries.get(`${HOME}/.local/bin/ashlr`)).toBe(existing);
     expect(f.entries.get(`${HOME}/.local/bin/phantom`)?.target).toBe('/secrets/phantom');
     removeCreatedAliases(created, f.io);

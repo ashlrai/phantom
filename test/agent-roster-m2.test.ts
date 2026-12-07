@@ -23,7 +23,7 @@ function harness(): AgentRosterDeps {
     listDevinCloud: async () => ({ unavailable: 'fixture' }), readDevinCliRoster: async () => null,
     exec: async () => ({ stdout: '', stderr: '', code: null, timedOut: false, missing: true }),
     fetchLoopback: async () => ({ unavailable: true }), readClaims: () => ({ source: 'missing', claims: [] }),
-    readMesh: () => ({ status: 'ok', schema: 'agent-mesh.v1', asOf: Date.parse(seen), agents: [{
+    readMesh: () => ({ status: 'ok', schema: 'agent-mesh.v1', asOf: Date.parse(seen), skipped: 0, agents: [{
       agent: 'imsg-helper', address: 'agent:imsg-helper', displayName: 'private-title-marker', provider: null,
       lane: 'imessage', lastSeen: Date.parse(seen), currentTask: 'private-task-marker',
       status: 'unknown', source: 'imessage', observedAt: Date.parse(seen),

@@ -31,7 +31,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import type { AshlrConfig, Proposal, TaskSpec } from '../src/core/types.js';
+import type { AshlrConfig, Proposal } from '../src/core/types.js';
+import type { TaskSpec } from '../src/core/simple-conductor-task-store.js';
 import { writePrivateFileAtomically } from '../src/core/util/private-file-write.js';
 import { assurePrivateStoragePath } from '../src/core/util/private-storage.js';
 
@@ -107,9 +108,9 @@ vi.mock('../src/core/sandbox/policy.js', () => ({
 }));
 
 // listProposals
-const mockListProposals = vi.fn(() => []);
-const mockLoadProposal = vi.fn((id: string) => ({ id, status: 'pending' }));
-const mockListProposalsDetailed = vi.fn(() => {
+const mockListProposals = vi.fn((..._args: unknown[]) => []);
+const mockLoadProposal = vi.fn((id: unknown) => ({ id: String(id ?? ''), status: 'pending' }));
+const mockListProposalsDetailed = vi.fn((..._args: unknown[]) => {
   const ids = mockRunEngineSandboxed.mock.calls.length > 0 || mockRunApiModelSandboxed.mock.calls.length > 0
     ? ['prop-1', 'prop-m300-a1', 'prop-m300-s1']
     : [];
@@ -129,11 +130,11 @@ const mockListProposalsDetailed = vi.fn(() => {
 vi.mock('../src/core/inbox/store.js', () => ({
   ensureProposalInbox: () => true,
   listProposals: (...args: unknown[]) => mockListProposals(...args),
-  loadProposal: (...args: unknown[]) => mockLoadProposal(...args),
+  loadProposal: (...args: unknown[]) => mockLoadProposal(args[0]),
   listProposalsDetailed: (...args: unknown[]) => mockListProposalsDetailed(...args),
 }));
 
-const mockVerifyPendingAuthority = vi.fn(() => true);
+const mockVerifyPendingAuthority = vi.fn((..._args: unknown[]) => true);
 vi.mock('../src/core/inbox/pending-authority.js', () => ({
   isAuthoritativeDurablePendingProposal: (...args: unknown[]) =>
     mockVerifyPendingAuthority(...args),
@@ -237,7 +238,7 @@ beforeEach(() => {
   mockRunAutoMergePass.mockResolvedValue({ merged: 0, skipped: 0 });
   mockRunEngineSandboxed.mockResolvedValue(defaultSandboxResult);
   mockRunApiModelSandboxed.mockResolvedValue(defaultSandboxResult);
-  mockLoadProposal.mockImplementation((id: string) => ({ id, status: 'pending' }));
+  mockLoadProposal.mockImplementation((id: unknown) => ({ id: String(id), status: 'pending' }));
   mockVerifyPendingAuthority.mockReturnValue(true);
   // Default: cli-agent for all engines
   mockResolveEngineSpec.mockImplementation((engine: string) => ({ id: engine, kind: 'cli-agent', tier: 'frontier' }));

@@ -58,9 +58,9 @@ describe('M2 bundle CLI acceptance', () => {
     ['import', 'missing.json'], ['import', 'missing.json', '--as', 'copy', '--enable'],
     ['inspect', 'missing.json', '--apply'], ['export', 'tool', 'x', '--out', 'x', '--include-memory'],
     ['import', 'missing.json', '--as', 'copy', '--apply', '--apply'],
-  ])('refuses invalid arguments without creating a profile: %j', async args => {
+  ])('refuses invalid arguments without creating a profile: %j', (async (args: string[]) => {
     expect(await run(args)).toBe(2);
     expect(output()).toMatchObject({ ok: false });
     expect(await readdir(home)).toEqual([]);
-  });
+  }) as unknown as (...row: string[]) => Promise<void>);
 });

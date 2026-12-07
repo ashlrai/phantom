@@ -1204,3 +1204,10 @@ adm = {"schema": "dispatchd.admission.v1", "ts": st["last_tick"], "admit": not _
 jsave(Q + "/admission.json", adm); st["admission"] = adm
 jsave(Q + "/status.json", st)
 log("tick run=%s q=%d launched=%d reap=%d pause=%s wall=%.0fs" % (json.dumps(running), len(rest), len(launched), nreap, bool(pause), time.time() - NOW))
+# Release the tick claim when the script returns. A one-shot process drops
+# it on exit; an in-process replay (the hermetic dispatcher tests) runs again
+# in the same interpreter and must be able to take the lock.
+try:
+    os.close(_tick_claim)
+except Exception:
+    pass

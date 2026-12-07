@@ -502,7 +502,7 @@ describe('M149 — flag-ON: judgeProposal injects playbook into system prompt', 
       diff: '+const x = 1;\n',
       status: 'pending',
       createdAt: new Date().toISOString(),
-    } as Parameters<typeof judgeProposal>[0];
+    } as unknown as Parameters<typeof judgeProposal>[0];
 
     const verdict = await judgeProposal(proposal, mockCfgOn, mockClient);
 
@@ -531,7 +531,7 @@ describe('M149 — flag-ON: judgeProposal injects playbook into system prompt', 
       id: 'p-ace-2', title: 'Empty playbook test', summary: 'No judge entries.',
       kind: 'patch', engineModel: 'mock', repo: undefined,
       diff: '+foo();\n', status: 'pending', createdAt: new Date().toISOString(),
-    } as Parameters<typeof judgeProposal>[0];
+    } as unknown as Parameters<typeof judgeProposal>[0];
 
     await judgeProposal(proposal, mockCfgOn, mockClient);
 
@@ -564,7 +564,7 @@ describe('M149 — flag-OFF: byte-identical current behavior', () => {
       id: 'p-off-1', title: 'Flag-off test', summary: 'Should not inject playbook.',
       kind: 'fix', engineModel: 'mock', repo: undefined,
       diff: '+bar();\n', status: 'pending', createdAt: new Date().toISOString(),
-    } as Parameters<typeof judgeProposal>[0];
+    } as unknown as Parameters<typeof judgeProposal>[0];
 
     await judgeProposal(proposal, mockCfgOff, mockClient);
 

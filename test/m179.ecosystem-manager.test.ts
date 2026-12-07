@@ -50,7 +50,7 @@ afterEach(() => {
 // Shared mocks
 // ---------------------------------------------------------------------------
 
-const mockComplete = vi.fn<[string, string], Promise<string>>();
+const mockComplete = vi.fn(async (_system: string, _user: string): Promise<string> => '');
 const persistedGoals = new Map<string, {
   id: string;
   objective: string;

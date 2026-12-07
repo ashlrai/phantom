@@ -196,7 +196,7 @@ function makeProposal(): Proposal {
       createdAt: '2026-07-14T00:01:00.000Z',
       detail: `signed remote handoff intent persisted for ${BRANCH}@${HEAD}`,
     },
-  } as Proposal;
+  } as unknown as Proposal;
 }
 
 beforeEach(() => {

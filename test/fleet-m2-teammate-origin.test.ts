@@ -28,7 +28,8 @@ afterEach(() => {
   expect(send).not.toHaveBeenCalled(); vi.restoreAllMocks(); vi.unstubAllEnvs();
   rmSync(home, { recursive: true, force: true });
 });
-const opts = (): TeammateTaskOptions => ({ runsDir, busRoot, now, approved, send,
+const opts = (): TeammateTaskOptions => ({ runsDir, busRoot, now,
+  approved: approved as TeammateTaskOptions['approved'], send: send as TeammateTaskOptions['send'],
   busOrigin: { principal: localPrincipal, localPrincipal } });
 
 describe('M2-5 local-origin teammate intake', () => {

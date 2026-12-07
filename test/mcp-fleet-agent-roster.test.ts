@@ -120,6 +120,9 @@ describe('fleet_agent_roster reader', () => {
       claims: { source: 'missing', items: [] },
     });
     expect(result.generatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    if (!('sources' in result) || !('sessions' in result) || !result.sources || !result.sessions) {
+      throw new Error('roster projection missing');
+    }
     expect((result.sources as RosterSource[]).map(s => s.source)).toEqual([...ROSTER_SOURCES]);
     expect((result.sessions as RosterSession[]).map(s => s.provider)).toEqual(['phantom', 'claude']);
     expect(validateAgentRoster(result)).toBeNull();

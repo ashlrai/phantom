@@ -66,7 +66,7 @@ describe('installed desktop-update CLI contract',()=>{
     ['apply','--stage','a'.repeat(32),'--json','--json'],['apply','--url','https://github.com','--json'],
     ['apply','--stage','a'.repeat(32),'--pid','42','--json'],['apply','--stage','a'.repeat(32),'--help'],
     ['inspect','--stage','a'.repeat(32),'--json','--shell','echo'],['unknown','--stage','a'.repeat(32),'--json'],
-  ])('refuses ambiguity or caller authority %j',args=>expect(()=>parseDesktopUpdateArgs(args)).toThrow());
+  ])('refuses ambiguity or caller authority %j',((args: string[])=>expect(()=>parseDesktopUpdateArgs(args)).toThrow()) as unknown as (...row: string[])=>void);
   it('handles help without dependency or transport reads',async()=>{
     const log=vi.spyOn(console,'log').mockImplementation(()=>{});expect(await cmdDesktopUpdate(['--help'],dependencies)).toBe(0);
     expect(log).toHaveBeenCalledOnce();expect(log.mock.calls[0]?.[0]).toContain('No URL, path, shell');

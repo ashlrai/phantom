@@ -206,7 +206,7 @@ describe.skipIf(process.platform === 'win32')('signed paired installed update ad
   it('acknowledges capture once, waits normal exit, then requires fresh unchanged admission',async()=>{
     const f=fixture();let calls=0;const deps={...f.deps,parentState:()=>++calls===1?'same' as const:'gone' as const};
     const events:string[]=[];const install=vi.fn(async()=>{events.push('install');return 'applied' as const;});
-    const observed=await applyQualifiedDesktopUpdate(f.id,deps,install,value=>events.push(value.state));
+    const observed=await applyQualifiedDesktopUpdate(f.id,deps,install,value=>{ events.push(value.state); });
     expect(observed).toMatchObject({state:'applied',reason:'operator-restart-required'});expect(events).toEqual(['waiting-native-exit','install']);expect(calls).toBe(2);
   });
   it.each(['parent-missing','reused','unknown','still-running','stop-cleared','new-lease'])('holds %s before the installer is contacted',async kind=>{

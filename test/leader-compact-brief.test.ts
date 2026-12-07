@@ -239,6 +239,7 @@ it('uses retained timestamped launch evidence in the brief without replacing the
   const b = await readCompactBrief(dir, now);
   expect(b.admission).toMatchObject({ startsPerHour: 6, ticksWithLaunch: 2, overHostEventsPerHour: 2, settleSeconds: 300 });
   expect(compactBriefLines(b)[0]).toBe(b.headline);
+  if (b.admission === null) throw new Error('admission summary missing');
   expect(compactBriefLines(b)).toContain(b.admission.answer);
   expect(Buffer.byteLength(JSON.stringify(b))).toBeLessThan(8192);
 });

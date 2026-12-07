@@ -468,7 +468,7 @@ describe('pulse-sync — cancellation fences', () => {
       cmd({ id: 'applied', kind: 'enroll_repo', payload: { path: '/repo/applied' } }),
       cmd({ id: 'later', kind: 'assign_goal', payload: { objective: 'must not run' } }),
     ]);
-    vi.mocked(policy.enroll).mockImplementationOnce(() => controller.abort());
+    vi.mocked(policy.enroll).mockImplementationOnce(() => { controller.abort(); return undefined as never; });
 
     const result = await runPulseSync(cfg, { signal: controller.signal });
 

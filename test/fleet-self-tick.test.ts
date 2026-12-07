@@ -100,13 +100,16 @@ interface Deps {
   steps?: Partial<Record<SelfTickStepName, SelfTickStep>>;
   spawn?: SpawnLike;
   loadSnapshot?: (runsDir: string) => Promise<unknown>;
+  autofill?: object;
+  asksSync?: object;
+  feedbackScan?: object;
 }
 const run = async (args: string[], deps: Deps = {}) => {
   const out: string[] = [], err: string[] = [];
   const code = await cmdFleetSelfTick(args, {
     now: () => NOW_MS, ...deps,
-    output: (text) => out.push(text), error: (text) => err.push(text),
-  });
+    output: (text) => { out.push(text); }, error: (text) => { err.push(text); },
+  } as Parameters<typeof cmdFleetSelfTick>[1]);
   return { code, stdout: out.join('\n'), stderr: err.join('\n'),
     report: out[0]?.startsWith('{') ? JSON.parse(out[0]!) as {
       v: number; at: string; mode: string; state: string;
