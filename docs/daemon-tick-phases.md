@@ -133,6 +133,21 @@ pr-telemetry-sync applies; a newest verdict of 'yes' adds a
 'unknown' emit none. First-write-wins dedup on
 `(kind, session, repo#n)`, the same fail-closed unreadable-journal rule
 and the same bounded best-effort posture apply, and the job writes only
+under `~/.ashlr/metrics`. A `pr-rating-sync`
+off-tick job on the same cadence folds unjudged `pr.merged` telemetry rows
+into sampled `pr.rated` rows (`src/core/metrics/pr-rating-sync.ts` calling
+the `metrics/pr-rating.ts` producer) — the async sampled grading
+`docs/architecture/metrics.md` describes, previously reachable only through
+the caller-driven rating verb. Each run fetches at most five
+candidate title/bodies via `gh pr view`, grades them through
+`localModelRater` over the model router under the same deterministic
+`sampled()` gate the verb uses, and appends `pr.rated` rows; PRs already
+carrying an llm-judge rating are skipped inside the producer, so every
+merge is rated once. gh misses, rater failures and writer refusals are
+counted by the producer, never fabricated. The producer module is resolved
+lazily: until it ships the job settles `skipped` rather than failing, and a
+producer error settles `degraded` — both visible in the off-tick history,
+never a tick outcome. It is best-effort, never throws, and writes only
 under `~/.ashlr/metrics`. A
 `tool-telemetry-sync`
 off-tick job on the same cadence folds the Verse session event logs
@@ -145,6 +160,19 @@ session record's engine as `agent` ('unknown' when the record cannot be
 read); arguments and outputs never leave the log. First-write-wins dedup
 on the emitted content, the same fail-closed unreadable-journal rule and
 the same bounded best-effort posture apply, and the job writes only under
+under `~/.ashlr/metrics`. A `pr-opened-telemetry-sync`
+off-tick job on the same cadence fills the telemetry journal's
+`pr.opened` rows (`src/core/metrics/pr-opened.ts`) from both recorded
+open-evidence channels in one pass: the jobs ledger's publish/open
+receipts — the same `openedAt` evidence `jobTimelines` feeds the
+loop-stage gaps, where a pull-URL row that is not a resolution and whose
+event is `publish` or whose phase reads OPEN supplies the stamp, earliest
+per job and only under the same unambiguous single-job claim rule — and
+the outside-PR journal's gh `createdAt` on merged and closed rows alike
+under the `outside-pr:<repo>#<n>` pseudo-session. Open-time fields the
+evidence never recorded (diff size, CI, deployment) stay absent; the
+same first-write-wins dedup, fail-closed unreadable-journal rule and
+bounded best-effort posture apply, and the job writes only under
 `~/.ashlr/metrics`. A
 `skill-nudge`
 off-tick job on the same cadence folds the same tail into candidate shadow
@@ -157,6 +185,19 @@ same cadence folds the tail's windowed worker empty finishes into
 --record` appends by hand, now automatic; it is best-effort, never throws,
 and writes only under the runs dir. Precheck skips stay out of both
 the log-classification budget and the dupcheck outcome feed.
+A `model-cap-sync` off-tick job on the same cadence folds the same tail's
+current-attempt finishes into `metrics/model-caps.json`
+(`src/core/fleet/model-cap-sync.ts`) — the per-model usage-cap marks
+`phm pools` lists and `pickModel` falls back on, which had readers but no
+producer while the finish-time recording call lived in pinned dispatcher
+code. Each candidate's `<job>.log` tail feeds `capFromLog` for
+model-specific limit marks stamped with the finish row's own time; an
+explicit non-empty finish clears marks for the model its `.base.meta`
+`SUBLANE`/`MODEL` lines (or the launch row's `sublane`/`model` when meta is
+gone) prove ran, in finish order so a later success ends only older marks.
+It is best-effort, never throws, writes only under the runs dir, and skips
+the pass entirely when the caps ledger is unreadable rather than risking
+dropped marks.
 A `visit-sync` off-tick job on the
 same cadence folds the same jobs-ledger tail plus the live READY rows of
 `queue/router-queue.md` into the queue visit journal
@@ -180,6 +221,23 @@ MEMORY_GUARD condition would have fired across the samples carrying that
 field — the calibration denominator the constants' tune-from-the-ledger
 note asks for, advisory only and never a routing input; unknown stays
 unknown.
+A `runs-history-sample` off-tick job on the same `selfImprove` cadence
+offers `sampleIfDue` (`src/core/fleet/runs-history.ts`), which appends one
+counts-only `RunsSample` — per-lane running/target/queued/held plus worker,
+leader and paused readings — to `~/.ashlr/fleet/runs-history.jsonl`, the
+journal the runs-history API window, the stall-window projection, the
+console capacity panes and the runs-history improvement-backlog feed
+read. Before this job the ONLY writer trigger was a read of
+`GET /api/verse/runs-history`, so journal freshness depended on someone
+viewing the console and every consumer went dark together; now the
+resident daemon keeps the series fed whether or not the console is open.
+The sampler self-throttles to one sample per minute against the persisted
+journal (not in-process state), so it is safe beside the route's own
+demand-driven calls and never backfills — gaps still mean neither driver
+was active, and the stall-window projection's 150-second continuity rule
+still limits stall evidence to densely sampled stretches. It is
+best-effort and single-flight; an append failure degrades the phase
+record rather than the tick.
 A `ci-boundary-sync` off-tick job on the same `selfImprove` cadence
 polls each published fleet job's pull request via
 `gh pr view --json statusCheckRollup` and appends the check suite's real
@@ -232,6 +290,31 @@ write is atomic under `metrics/`. A failed, incomplete, over-cap, or
 cancelled pass leaves the previous complete export in place.
 `phm fleet eval-prs-export` runs the same producer by hand
 (dry-run default, `--apply` writes).
+A `learn-propose` off-tick job on the same `selfImprove` cadence runs the
+`phm learn propose` dry-run fold — the last 7 days of `metrics/jobs.jsonl`
+plus the dispatch event log clustered by engine / tier / failure theme —
+and records the surviving bounded harness patch hypotheses as OPEN in the
+harness registry (`src/core/learn/propose-sync.ts`), the same DATA-only
+write the reflection cycle's tuning derivation uses. Hypothesis ids are
+content-stable (`loop-<digest>` over cluster key and patch), so a cadence
+re-deriving the same evidence is refused 'already recorded' rather than
+accumulating daily duplicates; no experiment is started, nothing is
+adopted, and cluster scoring runs without lane health (raw failure
+counts, `laneHealthKnown: false`). It is best-effort, never throws, and
+writes only the harness store when the state actually changed.
+A `judge-lessons` off-tick job on the same `selfImprove` cadence —
+launched only when `foundry.acePlaybook` is on, the flag that gates the
+judge playbook's render — folds the judge-trace store's qualified
+verdict→outcome pairs into ACE judge lessons
+(`src/core/vision/judge-lessons.ts`): a verdict class that keeps landing
+on its surprising outcome (a `ship` later reverted/rejected, a `noise` or
+`harmful` that merged anyway) earns one stable `addDelta('judge', ...)`
+lesson the manager's JUDGE_SYSTEM then renders, closing the
+judge-starved producer gap. Only systematic patterns clear the sample
+and share bars; unqualified or in-flight outcomes never fold, a missing
+or degraded trace source withholds every lesson, and stable lesson text
+lets addDelta's dedupe reinforce a recurring pattern through hits. It is
+best-effort, never throws, and writes only the playbook journal.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;
@@ -311,14 +394,20 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `session-telemetry-sync` | 1 min    | `TICK_PHASE_SESSION_TELEMETRY_SYNC_MS`; resident off-tick telemetry session/usage feed |
 | `outside-pr-telemetry-sync` | 1 min | `TICK_PHASE_OUTSIDE_PR_TELEMETRY_SYNC_MS`; resident off-tick telemetry outside-PR merge feed |
 | `tool-telemetry-sync` | 1 min   | `TICK_PHASE_TOOL_TELEMETRY_SYNC_MS`; resident off-tick telemetry tool-call feed |
+| `pr-opened-telemetry-sync` | 1 min | `TICK_PHASE_PR_OPENED_TELEMETRY_SYNC_MS`; resident off-tick telemetry PR-open feed (jobs ledger + outside journal) |
+| `pr-rating-sync`  | 3 min            | `TICK_PHASE_PR_RATING_SYNC_MS`; resident off-tick sampled pr.rated feed |
 | `skill-nudge`    | 1 min            | `TICK_PHASE_SKILL_NUDGE_MS`; resident off-tick shadow skill-card feed |
 | `empty-tag-sync` | 1 min            | `TICK_PHASE_EMPTY_TAG_SYNC_MS`; resident off-tick empty-tag/dupcheck evidence feed |
+| `model-cap-sync` | 1 min            | `TICK_PHASE_MODEL_CAP_SYNC_MS`; resident off-tick worker-log/meta → model-caps.json feed |
 | `visit-sync`     | 1 min            | `TICK_PHASE_VISIT_SYNC_MS`; resident off-tick queue-visit journal feed |
 | `swapout-sync`   | 1 min            | `TICK_PHASE_SWAPOUT_SYNC_MS`; resident off-tick memstat → swapout-rate ledger feed |
+| `runs-history-sample` | 1 min       | `TICK_PHASE_RUNS_HISTORY_SAMPLE_MS`; resident off-tick runs-history.jsonl sampler feed |
 | `ci-boundary-sync` | 2 min          | `TICK_PHASE_CI_BOUNDARY_SYNC_MS`; resident off-tick gh → jobs.jsonl CI-boundary feed |
 | `judge-playbook-sync` | 1 min       | `TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS`; resident off-tick judge-trace → playbook lesson feed, acePlaybook-gated |
 | `scorecard-snapshot` | 2 min          | `TICK_PHASE_SCORECARD_SNAPSHOT_MS`; resident off-tick fleet scorecard → scorecard-history journal feed |
 | `eval-prs-export` | 2 min          | `TICK_PHASE_EVAL_PRS_EXPORT_MS`; interval-gated resident off-tick gh → metrics/eval-prs.json feed |
+| `learn-propose`   | 1 min            | `TICK_PHASE_LEARN_PROPOSE_MS`; resident off-tick jobs-ledger → harness-hypothesis feed |
+| `judge-lessons`  | 1 min            | `TICK_PHASE_JUDGE_LESSONS_MS`; resident off-tick judge-trace → ACE judge-playbook lesson feed (acePlaybook only) |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |
 | `capacity`       | 30 s             | `TICK_PHASE_CAPACITY_MS`; internally probed             |

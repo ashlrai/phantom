@@ -129,6 +129,12 @@ file). `phm node contributor status --json` reports the same
 `localLanes`/`localLaneInit` pair — plus the `phm node lanes --init` hint on a
 supported machine with no file yet — so the readiness read names this
 sign-in-free compute path before any join runs.
+file). `phm node contributor status --json` reports the same plan more
+widely under `localLanes` — `advertised` and `held` as above plus
+`available` (no config on a supported machine; `init` names
+`phm node lanes --init`), `disabled`, `unsupported` and `unknown` — so a
+machine with no provider sign-in still sees whether it could serve local
+models.
 
 ## Swap backoff
 

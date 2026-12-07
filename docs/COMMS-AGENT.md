@@ -2,7 +2,8 @@
 
 The Comms role sits under the Leader. It triages email, iMessage and LinkedIn:
 classify, summarize, archive bulk and bot mail, and draft replies. Mail
-reaches its inbox only through `phm comms-agent intake`, which merges a
+reaches its inbox only through `phm comms-agent intake` (or the
+`ashlr_comms_agent_intake` MCP tool), which merges a
 dropped inbox document into the pending store; `run` never invents mail.
 It never deletes mail. A delivered reply resolves its inbox message into the archive,
 so pending depth counts only mail still awaiting a reply and a later pass
@@ -129,9 +130,14 @@ and the resulting `pending` depth — never message contents — plus
 `archiveSkipped`, the damaged `archive.jsonl` rows the dedupe read could
 not verify: nonzero means `duplicates` covers verified archive ids only,
 so a skipped row could hide an archived id and the dedupe verdict is a
-floor, never proven complete. KILL and the
-comms pause gate sends only; intake is local record-keeping and is not
-gated by them.
+floor, never proven complete. `ashlr_comms_agent_intake` is the same
+write over MCP: it takes the document as its `document` argument — no
+file, path or runs dir crosses the wire — enforces the same 16 MiB
+serialized bound the `--file` read applies, and reports the same
+`accepted`/`duplicates`/`pending`/`archiveSkipped` counts. Like the CLI
+verb it is local record-keeping — KILL and the comms pause gate sends
+only and do not gate it — though the MCP gateway refuses every non-read
+tool while its own kill switch is engaged.
 
 `--lanes` is the candidate set. Omit it and the run reports no lane rather
 than picking one. `laneReason` on the run report, the run journal and
@@ -227,7 +233,8 @@ never-ran. A pass that fails mid-flight appends nothing, so a stale `at` is
 itself the signal that passes are not completing.
 
 MCP tools: `ashlr_comms_agent_status`, `ashlr_comms_agent_drafts`,
-`ashlr_comms_agent_inbox`, and `ashlr_comms_agent_run`.
+`ashlr_comms_agent_inbox`, `ashlr_comms_agent_run`, and
+`ashlr_comms_agent_intake`.
 
 The inbox, archive, send log, owner-thread notices and run journal live under
 `~/.ashlr-runs/comms-agent/`

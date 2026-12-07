@@ -2319,6 +2319,327 @@ covers the whole retained window, not just the `--limit`
 page, renders one `lane_override=` text line per cell before
 the outcome rows, and stays empty when no retained outcome's
 newest claim recorded a lane override.
+The report's `failure_classes` block is the same rollup for the
+recorded failure classification: `foldFailureClassOutcomes`
+(`src/core/router/failure-class-outcomes.ts`) tallies every
+retained-window outcome per recorded `failure_class` — an outcome
+joins a cell when `failure_class` is non-null — reporting the same
+jobs, resolved, held, reverted, held-merge rate, CI first-pass
+rate, mean `cost_usd`, mean `wall_s` and recorded empty-finish
+figures. The label is the job's last recorded cause, joined by the
+outcome fold from the finish row's `failure_class`/`failure_reason`/
+`pool_error` precedence or a `launch_failed` `give_up` row's fixed
+`reason` — the fleet's failure taxonomy the per-job
+`failure_class=` label prints but nothing aggregated. What this
+answers is the transient-vs-terminal verdict: because the label is
+sticky, a job that failed under a cause and later recovered to a
+held merge still counts in that class's cell, so a class's
+`merge_rate` is its recorded recovery rate — a high rate marks a
+transient cause worth retrying (`launch_timeout`,
+`provider_unavailable`), a zero rate a terminal one worth fixing
+upstream (`authentication`, `quota`, `launch_script_error`). Every
+existing consumer sees failure evidence only sliced — the weight
+fold's `unknown_failure_classes` counts the labels inside each
+proposal group without joining them to outcomes, the
+session-outcome and task-churn backlogs fold the label into their
+own item shapes, and `launch_failures` sees only the launch-side
+receipt's reason, blind to the finish-row causes that make up most
+of the failure mass. Cells sort by jobs descending then
+`failure_class` and cap at 64; the block covers the whole retained
+window, not just the `--limit` page, and stays empty when no
+retained outcome carried a recorded failure classification.
+The report's `cross_reviews` block is the same rollup for the
+standing pull request's newest recorded cross-model review verdict:
+`foldCrossReviewOutcomes`
+(`src/core/router/cross-review-outcomes.ts`) tallies every
+retained-window outcome per recorded `cross_review.outcome` word —
+an outcome joins a cell when `cross_review` is non-null — reporting
+jobs, resolved, held and reverted merges, the held-merge rate, CI
+first-pass rate, mean `cost_usd` and mean `wall_s` figures, plus the
+recorded empty-finish verdict, each over its own stated denominator.
+`cross_review` is the fleet's independent second opinion on the
+diff: `<ashlr>/fleet/cross-review.jsonl` journals one `kind:'review'`
+row per cross-model review in the producer's closed
+`approve`/`reject`/`failed`/`skipped` vocabulary, and the outcome
+fold joins each job's newest recorded verdict through its
+unambiguous canonical PR claim, bounded by the standing merge or
+close verdict's own timestamp so a review recorded after the verdict
+never joins. This is the calibration verdict the per-job
+`cross_review=` label and the weight fold's per-group verdict counts
+cannot show: whether the recorded verdicts actually separate merge
+outcomes — do rejected PRs merge less, do approved ones merge more,
+and what do the gate's own `failed`/`skipped` infrastructure
+verdicts correlate with. The tally is correlational evidence, never
+a causal claim: a review recorded before later head changes still
+stands as the PR's newest verdict. Only outcomes whose standing PR
+recorded a review verdict join a cell; unreviewed work — unclaimed
+PRs, PRs the gate never reviewed inside the retained window, or a
+cut cross-review tail — joins none. Cells sort by jobs descending
+then verdict and cap at 8; the block covers the whole retained
+window, not just the `--limit` page, and stays empty when no
+retained outcome carried a recorded review verdict.
+The report's `market_reasons` block is the same rollup for the work
+market's recorded routing rationale: `foldMarketReasonOutcomes`
+(`src/core/router/market-reason-outcomes.ts`) tallies every
+retained-window outcome per recorded `market_reasons` code — an
+outcome joins each distinct code its standing decision recorded, so
+cells overlap by design — reporting jobs, resolved, held and
+reverted merges, the held-merge rate, CI first-pass rate, mean
+`cost_usd` and mean `wall_s` figures, plus the recorded
+empty-finish verdict. The codes are the newest `route_decision`
+row's `reason_codes` in the market's closed vocabulary:
+`preferred_lane`/`healthy_capacity` behind a chosen lane, the
+`resource_fit`/`unknown_preference`/`preferred_lane_fallback`
+override codes, `hysteresis_launched`/`hysteresis_move_cap`/
+`hysteresis_minimum_residency` holds, `hard_down`/`residency_elapsed`
+pool switches and the `no_runnable_lane`/`invalid_requirements`/
+`global_admission` non-routing verdicts. This is the
+per-rationale outcome verdict the per-job `market_reasons=` label,
+the unfed report's decision counts (which join only merge booleans
+for its five treatment groups, never per-reason CI, cost or wall)
+and the weight fold's per-group code tallies cannot show: which
+recorded routing rationales precede held merges and first-pass CI,
+which precede work that never resolves, and whether the market's
+stated reasons for leaving a hint predict different outcomes — the
+calibration evidence outcome-driven router tuning runs on. The code
+describes the job's newest recorded decision, not necessarily the
+attempt that produced the outcome, so the block is correlational
+evidence, never a causal claim; because class and rationale joins
+ride the market ledger's newest `route_decision` row, a cut market
+tail (`market_truncated`) leaves the cells covering only the newest
+bytes. Cells sort by jobs descending then code and cap at 32; the
+block covers the whole retained window, not just the `--limit`
+page, and stays empty when no retained outcome carried a recorded
+market reason.
+The report's `handoffs` block is the same rollup for the fleet's
+recorded session-handoff advisories: `foldHandoffOutcomes`
+(`src/core/router/handoff-outcomes.ts`) tallies every
+retained-window outcome per recorded (trigger, lane) pair — an
+outcome joins a cell when `handoff_trigger` is non-null — reporting
+jobs, resolved, held and reverted merges, the held-merge rate, CI
+first-pass rate, mean `cost_usd` and mean `wall_s` figures, the
+recorded empty-finish verdict and `target_known`, the count of
+advisories whose row recorded a reroute target, each rate over its
+own stated denominator. The advisory is dispatchd's
+session-failover provider-wall verdict (`session-failover.v1` /
+`session_handoff_advisory` rows, the contrib/mac/session_handoff.py
+producer): `rate-limit`, the once-per-attempt receipt appended to
+jobs.jsonl when a run's log tail matched a usage-limit pattern and
+the attempt failed or produced no usable work — the wall that names
+the lane whose run died — and `quota-exhausted`, the pending-job
+verdict written to work-market.jsonl when the job's lane measured
+zero quota, carrying the market's chosen lane as `target`; the
+market-side copy joins back newest-ts-wins against the standing
+jobs-ledger advisory. `lane` reads the advisory's own recorded
+subject — the walled lane on `rate-limit`, the zero-quota lane on
+`quota-exhausted`, which need not be the lane the job ran on — and
+an advisory whose lane fell outside the bounded lane-id shape still
+tallies under a null lane, the trigger recorded and the lane
+unknown, never guessed. Cells key on the recorded (trigger, lane)
+pair rather than the trigger alone because the two triggers are
+different verdict classes — an attempt that died on a usage wall
+versus a pending job whose lane measured zero quota — and the lane
+names each wall's subject, so which recorded provider walls precede
+held merges and first-pass CI, which precede work that never
+resolves or still finishes empty, and whether attempt-kill walls
+and pre-dispatch capacity verdicts carry different outcome profiles
+per lane were unanswerable until now: the per-job `handoff_*=`
+labels answer one job at a time, the weight fold's
+`handoff_known`/`handoff_triggers` tallies triggers only as
+per-group diagnostics and `unknown_handoffs`/
+`unknown_handoff_triggers` count advisories inside its
+unknown-outcome cohort, and the session-failover backlog turns
+recurring advisories and their handoff checkpoint journals into
+queue items without joining outcomes. The advisory is attempt or
+queue-side evidence, not a launch or terminal verdict, and it
+describes the job's newest recognized receipt — a job that
+recovered and merged still tallies, so `merge_rate` is the walled
+cohort's yield, correlation never a causal claim. Cells sort by
+jobs descending, then trigger, then lane (unrecorded lanes last)
+and cap at 24; the block covers the whole retained window, not
+just the `--limit` page, and stays empty when no retained outcome
+carried a recorded advisory.
+The report's `empty_classes` block is the same rollup for the
+finish row's own empty-diff verdict: `foldEmptyClassOutcomes`
+(`src/core/router/empty-class-outcomes.ts`) tallies every
+retained-window outcome carrying a recorded `empty_class` —
+dispatchd's `classify_empty` triage written beside the finish row's
+measured `empty` boolean (`no_diff`, a clean exit that produced
+nothing publishable; `error`, a nonzero exit or classified pool
+error — the lane-penalizing infrastructure share dispatchd's own
+24h rollup scores as `empty_error_rate`; `unknown`, no exit status
+recorded — a possible capture gap) — per class into jobs, resolved,
+held and reverted merges, the held-merge rate, CI first-pass rate,
+mean cost, mean wall and the recorded empty-finish rate. This is
+the classifier-calibration verdict the per-job `empty_class=` label,
+the weight fold's unjoined top-label and `unknown_empty_classes`
+cohort diagnostics and the sibling post-hoc `empty_tag` WHY tally —
+a different question on a different evidence source — cannot show:
+which recorded empty classifications precede held merges and
+first-pass CI, which precede work that never resolves or still
+stands empty, and whether `unknown` marks the capture gaps it
+claims to be. The class describes a recorded empty-diff episode the
+job experienced, not its final state: a job that recovered into a
+diff and merged still tallies, `merge_rate` carrying the
+classified-episode cohort's yield while `empty_rate` carries the
+share still standing empty. Cells sort by jobs descending then
+class and cap at 8; the block covers the whole retained window,
+not just the `--limit` page, and stays empty when no retained
+outcome carried a recorded empty class.
+joins a cell when `failure_class` is non-null — reporting jobs,
+resolved, held and reverted merges, the held-merge rate, CI
+first-pass rate, mean `cost_usd` and mean `wall_s` figures and the
+recorded empty-finish verdict, each rate over its own stated
+denominator. The class is the job's newest recorded failure
+classification — attempt evidence, not a terminal verdict: a finish
+row's `failure_class`, then `failure_reason`, then `pool_error`
+(snake_case before camelCase within each — dispatchd writes
+`failure_class` only for the devin pool, so the fallbacks carry
+every other lane's classified cause: `launch_timeout`,
+`provider_*`, `agent_exit_nonzero`, `exit_status_missing` and the
+pool error vocabulary like `rate_limit`), or a `launch_failed` row
+whose `action` is `give_up` supplying the launch side's fixed
+`reason` label — the same precedence the skill-nudge ledger reader
+shares, in the bounded ledger-label shape with the newest
+recognized row winning like `cost_usd`/`wall_s`. This is the
+failure-cause verdict no other surface shows: the per-job
+`failure_class=` label answers one job at a time, the weight fold's
+`unknown_failure_classes` tallies classes only inside each
+(work_class, lane) proposal group's merged===null cohort —
+unresolved jobs by class, never joined to realized outcomes and
+blind to every resolved job — and the `launch_failures` block
+tallies the launch receipt's own quad (reason/class/action/
+attempt), the churn evidence around a give_up rather than the
+resolved classification the job stands under. So which recorded
+failure causes precede held merges and first-pass CI — work that
+recovered or was retried into a merge — which precede work that
+never resolves or still finishes empty, and whether the launch-side
+give_up causes read differently from the finish-side
+classifications were unanswerable until now. The class describes a
+recorded failure episode, not the job's final state: the fold never
+clears it on a clean finish, so a job classified on a failed
+attempt that later merged still tallies and `merge_rate` is the
+classified cohort's realized yield, correlation never a causal
+claim. Cells sort by jobs descending then class and cap at 32 — the
+producer vocabulary is an open bounded-label set, so the cap bounds
+only a pathological ledger; the block covers the whole retained
+window, not just the `--limit` page, and stays empty when no
+retained outcome carried a recorded classification.
+The report's `sublanes` block is the same rollup for the
+dispatch-stamped sublane word: `foldSublaneOutcomes`
+(`src/core/router/sublane-outcomes.ts`) tallies every retained-window
+outcome per recorded `sublane` — an outcome joins a cell when
+`sublane` is non-null — reporting jobs, resolved, held and reverted
+merges, the held-merge rate, CI first-pass rate, mean `cost_usd` and
+mean `wall_s` figures and the recorded empty-finish verdict, each
+rate over its own stated denominator. The stamp is dispatchd's
+`metric()` job tag: today the literal `fable` when the job's
+`.base.meta` declares `SUBLANE claude:fable` — the claude pool's
+recorded fable share, a broker-share pick whose `model` cell names
+the lane's configured launch label rather than the model that ran.
+The word joins in the bounded mixed-case job-tag shape the
+`ab`/`arm` experiment labels share, newest recognized value winning
+like `model`/`tier`. This is the broker-share yield verdict no
+other surface shows: the per-job `sublane=` label answers one job
+at a time, and lane-auto-score deliberately skips every outcome
+carrying a recorded sublane — the model label is the lane default,
+not a catalog-model sample — so the share's realized outcomes never
+moved a model cell, while the weight fold counts jobs without
+splitting the share out. Which recorded sublanes precede held
+merges and first-pass CI, which precede work that never resolves or
+still finishes empty, and whether the share performs differently
+from the lane-default cohort the untallied remainder holds were
+unanswerable until now. Cells sort by jobs descending then sublane
+and cap at 32; the block covers the whole retained window, not just
+the `--limit` page, and stays empty when no retained outcome
+carried a recorded sublane.
+retained-window outcome per recorded `review_load.state` — an
+outcome joins a cell when `review_load` is non-null — reporting
+jobs, resolved, held and reverted merges, the held-merge rate, CI
+first-pass rate, mean `cost_usd` and mean `wall_s` figures, the
+recorded empty-finish verdict and `findings_known`/`findings_mean`,
+the count and mean of observations whose recorded devin-bot item
+count is non-null, each rate over its own stated denominator. The
+observation is `fleetDevinReview`'s journaled answer to "did this
+head draw review attention": the merge-autopilot review gate
+appends one `v:1` row to `<ashlr>/devin/review-signals.jsonl` per
+call with `state` `triggered` (the gate fired on the observed head)
+or `refused` (the gate declined on quota, auth or plan grounds — a
+refused row never carries findings by contract), `findingsCount`
+the recorded devin-bot item count pinned to that observation's
+`headSha` (`null` when the findings fetch failed — unknown, never
+zero), `findingsSampled` the bounded sample's item-body count (≤20)
+and `at` the observation's own timestamp. The outcome fold joins
+the newest dated observation at or before the standing merge or
+close verdict through the job's unambiguous canonical PR claim, so
+the cell describes the PR's review load at resolution, not
+necessarily the attempt that produced the outcome. This is the
+per-state review-load verdict no other surface shows: the per-job
+`review_load=` label answers one job at a time, the weight fold's
+per-(work_class, lane) groups carry `review_load.triggered`/
+`refused` counts and `findings_mean` only as known-cohort
+diagnostics, and the review-signal backlog folds the journal for
+recurring refusals and findings-fetch failures without joining
+outcomes — so whether heads the gate triggered merge held at a
+different rate than heads it refused, and how much recorded
+devin-bot review load the triggered cohort carried, were
+unanswerable until now. The observation is standing-PR evidence,
+not a launch verdict: a job whose PR was observed still tallies its
+realized yield, and `merge_rate` is the observed cohort's yield,
+correlation never a causal claim about which gate state cost the
+latency. A `refused` cell's `findings_known` stays 0 and
+`findings_mean` null by contract; a `triggered` row whose findings
+fetch failed likewise counts in `jobs` but not `findings_known` —
+unknown stays unknown. Cells sort by jobs descending then state and
+cap at 8; the block covers the whole retained window, not just the
+`--limit` page, and stays empty when no retained outcome carried a
+recorded observation — including when the review-signal ledger was
+not read, which leaves every `review_load` null
+(`review_signal_state`/`review_signal_truncated` report that
+coverage).
+The report's `exit_codes` block is the same rollup for the
+finish row's recorded run exit status:
+`foldExitCodeOutcomes`
+(`src/core/router/exit-code-outcomes.ts`) tallies every
+retained-window outcome per derived exit class — an
+outcome joins the cell its standing `exit_code` derives
+under the fold's closed four-word vocabulary: `zero` the
+recorded clean exit, `timeout` the recorded 124
+max-runtime kill verdict, `signal` a recorded negative
+value or shell 128+n status, and `nonzero` every other
+recorded nonzero status — reporting jobs, resolved, held
+and reverted merges, the held-merge rate, CI first-pass
+rate, mean `cost_usd` and mean `wall_s` figures and the
+recorded empty-finish verdict, each rate over its own
+stated denominator. The outcome fold keeps the finish
+row's exit status newest-explicit-wins — the per-job
+`exit_code=` label prints it, weight-proposals reads it
+for the unknown cohort's `unknown_nonzero_exit` count and
+session-lifecycle maps a negative status onto its
+abandoned verdict — but until now no block showed what
+the fleet's run endings look like in aggregate: the
+finish's `empty_class`/`failure_reason` pair populates
+only for empty-diff finishes, `failure_class` only for
+the devin pool, and the two recorded abnormal endings —
+the 124 launch-timeout kill and signal deaths recorded as
+`-9`, `143` or `137` — reach no verdict about whether
+timeout-killed, signal-killed and error-exit runs still
+resolve merges, pass first CI, spend and burn wall
+differently through the paths that produce them. The
+class is the recorded shape only: outcomes whose standing
+exit status stayed null — jobs that never recorded a
+finish or whose exits all aged out of the tail — join no
+cell, the untallied remainder is the no-recorded-exit
+cohort, never guessed onto a class; a recorded status
+joins whatever its value derives to, so a producer that
+records 124 for a reason other than the max-runtime kill
+still lands on `timeout` — the fold records the number,
+not the producer's intent. Cells sort by jobs descending
+then class and cap at `EXIT_CODE_OUTCOMES_MAX_CELLS` (8);
+the block covers the whole retained window, not just the
+`--limit` page, renders one `exit_class=` text line per
+cell before the outcome rows, and stays empty when no
+retained outcome recorded an exit status.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the

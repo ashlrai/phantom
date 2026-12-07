@@ -524,6 +524,14 @@ time. `phm node plan`, `status` and `result` name the same recovery: when a
 queued job has no routing-live node but a live-session one could take it
 once it beats, their fix prints `phm node beat --node <id> --session <n>
 --watch` rather than a join that would fail `node-live`.
+slot-aware admission and host grouping. Do not hand-write it: `phm node measure`
+prints the exact object to paste (`--capacity "$(phm node measure)"`), measured
+on this machine under the same rules the pool worker applies, so manual and
+worker samples cannot drift apart. `held` is `null` or `memory-unmeasured`,
+`memory-pressure`, `disk-unmeasured` or `disk-pressure`, and a held node reports
+`"slots":0`. A node held for a reason the sample cannot express (`cpu-*`,
+`host-slots-*`) makes `measure` exit 1; omit `--capacity` on that beat, as the
+worker does, so the node reads unknown rather than wrongly ready.
 
 ## When something is refused
 
@@ -647,6 +655,12 @@ filters to it exactly as an explicit flag would. Several known scopes stay
 ambiguous and keep the refusal, and the write verbs (`join`, `enqueue`,
 `withdraw`) always require the flag — a defaulted scope could file work
 under the wrong owner's queue.
+caps (rejoin with them), or no node with a local `gh` login (`gh auth login`,
+then `phm node beat --probe-auth`). A `session-expired` error — from `beat` or
+`pull` — means the node's heartbeat lapsed: rejoin and use the new session.
+`pull` answers `{"pulled":false}` only while the session is live, so "no job"
+never masks a dead session. A `lease-lost` error means stop work on that job
+and pull again.
 
 ## Version drift
 
@@ -1599,6 +1613,23 @@ No public broker is deployed, so the command is a plan, not a service:
   defect to fix, and text mode prints it as a `Next:` clause only when a
   blocker exists. It is a status-only derivation — join and leave never
   compute it, so the field stays absent on those replies. Every verb's
+  `localLanes`: this machine's local-model lane verdict — the sign-in-free
+  compute path `local-lanes.json` opts into, projected from the same probe
+  `phm node lanes` runs, so a contributor with no provider sign-in still
+  sees whether the machine could serve local models. `advertised` means the
+  plan produces omlx caps (`model`, `slots` and `caps` named, plus
+  `endpoint` — the same loopback check join pays, so `down` means no
+  `omlx serve` is listening and the caps cannot serve jobs yet); `held`
+  means the file enables lanes but the plan backs off, carrying the plan's
+  own reason; `available` means no config exists on a supported machine
+  and `init` names `phm node lanes --init`, the one command that writes the
+  starter; `disabled` means a present file sets `enabled:false`; `invalid`
+  means the file does not parse (`error` and `fix` name the repair);
+  `unsupported` means the platform cannot run oMLX; and `unknown` means
+  the plan produced no verdict — the field is `null` when the probe itself
+  cannot run, never a guessed state. The read is a local file plus
+  `os.totalmem`; it touches the network only when the plan advertises
+  caps, and `join`/`leave` never run it. Every verb's
   `--json` answer carries `plan`
   (`phm node contributor --json`), the command whose `today` list names the
   contribution paths that work now, `workDiscovery`

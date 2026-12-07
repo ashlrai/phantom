@@ -236,6 +236,8 @@ lines and Conversations panel all run the one `readAgentConversations`
 projection, and the tool is that read with the same dimensions as
 arguments: `agent`, `waiting`, `blocked`, `state`, `job`, `waitingOn`,
 `since`, `before`, `contains`, `inReplyTo`, `id`, `channel`, `topic`, `priority`, `from`,
+`since`, `before`, `contains`, `inReplyTo`, `id`, `channel`, `topic`,
+`priority`, `from`,
 `excludeFrom`, `to`, `with`, `thread`, `bodyKind`, `result`, `kind` and `limit`
 all optional — so an MCP-connected agent
 answers "which threads wait for a reply, which are blocked, which are
@@ -944,6 +946,14 @@ name and validated by the same strict channel-name grammar — so it
 composes with `--channel` into one room AND one topic ("which of my
 pending mail concerns `group:eng:alerts`"), and a DM, legacy label or
 deeper `group:` label parses to no topic and never matches. `--contains` keeps only mail whose scrubbed
+has no mail to show. `--topic` keeps only mail addressed to a well-formed
+`group:<room>:<topic>` label carrying that exact topic component — the
+same `groupAddressTopicOf` parse `channel read --topic`, `work feed
+--topic`, `work next --topic` and `comms bus next --topic` apply,
+decided on the raw routing label so it composes with `--channel` into
+one room and one topic; mail addressed to an agent label, a bare
+`group:<room>` or a malformed address never matches, and the value takes
+the same strict channel-name grammar `--channel` does. `--contains` keeps only mail whose scrubbed
 one-line summary — the same text the `--frame` read renders per row —
 carries the needle as a case-insensitive substring, whitespace collapsed
 on both sides, so "did anyone send me mail about X" is one filtered read
@@ -1095,6 +1105,9 @@ mail without a poll loop or a stdio stream.
 [--from <agent>] [--exclude-from <agent>] [--to <ref>] [--with <agent>] [--priority P0..P3]
 [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>]
 [--result <reserved|admitted|complete|failed>] [--referent <resolved|unresolved>]` lists wake
+[--from <agent>] [--exclude-from <agent>] [--to <ref>] [--priority P0..P3]
+[--channel <name>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>]
+[--result <reserved|admitted|complete|failed>]` lists wake
 hints for the agent — addressed under any spelling that resolves to its
 identity, exact first then lowercase, the same fold the inbox read
 applies — and its
@@ -1150,6 +1163,7 @@ the agent side of the pair can never be proven and every hint fails
 the match: an honest empty page (`matched: 0`), never a widened one —
 the same rule `agents conversations --with` without `--agent` reports.
 `--to` keeps only hints whose own `to`
+whole filter set accepts. `--to` keeps only hints whose own `to`
 recipient label the ref resolves to — a handle, `agent:<handle>`, stable
 id, alias or bare label matching every registered spelling of one
 identity through the same `agentRefAddressMatcher` rule `--from` and
@@ -1159,6 +1173,8 @@ per-identity pass: `wakes --all --to leaders` answers "which hints are
 pending for leaders" and `--to group:<room>:<topic>` isolates the hints
 addressed to one room topic, while on a per-agent read it narrows the
 already addressee-scoped page to the matching address form. `--channel` keeps only hints addressed to
+already addressee-scoped page to the matching address form. `--channel`
+keeps only hints addressed to
 `group:<name>:*` of one channel — the same room prefix `inbox --channel`,
 `channel read` and `phm messages --channel` match, grammar-validated by
 the shared channel-name rule — decided on the hint's own `to` label, so
@@ -2013,20 +2029,28 @@ each carrying the envelope `id` those verbs take as `--id`, the raw `to`
 routing label they take as `--to` (a channel-addressed handoff matches only
 its literal `group:<channel>:<topic>` label), the body's
 `taskId`, sender and the same tri-state hold evidence — the transport
-dead-letter reports whose ORIGINAL recipient is the agent: mail the bus
+dead-letter reports whose ORIGINAL mail named the agent on either side:
+mail the bus
 router proved undeliverable (`exhausted`, `expired` or `no-route`), kept
 under the reserved `bus.dead-letter` address the "Dead letters" section
 describes, found in the same shared scan and claim order (the first 20
-shown, `matched` the true total, the same `skipped` count). A letter lists only when the `to` its
+shown, `matched` the true total, the same `skipped` count). A letter
+lists as `direction:'addressed'` when the `to` its
 `payload.deadLetter` summary kept — the routing label the lost mail
 carried, never the letter's own `bus.dead-letter` address — satisfies the
-same addressed-to rule `next` applies; a report that does not parse, names
-no original `to`, or names an original `to` the agent cannot prove never
-lists. Each item carries the letter's own envelope `id` (the
+same addressed-to rule `next` applies, and as `direction:'sent'` when the
+summary's `from` is one of the agent's labels — the agent's own
+provably undeliverable sends, failed channel posts included (the
+addressed rule's self-post exclusion keeps those out of inbound, which is
+why the sent side exists); a report satisfying both, self-mail, reports
+`addressed`. A report that does not parse, or whose original labels name
+nobody the agent can prove on either side, never
+lists. Each item carries `direction`, the letter's own envelope `id` (the
 `agents bus show` handle) and `cursor`, `originalId` — the dead-lettered
 envelope's id when the summary names it — the original `to`/`from`
 routing labels with the resolved `fromAgent` (null when the summary names
-no sender or no identity resolves), the original transport `kind`,
+no sender or no identity resolves; `to` is null when the summary names no
+recipient — only a `sent` report can carry that), the original transport `kind`,
 `reason` and attempt count (each null when the report lacks it), the
 letter's own `priority`/`ts`/`expiresAt`, `payloadDropped`, and a scrubbed
 one-line `summary` (`dead letter <reason>: <from> → <to> · N attempts ·
@@ -2192,7 +2216,15 @@ bots handoffs`, `phm comms inbox --source seats` and an unflagged `work
 mine`. The section rides the async digest read
 (`readBusWorkMineWithSeats`, what the CLI serves); the synchronous
 `readBusWorkMine` leaves `seats` absent rather than reporting a section
-it never read.
+it never read. The fleet-wide plan the section narrows — every roster
+seat's projected state, eligibility and pending handoff records under
+the `phm bots handoffs` dry-run filters — also reads on the native
+gateway as `ashlr_agent_bus_seat_handoffs`, the same shared
+`readSeatHandoffsPlan` adapter the isolated fleet server's
+`fleet_seat_handoffs` re-exports, so an MCP-connected agent answers
+"which seats still have work to hand off" without shelling out to
+`phm`; the read stays `apply:false`, takes no caller root or path and
+never releases, applies or sends.
 The `forum` section is the digest's window into fleet-forum pending
 work — the same `pendingForumPosts` cut and `readState` store read the
 unified inbox's `forum` source and `phm forum commitments` serve, so
@@ -3418,6 +3450,11 @@ section, `phm fleet coordination inbox|board|claims|returns`, the unified inbox
 coordination source and the `fleet_coordination_*` MCP tools read. The probe
 uses `readFleetCoordinationPending` for a read-only replay and reports a corrupt,
 unsafe or otherwise unreadable ledger (`source` plus `messages`/`proposals`/`returns`
+coordination source and the `fleet_coordination_*` MCP tools read through the same
+`readFleetCoordinationPending` pure replay — never the board read's
+reaping mutation path — so a corrupt, unsafe or otherwise unreadable
+ledger is named here instead of leaving status green while those reads
+report unavailable (`source` plus `messages`/`proposals`/`returns`
 counts of the live pending surface — posted coordination mail, advisory
 assignment proposals and unpublished RESULT intents still inside their
 TTLs; 0 on a verified-missing ledger, null when unreadable, never agent
@@ -4521,8 +4558,10 @@ apply — `--kind`/`--topic` keep only protocol-v1 bodies whose
 namespace prefix like `fleet.*`, and `--body-kind <kind>` keeps only
 envelopes whose body carries that exact kind discriminator — the same
 `busBodyKind` own-field match `agents bus inbox --body-kind`, `channel
-read --body-kind`, `wakes --body-kind`, `agents conversations --body-kind`
-and `phm messages --body-kind` apply:
+read --body-kind`, `wakes --body-kind`, `agents conversations --body-kind`,
+`phm messages --body-kind`, `bus recent --body-kind`, `phm bus
+inbox --body-kind` and `fleet bus-follow --body-kind` apply, shared by
+`comms bus read|watch`'s `--body-kind` and `fleet_bus_inbox`'s `bodyKind`:
 the v2 `kind` field, else a bus-transport v1 `protocol.kind`, else the
 `type`/`schema` a kindless notice keys on, exact and case-sensitive, a
 body carrying no discriminator never matching and an unrecognized but
@@ -4531,6 +4570,7 @@ printable value an honest empty stream. `--result
 own `outcome` strictly equals the code — the same `busBodyResultOutcome`
 own-field match and `WORK_RESULT_OUTCOMES` vocabulary `phm messages
 --result`, `agents messages --result`, `fleet messages`, `bus recent`,
+`phm bus inbox --result`, `comms bus read|watch --result`,
 `fleet_bus_inbox`'s `result`, `fleet_agent_messages`'s `result` and the
 work feed's `--result` share —
 so the envelope-level audit trail a job-scoped follow already narrows by
@@ -4538,7 +4578,14 @@ so the envelope-level audit trail a job-scoped follow already narrows by
 filtered read; every other body kind, including a `work.release` body's
 own `released`/`completed` outcome, and a `work.result` carrying no
 outcome never match, and a value outside the vocabulary is an invalid
-request, never a widened stream. As with `--to` and `--job`, filtered rows
+request, never a widened stream. `--body-kind <kind>` and `--result
+<reserved|admitted|complete|failed>` narrow `comms bus read|watch` by the
+same two own-field body matches — `busBodyKind`'s exact discriminator and
+the kind-scoped `busBodyResultOutcome` outcome equality — so the raw page
+answers "which retained envelopes are `work.result` receipts reporting
+`failed`" in one filtered read, with a `comms bus --checkpoint` consumer
+binding both raw values into its filter identity the same way every other
+filter binds. As with `--to` and `--job`, filtered rows
 still advance checkpoints, so a narrowed stream resumes on the same cursor
 an unfiltered one would. `--until-reply` turns an `--in-reply-to`-scoped
 follow into the bounded wait-for-reply `comms bus watch --until-reply`
@@ -4636,6 +4683,21 @@ also keep — so a room poll learns its true backlog without paging it.
 `watch` and the write verbs take no `matched`, it binds nothing
 into a `--checkpoint` filter identity, and a count the store cannot
 prove reports `null`, never an invented 0.
+closed. `--result <reserved|admitted|complete|failed>` narrows
+`comms bus read|watch` and `fleet_bus_inbox`'s `result` to `work.result`
+bodies whose own `outcome` strictly equals the code — the same
+`busBodyResultOutcome` own-field match and `WORK_RESULT_OUTCOMES`
+vocabulary `phm messages --result`, `agents messages --result`,
+`fleet messages`, `bus recent`, `fleet bus-follow --result`,
+`fleet_agent_messages`'s `result` and the work feed's `--result` share —
+so the raw label reads answer "every failed result receipt" in one
+filtered page, the envelope-level audit trail the feed's per-job
+newest-result `--result` cannot show; every other body kind, including a
+`work.release` body's own `released`/`completed` outcome, and a
+`work.result` carrying no outcome never match, a value outside the
+vocabulary is a usage error, filtered rows still advance page cursors
+exactly like every other filter, and a `comms bus --checkpoint` consumer
+binds the raw `--result` value into its filter identity.
 
 ### 4. Work feed
 

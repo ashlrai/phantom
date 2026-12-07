@@ -91,7 +91,10 @@ describe('status diagnostics share one registry snapshot', () => {
       // diagnostic render costs the view's reads plus exactly one, where the
       // per-hint reads it replaced cost one apiece (plus a nodeProfile per
       // expired node).
-      expect(diagnostic).toBe(baseline + 1);
+      // Since #12423 every text status/list render takes that one snapshot for
+      // the local-lane staleness note, so the clean baseline already pays it
+      // and the three hint families add nothing on top.
+      expect(diagnostic).toBe(baseline);
 
       // And the hints themselves still render — the shared read changed how
       // many times the store is touched, never what the operator is told.

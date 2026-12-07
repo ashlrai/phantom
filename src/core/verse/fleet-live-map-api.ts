@@ -23,7 +23,7 @@
  * GET /api/verse/fleet/control/map-replay[?since=6h&step=5m] is `phm map replay --json`
  * (fleet.map-replay.v1): the fleet one frame per step, for the Map pane's time slider.
  *
- * GET /api/verse/fleet/control/agent-conversations[?agent=claude&with=peer-a&waiting=1&blocked=1&job=RQ-1&waitingOn=claude&since=1h&before=2h&contains=text&thread=label&bodyKind=work.post&result=failed&kind=blocker] is
+ * GET /api/verse/fleet/control/agent-conversations[?agent=claude&with=peer-a&waiting=1&blocked=1&job=RQ-1&waitingOn=claude&since=1h&before=2h&contains=text&thread=label&bodyKind=work.post&result=failed&kind=blocker&channel=dev&topic=deploy] is
  * `phm agents conversations --json` (agents.conversations.v1): threads by reply
  * chain with their state, for the map's thread lines and the Conversations panel.
  */
@@ -132,6 +132,7 @@ export function createFleetLiveMapApi(read: () => Promise<FleetLiveMap> = thrott
         || sinceMs === null || beforeMs === null
         || [agent, job, waitingOn, since, before].some(v => v === '')) {
         sendJson(res, 400, { error: 'Use agent (a name), with (the other agent, needs agent), waiting (1), blocked (1), job (a job id), waitingOn (a name), state (waiting|answered|blocked|done), since (15m, 2h, 1d, epoch ms or an ISO time), before (15m, 2h, 1d, epoch ms or an ISO time), contains (text, at most 512 characters), inReplyTo (an envelope id), id (an envelope id), channel (a channel name), topic (a channel topic), priority (P0..P3), from (a name), excludeFrom (a name), to (a name), thread (a conversation bucket), bodyKind (a body kind), result (reserved|admitted|complete|failed), kind (ask|reply|handoff|status|blocker) and limit (1-1024) only, once each.' }); return true;
+        sendJson(res, 400, { error: 'Use agent (a name), with (the other agent, needs agent), waiting (1), blocked (1), job (a job id), waitingOn (a name), state (waiting|answered|blocked|done), since (15m, 2h, 1d, epoch ms or an ISO time), before (15m, 2h, 1d, epoch ms or an ISO time), contains (text, at most 512 characters), inReplyTo (an envelope id), id (an envelope id), channel (a channel name), topic (a topic name), priority (P0..P3), from (a name), excludeFrom (a name), to (a name), thread (a conversation bucket), bodyKind (a body kind), result (reserved|admitted|complete|failed), kind (ask|reply|handoff|status|blocker) and limit (1-1024) only, once each.' }); return true;
       }
       if (withPeer !== null && agent === null) {
         sendJson(res, 400, { error: 'with takes the other agent and needs agent.' }); return true;

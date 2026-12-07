@@ -147,7 +147,7 @@ describe('work result: CLI then desktop, and desktop then CLI, into one durable 
       expect(item).toEqual({
         id: REQ, channel: 'bus', channelRef: null, receivedAt: iso(T0), state: 'VERIFIED',
         asOf: iso(T0 + 1_000), source: `bus-reply:${REPLY}`, missing: [], owner: OWNER,
-        claimReceipt: `bus-claim:${REQ}:1:${T0}`,
+        claimReceipt: `bus-claim:${REQ}:1:${T0}`, from: 'fake-requester', to: 'fake-lane',
         result: { kind: 'verified', pr: 42, head: 'deadbeef', tests: null, artifact: null },
       });
 

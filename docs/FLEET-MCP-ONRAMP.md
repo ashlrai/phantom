@@ -171,7 +171,15 @@ label), `job` (one job id), `bodyKind` (the exact body-kind discriminator —
 the v2 `kind` field, a `worker-handoff` assignment, a notice kind, a v1
 `protocol.kind` or a `type`/`schema` notice discriminator — matched through
 the shared `busBodyKind` own-field rule a body carrying no discriminator
-never passes), `channel` (envelopes addressed to
+never passes), `result` (one `work.result` outcome — `reserved`, `admitted`,
+`complete` or `failed` — through the shared `busBodyResultOutcome` own-field
+rule a `work.release` outcome, every other body kind and a result carrying no
+outcome never passes), `channel` (envelopes addressed to
+never passes), `result` (only `work.result` bodies whose own `outcome`
+strictly equals one `WORK_RESULT_OUTCOMES` code — the same kind-scoped
+`busBodyResultOutcome` match `phm comms bus read --result` and `fleet
+bus-follow --result` apply, so every other body kind and a result carrying
+no outcome never passes), `channel` (envelopes addressed to
 `group:<name>:*` — one room's whole traffic under every topic, the same raw
 `to`-prefix the `phm comms bus read --channel` and `fleet bus-follow
 --channel` flags apply), `groupTopic` (the exact topic component of a
@@ -188,6 +196,11 @@ code — `reserved`, `admitted`, `complete` or `failed`, the same
 filter shares; every other body kind, a `work.release` body's own
 `released`/`completed` outcome and a `work.result` carrying no outcome
 never match). Filtered rows still
+one-line summary — secret-shaped values stay unfindable) and `result` (one
+`reserved`/`admitted`/`complete`/`failed` code keeping only `work.result`
+bodies whose own `outcome` strictly equals it — the same
+`busBodyResultOutcome` own-field match `phm comms bus read --result` and
+the other bus reads' `--result` filters share). Filtered rows still
 advance `nextCursor`, so a narrowed page resumes on the same cursor an
 unfiltered one would.
 

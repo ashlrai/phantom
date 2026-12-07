@@ -172,6 +172,8 @@ describe('fleet_agent_conversations argument parsing', () => {
       { id: 'has space' }, { id: '' }, { id: 5 }, { id: 'x'.repeat(129) },
       { channel: 'Has Space' }, { channel: '' }, { channel: 5 }, { channel: 'a'.repeat(65) },
       { topic: 'Has Space' }, { topic: '' }, { topic: 5 }, { topic: 'a'.repeat(65) },
+      { topic: 'Has Space' }, { topic: '' }, { topic: 5 }, { topic: 'a'.repeat(65) }, { topic: 'deploy:extra' },
+      { topic: 'Has Space' }, { topic: '' }, { topic: 5 }, { topic: 'a'.repeat(65) }, { topic: 'dev:deploy' },
       { priority: 'P4' }, { priority: 'p0' }, { priority: 0 }, { priority: null },
       { from: 'has space' }, { from: '' }, { from: 5 },
       { excludeFrom: 'has space' }, { excludeFrom: '' }, { excludeFrom: 5 },
@@ -199,6 +201,7 @@ describe('fleet_agent_conversations reader', () => {
         job: 'RQ-9', waitingOn: 'agent:leader', since: '1800000000000',
         before: '1800000001000', contains: 'Build OK', id: 'env-9', channel: 'dev', topic: 'deploy',
         to: 'agent:leader', with: 'agent:peer',
+        before: '1800000001000', contains: 'Build OK', id: 'env-9', channel: 'dev', topic: 'deploy', to: 'agent:leader', with: 'agent:peer',
         thread: 'release-1', bodyKind: 'work.post', result: 'failed', kind: 'blocker', limit: 10,
       })!,
       { read });
@@ -207,6 +210,7 @@ describe('fleet_agent_conversations reader', () => {
       job: 'RQ-9', waitingOn: 'agent:leader', since: 1800000000000,
       before: 1800000001000, contains: 'build ok', id: 'env-9', channel: 'dev', topic: 'deploy',
       to: 'agent:leader', with: 'agent:peer',
+      before: 1800000001000, contains: 'build ok', id: 'env-9', channel: 'dev', topic: 'deploy', to: 'agent:leader', with: 'agent:peer',
       thread: 'release-1', bodyKind: 'work.post', result: 'failed', kind: 'blocker', limit: 10,
     }]);
     expect(result).toMatchObject({

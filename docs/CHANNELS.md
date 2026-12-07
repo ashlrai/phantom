@@ -1561,6 +1561,31 @@ every candidate verified-absent is `missing`, any unreadable file
 `degraded` with the proven items as a floor — the receipt sets inside
 failed files stay unknown, never an empty list passed off as fact —
 and no item is Mason-blocking) — and each
+unchanged, so nothing here mutates) — and Mason's timestamped inbox
+orders no job serves (the same `readOrderTrace` fold `phm fleet
+orders [--uncovered]` and `phm fleet order-state` share, so the
+surfaces can never disagree: every MASON-INBOX entry `orderKey` can
+timestamp becomes an order, and a prompt file whose body cites the
+order's `MM-DD HH:MM` key — channel-compatible when it names one — is
+the only coverage the trace knows, so an order whose `jobs` array is
+empty is work the owner asked for that nothing picked up; until now it
+listed only under `phm fleet orders --uncovered`, a verb an agent had
+to already know to run; the trace never carries order text bodies, so
+items name only the timestamp and channel; only the inbox and prompt
+legs decide coverage — a tail-truncated or failed inbox read or an
+unfinished prompt scan degrades the source with pending a stated
+floor, never a complete count — a verified-absent MASON-INBOX is
+`missing` (no order was ever recorded), a throwing trace read
+`unavailable` — the uncovered set unknown, never an empty list passed
+off as fact — and the `publishes`/`queue` legs classify covered
+orders' jobs and can never change the uncovered verdict; each lists
+once as warn `order-uncovered`, non-blocking — an unserved order is
+fleet work, never Mason-blocking — `since` the order's own `at` parsed
+as America/New_York wall time (null when it does not parse — unknown
+stays unknown), `expiresAt` null since an unserved order waits for a
+planner or an operator, never a guessed deadline; each item
+deep-linking `phm fleet orders --uncovered` and `phm fleet
+order-state`) — and each
 item carries `act` deep-link commands (`phm fleet
 needs-resolve`, `phm fleet teammate-texts --answered`, `phm fleet
 imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms thread`,
@@ -1595,6 +1620,8 @@ apps-recovery-check`, `phm fleet apps-recovery-state`, `phm trail
 resume`, `phm trail claim`, `phm trail list`, `phm sessions thread`,
 `phm job show`, `phm comms inbox --source fleet-live`, `phm fleet
 orchestrate --json`). It never claims, replies, or mutates; a source
+`phm job show`, `phm fleet orders --uncovered`, `phm fleet
+order-state`). It never claims, replies, or mutates; a source
 that cannot be read reports `missing`, `degraded`, or `unavailable` in
 `sources` instead of pretending to be empty, and the list is capped at 200
 items with the remainder counted in `omitted`. The bare view also narrows:

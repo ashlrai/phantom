@@ -50,7 +50,7 @@ const PROMPT = `\r\x1b[0m\x1b[27m\x1b[24m\x1b[J${osc('133;A')}USER% ${osc('133;B
 
 describe('terminal-assist — fix chips from the local model', () => {
   it('sends only the scrubbed tail of the output, with the command and exit code', () => {
-    const output = `${'noise line\n'.repeat(2_000)}Error: key sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ012345 rejected\n`;
+    const output = `${'noise line\n'.repeat(2_000)}Error: key sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123 rejected\n`;
     const { system, user } = buildFixPrompt({ command: 'npm test', output, exitCode: 1, cwd: '~/proj' });
     expect(system).toMatch(/JSON only/);
     expect(user).toContain('Command: npm test');

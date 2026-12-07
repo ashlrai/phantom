@@ -43,6 +43,7 @@ export interface AgentBusFollowFilters {
   /** Keep only mail addressed to `group:<name>:*` of one registry channel the agent belongs to. */
   channel?: string;
   /** Keep only mail addressed under that exact topic component of a well-formed `group:<room>:<topic>` address. */
+  /** Keep only mail addressed to a well-formed `group:<room>:<topic>` label carrying that exact topic component. */
   topic?: string;
   /** Keep only mail whose scrubbed one-line summary carries the needle. */
   contains?: string;
@@ -191,6 +192,7 @@ export async function followAgentBus(
     priority: request.priority, kind: request.kind, job: request.job, since: request.since,
     before: request.before, channel: request.channel, topic: request.topic,
     contains: request.contains,
+       
     inReplyTo: request.inReplyTo, id: request.id, bodyKind: request.bodyKind, result: request.result,
   };
   let cursor = request.after ?? 0, delivered = 0, status: AgentBusFollowStatus = 'expired';

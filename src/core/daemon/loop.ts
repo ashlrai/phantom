@@ -226,8 +226,10 @@ import {
   TICK_PHASE_TOOL_TELEMETRY_SYNC_MS,
   TICK_PHASE_SKILL_NUDGE_MS,
   TICK_PHASE_EMPTY_TAG_SYNC_MS,
+  TICK_PHASE_MODEL_CAP_SYNC_MS,
   TICK_PHASE_VISIT_SYNC_MS,
   TICK_PHASE_SWAPOUT_SYNC_MS,
+  TICK_PHASE_RUNS_HISTORY_SAMPLE_MS,
   TICK_PHASE_CI_BOUNDARY_SYNC_MS,
   TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS,
   TICK_PHASE_SCORECARD_SNAPSHOT_MS,
@@ -464,6 +466,7 @@ import { revertedPrKeys } from '../improve/reverted.js';
 import { recordKnowledgeHits, recordKnowledgeRuns } from '../learn/retro/store.js';
 import { withFleetPlaybook, prepareFleetPlaybook, type PreparedFleetPlaybook } from '../playbooks/lanes.js';
 import { recordPlaybookUse } from '../playbooks/store.js';
+import { dispatchPromptVariant } from '../eval/prompt-dispatch.js';
 import { ROUTING_SESSION_OVERHEAD_TOKENS } from '../fleet/dispatch-router.js';
 
 type FleetQuotaReservationRefusal = Extract<
@@ -4957,6 +4960,16 @@ export async function tick(
         const { syncEmptyTagsFromJobsLedger } = await import('../fleet/empty-tag-sync.js');
         await syncEmptyTagsFromJobsLedger({ signal });
       }, { deadlineMs: TICK_PHASE_EMPTY_TAG_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Model usage caps: fold the same tail's windowed finishes plus worker
+      // log and .base.meta evidence into metrics/model-caps.json — the marks
+      // `phm pools` lists and pickModel falls back on, which had readers but
+      // no producer while the finish-time call lived in pinned dispatcher
+      // code. Best-effort and idempotent; launchOffTickJob keeps it
+      // single-flight.
+      launchOffTickJob('model-cap-sync', async signal => {
+        const { syncModelCapsFromJobsLedger } = await import('../fleet/model-cap-sync.js');
+        await syncModelCapsFromJobsLedger({ signal });
+      }, { deadlineMs: TICK_PHASE_MODEL_CAP_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Queue station visits: fold the same jobs-ledger tail plus live READY
       // rows into visits.jsonl, the journal `phm queue stats` and
       // /api/queue/stats read. Best-effort and idempotent — planVisitSync
@@ -4967,6 +4980,18 @@ export async function tick(
         const { syncQueueVisits } = await import('../queue/visit-sync.js');
         await syncQueueVisits({ signal });
       }, { deadlineMs: TICK_PHASE_VISIT_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Fleet runs-history sampler: offer sampleIfDue on the same
+      // self-improvement cadence so fleet/runs-history.jsonl keeps recording
+      // lane occupancy whether or not the console's runs-history route is
+      // being read — the journal the runs-history backlog feed and the
+      // capacity/stall projections read went dark with the last GET. The
+      // sampler self-throttles to one sample per minute against the
+      // persisted journal and never backfills; launchOffTickJob keeps it
+      // single-flight.
+      launchOffTickJob('runs-history-sample', async () => {
+        const { sampleIfDue } = await import('../fleet/runs-history.js');
+        await sampleIfDue({});
+      }, { deadlineMs: TICK_PHASE_RUNS_HISTORY_SAMPLE_MS, parentSignal: opts.signal, log: phaseLog });
       // CI boundary producer: poll each published job's PR check suite via
       // gh and append the real ci_start/ci_complete rows job-latency,
       // visit-sync and reward-feed already read. Best-effort, deduplicated
@@ -8026,7 +8051,20 @@ export async function tick(
       // V3.10 (B-U9): a standing tick's producers run with the active harness —
       // its producer prompt overlay rides on the goal (baseline: none).
       const itemGoal = outcomeDispatch ? outcomeDispatch.prompt() : buildItemGoal(item);
-      const goal = producerGoalWithGuidance(itemGoal, item, attemptId, managerCandidate);
+      // RQ-SELFOPT-PROMPT-OPT: a job class with a promoted prompt variant
+      // (or a live A/B bucket for an undecided class) dispatches the
+      // variant render instead of the incumbent goal. Manager-context
+      // prompts are composed separately and keep their prepared bytes;
+      // classification runs on the raw item text, never the assembled
+      // goal's fixed boilerplate. Null keeps incumbent behavior.
+      const promptVariant = managerCandidate ? null : dispatchPromptVariant({
+        id: item.id,
+        task: itemGoal,
+        matchTask: [item.title, item.detail].map((s) => s.trim()).filter((s) => s !== '').join('\n'),
+        repo: item.repo.split(/[\\/]/).filter(Boolean).pop(),
+        candidates: [],
+      });
+      const goal = producerGoalWithGuidance(promptVariant?.prompt ?? itemGoal, item, attemptId, managerCandidate);
       if (managerCandidate && goal !== preparedManagerPrompts.get(item.id)?.prompt) {
         return { item, spentUsd: 0, dispatched: false, dispatch: dispatchTrace(item, {
           backend, tier: backendTier, model: selectedModel, assignedBy: 'manager-context',
