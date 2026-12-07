@@ -107,6 +107,32 @@ describe('readNodeResults', () => {
     expect(text).not.toContain(FAKE_LEADER);
     expect(text).not.toContain('4242');
   });
+  it('marks the scan bounded and withholds newest when artifact names exceed the scan bound', () => {
+    artifact('RQ-OLD', 30 * HOUR);
+    artifact('RQ-NEW', 1000);
+    artifact('RQ-MID', HOUR);
+    artifact('RQ-A', 2000);
+    artifact('RQ-B', 3000);
+    const full = readNodeResults({ dir, nowMs: NOW });
+    expect(full).toMatchObject({ status: 'ok', scanBounded: false, matched: 5 });
+    expect(full.newest?.jobId).toBe('RQ-NEW');
+    // The bound slices readdir order before any mtime is known, so the
+    // examined subset is arbitrary: the true newest is unproven even though
+    // RQ-NEW sits in the directory, and the counts are lower bounds only.
+    const bounded = readNodeResults({ dir, nowMs: NOW, maxScanned: 3 });
+    expect(bounded).toMatchObject({ status: 'ok', scanBounded: true, matched: 5, newest: null, unreadable: 0 });
+    // Only RQ-OLD sits outside the window, so any 3-name subset holds 2 or 3
+    // in-window artifacts — a lower bound over the examined subset, never the
+    // directory's true count of 4.
+    expect(bounded.inWindow).toBeGreaterThanOrEqual(2);
+    expect(bounded.inWindow).toBeLessThanOrEqual(3);
+  });
+  it('keeps matched and scanBounded honest on the none and unavailable paths', () => {
+    expect(readNodeResults({ dir, nowMs: NOW })).toMatchObject({ status: 'none', matched: 0, scanBounded: false });
+    artifact('RQ-A', 1000); artifact('RQ-B', 2000);
+    chmodSync(dir, 0o755);
+    expect(readNodeResults({ dir, nowMs: NOW })).toMatchObject({ status: 'unavailable', reason: 'unsafe-dir', matched: 0, scanBounded: false });
+  });
 });
 
 describe('digest Node runs line', () => {
@@ -121,6 +147,15 @@ describe('digest Node runs line', () => {
     expect(buildStatusDigest({ ...base(), nodeRuns: readNodeResults({ dir, nowMs: NOW }) })[5]).toBe('Node runs: none recorded on this computer');
     chmodSync(dir, 0o755);
     expect(buildStatusDigest({ ...base(), nodeRuns: readNodeResults({ dir, nowMs: NOW }) })[5]).toBe('Node runs unknown: unsafe-dir');
+  });
+  it('renders a bounded scan as unproven newest with a lower-bound count', () => {
+    // Every artifact sits inside the window, so whichever names the bound
+    // keeps, the examined subset reports exactly 2 in-window results.
+    artifact('RQ-A', 1000); artifact('RQ-B', 2000); artifact('RQ-C', 3000); artifact('RQ-D', 4000);
+    const summary = readNodeResults({ dir, nowMs: NOW, maxScanned: 2 });
+    expect(summary).toMatchObject({ status: 'ok', scanBounded: true, matched: 4, inWindow: 2, newest: null });
+    const line = buildStatusDigest({ ...base(), nodeRuns: summary })[5]!;
+    expect(line).toBe('Node runs (this computer, 24h, as of 03:00Z): scan bounded — at least 2 results in window, newest unproven (4 artifacts); artifacts are not completion proof');
   });
   it('leaves the other lines unchanged when nodeRuns is undefined', () => {
     const without = buildStatusDigest(base());
