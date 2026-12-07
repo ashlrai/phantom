@@ -75,6 +75,40 @@ describe('release directory update', () => {
     bytes = fs.readFileSync(join(home, 'candidate.tgz'));
     expect(await update()).toMatchObject({ error: 'Release archive contains unsafe entries', updated: false }); unchanged();
   });
+  it('rejects archive entries with absolute paths before extraction', async () => {
+    fs.writeFileSync(join(home, 'package/extra'), 'payload');
+    createSync({ cwd: home, file: join(home, 'candidate.tgz'), gzip: true, onWriteEntry: entry => {
+      if (entry.path === 'package/extra') entry.path = '/tmp/evil';
+    } }, ['package']);
+    bytes = fs.readFileSync(join(home, 'candidate.tgz'));
+    expect(await update()).toMatchObject({ error: 'Release archive contains unsafe entries', updated: false }); unchanged();
+  });
+  it('rejects archive entries whose path contains ".." before extraction', async () => {
+    fs.writeFileSync(join(home, 'package/extra'), 'payload');
+    createSync({ cwd: home, file: join(home, 'candidate.tgz'), gzip: true, onWriteEntry: entry => {
+      if (entry.path === 'package/extra') entry.path = 'package/../outside';
+    } }, ['package']);
+    bytes = fs.readFileSync(join(home, 'candidate.tgz'));
+    expect(await update()).toMatchObject({ error: 'Release archive contains unsafe entries', updated: false }); unchanged();
+    expect(fs.existsSync(join(home, 'outside'))).toBe(false);
+  });
+  it('rejects archive hardlinks before extraction', async () => {
+    fs.linkSync(join(home, 'package/bin/ashlr'), join(home, 'package/bin/also'));
+    createSync({ cwd: home, file: join(home, 'candidate.tgz'), gzip: true }, ['package']);
+    bytes = fs.readFileSync(join(home, 'candidate.tgz'));
+    expect(await update()).toMatchObject({ error: 'Release archive contains unsafe entries', updated: false }); unchanged();
+  });
+  it('strips setuid, setgid and sticky bits when unpacking with tar 8.1.4', async () => {
+    fs.writeFileSync(join(home, 'package/helper'), 'helper');
+    createSync({ cwd: home, file: join(home, 'candidate.tgz'), gzip: true, onWriteEntry: entry => {
+      if (entry.path === 'package/helper' || entry.path === 'package/bin/ashlr') entry.mode = 0o7755;
+    } }, ['package']);
+    bytes = fs.readFileSync(join(home, 'candidate.tgz'));
+    expect(await update()).toMatchObject({ updated: true, error: null });
+    const dest = fs.realpathSync(join(base, 'current'));
+    expect(fs.statSync(join(dest, 'helper')).mode & 0o7000).toBe(0);
+    expect(fs.statSync(join(dest, 'bin/ashlr')).mode & 0o7777).toBe(0o755);
+  });
   it('recovers paused services when a later pause fails', async () => {
     run.mockImplementation((command: string, args: string[]) => command === 'gh' ? missing()
       : { status: args[0] === 'kill' && args[2] === services()[1] ? 1 : 0, stdout: '1.0.1' });
