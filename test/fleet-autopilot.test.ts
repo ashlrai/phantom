@@ -965,6 +965,30 @@ describe('fleet autopilot end-to-end on a fixture runs dir', () => {
     expect(report.action).toMatchObject({ kind: 'no-op', reason: 'dispatch-stall' });
   });
 
+  it('reads prompt-file size declarations for the market launchable replay', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fleet-autopilot-e2e-'));
+    dirs.push(dir);
+    await mkdir(join(dir, 'queue', 'prompts'), { recursive: true });
+    await writeFile(join(dir, 'queue', 'prompts', 'RQ-A.md'),
+      'RQ-A (P1, pool=codex-local, size<=100): too big for local\n');
+    await writeFile(join(dir, 'queue', 'ready.tsv'),
+      'RQ-A\tphantom\tcodex-local\tmid\tp.md\n');
+    await writeFile(join(dir, 'queue', 'status.json'), JSON.stringify({
+      last_tick: '2026-11-07T00:00:00Z',
+      admission: { admit: true, cap: 4, running: 0, load1: 1, reason: null },
+      lanes: { 'codex-local': { running: 0, target: 2, queued: 1, held: false } },
+    }));
+    await writeFile(join(dir, 'queue', 'slots.json'), '{}');
+
+    const st = await readFleetAutopilotState({ runsDir: dir, now: () => new Date('2026-11-07T00:00:00Z') });
+    // dispatchd's _size_hint prompt leg: the envelope-less row's bound comes
+    // from queue/prompts/RQ-A.md, so the local scope gate rejects it and the
+    // lane reads blocked, not launchable — like `phm fleet unfed` reports.
+    expect(st.market?.rows[0]).toMatchObject({ id: 'RQ-A', sizeHint: 100 });
+    const report = planFleetAutopilot(st);
+    expect(report.lanes.find((l) => l.lane === 'codex-local')).toMatchObject({ ready: 1, launchable: 0 });
+  });
+
   it('leaves the market unmeasured when ready.tsv is absent', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'fleet-autopilot-e2e-'));
     dirs.push(dir);

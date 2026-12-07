@@ -364,7 +364,8 @@ degraded, per-lane `ready` stays null. The dispatcher’s `queued` count remains
 visible for fresh ticks and can include parked work.
 When the dispatcher's work-market inputs are readable, autopilot replays each
 lane's hinted ready rows through the shared market (`phm fleet unfed`'s
-eligibility port) and reports the survivors as the lane's `launchable` count.
+eligibility port, prompt-file `size<=` declarations included) and reports
+the survivors as the lane's `launchable` count.
 A starved-lane gap then counts launchable rows, so a lane whose every hinted
 row the market rejects — exhausted quota, missing capability, tier or cost
 class — is blocked rather than starved. Without that evidence starvation
@@ -1302,7 +1303,13 @@ runs root — each starved lane also reports `blocked`, a tally of the
 work-market reason codes its own market-hinted ready rows are rejected
 for (the same `derivedRowCodes` rules `phm fleet unfed` replays, including
 the Devin scope, recovery-lane and promo cost-class gates), and
-`scored`, how many ready rows the tally covers. Lane-open rows and rows in
+`scored`, how many ready rows the tally covers. Envelope-less rows also
+resolve their `size<=` bound from the prompt body exactly like
+`phm fleet unfed` — `queue/prompts/<job>.md` (or the row's own prompt
+path under that directory) with the runs-root `<job>.prompt` fallback —
+so the local and Devin scope gates see the same declared sizes the
+dispatcher does; a row with no declaration anywhere reads unbounded.
+Lane-open rows and rows in
 other ready.tsv dialects are never scored. `blocked` and `scored` stay
 `null` when `slots.json` is absent or unreadable, and the text output says
 `blocked unknown`; an unreadable optional input never fails the report.
@@ -1356,9 +1363,9 @@ set `ASHLR_RUNS_DIR` to inspect another runs directory.
 
 When the market inputs are readable — the same `queue/slots.json`,
 `models.json`, `queue/budget-overrides.json`, `queue/adaptive.json`,
-`HOLD`, `bin/batch-sessions.json`, `queue/claude-recoveries.json` and
-`state/resource-live.json` under the runs root `phm fleet lane-starve`
-reads — each lane
+`HOLD`, `bin/batch-sessions.json`, `queue/claude-recoveries.json`,
+`state/resource-live.json` and prompt-body size reads under the runs
+root `phm fleet lane-starve` reads — each lane
 replays its surviving rows through the shared work market
 (`derivedRowCodes`, the per-lane view `phm fleet unfed` derives):
 `launchable` then counts only the hinted rows the market would not
