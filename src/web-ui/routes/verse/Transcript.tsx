@@ -91,6 +91,7 @@ import {
   type TranscriptSegment,
 } from './verse-transcript.js';
 import styles from './Transcript.module.css';
+import { keyHint } from './shell/command-keys.js';
 
 /** The dock's open/active pair as a primitive-stable snapshot (a new object per call would re-render forever). */
 let dockFocusCache: { open: boolean; active: string | null } = { open: false, active: null };
@@ -599,11 +600,11 @@ export function Transcript({ transcript, loaded, loadError, onRetry, emptyHint, 
   const sheetToggles = hasTrace ? (
     <span className={styles.traceToggles}>
       <button type="button" className={styles.traceToggle} aria-pressed={pressed('reasoning')} onClick={() => openSheet('reasoning')}
-        title="Every turn's reasoning in one place (⇧⌘Y)">
+        title={`Every turn's reasoning in one place (${keyHint('⇧⌘Y')})`}>
         Reasoning{traceCounts.thoughts > 0 ? <span className={styles.traceCount}>{traceCounts.thoughts}</span> : null}
       </button>
       <button type="button" className={styles.traceToggle} aria-pressed={pressed('sources')} onClick={() => openSheet('sources')}
-        title="Every file, page and search this chat drew on (⇧⌘S)">
+        title={`Every file, page and search this chat drew on (${keyHint('⇧⌘S')})`}>
         Sources{traceCounts.sources > 0 ? <span className={styles.traceCount}>{traceCounts.sources}</span> : null}
       </button>
     </span>
@@ -773,8 +774,21 @@ const TurnPlaceholder = memo(function TurnPlaceholder({ turnKey, index, height, 
  * `match` only changes for turns a search touches. So a streamed token
  * re-renders exactly one TurnView.
  */
+let turnViewRenderProbe: Map<string, number> | null = null;
+
+/** Counts TurnView commits for the streaming test. Production leaves the probe unset. */
+export function installTurnViewRenderProbe(): { counts: Map<string, number>; stop: () => void } {
+  const counts = new Map<string, number>();
+  turnViewRenderProbe = counts;
+  return {
+    counts,
+    stop: () => { if (turnViewRenderProbe === counts) turnViewRenderProbe = null; },
+  };
+}
+
 const TurnView = memo(function TurnView({ turn, index, facts, explained, engine, match, reasoning, onJumpTool, onJumpAnchor, registerNode,
   openFile, silentNote }: TurnViewProps) {
+  if (turnViewRenderProbe) turnViewRenderProbe.set(turn.key, (turnViewRenderProbe.get(turn.key) ?? 0) + 1);
   const running = turn.status === 'running';
   // Stable, so a streamed token's re-render does not detach and re-observe the node.
   const nodeRef = useCallback((node: HTMLElement | null) => registerNode(turn.key, node), [registerNode, turn.key]);

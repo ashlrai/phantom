@@ -2215,10 +2215,16 @@ implementation escalates only for an explicit implementation bottleneck.
 maxShift?, apply?, now?})` returning `router.tune.report.v1`. It folds
 `metrics/jobs.jsonl` through the `router.outcome.v1` reader and joins
 `work-market.v1` `route_decision` rows by job for `work_class`/`chosen_lane`
-fallback only. Outcomes group into `(work_class, lane)` cohorts; a cohort with
+fallback only; both ledgers read bounded newest-bytes tails, with
+`inputs.outcomes.truncated`/`inputs.work_market.truncated` marking cut
+coverage. Outcomes group into `(work_class, lane)` cohorts; a cohort with
 fewer than `minSample` resolved outcomes, or a zero/unmeasurable pool merge
-rate, is refused with a status and `weight: null`, never guessed. Proposed
-weights are the cohort merge rate over the work-class pool merge rate clamped
+rate, is refused with a status and `weight: null`, never guessed. Merge
+evidence matches the sibling outcome folds: a recorded revert resolves the
+outcome but never counts as a held merge — each cohort reports `reverted`,
+and `merged`, `merge_rate`, the pool rate, `cost_per_merged_usd` and every
+emitted weight rest on held merges only. Proposed weights are the cohort
+merge rate over the work-class pool merge rate clamped
 to `1 ± maxShift` (defaults 5 and 0.1). `apply` appends deduplicated
 `router.weights.v1` rows to `metrics/router-weights.jsonl` (0600); the journal
 is advisory and no router consumes it. `phm router tune` is the thin

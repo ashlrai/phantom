@@ -13,7 +13,7 @@ import { observedAdmission, parseTickCost } from './tick-cost.js';
 import { compactMergeLatency, dispatchTick, objectRow } from './compact-brief-evidence.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { LIVE_JOBS_FILE, type LiveJobsSnapshot } from './live-jobs.js';
-import { parseReadyMarketRows } from './unfed-market.js';
+import { LOCAL_LANES, parseReadyMarketRows } from './unfed-market.js';
 import { parseStopFile, stopFilePath, stoppedFamilies } from './stop-file.js';
 import { readSource } from './runs-parked-queue.js';
 import { ioWaitLine, readHostFamilies } from './host-families.js';
@@ -174,11 +174,15 @@ export async function readCompactBrief(runsDir = runsRoot(), now = Date.now(), h
     return { lane: clean(l.lane), ghosts: ghosts.known ? ghosts.jobs.filter(j => j.lane === l.lane && j.state === 'ghost').length : null, running: tick.running[l.lane] ?? l.running, queued: queuedReady, queuedReady,
       target, held, pause_new_until, emptyRate: finished.length ? finished.filter(r => r.row.empty === true).length / finished.length : null };
   });
-  // Lane-open rows are shared supply any lane may take, so a lane is
-  // supply-starved only when even all of them could not fill its free slots.
+  // Lane-open rows are shared supply any lane that accepts open work may take,
+  // so a lane is supply-starved only when even all of them could not fill its
+  // free slots. Local executors (codex-local, omlx) require an explicit hint —
+  // the market's local_opt_in_required gate — so open rows never count toward
+  // their supply, the same exclusion whyIdle and lane-starved apply.
+  const openSupplyFor = (lane: string): number => LOCAL_LANES.has(lane) ? 0 : (openRows ?? 0);
   const hungry = lanes.filter(l => l.held === false && l.running !== null && l.target !== null && l.queuedReady !== null && openRows !== null
-    && l.running < l.target / 2 && l.queuedReady + openRows < l.target - l.running).sort((a, b) => (b.target! - b.running!) - (a.target! - a.running!))[0];
-  const headline = hungry ? `${hungry.lane} ${hungry.running}/${hungry.target} running, ${hungry.queuedReady} queued${openRows ? ` +${openRows} lane-open` : ''}: supply-starved` : 'No measured supply-starved lane';
+    && l.running < l.target / 2 && l.queuedReady + openSupplyFor(l.lane) < l.target - l.running).sort((a, b) => (b.target! - b.running!) - (a.target! - a.running!))[0];
+  const headline = hungry ? `${hungry.lane} ${hungry.running}/${hungry.target} running, ${hungry.queuedReady} queued${openSupplyFor(hungry.lane) ? ` +${openRows} lane-open` : ''}: supply-starved` : 'No measured supply-starved lane';
   const admission = objectRow(status.admission), load = admission.load1, limit = admission.load_max;
   const fleetLoad = typeof load === 'number' && hostLoad.totalCpuPercent > 0 ? load * hostLoad.fleetCpuPercent / hostLoad.totalCpuPercent : null;
   const busy = hostLoad.families.filter(r => r.job === null && r.family !== 'leftover from finished jobs' && r.cpuPercent > 0).slice(0, 2).map(r => r.family).join(' and ');

@@ -121,6 +121,47 @@ describe('tuneRouterWeights', () => {
     expect(report.weights).toHaveLength(0);
   });
 
+  it('counts recorded reverts as resolved but never as held merges', async () => {
+    // lane-a: 5 held merges + 2 reverted merges + 3 closed = 10 resolved, 5 held.
+    // lane-b: 10 held merges. Pool: 15 held / 20 resolved = 0.75.
+    const jobs = [
+      ...Array.from({ length: 5 }, (_, i) => job(`h${i}`, 'lane-a', true, { cost_usd: 1 })),
+      job('r1', 'lane-a', true, { reverted: true, cost_usd: 50 }),
+      job('r2', 'lane-a', true, { reverted: true, cost_usd: 50 }),
+      job('f1', 'lane-a', false), job('f2', 'lane-a', false), job('f3', 'lane-a', false),
+      ...cohortJobs('b', 'lane-b', 10, 10),
+    ].join('\n');
+    const root = runsDir(jobs);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 5, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 10, resolved: 10, merged: 5, reverted: 2, pending: 0,
+      merge_rate: 0.5, pool_merge_rate: 0.75, cost_per_merged_usd: 1,
+    });
+    expect(byLane['lane-a']!.weight).toBeCloseTo(0.5 / 0.75, 5);
+    expect(byLane['lane-b']).toMatchObject({ merged: 10, reverted: 0, merge_rate: 1 });
+    expect(byLane['lane-b']!.weight).toBeCloseTo(1 / 0.75, 5);
+  });
+
+  it('reads work-market decisions from a bounded tail instead of refusing an oversized ledger', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'router-tune-'));
+    roots.push(root);
+    mkdirSync(join(root, 'metrics'), { recursive: true });
+    writeFileSync(join(root, 'metrics', 'jobs.jsonl'), job('J1', null, true));
+    // Pad past the 16 MiB retained bound, then record J1's decision last so
+    // it sits inside the newest-bytes window the sibling outcome fold reads.
+    const filler = `${JSON.stringify({ schema: 'work-market.v1', event: 'route_decision', job: 'pad', work_class: 'bulk', chosen_lane: 'pad-lane', pad: 'x'.repeat(400) })}\n`;
+    const market = filler.repeat(40_000) + decision('J1', 'bulk', 'market-lane') + '\n';
+    writeFileSync(join(root, 'metrics', 'work-market.jsonl'), market);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, now: NOW });
+    expect(report.inputs.work_market.state).toBe('read');
+    expect(report.inputs.work_market.truncated).toBe(true);
+    expect(report.inputs.work_market.route_decision_rows).toBeGreaterThan(0);
+    expect(report.cohorts).toHaveLength(1);
+    expect(report.cohorts[0]).toMatchObject({ lane: 'market-lane', work_class: 'bulk', merged: 1, resolved: 1 });
+    expect(report.unattributed_outcomes).toBe(0);
+  });
+
   it('keeps pending outcomes out of the merge-rate evidence', async () => {
     const jobs = [
       ...cohortJobs('a', 'lane-a', 5, 3),
