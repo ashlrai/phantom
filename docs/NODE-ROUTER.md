@@ -454,7 +454,13 @@ measurement reports a hold the sample cannot express (`cpu-*`, `host-slots-*`)
 omits `--capacity` but still advertises `--slots 0` — the same zero bound the
 pool worker sends — so the node holds admission instead of keeping its last
 reported slots; a caller-supplied `--slots` wins, and a measurement that fails
-stays unknown rather than held. The interval
+stays unknown rather than held. Each pass that measures a hold also announces
+it once — on entry, on a reason change, when it clears, and when measurement
+stops — so the watch's own output says why the node takes no work, including
+a hold the sample cannot name (under `--json` the same transitions print as
+`watch.event` `capacity-held`, `capacity-cleared` or `capacity-unknown`
+lines); a caller-supplied `--capacity` is never second-guessed. The beat line
+still repeats a hold the sample can store on every pass. The interval
 defaults to 10 seconds and must be between 1 and 25 seconds, inside the
 30-second expiry window the node session shares with the leader lease while
 this node holds it. A heartbeat from the current leader renews that lease
