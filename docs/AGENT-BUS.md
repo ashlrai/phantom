@@ -434,7 +434,17 @@ unavailable, 404 when dispatch is off.  Responses carry `{ v: 1,
 status, id?, cursor? }`.  A body whose `kind` is `work.claim` or
 `work.release` is a claim operation, not mail: it executes against the
 coordination table and answers `{ v: 2, ... }` (see Claim protocol)
-instead of appending; every other body appends unchanged.
+instead of appending.  The other v2 work-operation kinds — `work.post`,
+`work.status` and `work.result` — are refused here with
+`{ v: 2, status: 'refused', kind, use }` and HTTP 400: each has a guarded
+verb (`agents bus work post|status`, the bounded peer dispatch for
+`work.result`) that runs the feed checks an appended operation body would
+bypass, and one malformed retained receipt refuses the whole work-feed
+projection until its TTL ends.  Every other body appends unchanged.  The
+same refusal applies to the other raw mail-append surfaces —
+`phantom_agent_bus_post`, `phm comms bus post --file` and
+`phm comms bus post-batch` (which reports the row `invalid`) — while
+`appendBusInbox` itself stays unguarded for internal producers.
 
 ## Envelope fields
 

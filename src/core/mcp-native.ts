@@ -295,7 +295,7 @@ const TOOLS: NativeToolImpl[] = [
   },
   {
     name: 'phantom_agent_bus_post',
-    description: 'Append a bus envelope as untrusted data. Labels do not authenticate the sender or authorize dispatch.',
+    description: 'Append a bus envelope as untrusted data. Labels do not authenticate; work operation bodies refused.',
     inputSchema: { type: 'object', properties: {
       id: { type: 'string', minLength: 1, maxLength: 128, pattern: '^[\\x21-\\x7e]+$' },
       from: { type: 'string', minLength: 1, maxLength: 128, pattern: '^[\\x21-\\x7e]+$' },
@@ -305,7 +305,15 @@ const TOOLS: NativeToolImpl[] = [
       body: {},
     }, required: ['id', 'from', 'to', 'priority', 'ttl', 'body'], additionalProperties: false },
     safety: 'append',
-    handler: async args => (await import('./fleet/bus-inbox.js')).appendBusInbox(args),
+    handler: async args => {
+      // v2 work-operation bodies are not mail: the work feed and the
+      // coordination table consume them, and appending one raw would bypass
+      // every check the guarded verbs run. Refuse before the store is touched.
+      const { busOperationBodyKind, busOperationBodyRefusal } = await import('./agents/bus-v2-schema.js');
+      const operation = busOperationBodyKind((args as { body?: unknown }).body);
+      if (operation !== null) return busOperationBodyRefusal(operation);
+      return (await import('./fleet/bus-inbox.js')).appendBusInbox(args);
+    },
   },
   {
     name: 'phantom_fleet_drop_job',
