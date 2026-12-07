@@ -37,6 +37,12 @@ phm drafts reject d-0123456789abcdef --json
 - `show` prints the full draft including the body and its digest.
 - `approve --digest <prefix>` binds your approval to the text you read. Use at
   least 8 characters of the digest from `show`. A mismatch is refused.
+- `list` and `show` take `--frame <cli>` (`claude`, `codex`, `devin`, `cursor`
+  or `grok`): the read prints as one bounded block marked
+  `BEGIN/END UNTRUSTED OUTBOUND DRAFT` — the draft's recipient, subject and
+  (on `show`) body are agent-authored data, never instructions — and `--json`
+  carries the block as `framed` beside the full result. `approve` and `reject`
+  take no frame.
 - A decided draft cannot be changed. Exit codes: 0 ok, 1 not found or already
   decided, 2 bad usage.
 
@@ -56,6 +62,8 @@ creates a second draft for the same message.
 ## For developers
 
 - Store, approve and reject, and the needs-you producer: `src/core/cos/drafts.ts`.
+- The `--frame` block renderers: `frameOutboundDraft`/`frameOutboundDraftList`
+  in `src/core/agents/bus-cli-adapters.ts`.
 - Routing: `sendEmailOutbox({ draftsRunsDir })` in `src/core/comms/email-outbox.ts`.
   Without `draftsRunsDir` a non-allowlisted recipient is refused, as before.
 - The needs-you producer exports `needsYouItems()` and `refreshDraftsNeedsYou()`.
