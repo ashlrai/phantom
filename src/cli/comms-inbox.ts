@@ -38,7 +38,7 @@ expired stigmergy trail markers (phm trail claims whose lease lapsed —
 stalled work any agent can resume or re-claim), job-control steering
 requests the dispatcher never acknowledged (phm job pause|resume|stop|move
 requests still standing at requested in queue/job-control.jsonl — an
-operator's steer nothing applied), and Mason's timestamped inbox orders no job serves (the readOrderTrace orders whose jobs array is empty applied), finished jobs whose publish pushed
+operator's steer nothing applied), finished jobs whose publish pushed
 codex-bridge/<job> and then aborted before a pull request opened —
 whether or not a kept worktree still exists (phm jobs stranded) —
 fleet-live decisions only Mason can
