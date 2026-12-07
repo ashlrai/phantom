@@ -19,6 +19,13 @@ const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
 const at = (msAgo: number): string => new Date(NOW - msAgo).toISOString();
 
+/** Noon-anchored stamp so a few-hour span stays on one UTC day at any wall clock. */
+const onOneUtcDay = (hoursBeforeNoon: number): string => {
+  const clock = new Date(NOW);
+  const noon = Date.UTC(clock.getUTCFullYear(), clock.getUTCMonth(), clock.getUTCDate(), 12, 0, 0, 0) - 2 * DAY;
+  return new Date(noon - hoursBeforeNoon * HOUR).toISOString();
+};
+
 let seq = 0;
 const row = (over: Partial<GenomeHubRow> & { title: string; ts: string }): GenomeHubRow => ({
   id: `hub-entry-${(seq += 1)}`,
@@ -101,9 +108,9 @@ describe('foldGenomeHubCells', () => {
     expect(foldGenomeHubCells({
       ...base, tailLowerBound: false, countLowerBound: false, countRows: [],
       rows: [
-        row({ title: 'Same lesson', ts: at(2 * DAY) }),
-        row({ title: 'Same lesson', ts: at(2 * DAY + HOUR) }),
-        row({ title: 'Same lesson', ts: at(2 * DAY + 2 * HOUR) }),
+        row({ title: 'Same lesson', ts: onOneUtcDay(0) }),
+        row({ title: 'Same lesson', ts: onOneUtcDay(1) }),
+        row({ title: 'Same lesson', ts: onOneUtcDay(2) }),
       ],
     })).toEqual([]);
     // Same title under different projects is a different lesson cluster.
@@ -273,9 +280,9 @@ describe('genomeHubBacklogItems', () => {
 
     // Same-day duplicates never recur across days.
     await writeHub([
-      line(row({ title: 'Same lesson', ts: at(2 * DAY) })),
-      line(row({ title: 'Same lesson', ts: at(2 * DAY + HOUR) })),
-      line(row({ title: 'Same lesson', ts: at(2 * DAY + 2 * HOUR) })),
+      line(row({ title: 'Same lesson', ts: onOneUtcDay(0) })),
+      line(row({ title: 'Same lesson', ts: onOneUtcDay(1) })),
+      line(row({ title: 'Same lesson', ts: onOneUtcDay(2) })),
     ]);
     expect(await genomeHubBacklogItems({ repo: 'ashlrai/phantom', now: new Date(NOW) })).toEqual([]);
 
