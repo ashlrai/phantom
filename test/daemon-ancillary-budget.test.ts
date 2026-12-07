@@ -2,13 +2,16 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AshlrConfig } from '../src/core/types.js';
 import { makeFixture, makeCfg, type H1Fixture } from './helpers/h1-fixture.js';
 
-const mocks = vi.hoisted(() => ({ replay: vi.fn(), outcomes: vi.fn(), learning: vi.fn(), credit: vi.fn(), regression: vi.fn() }));
+const mocks = vi.hoisted(() => ({ replay: vi.fn(), outcomes: vi.fn(), learning: vi.fn(), credit: vi.fn(), regression: vi.fn(), scorecardSnapshot: vi.fn(() => ({ wrote: false })) }));
 vi.mock('../src/core/daemon/activation-permit.js', () => ({ consumeDaemonActivationPermit: () => ({ authorized: true, required: false, reason: 'test-authorized' }), isDaemonActivationCapability: () => true }));
 vi.mock('../src/core/fleet/self-heal.js', () => ({ runSelfHealCycle: async () => ({ checked: 0, checkedRepos: [], broken: [], healItems: [] }), queueSelfHealItem: () => true, pruneQueuedSelfHealItems: () => ({ scanned: 0, removed: 0, failed: false }) }));
 vi.mock('../src/core/fleet/counterfactual.js', () => ({ runCounterfactualReplay: mocks.replay }));
 vi.mock('../src/core/fleet/outcome-watcher.js', () => ({ scanRealWorldOutcomes: mocks.outcomes }));
 vi.mock('../src/core/fleet/self-improve.js', () => ({ sweepRejectionLearning: mocks.learning }));
 vi.mock('../src/core/fleet/post-merge-credit.js', () => ({ sweepPostMergeCreditReleases: mocks.credit }));
+// Wholesale mock: the real scorecard module imports hasReleasedPostMergeCredit
+// from the post-merge-credit mock above, which does not provide it.
+vi.mock('../src/core/fleet/scorecard.js', () => ({ snapshotScorecardIfDue: mocks.scorecardSnapshot }));
 vi.mock('../src/core/fleet/regression-sentinel.js', () => ({ detectRegression: mocks.regression, bisectAndRevert: vi.fn() }));
 vi.mock('../src/core/learn/reflect.js', () => ({ runReflectionCycle: async () => undefined }));
 vi.mock('../src/core/portfolio/backlog.js', () => ({ buildBacklog: async () => ({ generatedAt: new Date().toISOString(), repos: [], items: [] }) }));
@@ -46,7 +49,7 @@ it('records shared-budget skips and still runs credit release and regression wit
     vi.setSystemTime(clock);
   });
   const cfg = makeCfg({ foundry: { counterfactual: true, outcomeWatcher: true, selfImprove: true, regressionSentinel: true } as AshlrConfig['foundry'] });
-  await tick(cfg, { offTickMaintenance: true });
+  await tick(cfg, { dryRun: false, offTickMaintenance: true });
   expect(mocks.replay).toHaveBeenCalledTimes(1);
   expect(mocks.outcomes).not.toHaveBeenCalled(); expect(mocks.learning).not.toHaveBeenCalled();
   expect(mocks.credit).toHaveBeenCalledTimes(1); expect(mocks.regression).toHaveBeenCalledTimes(1);
@@ -60,8 +63,11 @@ it('records shared-budget skips and still runs credit release and regression wit
   expect(loadDaemonState().ticks).toHaveLength(1);
   mocks.replay.mockResolvedValue(undefined);
   vi.setSystemTime(clock + 1000);
-  await tick(cfg, { offTickMaintenance: true });
+  await tick(cfg, { dryRun: false, offTickMaintenance: true });
   expect(mocks.replay).toHaveBeenCalledTimes(2);
   expect(mocks.outcomes).toHaveBeenCalledTimes(1); expect(mocks.learning).toHaveBeenCalledTimes(1);
   expect(loadDaemonState().counterfactualReplayPending).toBe(false);
+  // The scorecard-snapshot off-tick job launches on the first selfImprove
+  // tick (ticks.length % 20 === 0) and is skipped on the second.
+  await vi.waitFor(() => expect(mocks.scorecardSnapshot).toHaveBeenCalledTimes(1));
 });
