@@ -1447,3 +1447,7 @@ including logs with repeated receipts or both explicit formats.
 
 A checkout
 command without its SHA also leaves the job unverifiable.
+
+Every explicit
+checkout SHA and source-binding receipt in a job log must match the
+analyzed head, including when both formats appear.
