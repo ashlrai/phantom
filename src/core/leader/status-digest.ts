@@ -137,6 +137,11 @@ function nodeRunsLine(runs: NodeResultsSummary): string {
   if (runs.status === 'unavailable') return `Node runs unknown: ${(runs.reason ?? 'reader failed').replace(/\s+/g, ' ').trim()}`;
   if (runs.status === 'none') return 'Node runs: none recorded on this computer';
   const hours = Math.max(1, Math.round(runs.windowMs / 3_600_000));
+  if (runs.scanBounded) {
+    // The scan examined an arbitrary readdir-order subset, so the newest
+    // artifact is unproven and every count is a lower bound over that subset.
+    return `Node runs (this computer, ${hours}h, as of ${utcClock(runs.asOf)}): scan bounded — at least ${runs.inWindow} result${runs.inWindow === 1 ? '' : 's'} in window, newest unproven (${runs.matched} artifacts); artifacts are not completion proof`;
+  }
   const extra = `${runs.unreadable > 0 ? `, ${runs.unreadable} unreadable` : ''}${runs.truncated ? ', newest 200 examined' : ''}`;
   const newest = runs.newest ? `, newest ${runs.newest.jobId} at ${utcClock(runs.newest.at)}` : '';
   return `Node runs (this computer, ${hours}h, as of ${utcClock(runs.asOf)}): ${runs.inWindow} result${runs.inWindow === 1 ? '' : 's'}${newest}${extra}; artifacts are not completion proof`;

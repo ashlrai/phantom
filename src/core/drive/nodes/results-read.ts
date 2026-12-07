@@ -24,14 +24,18 @@ export interface NodeResultsSummary {
   status: 'ok' | 'none' | 'unavailable';
   asOf: string;
   windowMs: number;
-  /** Readable artifacts whose mtime falls inside the window. */
+  /** Readable artifacts whose mtime falls inside the window; a lower bound while `scanBounded` — unexamined names may hold more. */
   inWindow: number;
-  /** Newest readable artifact by mtime; `at` is that mtime as ISO. */
+  /** Newest readable artifact by mtime; `at` is that mtime as ISO. Null while `scanBounded`: an arbitrary readdir-order subset cannot prove the newest. */
   newest: { jobId: string; at: string } | null;
-  /** Looked-at files that were corrupt, oversized, unsafe or unreadable. */
+  /** Looked-at files that were corrupt, oversized, unsafe or unreadable; the examined subset only while `scanBounded`. */
   unreadable: number;
-  /** More than `max` artifacts exist; only the newest `max` were examined. */
+  /** More than `max` examined artifacts exist; only the newest `max` of the examined names were read. */
   truncated: boolean;
+  /** Artifact-shaped names readdir returned before the scan bound sliced them. */
+  matched: number;
+  /** True when `matched` exceeded the scan bound: examined names are an arbitrary readdir-order subset, so `newest` is unproven (null) and `inWindow`/`unreadable` are lower bounds over that subset only. */
+  scanBounded: boolean;
   reason?: 'unsafe-dir' | 'unreadable-dir' | 'reader-failed';
 }
 
@@ -55,15 +59,16 @@ function isRunnerArtifact(body: unknown, jobId: string): boolean {
     typeof row['completedAt'] === 'string';
 }
 
-export function readNodeResults(opts: { dir?: string; nowMs?: number; windowMs?: number; max?: number } = {}): NodeResultsSummary {
+export function readNodeResults(opts: { dir?: string; nowMs?: number; windowMs?: number; max?: number; maxScanned?: number } = {}): NodeResultsSummary {
   const nowMs = opts.nowMs ?? Date.now();
   const windowMs = opts.windowMs ?? 24 * 3_600_000;
   const max = Math.max(1, Math.floor(opts.max ?? 200));
+  const maxScanned = Math.max(1, Math.floor(opts.maxScanned ?? MAX_SCANNED));
   const dir = opts.dir ?? join(homedir(), '.ashlr-runs', 'node-results');
   const result = (status: NodeResultsSummary['status'], extra: Partial<NodeResultsSummary> = {}): NodeResultsSummary =>
-    ({ v: 1, authority: 'none', status, asOf: new Date(nowMs).toISOString(), windowMs, inWindow: 0, newest: null, unreadable: 0, truncated: false, ...extra });
+    ({ v: 1, authority: 'none', status, asOf: new Date(nowMs).toISOString(), windowMs, inWindow: 0, newest: null, unreadable: 0, truncated: false, matched: 0, scanBounded: false, ...extra });
 
-  let names: string[];
+  let matched: string[];
   try {
     let st;
     try { st = lstatSync(dir); } catch (error) {
@@ -75,8 +80,13 @@ export function readNodeResults(opts: { dir?: string; nowMs?: number; windowMs?:
         !assurePrivateStoragePath(dir, 'directory', 'inspect-owned', { anchorPath: dir }).ok) {
       return result('unavailable', { reason: 'unsafe-dir' });
     }
-    names = readdirSync(dir).filter(name => JOB_FILE.test(name)).slice(0, MAX_SCANNED);
+    matched = readdirSync(dir).filter(name => JOB_FILE.test(name));
   } catch { return result('unavailable', { reason: 'unreadable-dir' }); }
+  // The bound slices readdir order before any mtime is known, so a flooded
+  // directory yields an arbitrary subset: `newest` cannot be proven and the
+  // counts below cover that subset only.
+  const scanBounded = matched.length > maxScanned;
+  const names = matched.slice(0, maxScanned);
 
   const files: Array<{ name: string; mtimeMs: number }> = [];
   let unreadable = 0;
@@ -101,6 +111,6 @@ export function readNodeResults(opts: { dir?: string; nowMs?: number; windowMs?:
     newest ??= { jobId, at: new Date(file.mtimeMs).toISOString() };
     if (file.mtimeMs >= nowMs - windowMs) inWindow++;
   }
-  if (files.length === 0 && unreadable === 0) return result('none');
-  return result('ok', { inWindow, newest, unreadable, truncated });
+  if (files.length === 0 && unreadable === 0) return result('none', { matched: matched.length, scanBounded });
+  return result('ok', { inWindow, newest: scanBounded ? null : newest, unreadable, truncated, matched: matched.length, scanBounded });
 }
