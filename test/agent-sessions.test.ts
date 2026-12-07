@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  AgentSessionError, createAgentSession, foldSession, getAgentSession, listAgentSessions, resumeAgentSession, terminateAgentSession,
+  AgentSessionError, createAgentSession, foldSession, getAgentSession, inspectAgentSessions, listAgentSessions, resumeAgentSession, terminateAgentSession,
 } from '../src/core/agents/session.js';
 import { QueueStore } from '../src/core/queue/store.js';
 import type { QueueJob } from '../src/core/queue/schema.js';
@@ -175,6 +175,55 @@ describe('agent sessions core', () => {
 
   it('folds an empty or headless log as invalid', () => {
     expect(() => foldSession('sesn_0000000000000000', [])).toThrow(AgentSessionError);
+  });
+
+  it('inspects sessions read-only: fresh queue state with no log writes', async () => {
+    expect(await inspectAgentSessions({ dir: join(root, 'never-created') })).toEqual({ state: 'missing', sessions: [], errors: [] });
+    const { id } = await create();
+    let inspected = await inspectAgentSessions({ dir });
+    expect(inspected.state).toBe('available');
+    expect(inspected.sessions.map(s => s.id)).toEqual([id]);
+    expect(inspected.sessions[0].status).toBe('running');
+
+    await store.claim('J1', 'worker');
+    await store.finish('J1', 'worker', { reason: 'flaky test' });
+    const before = readFileSync(join(dir, `${id}.jsonl`), 'utf8');
+    inspected = await inspectAgentSessions({ dir });
+    expect(inspected.sessions[0].status).toBe('rescheduling');
+    // The census applies the observation in memory — the log is untouched.
+    expect(readFileSync(join(dir, `${id}.jsonl`), 'utf8')).toBe(before);
+
+    // An external `phm queue replay` adoption flips the fresh fold to
+    // running — the census sees it even though the log never recorded it.
+    const [replayed] = await store.replay({ ids: ['J1'] });
+    inspected = await inspectAgentSessions({ dir });
+    expect(inspected.sessions[0].status).toBe('running');
+    expect(inspected.sessions[0].turns.at(-1)).toMatchObject({ turn: 2, jobId: replayed.id, source: 'replay' });
+    expect(readFileSync(join(dir, `${id}.jsonl`), 'utf8')).toBe(before);
+  });
+
+  it('reports unavailable stores and per-session read errors honestly', async () => {
+    const { id } = await create();
+    const link = join(root, 'session-link');
+    symlinkSync(dir, link, 'dir');
+    expect(await inspectAgentSessions({ dir: link })).toEqual({ state: 'unavailable', sessions: [], errors: [] });
+
+    writeFileSync(join(dir, 'sesn_ffffffffffffffff.jsonl'), 'not json\n');
+    const inspected = await inspectAgentSessions({ dir });
+    expect(inspected.state).toBe('available');
+    expect(inspected.sessions.map(s => s.id)).toEqual([id]);
+    expect(inspected.errors).toEqual([expect.objectContaining({ id: 'sesn_ffffffffffffffff' })]);
+
+    // A queue that cannot be read leaves the last observed status and says so.
+    await store.claim('J1', 'worker');
+    await store.finish('J1', 'worker', { reason: 'flaky test' });
+    // Sync the log first so its last observation is the BLOCKED turn.
+    expect((await getAgentSession(id, { dir })).session.status).toBe('rescheduling');
+    writeFileSync(join(queueDir, 'queue.v1.json'), '{"schema":"wrong"}');
+    const degraded = await inspectAgentSessions({ dir });
+    const session = degraded.sessions.find(s => s.id === id)!;
+    expect(session.status).toBe('rescheduling');
+    expect(session.queueError).toMatch(/queue\.v1/);
   });
 });
 

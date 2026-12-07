@@ -472,6 +472,14 @@ sessions are under `agentSessions`, and logs that could not be read are under
 | `rescheduling` | The latest turn is BLOCKED. | With no `--scope`, retries the blocked job through `phm queue replay`. With `--scope`, starts a new turn. |
 | `terminated` | The owner ended the session. | Refuses. The log stays readable. |
 
+A `rescheduling` session is pending work, so the unified comms inbox lists
+it: `phm comms inbox --source agent-sessions` (or `--kind
+agent-session-rescheduling`) shows one warn item per blocked session with
+`phm sessions resume <id>` and `phm sessions show <id>` as its acts. The
+inbox reads the same fresh queue-observed fold `phm sessions list` applies
+— without writing to the logs — so a turn an external `phm queue replay`
+already adopted never lists as pending.
+
 If someone retries a blocked turn with `phm queue replay --failed`, the next
 `show` or `list` adds the retry job as the next turn. Terminating a session
 leaves its queue jobs unchanged. To stop a job that is in progress, use
