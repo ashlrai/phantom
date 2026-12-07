@@ -106,6 +106,20 @@ export function nodeStopped(): boolean {
   return false;
 }
 
+/** True when the pool's status read shows a live session under `config.node`.
+ * `status` is a read verb the witness answers even while this origin is
+ * demoted, so it can verify a session-less join reply's real cause; any
+ * transport failure reads as "not live" and the join reply's own hold stands. */
+function poolSessionLive(config: PoolConfig): boolean {
+  try {
+    const view = callPool(config, 'status', []).result as { nodes?: unknown };
+    return Array.isArray(view.nodes) && view.nodes.some(entry =>
+      typeof entry === 'object' && entry !== null &&
+      (entry as { nodeId?: unknown }).nodeId === config.node &&
+      (entry as { live?: unknown }).live === true);
+  } catch { return false; }
+}
+
 /** Trusted host runner receives references, never arbitrary commands from queue records.
  * Runner must sandbox provider work and fence any effects; it cannot publish. Diagnostics are
  * discarded. Only a bounded result reference is returned to primary custody.
@@ -127,7 +141,19 @@ export async function runNodeWorker(config: PoolConfig, runner: string, light = 
   const capabilities = [...lanes, ...runnerPacks];
   const joined = callPool(config, 'join', ['--node', config.node, '--caps', [...capabilities, versionCap(localPhmVersion())].filter(Boolean).join(','), '--slots', String(capacity.slots)]);
   const session = joined.result['session'];
-  if (!Number.isSafeInteger(session)) return { held: 'node-already-live' };
+  if (!Number.isSafeInteger(session)) {
+    // A session-less join reply is the witness holding this origin's admission
+    // — {held:'inactive-runner'} on a demoted request (failover in flight, or
+    // this host is not the active member). The live-session refusal never
+    // arrives as a reply: it throws inside the witness and callPool surfaces
+    // the masked failure, so 'node-already-live' may be claimed only after the
+    // demoted-safe status read confirms a live session under this node id —
+    // the primary path's refusal can hide behind the demoted backup fallback.
+    if (poolSessionLive(config)) return { held: 'node-already-live' };
+    const held = joined.result['held'];
+    return { held: typeof held === 'string' && held !== '' ? held : 'join-refused',
+      demoted: joined.demoted, active: joined.active };
+  }
   const identity = ['--node', config.node, '--session', String(session)];
   // Optional observation must never become a new heartbeat/admission gate.
   const telemetry = (): string[] => {
