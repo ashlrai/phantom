@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates seventy-one local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates seventy-three local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -433,9 +433,12 @@
  *               person — the same `state:'waiting'` and `state:'blocked'`
  *               threads the one shared conversations projection computes,
  *               fleet-wide: a waiting thread names who must answer and how
- *               long it has waited, a blocked thread names who reported the
+ *               long it has waited — the unanswered ask or handoff itself,
+ *               never the requester's own later posts, which no longer
+ *               answer it — a blocked thread names who reported the
  *               block, who was told and how long it has stood. A thread
- *               whose latest message is already a pending bus item (an
+ *               whose pending request (or block report) is already a
+ *               pending bus item (an
  *               unclaimed work envelope or a live worker-handoff) or whose
  *               `job:` thread the feed already lists stays under the bus
  *               source: one pending thing, one item. Act: `phm agents
@@ -1852,6 +1855,36 @@
  *               and no item is Mason-blocking. Act: `phm fleet
  *               orchestrate --json` — the advisory rerun that reports
  *               the same unresolved list.
+ *   leader-office  open assignments in the Leader office store
+ *               (`~/.ashlr/vision/leader/office.json`) — the RQ work
+ *               `phm leader ask|assign` recorded that `phm leader status`
+ *               reports as `priorities` and only the Leader pane and
+ *               `phm leader org` showed until now: an agent checking the
+ *               one pending view could not see work the office had
+ *               assigned, proposed, blocked on a claim conflict or
+ *               escalated to the owner (`readLeaderOfficePending`, the
+ *               same `openAssignments` filter `leaderStatus` applies —
+ *               every status but 'done' — so the surfaces can never
+ *               disagree about what is still open). An `escalated` row is
+ *               the office's hard-limit verdict — secrets, money, an
+ *               outside send, owner-data destruction or wording it could
+ *               not clear — so it lists as warn `leader-office-escalated`
+ *               blocking on the owner, the same class the needs-you
+ *               hard-limit items carry; `blocked` (the RQ's claim is held
+ *               by another lane) and `proposed` (recorded but never put on
+ *               the bus without a standing grant) list as warn
+ *               `leader-office-open`, and `assigned`/`in_progress` as info —
+ *               tracked work the router already admitted. `since` is the
+ *               assignment's recorded `updatedAt` — null when it does not
+ *               parse, never invented; `expiresAt` stays null: an
+ *               assignment carries a `due` target date, not a deadline it
+ *               expires on; `jobIds` cites the row's own `rq` — the work
+ *               item id `--job` already matches. A verified-absent office
+ *               file is 'missing' (no assignment can exist) and an
+ *               unreadable or invalid one 'unavailable' — an open
+ *               assignment it may hide stays unknown, never an empty
+ *               office passed off as fact. Act: `phm leader status`,
+ *               `phm leader assign`.
  *
  * Ordering is the same deterministic contract the Needs-you surfaces use
  * (decide/needs-you.ts): severity band first, then the pure priority
@@ -1910,7 +1943,7 @@ import { inboxEntryMs } from '../fleet/inbox-ack-match.js';
 import { commsRequestAgeStartMs, commsRequestTtlMs, DEFAULT_REQUEST_TTL_HOURS, readCommsRequests, type CommsRequest, type CommsRequestsRead } from './requests.js';
 import { probePauseState, type PauseProbe } from './pause.js';
 import { devinConsumptionConnectionUnconfirmed } from '../devin/store.js';
-import { readAgentConversations, plainAge, type AgentConversations } from '../fleet/agent-conversations.js';
+import { readAgentConversations, plainAge, waitingRequest, type AgentConversations } from '../fleet/agent-conversations.js';
 import { readSlackJournal, type SlackJournalRead, type SlackObservation } from '../agents/slack-journal.js';
 import { readSlackSendReceipts, type SlackSendReceiptRead } from '../agents/slack-send-receipts.js';
 import type { SentReceipt } from '../agents/slack-reply-binding.js';
@@ -1933,6 +1966,7 @@ import { PATCH_RECEIPT_SCAN_MAX, readPatchReceipts } from './imessage-patch-tran
 import { CHANNEL_BUS_TTL_MS } from '../fleet/channel-bus-publish.js';
 import { readChannelReceipts, type ChannelReceiptsRead } from '../fleet/channel-dedupe-store.js';
 import { CHANNEL_DEDUPE_WINDOW_MS } from '../fleet/channel-envelope.js';
+import { readTeammateResponderReceipts, type TeammateResponderRead } from './imessage-teammate-receipts.js';
 import { imessageStateDir } from '../integrations/imessage.js';
 import { readLeaderThreadUndelivered, type LeaderThreadUndeliveredRead } from '../vision/leader-thread.js';
 import { readLeaderNetworkState, type LeaderNetworkStateRead } from '../agents/leader-network-read.js';
@@ -1987,6 +2021,7 @@ import { readLedger } from '../authority/ledger.js';
 import type { LedgerReadResult } from '../authority/types.js';
 import type { RepoHold } from '../fleet/fleet-types.js';
 import type { NeedsYouItem } from '../verse/workbench-types.js';
+import { readLeaderOfficePending, type LeaderOfficePendingRead } from '../agents/leader-office.js';
 
 export const UNIFIED_INBOX_MAX_ITEMS = 200;
 /** Longest `--contains` needle the unified view accepts; the title/detail text it matches is already bounded far shorter. */
@@ -2026,14 +2061,14 @@ const ORCHESTRATION_CAPACITY_WARN = 1600;
 
 /** Every pending-work source the unified view can report, in display order. */
 export const UNIFIED_INBOX_SOURCES = [
-  'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'imessage-patches', 'owner-thread',
+  'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'teammate-responder', 'imessage-patches', 'owner-thread',
   'owner-delivery', 'owner-reply', 'owner-mirror', 'owner-pair', 'owner-chat', 'channel-mirror', 'inbox-acks', 'drafts', 'comms-mail', 'comms-agent', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'devin-consumption', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'queue-defects',
   'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
   'job-control', 'orders', 'fleet-live', 'fleet-held', 'main-health', 'autofix-incidents', 'cos-delivery', 'node-pool', 'pins', 'holds', 'work-claims',
-  'orchestration', 'bus-mirror'
+  'orchestration', 'bus-mirror', 'leader-office'
 ] as const;
 export type UnifiedInboxSource = (typeof UNIFIED_INBOX_SOURCES)[number];
 export const isUnifiedInboxSource = (value: string): value is UnifiedInboxSource =>
@@ -2061,7 +2096,7 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * durable unanswered-mention post — and `work-claims` reports each expired unsettled journal row once as `work-claim-expired` — so `kind` is the finer classification
  * `--kind` filters on. */
 export const UNIFIED_INBOX_KINDS = [
-  'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'patch-transfer-failed', 'owner-message',
+  'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'teammate-reply', 'teammate-work', 'patch-transfer-failed', 'owner-message',
   'owner-reply-undelivered', 'owner-reply-unconfirmed', 'owner-mirror-pending', 'owner-pair-waiting', 'owner-chat-pending', 'channel-mirror-pending', 'inbox-ack', 'draft-approval', 'comms-mail', 'comms-approvals', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'bus-notice', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
   'agent-thread', 'wake-hint', 'seat-handoff', 'seat-notice', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'org-membership', 'subagent-plan', 'gmail-over-target',
@@ -2089,6 +2124,7 @@ export const UNIFIED_INBOX_KINDS = [
   'work-claim-expired',
   'bus-mirror-lag',
   'orchestration-reserved', 'orchestration-stale', 'orchestration-invalid', 'orchestration-capacity',
+  'leader-office-escalated', 'leader-office-open',
 ] as const;
 export type UnifiedInboxKind = (typeof UNIFIED_INBOX_KINDS)[number];
 export const isUnifiedInboxKind = (value: string): value is UnifiedInboxKind =>
@@ -2126,7 +2162,7 @@ export interface UnifiedInboxItem extends AttentionItem {
    * job-control request's own job id, a dispatch-stuck row's own job id,
    * an orchestration receipt's own job id, a cos-delivery claim's own job id, a fleet-held job row's own job
    * id (its idle-lane rows name a lane,
-   * never a job), or a node-pool row's own drive.nodes job id.
+   * never a job), a node-pool row's own drive.nodes job id, or a leader-office assignment's `rq`.
    * Absent when the item names no job — unknown stays out of a
    * `--job` match rather than being guessed in.
    */
@@ -2704,6 +2740,8 @@ export interface UnifiedInboxOptions {
   readTeammateTasks?: (options: { runsDir?: string }) => TeammateTaskLedgerRead;
   /** Patch-receipt seam; default reads `<imessageStateDir>/patches/*.receipt.json` through the same bounded newest-64 scan the findings bridge's artifact announcements use. */
   readPatchReceipts?: typeof readPatchReceipts;
+  /** Teammate-responder receipts seam; default reads `<imessageStateDir>/teammate-replies.json` — the same store `runTeammateResponder` validates and rewrites each pass. */
+  readTeammateResponder?: (options: { runsDir?: string }) => TeammateResponderRead;
   listPendingDrafts?: typeof listDrafts;
   /** Comms-agent draft store seam; default reads `<runsDir>/comms-agent/drafts.jsonl`. */
   listCommsDrafts?: (runsDir: string) => Promise<CommsDraftsRead>;
@@ -2942,6 +2980,11 @@ export interface UnifiedInboxOptions {
    * — the same verdict `orchestrateFleet` reaches, so the two surfaces
    * can never disagree. */
   readOrchestration?: (options: { runsDir?: string; now?: () => number }) => Promise<OrchestrationSourceRead>;
+  /** Leader-office seam; default reads `<homedir()>/.ashlr/vision/leader/office.json`
+   * through `readLeaderOfficePending` — the same open-assignment set
+   * `phm leader status` reports as `priorities`, so the surfaces can never
+   * disagree about what is still open. */
+  readLeaderOffice?: () => LeaderOfficePendingRead;
   /** Optional narrowing of the returned item list by stored source, severity,
    * blocking, job citation, appearance time or display text. `total`/`omitted`/`items` then
    * describe the matched view and the applied filter echoes on the report;
@@ -3183,6 +3226,87 @@ function teammateTaskItems(read: NonNullable<UnifiedInboxOptions['readTeammateTa
     };
   });
   return { report: { state: result.state, pending: items.length }, items, coveredResultRowids };
+}
+
+/** Reply-receipt states still owed a send outcome; sent and suppressed rows are settled bookkeeping kept for dedupe. */
+const TEAMMATE_RESPONDER_OPEN_REPLIES: ReadonlySet<string> = new Set(['claimed', 'drafted', 'sending']);
+/** Work receipts whose queue append never confirmed 'queued' — a 'queued' row is ready.tsv's own pending work, already visible to the queue reads. */
+const TEAMMATE_RESPONDER_OPEN_JOBS: ReadonlySet<string> = new Set(['prepared', 'appending']);
+
+/**
+ * Unsettled teammate-responder receipts — the same `teammate-replies.json`
+ * store `runTeammateResponder` validates and rewrites each pass, read through
+ * the leaf receipts module so this source and the responder can never
+ * disagree about what a valid store is. A reply row still claimed, drafted
+ * or sending is an attempt the responder has not settled: 'sending' lists
+ * warn because the send outcome stays unconfirmed until chat.db reconcile
+ * proves it, while claimed/drafted list info as ordinary in-flight work —
+ * the unanswered text itself already lists under `imessage`, so these items
+ * carry the attempt state and never a second copy of the text. A job row
+ * still 'prepared' or 'appending' is a teammate work request whose RQ-DOT
+ * queue append never confirmed — 'prepared' provably never reached
+ * ready.tsv, 'appending' leaves the append outcome unknown (the responder's
+ * own recovery raises on an absent line, so a stale one can wedge every
+ * later pass) — warn for the ambiguous append, info for the pre-append
+ * receipt, `jobIds` carrying the RQ-DOT id so `--job` matches. `since` is
+ * the state's own real timestamp (the send attempt for 'sending', the
+ * claim open otherwise, the request time for jobs — never invented);
+ * `expiresAt` stays null: a receipt waits for the next responder pass or a
+ * decision, never a guessed deadline. The drafted reply body and the send
+ * receipt never reach an item.
+ */
+function teammateResponderItems(read: NonNullable<UnifiedInboxOptions['readTeammateResponder']>,
+  runsDir: string | undefined, now: () => number,
+): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let result: TeammateResponderRead;
+  try { result = read({ runsDir }); } catch { result = { state: 'unavailable', replies: [], jobs: [] }; }
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  if (result.state !== 'ok') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const nowMs = now();
+  const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
+  for (const row of result.replies) {
+    if (!TEAMMATE_RESPONDER_OPEN_REPLIES.has(row.state)) continue;
+    const sinceMs = row.state === 'sending' ? row.attemptedAt ?? row.at : row.at;
+    const phrase = row.state === 'claimed'
+      ? `reply claimed${row.claimUntil <= nowMs ? ', claim lease ended' : ''}, awaiting draft`
+      : row.state === 'drafted'
+        ? 'reply drafted, awaiting send'
+        : 'send in flight, outcome unconfirmed';
+    const reentries = row.sendAttempts !== undefined && row.sendAttempts > 0
+      ? ` · ${row.sendAttempts} stale send attempt${row.sendAttempts === 1 ? '' : 's'} re-queued` : '';
+    items.push({
+      id: `teammate-responder:reply-${row.rowid}`,
+      source: 'teammate-responder',
+      kind: 'teammate-reply',
+      severity: row.state === 'sending' ? 'warn' : 'info',
+      // A stuck send is agent work; nothing here blocks Mason.
+      blocking: false,
+      title: oneLine(`teammate reply ${row.state} · text ${row.rowid}`, TITLE_MAX),
+      detail: oneLine(`${row.senderId} · ${phrase}${reentries} · waiting ${plainAge(nowMs - sinceMs)}`, DETAIL_MAX) || null,
+      since: Number.isFinite(sinceMs) ? iso(sinceMs) : null,
+      expiresAt: null,
+      act: ['phm fleet teammate-texts', 'phm fleet teammate-latency'],
+    });
+  }
+  for (const job of result.jobs) {
+    if (!TEAMMATE_RESPONDER_OPEN_JOBS.has(job.state)) continue;
+    items.push({
+      id: `teammate-responder:job-${job.id}`,
+      source: 'teammate-responder',
+      kind: 'teammate-work',
+      severity: job.state === 'appending' ? 'warn' : 'info',
+      blocking: false,
+      title: oneLine(`teammate work ${job.id} ${job.state}`, TITLE_MAX),
+      detail: oneLine(`${job.repo} · ${job.lane} · ${job.state === 'prepared'
+        ? 'prompt recorded, queue append never ran'
+        : 'queue append outcome unknown — the row may already be queued'} · requested ${plainAge(nowMs - job.at)} ago`, DETAIL_MAX) || null,
+      since: Number.isFinite(job.at) ? iso(job.at) : null,
+      expiresAt: null,
+      jobIds: [job.id],
+      act: ['phm queue list', `phm queue dupcheck ${job.id}`],
+    });
+  }
+  return { report: { state: 'healthy', pending: items.length }, items };
 }
 
 /**
@@ -5024,16 +5148,22 @@ function conversationItems(read: NonNullable<UnifiedInboxOptions['readConversati
     if (thread.state !== 'waiting' && thread.state !== 'blocked') continue;
     const last = thread.messages[thread.messages.length - 1];
     if (last === undefined) continue;
-    if (covered.envelopes.has(last.id)) continue;
+    // The pending item a waiting thread still waits on is its unanswered
+    // ask or handoff — the request member — never the requester's own later
+    // posts, which no longer answer it; a blocked thread's pending item is
+    // its latest message, the block report itself.
+    const request = thread.waiting !== null ? waitingRequest(thread) : undefined;
+    const focus = request ?? last;
+    if (covered.envelopes.has(focus.id)) continue;
     if (thread.id.startsWith(JOB_THREAD_PREFIX) && covered.feedJobs.has(thread.id.slice(JOB_THREAD_PREFIX.length))) continue;
-    const act = ['phm agents conversations', `phm agents bus show ${last.id}`];
+    const act = ['phm agents conversations', `phm agents bus show ${focus.id}`];
     // The reply template only prints when the conversation key is itself a
     // label `agents bus post --thread` accepts; a key beyond the label bound
     // keeps the inspect acts rather than a command that cannot run.
     if (THREAD_LABEL.test(thread.id)) {
       act.push(`phm agents bus post --to <sender-label> --text "<reply>" --thread ${thread.id}`);
     }
-    const title = oneLine(thread.subject, TITLE_MAX) || `agent thread ${thread.id}`;
+    const title = oneLine(focus.subject, TITLE_MAX) || `agent thread ${thread.id}`;
     const count = `${thread.messageCount} message${thread.messageCount === 1 ? '' : 's'}`;
     const channels = thread.messages.flatMap(message => busAddressChannels(message.to));
     const topics = thread.messages.flatMap(message => busAddressTopics(message.to));
@@ -5044,10 +5174,10 @@ function conversationItems(read: NonNullable<UnifiedInboxOptions['readConversati
         kind: 'agent-thread',
         // A handoff waiting on a recipient is delegated work nobody picked up;
         // an ask is ordinary coordination. Neither blocks Mason, so never `blocking`.
-        severity: last.kind === 'handoff' ? 'warn' : 'info',
+        severity: request?.kind === 'handoff' ? 'warn' : 'info',
         blocking: false,
         title,
-        detail: cap(`from ${last.from} · waiting on ${thread.waiting.on} · ${count} · waiting ${plainAge(thread.waiting.ms)}`, DETAIL_MAX),
+        detail: cap(`from ${focus.from} · waiting on ${thread.waiting.on} · ${count} · waiting ${plainAge(thread.waiting.ms)}`, DETAIL_MAX),
         since: thread.waiting.since,
         expiresAt: null,
         ...jobIdsField(thread.jobs),
@@ -9939,6 +10069,74 @@ function cosDeliveryItems(read: NonNullable<UnifiedInboxOptions['readCosDeliveri
 
 
 /**
+ * Open Leader-office assignments — the RQ work the digital co-founder recorded
+ * in `~/.ashlr/vision/leader/office.json` that `phm leader status` reports as
+ * `priorities` and only the Leader pane and `phm leader org` showed until
+ * now: an agent checking the one pending view could not see work the office
+ * had assigned, proposed, blocked on a claim conflict or escalated to the
+ * owner. The read is `readLeaderOfficePending` — the same `openAssignments`
+ * filter `leaderStatus` applies (every status but 'done'), so the surfaces
+ * can never disagree about what is still open. An `escalated` row is the
+ * office's hard-limit verdict — secrets, money, an outside send, owner-data
+ * destruction or wording it could not clear — so it lists as warn
+ * `leader-office-escalated` blocking on the owner, the same class the
+ * needs-you hard-limit items carry; `blocked` (the RQ's claim is held by
+ * another lane) and `proposed` (recorded but never put on the bus without a
+ * standing grant) list as warn `leader-office-open`, and `assigned`/
+ * `in_progress` as info — tracked work the router already admitted. `since`
+ * is the assignment's recorded `updatedAt` — null when it does not parse,
+ * never invented; `expiresAt` stays null: an assignment carries a `due`
+ * target date, not a deadline it expires on; `jobIds` cites the row's own
+ * `rq` — the work item id `--job` already matches. A verified-absent office
+ * file is 'missing' (no assignment can exist) and an unreadable or invalid
+ * one 'unavailable' — an open assignment it may hide stays unknown, never an
+ * empty office passed off as fact. The store rows are the office's own
+ * scrubbed writes; title and detail still pass through `oneLine` like every
+ * other untrusted body. Deep links: `phm leader status`, `phm leader assign`.
+ */
+function leaderOfficeItems(read: NonNullable<UnifiedInboxOptions['readLeaderOffice']>): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let result: LeaderOfficePendingRead;
+  try { result = read(); } catch { result = { status: 'unavailable' }; }
+  if (result.status !== 'ok') {
+    return { report: { state: result.status, pending: result.status === 'missing' ? 0 : null }, items: [] };
+  }
+  const items = result.assignments.map((assignment, index): Omit<UnifiedInboxItem, 'priority'> => {
+    const escalated = assignment.status === 'escalated';
+    const rq = typeof assignment.rq === 'string' && assignment.rq !== '' ? assignment.rq : null;
+    const label = rq ?? `row-${index + 1}`;
+    const owner = typeof assignment.owner === 'string' && assignment.owner !== '' ? assignment.owner : null;
+    const lane = typeof assignment.lane === 'string' && assignment.lane.length > 0 ? assignment.lane : null;
+    const dueText = typeof assignment.due === 'string' && assignment.due !== '' ? `due ${assignment.due}` : null;
+    const summary = typeof assignment.summary === 'string' ? assignment.summary : '';
+    const since = typeof assignment.updatedAt === 'string' && Number.isFinite(Date.parse(assignment.updatedAt)) ? assignment.updatedAt : null;
+    const meta = [owner === null ? null : `owner ${owner}`, lane === null ? null : `lane ${lane}`, dueText]
+      .filter((part): part is string => part !== null).join(' · ');
+    const detail = escalated
+      ? oneLine(`needs the owner — ${summary === '' ? 'a hard-limit escalation' : summary}${dueText === null ? '' : ` · ${dueText}`}`, DETAIL_MAX)
+      : oneLine(`${meta === '' ? '' : `${meta} — `}${summary}`, DETAIL_MAX);
+    return {
+      id: `leader-office:${label}`,
+      source: 'leader-office',
+      kind: escalated ? 'leader-office-escalated' : 'leader-office-open',
+      severity: escalated || assignment.status === 'blocked' || assignment.status === 'proposed' ? 'warn' : 'info',
+      // An escalation is the office's needs-you verdict — only the owner
+      // decides it; every other open row is tracked work that blocks nothing.
+      blocking: escalated,
+      title: oneLine(escalated ? `Leader escalation ${label}` : `Leader assignment ${label} (${assignment.status})`, TITLE_MAX),
+      detail: detail === '' ? null : detail,
+      since,
+      expiresAt: null,
+      ...jobIdsField(rq === null ? [] : [rq]),
+      act: escalated
+        ? ['phm leader status --json']
+        : ['phm leader status --json',
+          ...(rq === null || owner === null ? [] : [`phm leader assign --rq ${rq} --owner ${owner} --summary "<work summary>" --status <status> --json`])],
+    };
+  });
+  return { report: { state: 'healthy', pending: items.length }, items };
+}
+
+/**
  * One read-only pass over every pending comms source. Never throws; a failed
  * source reports its state and the rest still list.
  */
@@ -9949,6 +10147,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const teammateTasks = teammateTaskItems(options.readTeammateTasks ?? readTeammateTaskLedger, options.runsDir, now);
   const teammates = teammateItems(options.readTexts ?? readTeammateTexts, options.runsDir, now, teammateTasks.coveredResultRowids);
   const patchTransfers = patchTransferItems(options.readPatchReceipts ?? readPatchReceipts, options.runsDir, now);
+  const teammateResponder = teammateResponderItems(options.readTeammateResponder ?? readTeammateResponderReceipts, options.runsDir, now);
   const ownerThread = ownerThreadItems(options.readOwnerAwaiting ?? readOwnerAwaitingReplies, options.runsDir);
   const ownerDelivery = ownerDeliveryItems(options.readOwnerUndelivered ?? readOwnerUndeliveredReplies, options.runsDir);
   const ownerReply = await ownerReplyItems(options.readOwnerReply ?? ((o) => readOwnerReplyLedger(o.runsDir)), options.runsDir);
@@ -10023,6 +10222,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const holds = holdItems(options.readHolds ?? readHolds);
   const busMirror = await busMirrorItems(options.readBusMirrorLag ?? readBusMirrorLag, options);
   const orchestration = await orchestrationItems(options.readOrchestration ?? readOrchestrationSource, options);
+  const leaderOffice = leaderOfficeItems(options.readLeaderOffice ?? readLeaderOfficePending);
 
   const sources: UnifiedInbox['sources'] = {
     'needs-you': needs.report,
@@ -10030,6 +10230,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     imessage: teammates.report,
     'teammate-tasks': teammateTasks.report,
     'imessage-patches': patchTransfers.report,
+    'teammate-responder': teammateResponder.report,
     'owner-thread': ownerThread.report,
     'owner-delivery': ownerDelivery.report,
     'owner-reply': ownerReply.report,
@@ -10096,8 +10297,9 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'work-claims': workClaims.report,
     'bus-mirror': busMirror.report,
     orchestration: orchestration.report,
+    'leader-office': leaderOffice.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };
