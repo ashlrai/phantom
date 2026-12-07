@@ -5,7 +5,7 @@ import { compareReleaseVersions, isVersionCap, versionFromCaps, type DriftStatus
 import { joinHintCommand } from './commands.js';
 import { localLaneCaps, localLaneNodeState } from './local-model-caps.js';
 import { NODE_PROVIDERS, signedOutProviderCaps, type NodeProvider } from './provider-binary.js';
-import { actionableClaim, nodeCanAcceptWork, openJobsForNode } from './router.js';
+import { actionableClaim, fencedJobsForNode, nodeCanAcceptWork, openJobsForNode } from './router.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
 import type { ProviderProbe } from './worker.js';
 
@@ -237,6 +237,16 @@ export interface ContributorLocalNode {
    *  decide which job a pull takes, and the count does not depend on this
    *  node's own liveness. */
   openJobs: number;
+  /** The fenced complement of `openJobs`: routable jobs in the node's owner
+   *  scopes that carry at least one cap, auth or decline fence — the same
+   *  `{ jobs, caps, auth, declined, capsNeeded }` breakdown `phm node
+   *  status`'s `fenced` field and an empty `pull` report. Present only when
+   *  at least one job is fenced, so an absent field reads "no fenced work" —
+   *  the standalone registry always computes the count, so a zero is a
+   *  verified empty, never unmeasured. `openJobs: 0` beside this field names
+   *  work waiting behind a fence the node does not satisfy; `openJobs: 0`
+   *  without it reads an empty queue. */
+  fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[] };
   /** Jobs this node is actively working: live claims the router's own
    *  actionable-claim rule still honors — unexpired, under the live leader
    *  epoch, on a live session of this node — the same count `phm node
@@ -385,6 +395,7 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
     // (contributorNodeDrift) and a --json consumer need, read off the raw
     // caps before that filter drops it.
     const phmVersion = versionFromCaps(n.caps ?? []);
+    const fenced = fencedJobsForNode(state, n);
     return {
       nodeId: n.nodeId,
       owners: [...(n.owners ?? [])],
@@ -393,6 +404,11 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
       sessionLive,
       routingLive,
       openJobs: openJobsForNode(state, n),
+      // The fenced complement rides beside openJobs under the same
+      // standalone-registry rule: the record's own scopes, no caller filter —
+      // present only when work actually waits behind a fence, so an absent
+      // field reads a verified empty rather than an unmeasured zero.
+      ...(fenced.jobs > 0 ? { fenced } : {}),
       running: runningByNode.get(n.nodeId) ?? 0,
       ...(n.usage === undefined ? {} : { usage: n.usage }),
       ...(phmVersion === null ? {} : { phmVersion }),

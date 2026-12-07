@@ -183,6 +183,49 @@ describe('phm node contributor status reads the local registry', () => {
     }]);
   });
 
+  it('reports the fenced complement beside openJobs: cap, auth and decline fences with the caps they need', async () => {
+    const nodes = new DriveNodes(new LocalNodesStore(nodesDir()));
+    // gh is advertised but gh auth was never reported ok, so a gh job fences
+    // on auth alone; codex is a cap the node never advertised.
+    const session = nodes.join('mini-8gb', { owners: ['mason'], caps: ['build', 'gh'] });
+    expect(session).not.toBeNull();
+    const beat = nodes.heartbeat(session!, {});
+    nodes.enqueue('plain-job', { owner: 'mason' });
+    nodes.enqueue('codex-job', { owner: 'mason', requires: ['codex'] });
+    nodes.enqueue('gh-job', { owner: 'mason', requires: ['gh'] });
+    nodes.enqueue('declined-job', { owner: 'mason' });
+    // Claim then release declined-job unrun: the session's decline fences it
+    // for this node while it stays routable for everyone else — the same
+    // verdicts beat, pull and `phm node status` report.
+    const claim = nodes.claim(beat!.leader!, session!, 'declined-job');
+    expect(claim).not.toBeNull();
+    expect(nodes.release(claim!, true)).toBe(true);
+    const { out } = await statusJson();
+    // openJobs counts only the unfenced plain job; fenced names the three
+    // jobs this node cannot take — codex on caps, gh on auth (the cap is
+    // advertised), declined-job on the session's own decline — and capsNeeded
+    // is the union a --caps rejoin could advertise.
+    expect(out['localNodes']).toEqual([expect.objectContaining({
+      nodeId: 'mini-8gb', openJobs: 1, running: 0,
+      fenced: { jobs: 3, caps: 1, auth: 1, declined: 1, capsNeeded: ['codex'] },
+    })]);
+  });
+
+  it('omits fenced on a localNodes row when no job waits behind a fence', async () => {
+    const nodes = new DriveNodes(new LocalNodesStore(nodesDir()));
+    const session = nodes.join('mini-8gb', { owners: ['mason'], caps: ['build'] });
+    expect(session).not.toBeNull();
+    // An unfenced job and an empty queue both read fenced-absent: the
+    // standalone registry always computes the count, so absence is a
+    // verified empty, never an unmeasured zero.
+    nodes.enqueue('plain-job', { owner: 'mason' });
+    const { out } = await statusJson();
+    expect(out['localNodes']).toEqual([expect.objectContaining({
+      nodeId: 'mini-8gb', openJobs: 1,
+    })]);
+    expect((out['localNodes'] as Record<string, unknown>[])[0]).not.toHaveProperty('fenced');
+  });
+
   it('projects the self-reported heartbeat usage a node last beat with, absent when never reported', async () => {
     const nodes = new DriveNodes(new LocalNodesStore(nodesDir()));
     const loaded = nodes.join('busy-box', { owners: ['mason'], caps: ['build'] });
