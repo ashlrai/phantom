@@ -1,12 +1,14 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   appendReleaseLiveObservation, planReleaseAnnouncement, readLiveRelease, readLiveReleaseObservation,
-  releaseLiveObservationsPath, RELEASE_OBSERVATION_HEARTBEAT_MS, runReleaseAnnouncement,
-  type LiveReleaseObservation, type ObservedRelease,
+  releaseAnnounceJournalPath, releaseLiveObservationsPath, RELEASE_ANNOUNCE_JOURNAL_MAX_BYTES,
+  RELEASE_OBSERVATION_HEARTBEAT_MS, runReleaseAnnouncement,
+  type LiveReleaseObservation, type ObservedRelease, type ReleaseAnnounceDeps,
 } from '../src/core/fleet/release-live-announce.js';
+import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from '../src/core/fleet/local-store-lock.js';
 import type { MilestoneObservation, ReleaseRunner } from '../src/core/fleet/release-live-notice.js';
 
 let dir: string;
@@ -186,5 +188,98 @@ describe('appendReleaseLiveObservation', () => {
     writeFileSync(journalPath(), '{"v":1,"at":"2026-11-30T00:00:00Z","rep', { mode: 0o600 });
     expect(appendReleaseLiveObservation(dir, dark, new Date('2026-11-30T01:00:00Z'))).toBe(true);
     expect(lines()).toHaveLength(2);
+  });
+});
+
+describe('runReleaseAnnouncement pass journal', () => {
+  const journalPath = () => releaseAnnounceJournalPath(dir);
+  const journalRows = (): Array<Record<string, unknown>> =>
+    readFileSync(journalPath(), 'utf8').split('\n').filter(line => line.trim() !== '').map(line => JSON.parse(line) as Record<string, unknown>);
+  const deps = (over: Partial<ReleaseAnnounceDeps> = {}): ReleaseAnnounceDeps => ({
+    stateDir: dir,
+    readRelease: async () => ({ version: '3.30.33', live: true }),
+    readInstalled: () => '3.30.32',
+    post: () => {},
+    ...over,
+  });
+
+  it('appends one ok row per pass and never stores the message text', async () => {
+    const posted: string[] = [];
+    await runReleaseAnnouncement(deps({ post: text => { posted.push(text); } }));
+    await runReleaseAnnouncement(deps({ post: text => { posted.push(text); } }));
+    const rows = journalRows();
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      v: 1, outcome: 'ok', stage: 'write',
+      release: { version: '3.30.33', live: true, detail: null },
+      installed: '3.30.32', announced: '3.30.33', installedAnnounced: null, posted: 1,
+    });
+    expect(rows[1]).toMatchObject({ outcome: 'ok', posted: 0, announced: '3.30.33' });
+    expect(posted).toHaveLength(1);
+    expect(readFileSync(journalPath(), 'utf8')).not.toContain('update feed is live');
+  });
+
+  it('journals release:null when the read returns nothing', async () => {
+    await runReleaseAnnouncement(deps({ readRelease: async () => null }));
+    expect(journalRows()[0]).toMatchObject({ outcome: 'ok', release: null, posted: 0 });
+  });
+
+  it('scrubs a token-shaped version before it reaches the journal', async () => {
+    const token = 'ghp_FAKEFAKEFAKEFAKE';
+    await runReleaseAnnouncement(deps({ readRelease: async () => ({ version: token, live: false }) }));
+    const text = readFileSync(journalPath(), 'utf8');
+    expect(text).not.toContain(token);
+    expect(text).toContain('[REDACTED]');
+  });
+
+  it('journals a locked row and still returns skipped', async () => {
+    const held = acquireLocalStoreLockWithOutcome(join(dir, 'release-announce.json.lock'));
+    expect(held.state).toBe('acquired');
+    try {
+      const result = await runReleaseAnnouncement(deps());
+      expect(result).toEqual({ posted: [], skipped: 'locked' });
+    } finally {
+      if (held.state === 'acquired') releaseLocalStoreLock(held.lock);
+    }
+    expect(journalRows()[0]).toMatchObject({
+      outcome: 'locked', stage: 'lock', release: { version: '3.30.33', live: true },
+    });
+  });
+
+  it('journals the dying stage and rethrows without storing the error text', async () => {
+    const token = 'ghp_FAKEFAKEFAKEFAKE';
+    await expect(runReleaseAnnouncement(deps({
+      post: () => { throw new Error(`thread down ${token}`); },
+    }))).rejects.toThrow('thread down');
+    await expect(runReleaseAnnouncement(deps({
+      readRelease: async () => { throw new Error('github down'); },
+    }))).rejects.toThrow('github down');
+    const rows = journalRows();
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ outcome: 'error', stage: 'post', release: { version: '3.30.33', live: true } });
+    expect(rows[1]).toMatchObject({ outcome: 'error', stage: 'read' });
+    expect('release' in rows[1]!).toBe(false);
+    expect(readFileSync(journalPath(), 'utf8')).not.toContain(token);
+  });
+
+  it('a journal failure never fails the announcement', async () => {
+    mkdirSync(journalPath());
+    const posted: string[] = [];
+    const result = await runReleaseAnnouncement(deps({ post: text => { posted.push(text); } }));
+    expect(result.skipped).toBeNull();
+    expect(posted).toHaveLength(1);
+  });
+
+  it('compacts the journal to its newest whole rows past the byte cap', async () => {
+    const line = '{"v":1,"at":"2026-01-01T00:00:00.000Z","outcome":"ok","stage":"write","release":null}\n';
+    const count = Math.ceil((RELEASE_ANNOUNCE_JOURNAL_MAX_BYTES + 64 * 1024) / Buffer.byteLength(line));
+    writeFileSync(journalPath(), line.repeat(count));
+    await runReleaseAnnouncement(deps());
+    const text = readFileSync(journalPath(), 'utf8');
+    expect(Buffer.byteLength(text)).toBeLessThan(RELEASE_ANNOUNCE_JOURNAL_MAX_BYTES);
+    const lines = text.split('\n').filter(entry => entry.trim() !== '');
+    const last = JSON.parse(lines[lines.length - 1]!) as Record<string, unknown>;
+    expect(last).toMatchObject({ v: 1, outcome: 'ok', release: { version: '3.30.33', live: true } });
+    for (const kept of lines.slice(-3)) expect(() => JSON.parse(kept)).not.toThrow();
   });
 });
