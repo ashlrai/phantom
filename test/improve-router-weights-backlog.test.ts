@@ -190,6 +190,11 @@ describe('routerWeightBacklogItems', () => {
     expect(up!.prompt).toContain('session_pool_completed=1');
     expect(up!.prompt).toContain('session_pool_verdicts=completed:1');
     expect(up!.prompt).toContain('unresolved=5');
+    // The report's fleet-wide tallies ride every item too: usage_missing
+    // capture-gap reasons and the repo labels across every folded
+    // outcome (known, unknown and unclassified alike).
+    expect(up!.prompt).toContain('usage coverage: missing=devin-sessions-missing:20');
+    expect(up!.prompt).toContain('repo mix: ashlrai/phantom:20');
     // Every side ledger is absent in this hermetic run: their tallies
     // are withheld and the coverage clause names each unread ledger, so
     // an absent group never reads as "none recorded".
@@ -203,6 +208,24 @@ describe('routerWeightBacklogItems', () => {
     expect(up!.prompt).toContain('merge-events ledger is missing');
     expect(up!.prompt).toContain('cross-review ledger is missing');
     expect(up!.prompt).toContain('work-market ledger is missing');
+    // The coverage clause names every degraded ledger the report does —
+    // the review-signal ledger whose withheld review_loads tally
+    // previously went unnamed, plus eval, spend, revert, reward and
+    // launch-cost coverage an absent figure could be mistaken for
+    // "none recorded" without.
+    for (const degraded of [
+      'lane-scores eval projection is missing',
+      'api-spend ledger is missing',
+      'revert-outcomes ledger is missing',
+      'reward-signals ledger is missing',
+      'launch-cost ledger is missing',
+      'review-signals ledger is missing',
+    ]) {
+      expect(up!.prompt).toContain(degraded);
+    }
+    // authorityEvidence:[] is caller-asserted complete evidence — the
+    // authority join reads 'read', so no authority clause appears.
+    expect(up!.prompt).not.toContain('authority-recorded reverts');
   });
 
   it('quotes the market\'s lane-level routing intent inside the unknown-cohort resolution', async () => {
@@ -240,6 +263,46 @@ describe('routerWeightBacklogItems', () => {
     expect(up!.prompt).toContain('market_preferred=beta:2,codex:1,devin:1');
     expect(up!.prompt).toContain('market_overrides=2(resource_fit:1,unknown_preference:1)');
     expect(up!.prompt).toContain('market_reasons=preferred_lane:3,no_runnable_lane:1');
+  });
+
+  it('names each degraded ledger in the coverage clause and clears it when that ledger reads', async () => {
+    const dir = await runsDir('runs-coverage', mergedRows(20, 'codex', 'judgment'));
+    const items = await routerWeightBacklogItems(opts(dir));
+    const up = items.find((i) => i.prompt.includes("'judgment'"))!;
+    expect(up).toBeDefined();
+    // Every side ledger is absent in this hermetic run: the coverage
+    // clause names each degraded ledger — including the review-signal
+    // ledger whose withheld review_loads tally previously went
+    // unnamed — so an absent figure never reads as "none recorded".
+    for (const degraded of [
+      'lane-scores eval projection is missing',
+      'api-spend ledger is missing',
+      'work-market ledger is missing',
+      'empty-tags ledger is missing',
+      'merge-events ledger is missing',
+      'revert-outcomes ledger is missing',
+      'reward-signals ledger is missing',
+      'launch-cost ledger is missing',
+      'cross-review ledger is missing',
+      'review-signals ledger is missing',
+    ]) {
+      expect(up!.prompt).toContain(degraded);
+    }
+    // An existing-but-empty review-signals ledger flips its state to
+    // 'read': the coverage clause stops naming it while the withheld
+    // review_loads tally stays gated on recorded observations — the
+    // same null-gating the report applies.
+    await mkdir(join(ashlar(), 'devin'), { recursive: true });
+    await writeFile(join(ashlar(), 'devin', 'review-signals.jsonl'), '');
+    const reread = await routerWeightBacklogItems(opts(dir));
+    const again = reread.find((i) => i.prompt.includes("'judgment'"))!;
+    expect(again).toBeDefined();
+    expect(again!.prompt).not.toContain('review-signals ledger is missing');
+    expect(again!.prompt).not.toContain('review_load joins cover only the newest bytes');
+    expect(again!.prompt).not.toContain('review_loads=');
+    // The other degraded ledgers are still named.
+    expect(again!.prompt).toContain('api-spend ledger is missing');
+    expect(again!.prompt).toContain('cross-review ledger is missing');
   });
 
   it('emits nothing below the materiality bar or for another repository', async () => {

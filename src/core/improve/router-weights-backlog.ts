@@ -35,9 +35,14 @@
  * throttles, merge-queue friction, node and recovery provenance, repo
  * mix) plus the set-level unknown-cohort resolution — how the
  * merged:null remainder splits into the fleet's recorded explanations
- * and the genuinely unresolved share. Side-ledger tallies are quoted
- * only when that ledger read, matching the report's own null-gating;
- * degraded ledgers are named in the coverage clause so an absent tally
+ * and the genuinely unresolved share — and the report's fleet-wide
+ * usage-capture (`usage_missing`/`usage_source`) and repo tallies over
+ * every folded outcome. Side-ledger tallies are quoted only when that
+ * ledger read, matching the report's own null-gating; every degraded
+ * ledger the report names — eval, api-spend, market, empty-tags,
+ * merge-events, revert-outcomes, authority, reward-signals,
+ * launch-cost, cross-review and review-signals, degraded state or cut
+ * tail alike — is named in the coverage clause so an absent tally
  * reads as "unread", never as "none recorded".
  *
  * Honesty rules, same as every other backlog source:
@@ -382,6 +387,32 @@ function resolutionText(set: RouterWeightProposalSet, read: RouterOutcomeRead): 
   return `unknown resolution: ${parts.join(' ')}`;
 }
 
+/**
+ * The fold's fleet-wide usage-capture and repo tallies — the report's
+ * `usage coverage:`/`repo mix:` lines. Both cover every folded outcome,
+ * known, unknown and unclassified alike, since usage capture and repo
+ * identity are not merge evidence: `usage_missing` tallies the finish
+ * rows' recorded capture-gap reasons (where usage telemetry is actually
+ * broken) and `usage_sources` the measurement paths that supplied the
+ * figures, while `repos` tallies the repo labels across the whole
+ * retained window — the fleet context a per-group repo mix reads
+ * against. Jobs-ledger rows only, so the tallies are real whenever the
+ * jobs read succeeded; an empty tally means no outcome carried the
+ * field, never a guessed zero, and the clause is omitted entirely when
+ * nothing was recorded.
+ */
+function fleetTalliesText(set: RouterWeightProposalSet): string {
+  const parts: string[] = [];
+  const missing = tallyText(set.usage_missing, (r) => r.usage_missing);
+  const sources = tallyText(set.usage_sources, (r) => r.usage_source);
+  if (missing !== '' || sources !== '') {
+    parts.push(`usage coverage:${missing === '' ? '' : ` missing=${missing}`}${sources === '' ? '' : ` sources=${sources}`}`);
+  }
+  const repos = tallyText(set.repos, (r) => r.repo);
+  if (repos !== '') parts.push(`repo mix: ${repos}`);
+  return parts.length === 0 ? '' : ` Fleet-wide tallies over every folded outcome: ${parts.join('; ')}.`;
+}
+
 const NO_CHANGE = 'If the window has rolled forward, the deviation traces to work-class misclassification or lane placement already fixed, or the cause is owner-side — report no-change and name the evidence.';
 
 /** Per-direction hunt text: what a positive or negative held-merge deviation can mean. */
@@ -391,25 +422,72 @@ function huntText(proposal: RouterWeightProposal): string {
     : 'whether the lane under-merges on this work class — provider walls, quota posture, work-class mismatch, or the merge-queue and review friction the evidence signals record — or the cohort is polluted by jobs whose class join came from a stale market decision';
 }
 
+/**
+ * Every degraded ledger the report's coverage section names, in its
+ * own order — a side-ledger tally the resolution line withholds, a
+ * per-group evidence signal the fold could not join, or a verdict
+ * input (revert coverage) that leaves the proposal itself on partial
+ * evidence. Each clause names the ledger's recorded state or cut tail
+ * so an absent figure reads as "unread" or "newest bytes only", never
+ * as "none recorded" — the report's own coverage rule, extended to
+ * every join the prompt's evidence can rest on.
+ */
 function coverageText(read: RouterOutcomeRead): string {
   const parts: string[] = [];
   if (read.truncated) parts.push('the jobs-ledger read is a bounded newest-bytes tail, so these counts are a lower bound — older outcomes may exist beyond the retained window');
+  if (read.eval_state !== 'healthy') {
+    parts.push(`the lane-scores eval projection is ${read.eval_state}, so passk evidence is unrecorded`);
+  }
+  if (read.spend_state !== 'read') {
+    parts.push(`the api-spend ledger is ${read.spend_state}, so spend-derived cost_usd evidence is unrecorded`);
+  } else if (read.spend_truncated) {
+    parts.push('the api-spend read is a bounded newest-bytes tail, so spend-derived costs are withheld — earlier calls may be missing');
+  }
   if (read.market_state !== 'read') {
     parts.push(`the work-market ledger is ${read.market_state}, so work_class groups reflect only jobs-ledger work_class fields — market-joined classes are missing, not zero`);
   } else if (read.market_truncated) {
     parts.push('the work-market read is a bounded newest-bytes tail, so work_class joins cover only the newest decisions');
   }
-  // The resolution line withholds a side-ledger tally when that ledger
-  // did not read; name each degraded ledger so the omission reads as
-  // "unread", never as "none recorded" — the report's own coverage rule.
   if (read.empty_tag_state !== 'read') {
     parts.push(`the empty-tags ledger is ${read.empty_tag_state}, so empty-tag tallies are unrecorded`);
+  } else if (read.empty_tag_truncated) {
+    parts.push('the empty-tags read is a bounded newest-bytes tail, so empty-tag joins cover only the newest bytes');
   }
   if (read.merge_events_state !== 'read') {
     parts.push(`the merge-events ledger is ${read.merge_events_state}, so merge-queue tallies are unrecorded`);
+  } else if (read.merge_events_truncated) {
+    parts.push('the merge-events read is a bounded newest-bytes tail, so merge-queue joins cover only the newest bytes');
+  }
+  // Revert coverage decides whether a recorded merge counts as held:
+  // a degraded revert join lets reverted merges read as held, so the
+  // proposal's own numerator rests on partial evidence — name it.
+  if (read.revert_ledger_state !== 'read') {
+    parts.push(`the revert-outcomes ledger is ${read.revert_ledger_state}, so scan-detected reverts are unjoined — a reverted merge can read as held`);
+  }
+  if (read.authority_state === 'broken') {
+    parts.push('the authority ledger chain is broken, so revert joins cover only the verified prefix — post-break reverts stay invisible');
+  } else if (read.authority_state !== 'read') {
+    parts.push(`the authority ledger is ${read.authority_state}, so authority-recorded reverts are unjoined`);
+  }
+  if (read.reward_state !== 'read') {
+    parts.push(`the reward-signals ledger is ${read.reward_state}, so reward-signal evidence is unjoined`);
+  } else if (read.reward_truncated) {
+    parts.push('the reward-signals read is a bounded newest-bytes tail, so reward-signal joins cover only the newest bytes');
+  }
+  if (read.launch_cost_state !== 'read') {
+    parts.push(`the launch-cost ledger is ${read.launch_cost_state}, so launch resource evidence is unrecorded`);
+  } else if (read.launch_cost_truncated) {
+    parts.push('the launch-cost read is a bounded newest-bytes tail, so launch_cost joins cover only the newest bytes');
   }
   if (read.cross_review_state !== 'read') {
     parts.push(`the cross-review ledger is ${read.cross_review_state}, so cross-review tallies are unrecorded`);
+  } else if (read.cross_review_truncated) {
+    parts.push('the cross-review read is a bounded newest-bytes tail, so cross_review joins cover only the newest bytes');
+  }
+  if (read.review_signal_state !== 'read') {
+    parts.push(`the review-signals ledger is ${read.review_signal_state}, so review-load tallies are unrecorded`);
+  } else if (read.review_signal_truncated) {
+    parts.push('the review-signals read is a bounded newest-bytes tail, so review_load joins cover only the newest bytes');
   }
   return parts.length === 0 ? '' : ` Coverage: ${parts.join('; ')}.`;
 }
@@ -420,7 +498,7 @@ function routerWeightsPrompt(proposal: RouterWeightProposal, read: RouterOutcome
   return [
     `Phantom's outcome fold proposes a router weight for work_class '${proposal.work_class}' on lane '${proposal.lane}': the group's held-merge rate moved the assumed ${proposal.baseline_weight} baseline to ${proposal.proposed_weight} (shift ${proposal.shift > 0 ? '+' : ''}${proposal.shift}) over ${proposal.known_n} known outcomes${reverted} — the self-improvement work this backlog exists for.`,
     '',
-    `Each proposal is the fold's own verdict that this (work_class, lane) group's recorded held-merge rate departs from neutral over the retained outcome window. Every baseline is the fold's assumed 0.5 — no weights.json or weight consumer exists in the tree today, so 'proposed' records the departure, not a stored weight that should move.${evidence === '' ? '' : ` Recorded evidence on the same cohort: ${evidence}.`} ${resolutionText(set, read)}${coverageText(read)}`,
+    `Each proposal is the fold's own verdict that this (work_class, lane) group's recorded held-merge rate departs from neutral over the retained outcome window. Every baseline is the fold's assumed 0.5 — no weights.json or weight consumer exists in the tree today, so 'proposed' records the departure, not a stored weight that should move.${evidence === '' ? '' : ` Recorded evidence on the same cohort: ${evidence}.`} ${resolutionText(set, read)}${fleetTalliesText(set)}${coverageText(read)}`,
     '',
     `Reproduce the fold read-only with \`phm fleet router-weights --json\` (or --runs-dir <dir>): it folds metrics/jobs.jsonl outcomes per (work_class, lane) — the lane the job actually ran on, the class from its newest work-market route_decision row or an explicit jobs-row field — joined with api-spend costs, merge-events queue history, cross-review verdicts, launch-cost, empty-tag and reward-signal evidence under the same bounded tails. Groups below the evidence floor are refused and keep their baseline; merged:null outcomes count as unknown, never as failures.`,
     '',
