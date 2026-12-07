@@ -614,6 +614,26 @@ jobs:
             node_modules/.cache/phantom-web.tsbuildinfo
           key: master-typecheck-v3-${{ runner.os }}-${{ steps.compiler_inputs.outputs.hash }}-${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           restore-keys: master-typecheck-v3-${{ runner.os }}-${{ steps.compiler_inputs.outputs.hash }}-master-
+      # Overlap the affected tests with the type check (RQ-CI-MQ-WALL-1). The
+      # two were serial, so the job paid type check plus tests. The tests start
+      # here at normal priority and the type check below runs niced, so the
+      # 5000 ms test timeouts keep a full share of the 4 vCPUs. The tests are
+      # still verified, still fail the job, and their log and receipt are
+      # handled in "Run affected tests" after the type check.
+      - name: Start affected tests (overlaps the type check)
+        if: steps.select.outputs.mode != 'docs'
+        env:
+          TESTS_HASH: ${{ steps.inputs.outputs.hash }}
+        run: |
+          dir="$RUNNER_TEMP/fast-tests"
+          rm -rf "$dir"
+          mkdir -p "$dir"
+          if node .github/scripts/ci-green-reuse.mjs verify --job fast-tests --hash "$TESTS_HASH" --receipt "$RUNNER_TEMP/ci-green/fast-tests.json"; then
+            echo reused > "$dir/mode"
+          else
+            echo run > "$dir/mode"
+            FAST_TESTS_DIR="$dir" setsid nohup bash -c 'node .github/scripts/ci-fast-run.mjs > "$FAST_TESTS_DIR/log" 2>&1; echo "$?" > "$FAST_TESTS_DIR/rc.tmp"; mv "$FAST_TESTS_DIR/rc.tmp" "$FAST_TESTS_DIR/rc"' < /dev/null > /dev/null 2>&1 &
+          fi
       - name: Core no-emit type check
         # Keep this step name stable for release evidence consumers.
         # Both receipts must match or the real check runs. One matching
@@ -633,26 +653,26 @@ jobs:
             case "$PROJECTS" in
               web)
                 if node .github/scripts/ci-green-reuse.mjs verify --job typecheck-backend --hash "$BACKEND_HASH" --receipt "$RUNNER_TEMP/ci-green/typecheck-backend.json"; then
-                  npm run typecheck:web
+                  nice -n 10 npm run typecheck:web
                   node .github/scripts/ci-green-reuse.mjs write --job typecheck-web --hash "$WEB_HASH" --receipt "$RUNNER_TEMP/ci-green/typecheck-web.json"
                 else
-                  npm run typecheck
+                  nice -n 10 npm run typecheck
                   node .github/scripts/ci-green-reuse.mjs write --job typecheck-backend --hash "$BACKEND_HASH" --receipt "$RUNNER_TEMP/ci-green/typecheck-backend.json"
                   node .github/scripts/ci-green-reuse.mjs write --job typecheck-web --hash "$WEB_HASH" --receipt "$RUNNER_TEMP/ci-green/typecheck-web.json"
                 fi
                 ;;
               backend)
                 if node .github/scripts/ci-green-reuse.mjs verify --job typecheck-web --hash "$WEB_HASH" --receipt "$RUNNER_TEMP/ci-green/typecheck-web.json"; then
-                  npx --no-install tsgo --noEmit
+                  nice -n 10 npx --no-install tsgo --noEmit
                   node .github/scripts/ci-green-reuse.mjs write --job typecheck-backend --hash "$BACKEND_HASH" --receipt "$RUNNER_TEMP/ci-green/typecheck-backend.json"
                 else
-                  npm run typecheck
+                  nice -n 10 npm run typecheck
                   node .github/scripts/ci-green-reuse.mjs write --job typecheck-backend --hash "$BACKEND_HASH" --receipt "$RUNNER_TEMP/ci-green/typecheck-backend.json"
                   node .github/scripts/ci-green-reuse.mjs write --job typecheck-web --hash "$WEB_HASH" --receipt "$RUNNER_TEMP/ci-green/typecheck-web.json"
                 fi
                 ;;
               *)
-                npm run typecheck
+                nice -n 10 npm run typecheck
                 node .github/scripts/ci-green-reuse.mjs write --job typecheck-backend --hash "$BACKEND_HASH" --receipt "$RUNNER_TEMP/ci-green/typecheck-backend.json"
                 node .github/scripts/ci-green-reuse.mjs write --job typecheck-web --hash "$WEB_HASH" --receipt "$RUNNER_TEMP/ci-green/typecheck-web.json"
                 ;;
@@ -665,13 +685,22 @@ jobs:
           TESTS_HASH: ${{ steps.inputs.outputs.hash }}
         run: |
           started=$SECONDS
-          if node .github/scripts/ci-green-reuse.mjs verify --job fast-tests --hash "$TESTS_HASH" --receipt "$RUNNER_TEMP/ci-green/fast-tests.json"; then
+          dir="$RUNNER_TEMP/fast-tests"
+          test -s "$dir/mode"
+          if [ "$(cat "$dir/mode")" = reused ]; then
             echo "reused a prior green affected-test result"
           else
-            node .github/scripts/ci-fast-run.mjs
+            # The job timeout bounds this wait.
+            while [ ! -f "$dir/rc" ]; do sleep 1; done
+            cat "$dir/log"
+            rc="$(cat "$dir/rc")"
+            if [ "$rc" != 0 ]; then
+              echo "affected tests exited $rc" >&2
+              exit 1
+            fi
             node .github/scripts/ci-green-reuse.mjs write --job fast-tests --hash "$TESTS_HASH" --receipt "$RUNNER_TEMP/ci-green/fast-tests.json"
           fi
-          echo "Affected tests: $((SECONDS - started))s" >> "$GITHUB_STEP_SUMMARY"
+          echo "Affected tests (waited after the overlapped type check): $((SECONDS - started))s" >> "$GITHUB_STEP_SUMMARY"
       - name: Save backend typecheck receipt
         if: success() && steps.backend_reuse.outputs.reuse != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         continue-on-error: true

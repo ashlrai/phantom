@@ -23,6 +23,7 @@ import type { AshlrConfig } from '../src/core/types.js';
 import type { VerseEngineHandle } from '../src/core/verse/session-engine.js';
 import type { VerseSession } from '../src/core/verse/types.js';
 import { resetTerminalActivityForTest, needsYouItems } from '../src/core/verse/terminal-activity.js';
+import { agentHookNodeScript } from '../src/core/verse/terminal-agent-hooks.js';
 import { createTerminalManager, setTerminalManagerForTest, type PtyExit, type PtyHandle, type PtySpawnOptions, type TerminalManager } from '../src/core/verse/terminal.js';
 import { setTerminalApiDepsForTest } from '../src/core/verse/terminal-api.js';
 import { invalidateVerseSeatCache, resetVerseEngine } from '../src/core/verse/verse-api.js';
@@ -82,9 +83,16 @@ function request(port: number, method: string, urlPath: string, headers: Record<
   });
 }
 
+const WINDOWS = process.platform === 'win32';
+/** installAgentHooks writes a Node hook on Windows (no /bin/sh there) and a POSIX shell hook elsewhere. */
+const HOOK_FILE = WINDOWS ? 'hook.mjs' : 'hook.sh';
+
 function runHook(script: string, args: string[], stdin: string): Promise<{ code: number | null; stdout: string }> {
   return new Promise((resolve) => {
-    const child = execFile('/bin/sh', [script, ...args], { timeout: 10_000, env: { PATH: '/usr/bin:/bin' } }, (error, stdout) => {
+    const [cmd, opts] = WINDOWS
+      ? [process.execPath, { timeout: 10_000 }]
+      : ['/bin/sh', { timeout: 10_000, env: { PATH: '/usr/bin:/bin' } }];
+    const child = execFile(cmd, [script, ...args], opts, (error, stdout) => {
       resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, stdout });
     });
     child.stdin?.end(stdin);
@@ -126,7 +134,7 @@ function sessionAt(id: string, projectPath: string): VerseSession {
 
 describe('terminal 3.15 agents, fixes and launch configurations through the real server', () => {
   let tmpHome: string;
-  let prev: { HOME?: string; TMPDIR?: string };
+  let prev: { HOME?: string; TMPDIR?: string; TEMP?: string; TMP?: string };
   let project: string;
   let handles: Array<{ close(): Promise<void> }> = [];
   let fake: ReturnType<typeof fakeSpawner>;
@@ -136,11 +144,15 @@ describe('terminal 3.15 agents, fixes and launch configurations through the real
 
   beforeEach(() => {
     tmpHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ashlr-agents-315-home-')));
-    prev = { HOME: process.env.HOME, TMPDIR: process.env.TMPDIR };
+    prev = { HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP };
     process.env.HOME = tmpHome;
     // The hook files go under the per-user temp dir: keep them inside this test's home.
-    process.env.TMPDIR = path.join(tmpHome, 'tmp');
-    fs.mkdirSync(process.env.TMPDIR, { mode: 0o700 });
+    // os.tmpdir() reads TMPDIR on POSIX and TEMP/TMP on Windows.
+    const tmp = path.join(tmpHome, 'tmp');
+    process.env.TMPDIR = tmp;
+    process.env.TEMP = tmp;
+    process.env.TMP = tmp;
+    fs.mkdirSync(tmp, { mode: 0o700 });
     project = path.join(tmpHome, 'proj');
     fs.mkdirSync(path.join(project, 'web'), { recursive: true });
     resetVerseEngine(engineWith([sessionAt('s-1', project)]));
@@ -210,13 +222,14 @@ describe('terminal 3.15 agents, fixes and launch configurations through the real
     pty.emit('% ');
     await tick(100);
     const typed = pty.written.join('');
-    const settings = /^claude --settings (\S+)\r$/.exec(typed)?.[1];
+    // Single-quoted for the shell when the path has backslashes (Windows).
+    const settings = /^claude --settings '?([^'\s]+)'?\r$/.exec(typed)?.[1];
     expect(settings).toBeTruthy();
     expect(settings!.startsWith(path.join(tmpHome, 'tmp'))).toBe(true);
     // Never the operator's own Claude config.
     expect(fs.existsSync(path.join(tmpHome, '.claude'))).toBe(false);
-    const script = path.join(path.dirname(settings!), 'hook.sh');
-    const token = /x-ashlr-agent-token: ([a-f0-9]{48})/.exec(fs.readFileSync(script, 'utf8'))![1]!;
+    const script = path.join(path.dirname(settings!), HOOK_FILE);
+    const token = /x-ashlr-agent-token'?: '?"?([a-f0-9]{48})/.exec(fs.readFileSync(script, 'utf8'))![1]!;
     // The token never reaches the page.
     expect(JSON.stringify(await tabs(port, read))).not.toContain(token);
 
@@ -251,7 +264,12 @@ describe('terminal 3.15 agents, fixes and launch configurations through the real
     await request(port, 'POST', '/api/verse/terminal', mutate, JSON.stringify({ sessionId: 's-1', appId: 'codex', cols: 80, rows: 24 }));
     fake.spawned[0]!.emit('% ');
     await tick(100);
-    expect(fake.spawned[0]!.written.join('')).toMatch(/^codex -c 'notify=\["\/bin\/sh","[^"]+\/hook\.sh","idle"\]'\r$/);
+    const notify = /^codex -c 'notify=(\[.*\])'\r$/.exec(fake.spawned[0]!.written.join(''))?.[1];
+    expect(notify).toBeTruthy();
+    const argv = JSON.parse(notify!) as string[];
+    expect(argv[0]).toBe(WINDOWS ? process.execPath : '/bin/sh');
+    expect(path.basename(argv[1]!)).toBe(HOOK_FILE);
+    expect(argv[2]).toBe('idle');
   });
 
   it('fix chips: the local model\'s commands for a failed block — scrubbed, cached, behind the token, 503 when it is down', async () => {
@@ -261,10 +279,10 @@ describe('terminal 3.15 agents, fixes and launch configurations through the real
     const pty = fake.spawned[0]!;
     const nonce = pty.opts.env['ASHLR_SHELL_NONCE']!;
     pty.emit(PROMPT);
-    pty.emit(`${osc(`633;E;npm test;${nonce}`)}${osc('133;C')}Error: cannot find module 'x' (key sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ012345)\r\n${osc('133;D;1')}${PROMPT}`);
+    pty.emit(`${osc(`633;E;npm test;${nonce}`)}${osc('133;C')}Error: cannot find module 'x' (key sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123)\r\n${osc('133;D;1')}${PROMPT}`);
     pty.emit(`${osc(`633;E;true;${nonce}`)}${osc('133;C')}${osc('133;D;0')}${PROMPT}`);
     await tick(10);
-    const fix = (block: string, headers = mutate) => request(port, 'POST', `/api/verse/terminal/${tabId}/blocks/${block}/fix`, headers, '{}');
+    const fix = (block: string, headers: Record<string, string> = mutate) => request(port, 'POST', `/api/verse/terminal/${tabId}/blocks/${block}/fix`, headers, '{}');
     const first = await fix('b-1');
     expect(first.status).toBe(200);
     expect(first.json).toEqual({ suggestions: [{ command: 'npm install', why: 'A dependency is missing.' }], model: 'qwen-test' });
@@ -346,5 +364,42 @@ describe('terminal 3.15 agents, fixes and launch configurations through the real
   it('no synchronous fs in the route file', () => {
     const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'core', 'verse', 'terminal-api.ts'), 'utf8');
     expect(findSyncIoInSource(source, 'terminal-api.ts')).toEqual([]);
+  });
+});
+
+describe('terminal 3.15 agents: the Windows Node hook over real loopback', () => {
+  it('posts the state, token and body, ignores unknown states, and exits 0 quietly even when the server is gone', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ashlr-agent-hook-node-'));
+    const seen: Array<{ url: string; token: string | undefined; body: string }> = [];
+    const server = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c: Buffer) => { body += c.toString('utf8'); });
+      req.on('end', () => { seen.push({ url: req.url!, token: req.headers['x-ashlr-agent-token'] as string | undefined, body }); res.end(); });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const run = (script: string, args: string[], stdin = '') => new Promise<{ code: number | null; stdout: string }>((resolve) => {
+      const child = execFile(process.execPath, [script, ...args], { timeout: 10_000 }, (error, stdout) => {
+        resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, stdout });
+      });
+      child.stdin?.end(stdin);
+    });
+    try {
+      const port = (server.address() as { port: number }).port;
+      const script = path.join(dir, 'hook.mjs');
+      fs.writeFileSync(script, agentHookNodeScript(`http://127.0.0.1:${port}/api/verse/terminal/t-a/agent-state`, 'tok'));
+      // Codex passes its event as an argument; Claude Code on stdin.
+      expect(await run(script, ['idle', '{"type":"agent-turn-complete"}'])).toEqual({ code: 0, stdout: '' });
+      expect(await run(script, ['needs-you'], '{"message":"Allow Bash?"}')).toEqual({ code: 0, stdout: '' });
+      expect(await run(script, ['bogus'])).toEqual({ code: 0, stdout: '' });
+      expect(seen).toEqual([
+        { url: '/api/verse/terminal/t-a/agent-state?state=idle', token: 'tok', body: '{"type":"agent-turn-complete"}' },
+        { url: '/api/verse/terminal/t-a/agent-state?state=needs-you', token: 'tok', body: '{"message":"Allow Bash?"}' },
+      ]);
+      await new Promise<void>((r) => server.close(() => r()));
+      expect(await run(script, ['running'])).toEqual({ code: 0, stdout: '' });
+    } finally {
+      server.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -31,6 +31,7 @@ import { seatStrip, stripColumns, type SeatStripItem } from './seat-strip-model.
 import { Card, CardNote } from './Surface.js';
 import command from './command.module.css';
 import styles from './seat-strip.module.css';
+import { keyHint } from '../shell/command-keys.js';
 
 /** The health sweep as the rail last read it; null until it has answered once. */
 function useCachedHealth(): VerseHealthResponse | null {
@@ -54,7 +55,7 @@ function SeatTip({ item }: { item: SeatStripItem }) {
       <div className={styles.tipLine}>
         Autonomy: {item.autonomy.word}{item.autonomy.why ? ` — ${item.autonomy.why}` : ''}
       </div>
-      <div className={styles.tipHint}>Click for Resources · ⌘.</div>
+      <div className={styles.tipHint}>Click for Resources · {keyHint('⌘.')}</div>
     </div>
   );
 }
@@ -121,7 +122,7 @@ export function SeatStrip({ budget, seats, now }: { budget: BudgetView | null; s
       caption={strip.headline}
       actions={
         <button type="button" className={command.linkButton} onClick={() => openResources()} aria-keyshortcuts="Meta+.">
-          Resources <kbd className={command.kbd}>⌘.</kbd>
+          Resources <kbd className={command.kbd}>{keyHint('⌘.')}</kbd>
         </button>
       }
     >

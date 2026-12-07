@@ -28,6 +28,7 @@ import type { FixAction } from './voice-bridge.js';
 import { MicIcon, readableVoiceAccelerator } from './VoiceInput.js';
 import { Waveform } from './Waveform.js';
 import styles from './VoiceInput.module.css';
+import { keyHint } from '../shell/command-keys.js';
 
 export const REINSTALL_COMMAND = 'npm run ship:local -- --native';
 
@@ -206,7 +207,7 @@ export function VoiceHud() {
     return (
       <div className={styles.hud} data-state="notice" role="status">
         <div className={styles.hudRow}>
-          <span className={styles.hudLabel}>{notice.kind === 'palette' ? 'Sent to ⌘K' : 'Inserted'}{timing}</span>
+          <span className={styles.hudLabel}>{notice.kind === 'palette' ? `Sent to ${keyHint('⌘K')}` : 'Inserted'}{timing}</span>
           {raw ? (
             <button type="button" className={styles.rawBadge}
               title={notice.lexicon === 'cached'

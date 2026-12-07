@@ -22,16 +22,22 @@
  *              tab's output (terminal.ts) — output flowing = running, quiet =
  *              idle, a question / y-n prompt on screen = needs you.
  *
- * FILES. One private directory per tab under the per-user temp dir (0700,
- * refused if it is a symlink, someone else's or group/world-writable), holding
- * the hook script (the token lives only there) and Claude's settings file.
- * Removed when the tab closes.
+ * FILES. One private directory per tab under a per-user temp root. On Windows
+ * that root is keyed by the user SID and created with an owner-only DACL; a
+ * pre-existing root that is not owner-only is refused. The fixed name
+ * `%TEMP%\\ashlr-verse-agent-hooks-user` is never used. On POSIX the root is
+ * keyed by uid, mode 0700, and refused if it is a symlink, someone else's, or
+ * group/world-writable. The hook script (the token lives only there) and
+ * Claude's settings file sit in the per-tab directory. Removed when the tab
+ * closes.
  */
+import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { lstat, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 
+import { assurePrivateStoragePath, type PrivateStorageAssurance } from '../util/private-storage.js';
 import type { VerseTerminalAgentKind } from './workbench-types.js';
 
 /** Catalog app id → the agent kind whose tab reports a status. */
@@ -57,10 +63,70 @@ export function newAgentToken(): string {
   return randomBytes(AGENT_TOKEN_BYTES).toString('hex');
 }
 
+const WINDOWS_SID = /^S-1-5-\d+(?:-\d+){1,15}$/;
+const POSIX_UID = /^\d{1,12}$/;
+
+/** Owner key for the hooks root: a Windows SID, or a POSIX uid. Never the fixed name `user`. */
+export function agentHooksOwnerKey(platform: NodeJS.Platform, uid: number | null, sid: string | null): string {
+  if (platform === 'win32') {
+    if (!sid || !WINDOWS_SID.test(sid)) throw new Error('agent hooks root requires the user SID');
+    return sid;
+  }
+  if (uid === null || !Number.isSafeInteger(uid) || uid < 0) throw new Error('agent hooks root requires a user id');
+  return String(uid);
+}
+
+/** Directory name under the temp dir. Only a SID or a uid is accepted, so the name cannot be guessed as `user`. */
+export function agentHooksRootName(ownerKey: string): string {
+  if (!WINDOWS_SID.test(ownerKey) && !POSIX_UID.test(ownerKey)) throw new Error('bad hooks owner key');
+  return `ashlr-verse-agent-hooks-${ownerKey}`;
+}
+
+/** PURE: the SID from `whoami /user /fo csv /nh` (`"host\\user","S-1-5-21-…"`). */
+export function parseHooksUserSid(output: string): string | null {
+  const sid = /"(S-1-5-\d+(?:-\d+)+)"\s*$/m.exec(output.trim())?.[1];
+  return sid && WINDOWS_SID.test(sid) ? sid : null;
+}
+
+function currentWindowsUserSid(): string | null {
+  const root = process.env['SystemRoot'];
+  if (!root || !isAbsolute(root)) return null;
+  const whoami = join(root, 'System32', 'whoami.exe');
+  const out = spawnSync(whoami, ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true, timeout: 10_000, shell: false });
+  return out.status === 0 && typeof out.stdout === 'string' ? parseHooksUserSid(out.stdout) : null;
+}
+
 /** The per-user parent of every tab's hook directory. */
 export function defaultAgentHooksRoot(): string {
-  const uid = typeof process.getuid === 'function' ? process.getuid() : 'user';
-  return join(tmpdir(), `ashlr-verse-agent-hooks-${uid}`);
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  const sid = process.platform === 'win32' ? currentWindowsUserSid() : null;
+  return join(tmpdir(), agentHooksRootName(agentHooksOwnerKey(process.platform, uid, sid)));
+}
+
+export interface HooksRootAssurance {
+  (path: string, kind: 'directory', mode: 'secure-created' | 'inspect-existing', options: { anchorPath: string; platform: 'win32' }): PrivateStorageAssurance;
+}
+
+/**
+ * Create the SID-keyed hooks root, or accept one that already has an
+ * owner-only DACL. A pre-existing root that is not owner-only is refused
+ * rather than rewritten: someone else may have planted it.
+ *
+ * The root is its own anchor. The temp directory above it is shared, so the
+ * directory's own DACL — not that parent's — is what makes the root private.
+ */
+export async function claimAgentHooksRoot(root: string, assure: HooksRootAssurance = assurePrivateStoragePath): Promise<void> {
+  let created = false;
+  try {
+    const existing = await lstat(root);
+    if (existing.isSymbolicLink() || !existing.isDirectory()) throw new Error('agent hooks root is not a plain directory');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    await mkdir(root, { mode: 0o700 });
+    created = true;
+  }
+  const verdict = assure(root, 'directory', created ? 'secure-created' : 'inspect-existing', { anchorPath: root, platform: 'win32' });
+  if (!verdict.ok) throw new Error(`agent hooks root is not owner-only (${verdict.reason})`);
 }
 
 async function assertPrivateDir(dir: string): Promise<void> {
@@ -109,9 +175,55 @@ exit 0
 `;
 }
 
+/**
+ * The Windows hook: the same contract as {@link agentHookScript}, as an ES
+ * module run by this Node binary, because Windows has no `/bin/sh` and may
+ * have no curl. `argv[2]` is the state, `argv[3]` Codex's event JSON; Claude
+ * Code's event arrives on stdin. Always exits 0 and prints nothing.
+ */
+export function agentHookNodeScript(url: string, token: string): string {
+  return `// Phantom: this terminal tab's agent status hook. Temporary: removed when the tab closes.
+const state = process.argv[2];
+const done = () => process.exit(0);
+if (state !== 'running' && state !== 'idle' && state !== 'needs-you') done();
+const post = (body) => {
+  fetch(${JSON.stringify(`${url}?state=`)} + state, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-ashlr-agent-token': ${JSON.stringify(token)} },
+    body: body || '{}',
+    signal: AbortSignal.timeout(3000),
+  }).then(done, done);
+};
+try {
+  if (process.argv[3]) post(process.argv[3]);
+  else if (process.stdin.isTTY) post('');
+  else {
+    const chunks = [];
+    let size = 0;
+    process.stdin.on('data', (chunk) => { if (size < 16384) { chunks.push(chunk); size += chunk.length; } });
+    process.stdin.on('end', () => post(Buffer.concat(chunks).subarray(0, 16384).toString('utf8')));
+    process.stdin.on('error', () => post(''));
+  }
+} catch { done(); }
+setTimeout(done, 4000).unref();
+`;
+}
+
+/** Double-quote one argument for the shell Claude Code runs hooks with (Git Bash or cmd on Windows). */
+function dq(value: string): string {
+  return `"${value.replace(/"/g, '\\"')}"`;
+}
+
+/** The hook command for one state: `/bin/sh <script>` on POSIX, `<node> <script>.mjs` on Windows. */
+function hookCommand(scriptPath: string, state: string, platform: NodeJS.Platform): string {
+  return platform === 'win32'
+    ? `${dq(process.execPath)} ${dq(scriptPath)} ${state}`
+    : `/bin/sh ${sq(scriptPath)} ${state}`;
+}
+
 /** Claude Code's per-launch settings: our hooks only. */
-export function claudeHookSettings(scriptPath: string): Record<string, unknown> {
-  const hook = (state: string) => [{ hooks: [{ type: 'command', command: `/bin/sh ${sq(scriptPath)} ${state}`, timeout: 5 }] }];
+export function claudeHookSettings(scriptPath: string, platform: NodeJS.Platform = process.platform): Record<string, unknown> {
+  const hook = (state: string) => [{ hooks: [{ type: 'command', command: hookCommand(scriptPath, state, platform), timeout: 5 }] }];
   return {
     hooks: {
       UserPromptSubmit: hook('running'),
@@ -136,6 +248,8 @@ export interface AgentHookInstallOptions {
   /** `http://127.0.0.1:<port>` — the server's own loopback listener. */
   baseUrl: string;
   root?: string;
+  /** Host platform; injectable for tests. Windows gets a Node hook instead of `/bin/sh`. */
+  platform?: NodeJS.Platform;
 }
 
 /**
@@ -148,21 +262,28 @@ export async function installAgentHooks(opts: AgentHookInstallOptions): Promise<
   if (!/^t-[a-z0-9]{1,32}$/.test(opts.tabId)) throw new Error('bad tab id');
   if (!/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(opts.baseUrl)) throw new Error('hooks only call the loopback server');
   const root = opts.root ?? defaultAgentHooksRoot();
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  await assertPrivateDir(root);
+  if (opts.root === undefined && process.platform === 'win32') {
+    await claimAgentHooksRoot(root);
+  } else {
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    await assertPrivateDir(root);
+  }
   const dir = join(root, opts.tabId);
   await mkdir(dir, { mode: 0o700 });
   await assertPrivateDir(dir);
   const url = `${opts.baseUrl}/api/verse/terminal/${opts.tabId}/agent-state`;
-  const script = join(dir, 'hook.sh');
-  await writeAtomic(script, agentHookScript(url, opts.token), 0o700);
+  const platform = opts.platform ?? process.platform;
+  const windows = platform === 'win32';
+  const script = join(dir, windows ? 'hook.mjs' : 'hook.sh');
+  await writeAtomic(script, windows ? agentHookNodeScript(url, opts.token) : agentHookScript(url, opts.token), 0o700);
   if (opts.kind === 'claude-code') {
     const settings = join(dir, 'claude-settings.json');
-    await writeAtomic(settings, `${JSON.stringify(claudeHookSettings(script), null, 2)}\n`, 0o600);
+    await writeAtomic(settings, `${JSON.stringify(claudeHookSettings(script, platform), null, 2)}\n`, 0o600);
     return { args: ['--settings', settings], dir };
   }
-  // codex: TOML array, one process only.
-  return { args: ['-c', `notify=${JSON.stringify(['/bin/sh', script, 'idle'])}`], dir };
+  // codex: TOML array, one process only (argv, no shell).
+  const notify = windows ? [process.execPath, script, 'idle'] : ['/bin/sh', script, 'idle'];
+  return { args: ['-c', `notify=${JSON.stringify(notify)}`], dir };
 }
 
 export async function removeAgentHooks(dir: string): Promise<void> {
