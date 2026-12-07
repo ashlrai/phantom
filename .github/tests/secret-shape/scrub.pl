@@ -6,6 +6,7 @@
 #       (a) the current file (from the "+++ b/" header) is a test path, and
 #       (b) the token itself contains FAKE|EXAMPLE|DUMMY|TEST|XXXX (any case) or is AKIAIOSFODNN7EXAMPLE.
 #       Removed (-) lines inside a diff file are skipped: they are already on the base.
+#       A removed private-key header is skipped the same way and does not open a PEM block.
 #       Prints "<blocked> allowed=<n>". PEM blocks and text outside a diff file are never allowed.
 use strict; use warnings; $| = 1;
 my $check = (@ARGV && $ARGV[0] eq '--check');
@@ -34,9 +35,13 @@ my ($inpem, $n) = (0, 0);
 while (my $l = <STDIN>) {
   if ($inpem) { $n++; if ($l =~ /-----END [A-Z ]*PRIVATE KEY-----/) { $inpem = 0; $l = "[REDACTED:pem_end]\n" } else { $l = "" } print $l unless $check; next }
   if ($l =~ /-----BEGIN [A-Z ]*PRIVATE KEY-----/) {
-    $n++; $inpem = ($l !~ /-----END [A-Z ]*PRIVATE KEY-----/);
-    $l =~ s/-----BEGIN [A-Z ]*PRIVATE KEY-----.*/[REDACTED:pem]/s; $l .= "\n" unless $l =~ /\n\z/;
-    print $l unless $check; next }
+    # A removed header is already on the base. Counting it would also open a block
+    # that consumes the replacement lines, so a deleted example fails the whole diff.
+    if (!($allow && $file ne '' && $l =~ /^-(?!--)/)) {
+      $n++; $inpem = ($l !~ /-----END [A-Z ]*PRIVATE KEY-----/);
+      $l =~ s/-----BEGIN [A-Z ]*PRIVATE KEY-----.*/[REDACTED:pem]/s; $l .= "\n" unless $l =~ /\n\z/;
+      print $l unless $check; next }
+  }
   if ($allow) {
     if ($l =~ m{^\+\+\+ (?:b/(.*?)|/dev/null)\s*$}) { $file = defined $1 ? $1 : ''; }
     elsif ($l =~ /^diff --git /) { $file = ''; }

@@ -355,7 +355,7 @@ describe('activity reader', () => {
   it('files failed chats and seat problems as Needs-you items that pass the R1 boundary check', () => {
     const h = harness();
     h.engine.sessions = [
-      session('boom', { status: 'error', turnCount: 3, lastError: 'CLI exited 1 (token sk-ant-api03-SECRETSECRETSECRETSECRET)', updatedAt: new Date(T0 + 1).toISOString() }),
+      session('boom', { status: 'error', turnCount: 3, lastError: 'CLI exited 1 (token sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123)', updatedAt: new Date(T0 + 1).toISOString() }),
       session('quiet', { status: 'error', turnCount: 2 }), // predates the baseline: already seen
     ];
     h.health = {
@@ -373,7 +373,7 @@ describe('activity reader', () => {
     expect(kinds).toEqual(['reconnect:codex-b', 'chat-failed:claude-a', 'repin:grok-a']);
     const failed = response.needsYou.find((i) => i.kind === 'chat-failed')!;
     expect(failed.target).toEqual({ kind: 'session', sessionId: 'boom' });
-    expect(failed.detail).not.toContain('SECRETSECRET');
+    expect(failed.detail).not.toContain('sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123');
     expect(failed.actions[0]).toMatchObject({ kind: 'done', request: { path: '/api/verse/activity/seen', body: { sessionId: 'boom', turnCount: 3 } } });
     expect(response.sources).toMatchObject({ chats: 'ok', accounts: 'ok', approvals: 'ok' });
     expect(response.capacity).toEqual({ seatId: 'codex-b', engine: 'codex', label: 'Seat codex-b', usedPercent: 91, window: 'weekly', resetsAt: null });
