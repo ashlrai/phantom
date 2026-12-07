@@ -732,13 +732,6 @@ function wordSet(line) {
   return new Set(normLine(line).toLowerCase().split(/[^a-z0-9.+_-]+/).filter(w => w.length > 3));
 }
 
-function jaccard(a, b) {
-  if (a.size === 0 || b.size === 0) return 0;
-  let inter = 0;
-  for (const w of a) if (b.has(w)) inter++;
-  return inter / (a.size + b.size - inter);
-}
-
 function paragraphsOf(text) {
   return text.split(/\n\n+/).map(paragraph => paragraph.trim()).filter(Boolean);
 }
@@ -748,38 +741,23 @@ function freshWords(text, known) {
 }
 
 function unionDoc(ours, base, theirs, added) {
-  const baseParas = new Set(paragraphsOf(base).map(normLine));
-  const result = paragraphsOf(ours);
   const known = wordSet(ours);
-  let anchor = result.length;
+  const baseSentences = new Set(paragraphsOf(base).flatMap(paragraph => paragraph.split(/(?<=[.!?])\s+/)).map(normLine));
+  const extras = [];
   for (const paragraph of paragraphsOf(theirs)) {
-    const norm = normLine(paragraph);
-    const existing = result.findIndex(item => normLine(item) === norm);
-    if (existing >= 0) { anchor = existing + 1; continue; }
-    if (baseParas.has(norm)) continue;
-    const fresh = freshWords(paragraph, known);
-    if (fresh.length === 0) continue;
-    let host = -1;
-    let best = 0;
-    const words = wordSet(paragraph);
-    for (let i = 0; i < result.length; i++) {
-      const score = jaccard(words, wordSet(result[i]));
-      if (score > best) { best = score; host = i; }
+    for (const sentence of paragraph.split(/(?<=[.!?])\s+/)) {
+      const norm = normLine(sentence);
+      if (!norm || baseSentences.has(norm) || ours.includes(sentence.trim())) continue;
+      const fresh = freshWords(sentence, known);
+      if (fresh.length === 0) continue;
+      extras.push(sentence.trim());
+      for (const word of fresh) known.add(word);
+      added.push(`doc ${norm.slice(0, 80)}`);
     }
-    let block = paragraph;
-    if (best >= 0.45 && host >= 0) {
-      const sentences = paragraph.split(/(?<=[.!?])\s+/).filter(sentence => freshWords(sentence, known).length > 0);
-      if (sentences.length === 0) continue;
-      block = sentences.join(' ');
-      anchor = host + 1;
-    }
-    result.splice(anchor, 0, block.trim());
-    for (const word of freshWords(block, known)) known.add(word);
-    added.push(`doc ${normLine(block).slice(0, 80)}`);
-    anchor++;
   }
-  const text = `${result.join('\n\n')}\n`;
-  return ours.endsWith('\n') ? text : text.replace(/\n$/, '');
+  if (extras.length === 0) return ours;
+  const block = extras.join('\n\n');
+  return ours.endsWith('\n') ? `${ours}\n${block}\n` : `${ours}\n\n${block}\n`;
 }
 
 function cleanResolve(path, ours, base, theirs) {
