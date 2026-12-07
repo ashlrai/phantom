@@ -3144,6 +3144,14 @@ if not desktop_update_interlock.held(H) and (not os.path.exists(stamp) or NOW - 
     open(stamp, "w").close()
     spawn(["/bin/bash", R + "/bin/metrics-outcomes.sh"], stdin=subprocess.DEVNULL, stdout=open(MD + "/outcomes.log", "a"),
                      stderr=subprocess.STDOUT, start_new_session=True)
+# REPO-REAP-1: standing repo-content reaper, detached, at most every 30 min, never while paused. This call never passes
+# --apply, so it is always a dry-run; going live is a separate Security-pinned change. Disable with $R/REPO_REAP_OFF.
+_rr, _rs = R + "/bin/repo_reap.py", Q + "/.repo-reap.stamp"
+if os.path.isfile(_rr) and not pause and not os.path.exists(R + "/REPO_REAP_OFF") and (not os.path.exists(_rs) or NOW - os.path.getmtime(_rs) > 1800):
+    open(_rs, "w").close()
+    _rcfg = R + "/repo-reap.json"
+    spawn([sys.executable, "-I", "-B", _rr, "run"] + (["--config", _rcfg] if os.path.exists(_rcfg) else []), stdin=subprocess.DEVNULL,
+          stdout=open(Q + "/repo-reap.log", "a"), stderr=subprocess.STDOUT, start_new_session=True)
 _at_cap = "at_cap running %d >= cap %d" % (sum(running.values()), GCAP) if sum(running.values()) >= GCAP else None
 _block = [x for x in (_now_reason, "paused" if pause else None, _at_cap) if x]   # same verdict `phm pool admission` computes
 adm = {"schema": "dispatchd.admission.v2", "ts": st["last_tick"], "admit": not _block, "gate_reason": _now_reason, "warnings": GATE["warnings"], "reason": "; ".join(_block) or None,
