@@ -630,6 +630,7 @@
 /test/improve-area-outcomes.test.ts @masonwyatt23
 /test/improve-arm-gate-backlog.test.ts @masonwyatt23
 /test/improve-asks-backlog.test.ts @masonwyatt23
+/test/improve-attempt-coverage-backlog.test.ts @masonwyatt23
 /test/improve-audit-backlog.test.ts @masonwyatt23
 /test/improve-autofill-backlog.test.ts @masonwyatt23
 /test/improve-autofix-backlog.test.ts @masonwyatt23
@@ -717,6 +718,7 @@
 /test/improve-experiment-activation.test.ts @masonwyatt23
 /test/improve-experiment-backlog.test.ts @masonwyatt23
 /test/improve-experiment-cli.test.ts @masonwyatt23
+/test/improve-experiment-stamp.test.ts @masonwyatt23
 /test/improve-experiments.test.ts @masonwyatt23
 /test/improve-feedback-submissions-backlog.test.ts @masonwyatt23
 /test/improve-flash-refused-backlog.test.ts @masonwyatt23
@@ -869,6 +871,7 @@
 /test/improve-reverted.test.ts @masonwyatt23
 /test/improve-review-blocks-backlog.test.ts @masonwyatt23
 /test/improve-reward-backlog.test.ts @masonwyatt23
+/test/improve-route-explain-backlog.test.ts @masonwyatt23
 /test/improve-route-journal-backlog.test.ts @masonwyatt23
 /test/improve-route-shadow-starvation-backlog.test.ts @masonwyatt23
 /test/improve-router-queue-backlog.test.ts @masonwyatt23
@@ -888,6 +891,7 @@
 /test/improve-selector-run-backlog.test.ts @masonwyatt23
 /test/improve-self-aware-backlog.test.ts @masonwyatt23
 /test/improve-self-aware-work-backlog.test.ts @masonwyatt23
+/test/improve-self-heal-cycle-backlog.test.ts @masonwyatt23
 /test/improve-self-supply-backlog.test.ts @masonwyatt23
 /test/improve-self-tick-backlog.test.ts @masonwyatt23
 /test/improve-self-tick-log-backlog.test.ts @masonwyatt23
@@ -1622,6 +1626,7 @@
 /test/router-market-reason-outcomes.test.ts @masonwyatt23
 /test/router-market-reject-outcomes.test.ts @masonwyatt23
 /test/router-market-view-outcomes.test.ts @masonwyatt23
+/test/router-merge-queue-reason-outcomes.test.ts @masonwyatt23
 /test/router-merge-signal-outcomes.test.ts @masonwyatt23
 /test/router-model-outcomes.test.ts @masonwyatt23
 /test/router-node-outcomes.test.ts @masonwyatt23
@@ -1644,6 +1649,7 @@
 /test/router-review-load-outcomes.test.ts @masonwyatt23
 /test/router-session-pool-outcomes.test.ts @masonwyatt23
 /test/router-shadow-policy.test.ts @masonwyatt23
+/test/router-shadow-request-sync.test.ts @masonwyatt23
 /test/router-shared-helpers.test.ts @masonwyatt23
 /test/router-skip-decline-outcomes.test.ts @masonwyatt23
 /test/router-sublane-outcomes.test.ts @masonwyatt23
@@ -1654,6 +1660,8 @@
 /test/router-tune.test.ts @masonwyatt23
 /test/router-typed-decisions.test.ts @masonwyatt23
 /test/router-typing.test.ts @masonwyatt23
+/test/router-usage-gap-outcomes.test.ts @masonwyatt23
+/test/router-usage-provenance-outcomes.test.ts @masonwyatt23
 /test/router-wall-time-outcomes.test.ts @masonwyatt23
 /test/router-weight-proposals-recovery-634s.test.ts @masonwyatt23
 /test/router-work-class-outcomes.test.ts @masonwyatt23
