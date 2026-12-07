@@ -480,6 +480,11 @@ describe('outcome-quality evidence', () => {
       provider_wall_triggers: null,
       pool_known: 0,
       pool_kinds: null,
+      pool_mem_free_known: 0,
+      pool_mem_free_pct_mean: null,
+      pool_swap_known: 0,
+      pool_swap_gb_mean: null,
+      pool_pressured: 0,
       merge_queue_known: 0,
       merge_queue_blocked_known: 0,
       merge_queue_blocked_reasons: null,
@@ -1068,6 +1073,8 @@ describe('outcome-quality evidence', () => {
       handoff_known: 0, handoff_triggers: null,
       provider_wall_known: 0, provider_wall_triggers: null,
       pool_known: 0, pool_kinds: null,
+      pool_mem_free_known: 0, pool_mem_free_pct_mean: null,
+      pool_swap_known: 0, pool_swap_gb_mean: null, pool_pressured: 0,
       merge_queue_known: 0, merge_queue_blocked_known: 0, merge_queue_blocked_reasons: null,
       merge_queue_check_failures_known: 0, merge_queue_conflicts_known: 0,
       merge_queue_retries_known: 0, merge_queue_recuts_known: 0,
@@ -2619,9 +2626,54 @@ describe('slot-throttle (pool) evidence', () => {
         { kind: 'rate_limit', jobs: 4 },
         { kind: 'credits_exhausted', jobs: 2 },
       ],
+      // Every fixture row carries the producer's default host readings
+      // (mem_free_pct 40, swap_gb 2 — headroom, never pressured).
+      pool_mem_free_known: 6, pool_mem_free_pct_mean: 40,
+      pool_swap_known: 6, pool_swap_gb_mean: 2, pool_pressured: 0,
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('pool=6(rate_limit:4,credits_exhausted:2)');
+    expect(out).toContain('pool_host=free_pct:40(6),swap_gb:2(6),pressured:0');
+  });
+
+  it('folds the pool receipts\' host vitals as per-signal coverage with the pressured count', async () => {
+    // mem_free_pct/swap_gb are the scanning tick's host reading at
+    // detection time — detection-time environment beside the kind
+    // tally, never a verdict. Coverage and means stay per-signal: a
+    // row recording only one reading, a null or malformed value drops
+    // that signal without touching the other, and the pressured count
+    // applies the fleet's MEMORY_GUARD severe legs once per job however
+    // many legs breach.
+    const jobs = Array.from({ length: 20 }, (_, i) => `synthetic-pool-v-${i}`);
+    writeLedger(jobs.flatMap((job, i) => [
+      event(job, 'alpha', 'code', 'MERGED'),
+      ...(i < 2 ? [pool(job, 'rate_limit')] : []),
+      // Both legs breach: free 12 < lowFreePct 25 and swap 60 > backstop 48.
+      ...(i === 2 ? [pool(job, 'rate_limit', 'alpha', { mem_free_pct: 12, swap_gb: 60 })] : []),
+      // Free leg only: 20 < 25 while swap stays unrecorded.
+      ...(i === 3 ? [pool(job, 'usage_limit', 'alpha', { mem_free_pct: 20, swap_gb: null })] : []),
+      // Swap leg only: 70 > 48 while free stays unrecorded.
+      ...(i === 4 ? [pool(job, 'model_capacity', 'alpha', { mem_free_pct: null, swap_gb: 70 })] : []),
+      // No vitals recorded at all — kind still tallies, both denominators skip it.
+      ...(i === 5 ? [pool(job, 'rate_limit', 'alpha', { mem_free_pct: null, swap_gb: null })] : []),
+    ]));
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    const p = report.proposals[0];
+    expect(p).toMatchObject({ work_class: 'code', lane: 'alpha', known_n: 20 });
+    expect(p.evidence).toMatchObject({
+      pool_known: 6,
+      pool_kinds: [
+        { kind: 'rate_limit', jobs: 4 },
+        { kind: 'model_capacity', jobs: 1 },
+        { kind: 'usage_limit', jobs: 1 },
+      ],
+      pool_mem_free_known: 4, pool_mem_free_pct_mean: 28, // (40 + 40 + 12 + 20) / 4
+      pool_swap_known: 4, pool_swap_gb_mean: 33.5, // (2 + 2 + 60 + 70) / 4
+      pool_pressured: 3,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('pool_host=free_pct:28(4),swap_gb:33.5(4),pressured:3');
   });
 
   it('tallies unknown-cohort throttle detections diagnostically without reducing unresolved', async () => {

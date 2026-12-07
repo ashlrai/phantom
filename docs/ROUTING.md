@@ -4099,7 +4099,16 @@ and `pool_kinds` breaks the count down by recorded class
 so a lane whose outcomes rest partly on provider-throttle-hit runs
 shows the recorded exposure (the `pool` receipts — the per-tick
 `ratelimited()` scan's scan-time detection, covering runs the
-outcome-confirmed hold never sees). The same evidence
+outcome-confirmed hold never sees). The same receipts' recorded host
+vitals fold beside the kind tally — `pool_mem_free_known`/
+`pool_mem_free_pct_mean` and `pool_swap_known`/`pool_swap_gb_mean`
+keep the detection-time `mem_free_pct`/`swap_gb` readings as
+per-signal coverage and means over the same cohort (each null when
+nothing recorded, never zero-filled), and `pool_pressured` counts
+the outcomes whose readings breached the fleet's MEMORY_GUARD severe
+legs — so a group's provider-limit detections resting on a
+memory-pressured host read differently than ones detected into
+headroom. The same evidence
 block also tallies the node runner's recorded execution verdicts —
 `node_outcomes_known` counts the known-cohort outcomes carrying a
 `node_outcome` and `node_verdicts` breaks the count down by recorded
