@@ -444,6 +444,37 @@ export interface RouterWeightEvidence {
   batch_members_known: number;
   batch_size_known: number;
   batch_size_mean: number | null;
+  /**
+   * Group outcomes (the known cohort) carrying the work market's
+   * recorded lane view — the newest route_decision row's
+   * `ranking_inputs` entry for the lane that ran the job, joined as
+   * `o.market_view`: the lane_view() snapshot choose() sorted the
+   * eligible lanes on at decision time (`empty_rate`/`yield_rate`
+   * recorded 0..1 fractions, `latency_s` recorded model-latency
+   * seconds, `cost_class`/`posture` bounded labels and the derived
+   * `utilization` running/target ratio). `market_view` reports the
+   * group's recorded views as advisory context — a coverage count
+   * and mean per numeric signal plus the `posture`/`cost_class`
+   * label tallies, most jobs first — so a group's held-merge rate
+   * resting on lanes the market itself read as saturated, slow or
+   * costly shows the decision-time market reading behind it, never
+   * the weight. A view whose entry parsed without a figure counts
+   * toward `market_view_known` but no signal cell — coverage, never
+   * zero-filled. Null when no known outcome carried a view.
+   */
+  market_view_known: number;
+  market_view: {
+    utilization_known: number;
+    utilization_mean: number | null;
+    empty_rate_known: number;
+    empty_rate_mean: number | null;
+    yield_rate_known: number;
+    yield_rate_mean: number | null;
+    latency_known: number;
+    latency_s_mean: number | null;
+    postures: { posture: string; jobs: number }[];
+    cost_classes: { cost_class: string; jobs: number }[];
+  } | null;
 }
 
 export interface RouterWeightProposalOptions {
@@ -1139,6 +1170,13 @@ interface WeightEvidenceTally {
   batchMembers: number;
   batchSizeKnown: number;
   batchSizeSum: number;
+  marketViewKnown: number;
+  marketViewUtilKnown: number; marketViewUtilSum: number;
+  marketViewEmptyKnown: number; marketViewEmptySum: number;
+  marketViewYieldKnown: number; marketViewYieldSum: number;
+  marketViewLatencyKnown: number; marketViewLatencySum: number;
+  marketViewPostures: Map<string, number>;
+  marketViewCostClasses: Map<string, number>;
 }
 
 const freshTally = (): WeightEvidenceTally => ({
@@ -1173,6 +1211,12 @@ const freshTally = (): WeightEvidenceTally => ({
   recoveryChildren: 0, recoveryReasons: new Map(), spawnedRecoveries: 0,
   modelsKnown: 0, modelLabels: new Map(), tiersKnown: 0, tierLabels: new Map(),
   batchMembers: 0, batchSizeKnown: 0, batchSizeSum: 0,
+  marketViewKnown: 0,
+  marketViewUtilKnown: 0, marketViewUtilSum: 0,
+  marketViewEmptyKnown: 0, marketViewEmptySum: 0,
+  marketViewYieldKnown: 0, marketViewYieldSum: 0,
+  marketViewLatencyKnown: 0, marketViewLatencySum: 0,
+  marketViewPostures: new Map(), marketViewCostClasses: new Map(),
 });
 
 /** Top recorded lane-hint blocking codes kept per group, most jobs first. */
@@ -1241,6 +1285,8 @@ const MAX_UNKNOWN_MARKET_LANES = 8;
 const MAX_MODELS = 8;
 /** Top recorded queue tier labels kept per group, most jobs first. */
 const MAX_TIERS = 8;
+/** Top recorded market-view posture/cost_class labels kept per group, most jobs first. */
+const MAX_MARKET_VIEW_LABELS = 8;
 /**
  * Longest recorded executor label (model/tier) kept per group — the
  * same 128-char bound the route-id scalars keep. The outcome fold
@@ -1335,6 +1381,19 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   batch_members_known: t.batchMembers,
   batch_size_known: t.batchSizeKnown,
   batch_size_mean: t.batchSizeKnown === 0 ? null : round6(t.batchSizeSum / t.batchSizeKnown),
+  market_view_known: t.marketViewKnown,
+  market_view: t.marketViewKnown === 0 ? null : {
+    utilization_known: t.marketViewUtilKnown,
+    utilization_mean: t.marketViewUtilKnown === 0 ? null : round6(t.marketViewUtilSum / t.marketViewUtilKnown),
+    empty_rate_known: t.marketViewEmptyKnown,
+    empty_rate_mean: t.marketViewEmptyKnown === 0 ? null : round6(t.marketViewEmptySum / t.marketViewEmptyKnown),
+    yield_rate_known: t.marketViewYieldKnown,
+    yield_rate_mean: t.marketViewYieldKnown === 0 ? null : round6(t.marketViewYieldSum / t.marketViewYieldKnown),
+    latency_known: t.marketViewLatencyKnown,
+    latency_s_mean: t.marketViewLatencyKnown === 0 ? null : round6(t.marketViewLatencySum / t.marketViewLatencyKnown),
+    postures: topJobs(t.marketViewPostures, 'posture', MAX_MARKET_VIEW_LABELS),
+    cost_classes: topJobs(t.marketViewCostClasses, 'cost_class', MAX_MARKET_VIEW_LABELS),
+  },
 });
 
 /**
@@ -1350,8 +1409,8 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
  * provider-wall lane holds, slot-throttle detections, node-runner
  * and session-pool execution verdicts, claude-recovery spawn links,
  * merge-queue friction, the recorded repo mix, the recorded executor
- * model/tier composition and the recorded batch-session membership
- * and size)
+ * model/tier composition, the recorded batch-session membership
+ * and size and the market's recorded lane view)
  * as advisory evidence over
  * the same known cohort. Recorded lane-hint blocking codes
  * (`lane_hint_blocked_by`) tally per group as
@@ -1887,6 +1946,28 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
         else t.marketLaneDiverge++;
         t.marketLaneLabels.set(o.market_lane, (t.marketLaneLabels.get(o.market_lane) ?? 0) + 1);
       }
+    }
+    // The same newest route_decision's ranking_inputs entry for the
+    // lane that ran is the market's recorded lane view — the
+    // lane_view() snapshot choose() sorted on at that instant:
+    // utilization/empty_rate/yield_rate/latency_s figures plus the
+    // posture/cost_class labels. Advisory context like the other
+    // market joins: it shows what the market itself read about the
+    // lane behind the group's merge evidence — a rate built on lanes
+    // the market read as saturated, slow or costly reads differently
+    // than one on lanes it read as free — never the weight. Each
+    // signal tallies its own coverage: a view whose entry parsed
+    // without a figure counts toward market_view_known but no signal
+    // cell.
+    if (o.market_view !== null) {
+      t.marketViewKnown++;
+      const view = o.market_view;
+      if (view.utilization !== null) { t.marketViewUtilKnown++; t.marketViewUtilSum += view.utilization; }
+      if (view.empty_rate !== null) { t.marketViewEmptyKnown++; t.marketViewEmptySum += view.empty_rate; }
+      if (view.yield_rate !== null) { t.marketViewYieldKnown++; t.marketViewYieldSum += view.yield_rate; }
+      if (view.latency_s !== null) { t.marketViewLatencyKnown++; t.marketViewLatencySum += view.latency_s; }
+      if (view.posture !== null) t.marketViewPostures.set(view.posture, (t.marketViewPostures.get(view.posture) ?? 0) + 1);
+      if (view.cost_class !== null) t.marketViewCostClasses.set(view.cost_class, (t.marketViewCostClasses.get(view.cost_class) ?? 0) + 1);
     }
     if (o.handoff_trigger !== null) {
       t.handoff++;

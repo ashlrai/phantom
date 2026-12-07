@@ -31,7 +31,7 @@
  * Each item's prompt quotes the same recorded evidence the report
  * renders: every per-(work_class, lane) outcome-quality signal the fold
  * tallies (cost units, wall/queue/CI/publish waits, lane overrides,
- * market decisions and rejections, handoffs, provider walls, pool
+ * market decisions, rejections and lane views, handoffs, provider walls, pool
  * throttles, merge-queue friction, node and recovery provenance, repo
  * mix) plus the set-level unknown-cohort resolution — how the
  * merged:null remainder splits into the fleet's recorded explanations
@@ -200,6 +200,17 @@ function evidenceText(e: RouterWeightEvidence): string {
       `(chosen:${e.market_lane_known},agree:${e.market_lane_agree},diverge:${e.market_lane_diverge},none:${e.market_lane_none}` +
       (e.market_lanes !== null && e.market_lanes.length > 0
         ? `,lanes:${e.market_lanes.map((l) => `${l.lane}:${l.jobs}`).join(',')}` : '') + ')');
+  }
+  if (e.market_view_known > 0 && e.market_view !== null) {
+    const v = e.market_view;
+    const figures: string[] = [];
+    if (v.utilization_mean !== null) figures.push(`util:${round(v.utilization_mean)}(${v.utilization_known})`);
+    if (v.empty_rate_mean !== null) figures.push(`empty_rate:${round(v.empty_rate_mean)}(${v.empty_rate_known})`);
+    if (v.yield_rate_mean !== null) figures.push(`yield_rate:${round(v.yield_rate_mean)}(${v.yield_rate_known})`);
+    if (v.latency_s_mean !== null) figures.push(`latency_s:${round(v.latency_s_mean)}(${v.latency_known})`);
+    if (v.postures.length > 0) figures.push(`postures:${v.postures.map((p) => `${p.posture}:${p.jobs}`).join(',')}`);
+    if (v.cost_classes.length > 0) figures.push(`cost_classes:${v.cost_classes.map((c) => `${c.cost_class}:${c.jobs}`).join(',')}`);
+    parts.push(`market_view=${e.market_view_known}` + (figures.length > 0 ? `(${figures.join(',')})` : ''));
   }
   if (e.handoff_known > 0) {
     parts.push(`handoff=${e.handoff_known}` +
