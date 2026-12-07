@@ -305,8 +305,10 @@ authority surface (`src/core/learn/propose.ts`).
 1. **Read.** The last 7 days of `metrics/jobs.jsonl` and the runs-root
    `dispatch-events.log`, plus `phm lanes health` (error rate per lane). Rows
    that are not job outcomes — declined launches (`launched:false`),
-   node-pool/session-pool producer rows and `RQ-BATCH-*` session wrappers —
-   never count; the same exclusions the sibling jobs-ledger folds apply. A
+   node-pool/session-pool producer rows, `RQ-BATCH-*` session wrappers and
+   member `task_outcome` rows (batch bookkeeping whose `outcome` word
+   requeues the line, never a lifecycle verdict) — never count; the same
+   exclusions the sibling jobs-ledger folds apply. A
    dispatchd `event:'finish'` receipt counts as failed on its own recorded
    evidence — a nonzero exit status (the watchdog's 124 themes `timeout`,
    matching its `launch_timeout` label), a pool error or a classified cause

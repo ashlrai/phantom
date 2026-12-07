@@ -364,9 +364,12 @@ export function dispatchEventOutcomeRows(text: string | null): string | null {
  * fact per job inside (now - windowMs, now]. Rows that are not job outcomes never
  * count — declined launches (`launched:false`), node-pool and session-pool
  * producer rows (a different ledger dialect whose `outcome:'failed'` finish
- * receipts would otherwise read as fleet failures) and RQ-BATCH session
- * wrappers (members carry their own job ids) — the same exclusions the
- * sibling jobs-ledger folds (metrics/reward-feed, router/outcomes) apply.
+ * receipts would otherwise read as fleet failures), RQ-BATCH session
+ * wrappers (members carry their own job ids) and member `task_outcome`
+ * rows (batch-session bookkeeping whose `outcome` word requeues the line,
+ * never a lifecycle verdict) — the same exclusions the sibling
+ * jobs-ledger folds (metrics/reward-feed, router/outcomes, retro feed)
+ * apply.
  * A dispatchd `event:'finish'` receipt also counts as failed on its own
  * recorded evidence — a nonzero exit status, a pool error or a classified
  * cause label (finishReceiptFailed), or an `empty:true` flag that does not
@@ -415,6 +418,16 @@ export function foldOutcomes(texts: readonly (string | null)[], now: number, win
       if (raw['launched'] === false) continue;
       const id = firstLedgerString(raw, LEDGER_JOB_KEYS);
       if (id === null || id.startsWith(BATCH_SESSION_PREFIX) || isNodePoolLedgerRow(raw)) continue;
+      const event = (firstLedgerString(raw, LEDGER_EVENT_KEYS) ?? '').toLowerCase();
+      // task_outcome rows are batch-session bookkeeping, not lifecycle
+      // evidence: the member's `outcome` word is its BRIDGE_NOTES verdict —
+      // done/skipped hand the member to its own publish while
+      // failed/deferred/unreported requeue the line to ready.tsv — so
+      // 'failed' names an attempt that goes back to the queue, never a
+      // terminal job state. The member's real outcome arrives on its own
+      // launch/finish/publish/reconciler rows; the same exclusion the retro
+      // feed, the router outcome fold and outcome-learning apply.
+      if (event === 'task_outcome') continue;
       const at = tsOf(raw);
       if (at === null || at > now || at <= now - windowMs) continue;
       const revertTs = revertTsOf(raw, at);
@@ -425,7 +438,6 @@ export function foldOutcomes(texts: readonly (string | null)[], now: number, win
         }
       }
       const state = stateOf(raw);
-      const event = (firstLedgerString(raw, LEDGER_EVENT_KEYS) ?? '').toLowerCase();
       // Publish receipts are non-terminal rows, so they are collected before
       // the merged/failed gate below skips them — the same predicate and
       // bounded class shape the outcome fold applies for publish_class.
