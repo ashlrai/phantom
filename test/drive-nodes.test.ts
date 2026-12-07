@@ -881,7 +881,7 @@ describe('session-expired rejoin hint', () => {
     f.a.join('other', { owners: ['acme', 'ops'] });
     // 'laptop' has no record, so the hint keeps --owner <scope> — but names the
     // scopes this store already holds, the same hint the missing-flag fix gives,
-    // so the rejoin does not invent a scope label that splits the registry.
+    // so the join does not invent a scope label that splits the registry.
     const err = failure(() => executeNodeFleet('pull', args('laptop', 1), f.a));
     expect(err.code).toBe('session-expired');
     expect(err.message).toContain('never joined');
@@ -896,7 +896,7 @@ describe('session-expired rejoin hint', () => {
     f.a.enqueue('job1', { owner: 'acme' });
     expect(f.a.leave(worker)).toBe(true);
     // 'acme' survives only as the enqueued job's owner — still a scope this
-    // store knows, so the rejoin hint names it alongside 'beta'.
+    // store knows, so the join hint names it alongside 'beta'.
     const err = failure(() => executeNodeFleet('beat', args('laptop', worker.session), f.a));
     expect(err.code).toBe('session-expired');
     expect(err.fix).toContain('Join with:');

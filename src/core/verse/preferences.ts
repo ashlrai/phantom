@@ -37,16 +37,20 @@ import {
   fsyncSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
+  readFileSync,
   readSync,
   renameSync,
   rmSync,
   writeSync,
 } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve as resolvePath } from 'node:path';
 
+import { assurePrivateStoragePath, trustAnchorFor } from '../util/private-storage.js';
 import { physicalPath } from './path-guard.js';
 import {
   VERSE_CONTEXT_MODES,
@@ -123,7 +127,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
  * left alone (they may legitimately be the operator's).
  */
 export function ensurePrivateDirectory(path: string): void {
-  mkdirSync(path, { recursive: true, mode: 0o700 });
+  const created = mkdirSync(path, { recursive: true, mode: 0o700 }) !== undefined;
   const stat = lstatSync(path);
   if (stat.isSymbolicLink() || !stat.isDirectory()) {
     throw new Error(`refusing to use ${path}: not a real directory`);
@@ -131,6 +135,148 @@ export function ensurePrivateDirectory(path: string): void {
   if (typeof process.getuid === 'function' && stat.uid !== process.getuid()) {
     throw new Error(`refusing to use ${path}: owned by another user`);
   }
+  if (process.platform === 'win32') securePrivateDirectoryOnWindows(path, created);
+}
+
+/**
+ * Access-list shapes that only mean "not yet made private" — inherited from the
+ * parent, or carrying extra entries. Everything else (another owner, a link or
+ * reparse point, an untrusted ancestor, an explicit deny) is never rewritten.
+ */
+const REPAIRABLE_WINDOWS_DACL = new Set([
+  'dacl-not-protected', 'inherited-ace', 'unexpected-ace-count',
+  'missing-or-duplicate-principal', 'wrong-rights', 'wrong-flags',
+]);
+const securedWindowsDirectories = new Set<string>();
+
+/**
+ * Windows has no mode bits: `mkdir(…, 0o700)` leaves a directory inheriting its
+ * parent's ACL, which every strict private-path check (`inspect-existing`)
+ * then refuses with `dacl-not-protected` — so the fleet bus, and asks answered
+ * through it, could never write. Give the directory the same private ACL
+ * `chmod 700` gives on macOS (this user + SYSTEM, full control, protected).
+ * The inspection verifies ownership first, so a directory owned by anyone
+ * else is never touched. Best effort: on failure the strict checks downstream
+ * still refuse, exactly as before. Once per directory per process.
+ *
+ * A directory this call just created holds only inherited entries, so it is
+ * locked down directly with icacls (fast); only a pre-existing directory pays
+ * for the PowerShell inspection before any repair.
+ */
+function securePrivateDirectoryOnWindows(path: string, created: boolean): void {
+  if (securedWindowsDirectories.has(path)) return;
+  if (created && lockDownFreshWindowsDirectory(path)) {
+    securedWindowsDirectories.add(path);
+    return;
+  }
+  const options = { anchorPath: trustAnchorFor(path) };
+  const seen = assurePrivateStoragePath(path, 'directory', 'inspect-existing', options);
+  const secured = seen.ok || (REPAIRABLE_WINDOWS_DACL.has(seen.reason)
+    && assurePrivateStoragePath(path, 'directory', 'secure-created', options).ok);
+  if (secured) securedWindowsDirectories.add(path);
+}
+
+/** System tools by absolute path, never through PATH. */
+function windowsSystemTool(name: string): string | null {
+  const root = process.env.SystemRoot;
+  return root && isAbsolute(root) ? join(root, 'System32', name) : null;
+}
+
+let windowsUserSid: string | null | undefined;
+/** This user's SID ("S-1-5-21-…"), read once from `whoami /user`. */
+function currentWindowsUserSid(): string | null {
+  if (windowsUserSid !== undefined) return windowsUserSid;
+  const whoami = windowsSystemTool('whoami.exe');
+  const out = whoami ? spawnSync(whoami, ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true, timeout: 10_000 }) : null;
+  windowsUserSid = out?.status === 0 ? parseWhoamiUserSid(out.stdout) : null;
+  return windowsUserSid;
+}
+
+/** PURE: the SID from `whoami /user /fo csv /nh` (`"host\user","S-1-5-21-…"`). */
+export function parseWhoamiUserSid(output: string): string | null {
+  const sid = /"(S-1-5-[0-9-]+)"\s*$/m.exec(output.trim())?.[1];
+  return sid ?? null;
+}
+
+/** Identity of one directory, from lstat. A symlink or a missing path is not one. */
+export interface DirectoryIdentity {
+  dev: bigint;
+  ino: bigint;
+}
+
+export function readDirectoryIdentity(path: string): DirectoryIdentity | null {
+  try {
+    const stat = lstatSync(path, { bigint: true });
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return null;
+    return { dev: stat.dev, ino: stat.ino };
+  } catch {
+    return null;
+  }
+}
+
+/** True when both stats name the same directory and neither side was replaced. */
+export function sameDirectoryIdentity(before: DirectoryIdentity | null, after: DirectoryIdentity | null): boolean {
+  return before !== null && after !== null && before.dev === after.dev && before.ino === after.ino;
+}
+
+/**
+ * icacls arguments for a freshly created directory. `/L` makes icacls act on
+ * the path itself, so a symlink swapped in after the lstat is not followed.
+ */
+export function freshWindowsDirectoryIcaclsArgs(path: string, userSid: string): string[] {
+  return [path, '/L', '/inheritance:r', '/grant:r', `*${userSid}:(OI)(CI)F`, '*S-1-5-18:(OI)(CI)F', '/q'];
+}
+
+/** icacls `/save` of the same path. `/L` again, so the readback cannot follow a swapped link. */
+export function saveWindowsDirectoryIcaclsArgs(path: string, saved: string): string[] {
+  return [path, '/L', '/save', saved, '/q'];
+}
+
+/**
+ * The private ACL `secure-created` writes, applied with icacls: inheritance
+ * removed, then full control (inherited by children) for this user and SYSTEM.
+ * `/grant:r` only replaces the entries it names, so an explicit entry already
+ * on the new directory (an elevated token's default DACL adds Administrators,
+ * for one) would survive. The result is read back and accepted only when it is
+ * exactly the private DACL; anything else falls through to the PowerShell
+ * repair, which rebuilds the list from nothing.
+ *
+ * Each icacls call is preceded by a fresh lstat. If the directory was replaced
+ * by a symlink, the call is skipped. `/L` closes the remaining window: icacls
+ * would otherwise follow that link into whatever it points at.
+ */
+function lockDownFreshWindowsDirectory(path: string): boolean {
+  const sid = currentWindowsUserSid();
+  const icacls = windowsSystemTool('icacls.exe');
+  const identity = readDirectoryIdentity(path);
+  if (!sid || !icacls || !sameDirectoryIdentity(identity, readDirectoryIdentity(path))) return false;
+  const run = spawnSync(icacls, freshWindowsDirectoryIcaclsArgs(path, sid),
+    { encoding: 'utf8', windowsHide: true, timeout: 10_000 });
+  if (run.status !== 0 || !sameDirectoryIdentity(identity, readDirectoryIdentity(path))) return false;
+  const scratch = mkdtempSync(join(tmpdir(), 'ashlr-acl-'));
+  try {
+    const saved = join(scratch, 'acl');
+    if (!sameDirectoryIdentity(identity, readDirectoryIdentity(path))) return false;
+    const save = spawnSync(icacls, saveWindowsDirectoryIcaclsArgs(path, saved), { encoding: 'utf8', windowsHide: true, timeout: 10_000 });
+    return save.status === 0 && isExactPrivateDirectorySddl(readFileSync(saved, 'utf16le'), sid);
+  } catch {
+    return false;
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/**
+ * PURE: whether `icacls /save` output holds exactly the private directory DACL:
+ * protected, with full control inherited by children for this user and SYSTEM
+ * and no other entry.
+ */
+export function isExactPrivateDirectorySddl(saved: string, userSid: string): boolean {
+  const dacl = /^D:([A-Z]*)((?:\([^)]*\))*)\s*$/m.exec(saved);
+  if (!dacl || !dacl[1]!.includes('P')) return false;
+  const aces = dacl[2]!.match(/\([^)]*\)/g) ?? [];
+  const expected = new Set([`(A;OICI;FA;;;${userSid})`, '(A;OICI;FA;;;SY)']);
+  return aces.length === expected.size && aces.every((ace) => expected.delete(ace));
 }
 
 /**

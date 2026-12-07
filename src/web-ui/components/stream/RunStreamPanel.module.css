@@ -171,7 +171,7 @@
 .stepKind {
   font-weight: var(--font-weight-medium);
   text-transform: uppercase;
-  font-size: 10px;
+  font-size: var(--text-2xs-size);
   letter-spacing: 0.04em;
   color: var(--text-tertiary);
 }

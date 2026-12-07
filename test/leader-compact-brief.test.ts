@@ -204,6 +204,25 @@ it('reports starvation when duplicate ready rows would otherwise fill the lane',
   expect(brief.lanes[0]).toMatchObject({ lane: 'personal', queued: 1, queuedReady: 1 });
   expect(brief.headline).toBe('personal 0/4 running, 1 queued +1 lane-open: supply-starved');
 });
+it('counts lane-open supply only for lanes that accept it — local lanes still starve', async () => {
+  await writeFile(join(dir, 'queue/slots.json'), JSON.stringify({ 'codex-local': { target: 2, held: false } }));
+  await writeFile(join(dir, 'queue/status.json'), JSON.stringify({
+    last_tick: at, paused: false,
+    lanes: { 'codex-local': { running: 0, held: false } },
+  }));
+  // Two lane-open rows are shared supply every non-local lane may take, but
+  // codex-local requires an explicit hint (the market's local_opt_in_required
+  // gate), so they cannot feed it — the same exclusion whyIdle applies.
+  await writeFile(join(dir, 'queue/ready.tsv'), [
+    'RQ-OPEN1\tphantom\t\twork\tplain',
+    'RQ-OPEN2\tphantom\t\twork\tplain',
+  ].join('\n'));
+  const b = await readCompactBrief(dir, now);
+  expect(b.openRows).toBe(2);
+  expect(b.lanes[0]).toMatchObject({ lane: 'codex-local', queuedReady: 0 });
+  expect(b.headline).toBe('codex-local 0/2 running, 0 queued: supply-starved');
+  expect(b.whyIdle).toContain('Local models: 2 free spots, 0 ready jobs');
+});
 it('returns no data on an empty directory and writes a private snapshot each tick', async () => {
   expect(await readCompactBrief(dir, now)).toMatchObject({ state: 'no data', lanes: [], medianOpenToMergeSeconds: null });
   const steps = Object.fromEntries(SELF_TICK_STEP_ORDER.map(s => [s, async () => ({ exitCode: 0, output: '{}' })])) as unknown as SelfTickSteps;

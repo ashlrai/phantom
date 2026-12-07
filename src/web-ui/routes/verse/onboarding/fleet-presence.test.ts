@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { readFleetPresence, whatsNewCopy } from './fleet-presence.js';
 import { fleetStepPoints } from './onboarding-model.js';
+import { keyHint } from '../shell/command-keys.js';
 
 it.each(['healthy', 'degraded'])('recognizes a %s runs directory as present', runsDir => {
   expect(readFleetPresence({ sources: { runsDir } })).toBe('present');
@@ -23,7 +24,7 @@ it('offers fleet navigation only with a present fleet', () => {
   expect(whatsNewCopy('missing').primary).toEqual({ label: 'Open Settings ▸ Fleet sources', action: 'fleet-sources' });
   expect(whatsNewCopy('unknown').primary).toEqual({ label: 'Open Settings', action: 'settings' });
   for (const presence of ['missing', 'unknown'] as const) {
-    expect(whatsNewCopy(presence).bullets.join(' ')).toMatch(/⌘\/.*Update now in Settings ▸ Desktop/);
+    expect(whatsNewCopy(presence).bullets.join(' ')).toContain(`${keyHint('⌘/')} lists keyboard shortcuts.`);
     expect(whatsNewCopy(presence).bullets.join(' ')).not.toMatch(/MASON-INBOX|live jobs/);
     expect(fleetStepPoints(presence).map(p => p.detail).join(' ')).not.toMatch(/stop dispatch at once/);
   }

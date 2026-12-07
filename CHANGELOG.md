@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 3.30.115 |
-| Latest dated changelog release (2026-12-06) | 3.30.115 |
+| Source package | 3.30.116 |
+| Latest dated changelog release (2026-12-07) | 3.30.116 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -168,6 +168,14 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [3.30.116] - 2026-12-07
+
+
+### Fixes
+
+* **ci:** check the ecosystem-stats branch by exact ref ([bc786ad](https://github.com/ashlrai/phantom/commit/bc786ad4d226e7fe7a46838d07667a2df8a1b928))
+* list Devin consumption in the inbox source summary ([#12503](https://github.com/ashlrai/phantom/issues/12503)) ([8fb575a](https://github.com/ashlrai/phantom/commit/8fb575ac5c7f0edd2ea20fe508e0f7ed441ea1ff))
 
 ## [3.30.115] - 2026-12-06
 
