@@ -1,7 +1,8 @@
 /**
  * Harness self-improvement loop v1: `phm learn propose`.
  *
- * Reads the last 7 days of fleet outcomes (metrics/jobs.jsonl and the
+ * Reads the last 7 days of fleet outcomes (metrics/jobs.jsonl — state rows,
+ * empty finishes and dispatchd's finish receipts — and the
  * runs-root dispatch event log's reap-timeout kill verdicts) plus
  * `phm lanes health`, clusters the failures by
  * engine / tier / reason theme, and turns the worst clusters into at most
@@ -99,7 +100,19 @@ const FAILED_STATES = new Set([
 ]);
 const STATE_KEYS = ['state', 'outcome', 'status', 'phase', 'result', 'conclusion'] as const;
 const TS_KEYS = ['ts', 'timestamp', 'at', 'time', 'mergedAt', 'closedAt', 'recordedAt', 'updatedAt'] as const;
-const REASON_KEYS = ['reason', 'error', 'failure', 'failure_reason', 'cause', 'detail'] as const;
+const REASON_KEYS = ['reason', 'error', 'failure', 'failure_reason', 'cause', 'detail', 'pool_error', 'poolError', 'failure_class', 'failureClass'] as const;
+/** Finish-receipt exit status across the snake/camel spelling the ledger carries. */
+const FINISH_EXIT_KEYS = ['exit_code', 'exitCode'] as const;
+/**
+ * Classified-cause labels a finish receipt can carry beside `failure_reason`:
+ * the pool error code and the devin pool's `failure_class` vocabulary. Both
+ * are written only for classified failures — `classify_empty_failure` and
+ * `devin_failure` return null on a clean run — so a recorded value is failure
+ * evidence, and the label itself feeds the reason theme (pool_error before
+ * failure_class: the provider label names the capacity cause the devin class
+ * flattens to 'failed_with_work').
+ */
+const FINISH_CAUSE_KEYS = ['failure_reason', 'failureReason', 'pool_error', 'poolError', 'failure_class', 'failureClass'] as const;
 const TIER_KEYS = ['tier', 'size'] as const;
 // Revert evidence uses the same field vocabulary the sibling outcome folds
 // honor (router/outcomes.ts, metrics/reward-feed.ts): a reverted:true flag, a
@@ -166,12 +179,35 @@ function revertTsOf(row: Record<string, unknown>, at: number): number | null {
 }
 
 /**
+ * Finish-receipt failure evidence on a dispatchd `event:'finish'` row — the
+ * solo job's only terminal record when no PR ever publishes (the
+ * metrics-outcomes reconciler appends MERGED/CLOSED solely for PUBLISHED
+ * rows, so a job that produced a diff and then failed reaches no state row
+ * at all). The sibling classifier reads the same trio
+ * (fleet/job-outcomes.ts classifyJobOutcome): a nonzero exit status —
+ * signal kills record negative exits — a recorded pool error, or a
+ * classified cause label (`failure_reason`/`failure_class`/`pool_error`,
+ * written only for classified failures, never a clean no-op). Without this
+ * check a failed_with_work finish — diff produced, run failed — folded to
+ * nothing and its engine/tier/theme never clustered.
+ */
+function finishReceiptFailed(row: Record<string, unknown>, event: string): boolean {
+  if (event !== 'finish') return false;
+  if (FINISH_EXIT_KEYS.some((key) => {
+    const v = row[key];
+    return typeof v === 'number' && Number.isSafeInteger(v) && v !== 0;
+  })) return true;
+  return firstLedgerString(row, FINISH_CAUSE_KEYS) !== null;
+}
+
+/**
  * Job-outcome rows the runs-root dispatch event log carries that jobs.jsonl
  * cannot: dispatchd's job_watchdog kills a job past its lane's runtime limit,
- * and the kill's finish row records only `exit_code:124` — no state field —
- * so a kill whose diff was not empty (or whose ledger rows aged out of the
- * tail) never reaches the fold, and a killed job cannot merge (no RESULT, no
- * publish). The `REAP TIMEOUT <job> lane=<lane> age=<age>s limit=<limit>s`
+ * and the kill's finish row records only `exit_code:124` — no state field.
+ * The finish receipt now reaches the fold as a timeout failure on its own
+ * (`finishReceiptFailed`), but a kill whose diff was not empty can still
+ * age out of the retained tail — and a killed job cannot merge (no RESULT,
+ * no publish). The `REAP TIMEOUT <job> lane=<lane> age=<age>s limit=<limit>s`
  * verdict line is the fleet's own terminal record of that failure; each
  * becomes one synthetic ledger row (`state:'TIMEOUT'`, `reason:'reap_timeout'`
  * → the timeout theme, `lane` → engine, no tier → 'unknown') and flows through
@@ -210,6 +246,10 @@ export function dispatchEventOutcomeRows(text: string | null): string | null {
  * receipts would otherwise read as fleet failures) and RQ-BATCH session
  * wrappers (members carry their own job ids) — the same exclusions the
  * sibling jobs-ledger folds (metrics/reward-feed, router/outcomes) apply.
+ * A dispatchd `event:'finish'` receipt also counts as failed on its own
+ * recorded evidence — a nonzero exit status, a pool error or a classified
+ * cause label (finishReceiptFailed) — the solo job's only terminal record
+ * when no PR publishes; a clean exit-0 finish with a diff stays in flight.
  * Newest terminal row wins, except that a
  * merge is final — unless revert evidence (reverted:true, a reverted_at /
  * revertedAt stamp, or a revert/reverted event or phase name, the vocabulary
@@ -242,11 +282,17 @@ export function foldOutcomes(texts: readonly (string | null)[], now: number, win
       const state = stateOf(raw);
       const event = (firstLedgerString(raw, LEDGER_EVENT_KEYS) ?? '').toLowerCase();
       const merged = state === 'MERGED' || event === 'merged';
-      const failed = !merged && (FAILED_STATES.has(state) || FAILED_STATES.has(event.toUpperCase()) || raw['empty'] === true);
+      const failed = !merged && (FAILED_STATES.has(state) || FAILED_STATES.has(event.toUpperCase()) || raw['empty'] === true || finishReceiptFailed(raw, event));
       if (!merged && !failed) continue;
       const prev = jobs.get(id);
       if (prev?.merged || (prev && prev.at > at)) continue;
-      const reason = firstLedgerString(raw, REASON_KEYS) ?? (raw['empty'] === true ? 'empty' : state.toLowerCase());
+      // A finish receipt with no classified label still names its cause when
+      // the exit status is the watchdog's 124 — dispatchd's own
+      // classify_empty_failure labels exactly that `launch_timeout`, but only
+      // on empty finishes, so a killed job that produced a diff would
+      // otherwise theme 'other' beside the REAP verdict's 'timeout'.
+      const finishTimeout = event === 'finish' && FINISH_EXIT_KEYS.some((key) => raw[key] === 124);
+      const reason = firstLedgerString(raw, REASON_KEYS) ?? (raw['empty'] === true ? 'empty' : finishTimeout ? 'timeout' : state.toLowerCase());
       jobs.set(id, {
         engine: laneEngine(firstLedgerString(raw, LEDGER_LANE_KEYS)) ?? prev?.engine ?? null,
         tier: (firstLedgerString(raw, TIER_KEYS) ?? prev?.tier ?? 'unknown').toLowerCase().slice(0, 24),
