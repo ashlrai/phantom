@@ -159,6 +159,8 @@ A head-verified master job that concludes `failure` without a recognized
 failure also makes master evidence incomplete. Recognized failures from
 sibling jobs still count. Passing siblings cannot establish that a failed
 PR test is a probable flake or that a branch update is ready.
+The Vitest desktop project also emits named test, suite, pass, and qualification evidence under `desktop/`; those rows are parsed like the other supported suite roots.
+
 Vitest FAIL lines -- including named-project labels such as `|unit|` or `|console|` --
 identify tests under `test/` and `src/web-ui/`; AssertionError summaries are scrubbed
 and capped at 2,000 characters per failure, with at most 100 failures per log.

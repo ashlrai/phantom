@@ -122,20 +122,20 @@ const lines = (s: string) => stripVTControlCharacters(s).split('\n').map(l => l.
 // console, transcript on the web console), so failure and verbose pass lines
 // carry a `|project|` label between the marker and the repo-relative test
 // path. The vitest suites live under `test/` and `src/web-ui/`.
-const FAIL_LINE = /^FAIL\s+(?:\|[^|]*\|\s+)?((?:test|src\/web-ui)\/[^\s>]+\.test\.[cm]?[jt]sx?)\s*>\s*(.+)$/;
+const FAIL_LINE = /^FAIL\s+(?:\|[^|]*\|\s+)?((?:test|src\/web-ui|desktop)\/[^\s>]+\.test\.[cm]?[jt]sx?)\s*>\s*(.+)$/;
 // A suite that fails to load (transform, parse, or top-level throw during
 // collection) never reaches a test, so vitest prints `FAIL  <file> [ <file> ]`
 // with no `> name`. Without this shape those failures are invisible: every PR
 // reads unknown and no master fix is ever queued for a broken suite.
-const SUITE_FAIL_LINE = /^FAIL\s+(?:\|[^|]*\|\s+)?((?:test|src\/web-ui)\/[^\s>]+\.test\.[cm]?[jt]sx?)\s+\[[^\]]*\]\s*$/;
+const SUITE_FAIL_LINE = /^FAIL\s+(?:\|[^|]*\|\s+)?((?:test|src\/web-ui|desktop)\/[^\s>]+\.test\.[cm]?[jt]sx?)\s+\[[^\]]*\]\s*$/;
 const SUITE_NAMES = '(suite)';
-const PASS_LINE = /^[\u2713\u2714\u221a]\s+(?:\|[^|]*\|\s+)?((?:test|src\/web-ui)\/\S+)\s*>\s*(.+?)(?:\s+\d+(?:\.\d+)?m?s)?$/;
+const PASS_LINE = /^[\u2713\u2714\u221a]\s+(?:\|[^|]*\|\s+)?((?:test|src\/web-ui|desktop)\/\S+)\s*>\s*(.+?)(?:\s+\d+(?:\.\d+)?m?s)?$/;
 
 // The default reporter emits no per-test pass line for a green file; it
 // summarizes the whole module instead:
 //   ✓ |unit| test/example.test.ts (4 tests) 4ms
 // A summary with skipped or todo cases cannot identify which tests ran.
-const FILE_PASS_LINE = /^[✓✔√]\s+(?:\|[^|]*\|\s+)?((?:test|src\/web-ui)\/[^\s>]+\.test\.[cm]?[jt]sx?)\s+\([1-9]\d* tests?(\s*\|[^)]*)?\)(?:\s+\d+(?:\.\d+)?m?s)?$/;
+const FILE_PASS_LINE = /^[✓✔√]\s+(?:\|[^|]*\|\s+)?((?:test|src\/web-ui|desktop)\/[^\s>]+\.test\.[cm]?[jt]sx?)\s+\([1-9]\d* tests?(\s*\|[^)]*)?\)(?:\s+\d+(?:\.\d+)?m?s)?$/;
 
 // .github/scripts/ci-source-binding.mjs verifies `git rev-parse HEAD` equals
 // the candidate revision and prints this receipt in every bound CI job:
@@ -2467,7 +2467,7 @@ const REALIO_LANE_MAX = 64;
 // *.test.{ts,tsx} shape colocatedBackendTestFiles keeps, with the web-ui
 // and raycast carve-outs — on top of the test/ and src/web-ui/ paths the
 // earlier sections could already print.
-const REALIO_LANE_PATH = /^(?:test\/|src\/web-ui\/|src\/(?!web-ui\/|raycast\/))\S+\.(?:test|spec)\.[cm]?[jt]sx?$/;
+const REALIO_LANE_PATH = /^(?:test\/|src\/web-ui\/|desktop\/|src\/(?!web-ui\/|raycast\/))\S+\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const realioLanePath = (line: string) => REALIO_LANE_PATH.test(line)
   && posix.normalize(line) === line && !line.includes('..') && !posix.isAbsolute(line);
 
@@ -2589,7 +2589,7 @@ function parseVerseSyncIoFailures(log: string): Failure[] {
 // fix. Without this shape a flaky master leaves every open PR unknown
 // and queues nothing.
 const QUALIFICATION_FLAKY_MAX = 16;
-const QUALIFICATION_FLAKY_LINE = /^Test case passed only after a failed attempt \(flaky\): ((?:test|src\/web-ui)\/[^\s>]+\.test\.[cm]?[jt]sx?) > (.+)$/;
+const QUALIFICATION_FLAKY_LINE = /^Test case passed only after a failed attempt \(flaky\): ((?:test|src\/web-ui|desktop)\/[^\s>]+\.test\.[cm]?[jt]sx?) > (.+)$/;
 
 function parseQualificationFlakyFailures(log: string): Failure[] {
   const out: Failure[] = [];
@@ -2871,7 +2871,7 @@ function parseUnrelatedRecoverFailures(log: string): Failure[] {
 const PREFLIGHT_NAMES = '(preflight)';
 const PREFLIGHT_MAX = 32;
 const PREFLIGHT_RUN_VERDICT = /^preflight run: red \d+, unparsed (?:true|false)$/;
-const PREFLIGHT_MODULE_FAILED = /^\[test-ci-progress\] end failed ((?:test|src\/web-ui)\/[^\s>]+\.test\.[cm]?[jt]sx?)$/;
+const PREFLIGHT_MODULE_FAILED = /^\[test-ci-progress\] end failed ((?:test|src\/web-ui|desktop)\/[^\s>]+\.test\.[cm]?[jt]sx?)$/;
 
 function parsePreflightFailures(log: string): Failure[] {
   const output = lines(log);
