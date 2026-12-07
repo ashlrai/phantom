@@ -269,6 +269,10 @@ function evidenceText(e: RouterWeightEvidence): string {
       `(sized:${e.batch_size_known}` +
       (e.batch_size_mean !== null ? `,size_mean:${round(e.batch_size_mean)}` : '') + ')');
   }
+  if (e.experiment_arms_known > 0 && e.experiment_arms !== null) {
+    parts.push(`experiment_arms=${e.experiment_arms_known}` +
+      `(${e.experiment_arms.map((a) => `${a.ab ?? '-'}/${a.arm ?? '-'}:${a.jobs}`).join(',')})`);
+  }
   return parts.join(', ');
 }
 
