@@ -14,6 +14,10 @@ import {
   type RouterOutcome,
   type RouterOutcomeRead,
 } from '../src/core/router/outcomes.js';
+import {
+  RED_MASTER_OUTCOMES_MAX_CELLS,
+  foldRedMasterOutcomes,
+} from '../src/core/router/red-master-outcomes.js';
 import { buildRouterWeightProposalReport, proposeRouterWeights } from '../src/core/router/weight-proposals.js';
 
 const roots: string[] = [];
@@ -300,5 +304,131 @@ describe('red-master weight evidence', () => {
     }), '2026-11-02T00:00:00.000Z');
     expect(unread.red_master_state).toBe('read');
     expect(unread.unknown_red_masters).toBe(1);
+  });
+});
+
+describe('foldRedMasterOutcomes', () => {
+  const unresolved = { detected_at: DETECTED_ISO, culprit_sha: 'abc1234', fix_pr: null, fixed_at: null, minutes_to_fix: null };
+  const fixed = { detected_at: DETECTED_ISO, culprit_sha: 'abc1234', fix_pr: 110, fixed_at: FIXED_ISO, minutes_to_fix: 60 };
+
+  it('returns no cells for an empty set or outcomes with no recorded incident', () => {
+    expect(foldRedMasterOutcomes([])).toEqual([]);
+    expect(foldRedMasterOutcomes([
+      outcome('A', { red_master: null }),
+      outcome('B', { red_master: null, merged: null }),
+    ])).toEqual([]);
+  });
+
+  it('tallies jobs, merge figures and recorded means per incident state', () => {
+    const cells = foldRedMasterOutcomes([
+      // fixed cohort: every member carries the recorded fix span.
+      outcome('A', { red_master: { ...fixed, minutes_to_fix: 60 }, merged: true, ci_first_pass: true, cost_usd: 1.5, wall_s: 600, empty: false }),
+      outcome('B', { red_master: { ...fixed, minutes_to_fix: 120 }, merged: true, reverted: true, ci_first_pass: false, cost_usd: 3, wall_s: 900, empty: true }),
+      outcome('C', { red_master: { ...fixed, minutes_to_fix: 60 }, merged: false, ci_first_pass: null, cost_usd: null, wall_s: null, empty: null }),
+      // unresolved cohort: the standing record carries no fix span.
+      outcome('D', { red_master: unresolved, merged: true, ci_first_pass: null, cost_usd: null, wall_s: null, empty: null }),
+      outcome('E', { red_master: unresolved, merged: null, ci_first_pass: true, cost_usd: 0.5, wall_s: 300, empty: true }),
+      // A clean merge joins no cell — missing evidence is not an incident.
+      outcome('F', { red_master: null }),
+    ]);
+    expect(cells).toHaveLength(2);
+    // Largest cell first: fixed (3) before unresolved (2).
+    const fixedCell = cells[0]!;
+    expect(fixedCell).toMatchObject({
+      state: 'fixed', jobs: 3,
+      resolved: 3, held: 1, reverted: 1, merge_rate: 0.333333,
+      ci_first_pass_known: 2, ci_first_pass_rate: 0.5,
+      cost_known: 2, cost_usd_mean: 2.25,
+      wall_known: 2, wall_s_mean: 750,
+      empty_known: 2, empty: 1, empty_rate: 0.5,
+      minutes_to_fix_known: 3, minutes_to_fix_mean: 80,
+    });
+    const unresolvedCell = cells[1]!;
+    expect(unresolvedCell).toMatchObject({
+      state: 'unresolved', jobs: 2,
+      resolved: 1, held: 1, reverted: 0, merge_rate: 1,
+      ci_first_pass_known: 1, ci_first_pass_rate: 1,
+      cost_known: 1, cost_usd_mean: 0.5,
+      wall_known: 1, wall_s_mean: 300,
+      empty_known: 1, empty: 1, empty_rate: 1,
+      minutes_to_fix_known: 0, minutes_to_fix_mean: null,
+    });
+  });
+
+  it('keeps every rate and mean null when nothing recorded them', () => {
+    const cells = foldRedMasterOutcomes([
+      outcome('A', { red_master: unresolved, merged: null, ci_first_pass: null, cost_usd: null, wall_s: null, empty: null }),
+      outcome('B', { red_master: unresolved, merged: null, ci_first_pass: null, cost_usd: null, wall_s: null, empty: null }),
+    ]);
+    expect(cells).toHaveLength(1);
+    expect(cells[0]).toMatchObject({
+      state: 'unresolved', jobs: 2,
+      resolved: 0, held: 0, reverted: 0, merge_rate: null,
+      ci_first_pass_known: 0, ci_first_pass_rate: null,
+      cost_known: 0, cost_usd_mean: null,
+      wall_known: 0, wall_s_mean: null,
+      empty_known: 0, empty: 0, empty_rate: null,
+      minutes_to_fix_known: 0, minutes_to_fix_mean: null,
+    });
+  });
+
+  it('orders cells by jobs then state deterministically and never exceeds the cap', () => {
+    const cells = foldRedMasterOutcomes([
+      outcome('A', { red_master: unresolved }),
+      outcome('B', { red_master: fixed }),
+      outcome('C', { red_master: unresolved }),
+      outcome('D', { red_master: fixed }),
+      outcome('E', { red_master: fixed }),
+    ]);
+    // Equal jobs on neither side here: fixed (3) sorts before
+    // unresolved (2); a same-size tie would order fixed first.
+    expect(cells.map((c) => c.state)).toEqual(['fixed', 'unresolved']);
+    expect(cells.length).toBeLessThanOrEqual(RED_MASTER_OUTCOMES_MAX_CELLS);
+  });
+});
+
+describe('router outcomes red_masters block', () => {
+  const unresolved = { detected_at: DETECTED_ISO, culprit_sha: 'abc1234', fix_pr: null, fixed_at: null, minutes_to_fix: null };
+  const fixed = { detected_at: DETECTED_ISO, culprit_sha: 'abc1234', fix_pr: 110, fixed_at: FIXED_ISO, minutes_to_fix: 60 };
+
+  it('reports incident-state cohorts folded over the whole retained window, not the --limit page', () => {
+    const report = buildRouterOutcomesReport(read({
+      outcomes: [
+        outcome('A', { red_master: fixed, merged: true }),
+        outcome('B', { red_master: unresolved, merged: false }),
+        outcome('C', { red_master: null }),
+      ],
+    }), 1);
+    expect(report.returned).toBe(1);
+    expect(report.red_masters).toHaveLength(2);
+    expect(report.red_masters.find((c) => c.state === 'fixed')).toMatchObject({ jobs: 1, held: 1, merge_rate: 1, minutes_to_fix_mean: 60 });
+    expect(report.red_masters.find((c) => c.state === 'unresolved')).toMatchObject({ jobs: 1, held: 0, merge_rate: 0, minutes_to_fix_mean: null });
+  });
+
+  it('renders one text line per incident state before the outcome rows', () => {
+    const report = buildRouterOutcomesReport(read({
+      outcomes: [
+        outcome('A', { red_master: fixed, merged: true, ci_first_pass: true, cost_usd: 2, wall_s: 300, empty: false }),
+        outcome('B', { red_master: unresolved, merged: null, ci_first_pass: null, cost_usd: null, wall_s: null, empty: null }),
+        outcome('C', { red_master: null }),
+      ],
+    }), 100);
+    const lines = routerOutcomeLines(report);
+    const stateLines = lines.filter((l) => l.startsWith('red_master_state='));
+    expect(stateLines).toEqual([
+      'red_master_state=fixed jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known) minutes_to_fix=60 (1 known)',
+      'red_master_state=unresolved jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=unknown cost_usd_mean=unknown wall_s_mean=unknown empty=unknown minutes_to_fix=unknown',
+    ]);
+    // State lines precede the per-job outcome rows.
+    const afterStates = lines.slice(lines.indexOf(stateLines[1]!) + 1);
+    expect(afterStates.some((l) => l.includes('merged='))).toBe(true);
+  });
+
+  it('stays empty when no retained outcome carried a recorded incident', () => {
+    const report = buildRouterOutcomesReport(read({
+      outcomes: [outcome('A', { red_master: null }), outcome('B', { red_master: null })],
+    }), 100);
+    expect(report.red_masters).toEqual([]);
+    expect(routerOutcomeLines(report).some((l) => l.startsWith('red_master_state='))).toBe(false);
   });
 });

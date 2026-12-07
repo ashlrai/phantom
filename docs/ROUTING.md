@@ -2800,6 +2800,42 @@ whole retained window, not just the `--limit` page, renders
 one `empty_verdict=` text line per cell before the outcome
 rows, and stays empty when no retained outcome recorded the
 finish verdict.
+The report's `red_masters` block is the same rollup for the
+merge pipeline's recorded red-default-branch incidents:
+`foldRedMasterOutcomes`
+(`src/core/router/red-master-outcomes.ts`) tallies every
+retained-window outcome whose standing PR was a recorded culprit
+in `metrics/red-master.jsonl` — the `red_master` join, proof the
+merge landed and observably broke the default branch — per
+recorded incident state: `unresolved` while the standing record
+carries no fix span at the report cutoff (the fold nulls the
+whole fix triple for a fix that landed after it, so the cell also
+covers incidents fixed later), `fixed` once the journal recorded
+the detection-to-fix span. Each cell reports jobs, resolved,
+held and reverted merges, the held-merge rate, CI first-pass
+rate, mean `cost_usd`, mean `wall_s`, the recorded empty-finish
+rate and the mean recorded `minutes_to_fix` (every `fixed` member
+carries one by construction; `unresolved` cells report the
+coverage count 0 and a null mean, never a zeroed span), each
+figure over its own stated denominator. Until now the incident
+reached only the per-job `red_master=` label, every per-group
+tally's `red_master_known`/`red_master_unresolved`/
+`red_master_minutes_to_fix_mean` diagnostics inside its own
+cohort, and the merge-bisect backlog's outcome-free fix
+queueing: the cohort-level question the evidence exists for — of
+the merges that broke the default branch, what did each
+incident-state cohort realize — had no aggregate answer. Merge
+and outcome evidence lands independently of the incident, so a
+cell's `merge_rate` is the recorded cohort's realized yield,
+correlation never a causal claim that the breakage caused the
+outcome; an outcome whose standing PR was never a recorded
+culprit joins no cell — missing evidence is not an incident.
+Cells sort by jobs descending then state and cap at
+`RED_MASTER_OUTCOMES_MAX_CELLS` (4); the block covers the whole
+retained window, not just the `--limit` page, renders one
+`red_master_state=` text line per cell before the outcome rows,
+and stays empty when no retained outcome carried a recorded
+incident.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
