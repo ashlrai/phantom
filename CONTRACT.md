@@ -7232,7 +7232,7 @@ the full read the same way, and the write verbs (`claim`, `release`,
 `return`, `handoff`, `post`, `assign`) take no frame.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
-read-only probe over the twenty-eight dependencies the unified verbs touch — the
+read-only probe over the twenty-nine dependencies the unified verbs touch — the
 message store (the tolerant `inspectBusInbox` read every sibling probe
 shares — one damaged retained row is skipped and counted in `skipped`
 rather than failing the whole section `unavailable` while `deadLetters`,
@@ -7450,6 +7450,24 @@ trail source list, an `unreadable` count of damaged marker files and a
 not cover the store; 0 counts on a verified-missing store, null when
 the store cannot be inspected or the clock cannot classify leases,
 never claim keys, owners, notes, worktrees, checkpoints or job ids), the
+dispatch→bus mirror lag (`readBusMirrorLagSync` over
+`<runsRoot>/dispatch-events.log` joined against
+`<runsRoot>/queue/bus-mirror.cursor` under the same runs root the wake
+and session-handoff probes resolve — `options.runsRoot`,
+`ASHLR_RUNS_DIR` or `~/.ashlr-runs` — the synchronous read sharing
+`tailFinish`/`projectEvents` with `readFleetBusFeed` and
+`busMirrorLagFromFeed` with the async `readBusMirrorLag` the unified
+inbox's `bus-mirror` source serves, so the two surfaces can never
+disagree about which events are uncovered; `state` `missing` on a
+verified feed with no complete dispatch events — nothing to mirror —
+`unavailable` when the feed or its coverage cannot be proven, `ok` with
+`pending`/`stale` counts of feed events the cursor has not covered
+inside the scanned window — the same proven-floor count the inbox
+reports when coverage was partial — the cursor's own
+`present`/`missing`/`unreadable` state, the oldest pending event's
+`pendingSince` instant and the feed's `omitted`/`windowed` coverage
+qualifiers; 0 counts on a verified-missing feed, null when the read is
+not ok, never event text, job ids, envelope ids or bodies), the
 channel adapter
 registry
 (`listChannelRegistry` over the process-local adapter table — the same

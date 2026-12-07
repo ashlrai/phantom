@@ -1539,6 +1539,12 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           `live=${result.trail.live ?? unknown} expired=${result.trail.expired ?? unknown} ` +
           `unreadable=${result.trail.unreadable ?? unknown} ` +
           `truncated=${result.trail.truncated ?? unknown}`,
+        `busMirror ${result.busMirror.state} pending=${result.busMirror.pending ?? unknown} ` +
+          `stale=${result.busMirror.stale ?? unknown} ` +
+          `cursor=${result.busMirror.cursor ?? unknown}` +
+          `${result.busMirror.pendingSince === null ? '' : ` since=${result.busMirror.pendingSince}`}` +
+          `${result.busMirror.omitted === null ? '' : ` omitted=${result.busMirror.omitted}`}` +
+          `${result.busMirror.windowed === null ? '' : ` windowed=${result.busMirror.windowed}`}`,
         `channels ${result.channels.adapters === null ? 'unavailable' : result.channels.adapters.map(a =>
           `${a.id}=${a.adapterRegistered ? (a.healthy === 'unknown' ? 'unknown' : a.healthy ? 'ok' : 'down') : 'no-adapter'}`).join(' ')}`,
         `sendGate ${result.sendGate.state} kill=${result.sendGate.kill.state}:${result.sendGate.kill.reason} ` +

@@ -8,6 +8,7 @@ import {
   fleetBusEventId,
   mirrorDispatchToBus,
   readBusMirrorLag,
+  readBusMirrorLagSync,
   type BusMirrorLagFeed,
   type BusMirrorLagOptions,
 } from '../src/core/fleet/bus-mirror-dispatch.js';
@@ -390,5 +391,47 @@ describe('readBusMirrorLag', () => {
       // The feed's event text keeps its log token prefix.
       newest: { kind: 'launch', text: 'LAUNCH RQ-PHX-B2 phantom devin frontier' },
     });
+  });
+});
+
+describe('readBusMirrorLagSync', () => {
+  const NOW = Date.parse('2026-11-07T12:00:00Z');
+  const stamp = (ms: number): string => {
+    const d = new Date(ms);
+    const p = (n: number): string => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  };
+
+  it('agrees field-for-field with the async read on the same files', async () => {
+    const runs = mkdtempSync(join(tmpdir(), 'bus-mirror-sync-'));
+    dirs.push(runs);
+    writeFileSync(join(runs, 'dispatch-events.log'), [
+      `${stamp(NOW - 10 * 60_000)} LAUNCH RQ-PHX-A1 phantom claude frontier`,
+      `${stamp(NOW - 60_000)} PUBLISHED RQ-PHX-A1 pr opened`,
+      `${stamp(NOW - 30_000)} INBOX new entry from mason`,
+    ].join('\n') + '\n', { mode: 0o600 });
+    mkdirSync(join(runs, 'queue'), { recursive: true });
+    writeFileSync(join(runs, 'queue', 'bus-mirror.cursor'),
+      `${JSON.stringify({ at: stamp(NOW - 60_000), key: 'fleet-published-deadbeef' })}\n`, { mode: 0o600 });
+    const sync = readBusMirrorLagSync({ runsDir: runs, now: () => NOW });
+    const asyncRead = await readBusMirrorLag({ runsDir: runs, now: () => NOW });
+    // The sync probe the bus status section runs and the async read the
+    // unified inbox serves share the feed tail, the verdict and the clock —
+    // identical inputs can never produce different uncovered sets.
+    expect(sync).toEqual(asyncRead);
+    expect(sync).toMatchObject({ status: 'ok', pending: 2, cursor: 'present' });
+  });
+
+  it('reports the same missing and unavailable states without awaiting', async () => {
+    const runs = mkdtempSync(join(tmpdir(), 'bus-mirror-sync-'));
+    dirs.push(runs);
+    expect(readBusMirrorLagSync({ runsDir: runs, now: () => NOW }))
+      .toEqual(await readBusMirrorLag({ runsDir: runs, now: () => NOW }));
+    // A directory where the events file belongs is unobserved on both reads.
+    mkdirSync(join(runs, 'dispatch-events.log'));
+    expect(readBusMirrorLagSync({ runsDir: runs, now: () => NOW }))
+      .toEqual(await readBusMirrorLag({ runsDir: runs, now: () => NOW }));
+    expect(readBusMirrorLagSync({ runsDir: runs, now: () => NOW }))
+      .toEqual({ status: 'unavailable' });
   });
 });

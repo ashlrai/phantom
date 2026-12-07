@@ -10,7 +10,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { readFleetBusFeed, type BusFeedEvent, type BusFeedEventKind } from './bus-feed.js';
+import { readFleetBusFeed, readFleetBusFeedEventsSync, type BusFeedEvent, type BusFeedEventKind } from './bus-feed.js';
 import { appendBusInbox, inspectBusInbox, type BusInboxInspection, type BusInboxOptions, type BusInboxPost } from './bus-inbox.js';
 import { CHANNEL_BUS_TTL_MS } from './channel-bus-publish.js';
 import type { BusEnvelope } from './bus-envelope.js';
@@ -320,33 +320,23 @@ function busFeedEventMs(event: BusFeedEvent): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
+/** The resolved inputs the lag verdict needs once a feed page exists —
+ * the cursor's path, the stale-age bound and the read's frozen clock. */
+export interface BusMirrorLagResolved {
+  cursorFile: string;
+  staleMs: number;
+  nowMs: number;
+}
+
 /**
- * The durable read of mirror lag: join the feed's newest dispatch events
- * against the persisted `{at,key}` cursor exactly the way
- * `mirrorDispatchToBus` does, and report what a pass would still have to
- * post. This is the only place the lag is visible — the pass's own state
- * (`getBusMirrorState`) is in-process on the verse server, so an agent, a
- * CLI read or a restarted host cannot see a stalled mirror without it.
- *
- * States mirror the feed's honesty rules: a throwing feed read or a
- * degraded events source that produced no observed coverage is
- * 'unavailable' (pending unknown, never guessed); a feed with no complete
- * events is 'missing' (verified nothing to mirror — the cursor's own state
- * is irrelevant when there is nothing to cover). Everything else is 'ok'
- * with `pending`/`stale` computed over the same sorted rows and skip rule
- * the pass applies, so this read and a live pass can never disagree about
- * which events are uncovered.
+ * The lag verdict over one already-read feed page — the state checks, the
+ * cursor join and the pending/stale computation `readBusMirrorLag` always
+ * ran, factored out so the synchronous `readBusMirrorLagSync` applies the
+ * identical rule to the identical feed fields and the two reads can never
+ * disagree about which events are uncovered.
  */
-export async function readBusMirrorLag(options: BusMirrorLagOptions = {}): Promise<BusMirrorLagRead> {
-  const runsRoot = options.runsDir ?? runsDir();
-  const cursorFile = options.cursorFile ?? join(runsRoot, 'queue', 'bus-mirror.cursor');
-  const readFeed = options.readFeed ?? ((opts: { runsDir: string; limit: number }) => readFleetBusFeed(opts));
-  const staleMs = options.staleMs !== undefined && Number.isFinite(options.staleMs) && options.staleMs >= 0
-    ? options.staleMs : BUS_MIRROR_LAG_STALE_MS;
-  const nowMs = (options.now ?? Date.now)();
-  let feed: BusMirrorLagFeed;
-  try { feed = await readFeed({ runsDir: runsRoot, limit: BUS_MIRROR_FEED_LIMIT_MAX }); }
-  catch { return { status: 'unavailable' }; }
+export function busMirrorLagFromFeed(feed: BusMirrorLagFeed, resolved: BusMirrorLagResolved): BusMirrorLagRead {
+  const { cursorFile, staleMs, nowMs } = resolved;
   // A degraded events source that produced no observed coverage leaves the
   // pending set unprovable — the same all-or-nothing rule the feed applies
   // to its own omitted/windowed fields.
@@ -402,6 +392,70 @@ export async function readBusMirrorLag(options: BusMirrorLagOptions = {}): Promi
       text: newestRow.event.text,
     },
   };
+}
+
+function resolveLagInputs(options: { runsDir?: string; cursorFile?: string; staleMs?: number; now?: () => number }):
+  { runsRoot: string; cursorFile: string; staleMs: number; nowMs: number } {
+  const runsRoot = options.runsDir ?? runsDir();
+  const cursorFile = options.cursorFile ?? join(runsRoot, 'queue', 'bus-mirror.cursor');
+  const staleMs = options.staleMs !== undefined && Number.isFinite(options.staleMs) && options.staleMs >= 0
+    ? options.staleMs : BUS_MIRROR_LAG_STALE_MS;
+  const nowMs = (options.now ?? Date.now)();
+  return { runsRoot, cursorFile, staleMs, nowMs };
+}
+
+/**
+ * The durable read of mirror lag: join the feed's newest dispatch events
+ * against the persisted `{at,key}` cursor exactly the way
+ * `mirrorDispatchToBus` does, and report what a pass would still have to
+ * post. This is the only place the lag is visible — the pass's own state
+ * (`getBusMirrorState`) is in-process on the verse server, so an agent, a
+ * CLI read or a restarted host cannot see a stalled mirror without it.
+ *
+ * States mirror the feed's honesty rules: a throwing feed read or a
+ * degraded events source that produced no observed coverage is
+ * 'unavailable' (pending unknown, never guessed); a feed with no complete
+ * events is 'missing' (verified nothing to mirror — the cursor's own state
+ * is irrelevant when there is nothing to cover). Everything else is 'ok'
+ * with `pending`/`stale` computed over the same sorted rows and skip rule
+ * the pass applies, so this read and a live pass can never disagree about
+ * which events are uncovered.
+ */
+export async function readBusMirrorLag(options: BusMirrorLagOptions = {}): Promise<BusMirrorLagRead> {
+  const { runsRoot, cursorFile, staleMs, nowMs } = resolveLagInputs(options);
+  const readFeed = options.readFeed ?? ((opts: { runsDir: string; limit: number }) => readFleetBusFeed(opts));
+  let feed: BusMirrorLagFeed;
+  try { feed = await readFeed({ runsDir: runsRoot, limit: BUS_MIRROR_FEED_LIMIT_MAX }); }
+  catch { return { status: 'unavailable' }; }
+  return busMirrorLagFromFeed(feed, { cursorFile, staleMs, nowMs });
+}
+
+/** The synchronous twin of `readBusMirrorLag` — the same runs-root and
+ * cursor resolution, the same stale bound and clock, and the same verdict —
+ * for callers that cannot await (the `agents bus status` probe). Its feed
+ * is `readFleetBusFeedEventsSync`, the synchronous events read that shares
+ * `tailFinish`/`projectEvents` with `readFleetBusFeed`, so this read and
+ * the async one observe identical events and coverage on the same files.
+ * `readFeedSync` is the test seam `readFeed` gives the async read. */
+export interface BusMirrorLagSyncOptions {
+  runsDir?: string;
+  cursorFile?: string;
+  staleMs?: number;
+  readFeedSync?: (opts: { runsDir: string; limit: number }) => BusMirrorLagFeed;
+  now?: () => number;
+}
+
+export function readBusMirrorLagSync(options: BusMirrorLagSyncOptions = {}): BusMirrorLagRead {
+  const { runsRoot, cursorFile, staleMs, nowMs } = resolveLagInputs(options);
+  const readFeed = options.readFeedSync ?? ((opts: { runsDir: string; limit: number }): BusMirrorLagFeed => {
+    const page = readFleetBusFeedEventsSync({ runsDir: opts.runsDir, limit: opts.limit });
+    return { events: page.events, sources: { events: page.source },
+      eventsOmitted: page.eventsOmitted, eventsWindowed: page.eventsWindowed };
+  });
+  let feed: BusMirrorLagFeed;
+  try { feed = readFeed({ runsDir: runsRoot, limit: BUS_MIRROR_FEED_LIMIT_MAX }); }
+  catch { return { status: 'unavailable' }; }
+  return busMirrorLagFromFeed(feed, { cursorFile, staleMs, nowMs });
 }
 
 // ---------------------------------------------------------------------------

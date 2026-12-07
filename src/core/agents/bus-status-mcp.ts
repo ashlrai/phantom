@@ -20,7 +20,8 @@
  * seat store, peer dispatch/ledger/bindings/policy/inbox, dead letters,
  * the fleet-wide worker-handoff assignment backlog, context-reply spool,
  * session handoffs, fleet coordination, org outbox, the subagent record
- * store, the stigmergy trail store, channel adapters and the outbound
+ * store, the stigmergy trail store, the dispatch→bus mirror lag, channel
+ * adapters and the outbound
  * send gate — had to shell out to
  * `phm agents bus status` or reach for the isolated fleet server.
  *
