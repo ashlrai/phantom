@@ -356,6 +356,25 @@ export interface RouterWeightEvidence {
   node_outcomes_known: number;
   node_verdicts: { verdict: string; jobs: number }[] | null;
   /**
+   * Group outcomes (the known cohort) carrying the session pool's
+   * recorded execution verdict — `fleet.session-pool.v1` finish rows
+   * joined as `session_pool_outcome`: the session-pooled node-queue
+   * job's terminal verdict (`completed` the attempt's run returned a
+   * result reference the queue accepted, `lease-expiry` the pool
+   * stopped or failed with the task still in flight and its claim
+   * expires so the work becomes routable again uncompleted). Pooled
+   * tasks produce queue result references, not pull requests, so a
+   * recorded verdict here means the job reached its merge verdict
+   * through another path after a pool attempt — the tally shows how
+   * much of the group's held-merge evidence survived session-pool
+   * execution, the sibling of `node_verdicts`. `session_pool_verdicts`
+   * tallies the recorded verdict words over the same cohort, most
+   * jobs first. Null when no outcome recorded a verdict — never
+   * zero-filled.
+   */
+  session_pool_outcomes_known: number;
+  session_pool_verdicts: { verdict: string; jobs: number }[] | null;
+  /**
    * Group outcomes (the known cohort) carrying the fleet's recorded
    * claude-recovery spawn link — jobs.jsonl `claude_recovery` rows
    * joined as `recovery_parent`/`recovery_reason` on the spawned
@@ -857,6 +876,33 @@ export interface RouterWeightProposalSet {
   unknown_node_outcomes: number;
   unknown_node_verdicts: { verdict: string; jobs: number }[];
   /**
+   * Jobs inside the unknown cohort carrying the session pool's
+   * recorded execution verdict — `fleet.session-pool.v1` finish rows
+   * joined as `session_pool_outcome`: the session-pooled node-queue
+   * job's verdict in the producer's closed two-word vocabulary
+   * (`completed` the attempt's run returned a result reference the
+   * queue accepted, `lease-expiry` the pool stopped or failed with
+   * the task still in flight so its claim expires and the work
+   * becomes routable again uncompleted). Pooled tasks produce queue
+   * result references, not pull requests, so `merged` stays null
+   * however the attempt ended. `unknown_session_pool_completed`
+   * counts the subset whose standing verdict is `completed` — the
+   * pool's recorded terminal success, the same kind of "work done
+   * through the offloaded path" answer a node `succeeded` gives, so
+   * it explains the missing merge verdict and leaves
+   * `unknown_unresolved`. A `lease-expiry` verdict is transient by
+   * the producer's own contract — the work becomes routable again
+   * and its next attempt's outcome is still unrecorded — so those
+   * jobs stay in `unknown_unresolved` however the verdict tallies,
+   * the same rule a `retry` launch_failed receipt follows.
+   * `unknown_session_pool_verdicts` tallies the recorded verdict
+   * words, most jobs first. Reads jobs-ledger rows only, so the
+   * tallies are real whenever the jobs read succeeded.
+   */
+  unknown_session_pool_outcomes: number;
+  unknown_session_pool_verdicts: { verdict: string; jobs: number }[];
+  unknown_session_pool_completed: number;
+  /**
    * Jobs inside the unknown cohort carrying the standing PR's newest
    * recorded cross-model review verdict — `cross_review` joined from
    * <ashlr>/fleet/cross-review.jsonl through the job's unambiguous
@@ -1081,6 +1127,8 @@ interface WeightEvidenceTally {
   repoLabels: Map<string, number>;
   nodeOutcomes: number;
   nodeVerdicts: Map<string, number>;
+  sessionPoolOutcomes: number;
+  sessionPoolVerdicts: Map<string, number>;
   recoveryChildren: number;
   recoveryReasons: Map<string, number>;
   spawnedRecoveries: number;
@@ -1121,6 +1169,7 @@ const freshTally = (): WeightEvidenceTally => ({
   mergeQueueCheckFailures: 0, mergeQueueConflicts: 0, mergeQueueRetries: 0,
   mergeQueueRecuts: 0, repos: 0, repoLabels: new Map(),
   nodeOutcomes: 0, nodeVerdicts: new Map(),
+  sessionPoolOutcomes: 0, sessionPoolVerdicts: new Map(),
   recoveryChildren: 0, recoveryReasons: new Map(), spawnedRecoveries: 0,
   modelsKnown: 0, modelLabels: new Map(), tiersKnown: 0, tierLabels: new Map(),
   batchMembers: 0, batchSizeKnown: 0, batchSizeSum: 0,
@@ -1176,6 +1225,8 @@ const MAX_POOL_KINDS = 8;
 const MAX_REPOS = 8;
 /** Top recorded node-runner verdict words kept per group and in the unknown cohort, most jobs first. */
 const MAX_NODE_VERDICTS = 8;
+/** Top recorded session-pool verdict words kept per group and in the unknown cohort, most jobs first. */
+const MAX_SESSION_POOL_VERDICTS = 8;
 /** Top recorded claude-recovery spawn reasons kept per group, most jobs first. */
 const MAX_RECOVERY_REASONS = 8;
 /** Top recorded cross-review verdict words kept in the unknown cohort, most jobs first. */
@@ -1272,6 +1323,8 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   repos: t.repos === 0 ? null : topJobs(t.repoLabels, 'repo', MAX_REPOS),
   node_outcomes_known: t.nodeOutcomes,
   node_verdicts: t.nodeOutcomes === 0 ? null : topJobs(t.nodeVerdicts, 'verdict', MAX_NODE_VERDICTS),
+  session_pool_outcomes_known: t.sessionPoolOutcomes,
+  session_pool_verdicts: t.sessionPoolOutcomes === 0 ? null : topJobs(t.sessionPoolVerdicts, 'verdict', MAX_SESSION_POOL_VERDICTS),
   recovery_children_known: t.recoveryChildren,
   recovery_reasons: t.recoveryChildren === 0 ? null : topJobs(t.recoveryReasons, 'reason', MAX_RECOVERY_REASONS),
   spawned_recovery_known: t.spawnedRecoveries,
@@ -1295,8 +1348,8 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
  * overrides, lane-hint blocking codes, market decision fidelity,
  * session-handoff advisories,
  * provider-wall lane holds, slot-throttle detections, node-runner
- * execution verdicts, claude-recovery spawn links, merge-queue
- * friction, the recorded repo mix, the recorded executor
+ * and session-pool execution verdicts, claude-recovery spawn links,
+ * merge-queue friction, the recorded repo mix, the recorded executor
  * model/tier composition and the recorded batch-session membership
  * and size)
  * as advisory evidence over
@@ -1353,6 +1406,7 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   const providerWallPatternsUnknown = new Map<string, number>();
   const poolKindsUnknown = new Map<string, number>();
   const nodeVerdictsUnknown = new Map<string, number>();
+  const sessionPoolVerdictsUnknown = new Map<string, number>();
   const crossReviewVerdictsUnknown = new Map<string, number>();
   const reviewLoadStatesUnknown = new Map<string, number>();
   const mergeQueueBlockedReasonsUnknown = new Map<string, number>();
@@ -1373,6 +1427,8 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   let unknownProviderWalls = 0;
   let unknownPoolThrottles = 0;
   let unknownNodeOutcomes = 0;
+  let unknownSessionPoolOutcomes = 0;
+  let unknownSessionPoolCompleted = 0;
   let unknownCrossReviews = 0;
   let unknownReviewLoads = 0;
   let unknownReviewLoadFindingsSum = 0;
@@ -1581,6 +1637,24 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
         unknownNodeOutcomes++;
         nodeVerdictsUnknown.set(o.node_outcome, (nodeVerdictsUnknown.get(o.node_outcome) ?? 0) + 1);
       }
+      // The session pool's finish row is the pooled node-queue job's
+      // recorded execution verdict — the sibling of the node-runner
+      // join. `completed` is the pool's recorded terminal success (the
+      // attempt's run returned a result reference the queue accepted),
+      // the same kind of "work done through the offloaded path" answer
+      // a node `succeeded` gives, so it explains the missing merge
+      // verdict and leaves unknown_unresolved. `lease-expiry` is
+      // transient by the producer's own contract — the pool stopped
+      // or failed with the task still in flight and the work becomes
+      // routable again uncompleted, so the job's next attempt's
+      // outcome is still unrecorded and it stays unresolved however
+      // the verdict tallies, the same rule a `retry` launch_failed
+      // receipt follows.
+      if (o.session_pool_outcome !== null) {
+        unknownSessionPoolOutcomes++;
+        sessionPoolVerdictsUnknown.set(o.session_pool_outcome, (sessionPoolVerdictsUnknown.get(o.session_pool_outcome) ?? 0) + 1);
+        if (o.session_pool_outcome === 'completed') unknownSessionPoolCompleted++;
+      }
       // The merge-queue join is queue-side diagnostic like the market
       // verdicts: each job's standing PR carried recorded merge-events
       // observations — blocked reasons, check failures, conflicts,
@@ -1696,7 +1770,7 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
           laneBlockedReasonsUnknown.set(code, (laneBlockedReasonsUnknown.get(code) ?? 0) + 1);
         }
       }
-      if (!empty && !nonzeroExit && o.failure_class === null && !requeued && !declined && !deferred && !noop && o.handoff_trigger !== 'rate-limit' && o.provider_wall_pattern === null && o.node_outcome === null && !publishExplains) unknownUnresolved++;
+      if (!empty && !nonzeroExit && o.failure_class === null && !requeued && !declined && !deferred && !noop && o.handoff_trigger !== 'rate-limit' && o.provider_wall_pattern === null && o.node_outcome === null && o.session_pool_outcome !== 'completed' && !publishExplains) unknownUnresolved++;
       continue;
     }
     const key = JSON.stringify([o.work_class, o.lane]);
@@ -1832,6 +1906,17 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
       t.nodeOutcomes++;
       t.nodeVerdicts.set(o.node_outcome, (t.nodeVerdicts.get(o.node_outcome) ?? 0) + 1);
     }
+    // The session pool's finish receipt is the pooled node-queue
+    // job's recorded execution verdict — attempt evidence like the
+    // node-runner join: a recorded verdict here means the job
+    // reached its merge verdict through another path after a pool
+    // attempt, so the tally shows how much of the group's
+    // held-merge evidence survived session-pool execution. Advisory
+    // context like every other evidence field, never the weight.
+    if (o.session_pool_outcome !== null) {
+      t.sessionPoolOutcomes++;
+      t.sessionPoolVerdicts.set(o.session_pool_outcome, (t.sessionPoolVerdicts.get(o.session_pool_outcome) ?? 0) + 1);
+    }
     // The claude-recovery join is attempt provenance like the other
     // evidence fields: the spawned child's recovery_parent/reason
     // tallies the respawn mix, and the parent's spawned_recovery
@@ -1924,6 +2009,7 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   const topProviderWallPatterns = topJobs(providerWallPatternsUnknown, 'pattern', MAX_PROVIDER_WALL_PATTERNS);
   const topPoolKinds = topJobs(poolKindsUnknown, 'kind', MAX_POOL_KINDS);
   const topNodeVerdicts = topJobs(nodeVerdictsUnknown, 'verdict', MAX_NODE_VERDICTS);
+  const topSessionPoolVerdicts = topJobs(sessionPoolVerdictsUnknown, 'verdict', MAX_SESSION_POOL_VERDICTS);
   const topCrossReviewVerdicts = topJobs(crossReviewVerdictsUnknown, 'verdict', MAX_CROSS_REVIEW_VERDICTS);
   const topReviewLoadStates = topJobs(reviewLoadStatesUnknown, 'state', MAX_REVIEW_LOAD_STATES);
   const topMergeQueueBlockedReasons = topJobs(mergeQueueBlockedReasonsUnknown, 'reason');
@@ -1965,6 +2051,9 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     unknown_pool_kinds: topPoolKinds,
     unknown_node_outcomes: unknownNodeOutcomes,
     unknown_node_verdicts: topNodeVerdicts,
+    unknown_session_pool_outcomes: unknownSessionPoolOutcomes,
+    unknown_session_pool_verdicts: topSessionPoolVerdicts,
+    unknown_session_pool_completed: unknownSessionPoolCompleted,
     unknown_cross_reviews: unknownCrossReviews,
     unknown_cross_review_verdicts: topCrossReviewVerdicts,
     unknown_review_loads: unknownReviewLoads,
@@ -2350,6 +2439,29 @@ export interface RouterWeightProposalReport {
    */
   unknown_node_verdicts: { verdict: string; jobs: number }[] | null;
   /**
+   * Jobs inside the unknown cohort carrying the session pool's
+   * recorded execution verdict — see RouterWeightProposalSet. Reads
+   * jobs-ledger rows only, so the tally is real whenever the jobs
+   * read succeeded. Null when the ledger was not read; 0 is a real
+   * measurement.
+   */
+  unknown_session_pool_outcomes: number | null;
+  /**
+   * Top recorded session-pool verdict words inside the unknown
+   * cohort, by jobs — `completed`/`lease-expiry` (see
+   * RouterWeightProposalSet). Null when the ledger was not read;
+   * empty when none recorded.
+   */
+  unknown_session_pool_verdicts: { verdict: string; jobs: number }[] | null;
+  /**
+   * Of unknown_session_pool_outcomes, jobs whose standing pool
+   * verdict is the recorded `completed` word — the pool's terminal
+   * success that explains the missing merge verdict (see
+   * RouterWeightProposalSet). Null when the ledger was not read; 0
+   * is a real measurement.
+   */
+  unknown_session_pool_completed: number | null;
+  /**
    * Jobs inside the unknown cohort carrying the standing PR's newest
    * recorded cross-model review verdict — see RouterWeightProposalSet.
    * Review-gate context only; never reduces unknown_unresolved. Null
@@ -2643,6 +2755,8 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
       unknown_provider_wall_lanes: null, unknown_provider_wall_patterns: null,
       unknown_pool_throttles: null, unknown_pool_kinds: null,
       unknown_node_outcomes: null, unknown_node_verdicts: null,
+      unknown_session_pool_outcomes: null, unknown_session_pool_verdicts: null,
+      unknown_session_pool_completed: null,
       unknown_cross_reviews: null, unknown_cross_review_verdicts: null,
       unknown_review_loads: null, unknown_review_load_states: null,
       unknown_review_load_findings_sum: null, unknown_review_load_findings_known: null,
@@ -2718,6 +2832,13 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
     // read succeeded.
     unknown_node_outcomes: set.unknown_node_outcomes,
     unknown_node_verdicts: set.unknown_node_verdicts,
+    // Session-pool finish rows are jobs-ledger rows like the skip,
+    // keep-queued, no-op, handoff, provider-wall, pool and node
+    // verdicts — no side-ledger join — so the tallies are real
+    // whenever the jobs read succeeded.
+    unknown_session_pool_outcomes: set.unknown_session_pool_outcomes,
+    unknown_session_pool_verdicts: set.unknown_session_pool_verdicts,
+    unknown_session_pool_completed: set.unknown_session_pool_completed,
     // Cross-review evidence joins through the same bounded
     // cross-review.jsonl tail under the ASHLR home root: anything but
     // 'read' means no review verdicts joined, so the tallies would

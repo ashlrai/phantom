@@ -216,6 +216,11 @@ function evidenceText(e: RouterWeightEvidence): string {
       (e.node_verdicts !== null && e.node_verdicts.length > 0
         ? `(${e.node_verdicts.map((r) => `${r.verdict}:${r.jobs}`).join(',')})` : ''));
   }
+  if (e.session_pool_outcomes_known > 0) {
+    parts.push(`session_pool=${e.session_pool_outcomes_known}` +
+      (e.session_pool_verdicts !== null && e.session_pool_verdicts.length > 0
+        ? `(${e.session_pool_verdicts.map((r) => `${r.verdict}:${r.jobs}`).join(',')})` : ''));
+  }
   if (e.recovery_children_known > 0) {
     parts.push(`recovery_children=${e.recovery_children_known}` +
       (e.recovery_reasons !== null && e.recovery_reasons.length > 0
@@ -273,6 +278,7 @@ function resolutionText(set: RouterWeightProposalSet, read: RouterOutcomeRead): 
     `handoffs=${set.unknown_handoffs}`,
     `provider_walls=${set.unknown_provider_walls}`,
     `node_outcomes=${set.unknown_node_outcomes}`,
+    `session_pool_completed=${set.unknown_session_pool_completed}`,
     `publish_verdicts=${set.unknown_publish_verdicts}`,
     `launch_failures=${set.unknown_launch_failures}`,
     `unresolved=${set.unknown_unresolved}`,
@@ -327,6 +333,10 @@ function resolutionText(set: RouterWeightProposalSet, read: RouterOutcomeRead): 
     parts.push(`pool_throttles=${set.unknown_pool_throttles}` + (kinds === '' ? '' : `(${kinds})`));
   }
   add('node_verdicts', tallyText(set.unknown_node_verdicts, (r) => r.verdict));
+  // Session-pool finish rows are jobs-ledger rows like the node
+  // verdicts — no side-ledger join — so the verdict tally rides
+  // unconditionally beside node_verdicts.
+  add('session_pool_verdicts', tallyText(set.unknown_session_pool_verdicts, (r) => r.verdict));
   add('publish_classes', tallyText(set.unknown_publish_classes, (r) => r.publish_class));
   // Launch-failed receipts are jobs-ledger rows like the verdicts
   // above — no side-ledger join — so their tallies ride unconditionally.
