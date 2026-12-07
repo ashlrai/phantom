@@ -4023,6 +4023,24 @@ over the `market_lane_known` cohort (most jobs first) — decision-side
 intent versus the launch record, advisory context like
 `lane_overrides_known`: it shows where the group's merge evidence came
 from and never the weight. The same evidence block also tallies the
+rest of that newest decision's recorded verdict — the hint side and
+the market's own why behind the chosen-lane split:
+`market_preferred_known` counts the known-cohort outcomes whose
+decision recorded a `preferred_lane` and `market_preferred` tallies
+the declared hint lanes over them (most jobs first; an open hint
+records null inside the decision and contributes nothing),
+`market_overrides_known` counts those whose decision recorded an
+`override.reason` and `market_override_reasons` tallies the recorded
+codes (`resource_fit`, `unknown_preference`,
+`preferred_lane_fallback` — the decision-side sibling of the
+claim-side `lane_override` tally), and `market_reasons_known` counts
+those whose decision recorded a non-empty `reason_codes` list while
+`market_reasons` tallies each recorded code once per job (most jobs
+first) — so a group whose decisions kept resolving off-hint or on
+capacity shows the recorded routing detail behind its merge
+evidence, the same hint/override/reason triple the unknown cohort's
+`unknown_market_*` tallies already carry. The same evidence block
+also tallies the
 fleet's recorded
 session-handoff advisories — `handoff_known` counts the
 known-cohort outcomes carrying a `handoff_trigger` and
