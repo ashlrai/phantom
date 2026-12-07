@@ -153,6 +153,8 @@ import { HANDOFF_SIGNAL_KINDS, handoffTier } from '../core/agents/session-handof
 import type { SessionHandoffListFilter } from '../core/agents/session-handoff.js';
 import { UNIFIED_INBOX_CONTAINS_MAX, UNIFIED_INBOX_ID_MAX, UNIFIED_INBOX_KINDS, UNIFIED_INBOX_PRIORITIES, UNIFIED_INBOX_SOURCES } from '../core/comms/unified-inbox.js';
 import { BUS_PRIORITIES } from '../core/fleet/bus-envelope.js';
+
+import { type BusPriority } from '../core/fleet/bus-envelope.js';
 import { BUS_PROTOCOL_KINDS } from '../core/fleet/bus-protocol.js';
 import { BUS_THREAD_READ_LIMIT_MAX } from '../core/fleet/bus-thread-context.js';
 import { BUS_READ_CONTAINS_MAX, INBOX_KINDS, WAKE_REFERENT_STATES } from '../core/agents/bus-unified.js';
@@ -211,6 +213,66 @@ import { FLEET_RELEASE_CANDIDATE_REPO_PATTERN, FLEET_RELEASE_CANDIDATE_TAG_PATTE
   type FleetReleaseCandidateArgs } from './fleet-release-candidate.js';
 
 export const MAX_FLEET_OUTPUT_BYTES = 64 * 1024;
+
+export interface FleetWorkBoardArgs {
+  /** Cap on returned board items, applied newest-first after filtering. */
+  limit: number;
+  /** Exact channel_ref filter; omitted keeps every channel. */
+  thread?: string;
+  /** Classified-state filter; omitted keeps every state. */
+  state?: WorkItemState;
+  /** Epoch-ms floor on the request's recorded receivedAt (inclusive), resolved
+   * from the shared `15m|2h|1d|epoch-ms|ISO` grammar at parse time. */
+  since?: number;
+  /** Epoch-ms ceiling on the request's recorded receivedAt (exclusive),
+   * composing with `since` into one `[since, before)` window. */
+  before?: number;
+  /** Exact retained-envelope id — the same `--id` rule every bus read shares. */
+  id?: string;
+  /** Exact P0..P3 band — the same `--priority` rule every bus read shares. */
+  priority?: BusPriority;
+}
+
+const WORK_BOARD_ARG_KEYS = new Set(['limit', 'thread', 'state', 'since', 'before', 'id', 'priority']);
+
+/** Runtime argument validation: low-level SDK servers never check the
+ * tools/list schema, so unknown keys — including any caller `root` —,
+ * out-of-range limits, oversized or non-string threads, and since/before
+ * values outside the shared time grammar are rejected before the store is
+ * touched. The board always reads the server-owned default fleet root. */
+function parseFleetWorkBoardArgs(args: Record<string, unknown>): FleetWorkBoardArgs | null {
+  const limit = args['limit'] ?? WORK_BOARD_DEFAULT_LIMIT, thread = args['thread'], state = args['state'],
+    sinceRaw = args['since'], beforeRaw = args['before'], id = args['id'], priority = args['priority'];
+  if (Object.keys(args).some(key => !WORK_BOARD_ARG_KEYS.has(key)) ||
+    args['limit'] === null || args['thread'] === null || args['state'] === null ||
+    args['since'] === null || args['before'] === null || args['id'] === null || args['priority'] === null ||
+    typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > WORK_BOARD_MAX_LIMIT ||
+    thread !== undefined && (typeof thread !== 'string' || thread.length > 512) ||
+    state !== undefined && (typeof state !== 'string' || !(WORK_ITEM_STATES as readonly string[]).includes(state)) ||
+    sinceRaw !== undefined && typeof sinceRaw !== 'string' ||
+    beforeRaw !== undefined && typeof beforeRaw !== 'string' ||
+    id !== undefined && (typeof id !== 'string' || !/^[\x21-\x7e]{1,128}$/.test(id)) ||
+    priority !== undefined && (typeof priority !== 'string' || !(BUS_PRIORITIES as readonly string[]).includes(priority))) return null;
+  const since = sinceRaw === undefined ? undefined : parseSince(sinceRaw as string);
+  const before = beforeRaw === undefined ? undefined : parseSince(beforeRaw as string);
+  if (since !== undefined && (since === null || !Number.isSafeInteger(since) || since < 0)) return null;
+  if (before !== undefined && (before === null || !Number.isSafeInteger(before) || before < 0)) return null;
+  return { limit, thread: thread as string | undefined, state: state as WorkItemState | undefined,
+    since: since ?? undefined, before: before ?? undefined,
+    id: id as string | undefined, priority: priority as BusPriority | undefined };
+}
+
+/** One bounded board read through the canonical listWorkBoard listing — the
+ * same classifier as `ashlr fleet work-board`, never a second one — with the
+ * invocation clock stamped as `asOf`. */
+async function readFleetWorkBoard(input: FleetWorkBoardArgs) {
+  const now = Date.now();
+  const board = listWorkBoard({ root: join(ashlrHome(), 'fleet'), now, limit: input.limit, channelRef: input.thread,
+    state: input.state, id: input.id, priority: input.priority,
+    ...(input.since === undefined ? {} : { since: input.since }),
+    ...(input.before === undefined ? {} : { before: input.before }) });
+  return { ...board, asOf: new Date(now).toISOString() };
+}
 
 /** Same bound as the verse comms-status API uses for the bridge health read. */
 const CHANNEL_HEALTH_TIMEOUT_MS = 5_000;

@@ -26,6 +26,14 @@ identity-label filters resolved through the bus registry), `priority`
 bus body filters) query parameters; malformed values answer 400. Under
 `state` or any narrowing filter the response also reports `matched`, the
 true filtered total across the whole settled scan before the display cap.
+(one of RECEIVED, ASSIGNED, RUNNING, BLOCKED, VERIFIED), `id` (one exact
+envelope wire id, at most 200 characters without control characters) and
+`priority` (one of P0, P1, P2, P3 — the request envelope's own band) query
+parameters; under `state`, an `id`/`priority` match or a `since`/`before`
+bound (the shared `15m|2h|1d|epoch-ms|ISO` grammar, since inclusive and
+before exclusive on the request's recorded receivedAt) the response also
+reports `state` and `matched`, the true filtered total across the whole
+settled scan before the display cap.
 It reports `inbox`, `claims` and `truncated`; unavailable evidence is not an
 empty healthy board. The orders GET accepts `since` (integer hours, 1–720),
 returns at most 20 orders, and bounds each evidence read to eight seconds.
