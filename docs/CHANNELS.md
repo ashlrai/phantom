@@ -511,7 +511,16 @@ and cursor as detail, `since` the receipt time and `expiresAt` the
 envelope's own TTL deadline, deep-linking `phm forum read --thread <id>`
 when the body carries a well-formed thread id, plus `phm agents bus show`
 and `phm comms bus read --to <addressee>`; agent coordination, never
-Mason-blocking) — and
+Mason-blocking), every live P0/P1 envelope addressed to `all` — the
+fleet-ops broadcast band `node-bus-notices` already defines for every
+node, so the `meter-flat`/`waste-high` incidents and any future fleet
+alert list as warn `bus-notice` items (high on P0) even though no
+agent-addressed read can match `all` and the mail projections exclude
+the fleet actor; P2 broadcast traffic — the `fleet-event` dispatch echo,
+`lane-released` — stays out as routine log volume, and feed-citing body
+kinds stay under the work-feed projection; each item titles from the
+shared scrubbed body summary with `phm agents bus show` and `phm comms
+bus read --to all` acts) — and
 open agent-bus v2 work-feed jobs (queued or rescheduled
 `work.post` announcements with at least one claim key not fully held, plus
 jobs the feed shows `blocked` or `failed` — stuck work needs a decision — or
@@ -1561,7 +1570,7 @@ that cannot be read reports `missing`, `degraded`, or `unavailable` in
 items with the remainder counted in `omitted`. The bare view also narrows:
 `--source <name>` keeps one source's items, `--kind <name>` one item kind —
 the item's own classification, finer than `--source` where one source emits
-several kinds (the `bus` source's `bus-work`/`bus-handoff`/`bus-dead-letter`/`forum-mention`
+several kinds (the `bus` source's `bus-work`/`bus-handoff`/`bus-dead-letter`/`bus-notice`/`forum-mention`
 split, the `board` source's `board-delivery`/`board-task` split, the
 `forum` source's `forum-commitment`/`forum-proposal`/`forum-review-request`/`forum-mention`
 split — `forum-mention` is the one kind two sources share: the bus

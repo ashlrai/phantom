@@ -1913,7 +1913,7 @@ const TOOLS: NativeToolImpl[] = [
     inputSchema: { type: 'object', properties: {
       limit: { type: 'integer', minimum: 1, maximum: 200, description: 'Cap the returned page; total still reports the true matched count and omitted the unshown tail. Default 50.' },
       source: { type: 'string', description: 'Keep items from one unified-inbox source — one of the UNIFIED_INBOX_SOURCES names (needs-you, bus, board, comms-mail, drafts, forum, seats, …).' },
-      kind: { type: 'string', description: 'Keep items of one kind — the item\'s own classification, finer than source where one source emits several kinds (the bus source\'s bus-work/bus-handoff/bus-dead-letter/forum-mention split).' },
+      kind: { type: 'string', description: 'Keep items of one kind — the item\'s own classification, finer than source where one source emits several kinds (the bus source\'s bus-work/bus-handoff/bus-dead-letter/bus-notice/forum-mention split).' },
       severity: { type: 'string', description: 'Keep items of one severity: info, warn or high.' },
       priority: { type: 'string', description: 'Keep items whose computed attention priority strictly equals this value — now, today, this-week or whenever; not a bus envelope\'s P0–P3 band.' },
       blocking: { type: 'boolean', description: 'true keeps only blocking items; false keeps only non-blocking items.' },

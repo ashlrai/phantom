@@ -281,6 +281,18 @@
  *               carries the durable post while this wake is suppressed
  *               there — act: `phm agents bus show`, `phm comms bus read
  *               --to <addressee>`.
+ *               Every live P0/P1 envelope addressed to `all` lists too,
+ *               as `bus-notice`: the fleet-ops broadcast band
+ *               `node-bus-notices` already defines — the `meter-flat` /
+ *               `waste-high` incidents and any future fleet alert —
+ *               which no agent-addressed read can match (`all` is no
+ *               agent's label or channel, and the mail projections
+ *               exclude the fleet actor), so a P1 incident would
+ *               otherwise be invisible here; P2 broadcast traffic (the
+ *               `fleet-event` dispatch echo, `lane-released`) stays out
+ *               as routine log volume, and feed-citing body kinds stay
+ *               under the work-feed projection — act: `phm agents bus
+ *               show`, `phm comms bus read --to all`.
  *               When the claims table itself
  *               cannot be read the section reports 'degraded' and still lists
  *               candidates rather than hiding possibly unclaimed work; a
@@ -1770,7 +1782,7 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
   (UNIFIED_INBOX_PRIORITIES as readonly string[]).includes(value);
 /** Every pending-item kind the unified view can report. Most kinds are 1:1
  * with their source; the `bus` source splits into
- * `bus-work`/`bus-handoff`/`bus-dead-letter`, the `board` source into
+ * `bus-work`/`bus-handoff`/`bus-dead-letter`/`bus-notice`, the `board` source into
  * `board-delivery`/`board-task`, `work-board` into its three pending
  * states and `claim-drift` into its three row
  * classes, the `queue-parked` source into its dependency-gate
@@ -1783,7 +1795,7 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * `--kind` filters on. */
 export const UNIFIED_INBOX_KINDS = [
   'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'patch-transfer-failed', 'owner-message',
-  'owner-reply-undelivered', 'owner-mirror-pending', 'owner-pair-waiting', 'owner-chat-pending', 'channel-mirror-pending', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
+  'owner-reply-undelivered', 'owner-mirror-pending', 'owner-pair-waiting', 'owner-chat-pending', 'channel-mirror-pending', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'bus-notice', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
   'agent-thread', 'wake-hint', 'seat-handoff', 'seat-notice', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'org-membership', 'subagent-plan', 'gmail-over-target',
   'linkedin-message', 'comms-request', 'comms-request-undelivered', 'email-inbound', 'email-stuck', 'team-approval',
@@ -3642,6 +3654,14 @@ interface BusItemCoverage {
  * fleet-edges makes). */
 const BUS_DEAD_LETTER_ADDRESS = 'bus.dead-letter';
 
+/** Body kinds the work-feed projection already owns — the same set
+ * `PEER_INBOX_FEED_KINDS` names plus `work.result`, which the feed reads
+ * as job evidence even though it never lists the reply itself. A broadcast
+ * envelope carrying one is job traffic (a `work.post` is already the feed's
+ * own job item), never a fleet notice, so it stays under that projection. */
+const BUS_NOTICE_FEED_KINDS: ReadonlySet<string> = new Set(
+  ['work.post', 'work.status', 'work.result', 'work.claim', 'work.release', 'wake']);
+
 /** A forum thread/post id is `t`/`p` plus hex, but a `forum.mention` body is
  * untrusted bus data — the act command only ever carries a token-shaped id,
  * never whitespace or shell metacharacters a stored body could smuggle. */
@@ -3886,27 +3906,68 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
       });
       continue;
     }
-    if (!isWorkReceipt(receipt) || taken(receipt)) continue;
-    const text = body !== null && typeof body === 'object' && !Array.isArray(body) && typeof body.text === 'string'
-      ? body.text : '';
-    items.push({
-      id: `bus:${envelope.id}`,
-      source: 'bus',
-      kind: 'bus-work',
-      severity: envelope.priority === 'P0' ? 'high' : envelope.priority === 'P1' ? 'warn' : 'info',
-      blocking: false,
-      // `kind:'work'` bodies title from their text; bare protocol `task`
-      // bodies have no text, so their kind/topic/ref names the item.
-      title: oneLine(text || protocolBodyTitle(body) || `work ${envelope.from} → ${envelope.to}`, TITLE_MAX),
-      detail: cap(`from ${envelope.from} to ${envelope.to} · ${envelope.priority} · cursor ${receipt.cursor}`, DETAIL_MAX),
-      since: iso(receipt.receivedAt),
-      // The reader decrements ttl to what remains; expiry is a real deadline.
-      expiresAt: iso(now + envelope.ttl),
-      ...jobIdsField(busBodyJobIds(body)),
-      ...channelsField(busAddressChannels(envelope.to)),
-      ...topicsField(busAddressTopics(envelope.to)),
-      act: [`phm fleet bus-claim acquire --id ${envelope.id} --owner <label> --lease-ms ${SUGGESTED_LEASE_MS}`],
-    });
+    if (isWorkReceipt(receipt)) {
+      if (!taken(receipt)) {
+        const text = body !== null && typeof body === 'object' && !Array.isArray(body) && typeof body.text === 'string'
+          ? body.text : '';
+        items.push({
+          id: `bus:${envelope.id}`,
+          source: 'bus',
+          kind: 'bus-work',
+          severity: envelope.priority === 'P0' ? 'high' : envelope.priority === 'P1' ? 'warn' : 'info',
+          blocking: false,
+          // `kind:'work'` bodies title from their text; bare protocol `task`
+          // bodies have no text, so their kind/topic/ref names the item.
+          title: oneLine(text || protocolBodyTitle(body) || `work ${envelope.from} → ${envelope.to}`, TITLE_MAX),
+          detail: cap(`from ${envelope.from} to ${envelope.to} · ${envelope.priority} · cursor ${receipt.cursor}`, DETAIL_MAX),
+          since: iso(receipt.receivedAt),
+          // The reader decrements ttl to what remains; expiry is a real deadline.
+          expiresAt: iso(now + envelope.ttl),
+          ...jobIdsField(busBodyJobIds(body)),
+          ...channelsField(busAddressChannels(envelope.to)),
+          ...topicsField(busAddressTopics(envelope.to)),
+          act: [`phm fleet bus-claim acquire --id ${envelope.id} --owner <label> --lease-ms ${SUGGESTED_LEASE_MS}`],
+        });
+      }
+      continue;
+    }
+    // Fleet broadcast notices: a live P0/P1 envelope addressed to `all` is
+    // the alert band `node-bus-notices` already defines for every node —
+    // the fleet-ops notices (`meter-flat`, `waste-high`, and any future
+    // broadcast) `from:'fleet'` posts fleet-wide. No agent-addressed read
+    // can match it (`all` is no agent's label or channel, and `agentToAgent`
+    // excludes the fleet actor from mail projections), so without this
+    // branch a P1 incident like a flat provider meter is invisible to the
+    // one pending view. P2 broadcast traffic — the `fleet-event` dispatch
+    // echo, `lane-released` — stays out: routine log volume under a
+    // week-long TTL, not pending attention. Feed-citing body kinds stay
+    // under the work-feed projection too: a broadcast `work.post` is
+    // already the feed's own job item.
+    if (envelope.to === 'all' && (envelope.priority === 'P0' || envelope.priority === 'P1') &&
+        !BUS_NOTICE_FEED_KINDS.has(busBodyKind(body) ?? '')) {
+      covered.envelopes.add(envelope.id);
+      const kind = busBodyKind(body);
+      const summary = oneLine(busBodySummary(body) ?? busBodyFallbackSummary(body), TITLE_MAX);
+      items.push({
+        id: `bus-notice:${envelope.id}`,
+        source: 'bus',
+        kind: 'bus-notice',
+        // A broadcast P0 is an incident for everyone — high like the
+        // dead-letter floor; P1 stays warn.
+        severity: envelope.priority === 'P0' ? 'high' : 'warn',
+        blocking: false,
+        title: summary === '' ? `notice to all from ${envelope.from}` : summary,
+        detail: oneLine(`from ${envelope.from} to all · ${envelope.priority}${kind === null ? '' : ` · kind ${kind}`} · cursor ${receipt.cursor}`, DETAIL_MAX) || null,
+        since: iso(receipt.receivedAt),
+        // The reader decrements ttl to what remains; expiry is a real deadline.
+        expiresAt: iso(now + envelope.ttl),
+        ...jobIdsField(busBodyJobIds(body)),
+        act: [
+          `phm agents bus show ${envelope.id}`,
+          'phm comms bus read --to all',
+        ],
+      });
+    }
   }
   // Damaged retained rows the tolerant scan skipped degrade the read: the
   // items listed are real but coverage is partial — the same rule the
