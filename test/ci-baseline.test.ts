@@ -2474,6 +2474,93 @@ describe('CI baseline evidence', () => {
     const broken = await analyzeCiBaseline('owner/repo', github({ auditOsv: true, contents: { '.github/dependency-audit-exceptions.json': 'not json' } }).gh);
     expect(broken.groups.map(g => g.testId)).toEqual(report.groups.map(g => g.testId));
   });
+  it('parses dependency-audit cargo-audit blocks as per-crate failures', () => {
+    const failures = parseBaselineFailures(fixture('audit-cargo'));
+    expect(failures.map(f => f.testId)).toEqual([
+      'desktop/src-tauri/Cargo.lock > (dependency-audit) base64',
+      'desktop/src-tauri/Cargo.lock > (dependency-audit) rustls',
+    ]);
+    expect(failures[0]).toMatchObject({ file: 'desktop/src-tauri/Cargo.lock', names: '(dependency-audit) base64' });
+    expect(failures[0]?.excerpt).toContain('base64 version=0.5.1 id=RUSTSEC-2017-0004');
+    expect(failures[0]?.excerpt).toContain('https://rustsec.org/advisories/RUSTSEC-2017-0004');
+    expect(failures[1]?.excerpt).toContain('rustls version=0.23.18 id=GHSA-6g7w-8wpp-frhj severity=7.5 (high)');
+    expect(failures[1]?.excerpt).toContain('https://github.com/advisories/GHSA-6g7w-8wpp-frhj');
+    // The unmaintained warning block prints but never fails the step, so
+    // it emits no group.
+    expect(failures.some(f => f.testId.includes('old-macros'))).toBe(false);
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('audit-cargo').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped).map(f => f.testId)).toEqual(failures.map(f => f.testId));
+  });
+  it('scopes dependency-audit cargo-audit blocks to the echoed step and lockfile', () => {
+    const invoke = 'cargo-audit audit --file desktop/src-tauri/Cargo.lock --ignore RUSTSEC-2024-0429';
+    const block = (crate: string, id: string) => [
+      `Crate:    ${crate}`,
+      'Version:  1.0.0',
+      `ID:       ${id}`,
+      `URL:      https://rustsec.org/advisories/${id}`,
+      'Solution: Upgrade to >=1.0.1 (patched)',
+      '',
+      'Dependency tree:',
+      `${crate} v1.0.0`,
+      '',
+    ].join('\n');
+    // No step echo: the blocks' lockfile is unattributed and stays unparsed.
+    expect(parseBaselineFailures(block('foo', 'RUSTSEC-2020-0001'))).toEqual([]);
+    // `cargo audit` without the `-audit` binary name is not this step.
+    expect(parseBaselineFailures([`cargo audit --file desktop/src-tauri/Cargo.lock`, block('foo', 'RUSTSEC-2020-0001')].join('\n'))).toEqual([]);
+    // Absolute and parent-escaping --file arguments cannot be attributed.
+    for (const arg of ['/etc/Cargo.lock', '../Cargo.lock', 'desktop/../Cargo.lock']) {
+      expect(parseBaselineFailures([`cargo-audit audit --file ${arg}`, block('foo', 'RUSTSEC-2020-0001')].join('\n'))).toEqual([]);
+    }
+    // Blocks missing a crate or advisory id, malformed names and ids, and
+    // warning blocks stay unparsed -- a warning keeps its advisory fields
+    // but the `Warning:` label marks it non-fatal.
+    const noId = block('foo', 'RUSTSEC-2020-0001').replace(/^ID:.*\n/m, '');
+    expect(parseBaselineFailures([invoke, noId].join('\n'))).toEqual([]);
+    const badId = block('foo', 'NOT-AN-ID');
+    expect(parseBaselineFailures([invoke, badId].join('\n'))).toEqual([]);
+    const badCrate = block('bad crate!!', 'RUSTSEC-2020-0001');
+    expect(parseBaselineFailures([invoke, badCrate].join('\n'))).toEqual([]);
+    const warning = [invoke, 'Crate:    foo', 'Version:  1.0.0', 'Warning:  unmaintained', 'ID:       RUSTSEC-2020-0001', 'URL:      https://rustsec.org/advisories/RUSTSEC-2020-0001', 'Solution: No safe upgrade is available!', ''].join('\n');
+    expect(parseBaselineFailures(warning)).toEqual([]);
+    // A cargo step followed by another audit step rebinds cleanly: the
+    // earlier crate keeps its own lockfile identity.
+    const two = [invoke, block('foo', 'RUSTSEC-2020-0001'), 'bash scripts/npm-audit-with-osv-fallback.sh "root full graph" package-lock.json'].join('\n');
+    expect(parseBaselineFailures(two).map(f => f.testId)).toEqual(['desktop/src-tauri/Cargo.lock > (dependency-audit) foo']);
+  });
+  it('groups dependency-audit cargo-audit failures and attributes lockfile inputs', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({ cargoAudit: true }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.groups).toHaveLength(2);
+    for (const group of report.groups) {
+      expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [1, 2] });
+      expect(group.brief).toContain(group.testId);
+    }
+    expect(report.groups.map(g => g.testId)).toEqual([
+      'desktop/src-tauri/Cargo.lock > (dependency-audit) base64',
+      'desktop/src-tauri/Cargo.lock > (dependency-audit) rustls',
+    ]);
+    // The lockfile, its manifest and the workflow carrying the step's
+    // flags are the closed input set: touching any one is PR-caused.
+    for (const touched of ['desktop/src-tauri/Cargo.lock', 'desktop/src-tauri/Cargo.toml', '.github/workflows/dependency-audit.yml']) {
+      const caused = await analyzeCiBaseline('owner/repo', github({ cargoAudit: true, touched }).gh);
+      for (const group of caused.groups) expect(group.action).toBe('pr-caused');
+    }
+    // The npm lockfiles' inputs do not reach this gate, and the vitest
+    // harness ambient set cannot either.
+    for (const touched of ['package-lock.json', 'package.json', 'tsconfig.json']) {
+      const ambient = await analyzeCiBaseline('owner/repo', github({ cargoAudit: true, touched }).gh);
+      for (const group of ambient.groups) expect(group.classification).toBe('shared-baseline');
+    }
+    // cargo-audit applies --ignore itself, so the groups emit even when
+    // master's exception file is unreadable -- no fixpoint runs here.
+    const broken = await analyzeCiBaseline('owner/repo', github({ cargoAudit: true, contents: { '.github/dependency-audit-exceptions.json': 'not json' } }).gh);
+    expect(broken.groups.map(g => g.testId)).toEqual(report.groups.map(g => g.testId));
+  });
+
+
+
   it('parses cargo-audit vulnerability verdicts per audit run', () => {
     const failures = parseBaselineFailures(fixture('cargo-audit'), 'owner/repo');
     expect(failures.map(f => f.testId)).toEqual(['desktop/src-tauri/Cargo.lock > (dependency-audit) cargo-audit']);
