@@ -66,7 +66,7 @@ no node can ever pull (the same planRoutes verdict phm node plan, phm
 node status and phm node pull share over the node registry) — and
 packages staged under ~/.ashlr-runs/staged awaiting Security pin review
 plus Mason's explicit holds from $ASHLR_HOME/holds.json (the same
-readStagedPins/readHolds sections phm approvals projects) — and Mason's timestamped inbox orders no job serves (the readOrderTrace orders whose jobs array is empty — work the owner asked for that no prompt ever cited, the same uncovered set phm fleet orders --uncovered reports) —
+readStagedPins/readHolds sections phm approvals projects) — and Mason's timestamped inbox orders no job serves (the readOrderTrace orders whose jobs array is empty — work the owner asked for that no prompt ever cited, the same uncovered set phm fleet orders --uncovered reports) — and chief-of-staff reply deliveries still owed a reconcile verdict (the cos/<id>.delivery.json claims deliverCosResult writes on approval: 'uncertain' sends whose outcome was never recorded and 'sending' claims stale past the ten-minute window, each deep-linking phm fleet cos status and phm fleet cos-reconcile) —
 one prioritized list whose
 items carry the deep-link commands that act on them. The bare view's --source keeps
 one source's items, --kind one item kind — the item's own classification,
