@@ -245,6 +245,16 @@ export interface ContributorLocalNode {
    *  reads "work waits, nothing in flight" rather than a busy node. Always
    *  present: a real count, never "unmeasured". */
   running: number;
+  /** The live load this node last self-reported on a heartbeat, in permille
+   *  (0-1000) — the same `usage` `phm node status`/`list` report and
+   *  `planRoutes` seeds its placement load with (`usage` plus the per-claim
+   *  load `running` already counts). It is the node's own advertised load
+   *  signal, so a node self-reporting heavy background load reads why the
+   *  router gives it less work even with `openJobs > 0` and `running: 0`.
+   *  Absent when no beat has self-reported one — an older join or a beat
+   *  that omitted `--usage` — never a guessed 0: unknown stays unknown,
+   *  matching the same absent-means-unreported rule `slots` follows. */
+  usage?: number;
   /** The effective admission bound — the join/rejoin `--slots` capped by the
    *  latest accepted capacity sample and a beat's own `--slots`, the same
    *  reading `NodeView.slots` reports: a measured hold reports 0 here.
@@ -384,6 +394,7 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
       routingLive,
       openJobs: openJobsForNode(state, n),
       running: runningByNode.get(n.nodeId) ?? 0,
+      ...(n.usage === undefined ? {} : { usage: n.usage }),
       ...(phmVersion === null ? {} : { phmVersion }),
       ...(n.slots === undefined ? {} : { slots: n.slots }),
       ...(n.slotsBound === undefined ? {} : { slotsBound: n.slotsBound }),

@@ -3577,6 +3577,11 @@ projection `nodeProfile` applies, present only when the record carries one.
 `phm node contributor status`'s `localNodes` rows carry the same `slots`/
 `slotsBound` pair off the same record, so a contributor-readiness consumer
 reads the bound a rejoin restores without parsing the `recovery` command.
+Those rows also carry `usage`, the live load the node last self-reported on a
+heartbeat in permille (0-1000) — the same `usage` `phm node status`/`list`
+report and `planRoutes` seeds its placement load with — present only when a
+beat recorded one, so an absent field reads "never self-reported", never a
+guessed 0.
 Profile-restoring rejoin hints (`phm node status`/`list`, `phm nodes`,
 `phm node contributor status`, `phm node self-update`, the lanes refresh
 reports) print `slotsBound`, never the measured `slots`, so a transient

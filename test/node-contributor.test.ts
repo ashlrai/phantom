@@ -514,7 +514,7 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
     expect(out).toEqual([
       { nodeId: 'alpha', owners: ['solo'], lanes: ['gh'], session: 5, sessionLive: false, routingLive: false, openJobs: 0, running: 0, phmVersion: '0.0.1',
         recovery: 'phm node join --node alpha --owner solo --caps gh --watch' },
-      { nodeId: 'zeta', owners: ['team'], lanes: ['build'], session: 2, sessionLive: true, routingLive: true, openJobs: 0, running: 0, phmVersion: '1.2.3' },
+      { nodeId: 'zeta', owners: ['team'], lanes: ['build'], session: 2, sessionLive: true, routingLive: true, openJobs: 0, running: 0, usage: 100, phmVersion: '1.2.3' },
     ]);
   });
 
