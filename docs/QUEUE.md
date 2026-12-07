@@ -417,7 +417,10 @@ A job with a valid READY row is excluded from dependency recovery, even when
 the same snapshot also contains a PARKED-DEP row for that job. This applies
 to lane-hinted and lane-open READY rows in either file order.
 The Leader's compact brief follows the same first-valid-row rule when
-counting hinted and lane-open supply for its starvation headline.
+counting hinted and lane-open supply for its starvation headline. Lane-open
+rows count toward that headline only for lanes that accept open work;
+`codex-local` and `omlx` require an explicit hint, so they starve on hinted
+supply alone.
 The Fleet lane console uses the same rule for its ready-file queue depth
 fallback and lane-open supply.
 The Leader board's tier totals validate five-column dispatcher rows against
