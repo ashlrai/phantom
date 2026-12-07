@@ -4397,6 +4397,7 @@ import { busDeadLetterBacklogItems } from './bus-dead-letter-backlog.js';
 import { jobNotesBacklogItems } from './job-notes-backlog.js';
 import { poolDetectBacklogItems } from './pool-detect-backlog.js';
 import { launchRetryBacklogItems } from './launch-retry-backlog.js';
+import { launchVerdictBacklogItems } from './launch-verdict-backlog.js';
 import { modelRadarBacklogItems } from './model-radar-backlog.js';
 import { racingOutcomeBacklogItems } from './racing-outcome-backlog.js';
 import { counterfactualCalibrationBacklogItems } from './counterfactual-calibration-backlog.js';
@@ -8422,6 +8423,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since jobs.jsonl carries no repo
   // column (launchRetryBacklogItems below).
   await feed('launchRetryBacklogItems', () => launchRetryBacklogItems({ repo }));
+  // Launch outcome scan's non-failure verdicts: the same journal's
+  // LAUNCH_DEFERRED rows (<job> <token> (requeued) — PAUSED/HELD gate
+  // declines that retry next tick) and LAUNCH_SKIPPED rows (<job>
+  // <reason> (not a failure, not requeued; see <job>.launch) —
+  // BRANCH_IN_WORKTREE declines that drop the attempt)
+  // families — the two verdicts that never reach launch_failed(), so
+  // no launch_failed ledger row exists for the classified-failure
+  // fold to see, the friction fold blends defers into one requeues
+  // tally while excluding skips, incident-gate sees a defer only
+  // when a claim row attributes a lane, and lane-held tallies HELD
+  // tokens per lane. Cells emit only at the recurring bars of
+  // distinct job ids across distinct UTC days inside the window —
+  // defers requeue every tick while their gate holds, so distinct
+  // jobs are the recurrence measure — RQ-BATCH-* bundle verdicts are
+  // context only (batch-lifecycle's BATCH_RELEASED cells own them),
+  // bodies outside the pinned grammars emit the family's
+  // unrecognized drift cell, truncated tails are stated as lower
+  // bounds, and only the fleet's own repository inherits the items
+  // since the journal describes this install's dispatcher and
+  // carries no repo column (launchVerdictBacklogItems below).
+  await feed('launchVerdictBacklogItems', () => launchVerdictBacklogItems({ repo }));
   // Pending model-radar inbox review notes (modelRadarBacklogItems
   // below): the daily `phm models radar --fetch --propose` job files one
   // pending 'note' proposal per fresh high-confidence model addition —
