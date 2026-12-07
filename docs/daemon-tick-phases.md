@@ -364,6 +364,22 @@ arms, dedup is by content hash rather than clock so an unchanged evidence
 window appends nothing, and `phm fleet router-weights` surfaces the
 newest row as `latest_replay`. It is best-effort, never throws, and
 writes only under the runs dir.
+A `prompt-eval-sync` off-tick job on the same `selfImprove` cadence runs
+the scheduled prompt-variant eval refresh (`src/core/eval/prompt-eval-sync.ts`)
+— the path `phm eval dataset --prompt-arms` + `phm eval prompts --promote`
+could only run by hand: it folds the same bounded trajectory read into a
+prompt-arm router-eval.v1 dataset, replays `PROMPT_AB_DEFAULT_SPEC`
+through `evaluatePromptExperiment`, and merges the verdicts into
+`~/.ashlr/eval/prompts/promotions.json` through `mergePromotions`, narrowed
+to classes the fresh eval actually measured. Trajectory-folded lines carry
+no counterfactual `arms`, so a live cohort can only produce
+`thin-coverage`/`insufficient-data` verdicts today — unmeasured verdicts
+preserve prior promoted and held rows rather than retiring a winner on
+evidence that never measured it, and a first run that measures nothing
+never creates a verdict-free registry (an existing file is what activates
+mid-experiment A/B bucketing). The write dedups on decision content, so an
+unchanged evidence window rewrites nothing. It is best-effort, never
+throws, and writes only the promotions registry.
 A `retro-sweep-sync` off-tick job on the same `selfImprove` cadence runs the
 retro sweep and the nightly retro (`src/core/learn/retro/sweep-sync.ts`) —
 the producers whose only schedulers were the Verse console's hourly timer and
@@ -471,6 +487,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `judge-lessons`  | 1 min            | `TICK_PHASE_JUDGE_LESSONS_MS`; resident off-tick judge-trace → ACE judge-playbook lesson feed (acePlaybook only) |
 | `experiment-stamp` | 1 min       | `TICK_PHASE_EXPERIMENT_STAMP_MS`; resident off-tick live-exposure → router-queue.md arm-label writer |
 | `weight-replay-sync` | 2 min        | `TICK_PHASE_WEIGHT_REPLAY_SYNC_MS`; resident off-tick learned-weight replay feed |
+| `prompt-eval-sync` | 2 min          | `TICK_PHASE_PROMPT_EVAL_SYNC_MS`; resident off-tick prompt-arm eval → promotions-registry refresh feed |
 | `retro-sweep-sync` | 5 min           | `TICK_PHASE_RETRO_SWEEP_SYNC_MS`; resident off-tick retro sweep + nightly retro, freshness-gated |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |
