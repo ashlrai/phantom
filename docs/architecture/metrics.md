@@ -371,8 +371,12 @@ fetches — and therefore model calls — per run. Each accepted rating is
 appended as a `pr.rated` row under the `pr-rating:<repo>#<n>`
 pseudo-session with the rater's id as agent; `model` stays absent
 because `gradeBatch` does not attribute a completion to a rating under
-concurrency. Nothing runs automatically — schedule the verb (or wire a
-later iteration's daemon job) to keep the family fed.
+concurrency. The daemon's `pr-rating-sync` off-tick job
+(`src/core/metrics/pr-rating-sync.ts`) runs the same producer on the
+self-improvement cadence (`foundry.selfImprove`, every 20th resident
+tick, under a 3-minute phase bound), so the family stays fed without
+anyone running the verb; the verb remains the caller-driven surface
+for on-demand batches.
 
 ## 4. Attribution and allocation
 
@@ -453,7 +457,8 @@ proposals withhold agent identities and measurements from public PR text.
   and outside-agent merges via `outside-pr-telemetry-sync`;
   `pr.opened`, `tool.called`, CI first-pass detail and `gh` coverage
   remain), the caller-driven `phm metrics rate` grading surface for
-  `pr.rated` (automatic scheduling of it is still open),
+  `pr.rated` (kept fed on the self-improvement cadence by the daemon's
+  `pr-rating-sync` off-tick job),
   DuckDB projection, Verse dashboard, team sharing.
   The fleet half landed first: the daemon's `telemetry-sync` off-tick job
   (`src/core/metrics/telemetry-feed.ts`) folds the jobs-ledger tail into
