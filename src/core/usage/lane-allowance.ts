@@ -6,7 +6,7 @@ import { parseResourceLiveSidecar, readResourceLiveFile, readResourceHistoryFile
 import { projectLaneHistory } from './resource-live/history.js';
 import { planBurnDown } from './resource-live/burn-down.js';
 import { readCustomResources, type CustomResource } from './resource-live/custom.js';
-import { DEVIN_FLASH_EXPIRES_AT, RESOURCE_LIVE_ALLOWANCES, RESOURCE_LIVE_STALE_MS, type LaneHistory, type ResourceLiveTier, type ResourceLiveUnit } from './resource-live/types.js';
+import { DEVIN_FLASH_EXPIRES_AT, LANE_ALLOWANCE_STALE_MS, RESOURCE_LIVE_ALLOWANCES, type LaneHistory, type ResourceLiveTier, type ResourceLiveUnit } from './resource-live/types.js';
 import { asNonNegativeNumber } from './resource-usage-types.js';
 
 type Posture = NonNullable<Awaited<ReturnType<typeof postureEvidence>>>;
@@ -36,7 +36,7 @@ export interface LaneAllowanceSnapshot { v: 1; asOf: string; lanes: LaneAllowanc
 const named = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
 const fresh = (at: string | null | undefined, now: number): boolean => {
   const observed = at ? Date.parse(at) : NaN;
-  return Number.isFinite(observed) && observed <= now && now - observed <= RESOURCE_LIVE_STALE_MS;
+  return Number.isFinite(observed) && observed <= now && now - observed <= LANE_ALLOWANCE_STALE_MS;
 };
 
 export function projectLaneAllowance(inputs: LaneAllowanceInputs, nowMs: number): LaneAllowanceSnapshot {
@@ -58,7 +58,7 @@ export function projectLaneAllowance(inputs: LaneAllowanceInputs, nowMs: number)
     const future = Number.isFinite(observed) && observed > nowMs;
     const ageSeconds = Number.isFinite(observed) && observed <= nowMs ? (nowMs - observed) / 1000 : null;
     const measured = ageSeconds !== null && (useWeekly || reading?.verified === true);
-    const stale = measured && (ageSeconds * 1000 > RESOURCE_LIVE_STALE_MS || weekly?.state === 'stale'
+    const stale = measured && (ageSeconds * 1000 > LANE_ALLOWANCE_STALE_MS || weekly?.state === 'stale'
       || (!useWeekly && reading?.stale_after != null && Date.parse(reading.stale_after) < nowMs));
     const used = measured ? asNonNegativeNumber(useWeekly ? weekly.used : reading?.used) : null;
     const limit = measured ? asNonNegativeNumber(useWeekly ? weekly.limit : reading?.limit) : null;
