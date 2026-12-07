@@ -20,7 +20,7 @@ if (leadership?.nodeId === session.nodeId) {
 ```
 
 Call `heartbeat(session)` periodically, comfortably within both the node and
-leader TTLs (defaults: 30 seconds and 10 seconds). Every live node participates:
+leader TTLs (both default to 30 seconds). Every live node participates:
 when the recorded leader's lease lapses, its own next heartbeat revives the
 lease with the same fencing token while its session is still live — a lapsed
 lease is pending renewal, not a fence. Only a leader whose session also lapsed,
@@ -31,12 +31,6 @@ recorded leader — forward, so a renewing worker needs no separate heartbeat.
 An expired session must `join` again. Duplicate live node IDs are refused.
 `leave` revokes the session immediately and enables failover without waiting
 for expiry.
-leader TTLs (both default to 30 seconds). Every live node participates:
-a follower heartbeat acquires leadership automatically when the old leader
-expires. Leader renewal preserves its token; acquisition allocates a larger
-one. `renewClaim` extends a current claim (default 30 seconds). An expired
-session must `join` again. Duplicate live node IDs are refused. `leave` revokes
-the session immediately and enables failover without waiting for expiry.
 Expired registry entries remain visible with their deadlines for diagnosis.
 
 A durable global counter supplies node sessions, leader epochs and claim fencing
