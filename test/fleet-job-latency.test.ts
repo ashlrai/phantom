@@ -55,7 +55,7 @@ it.each([undefined, '   ', 'configured'])('reads local Git observations with ASH
 });
 
 it('ranks measured phases and excludes ambiguous and missing boundaries', async () => {
-  const report = jobLatency(await readFile(fixture, 'utf8'));
+  const report = jobLatency(`${await readFile(fixture, 'utf8')}\ninvalid\n`);
   expect(report).toMatchObject({ jobs: 3, ignored_events: 1 });
   expect(report.top_wastes.map(x => [x.phase, x.total_seconds, x.measured_jobs, x.missing_jobs])).toEqual([
     ['worker', 150, 2, 1], ['merge', 50, 1, 2], ['ci', 40, 1, 2],
@@ -506,6 +506,77 @@ it.each([
       expect(phase).toMatchObject({ total_seconds: null, measured_jobs: 0, missing_jobs: 1 });
     }
   }
+});
+
+it('measures merges only from merge timestamps or explicit merged events', () => {
+  const text = [
+    { job: 'status-only', event: 'publish', ts: start },
+    { job: 'status-only', event: 'ci_complete', ts: end },
+    { job: 'status-only', event: 'outcome', state: 'MERGED', ts: '2026-01-02T00:00:00Z' },
+    { job: 'reconciled', event: 'publish', ts: start },
+    { job: 'reconciled', event: 'ci_complete', ts: end },
+    { job: 'reconciled', event: 'publish', outcome: 'MERGED', ts: start },
+    { job: 'reconciled', outcome: 'MERGED', pr_merged_at: '2026-01-01T00:02:00Z' },
+    { job: 'explicit', event: 'publish', ts: start },
+    { job: 'explicit', event: 'ci_complete', ts: start },
+    { job: 'explicit', kind: 'merged', ts: end },
+  ].map(row => JSON.stringify(row)).join('\n');
+
+  const fleet = jobLatency(text);
+  expect(fleet).toMatchObject({ jobs: 3, ignored_events: 2 });
+  const mergePhase = { phase: 'merge', total_seconds: 120, measured_jobs: 2, missing_jobs: 1 };
+  expect(fleet.phases).toContainEqual(expect.objectContaining(mergePhase));
+  expect(mergeQueueLatency(text).phases).toEqual(expect.arrayContaining([
+    expect.objectContaining(mergePhase),
+    expect.objectContaining({ phase: 'open_to_merge', total_seconds: 180, measured_jobs: 2, missing_jobs: 1 }),
+  ]));
+});
+
+it('reads merged_at and pr_merged_at and ignores a reconciler event timestamp', () => {
+  const text = [
+    { job: 'snake', event: 'publish', ts: start },
+    { job: 'snake', event: 'ci_complete', ts: start },
+    { job: 'snake', event: 'outcome', state: 'MERGED', ts: '2026-01-02T00:00:00Z', merged_at: end },
+    { job: 'alias', event: 'ci_complete', ts: start },
+    { job: 'alias', kind: 'merged', ts: '2026-01-02T00:00:00Z', pr_merged_at: end },
+    { job: 'copied', event: 'publish', ts: start },
+    { job: 'copied', event: 'ci_complete', ts: end },
+    { job: 'copied', event: 'merged', source: 'metrics-outcomes-reconciler', ts: '2026-01-02T00:00:00Z' },
+  ].map(row => JSON.stringify(row)).join('\n');
+
+  const fleet = jobLatency(text);
+  expect(fleet).toMatchObject({ jobs: 3, ignored_events: 1 });
+  expect(fleet.phases.find(phase => phase.phase === 'merge')).toMatchObject({
+    total_seconds: 120, measured_jobs: 2, missing_jobs: 1,
+  });
+  expect(mergeQueueLatency(text).phases.find(phase => phase.phase === 'open_to_merge')).toMatchObject({
+    total_seconds: 60, measured_jobs: 1, missing_jobs: 2,
+  });
+});
+
+it('lets a later merge time stand when an earlier status receipt has none', () => {
+  const first = 'https://github.com/acme/phantom/pull/1';
+  const second = 'https://github.com/acme/phantom/pull/2';
+  const text = [
+    { job: 'attempt-1', event: 'publish', ts: start, url: first },
+    { job: 'attempt-1', event: 'ci_start', ts: start, url: first },
+    { job: 'attempt-1', event: 'ci_complete', ts: end, url: first },
+    { job: 'attempt-1', event: 'outcome', state: 'MERGED', ts: start, url: second },
+    { job: 'attempt-1', outcome: 'MERGED', merged_at: '2026-01-01T00:02:00Z', url: first },
+  ].map(row => JSON.stringify(row)).join('\n');
+
+  for (const report of [jobLatency(text), mergeQueueLatency(text)]) {
+    expect(report).toMatchObject({ jobs: 1, ignored_events: 1 });
+    expect(report.phases.find(phase => phase.phase === 'ci')).toMatchObject({
+      total_seconds: null, measured_jobs: 0, missing_jobs: 1,
+    });
+    expect(report.phases.find(phase => phase.phase === 'merge')).toMatchObject({
+      total_seconds: 60, measured_jobs: 1, missing_jobs: 0,
+    });
+  }
+  expect(mergeQueueLatency(text).phases.find(phase => phase.phase === 'open_to_merge')).toMatchObject({
+    total_seconds: 120, measured_jobs: 1, missing_jobs: 0,
+  });
 });
 
 it('retains undated close receipts as possible intervening PR evidence', () => {

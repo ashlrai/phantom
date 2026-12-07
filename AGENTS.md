@@ -161,9 +161,12 @@ lines are proposals, not queued jobs. Records use `job` (or
 `timestamp`/`at`). Queue arrival is `enqueue`, `enqueued` or `queued`; other
 boundaries are `launch`, `checkout_complete`, `finish`, `ci_start`,
 `ci_complete`, `publish`/`published` and `merged`. Terminal PR state
-(`outcome`/`state`/`status` `MERGED` or `PUBLISHED`, `mergedAt` preferred for
-`MERGED`) outranks the event name, so an eventless reconciler row still
-counts and a publish row swapped to `MERGED` is never a second publish.
+(`outcome`/`state`/`status` `MERGED` or `PUBLISHED`) outranks the event name,
+so an eventless reconciler row still counts and a publish row swapped to
+`MERGED` is never a second publish. A merge boundary is `mergedAt`,
+`pr_merged_at`, or `merged_at`; an explicit `merged` event may also use its
+event timestamp. A status-only merge receipt without one of those times stays
+in the job count and does not record a merge boundary.
 `phm pulse merge-latency` adds the `open_to_merge` publish→merged total.
 An unreadable ledger still prints the report with `known:false` and exits 1.
 IDs must identify individual attempts. Missing, reversed or ambiguous
