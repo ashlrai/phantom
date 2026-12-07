@@ -3723,11 +3723,19 @@ Other receipts for the same job and batch members' own execution
 receipts still contribute their recorded boundaries. Excluded rows do not
 count as ignored events. Merge and close verdicts across
 `outcome|state|status|phase|result|conclusion` take precedence over a publish
-claim, even when that claim is carried in an earlier field. A terminal receipt
-that names the publish event or comes from the metrics outcomes reconciler
-requires a parseable `mergedAt` or `closedAt` matching its verdict. If that
-timestamp is missing or invalid, the receipt still contributes its PR identity
-as undated evidence. A phase is
+claim, even when that claim is carried in an earlier field. The `merge` phase
+and `phm pulse merge-latency`'s `open_to_merge` phase take their merge boundary
+from the first parseable `mergedAt`, `pr_merged_at`, or `merged_at`. An explicit
+`merged` event may also supply its event timestamp, unless the receipt names the
+publish event or comes from the metrics outcomes reconciler. Every other
+status-only merge receipt, including those two, ignores a generic timestamp. A
+status-only merge receipt without a parseable merge time stays in the job count,
+increments `ignored_events`, and records no merge boundary, so a later row that
+supplies a merge time can still measure the job. A publish-named or reconciler
+receipt whose merge or close time is missing or invalid still contributes its
+PR identity as undated evidence. A close receipt that names the publish event
+or comes from the metrics outcomes reconciler requires a parseable `closedAt`.
+A phase is
 unmeasured when a recorded launch falls
 after its start and at or before its end, or when a launch has no usable
 timestamp. A launch tied with the start also makes the phase unmeasured
