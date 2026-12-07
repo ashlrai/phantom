@@ -709,9 +709,9 @@ describe('terminal 3.15 routes through the real server', () => {
     pty.emit(`${osc(`633;P;Cwd=${project}`)}${PROMPT}`);
     await tick(10);
     pty.emit(zshRun(
-      'curl -H "Authorization: Bearer sk-live-abcdefghijklmnopqrstuv" api',
-      'curl -H "Authorization: Bearer sk-live-abcdefghijklmnopqrstuv" api',
-      '\x1b[31merror\x1b[0m: key sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ012345 rejected\r\n',
+      'curl -H "Authorization: Bearer sk-FAKEFAKEFAKEFAKEFAKE" api',
+      'curl -H "Authorization: Bearer sk-FAKEFAKEFAKEFAKEFAKE" api',
+      '\x1b[31merror\x1b[0m: key sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123 rejected\r\n',
       22,
       project,
       nonce,
@@ -733,7 +733,7 @@ describe('terminal 3.15 routes through the real server', () => {
     const body = chat.json as { command: string; output: string };
     expect(body.output).toContain('[REDACTED]');
     expect(body.output).not.toContain('sk-ant-api03');
-    expect(body.command).not.toContain('sk-live-abcdefghijklmnopqrstuv');
+    expect(body.command).not.toContain('sk-FAKEFAKEFAKEFAKEFAKE');
     expect(body.output.startsWith('error: key')).toBe(true);
 
     expect((await request(port, 'GET', `/api/verse/terminal/${tabId}/blocks/${block!.id}?format=raw`, read)).status).toBe(400);
