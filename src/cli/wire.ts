@@ -2,7 +2,7 @@
  * `ashlr wire` — wire the Phantom CLI MCP gateway into editor config(s).
  *
  * Usage:
- *   ashlr wire [claude|codex|cursor|all]  [--config <path>]  [--json]
+ *   ashlr wire [claude|codex|cursor|gemini|all]  [--config <path>]  [--json]
  *   ashlr wire status [claude|codex|cursor|gemini|all]  [--config <path>]  [--json]   (read-only)
  *
  * Defaults to detected editors when no target is specified.
@@ -80,7 +80,7 @@ function parseWireArgs(args: string[]): ParsedWireArgs {
       targets: [],
       configPath,
       json,
-      usageError: '--config requires exactly one explicit target because Claude, Codex, and Cursor use different registry formats',
+      usageError: '--config requires exactly one explicit target because Claude, Codex, Cursor, and Gemini use different registry formats',
     };
   }
 
@@ -103,17 +103,17 @@ function printWireHelp(): void {
   console.log('');
   console.log('  ' + bold('Usage:'));
   console.log('');
-  console.log(`    ashlr wire ${cyan('[claude|codex|cursor|all]')} [options]`);
+  console.log(`    ashlr wire ${cyan('[claude|codex|cursor|gemini|all]')} [options]`);
   console.log(`    ashlr wire status ${cyan('[claude|codex|cursor|gemini|all]')} [options]`);
   console.log('');
   console.log('  ' + bold('Options:'));
   console.log('');
 
   const opts: [string, string][] = [
-    ['[target]',          'Editor to wire: claude, codex, cursor, or all. Defaults to detected editors.'],
+    ['[target]',          'Editor to wire: claude, codex, cursor, gemini, or all. Defaults to detected editors.'],
     ['--config <path>',   'Override the target config path; Codex requires a config.toml path.'],
     ['--json',            'Emit results as JSON on stdout.'],
-    ['status',            'Read-only wiring report; also supports the status-only gemini target.'],
+    ['status',            'Read-only wiring report for every client, detected or not.'],
     ['--claude-md',       'Print a CLAUDE.md snippet teaching agents the CLI-first ashlr usage (read-only).'],
   ];
   const w = Math.max(...opts.map(([o]) => o.length));
@@ -124,7 +124,7 @@ function printWireHelp(): void {
   console.log('  ' + bold('What it does:'));
   console.log('');
   console.log(`    ${dim('• Registers the "ashlr-hub" MCP gateway (same entry as mcp install); a duplicate legacy "ashlr" gateway entry is removed, other "ashlr" entries remain untouched.')}`);
-  console.log(`    ${dim('• Uses codex mcp for config.toml; deep-merges supported JSON registries for Claude and Cursor.')}`);
+  console.log(`    ${dim('• Uses codex mcp for config.toml; deep-merges supported JSON registries for Claude, Cursor, and Gemini CLI.')}`);
   console.log(`    ${dim('• Backs up an existing target config before any write.')}`);
   console.log(`    ${dim('• Idempotent: re-running with the same config is a no-op.')}`);
   console.log(`    ${dim('• LOCAL only: only writes the editor\'s own config file.')}`);
@@ -144,7 +144,7 @@ function printWireHelp(): void {
 // ---------------------------------------------------------------------------
 
 /**
- * `ashlr wire <claude|codex|cursor|all>` — wire MCP gateway into editor config(s).
+ * `ashlr wire <claude|codex|cursor|gemini|all>` — wire MCP gateway into editor config(s).
  * Defaults to detected editors; backup-first, idempotent, local.
  * Returns a process exit code.
  */
@@ -196,7 +196,7 @@ export async function cmdWire(args: string[]): Promise<number> {
     } else {
       console.log('');
       console.log(yellow('  No editors detected.'));
-      console.log(dim('  Install Claude Code, Cursor, or Codex and try again.'));
+      console.log(dim('  Install Claude Code, Cursor, Codex, or Gemini CLI and try again.'));
       console.log(dim('  Or pass an explicit target: ashlr wire claude'));
       console.log('');
     }

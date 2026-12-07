@@ -225,7 +225,7 @@ describe('detectEditors', () => {
   it('returns a duplicate-free supported subset', () => {
     const editors = detectEditors();
     expect(new Set(editors).size).toBe(editors.length);
-    expect(editors.every(editor => ['claude', 'codex', 'cursor'].includes(editor))).toBe(true);
+    expect(editors.every(editor => ['claude', 'codex', 'cursor', 'gemini'].includes(editor))).toBe(true);
   });
 
   it('detects claude from its CLI on PATH when ~/.claude does not exist yet', () => {

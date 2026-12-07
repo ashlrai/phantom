@@ -58,7 +58,7 @@ candidate, not the installed, Security-pinned launcher.
 
 | Capability | Existing surface |
 | --- | --- |
-| Gateway | `phm mcp`, registered as `ashlr-hub` by `phm wire claude`, `phm wire codex` or `phm wire cursor`; Gemini is status-only (`phm wire status gemini`). Follow the [gateway guide](https://github.com/ashlrai/phantom/blob/master/docs/AGENT-MCP-CLI.md). |
+| Gateway | `phm mcp`, registered as `ashlr-hub` by `phm wire claude`, `phm wire codex`, `phm wire cursor` or `phm wire gemini`. Follow the [gateway guide](https://github.com/ashlrai/phantom/blob/master/docs/AGENT-MCP-CLI.md). |
 | Read-only fleet MCP | `phm mcp fleet`, entry `phantom-fleet`; `fleet_status`, `fleet_loop`, `fleet_bus_hops`, `fleet_orchestration_read`. See the [fleet onramp](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-MCP-ONRAMP.md). |
 | Bus reads | `phantom_agent_bus_read`, `phantom_agent_bus_status`, `phm_team_view`. |
 | Bus writes | `phantom_agent_bus_post`, `phm_team_publish`; tool presence grants no authority. See [MCP tools](https://github.com/ashlrai/phantom/blob/master/docs/MCP-TOOLS.md). |

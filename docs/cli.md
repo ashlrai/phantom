@@ -533,7 +533,7 @@ Every command, grouped by topic.
     gh <pr|issue|ci>                                                                                                 Read GitHub open PRs, issues, or CI status for the current repo (read-only).
     gh pr create                                                                                                     Create a PR via gh CLI - explicit + confirm-gated (the only gh mutation).
     vercel <ls|logs>                                                                                                 Read recent Vercel deployments or latest build logs (read-only).
-    wire [claude|codex|cursor|all]                                                                                   Wire ashlr MCP gateway into editor config(s); defaults to detected editors.
+    wire [claude|codex|cursor|gemini|all]                                                                            Wire ashlr MCP gateway into editor config(s); defaults to detected editors.
     wire status [claude|codex|cursor|gemini|all]                                                                     Read-only report of whether each editor is wired to the ashlr gateway.
     wire --claude-md                                                                                                 Print a CLAUDE.md snippet teaching agents the CLI-first ashlr usage (read-only).
     notify test                                                                                                      Send a test ping to the configured webhook(s); no-op if none are set.

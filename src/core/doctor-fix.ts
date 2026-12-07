@@ -318,15 +318,15 @@ async function fixMcpPlugin(): Promise<FixAction> {
       ...base,
       applied: false,
       manual: true,
-      detail: 'No supported editors detected (claude/codex/cursor). Install one and run: ashlr init --wire',
+      detail: 'No supported editors detected (claude/codex/cursor/gemini). Install one and run: ashlr init --wire',
     };
   }
 
   const errors: string[] = [];
 
   for (const editor of detectedEditors) {
-    // wireEditor only accepts the three known targets; skip unknown values.
-    if (editor !== 'claude' && editor !== 'codex' && editor !== 'cursor') continue;
+    // wireEditor only accepts the known wire targets; skip unknown values.
+    if (editor !== 'claude' && editor !== 'codex' && editor !== 'cursor' && editor !== 'gemini') continue;
 
     try {
       const result = await wireEditor(editor, {});

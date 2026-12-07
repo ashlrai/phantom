@@ -5,6 +5,8 @@
  *   - Claude Code: ~/.claude.json (mcpServers)
  *   - Codex / ChatGPT Desktop: ~/.codex/config.toml, managed by `codex mcp`
  *   - Cursor: ~/.cursor/mcp.json (mcpServers)
+ *   - Gemini CLI: ~/.gemini/settings.json (mcpServers)
+ *     (https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md)
  *
  * Codex is intentionally delegated to its official CLI so this module never
  * attempts to parse and rewrite a user's TOML configuration. JSON registries
@@ -38,15 +40,15 @@ import { isIntegrationRecord as isRecord } from './dep-parser.js';
 import { GATEWAY_MCP_SERVER, isOwnGatewayEntry, legacyGatewayKeys } from './gateway-entry.js';
 
 /** Targets `wire` can write. */
-export type WritableEditorTarget = 'claude' | 'codex' | 'cursor';
+export type WritableEditorTarget = 'claude' | 'codex' | 'cursor' | 'gemini';
 /**
- * Every client `wire status` can report. `gemini` is status-only for now:
- * Gemini CLI reads MCP servers from `mcpServers` in ~/.gemini/settings.json
- * (https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md).
+ * Every client `wire status` can report. All four are writable: Gemini CLI
+ * reads MCP servers from `mcpServers` in ~/.gemini/settings.json, the same
+ * registry shape Cursor uses, so it takes the shared JSON merge path.
  */
-export type EditorTarget = WritableEditorTarget | 'gemini';
-const WRITABLE_EDITOR_TARGETS: readonly WritableEditorTarget[] = ['claude', 'codex', 'cursor'];
-export const ALL_EDITOR_TARGETS: readonly EditorTarget[] = ['claude', 'codex', 'cursor', 'gemini'];
+export type EditorTarget = WritableEditorTarget;
+const WRITABLE_EDITOR_TARGETS: readonly WritableEditorTarget[] = ['claude', 'codex', 'cursor', 'gemini'];
+export const ALL_EDITOR_TARGETS: readonly EditorTarget[] = [...WRITABLE_EDITOR_TARGETS];
 
 export const ASHLR_HUB_MCP_SERVER = GATEWAY_MCP_SERVER;
 const MAX_COMMAND_OUTPUT_BYTES = 256 * 1024;
@@ -657,7 +659,7 @@ async function wireCodex(configPath: string, runCommand: CommandRunner): Promise
 }
 
 function wireJsonEditor(
-  target: 'claude' | 'cursor',
+  target: 'claude' | 'cursor' | 'gemini',
   configPath: string,
 ): { ok: boolean; detail: string } {
   const gatewayEntry: McpServerEntry = target === 'claude'
@@ -746,7 +748,8 @@ export interface DetectEditorsOptions {
   pathEnv?: string;
   /** Platform used for executable suffixes (defaults to process.platform). */
   platform?: NodeJS.Platform;
-  /** Include status-only clients (gemini). Used by `wire status`, never by `wire`. */
+  /** Include status-only clients (gemini). Every target is writable now, so
+   *  this is retained for source compatibility and makes no difference. */
   includeStatusOnly?: boolean;
 }
 
@@ -776,8 +779,8 @@ function binaryOnPath(binary: string, pathEnv: string, platform: NodeJS.Platform
 /**
  * Detect installed editors by config directory/file OR by their CLI binary on
  * PATH (a fresh `claude` install has no ~/.claude yet). Order is stable
- * (claude, codex, cursor) and duplicate-free. Detection never writes; callers
- * that wire go through wireEditor's backup-first path.
+ * (claude, codex, cursor, gemini) and duplicate-free. Detection never writes;
+ * callers that wire go through wireEditor's backup-first path.
  */
 export function detectEditors(opts: DetectEditorsOptions = {}): string[] {
   const home = opts.home ?? HOME;
@@ -793,7 +796,6 @@ export function detectEditors(opts: DetectEditorsOptions = {}): string[] {
           gemini: [join(home, '.gemini')],
         };
   const detected: string[] = [];
-  // Only writable targets: `wire` with no target must never try a read-only client.
   const targets: readonly EditorTarget[] = opts.includeStatusOnly ? ALL_EDITOR_TARGETS : WRITABLE_EDITOR_TARGETS;
   for (const target of targets) {
     if (
@@ -907,12 +909,6 @@ export async function wireEditor(
   opts: WireEditorOptions,
 ): Promise<{ ok: boolean; detail: string }> {
   const configPath = opts.configPath ?? DEFAULT_CONFIG_PATHS[target];
-  if (target === 'gemini') {
-    return {
-      ok: false,
-      detail: 'gemini is status-only for now; run `wire status gemini` to inspect it. No file was changed.',
-    };
-  }
   try {
     if (target === 'codex') {
       return await wireCodex(configPath, opts.runCommand ?? defaultCommandRunner);
