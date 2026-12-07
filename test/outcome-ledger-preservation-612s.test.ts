@@ -380,7 +380,7 @@ describe('router outcome ledger (612S preservation)', () => {
       session_pool_outcome: null, session_pool_id: null,
       recovery_parent: null, recovery_reason: null,
       spawned_recovery: null, spawned_recovery_child: null,
-      merge_queue: null, cross_review: null, review_load: null,
+      merge_queue: null, cross_review: null, review_load: null, red_master: null,
       launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
       modeled_cost_usd: null,
       task_hash: null, prompt_hash: null, base_sha: null, rebase_hash: null,

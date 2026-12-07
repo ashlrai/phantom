@@ -3210,7 +3210,39 @@ inferred success across the journal. Valid failure receipts and queue
 tallies still join.
 Anything but `read`
 leaves every `merge_queue` `null` — unknown, never a guessed queue
-history. `cost_usd`
+history. `red_master` is the merge pipeline's recorded
+post-merge breakage incident for the job's standing pull request —
+the `metrics/red-master.jsonl` rows the merge-bisect machinery
+appends (`redMasterRow` in `src/core/fleet/merge-bisect.ts`:
+`detected_et`/`culprit_sha`/`culprit_pr`/`fix_pr`/`fixed_et`/
+`minutes_to_fix`, with `*_et` wall-time stamps in EST/EDT and the
+fix triple null together or set together), joined through the same
+unambiguous canonical PR claim the merge-queue, cross-review and
+review-load joins use. `foldRedMasterEvents` keeps only rows passing
+the backlog reader's own validation — a parseable detection stamp,
+the fix triple's all-or-nothing rule, a bounded culprit sha and
+null-or-positive culprit/fix PRs — groups rows by culprit identity
++ detection stamp with the last row per incident standing (a later
+fix record resolves the incident it answers), and keeps each
+culprit PR's newest incident (detection instant descending, ties to
+the later-appended row — a re-break is the current state, not the
+history). The journal carries no repo column — its rows describe
+this install's merge pipeline — so each culprit PR claims under
+both of the hub repository's reviewed labels, the same dual-key
+rule `redMasterBreakageKeys` applies. The evidence records
+`detected_at`, `culprit_sha`, `fix_pr`, `fixed_at` and
+`minutes_to_fix` (the fix fields null while the incident is
+unresolved); incidents detected after the report's start read as
+still-unresolved — a fix stamped later cannot rewrite what the
+window saw. A recorded culprit is proof the merge landed and broke
+the default branch — advisory post-merge evidence that never feeds
+the merge verdict itself, routing, ranking, admission or weight
+math. The read degrades independently like the other side ledgers:
+the report's `red_master_state` mirrors the jobs `state` vocabulary
+and `red_master_truncated` marks a cut red-master tail, in which
+case joined evidence covers only the newest bytes; anything but
+`read` leaves every `red_master` `null` — unknown, never a guessed
+breakage verdict. `cost_usd`
 is an explicit `cost_usd`/`usd`/`cost` field on a jobs row when one is
 recorded; otherwise it is the sum of api-spend call costs naming the job
 (same `job`/`job_id`/`id` attribution and `cost_usd`/`usd`/`cost`
@@ -3729,6 +3761,14 @@ most jobs first), and `unknown_merge_queue_check_failures`,
 recorded at least one of each — queue-side diagnostic context for
 what the merge queue was doing with the PR while its merge verdict
 stayed unrecorded, never a reduction of the remainder —
+`unknown_red_masters` counts the unknown-cohort jobs whose standing
+pull request was a recorded red-master culprit (joined as
+`red_master` from `metrics/red-master.jsonl` through the same
+unambiguous canonical PR claim — the merge pipeline's
+post-merge breakage incident journal: the incident's own record
+proves the merge landed and broke the default branch, so it reads
+beside the merge-queue history as queue-side diagnostic context,
+never a merge verdict and never a reduction of the remainder) —
 `unknown_cross_reviews` counts the unknown-cohort jobs whose standing
 PR carried a recorded cross-model review verdict (joined as
 `cross_review` — the review gate's `approve`/`reject`/`failed`/
@@ -3814,7 +3854,8 @@ absent tag journal means tag coverage is unknown rather than zero;
 `unknown_market_rejected_reasons` are `null` the same way whenever the
 market ledger itself was not read, the `unknown_merge_queue*`
 tallies are `null` whenever the merge-events ledger itself was not
-read, `unknown_cross_reviews`/`unknown_cross_review_verdicts` are
+read, `unknown_red_masters` is `null` whenever the red-master
+ledger itself was not read, `unknown_cross_reviews`/`unknown_cross_review_verdicts` are
 `null` whenever the cross-review ledger itself was not read,
 `unknown_review_loads`/`unknown_review_load_states`/
 `unknown_review_load_findings_sum`/`unknown_review_load_findings_known`
@@ -3828,7 +3869,8 @@ report carries `truncated: true` and every count covers the newest bytes
 only; `market_state`/`market_truncated` report the decision journal's
 health, `empty_tag_state`/`empty_tag_truncated` the tags journal's,
 `merge_events_state`/`merge_events_truncated` the merge-events
-journal's, `revert_ledger_state` the scan-detected revert ledger's,
+journal's, `red_master_state`/`red_master_truncated` the
+red-master incident journal's, `revert_ledger_state` the scan-detected revert ledger's,
 `authority_state` the authority ledger's verified-index join health,
 `reward_state`/`reward_truncated` the reward-signal substrate's,
 `launch_cost_state`/`launch_cost_truncated` the launch-cost journal's,
@@ -4157,6 +4199,18 @@ reason once, most jobs first), while `merge_queue_check_failures_known`,
 recorded at least one failed check observation, merge conflict,
 merge-retry request or recut request — post-publish queue-side
 friction behind a lane's merge latency. The same evidence
+block also tallies the merge pipeline's recorded red-master
+incidents — `red_master_known` counts the known-cohort outcomes
+whose standing PR was a recorded culprit in
+`metrics/red-master.jsonl` (the post-merge breakage journal joined
+as `red_master`: proof the group's merge observably broke the
+default branch, beside the clean held-merge tally it still feeds),
+`red_master_unresolved` counts the subset whose incident still
+records no fix at report time, and
+`red_master_minutes_to_fix_mean` the mean recorded detection→fix
+span over the resolved incidents (null when none resolved — never
+a zeroed figure). Advisory context like every other evidence
+field, never the weight. The same evidence
 block also tallies the review gate's recorded cross-model verdicts —
 `cross_review_known` counts the known-cohort outcomes whose standing
 PR carried a joined `cross_review` verdict and `cross_review` breaks

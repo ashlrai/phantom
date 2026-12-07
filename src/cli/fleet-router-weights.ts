@@ -26,7 +26,7 @@ import { buildRouterWeightProposalReport, type RouterWeightEvidence, type Router
 export const FLEET_ROUTER_WEIGHTS_USAGE =
   'Usage: phm fleet router-weights [--runs-dir <absolute dir>] [--json]\n' +
   'Advisory only. Reads <runs-dir>/metrics/jobs.jsonl (default ASHLR_RUNS_DIR, then ~/.ashlr-runs) plus the bounded ' +
-  'side ledgers (api-spend/work-market/empty-tags/merge-events/launch-cost) plus the reward-signal ledger ' +
+  'side ledgers (api-spend/work-market/empty-tags/merge-events/red-master/launch-cost) plus the reward-signal ledger ' +
   '(<ashlr>/metrics/reward-signals.jsonl), the cross-review verdict journal (<ashlr>/fleet/cross-review.jsonl), ' +
   'the outside-PR outcome journal (<runs-dir>/metrics/outside-pr-outcomes.jsonl, folded into per-agent community-seat ' +
   'tallies — merge verdicts plus closed-without-merge counts, open→merge/open→close latency, review, CI and diff-size ' +
@@ -178,6 +178,10 @@ function evidenceSuffix(e: RouterWeightEvidence): string {
         ? `(${e.recovery_reasons.map(r => `${r.reason}:${r.jobs}`).join(',')})` : ''));
   }
   if (e.spawned_recovery_known > 0) parts.push(`spawned_recovery=${e.spawned_recovery_known}`);
+  if (e.red_master_known > 0) {
+    parts.push(`red_master=${e.red_master_known}` +
+      `(unresolved:${e.red_master_unresolved},minutes_to_fix:${e.red_master_minutes_to_fix_mean ?? 'unknown'})`);
+  }
   if (e.merge_queue_known > 0) {
     parts.push(`merge_queue=${e.merge_queue_known}` +
       (e.merge_queue_blocked_reasons !== null && e.merge_queue_blocked_reasons.length > 0
@@ -352,7 +356,7 @@ function replayCoverageLines(read: WeightReplayJournalRead): string[] {
 }
 
 function proposalLines(report: RouterWeightProposalReport): string[] {
-  const header = `router weight proposals status=${report.status} ledger=${report.ledger.state} eval=${report.eval_state} spend=${report.spend_state} market=${report.market_state} empty_tags=${report.empty_tag_state} merge_events=${report.merge_events_state} reward=${report.reward_state} launch_cost=${report.launch_cost_state} cross_review=${report.cross_review_state} review_signal=${report.review_signal_state} job_cost=${report.job_cost_state} controller_quality=${report.controller_quality_state} community_seats=${report.community_seats_state} truncated=${report.truncated} as_of=${report.as_of} ` +
+  const header = `router weight proposals status=${report.status} ledger=${report.ledger.state} eval=${report.eval_state} spend=${report.spend_state} market=${report.market_state} empty_tags=${report.empty_tag_state} merge_events=${report.merge_events_state} red_master=${report.red_master_state} reward=${report.reward_state} launch_cost=${report.launch_cost_state} cross_review=${report.cross_review_state} review_signal=${report.review_signal_state} job_cost=${report.job_cost_state} controller_quality=${report.controller_quality_state} community_seats=${report.community_seats_state} truncated=${report.truncated} as_of=${report.as_of} ` +
     'advisory-only: not applied to routing or weights.json';
   if (report.status === 'unavailable') {
     return [header, `unavailable: ledger state=${report.ledger.state}; no proposals were computed`, `ledger ${report.ledger.path}`, ...communitySeatLines(report)];
@@ -448,6 +452,9 @@ function proposalLines(report: RouterWeightProposalReport): string[] {
             : `(check_failures:${report.unknown_merge_queue_check_failures},conflicts:${report.unknown_merge_queue_conflicts},` +
               `retries:${report.unknown_merge_queue_retries},recuts:${report.unknown_merge_queue_recuts})`)
         : '') +
+      (report.unknown_red_masters !== null && report.unknown_red_masters > 0
+        ? ` red_masters=${report.unknown_red_masters}`
+        : '') +
       (report.unknown_cross_reviews !== null && report.unknown_cross_reviews > 0
         ? ` cross_reviews=${report.unknown_cross_reviews}` +
           (report.unknown_cross_review_verdicts !== null && report.unknown_cross_review_verdicts.length > 0
@@ -527,6 +534,11 @@ function proposalLines(report: RouterWeightProposalReport): string[] {
       ? [`merge-event coverage: merge-events.jsonl ${report.merge_events_state}; no merge-queue evidence joined`]
       : report.merge_events_truncated
         ? ['merge-event coverage: retained tail only; merge_queue joins cover the newest bytes']
+        : []),
+    ...(report.red_master_state !== 'read'
+      ? [`red-master coverage: red-master.jsonl ${report.red_master_state}; no red-master incident evidence joined`]
+      : report.red_master_truncated
+        ? ['red-master coverage: retained tail only; red_master joins cover the newest bytes']
         : []),
     ...(report.revert_ledger_state !== 'read'
       ? [`revert-ledger coverage: revert-outcomes.jsonl ${report.revert_ledger_state}; no scan-detected reverts joined`]

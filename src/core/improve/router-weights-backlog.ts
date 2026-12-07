@@ -270,6 +270,10 @@ function evidenceText(e: RouterWeightEvidence): string {
         ? `(${e.recovery_reasons.map((r) => `${r.reason}:${r.jobs}`).join(',')})` : ''));
   }
   if (e.spawned_recovery_known > 0) parts.push(`spawned_recovery=${e.spawned_recovery_known}`);
+  if (e.red_master_known > 0) {
+    parts.push(`red_master=${e.red_master_known}` +
+      `(unresolved:${e.red_master_unresolved},minutes_to_fix:${e.red_master_minutes_to_fix_mean ?? 'unknown'})`);
+  }
   if (e.merge_queue_known > 0) {
     parts.push(`merge_queue=${e.merge_queue_known}` +
       (e.merge_queue_blocked_reasons !== null && e.merge_queue_blocked_reasons.length > 0
@@ -415,6 +419,14 @@ function resolutionText(set: RouterWeightProposalSet, read: RouterOutcomeRead): 
       : '';
     parts.push(`merge_queue=${set.unknown_merge_queue}(${blocked}${queue})`);
   }
+  // The red-master incident join is post-merge breakage evidence on the
+  // same standing PR claim: the incident's own record proves the merge
+  // landed and broke main, so it reads beside merge_queue as
+  // queue-side diagnostic context — never a merge verdict, never a
+  // reduction of the unresolved remainder.
+  if (read.red_master_state === 'read' && set.unknown_red_masters > 0) {
+    parts.push(`red_masters=${set.unknown_red_masters}`);
+  }
   if (read.cross_review_state === 'read' && set.unknown_cross_reviews > 0) {
     const verdicts = tallyText(set.unknown_cross_review_verdicts, (r) => r.verdict);
     parts.push(`cross_reviews=${set.unknown_cross_reviews}` + (verdicts === '' ? '' : `(${verdicts})`));
@@ -502,6 +514,11 @@ function coverageText(read: RouterOutcomeRead): string {
     parts.push(`the merge-events ledger is ${read.merge_events_state}, so merge-queue tallies are unrecorded`);
   } else if (read.merge_events_truncated) {
     parts.push('the merge-events read is a bounded newest-bytes tail, so merge-queue joins cover only the newest bytes');
+  }
+  if (read.red_master_state !== 'read') {
+    parts.push(`the red-master ledger is ${read.red_master_state}, so red-master tallies are unrecorded`);
+  } else if (read.red_master_truncated) {
+    parts.push('the red-master read is a bounded newest-bytes tail, so red_master joins cover only the newest bytes');
   }
   // Revert coverage decides whether a recorded merge counts as held:
   // a degraded revert join lets reverted merges read as held, so the
