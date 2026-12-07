@@ -3766,7 +3766,11 @@ least one cap, auth or decline fence, broken down as `{ jobs, caps, auth,
 declined, capsNeeded }` — the same counts and sorted caps union an empty
 `pull`'s `fenced` block reports (`capsNeeded` excludes `phm-<version>`
 build markers, which no `--caps` list can advertise). It is absent on a pool
-witness and whenever `openJobs` is. A status
+witness and whenever `openJobs` is. A `beat` reply carries the same `fenced`
+complement beside its `open` count, in the empty `pull`'s shape — `capsNeeded`
+omitted while empty — present only when at least one scoped routable job is
+fenced, so a keep-alive pass reads a fenced queue apart from an empty one; it
+is absent on a pool witness exactly as `open` is. A status
 `NodeView` carries both slot readings: `slots`, the effective admission
 bound measured beats can move (a capacity hold reports 0), and `slotsBound`,
 the durable `--slots` the join or last rejoin advertised — the same

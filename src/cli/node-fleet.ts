@@ -842,7 +842,22 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // an idle node; "fit" keeps it eligibility, never a slot reservation.
     const open = typeof out['open'] === 'number' && out['open'] > 0 ? out['open'] : null;
     const work = open === null ? '' : `; ${open} open job${open === 1 ? '' : 's'} fit this node — phm node pull`;
-    return `Heartbeat recorded for ${String(out['nodeId'])}${out['leader'] === true ? ' (leader)' : ''}${auth}${admission}${work}.`;
+    // `fenced` is open's complement in the same only-when-it-says-something
+    // rule: scoped routable jobs this node's caps, auth or decline fences
+    // exclude, named by fence kind and the caps a --caps rejoin could add —
+    // so a keep-alive pass reads a fenced queue apart from an empty one
+    // instead of waiting on work a rejoin or a gh login would unblock.
+    const fb = out['fenced'] as { jobs?: unknown; caps?: unknown; auth?: unknown; declined?: unknown; capsNeeded?: unknown } | undefined;
+    const fbJobs = typeof fb?.jobs === 'number' && fb.jobs > 0 ? fb.jobs : 0;
+    const fbKinds = fbJobs === 0 ? [] : [
+      typeof fb?.caps === 'number' && fb.caps > 0 ? 'caps' : null,
+      typeof fb?.auth === 'number' && fb.auth > 0 ? 'auth' : null,
+      typeof fb?.declined === 'number' && fb.declined > 0 ? 'declined' : null,
+    ].filter((c): c is string => c !== null);
+    const fbNeeded = Array.isArray(fb?.capsNeeded) ? fb.capsNeeded.filter((c): c is string => typeof c === 'string') : [];
+    const fenced = fbJobs === 0 ? ''
+      : `; ${fbJobs} job${fbJobs === 1 ? '' : 's'} fenced${fbKinds.length ? ` (${fbKinds.join(', ')})` : ''}${fbNeeded.length ? ` — needs ${fbNeeded.join(',')}` : ''}`;
+    return `Heartbeat recorded for ${String(out['nodeId'])}${out['leader'] === true ? ' (leader)' : ''}${auth}${admission}${work}${fenced}.`;
   }
   if (verb === 'plan') {
     const routes = out['routes'] as { jobId: string; nodeId: string | null; fix?: string }[];

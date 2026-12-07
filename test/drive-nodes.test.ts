@@ -840,6 +840,33 @@ describe('beat open-work count', () => {
     const reply = executeNodeFleet('beat', beatArgs('worker', worker.session), f.a) as Record<string, unknown>;
     expect(reply).not.toHaveProperty('open');
   });
+  it('reports the fenced complement so a keep-alive reads a fenced queue apart from an empty one', () => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'], caps: ['build'], slots: 1 })!;
+    f.a.enqueue('needs-gh', { owner: 'o', requires: ['gh'] });
+    f.a.enqueue('needs-aider', { owner: 'o', requires: ['aider', 'build'] });
+    // No job fits — both wait behind fences this node does not satisfy — so
+    // the beat carries `fenced` and omits `open`: a keep-alive pass names the
+    // caps/auth fence instead of reading an empty queue, in the same shape an
+    // empty pull reports (capsNeeded the sorted union a --caps rejoin could
+    // advertise, never a phm-<version> build marker).
+    const reply = executeNodeFleet('beat', beatArgs('worker', worker.session), f.a) as Record<string, unknown>;
+    expect(reply).toMatchObject({ nodeId: 'worker',
+      fenced: { jobs: 2, caps: 2, auth: 1, declined: 0, capsNeeded: ['aider', 'gh'] } });
+    expect(reply).not.toHaveProperty('open');
+  });
+  it('omits fenced when no scoped work waits behind a fence', () => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'], caps: ['build'], slots: 1 })!;
+    f.a.enqueue('fits', { owner: 'o', requires: ['build'] });
+    f.a.enqueue('other-owner', { owner: 'other', requires: ['aider'] });
+    // 'fits' is open work the beat counts; 'other-owner' sits outside this
+    // node's owner scopes and is never fenced-counted — so no fenced work
+    // exists and the field stays off the reply rather than report a zero.
+    const reply = executeNodeFleet('beat', beatArgs('worker', worker.session), f.a) as Record<string, unknown>;
+    expect(reply).toMatchObject({ nodeId: 'worker', open: 1 });
+    expect(reply).not.toHaveProperty('fenced');
+  });
   it('carries no open count on a pool witness — its jobs claim through the pool worker', () => {
     const f = fixture();
     const worker = f.a.join('worker', { owners: ['o'], slots: 1 })!;
@@ -851,6 +878,7 @@ describe('beat open-work count', () => {
     const reply = executeNodeFleet('beat', beatArgs('worker', worker.session), f.a) as Record<string, unknown>;
     expect(reply).toMatchObject({ nodeId: 'worker' });
     expect(reply).not.toHaveProperty('open');
+    expect(reply).not.toHaveProperty('fenced');
   });
 });
 
@@ -2320,6 +2348,23 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).toBe('Heartbeat recorded for box (leader); 2 open jobs fit this node — phm node pull.');
       expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
       expect(JSON.parse(last(lines))).toMatchObject({ command: 'beat', nodeId: 'box', open: 2 });
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('beat names fenced work that fit no fence this node satisfies', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme', '--caps', 'build'], nodes())['session']);
+      // Two in-scope jobs this node cannot run — one needs a cap it never
+      // advertised, one needs gh auth it has not proven — so the keep-alive
+      // line names the fence (and the caps a --caps rejoin could add) instead
+      // of reading as an idle node on an empty queue.
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme', '--requires', 'aider'], nodes());
+      executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme', '--requires', 'gh'], nodes());
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session], deps)).toBe(0);
+      expect(last(lines)).toBe('Heartbeat recorded for box (leader); 2 jobs fenced (caps, auth) — needs aider,gh.');
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
+      expect(JSON.parse(last(lines))).toMatchObject({ command: 'beat', nodeId: 'box',
+        fenced: { jobs: 2, caps: 2, auth: 1, declined: 0, capsNeeded: ['aider', 'gh'] } });
     } finally { vi.restoreAllMocks(); }
   });
   it('beat --json reports the session deadline it just renewed', async () => {
