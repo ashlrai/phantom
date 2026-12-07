@@ -1,8 +1,7 @@
-import { canonicalJson } from '../authority/canonical-json.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { ledgerEventName } from './empty-cause.js';
 import { prKeyOf } from './eval-report.js';
-import { isNodePoolLedgerRow, ledgerEventTs, ledgerJobId } from './jobs-ledger-dialect.js';
+import { gitOperationReceiptKey, isNodePoolLedgerRow, ledgerEventTs, ledgerJobId } from './jobs-ledger-dialect.js';
 
 const jobPhases = [
   ['queue_wait', 'queued', 'launch', 'Measure admission delays and remove the largest queue bottleneck.'],
@@ -180,15 +179,9 @@ export function jobLatency(text: string | null, phases: readonly (readonly [stri
           ignored++;
           continue;
         }
-        // Deduplicate complete dated receipts so distinct operations recorded
-        // at the same time keep their own samples.
+        // Distinct receipts can share a timestamp when operations finish together.
         if (Number.isFinite(observation.end)) {
-          let receipt = line.trim();
-          try {
-            receipt = canonicalJson(row);
-          } catch {
-            // Preserve exact-text deduplication when canonicalization fails.
-          }
+          const receipt = gitOperationReceiptKey(row, line);
           if (seenGitReceipts.has(receipt)) continue;
           seenGitReceipts.add(receipt);
         }
