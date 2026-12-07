@@ -76,6 +76,9 @@ describe('completions offer every dispatched verb', () => {
     team: ['list', 'add', 'show', 'view', 'join', 'invite', 'remove', 'role', 'link', 'approve', 'deny', 'claim', 'release', 'say'],
     onboard: ['--ecosystem', '--rollback', '--yes', '--json', '--locus-firm'],
     map: ['edges', 'replay'],
+    node: ['self-update', 'light'],
+    nodes: ['offload'],
+    route: ['explain', 'decide', 'failover', 'fit'],
   };
 
   it.each(Object.entries(expected))('bash completes `phm %s` verbs', async (cmd, verbs) => {
