@@ -184,9 +184,24 @@ function capsRejoinFix(job: QueueJobV1, candidates: NodeRecord[], pooled: boolea
   const capsArg = caps.length ? ` --caps ${caps.join(',')}` : '';
   const slots = best.slotsBound === undefined ? '' : ` --slots ${best.slotsBound}`;
   const rejoin = `phm node join --node ${best.nodeId} --owner ${owners}${capsArg}${slots}`;
+  // The candidate is always a live node (inScope filters liveNodes), and a live
+  // node refuses join as node-already-live — so the printed recovery is
+  // leave-then-join, the same sequence capacityFix's zero-bound remedy and the
+  // join refusal itself name. On the standalone registry both commands run on
+  // this machine, so the fix prints the leave — session included, the same
+  // evidence staleBeatFix names — ahead of the join rather than letting the
+  // first paste dead-end on the refusal; the join still closes the fix, so
+  // routesWithJoinWatch appends --watch exactly as before. A pool node's
+  // session lives on the primary's witness a local leave cannot reach, and its
+  // worker rejoins on its own expired-session path, so the pool fix stays the
+  // bare rejoin guidance — the same boundary ghAuthNote draws for beat
+  // commands.
+  const recovery = pooled
+    ? `rejoin with: ${rejoin}`
+    : `leave and rejoin — ${`phm node leave --node ${best.nodeId} --session ${best.session}`}; then rejoin with: ${rejoin}`;
   // The caveat precedes the command so the fix still ends in the join — the
   // shape routesWithJoinWatch rewrites with --watch on the standalone path.
-  return `No node owned by '${job.owner}' advertises every required cap (${requires.join(',')}).${versionCapNote(versioned)}${ghAuthNote(requires, pooled)} On ${best.nodeId}, rejoin with: ${rejoin}`;
+  return `No node owned by '${job.owner}' advertises every required cap (${requires.join(',')}).${versionCapNote(versioned)}${ghAuthNote(requires, pooled)} On ${best.nodeId}, ${recovery}`;
 }
 
 /** The fix when no live node belongs to the job's owner scope at all: a first

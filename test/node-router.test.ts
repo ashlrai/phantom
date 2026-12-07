@@ -218,8 +218,9 @@ describe('node router', () => {
     // node-b is missing only aider, so the rejoin targets it — and carries its
     // owners, non-version caps plus the job's caps (state keeps both lists
     // sorted), and its slot bound. The join-managed phm-<version> marker stays
-    // out, as joinHintCommand rules.
-    expect(route.fix).toContain('On node-b, rejoin with: phm node join --node node-b --owner acme --caps claude,gh,aider');
+    // out, as joinHintCommand rules. The live node must be left before the
+    // rejoin join runs — the fix names that leave ahead of the join.
+    expect(route.fix).toContain('On node-b, leave and rejoin — phm node leave --node node-b --session 2; then rejoin with: phm node join --node node-b --owner acme --caps claude,gh,aider');
     expect(route.fix).not.toContain(versionCap('1.2.3')!);
     expect(route.fix).not.toContain('node-a');
     // node-a's wider profile would have been the worse pick: two missing caps.
@@ -1694,9 +1695,10 @@ describe('carried G02 plan behavior', () => {
       const route = f.box.plan('o')[0]!;
       expect(route.nodeId).toBeNull();
       // The rejoin names the live node and keeps every advertised owner, cap and
-      // slot. The command stays a single join so the standalone path can append
-      // --watch; a leave chained in front of it would break that tail.
-      expect(route.fix).toContain('On mac-1, rejoin with: phm node join --node mac-1 --owner o,ops --caps build,gh --slots 2');
+      // slot. The node is live, so the fix leads with its leave — the join a
+      // live node refuses — and still closes on the join so the standalone path
+      // can append --watch.
+      expect(route.fix).toContain('On mac-1, leave and rejoin — phm node leave --node mac-1 --session 1; then rejoin with: phm node join --node mac-1 --owner o,ops --caps build,gh --slots 2');
     });
 
     it('the caps fix restores the declared bound, never a beat-zeroed effective one', () => {
@@ -1739,7 +1741,7 @@ describe('carried G02 plan behavior', () => {
       const route = f.box.plan('o')[0]!;
       // caps-only misses codex alone and its gh auth is ok; auth-blocked misses
       // gh and codex and would still refuse on auth after a rejoin.
-      expect(route.fix).toContain('On caps-only, rejoin with:');
+      expect(route.fix).toContain('On caps-only, leave and rejoin —');
       expect(route.fix).not.toContain('auth-blocked');
 
       // Equal missing-cap counts: id order would name auth-blocked, but the
@@ -1751,7 +1753,7 @@ describe('carried G02 plan behavior', () => {
       g.box.heartbeat(ready, { auth: 'ok' });
       g.box.enqueue('j', { owner: 'o', requires: ['gh'] });
       const tie = g.box.plan('o')[0]!;
-      expect(tie.fix).toContain('On caps-only, rejoin with:');
+      expect(tie.fix).toContain('On caps-only, leave and rejoin —');
       expect(tie.fix).not.toContain('auth-blocked');
     });
 
