@@ -107,13 +107,15 @@ export async function readBusWorkMineSeats(agent: string, options: BusWorkMineOp
   const labels = identity === undefined ? [agent] : agentLabels(identity);
   // Under `--job` a `bus-claim` handoff also cites the announced feed jobs
   // its claim key provably blocks — the same overlap verdict `claim list
-  // --job` applies, decided on the key text the record carries (a `team:` or
-  // `board:` key parses to no claim kind and cites nothing). The citation
-  // is the shared `seatHandoffFeedCitation` lazy join `phm bots handoffs`
-  // and the unified inbox's seats source run too — the feed read fires once,
-  // on the first bus-claim ref the filter meets, under the digest's frozen
-  // clock, and a feed that cannot complete leaves those citations absent —
-  // the same "unproven stays out" rule every other `--job` section follows.
+  // --job` applies: claim-key refs decide on the key text the record
+  // carries, while `team:`/`board:` refs resolve through the live
+  // coordination rows sharing the key so team targets count too. The
+  // citation is the shared `seatHandoffFeedCitation` lazy join `phm bots
+  // handoffs` and the unified inbox's seats source run too — the feed read
+  // fires once, on the first bus-claim ref the filter meets, under the
+  // digest's frozen clock, and a feed that cannot complete leaves those
+  // citations absent — the same "unproven stays out" rule every other
+  // `--job` section follows.
   // Without `--job` no citation is needed and no extra store scan runs.
   const blockedJobIds = options.job === undefined ? undefined
     : seatHandoffFeedCitation({ root: options.root, now: () => nowMs });

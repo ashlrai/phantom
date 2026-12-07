@@ -5,9 +5,9 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { BOT_ID_PATTERN } from '../agents/bot-templates.js';
-import { participantSchema, providerSchema, type Participant } from '../agents/bus-v2-schema.js';
+import { parseClaimKey, participantSchema, providerSchema, type Participant } from '../agents/bus-v2-schema.js';
 import { readAgentRegistry, resolveAgent, type AgentIdentityKeyFor } from '../agents/bus-identity.js';
-import { coordinationRoot, listCoordination, releaseCoordinationBySource, type CoordinationView } from '../agents/claim-store.js';
+import { coordinationRoot, coordinationRowBlocks, listCoordination, releaseCoordinationBySource, type CoordinationView } from '../agents/claim-store.js';
 import { busWorkFeedJobIdsBlockedByKey, readBusWorkFeed, type BusWorkFeedJob } from '../agents/bus-work-feed-read.js';
 import { sendDirectMessage } from '../agents/bus-unified.js';
 import { localWriteGate } from '../agents/send-gate.js';
@@ -635,16 +635,27 @@ export function filterSeatHandoffsPlan(plan: SeatHandoffsPlan, filter: SeatHando
  * The lazy work-feed join every seat-handoff job citation shares:
  * `work mine`'s seats section, `phm bots handoffs` and the unified inbox's
  * seats source each need "which announced feed jobs does this bus-claim key
- * provably block" — the same `busWorkFeedJobIdsBlockedByKey` overlap verdict
- * `claim list --job` applies — so the feed read runs once, on the first
- * bus-claim ref a consumer meets, under the caller's own fleet root and
- * frozen clock, and a feed that cannot complete leaves every citation
- * absent rather than failing the read — the same "unproven stays out" rule
- * every `--job` surface follows, so the three can never disagree on what a
- * claim key cites. `readFeed` is the caller's feed seam (the unified inbox
- * injects its own for tests); absent, the shared `readBusWorkFeed` runs.
- * Returns the `(claimKey) => jobIds` citation `filterSeatHandoffsPlan`,
+ * provably block" — so the feed read runs once, on the first bus-claim ref a
+ * consumer meets, under the caller's own fleet root and frozen clock, and a
+ * feed that cannot complete leaves every citation absent rather than failing
+ * the read — the same "unproven stays out" rule every `--job` surface
+ * follows, so the three can never disagree on what a claim key cites.
+ * `readFeed` is the caller's feed seam (the unified inbox injects its own
+ * for tests); absent, the shared `readBusWorkFeed` runs. Returns the
+ * `(claimKey) => jobIds` citation `filterSeatHandoffsPlan`,
  * `busWorkMineSeatsFromPlan` and the inbox seats source consume.
+ *
+ * A ref that parses to a bus claim kind cites through
+ * `busWorkFeedJobIdsBlockedByKey` — the `claimKeysOverlap` verdict
+ * `claim list --job` reduces to for every non-team origin. A ref that parses
+ * to no claim kind — a `team:` or `board:` lease — cannot answer on key text
+ * alone, but the live coordination rows carrying that exact key are the same
+ * rows the plan built the record from, and `coordinationRowBlocks` applies
+ * the full overlap verdict — team targets included — `claim list --job`
+ * joins on, so a seat draining a team claim cites the feed jobs it provably
+ * blocks instead of reporting none. The coordination read runs lazily, once,
+ * under the caller's clock and fleet root; an unreadable table or a key no
+ * live row carries cites nothing — never a guessed job.
  */
 export function seatHandoffFeedCitation(options: {
   root?: string;
@@ -653,6 +664,7 @@ export function seatHandoffFeedCitation(options: {
 }): (claimKey: string) => readonly string[] {
   const readFeed = options.readFeed ?? readBusWorkFeed;
   let feedJobs: readonly BusWorkFeedJob[] | undefined;
+  let scopeRows: readonly CoordinationView[] | undefined;
   return (claimKey: string): readonly string[] => {
     if (feedJobs === undefined) {
       try {
@@ -660,7 +672,21 @@ export function seatHandoffFeedCitation(options: {
         feedJobs = feed.status === 'ok' ? feed.jobs : [];
       } catch { feedJobs = []; }
     }
-    return busWorkFeedJobIdsBlockedByKey(feedJobs, claimKey);
+    if (feedJobs.length === 0) return [];
+    if (parseClaimKey(claimKey) !== undefined) {
+      return busWorkFeedJobIdsBlockedByKey(feedJobs, claimKey);
+    }
+    if (scopeRows === undefined) {
+      try {
+        const listed = listCoordination(options.root, (options.now ?? Date.now)());
+        scopeRows = listed.source === 'available' ? listed.claims : [];
+      } catch { scopeRows = []; }
+    }
+    const rows = scopeRows.filter(row => row.key === claimKey);
+    if (rows.length === 0) return [];
+    return feedJobs
+      .filter(job => job.claimKeys.some(key => rows.some(row => coordinationRowBlocks(row, key))))
+      .map(job => job.id);
   };
 }
 

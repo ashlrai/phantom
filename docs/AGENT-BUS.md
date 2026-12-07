@@ -2709,9 +2709,11 @@ threads carrying a task whose `itemId` is the job id, with that thread's
 deliveries and rollup riding along; the seats section keeps
 `node-job` handoff records whose ref is the job id plus `bus-claim`
 records whose claim key provably overlaps one of the job's declared
-claim keys — the same overlap verdict `claim list --job` applies,
-decided on key text alone, so a `team:` or `board:` key cites nothing
-and an unreadable feed leaves the citation absent; sessions keeps only
+claim keys — the same overlap verdict `claim list --job` applies:
+claim-key refs decide on key text alone, while `team:`/`board:` refs
+resolve through the live coordination rows sharing the key so a team
+claim's target scope counts too (a `board:` lease still cites nothing,
+and an unreadable feed or coordination table leaves the citation absent); sessions keeps only
 the open checkpoint whose journal job id equals it; coordination and
 the work board report honest empties — a ledger record carries no job
 citation the digest could prove and a board item's projected fields

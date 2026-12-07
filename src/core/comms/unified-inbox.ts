@@ -5432,9 +5432,10 @@ async function seatItems(read: NonNullable<UnifiedInboxOptions['readSeatHandoffs
   let notices: SeatHandoffNoticesRead | null = null;
   try { notices = await readNotices({ now }); } catch { /* the notices side stays unproven */ }
   // A `bus-claim` ref is a coordination claim key; it cites the announced
-  // feed jobs its key provably blocks — the same `claimKeysOverlap` verdict
-  // `claim list --jobs` applies, decided on key text alone (a `team:` or
-  // `board:` key parses to no claim kind and cites nothing). The citation
+  // feed jobs its key provably blocks — the same overlap verdict
+  // `claim list --jobs` applies: claim-key refs decide on key text alone
+  // while `team:`/`board:` refs resolve through the live coordination rows
+  // sharing the key so team targets count too. The citation
   // is the shared `seatHandoffFeedCitation` lazy join `phm bots handoffs`
   // and `work mine`'s seats section run too — the feed read fires once, on
   // the first bus-claim handoff a listed seat carries, through the same
