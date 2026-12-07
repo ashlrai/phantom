@@ -29,6 +29,13 @@ describe('NodeProfileRows', () => {
     expect(screen.getByRole('button', { name: /mbp8 offline/ })).toHaveAttribute('data-state', 'offline');
     expect(screen.queryByText(/muse/)).toBeNull();
   });
+  it('keeps the collapsed rail to name and state, with the full summary on hover', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(snap([base])), { status: 200 })));
+    render(<NodeProfileRows expanded={false} />);
+    const row = await screen.findByRole('button', { name: /mbp8 offline/ });
+    expect(row).toHaveAttribute('title', expect.stringMatching(/mbp8 offline · 8 GB/));
+    expect(row.textContent).not.toMatch(/max 2 agents|heartbeat/);
+  });
   it('renders nothing when no profile node is in the snapshot or when disabled', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(snap([plain])), { status: 200 })));
     const { container } = render(<NodeProfileRows />);
