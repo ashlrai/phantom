@@ -1485,6 +1485,87 @@ describe('forum mentions in the bus source', () => {
   });
 });
 
+describe('fleet broadcast notices in the bus source', () => {
+  /** The fleet-ops broadcast bodies (`buildMeterIncidentEnvelope` /
+   * `buildWasteIncidentEnvelope`): `from:'fleet'`, `to:'all'`, a `kind`
+   * discriminator and one human-readable `text` line. */
+  const meterFlat = (over: { provider?: string; text?: string } = {}) => ({
+    kind: 'meter-flat', provider: over.provider ?? 'codex', running: 2,
+    observedMinutes: 45, firstUsedPercent: 10, lastUsedPercent: 10,
+    text: over.text ?? 'codex meter flat 45 min at 10% while 2 jobs run',
+  });
+  const postNotice = (body: unknown, extra: { priority?: 'P0' | 'P1' | 'P2' | 'P3'; ttl?: number; at?: number; from?: string; to?: string } = {}) =>
+    postV2Body(body as BusJsonValue, { from: extra.from ?? 'fleet', to: extra.to ?? 'all', priority: extra.priority ?? 'P1', ...extra });
+
+  it('lists a live P1 broadcast with its summary, route and inspect acts', async () => {
+    const id = postNotice(meterFlat());
+    const inbox = await read();
+    const items = inbox.items.filter(i => i.source === 'bus');
+    expect(items.map(i => i.id)).toEqual([`bus-notice:${id}`]);
+    expect(items[0]).toMatchObject({
+      kind: 'bus-notice', severity: 'warn', blocking: false,
+      title: 'meter-flat: codex meter flat 45 min at 10% while 2 jobs run',
+      detail: 'from fleet to all · P1 · kind meter-flat · cursor 1',
+      since: new Date(now).toISOString(),
+      expiresAt: new Date(now + 7 * 24 * 3_600_000).toISOString(),
+      act: [`phm agents bus show ${id}`, 'phm comms bus read --to all'],
+    });
+    // `all` is no channel or topic address, so neither citation field lists.
+    expect(items[0]!.channels).toBeUndefined();
+    expect(items[0]!.topics).toBeUndefined();
+    expect(inbox.sources.bus).toEqual({ state: 'healthy', pending: 1 });
+  });
+
+  it('reports a broadcast P0 high and keeps routine P2 broadcast traffic out', async () => {
+    const p0 = postNotice(meterFlat({ provider: 'grok' }), { priority: 'P0' });
+    postNotice({ kind: 'fleet-event', event: 'job.launched', job: 'RQ-ECHO', lane: 'codex', text: 'fake echo' }, { priority: 'P2' });
+    postNotice({ kind: 'lane-released', lane: 'codex', at: now, by: 'fleet', reason: 'fake reset', text: 'codex released: fake reset' }, { priority: 'P2' });
+    const inbox = await read();
+    const items = inbox.items.filter(i => i.source === 'bus');
+    expect(items.map(i => i.id)).toEqual([`bus-notice:${p0}`]);
+    expect(items[0]).toMatchObject({ kind: 'bus-notice', severity: 'high' });
+  });
+
+  it('never mistakes a broadcast for claimable work, feed traffic or addressed mail', async () => {
+    // A claimable `kind:'work'` body to `all` stays a bus-work item; a
+    // `work.post` broadcast is the feed's own job item; an addressed P1
+    // note is no broadcast at all.
+    const workId = postV2Body({ kind: 'work', text: 'fake broadcast work' } as BusJsonValue,
+      { from: 'fleet', to: 'all', priority: 'P1' });
+    postJob('RQ-BROADCAST-FEED', { to: 'all', priority: 'P1', claimKeys: ['queue:RQ-BROADCAST-FEED', 'path:ashlrai/phantom:docs/**'] });
+    postV2Body({ kind: 'note', text: 'fake addressed note' } as BusJsonValue,
+      { from: 'fleet', to: 'agent:peer', priority: 'P1' });
+    const inbox = await read();
+    const items = inbox.items.filter(i => i.source === 'bus');
+    expect(items.map(i => i.id).sort()).toEqual([`bus:${workId}`, 'bus-feed:RQ-BROADCAST-FEED'].sort());
+    expect(items.find(i => i.id === `bus:${workId}`)).toMatchObject({ kind: 'bus-work' });
+    expect(items.find(i => i.id === 'bus-feed:RQ-BROADCAST-FEED')).toMatchObject({ kind: 'bus-work' });
+  });
+
+  it('drops an expired broadcast and filters by its own kind', async () => {
+    postNotice(meterFlat(), { ttl: 1, at: now - 10_000 });
+    const live = postNotice(meterFlat({ provider: 'devin' }));
+    postWork('still-work');
+    const inbox = await read();
+    const items = inbox.items.filter(i => i.source === 'bus');
+    expect(items.map(i => i.id).sort()).toEqual([`bus-notice:${live}`, 'bus:still-work'].sort());
+    const notices = await read({ filter: { kind: 'bus-notice' } });
+    expect(notices.items.map(i => i.id)).toEqual([`bus-notice:${live}`]);
+    const work = await read({ filter: { kind: 'bus-work' } });
+    expect(work.items.map(i => i.id)).toEqual(['bus:still-work']);
+  });
+
+  it('scrubs secret-shaped notice text before it reaches the item', async () => {
+    const id = postNotice(meterFlat({ text: 'meter flat — key sk-abcdefghijklmnop leaked' }));
+    const inbox = await read();
+    const item = inbox.items.find(i => i.id === `bus-notice:${id}`)!;
+    expect(item).toMatchObject({ kind: 'bus-notice' });
+    expect(item.title).toContain('[REDACTED]');
+    expect(item.title).not.toContain('sk-abcdefghijklmnop');
+    expect(JSON.stringify(item)).not.toContain('sk-abcdefghijklmnop');
+  });
+});
+
 describe('unified inbox recorded channel citations', () => {
   it('filters each bus projection on its recorded recipient, not body labels or the dead-letter sink', async () => {
     postJob('RQ-CHANNEL-FEED', { to: 'group:ops:alerts' });

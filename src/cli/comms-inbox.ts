@@ -71,7 +71,7 @@ one prioritized list whose
 items carry the deep-link commands that act on them. The bare view's --source keeps
 one source's items, --kind one item kind — the item's own classification,
 finer than --source where one source emits several kinds (the bus source's
-bus-work/bus-handoff/bus-dead-letter/forum-mention split, the board source's board-delivery/board-task
+bus-work/bus-handoff/bus-dead-letter/bus-notice/forum-mention split, the board source's board-delivery/board-task
 split) — --severity one severity band, --priority only items whose computed
 attention priority (the [priority] tag each row shows: now, today,
 this-week or whenever — the same value the rank order uses, not a bus

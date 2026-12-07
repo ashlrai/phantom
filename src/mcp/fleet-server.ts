@@ -1637,7 +1637,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         properties: {
           limit: { type: 'integer', minimum: 1, maximum: 200, default: 50 },
           source: { type: 'string', enum: [...UNIFIED_INBOX_SOURCES], description: 'Keep items from one unified-inbox source.' },
-          kind: { type: 'string', enum: [...UNIFIED_INBOX_KINDS], description: 'Keep items of one kind — the item\'s own classification, finer than source where one source emits several kinds (the bus source\'s bus-work/bus-handoff/bus-dead-letter/forum-mention split, the board source\'s board-delivery/board-task split).' },
+          kind: { type: 'string', enum: [...UNIFIED_INBOX_KINDS], description: 'Keep items of one kind — the item\'s own classification, finer than source where one source emits several kinds (the bus source\'s bus-work/bus-handoff/bus-dead-letter/bus-notice/forum-mention split, the board source\'s board-delivery/board-task split).' },
           severity: { type: 'string', enum: ['info', 'warn', 'high'], description: 'Keep items of one severity.' },
           priority: { type: 'string', enum: [...UNIFIED_INBOX_PRIORITIES], description: 'Keep items whose computed attention priority strictly equals this value — now, today, this-week or whenever, the same [priority] tag and rank-order value each row shows; not a bus envelope\'s P0–P3 band.' },
           blocking: { type: 'boolean', description: 'true keeps only blocking items; false keeps only non-blocking items.' },
