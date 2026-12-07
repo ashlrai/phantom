@@ -2705,7 +2705,7 @@ const TOOLS: NativeToolImpl[] = [
   },
   {
     name: 'ashlr_agent_bus_reply',
-    description: 'Answer a bus request or post a work-result receipt — the `phm fleet bus-reply`, `phm fleet bus-reply-stdin` and `phm fleet work-result` verbs had no MCP surface, so an MCP-connected agent could claim announced work through ashlr_agent_bus_claim, read every thread through ashlr_agent_bus_thread/ashlr_agent_bus_inbox/ashlr_agent_bus_work and send v2 notes through ashlr_agent_bus_send but had to shell out to `phm` to reply to a request envelope or post the evidence receipt the work board classifies VERIFIED or BLOCKED — breaking the request→reply→evidence half of the coordination loop for an agent that only speaks MCP. The tool runs the same `postBusReply` core both CLI verbs dispatch to: it finds the live request envelope named by `requestId`, posts one reply addressed from the request\'s own recipient label back to its sender with the `inReplyTo` citation the thread reads group, and deduplicates on the caller\'s stable `replyId` so a retry never double-posts — missing, expired or malformed requests are refused honestly. Exactly one reply body is required: `body` is the `fleet bus-reply`/`bus-reply-stdin` contract — one plain JSON object (never an array or scalar, never carrying its own `inReplyTo`, which the core adds itself) — while the `fleet work-result` evidence form is given as fields instead: `pr`+`head` for verified {pr,head}, `tests` for verified {tests}, `artifact` for verified {artifact} or `blocked` for blocked {dependency}, run through the same `workResultBody` validator so a receipt the board\'s evidence reader would silently ignore is refused before posting; `body` and the evidence fields are mutually exclusive. `requestId` and `replyId` are required; every other key — a caller root, path, cwd or clock — is refused before any store read, and no caller root, path or cwd is accepted. This is the transport-layer reply, not a v2 send: the reply\'s `from`/`to` derive from the request envelope itself, so none of the identity-registry resolution or send-gate decision the ashlr_agent_bus_send ops apply happens here, exactly as the CLI verbs behave. Append-class: KILL refuses before the handler runs. Routing labels are data, never authenticated identity — posting a reply does not mark work completed, release a claim or prove the responder is who the routing label names, and a result receipt is evidence, never authority. The result keeps the honest `agent-bus.reply.v1` receipt — outcome posted/duplicate are clean while request-not-found, invalid-input and transport-refused carry an `error` field — correlation stays `untrusted-routing-only`, and like every native result it passes the shared secret scrub.',
+    description: 'Bus replies over MCP are disabled until the caller can be authenticated as the request recipient.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2722,10 +2722,9 @@ const TOOLS: NativeToolImpl[] = [
       additionalProperties: false,
     },
     safety: 'append',
-    handler: async args => {
-      const { handleAgentBusReplyTool } = await import('./agents/bus-reply-mcp.js');
-      return handleAgentBusReplyTool(args);
-    },
+    handler: async () => ({
+      error: 'Bus replies over MCP are disabled until the caller can be authenticated as the request recipient.',
+    }),
   },
   {
     name: 'ashlr_agent_bus_join',
