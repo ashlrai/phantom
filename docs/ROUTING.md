@@ -2714,6 +2714,49 @@ already failing were unanswerable until now. Cells sort by jobs
 descending then reason and cap at 32; the block covers the whole
 retained window, not just the `--limit` page, and stays empty when
 no retained outcome carried a recorded `usage_missing` label.
+The report's `usage_provenance` block is the same rollup for the
+finish row's recorded usage provenance labels:
+`foldUsageProvenanceOutcomes`
+(`src/core/router/usage-provenance-outcomes.ts`) tallies every
+retained-window outcome per recorded (kind, label) — an outcome
+joins a `source` cell when `usage_source` is non-null and a
+`missing` cell when `usage_missing` is non-null, both when it
+carries both — reporting jobs, the `tokens_known` capture-success
+count of members with a recorded `tokens_total`, resolved, held
+and reverted merges, the held-merge rate, CI first-pass rate,
+mean `cost_usd` and mean `wall_s` figures and the recorded
+empty-finish verdict, each over its own stated denominator. The
+labels are dispatchd's own `job_usage()` provenance: `usage_source`
+names the measurement path that supplied the usage block
+(`devin-sessions-db`, `claude-result-json`, `tokens-line`) and
+`usage_missing` names why the token total stayed unknowable —
+the devin-*, claude-* and tokens-line- capture-gap vocabulary
+(contrib/mac/dispatchd.py) — and the two are independent evidence,
+not a partition: the Devin lane records `devin-sessions-db` source
+and `devin-usage-incomplete` missing on the same finish when its
+sessions.db answered with billed ACUs but a response lacked token
+metrics. Until now the pair reached only the weight fold's
+`usage_missing`/`usage_sources` top-label diagnostics — raw label
+counts joined to no outcome evidence — the token-mix and cost
+blocks' measured figures, which never name which path produced
+them or which gap left a job unmeasured, and nowhere on the
+per-job line, so which recorded provenance labels precede held
+merges and first-pass CI, which precede work that never resolves
+or still finishes empty, and whether a `missing` cohort still
+recorded a token total through another attempt or the Devin
+lane's tokens-line fallback had no aggregate answer. The labels
+are attempt evidence — they stay recorded after a later attempt
+measures usage or merges — so `merge_rate` is the recorded-
+provenance cohort's realized yield, correlation never a causal
+claim; the untallied remainder is the no-recorded-provenance
+cohort — pre-field rows and evidence that aged out of the tail —
+never guessed onto a path or a gap. Cells sort by jobs descending,
+then kind (`missing` before `source`), then label, and cap at
+`USAGE_PROVENANCE_OUTCOMES_MAX_CELLS` (24); the block covers the
+whole retained window, not just the `--limit` page, renders one
+`kind=`/`label=` text line per cell before the outcome rows, and
+stays empty when no retained outcome carried a recorded usage
+provenance label.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
