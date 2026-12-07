@@ -42,7 +42,7 @@ const NOW = Date.parse('2026-11-20T12:00:00.000Z');
 function outcome(over: Partial<RouterOutcome> = {}): RouterOutcome {
   return {
     schema: 'router.outcome.v1', job_id: 'RQ-X', lane: 'alpha', model: null, tier: 'work', work_class: null, repo: null,
-    lane_hint: null, lane_override: null,
+    lane_hint: null, lane_override: null, claimed: false,
     sublane: null, ab: null, arm: null,
     area: null, batch: null, batch_size: null,
     task_hash: null, prompt_hash: null, base_sha: null, rebase_hash: null,
@@ -70,6 +70,7 @@ function outcome(over: Partial<RouterOutcome> = {}): RouterOutcome {
     spawned_recovery: null, spawned_recovery_child: null,
     merge_queue: null, cross_review: null, review_load: null,
     launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
+    modeled_cost_usd: null,
     passk: null,
     ...over,
   };
@@ -104,6 +105,7 @@ function read(over: Partial<RouterOutcomeRead> = {}): RouterOutcomeRead {
     launch_cost_state: 'missing', launch_cost_truncated: false,
     cross_review_state: 'missing', cross_review_truncated: false,
     review_signal_state: 'missing', review_signal_truncated: false,
+    job_cost_state: 'missing', job_cost_truncated: false,
     outcomes: fixtureOutcomes(), malformed_rows: 0, unattached_rows: 0, ambiguous_urls: 0, session_rows: 0, truncated: false,
     ...over,
   };

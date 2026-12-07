@@ -31,7 +31,7 @@ afterEach(() => {
 function outcome(over: Partial<RouterOutcome> = {}): RouterOutcome {
   return {
     schema: 'router.outcome.v1', job_id: 'RQ-X', lane: 'alpha', model: null, tier: 'work', work_class: null, repo: null, area: null, batch: null, batch_size: null,
-    lane_hint: null, lane_override: null,
+    lane_hint: null, lane_override: null, claimed: false,
     sublane: null, ab: null, arm: null,
     merged: null, reverted: null, ci_first_pass: null, cost_usd: null, pool_pct_used: null, wall_s: null,
     tokens_total: null, acus: null, tokens_in: null, tokens_out: null,
@@ -122,6 +122,20 @@ describe('routerOutcomeToDatasetJob', () => {
   it('treats a launch-only job (model, no finish) as pending', () => {
     const line = routerOutcomeToDatasetJob(outcome({ model: 'm1' }))!;
     expect(line.outcome).toBe('pending');
+  });
+
+  it('treats a recorded claim receipt with no launch or finish as pending', () => {
+    // An on-hint solo claim writes no model, no batch/area label and no
+    // override pair — claimed is the only surviving dispatch evidence.
+    const line = routerOutcomeToDatasetJob(outcome({ claimed: true }))!;
+    expect(line.outcome).toBe('pending');
+    expect(line.chosen).toBe('alpha');
+  });
+
+  it('keeps a job with no claim receipt held even when lane evidence names an arm', () => {
+    const line = routerOutcomeToDatasetJob(outcome({ lane: 'alpha', market_lane: 'beta' }))!;
+    expect(line.outcome).toBe('held');
+    expect(line.chosen).toBeNull();
   });
 
   it('maps a job with no dispatch evidence to held with chosen=null', () => {
@@ -308,6 +322,13 @@ describe('end-to-end ledger fold', () => {
       JSON.stringify({ event: 'finish', job: 'RQ-PENDING', lane: 'alpha', wall_s: 120, exit_code: 0, empty: false, ts: '2026-11-01T00:07:00Z' }),
       // RQ-HELD: enqueued, never claimed.
       JSON.stringify({ event: 'enqueue', job: 'RQ-HELD', repo: 'site', lane: 'gamma', tier: 'fast', ts: '2026-11-01T00:06:00Z' }),
+      // RQ-CLAIMED: solo claim receipt only — on-hint (no override pair),
+      // no enqueue in the window, no launch/finish/model yet. claimed is
+      // the sole surviving dispatch evidence.
+      JSON.stringify({ event: 'claim', job: 'RQ-CLAIMED', repo: 'phantom', lane: 'alpha', tier: 'work', ts: '2026-11-01T00:06:10Z' }),
+      // RQ-BATCHED: batch_claim receipt only — member claimed into a
+      // session, model unrecorded, no task_outcome/finish yet.
+      JSON.stringify({ event: 'batch_claim', job: 'RQ-BATCHED', batch: 'RQ-BATCH-TEST-1', repo: 'phantom', lane: 'claude', tier: 'work', area: 'src/core/improve', ts: '2026-11-01T00:06:20Z' }),
       // RQ-SKIP: skip-gate decline, never launched.
       JSON.stringify({ event: 'enqueue', job: 'RQ-SKIP', repo: 'site', lane: 'alpha', tier: 'work', ts: '2026-11-01T00:06:30Z' }),
       JSON.stringify({ event: 'skipped_empty', job: 'RQ-SKIP', repo: 'site', lane: 'alpha', reason: 'no_diff_expected', ts: '2026-11-01T00:06:45Z' }),
@@ -340,6 +361,8 @@ describe('end-to-end ledger fold', () => {
     expect(byId.get('RQ-EMPTY')).toMatchObject({ outcome: 'failed', chosen: 'beta' });
     expect(byId.get('RQ-PENDING')).toMatchObject({ outcome: 'pending', chosen: 'alpha' });
     expect(byId.get('RQ-HELD')).toMatchObject({ outcome: 'held', chosen: null });
+    expect(byId.get('RQ-CLAIMED')).toMatchObject({ outcome: 'pending', chosen: 'alpha' });
+    expect(byId.get('RQ-BATCHED')).toMatchObject({ outcome: 'pending', chosen: 'claude' });
     expect(byId.get('RQ-SKIP')).toMatchObject({ outcome: 'held', chosen: null });
     // Every emitted line is a dataset job the harness accepts — already proven
     // by the parse above; spot-check the honesty fields stayed absent.
