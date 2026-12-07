@@ -49,6 +49,12 @@ export interface ExportEvalPrsOptions {
   >;
 }
 
+function isRepoNameList(
+  value: Awaited<ReturnType<typeof discoverFleetRepos>> | readonly string[],
+): value is readonly string[] {
+  return Array.isArray(value);
+}
+
 function readRows(raw: string | null, repo: string): ExportRow[] | null {
   if (raw === null || Buffer.byteLength(raw) > GH_MAX_BUFFER) return null;
   try {
@@ -82,7 +88,7 @@ export async function exportEvalPrs(options: ExportEvalPrsOptions) {
   if (repos === undefined) {
     try {
       const discovery = await discoverRepos({ runsDir });
-      if (Array.isArray(discovery)) {
+      if (isRepoNameList(discovery)) {
         repos = [...discovery];
       } else {
         repos = [...discovery.repoCwds.keys()];
