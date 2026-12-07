@@ -1178,9 +1178,14 @@ No public broker is deployed, so the command is a plan, not a service:
   `beat` and `pull` report — `running` counts the jobs whose claims the node
   still holds live, the same actionable-claim count `phm node status` reports
   as `routerSlots.running`, so work in flight reads apart from the `openJobs`
-  still waiting — and `slots`, `slotsBound`, `held` and `auth` appear only
-  when a join or beat recorded them, so an unmeasured node stays unknown
-  rather than reading as an all-clear. `slots` is the effective admission
+  still waiting — and `usage`, `slots`, `slotsBound`, `held` and `auth` appear
+  only when a join or beat recorded them, so an unmeasured node stays unknown
+  rather than reading as an all-clear. `usage` is the live load the node last
+  self-reported on a heartbeat, in permille (0-1000) — the same `usage`
+  `phm node status`/`list` report and the router's placement load seeds with
+  beside the claim load `running` counts, so a node advertising heavy
+  background load reads why it wins less work even with `openJobs` waiting.
+  `slots` is the effective admission
   bound (the join `--slots` capped by the latest capacity sample, so a
   measured hold reports 0) while `slotsBound` is the durable `--slots` the
   join or last rejoin advertised — the same pair `NodeView` carries, so a

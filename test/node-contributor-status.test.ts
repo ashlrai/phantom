@@ -183,6 +183,24 @@ describe('phm node contributor status reads the local registry', () => {
     }]);
   });
 
+  it('projects the self-reported heartbeat usage a node last beat with, absent when never reported', async () => {
+    const nodes = new DriveNodes(new LocalNodesStore(nodesDir()));
+    const loaded = nodes.join('busy-box', { owners: ['mason'], caps: ['build'] });
+    const quiet = nodes.join('idle-box', { owners: ['mason'], caps: ['build'] });
+    expect(loaded).not.toBeNull();
+    expect(quiet).not.toBeNull();
+    // Only the busy node's heartbeat self-reports a load: the router seeds its
+    // placement load with this permille beside the claim load, so status
+    // carries it for the same "why does this node win less work" read
+    // `phm node status` gives. The quiet node's join beat reported none, so
+    // its row omits the field — unreported stays unknown, never a 0.
+    nodes.heartbeat(loaded!, { usage: 700 });
+    const { out } = await statusJson();
+    const byId = new Map((out['localNodes'] as Record<string, unknown>[]).map(n => [n['nodeId'], n]));
+    expect(byId.get('busy-box')).toEqual(expect.objectContaining({ usage: 700 }));
+    expect(byId.get('idle-box')).not.toHaveProperty('usage');
+  });
+
   it('counts a job whose claim the node still holds as running, apart from openJobs', async () => {
     const nodes = new DriveNodes(new LocalNodesStore(nodesDir()));
     const session = nodes.join('mini-8gb', { owners: ['mason'], caps: ['build'] });

@@ -1912,6 +1912,13 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     const slots = n.slots === 0 ? ', slots 0' : '';
     const open = n.openJobs > 0 ? `, ${n.openJobs} open ${n.openJobs === 1 ? 'job' : 'jobs'} in scope` : '';
     const running = n.running > 0 ? `, ${n.running} ${n.running === 1 ? 'job' : 'jobs'} running` : '';
+    // The node's self-reported load (permille) is the base term of the
+    // router's placement load beside the claim load `running` counts — a
+    // node reporting heavy background load reads why it wins less work even
+    // with open jobs waiting. Positive load is the diagnostic worth a
+    // clause; an idle (0) or never-reported (absent) load adds nothing, and
+    // --json carries the honest field either way.
+    const load = typeof n.usage === 'number' && n.usage > 0 ? `, load ${n.usage / 10}%` : '';
     const auth = n.auth !== undefined && n.auth !== 'ok' && n.lanes.includes('gh') ? `, gh auth ${n.auth}` : '';
     // The same unverified-caps verdict node status and phm nodes print: an
     // advertised agent-CLI cap with no binary at the checked install paths
@@ -1946,7 +1953,7 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     // the rejoin for an expired session, the keep-alive beat for a stale
     // heartbeat — so the status line hands over the fix, not just the state.
     const recovery = n.recovery === undefined ? '' : ` — run: ${n.recovery}`;
-    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${n.lanes.join(', ') || 'none'}) ${session}${held}${slots}${open}${running}${auth}${unverified}${localLane}${signedOut}${phmDrift}${recovery}`;
+    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${n.lanes.join(', ') || 'none'}) ${session}${held}${slots}${open}${running}${load}${auth}${unverified}${localLane}${signedOut}${phmDrift}${recovery}`;
   });
   // Only a node advertising an OLDER build is self-update's rejoin case —
   // 'ahead' is newer, not stale, and unreported/unknown attach no drift —

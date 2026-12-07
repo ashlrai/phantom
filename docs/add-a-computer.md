@@ -479,7 +479,11 @@ live or expired, sorted by node id; each carries `nodeId`, `owners`,
 `session`, `sessionLive` (the session is within its TTL), `routingLive`
 (the heartbeat is fresh enough for the router to send work), `openJobs`
 (routable jobs waiting for the node) and `running` (its live claims), and
-— present only when the read has something to say — `slots` (the
+— present only when the read has something to say — `usage` (the live
+load the node last self-reported on a heartbeat, in permille 0-1000 — the
+same `usage` `phm node status`/`list` report and the router's placement
+load seeds with, present only when a beat recorded one so an absent field
+reads "never self-reported", never a guessed 0), `slots` (the
 effective advertised slot count — the join `--slots` capped by the latest
 capacity sample, so a measured hold reports 0) and `slotsBound` (the
 durable `--slots` the join or last rejoin advertised, which measured
