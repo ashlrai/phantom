@@ -7812,7 +7812,12 @@ both fields null. Queue counts use independent dispatcher evidence.
 
 ## Fleet lane slot observations
 
-`buildFleetLiveSnapshot()` returns `laneSlotsObserved` alongside `snapshot`.
-It is true when the projected lane slots come from a standing tick at most
-ten minutes old and at or before snapshot time. Consumers reporting measured
-capacity use this flag even when the snapshot provides a fleet-state reason.
+`buildFleetLiveSnapshot()` returns `laneSlotsObserved` alongside `snapshot`,
+and `snapshot.laneSlotsObserved` carries the same flag so it survives the
+fleet replica. It is true when the projected lane slots come from a standing
+tick at most ten minutes old and at or before snapshot time. Consumers
+reporting measured capacity use this flag even when the snapshot provides a
+fleet-state reason. `readFleetLiveReplica()` reports `slots: null` on every
+lane when the leader's flag is false, so a worker never reads the leader's
+placeholder zero as an observed count; the field is absent on replicas
+served by older builds and readers treat it as unknown.

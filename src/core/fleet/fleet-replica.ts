@@ -277,7 +277,12 @@ export function readFleetLiveReplica(now = Date.now()): FleetLiveSnapshotV1 | nu
   const { source, replica } = observation;
   if (replica) {
     const grant = replica.grant;
+    // The leader's fallback lanes carry slots: 0 as a placeholder when no
+    // standing tick observed them; on the worker that reads as an observed
+    // "off". laneSlotsObserved === false means every slot count is unknown.
+    const observed = replica.live.laneSlotsObserved;
     return { ...replica.live, source, lanes: replica.live.lanes.map(lane => ({ ...lane, machine: replica.machine,
+      slots: observed === false ? null : lane.slots,
       capReason: grant ? `Governed by leader grant #${grant.seq} on ${grant.host}${lane.capReason ? `. ${lane.capReason}` : ''}` : lane.capReason,
     })) };
   }
