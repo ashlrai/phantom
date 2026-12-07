@@ -172,6 +172,7 @@ describe('fleet_agent_conversations argument parsing', () => {
       { id: 'has space' }, { id: '' }, { id: 5 }, { id: 'x'.repeat(129) },
       { channel: 'Has Space' }, { channel: '' }, { channel: 5 }, { channel: 'a'.repeat(65) },
       { topic: 'Has Space' }, { topic: '' }, { topic: 5 }, { topic: 'a'.repeat(65) },
+      { topic: 'Has Space' }, { topic: '' }, { topic: 5 }, { topic: 'a'.repeat(65) }, { topic: 'deploy:extra' },
       { priority: 'P4' }, { priority: 'p0' }, { priority: 0 }, { priority: null },
       { from: 'has space' }, { from: '' }, { from: 5 },
       { excludeFrom: 'has space' }, { excludeFrom: '' }, { excludeFrom: 5 },
