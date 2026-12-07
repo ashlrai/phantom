@@ -108,6 +108,19 @@ function evidenceSuffix(e: RouterWeightEvidence): string {
       (e.market_lanes !== null && e.market_lanes.length > 0
         ? `,lanes:${e.market_lanes.map(l => `${l.lane}:${l.jobs}`).join(',')}` : '') + ')');
   }
+  if (e.market_preferred_known > 0 && e.market_preferred !== null) {
+    parts.push(`market_preferred=${e.market_preferred_known}` +
+      `(${e.market_preferred.map(l => `${l.lane}:${l.jobs}`).join(',')})`);
+  }
+  if (e.market_overrides_known > 0) {
+    parts.push(`market_overrides=${e.market_overrides_known}` +
+      (e.market_override_reasons !== null && e.market_override_reasons.length > 0
+        ? `(${e.market_override_reasons.map(r => `${r.reason}:${r.jobs}`).join(',')})` : ''));
+  }
+  if (e.market_reasons_known > 0 && e.market_reasons !== null) {
+    parts.push(`market_reasons=${e.market_reasons_known}` +
+      `(${e.market_reasons.map(r => `${r.reason}:${r.jobs}`).join(',')})`);
+  }
   if (e.market_view_known > 0 && e.market_view !== null) {
     const v = e.market_view;
     const figures: string[] = [];

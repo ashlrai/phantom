@@ -459,6 +459,12 @@ describe('outcome-quality evidence', () => {
       market_lane_diverge: 0,
       market_lane_none: 0,
       market_lanes: null,
+      market_preferred_known: 0,
+      market_preferred: null,
+      market_overrides_known: 0,
+      market_override_reasons: null,
+      market_reasons_known: 0,
+      market_reasons: null,
       handoff_known: 0,
       handoff_triggers: null,
       provider_wall_known: 0,
@@ -1044,6 +1050,9 @@ describe('outcome-quality evidence', () => {
       market_rejected_known: 0, market_rejected_reasons: null,
       market_decisions_known: 0, market_lane_known: 0, market_lane_agree: 0,
       market_lane_diverge: 0, market_lane_none: 0, market_lanes: null,
+      market_preferred_known: 0, market_preferred: null,
+      market_overrides_known: 0, market_override_reasons: null,
+      market_reasons_known: 0, market_reasons: null,
       handoff_known: 0, handoff_triggers: null,
       provider_wall_known: 0, provider_wall_triggers: null,
       pool_known: 0, pool_kinds: null,
@@ -2012,6 +2021,72 @@ describe('unknown-outcome resolution', () => {
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('market_lane=16(chosen:12,agree:8,diverge:4,none:4,lanes:alpha:8,beta:4)');
+  });
+
+  it('tallies the market\'s preferred lanes, override verdicts and reason codes per known group', async () => {
+    // The chosen-lane agree/diverge split names where the market sent
+    // work versus where it ran; the same newest route_decision's
+    // preferred_lane, override.reason and reason_codes are the
+    // decision's why behind that split — the hint the job declared,
+    // the market's own reason for picking off-preference and the
+    // codes the decision resolved on. Per-group evidence carries all
+    // three beside market_lane, advisory context like every other
+    // signal, never the weight.
+    const decision = (job: string, chosen: string | null, preferred: string | null,
+      overrideReason: string | null, codes: string[], ts: number): object => ({
+      schema: 'work-market.v1', event: 'route_decision', job,
+      chosen_lane: chosen, preferred_lane: preferred, work_class: 'code',
+      override: overrideReason === null ? null : { reason: overrideReason },
+      rejected_lanes: [], reason_codes: codes, ts,
+    });
+    const jobs = Array.from({ length: 20 }, (_, i) => `synthetic-md-${i}`);
+    writeLedger(jobs.map((job) => event(job, 'alpha', 'code', 'MERGED')));
+    writeMarket([
+      // 8 confirmed the alpha hint and ran where the market sent them.
+      ...jobs.slice(0, 8).map((job, i) => decision(job, 'alpha', 'alpha', null, ['preferred_lane'], 3_000 + i)),
+      // 4 declared alpha but the market picked beta (fallback override);
+      // they ran on alpha anyway — diverge from the market's pick.
+      ...jobs.slice(8, 12).map((job, i) => decision(job, 'beta', 'alpha', 'preferred_lane_fallback', ['preferred_lane', 'healthy_capacity'], 3_000 + i)),
+      // 4 declared gamma, the market recorded no runnable lane and an
+      // unknown-preference override, yet the jobs still ran on alpha.
+      ...jobs.slice(12, 16).map((job, i) => decision(job, null, 'gamma', 'unknown_preference', ['no_runnable_lane'], 3_000 + i)),
+      // jobs 16-19 carry no decision row at all.
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report.proposals[0]).toMatchObject({ status: 'proposed', proposed_weight: 0.6 });
+    expect(report.proposals[0].evidence).toMatchObject({
+      market_decisions_known: 16,
+      market_lane_known: 12,
+      market_lane_agree: 8,
+      market_lane_diverge: 4,
+      market_lane_none: 4,
+      // Declared hints: alpha on 12 decisions (8 confirmed + 4 overridden),
+      // gamma on the 4 no-runnable-lane ones.
+      market_preferred_known: 16,
+      market_preferred: [
+        { lane: 'alpha', jobs: 12 },
+        { lane: 'gamma', jobs: 4 },
+      ],
+      // Override verdicts: the 4 fallback picks plus the 4
+      // unknown-preference no-lane decisions.
+      market_overrides_known: 8,
+      market_override_reasons: [
+        { reason: 'preferred_lane_fallback', jobs: 4 },
+        { reason: 'unknown_preference', jobs: 4 },
+      ],
+      // Reason codes: each job contributes each recorded code once.
+      market_reasons_known: 16,
+      market_reasons: [
+        { reason: 'preferred_lane', jobs: 12 },
+        { reason: 'healthy_capacity', jobs: 4 },
+        { reason: 'no_runnable_lane', jobs: 4 },
+      ],
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('market_preferred=16(alpha:12,gamma:4)');
+    expect(out).toContain('market_overrides=8(preferred_lane_fallback:4,unknown_preference:4)');
+    expect(out).toContain('market_reasons=16(preferred_lane:12,healthy_capacity:4,no_runnable_lane:4)');
   });
 
   it('tallies the market\'s lane-level routing intent inside the unknown cohort', async () => {
