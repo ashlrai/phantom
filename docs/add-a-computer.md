@@ -257,7 +257,10 @@ phm node beat --node <nodeId> --session 1 --probe-auth --watch
 `--watch` repeats the ordinary beat every 10 seconds (or `--every <seconds>`,
 between 1 and 25) and re-measures capacity and host stats on this computer each pass,
 so do not also pass `--capacity` or `--host-stats` — an explicit flag wins and
-would freeze a stale sample. Each pass also self-reports `--usage` as this
+would freeze a stale sample. When a pass measures a capacity hold the watch
+says so once — on entry, on a reason change, and when it clears — so a node
+that takes no work explains itself, including a hold the beat sample cannot
+name, instead of only repeating the heartbeat. Each pass also self-reports `--usage` as this
 session's live claims over the measured slot budget (the pool worker's
 formula), so routing sees this computer's real load; pass `--usage` yourself to
 pin a different self-report, and a pass that cannot measure or read claims
