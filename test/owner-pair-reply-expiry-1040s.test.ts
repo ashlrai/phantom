@@ -32,7 +32,7 @@ it.each([PAIR_TTL_MS, PAIR_TTL_MS + 1])('expires a deferred YES at offset %i', a
   s.advance(offset);
   s.reply();
   expect(await s.check).toEqual({ status: 'expired' });
-  expect(readPairState(s.dir).pending).toBeNull();
+  expect(readPairState(s.dir)).toMatchObject({ status: 'ok', state: { pending: null } });
   expect(loadOwnerThreadSettings(s.dir).owners.imessage).toBeUndefined();
   expect(readFileSync(join(s.dir, 'comms.toml'), 'utf8')).toBe('confirmedByMason = false\n');
 });
