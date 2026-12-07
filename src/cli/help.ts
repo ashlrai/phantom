@@ -974,6 +974,10 @@ export function agentDocsText(): string {
   lines.push('per-envelope work-claim journal (`phm agents bus work claims`/');
   lines.push('`fleet_work_claims`) over MCP; read-only, the settled claim history');
   lines.push('the live coordination table drops.');
+  lines.push('Agent bus work statuses: ashlr_agent_bus_work_statuses — the durable');
+  lines.push('per-job work-status registry (`phm agents bus work statuses`/');
+  lines.push('`fleet_work_statuses`) over MCP; read-only, the status a job last');
+  lines.push('reported after the feed\'s retained receipts roll off.');
   lines.push('Agent bus work digest: ashlr_agent_bus_work — the `phm agents bus work mine`');
   lines.push('per-agent pending-work read over MCP; read-only, seats:false opts out of');
   lines.push('the seat plan like --no-seats.');
@@ -981,8 +985,8 @@ export function agentDocsText(): string {
   lines.push('post`/`work status` verbs over MCP (op post announces a work.post, op status');
   lines.push('moves a feed-shown job); append-class and KILL-gated like every bus write.');
   lines.push('Agent bus send: ashlr_agent_bus_send — the `phm agents bus dm`/`post`/');
-  lines.push('`channel <name> post`/`handoff`/`wake` verbs over MCP (op per verb);');
-  lines.push('append-class and KILL-gated like every bus write.');
+  lines.push('`channel <name> post`/`channel <name> heartbeat`/`handoff`/`wake` verbs');
+  lines.push('over MCP (op per verb); append-class and KILL-gated like every bus write.');
   lines.push('Agent bus work feed: ashlr_agent_bus_work_feed — the fleet-wide `phm agents bus');
   lines.push('work feed`/`phm fleet work-feed` read over MCP; read-only, the same');
   lines.push('parseBusWorkFeedQuery filters and honest matched/omitted page counts.');
