@@ -1,12 +1,13 @@
 /**
  * ashlr_agent_bus_send: the unified agent-bus conversational send verbs
  * over the native MCP surface — the same `sendDirectMessage` /
- * `postLabelMessage` / `postChannelMessage` / `sendHandoff` /
- * `sendWakeRequest` cores the `agents bus dm`, `post`,
- * `channel <name> post`, `handoff` and `wake` CLIs dispatch to, with the
- * bus store, identity registry, channel roster, send gate, scrub check
- * and wake queue all resolving server-side under the stubbed ASHLR_HOME
- * exactly as `phm` resolves them.
+ * `postLabelMessage` / `postChannelMessage` / `postChannelHeartbeat` /
+ * `sendHandoff` / `sendWakeRequest` cores the `agents bus dm`, `post`,
+ * `channel <name> post`, `channel <name> heartbeat`, `handoff` and `wake`
+ * CLIs dispatch to, with the bus store, identity registry, channel
+ * roster, send gate, scrub check and wake queue all resolving
+ * server-side under the stubbed ASHLR_HOME exactly as `phm` resolves
+ * them.
  *
  * Two layers are covered: `callNativeTool` proves the gated pipeline —
  * schema validation, the per-op key allowlist, KILL refusal and the
@@ -29,7 +30,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { callNativeTool, listNativeTools, nativeToolSafety } from '../src/core/mcp-native.js';
 import { handleAgentBusSendTool } from '../src/core/agents/bus-send-mcp.js';
 import { createAgentChannel, registerAgentIdentity } from '../src/core/agents/bus-identity.js';
-import { readAgentInbox, readBusEnvelopeById } from '../src/core/agents/bus-unified.js';
+import { readAgentChannelPresence, readAgentInbox, readBusEnvelopeById } from '../src/core/agents/bus-unified.js';
 
 const NAME = 'ashlr_agent_bus_send';
 
@@ -76,13 +77,13 @@ function envelope(id: string) {
 const DM = { op: 'dm', from: 'atlas', to: 'nova', text: 'ping' };
 
 describe('ashlr_agent_bus_send registration', () => {
-  it('is an append-class native tool with the five-op enum', () => {
+  it('is an append-class native tool with the six-op enum', () => {
     expect(nativeToolSafety(NAME)).toBe('append');
     const tool = listNativeTools().find(candidate => candidate.name === NAME);
     expect(tool).toBeDefined();
     expect(tool!.inputSchema).toMatchObject({
       type: 'object', required: ['op'], additionalProperties: false,
-      properties: { op: { enum: ['dm', 'post', 'channel-post', 'handoff', 'wake'] } },
+      properties: { op: { enum: ['dm', 'post', 'channel-post', 'channel-heartbeat', 'handoff', 'wake'] } },
     });
   });
 });
@@ -96,7 +97,7 @@ describe('ashlr_agent_bus_send argument gates', () => {
   });
 
   it('refuses caller roots, runs dirs, wait budgets and clocks on every op', async () => {
-    for (const op of ['dm', 'post', 'channel-post', 'handoff', 'wake']) {
+    for (const op of ['dm', 'post', 'channel-post', 'channel-heartbeat', 'handoff', 'wake']) {
       for (const key of ['root', 'runsDir', 'waitMs', 'now', 'cwd']) {
         const result = await callNativeTool(NAME, { op, [key]: '/tmp/evil' });
         expect(result.isError, `${op} ${key}`).toBe(true);
@@ -122,6 +123,15 @@ describe('ashlr_agent_bus_send argument gates', () => {
     // wake refuses the wake flag outright — a wake request always records its hint.
     expect((await callNativeTool(NAME, { op: 'wake', from: 'atlas', to: 'nova', reason: 'r', wake: false })).isError).toBe(true);
     expect((await callNativeTool(NAME, { op: 'wake', from: 'atlas', to: 'nova', reason: 'r', wake: true })).isError).toBe(true);
+    // channel-heartbeat takes only its own keys — to/priority/ttlMs/wake and
+    // the message-body fields are all refused since presence rows are fixed
+    // P3 observations that wake nobody.
+    const beat = { op: 'channel-heartbeat', from: 'atlas', channel: 'release', state: 'online' };
+    for (const key of ['to', 'priority', 'ttlMs', 'wake', 'text', 'kind', 'thread', 'refs', 'replyTo', 'task', 'prompt', 'reason', 'job']) {
+      expect((await callNativeTool(NAME, { ...beat, [key]: 'x' })).isError, `heartbeat ${key}`).toBe(true);
+    }
+    // state belongs to channel-heartbeat only.
+    expect((await callNativeTool(NAME, { ...DM, state: 'online' })).isError).toBe(true);
   });
 
   it('requires the fields each op cannot default', async () => {
@@ -132,6 +142,8 @@ describe('ashlr_agent_bus_send argument gates', () => {
     expect((await callNativeTool(NAME, { op: 'handoff', from: 'atlas', to: 'nova', task: 'RQ-1' })).isError).toBe(true); // no prompt
     expect((await callNativeTool(NAME, { op: 'wake', from: 'atlas', to: 'nova' })).isError).toBe(true); // no reason
     expect((await callNativeTool(NAME, { op: 'dm', to: 'nova', text: 'hi' })).isError).toBe(true); // no from, no PHM_AGENT_ID
+    expect((await callNativeTool(NAME, { op: 'channel-heartbeat', from: 'atlas', state: 'online' })).isError).toBe(true); // no channel
+    expect((await callNativeTool(NAME, { op: 'channel-heartbeat', from: 'atlas', channel: 'release' })).isError).toBe(true); // no state
   });
 
   it('enforces the enum and shape rules the CLI flag lists enforce', async () => {
@@ -143,6 +155,8 @@ describe('ashlr_agent_bus_send argument gates', () => {
     expect((await callNativeTool(NAME, { ...DM, refs: ['ok', 7] })).isError).toBe(true);
     expect((await callNativeTool(NAME, { ...DM, refs: Array.from({ length: 33 }, (_, i) => `r${i}`) })).isError).toBe(true);
     expect((await callNativeTool(NAME, { ...DM, refs: ['x'.repeat(257)] })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { op: 'channel-heartbeat', from: 'atlas', channel: 'release', state: 'bogus' })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { op: 'channel-heartbeat', from: 'atlas', channel: 'release', state: 7 })).isError).toBe(true);
   });
 
   it('is refused on every op while the kill switch is engaged', async () => {
@@ -152,6 +166,7 @@ describe('ashlr_agent_bus_send argument gates', () => {
       DM,
       { op: 'post', from: 'atlas', to: 'fleet.mesh', text: 'hi' },
       { op: 'channel-post', from: 'atlas', channel: 'release', text: 'hi' },
+      { op: 'channel-heartbeat', from: 'atlas', channel: 'release', state: 'online' },
       { op: 'handoff', from: 'atlas', to: 'nova', task: 'RQ-1', prompt: 'p' },
       { op: 'wake', from: 'atlas', to: 'nova', reason: 'r' },
     ]) {
@@ -264,6 +279,68 @@ describe('ashlr_agent_bus_send op channel-post', () => {
       .toMatchObject({ status: 'not-member', error: 'not-member' });
     expect(await adapter({ op: 'channel-post', from: 'atlas', channel: 'ghost-room', text: 'hi' }))
       .toMatchObject({ status: 'unknown-recipient', error: 'unknown-recipient' });
+  });
+});
+
+describe('ashlr_agent_bus_send op channel-heartbeat', () => {
+  function channelWith() {
+    register('atlas');
+    register('nova');
+    register('mallory');
+    expect(createAgentChannel({ name: 'release', createdBy: 'nova', members: ['atlas'] }, options()).status).toBe('created');
+  }
+
+  function presence(topic?: string) {
+    const read = readAgentChannelPresence('release', topic === undefined ? {} : { topic }, options());
+    if (read.status !== 'ok') throw new Error(`presence ${read.status}`);
+    return read.topics;
+  }
+
+  it('publishes a P3 group.presence heartbeat the presence read folds as online', async () => {
+    channelWith();
+    const result = payload(await callNativeTool(NAME, {
+      op: 'channel-heartbeat', from: 'atlas', channel: 'release', state: 'online', id: 'send-beat-1',
+    }));
+    expect(result).toMatchObject({
+      schema: 'agent-bus.send.v1', op: 'channel-heartbeat', status: 'posted',
+      to: 'group:release:general', wake: 'not-requested',
+    });
+    const posted = envelope('send-beat-1');
+    expect(posted).toMatchObject({ priority: 'P3', to: 'group:release:general' });
+    expect(posted.body).toMatchObject({ kind: 'group.presence', state: 'online' });
+    const topics = presence();
+    expect(topics).toHaveLength(1);
+    expect(topics[0]).toMatchObject({ topic: 'general' });
+    expect(topics[0]!.members.map(m => m.member)).toEqual(['agent:atlas']);
+    expect(topics[0]!.members[0]).toMatchObject({ memberAgent: 'atlas' });
+  });
+
+  it('honors an explicit topic and an offline heartbeat removes the member', async () => {
+    channelWith();
+    expect(await adapter({ op: 'channel-heartbeat', from: 'atlas', channel: 'release', topic: 'cut', state: 'online', id: 'send-beat-2' }))
+      .toMatchObject({ status: 'posted', to: 'group:release:cut' });
+    expect(presence('cut')[0]!.members.map(m => m.member)).toEqual(['agent:atlas']);
+    expect(presence('general')).toHaveLength(0); // the heartbeat landed on cut only
+    expect(await adapter({ op: 'channel-heartbeat', from: 'atlas', channel: 'release', topic: 'cut', state: 'offline', id: 'send-beat-3' }))
+      .toMatchObject({ status: 'posted' });
+    expect(presence('cut')).toHaveLength(0);
+  });
+
+  it('deduplicates a stable-id retry and reports honest verdicts for bad parties', async () => {
+    channelWith();
+    const args = { op: 'channel-heartbeat', from: 'atlas', channel: 'release', state: 'online', id: 'send-beat-4' };
+    expect(await adapter(args)).toMatchObject({ status: 'posted' });
+    expect(await adapter(args)).toMatchObject({ status: 'duplicate' });
+    // Same id, different body is the honest conflict the send path reports.
+    expect(await adapter({ ...args, state: 'offline' })).toMatchObject({ status: 'conflict' });
+    // A registered non-member, an unknown channel and an unknown sender are
+    // the same honest verdicts channel-post reports.
+    expect(await adapter({ op: 'channel-heartbeat', from: 'mallory', channel: 'release', state: 'online' }))
+      .toMatchObject({ status: 'not-member', error: 'not-member' });
+    expect(await adapter({ op: 'channel-heartbeat', from: 'atlas', channel: 'ghost-room', state: 'online' }))
+      .toMatchObject({ status: 'unknown-recipient', error: 'unknown-recipient' });
+    expect(await adapter({ op: 'channel-heartbeat', from: 'ghost', channel: 'release', state: 'online' }))
+      .toMatchObject({ status: 'unknown-sender', error: 'unknown-sender' });
   });
 });
 

@@ -1,43 +1,47 @@
 /**
  * MCP adapter for the unified agent-bus conversational send verbs
- * (`agents bus dm`, `post`, `channel <name> post`, `handoff` and `wake`,
- * and their `comms`/`fleet` twins). Until this surface existed an
- * MCP-connected agent could read every bus slice, claim envelopes and
- * announce or move feed jobs (`ashlr_agent_bus_claim`,
- * `ashlr_agent_bus_work_write`) but had to shell out to `phm` to say
- * anything to another agent — a direct message, a channel post, a
- * handoff or a wake hint — breaking the converse half of the
- * coordination loop for an agent that only speaks MCP.
+ * (`agents bus dm`, `post`, `channel <name> post`, `channel <name>
+ * heartbeat`, `handoff` and `wake`, and the `comms`/`fleet` twins of the
+ * message verbs). Until this surface existed an MCP-connected agent
+ * could read every bus slice, claim envelopes and announce or move feed
+ * jobs (`ashlr_agent_bus_claim`, `ashlr_agent_bus_work_write`) but had
+ * to shell out to `phm` to say anything to another agent — a direct
+ * message, a channel post, a presence heartbeat, a handoff or a wake
+ * hint — breaking the converse half of the coordination loop for an
+ * agent that only speaks MCP.
  *
  * The adapter is deliberately thin: it validates the wire arguments,
  * builds the same typed inputs the CLI builds, and delegates to the same
  * core send functions (`sendDirectMessage` / `postLabelMessage` /
- * `postChannelMessage` / `sendHandoff` / `sendWakeRequest`) with default
- * options, so the bus store, identity registry, channel roster, send
- * gate, scrub check and wake queue all resolve server-side exactly as
- * `phm` resolves them (`$ASHLR_HOME/fleet`, `ASHLR_RUNS_DIR`/
- * `~/.ashlr-runs`). No caller root, path, cwd or runs dir is accepted —
- * the per-op key allowlist refuses them outright.
+ * `postChannelMessage` / `postChannelHeartbeat` / `sendHandoff` /
+ * `sendWakeRequest`) with default options, so the bus store, identity
+ * registry, channel roster, send gate, scrub check and wake queue all
+ * resolve server-side exactly as `phm` resolves them (`$ASHLR_HOME/fleet`,
+ * `ASHLR_RUNS_DIR`/`~/.ashlr-runs`). No caller root, path, cwd or runs
+ * dir is accepted — the per-op key allowlist refuses them outright.
  *
  * Nothing here weakens a gate: `safety: 'append'` on the tool def makes
  * the native pipeline refuse under KILL before the handler runs, and the
  * core post path re-checks KILL plus the comms pause. Every send is
  * untrusted routing data — it grants no authority, executes nothing,
- * and a wake is a hint to read the inbox, never a command. Every result
- * keeps its honest status: `posted`/`duplicate` are clean, every refused
- * or failed status carries an `error` field so MCP clients see the
- * failure. Provider send bridges (`agents bus send --provider ...`) and
- * channel create/join/leave/heartbeat stay CLI-side — this tool covers
- * the five message verbs only.
+ * and a wake is a hint to read the inbox, never a command. A heartbeat
+ * is an expiring `group.presence` observation, never proof of identity,
+ * membership or authority — the same read `agents bus channel presence`
+ * and `ashlr_agent_bus_presence` fold. Every result keeps its honest
+ * status: `posted`/`duplicate` are clean, every refused or failed status
+ * carries an `error` field so MCP clients see the failure. Provider
+ * send bridges (`agents bus send --provider ...`) and channel
+ * create/join/leave stay CLI-side — this tool covers the six message
+ * and presence verbs only.
  */
 import {
-  postChannelMessage, postLabelMessage, sendDirectMessage, sendHandoff, sendWakeRequest,
-  type UnifiedSendResult,
+  postChannelHeartbeat, postChannelMessage, postLabelMessage, sendDirectMessage, sendHandoff,
+  sendWakeRequest, type UnifiedSendResult,
 } from './bus-unified.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 
 /** The `op` values `ashlr_agent_bus_send` accepts — the conversational send verbs, bare names. */
-export const AGENT_BUS_SEND_OPS = ['dm', 'post', 'channel-post', 'handoff', 'wake'] as const;
+export const AGENT_BUS_SEND_OPS = ['dm', 'post', 'channel-post', 'channel-heartbeat', 'handoff', 'wake'] as const;
 export type AgentBusSendOp = typeof AGENT_BUS_SEND_OPS[number];
 
 /** The send-envelope fields every op shares — the CLI's `--priority/--ttl/--id/--wake` plus sender and route. */
@@ -49,7 +53,10 @@ const NOTE_KEYS = ['text', 'kind', 'thread', 'refs', 'replyTo'] as const;
  * The exact argument keys each op accepts — the same flags the matching
  * CLI verb takes (`dm`/`post`: --to --text [--kind --thread --ref...
  * --reply-to]; `channel <name> post`: the channel name positional plus
- * --topic and the same body flags; `handoff`: --to --task --prompt;
+ * --topic and the same body flags; `channel <name> heartbeat`: the
+ * channel positional plus --state --topic --id, where priority, ttl and
+ * wake do not apply — presence rows are always P3 five-minute
+ * observations that wake nobody; `handoff`: --to --task --prompt;
  * `wake`: --to --reason [--job], where the CLI refuses --wake/--no-wake
  * outright so the wire refuses the `wake` key too — a wake request always
  * records its hint). Anything else — a caller `root`, `runsDir`, a clock
@@ -60,11 +67,14 @@ const OP_KEYS: Record<AgentBusSendOp, readonly string[]> = {
   dm: ['op', ...SEND_KEYS, ...NOTE_KEYS],
   post: ['op', ...SEND_KEYS, ...NOTE_KEYS],
   'channel-post': ['op', 'from', 'channel', 'topic', 'id', 'priority', 'ttlMs', 'wake', ...NOTE_KEYS],
+  'channel-heartbeat': ['op', 'from', 'channel', 'topic', 'state', 'id'],
   handoff: ['op', ...SEND_KEYS, 'task', 'prompt'],
   wake: ['op', 'from', 'to', 'reason', 'job', 'id', 'priority', 'ttlMs'],
 };
 
 const BODY_KINDS = ['note', 'context'] as const;
+/** The presence states `channel <name> heartbeat --state` takes — the CLI's flag grammar. */
+const PRESENCE_STATES = ['online', 'offline'] as const;
 /** The v2 body's own refs bound (noteFields) — checked here so a bad list is a call error like the CLI's flag grammar, not a send verdict. */
 const REFS_MAX = 32;
 const REF_MAX = 256;
@@ -222,6 +232,21 @@ export async function handleAgentBusSendTool(args: Record<string, unknown>): Pro
     // the same gate the CLI's `channel <name> post` applies.
     const result = await postChannelMessage({
       ...common, channel: reqString(args, 'channel'), topic: optString(args, 'topic'), ...noteFields(args),
+    }, {});
+    return sendResult(sendOp, result);
+  }
+  if (sendOp === 'channel-heartbeat') {
+    // postChannelHeartbeat — the sender's own group.presence observation
+    // on a registry channel: P3 with the five-minute TTL, member label
+    // resolved server-side, and the same registered-sender,
+    // channel-exists and membership gates `channel <name> post` applies.
+    // priority/ttlMs/wake/to are not in this op's allowlist — presence
+    // rows are fixed-shape observations that wake nobody.
+    const state = optEnum(args, 'state', PRESENCE_STATES);
+    if (state === undefined) invalid('state is required.');
+    const result = await postChannelHeartbeat({
+      from: common.from, id: common.id,
+      channel: reqString(args, 'channel'), topic: optString(args, 'topic'), state,
     }, {});
     return sendResult(sendOp, result);
   }
