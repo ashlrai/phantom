@@ -1528,3 +1528,5 @@ feed failure parsing.
 
 This covers jobless failures and failures visible
 only in an aggregator without checkout proof.
+
+Their PR numbers remain visible in the group.

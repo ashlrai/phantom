@@ -256,6 +256,20 @@ describe('CI baseline evidence', () => {
     expect(calls.some(c => c.includes('PUT'))).toBe(false);
     expect(report.updates.every(u => !u.ready)).toBe(true);
   });
+  it('withholds shared-baseline attribution when two PRs reference the same failed head', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({ sameHead: true, pass: true }).gh);
+    expect(report.freshness.map(pr => pr.state)).toEqual(['fresh', 'fresh']);
+    expect(report.groups[0]).toMatchObject({
+      prs: [1, 2],
+      unaffectedPrs: [1, 2],
+      runs: [{ pr: 2, head, runId: 2 }],
+      classification: 'unknown',
+      action: 'unknown',
+      master: 'pass',
+    });
+    expect(report.updates).toEqual([]);
+  });
+
   it('requires distinct unaffected heads to propose a shared-baseline fix', async () => {
     const report = await analyzeCiBaseline('owner/repo', github({ sameHead: true }).gh);
     expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
