@@ -304,7 +304,11 @@ authority surface (`src/core/learn/propose.ts`).
 
 1. **Read.** The last 7 days of `metrics/jobs.jsonl` and the dispatch event
    log under the runs dir, plus `phm lanes health` (error rate per lane). One
-   fact per job: the newest terminal row wins and a merge is final.
+   fact per job: the newest terminal row wins and a merge is final — unless
+   revert evidence (`reverted:true`, a `reverted_at`/`revertedAt` stamp, or a
+   `revert`/`reverted` event or phase name, the vocabulary the sibling
+   outcome folds share) is stamped at or after the merge, in which case the
+   merge did not hold and the job counts as failed.
 2. **Cluster.** Failed jobs group by engine, tier and reason theme (`timeout`,
    `empty`, `capacity`, `checks`, `format`, `other`). A cluster needs at least
    3 failures; its score is failures weighted by the lane's error rate (an
