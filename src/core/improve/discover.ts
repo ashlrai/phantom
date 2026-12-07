@@ -1220,6 +1220,19 @@
  *     bounds, and items emit only for the fleet's own repository since
  *     the ledger describes this install's comms and carries no repo
  *     column;
+ *   - the owner-ack send journal's recurring failed sends: the {at,
+ *     rowid, receipt, send} rows recordAckSend appends to
+ *     <runs>/imessage/ack-sends.jsonl after each attempted owner-ack
+ *     send resolves — 'sent' the transport's ok report, 'failed' a
+ *     refused or thrown send — until now the sendIMessageOutbox result
+ *     was discarded at the call site, so an ack path that kept failing
+ *     never became work (imessageAckSendsBacklogItems below). A
+ *     failed-send cell emits at three in-window rows across two
+ *     distinct UTC days with the sent-context count stated honestly;
+ *     receipts and rowids are counted, never emitted; truncated tails
+ *     are stated as lower bounds, and items emit only for the fleet's
+ *     own repository since the journal describes this install's comms
+ *     and carries no repo column;
  *   - the agent-invocation diagnostics journal's recurring failure and
  *     config-recovery cells: the fixed-schema {schemaVersion, ts, runRef,
  *     engine, ok, terminationReason?, errorClass, durationMs, attempt,
@@ -2618,10 +2631,11 @@
  *     the RunsSample rows sampleIfDue appends to
  *     $ASHLR_HOME/fleet/runs-history.jsonl (runsHistoryFile() in
  *     src/core/fleet/runs-history.ts) on every read of
- *     GET /api/verse/runs-history — per-lane {running, target,
+ *     GET /api/verse/runs-history and on the daemon's
+ *     runs-history-sample off-tick job — per-lane {running, target,
  *     queued, held} plus workers, leaders and the dispatcher's paused
- *     flag, counts only, at most one sample per minute while the API
- *     is read, the file compacting past 2 MiB to a seven-day
+ *     flag, counts only, at most one sample per minute per driver,
+ *     the file compacting past 2 MiB to a seven-day
  *     retention (runsHistoryBacklogItems below). Until now the file's
  *     only readers were the API window itself and display
  *     projections — the Command capacity panes, lane-streaks and
@@ -3021,20 +3035,21 @@
  *     seam's own validation — writes the atomic writer cannot
  *     produce. Items emit only for the fleet's own repository
  *     since the ledger is this install's machinery;
- *   - the prompt-variant promotion registry's stranded winners:
+ *   - the prompt-variant promotion registry's unattributed winners:
  *     `phm eval prompts --promote` merges gate verdicts into
  *     <ashlr home>/eval/prompts/promotions.json — `promoted[]` the
  *     job classes whose challenger cleared the promotion gate —
- *     and assignPromptVariant (src/core/eval/prompt-variants.ts),
- *     the dispatch-time seam docs/router/prompt-ab.md describes,
- *     has no call site: the registry's only readers are the eval
- *     CLI that writes it and `phm pulse`'s dashboard, so a
- *     gate-passed merge-rate lift never reaches a dispatched job
+ *     and dispatchPromptVariant (src/core/eval/prompt-dispatch.ts),
+ *     the dispatch-time seam docs/router/prompt-ab.md describes, is
+ *     wired into the daemon fleet loop but its decision is consumed
+ *     for prompt text only: no dispatched-job record carries which
+ *     variant arm ran, so a gate-passed merge-rate lift reaches
+ *     dispatch yet stays unmeasurable in outcome evidence
  *     (promptVariantBacklogItems below). The registry is a
  *     current-winners snapshot, not a journal, so there is no
  *     window or recurrence bar: while promoted[] is non-empty the
- *     stranding is present-tense and one item — the shared seam,
- *     not one per class — asks for the wire or the recorded
+ *     attribution gap is present-tense and one item — the shared
+ *     arm stamp, not one per class — asks for it or the recorded
  *     blocker; an empty promoted[] emits nothing because the gate
  *     working as designed is not a defect. Records count only
  *     under the writer's contract (bounded classId/variant/control,
@@ -4286,6 +4301,7 @@ import { marketPostureBacklogItems } from './market-posture-backlog.js';
 import { marketRankingBacklogItems } from './market-ranking-backlog.js';
 import { liveConfigBacklogItems } from './live-config-backlog.js';
 import { leaderRepliesBacklogItems } from './leader-replies-backlog.js';
+import { imessageAckSendsBacklogItems } from './imessage-ack-sends-backlog.js';
 import { agentDiagnosticsBacklogItems } from './agent-diagnostics-backlog.js';
 import { agentActionsBacklogItems } from './agent-actions-backlog.js';
 import { agentContextBacklogItems } from './agent-context-backlog.js';
@@ -4383,6 +4399,7 @@ import { busDeadLetterBacklogItems } from './bus-dead-letter-backlog.js';
 import { jobNotesBacklogItems } from './job-notes-backlog.js';
 import { poolDetectBacklogItems } from './pool-detect-backlog.js';
 import { launchRetryBacklogItems } from './launch-retry-backlog.js';
+import { launchVerdictBacklogItems } from './launch-verdict-backlog.js';
 import { modelRadarBacklogItems } from './model-radar-backlog.js';
 import { racingOutcomeBacklogItems } from './racing-outcome-backlog.js';
 import { counterfactualCalibrationBacklogItems } from './counterfactual-calibration-backlog.js';
@@ -6522,6 +6539,22 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // describes this install's comms and carries no repo column.
   await feed('leaderRepliesBacklogItems', () => leaderRepliesBacklogItems({ repo }));
 
+  // Owner-ack send-outcome journal: the {at, rowid, receipt, send}
+  // rows recordAckSend appends to <runs>/imessage/ack-sends.jsonl after
+  // each attempted owner-ack send resolves — 'sent' is the transport's
+  // ok report, never delivery proof, 'failed' covers a refused or
+  // thrown send — become backlog items too. Until now the
+  // sendIMessageOutbox result was discarded at the call site, so an
+  // ack path that kept failing left no per-attempt evidence anywhere
+  // but the shared last-send.json. Same bounded no-follow tail read;
+  // a failed-send cell emits at three in-window rows across two
+  // distinct UTC days with the sent-context count stated honestly,
+  // receipts and rowids are counted and never emitted, truncated tails
+  // are stated as lower bounds, and only the fleet's own repository
+  // inherits the items since the journal describes this install's
+  // comms and carries no repo column.
+  await feed('imessageAckSendsBacklogItems', () => imessageAckSendsBacklogItems({ repo }));
+
   // Agent-invocation diagnostics journal (<runRef>.jsonl files under the
   // agent-logs directory of the Ashlr home): the fixed-schema rows
   // recordAgentDiagnostic appends once per engine retry attempt —
@@ -8121,7 +8154,8 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
 
   // Fleet runs-history journal ($ASHLR_HOME/fleet/runs-history.jsonl):
   // the RunsSample rows sampleIfDue appends on every read of
-  // GET /api/verse/runs-history — per-lane {running, target, queued,
+  // GET /api/verse/runs-history and on the daemon's
+  // runs-history-sample off-tick job — per-lane {running, target, queued,
   // held} plus workers, leaders and the dispatcher's paused flag
   // (runsHistoryBacklogItems below). Until now the file's only readers
   // were the API window and display projections — capacity panes,
@@ -8392,6 +8426,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since jobs.jsonl carries no repo
   // column (launchRetryBacklogItems below).
   await feed('launchRetryBacklogItems', () => launchRetryBacklogItems({ repo }));
+  // Launch outcome scan's non-failure verdicts: the same journal's
+  // LAUNCH_DEFERRED rows (<job> <token> (requeued) — PAUSED/HELD gate
+  // declines that retry next tick) and LAUNCH_SKIPPED rows (<job>
+  // <reason> (not a failure, not requeued; see <job>.launch) —
+  // BRANCH_IN_WORKTREE declines that drop the attempt)
+  // families — the two verdicts that never reach launch_failed(), so
+  // no launch_failed ledger row exists for the classified-failure
+  // fold to see, the friction fold blends defers into one requeues
+  // tally while excluding skips, incident-gate sees a defer only
+  // when a claim row attributes a lane, and lane-held tallies HELD
+  // tokens per lane. Cells emit only at the recurring bars of
+  // distinct job ids across distinct UTC days inside the window —
+  // defers requeue every tick while their gate holds, so distinct
+  // jobs are the recurrence measure — RQ-BATCH-* bundle verdicts are
+  // context only (batch-lifecycle's BATCH_RELEASED cells own them),
+  // bodies outside the pinned grammars emit the family's
+  // unrecognized drift cell, truncated tails are stated as lower
+  // bounds, and only the fleet's own repository inherits the items
+  // since the journal describes this install's dispatcher and
+  // carries no repo column (launchVerdictBacklogItems below).
+  await feed('launchVerdictBacklogItems', () => launchVerdictBacklogItems({ repo }));
   // Pending model-radar inbox review notes (modelRadarBacklogItems
   // below): the daily `phm models radar --fetch --propose` job files one
   // pending 'note' proposal per fresh high-confidence model addition —
@@ -8617,17 +8672,18 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   await feed('launchPressureBacklogItems', () => launchPressureBacklogItems({ repo }));
 
   // Prompt-variant promotion registry (~/.ashlr/eval/prompts/
-  // promotions.json): gate-passed prompt-variant winners that
-  // dispatch never applies because assignPromptVariant — the
-  // documented dispatch-time seam — has no call site; until now the
-  // registry's only readers were the eval CLI and `phm pulse`
+  // promotions.json): gate-passed prompt-variant winners whose
+  // dispatch decision (dispatchPromptVariant — wired into the
+  // daemon fleet loop) is never stamped into outcome evidence, so
+  // merges cannot be attributed back to the variant arm
   // (promptVariantBacklogItems below). The registry is a
   // current-winners snapshot: while promoted[] is non-empty one item
-  // — the shared seam, not one per class — asks for the wire or the
-  // recorded blocker; held-only or absent registries emit nothing.
-  // Records count only under the writer's contract, malformed rows
-  // are skipped and counted, quoted fields are scrubbed and capped,
-  // and items emit only for the fleet's own repository.
+  // — the shared attribution stamp, not one per class — asks for it
+  // or the recorded blocker; held-only or absent registries emit
+  // nothing. Records count only under the writer's contract,
+  // malformed rows are skipped and counted, quoted fields are
+  // scrubbed and capped, and items emit only for the fleet's own
+  // repository.
   await feed('promptVariantBacklogItems', () => promptVariantBacklogItems({ repo }));
 
   // Scheduled steward disk-guardrail journal (~/.ashlr/logs/

@@ -230,7 +230,11 @@ export function hypothesisFor(cluster: ClusterSummary, base: HarnessConfigV1, no
   const digest = createHash('sha256').update(`${cluster.key}\n${JSON.stringify(patch)}`).digest('hex').slice(0, 10);
   return {
     v: 1,
-    id: `loop-${now.toISOString().slice(0, 10).replaceAll('-', '')}-${digest}`,
+    // Content-stable id (cluster key + patch, no date): the daemon's
+    // proposal sync and a later `--apply` re-derive the same hypothesis,
+    // and recordHypotheses dedupes on the id — a cadence cannot fill the
+    // OPEN pool with daily duplicates of one cluster.
+    id: `loop-${digest}`,
     source: { kind: 'insight', ref: `learn.propose:${cluster.key}`.slice(0, 128) },
     target,
     patch,

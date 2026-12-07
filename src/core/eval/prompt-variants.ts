@@ -276,3 +276,37 @@ export function assignPromptVariant(
   const arm = arms[hash32(`${spec.id}:${classId}:${job.id}`) % arms.length]!;
   return { arm, classId, mode: 'ab', reason: `deterministic bucket of ${spec.id}` };
 }
+
+/**
+ * The shipped experiment spec — the class matchers and arms
+ * `phm eval prompts` uses when --spec is absent and the spec
+ * dispatchPromptVariant (prompt-dispatch.ts) classifies live jobs
+ * against. docs/tests/secrets job classes, plain vs adaptive prompts.
+ * Parsed through parsePromptExperimentSpec so the match.task regexes
+ * compile; one shared instance is safe because specs are read-only.
+ */
+export const PROMPT_AB_DEFAULT_SPEC: PromptExperimentSpec = parsePromptExperimentSpec({
+  v: 1,
+  id: 'prompt-ab-default',
+  note: 'Builtin spec: docs/test/secrets job classes, plain vs adaptive prompts.',
+  classes: [
+    {
+      id: 'docs',
+      match: { task: 'docs|readme|changelog|copy|freshness|content' },
+      control: 'prompt:plain',
+      challengers: ['prompt:adaptive'],
+    },
+    {
+      id: 'tests',
+      match: { task: 'test|ci|flake|shard|vitest|regression' },
+      control: 'prompt:plain',
+      challengers: ['prompt:adaptive'],
+    },
+    {
+      id: 'secrets',
+      match: { task: 'secrets|rotation|credential|custody|attestation' },
+      control: 'prompt:plain',
+      challengers: ['prompt:adaptive'],
+    },
+  ],
+});

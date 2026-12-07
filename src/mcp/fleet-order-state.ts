@@ -18,11 +18,10 @@
  * paths, order text bodies, command lines, pids, hold reasons and held_by
  * attribution never cross this boundary.
  */
-import { parseOrderAt } from '../cli/fleet-orders.js';
 import { classifyWorkItem } from '../core/comms/work-item-state.js';
 import { orderEvidence, mostAdvancedJob, type LiveJobIds } from '../core/fleet/order-work-state.js';
 import { heldLaneBlocker } from '../core/fleet/order-lane-blocker.js';
-import { readOrderTrace, type OrderTraceV1 } from '../core/fleet/order-trace.js';
+import { parseOrderAt, readOrderTrace, type OrderTraceV1 } from '../core/fleet/order-trace.js';
 import { readLaneTargets, type LaneTargetsV1 } from '../core/fleet/runs-lane-targets.js';
 import { listLiveWorkers, type LiveWorkersSnapshot } from '../core/fleet/runs-live-workers.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';

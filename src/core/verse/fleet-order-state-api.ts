@@ -17,7 +17,7 @@
  * reader that settles after the bound is never trusted. */
 import type { ApiModule } from './api-modules.js';
 import { sendJson } from '../web/api.js';
-import { parseOrderAt } from '../../cli/fleet-orders.js';
+import { parseOrderAt } from '../fleet/order-trace.js';
 import { classifyWorkItem } from '../comms/work-item-state.js';
 import { orderEvidence, mostAdvancedJob, type LiveJobIds } from '../fleet/order-work-state.js';
 import { heldLaneBlocker } from '../fleet/order-lane-blocker.js';
