@@ -6896,6 +6896,32 @@ a `to` that resolves to a registered identity — any of its labels, exact
 first then lowercase — lands in its inbox as
 legacy mail.
 
+`src/core/agents/bus-provider-send.ts` is the dispatch that makes the
+provider send bridges reachable: `sendBusProviderMessage(input, deps?)`
+(`BusProviderSendInput`: `provider`, `to`, `text`, optional `thread`,
+`task`, `org`, `session`; `BusProviderSendDeps`: `exec?`, `client?`,
+`sendTracked?`, `policy?`) validates the request shape — `provider` one of
+`BUS_SEND_PROVIDERS` (`codex`, `devin`, `grok`, `claude`), `to` a printable
+label of at most 256 characters, `text` 1-`CODEX_MESSAGE_MAX` characters
+without NUL, codex requiring `thread` and refusing `task`/`org`/`session`,
+devin taking `task` or `org` with `session` (never mixed, never `thread`,
+`org` and `session` always paired) and grok/claude refusing every
+coordinate — returning `{status:'invalid', reason}` before any policy
+read, `~/.ashlr` touch, keychain read or executor. A valid request loads
+the host send policy (`readLocalSendPolicy` unless `deps.policy` supplies
+it) and calls `sendProviderBridge` with `recipientId` = `to`, passing the
+verdict through untouched: `sent`, `drafted` (communication approval
+unconfirmed) or `refused`, each with the bridge's own reason — the same
+kill-switch, pause, scrub, team-allowlist and Mason-confirmation gate
+every outbound path applies. The Devin REST client defaults to the stored
+connection (`connectedClient`) resolved at send time, so an unconnected
+host fails closed inside the bridge; `external` is never set, so only
+non-external team sends can pass the policy. `agents bus send` is the thin
+CLI dispatch: `--provider` takes the bridge names (distinct from the work
+verbs' `PROVIDERS` vocabulary), `--to`/`--text` are required,
+`--thread`/`--task`/`--org`/`--session` carry the coordinates, and the exit
+code is 0 on `sent`, 1 on `drafted`/`refused`, 2 on `invalid` or usage.
+
 `src/core/agents/bus-follow.ts`: `followAgentBus(request, options?, deps)`
 is the bounded streaming watch over one identity's addressed inbox —
 `agents bus follow`'s core. Each poll runs the same `readAgentInbox`

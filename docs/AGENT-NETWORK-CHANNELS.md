@@ -83,7 +83,11 @@ Codex and Devin bridges send through `codex queue --thread <id> --message` and
 the Devin sessions messages API, or `ashlr devin message` for a tracked task.
 Grok and Claude have no official send surface and refuse. Every bridge fails
 closed under the kill switch, a communications pause, and the shared send
-policy. Tests inject executors and do not perform live sends.
+policy. `phm agents bus send --provider <codex|devin|grok|claude> --to
+<allowlisted-id> --text <text> [--thread <id> | --task <id> | --org <id>
+--session <id>]` is the production dispatch — the same gate, with the
+verdict reported as sent, drafted or refused. Tests inject executors and do
+not perform live sends.
 
 The Slack owner path also implements `LeaderChannelAdapter`: the authenticated
 socket normalizes an event, the adapter verifies the configured human owner and

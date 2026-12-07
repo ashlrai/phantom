@@ -880,6 +880,29 @@ projections — it is threading metadata, never a feed lookup, so a wake needs
 no announced job and reads no feed before posting. Like every send it is
 untrusted data: a wake is a hint to read the inbox and grants no authority.
 
+**Provider sends.** `phm agents bus send --provider <codex|devin|grok|claude>
+--to <allowlisted-id> --text <text>` reaches the provider send bridges
+(`src/core/agents/bridges/`) through the same outbound gate every channel
+delivery passes — kill switch, communications pause, secret scrub,
+team-identity allowlist and Mason confirmation — so a `sent` verdict is
+the gate's own, never a weaker path. `--to` names the allowlisted team
+identity the send is accountable to (the policy recipient the gate
+checks); the provider flags name the concrete delivery coordinate that
+allowlist does not bind: `--thread <id>` for codex (`codex queue --thread
+<id> --message`), `--task <id>` for a tracked Devin task (the
+`ashlr devin message` path) or `--org <id> --session <id>` for the Devin
+sessions messages API through the stored connection — an unconnected
+Devin fails closed inside the bridge. Grok and Claude have no official
+send surface and refuse; coordinates passed to a provider that cannot
+use them, a missing required coordinate, or a `--task`/`--org`/`--session`
+mix are usage errors (`--provider` here takes the bridge names — codex,
+devin, grok, claude — not the work verbs' `PROVIDERS` vocabulary). The
+verdict is honest: `sent` when the provider accepted, `drafted` when
+communication approval is unconfirmed, `refused` with the gate's or
+executor's own reason — exit 0, 1 and 2 respectively. The send journals
+nothing to the bus store: it is a delivery attempt report, not a bus
+post, so inbox and thread reads never show it as mail.
+
 **Inbox.** `phm agents bus inbox <agent> [--thread <t>] [--from <agent>]
 [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy]
 [--job <id>]
