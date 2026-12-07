@@ -724,7 +724,7 @@ export function assurePrivateStoragePath(
   // A caller-supplied runner is a one-off probe; never answer it from cache.
   const cacheable = options.runner === undefined && darwinVerdictCacheEnabled(testControl);
   const chain = windowsPathChain(anchorPath, relative);
-  const cacheKey = `${kind} ${mode} ${anchorPath} ${privatePath}`;
+  const cacheKey = `${kind}\u0000${mode}\u0000${anchorPath}\u0000${privatePath}`;
   const before = cacheable ? windowsChainFingerprint(chain) : null;
   if (before !== null) {
     const cached = windowsVerdicts.get(cacheKey);

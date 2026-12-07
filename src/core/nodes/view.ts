@@ -27,6 +27,20 @@ export interface NodeRow {
   heartbeatAgeMs: number | null;
   liveJobs: string[];
   ghAuth: NodeAuth;
+  /** The advertised admission bound — the max concurrent claims routing lets
+   * this record hold (`--slots` at join/beat). `null` when the record carries
+   * no bound (legacy/unbounded routing), never a fabricated zero. */
+  slots: number | null;
+  /** The node's last reported capacity hold (`memory-pressure`, `disk-pressure`,
+   * `memory-unmeasured` or `disk-unmeasured`), or null when its last capacity
+   * sample reported none — including a node that never reported capacity at
+   * all. Data freshness stays the row's `status`/`heartbeatAgeMs`, not this
+   * field: a stale node's hold is its last known verdict, not a live one. */
+  held: string | null;
+  /** Self-reported live load in permille (0-1000) from the last heartbeat, or
+   * null when the node never reported one. The node defines the load; this is
+   * its own utilization claim, not a measured fleet figure. */
+  usage: number | null;
   leader: boolean;
   source: 'registry' | 'profile';
   /** Present only when the node matches a declared profile (see drive/nodes/profiles.ts). */
@@ -65,7 +79,7 @@ export function buildNodesSnapshot(deps: { dir?: string; nowMs?: number; profile
   const file = join(dir, 'nodes.json');
   const base: Pick<NodesSnapshot, 'schema' | 'generatedAt' | 'sourcePath'> = { schema: NODES_SCHEMA, generatedAt: new Date(now).toISOString(), sourcePath: file };
   const offlineRow = (p: NodeProfile): NodeRow => ({ id: p.id, role: 'worker', owners: [...p.owners].sort(), caps: [], status: 'offline',
-    heartbeatAt: null, heartbeatAgeMs: null, liveJobs: [], ghAuth: 'unknown', leader: false, source: 'profile', profile: profileView(p) });
+    heartbeatAt: null, heartbeatAgeMs: null, liveJobs: [], ghAuth: 'unknown', slots: null, held: null, usage: null, leader: false, source: 'profile', profile: profileView(p) });
   // A declared host is always listed, even when the inventory cannot be read, so the roster never hides it.
   const failed = (error: string): NodesSnapshot => ({ ...base, observedAt: null, leaderId: null, nodes: profiles.map(offlineRow), error });
   // The inventory is the same nodes.json LocalNodesStore guards on write:
@@ -102,7 +116,8 @@ export function buildNodesSnapshot(deps: { dir?: string; nowMs?: number; profile
     const liveJobs = n.expiresAt <= now ? [] : state.jobs.filter(j => j.state === 'running' && j.claim?.nodeId === n.nodeId && j.claim.session === n.session && j.claim.expiresAt > now).map(j => j.id).sort();
     const profile = profiles.find(p => p.id === n.nodeId);
     const offline = !!profile && (status === 'down' || status === 'unknown');
-    return { id: n.nodeId, role, owners: [...(n.owners ?? [])].sort(), caps: [...(n.caps ?? [])].sort(), status: offline ? 'offline' : status, heartbeatAt: n.heartbeatAt ? new Date(n.heartbeatAt).toISOString() : null, heartbeatAgeMs: age, liveJobs, ghAuth: n.auth ?? 'unknown', leader: n.nodeId === leaderId, source: 'registry', ...(profile ? { profile: profileView(profile) } : {}) };
+    return { id: n.nodeId, role, owners: [...(n.owners ?? [])].sort(), caps: [...(n.caps ?? [])].sort(), status: offline ? 'offline' : status, heartbeatAt: n.heartbeatAt ? new Date(n.heartbeatAt).toISOString() : null, heartbeatAgeMs: age, liveJobs, ghAuth: n.auth ?? 'unknown',
+      slots: n.slots ?? null, held: n.capacity?.held ?? null, usage: n.usage ?? null, leader: n.nodeId === leaderId, source: 'registry', ...(profile ? { profile: profileView(profile) } : {}) };
   });
   // A declared host that never joined is still shown, as offline, so the roster does not hide it.
   for (const p of profiles) if (!nodes.some(n => n.id === p.id)) nodes.push(offlineRow(p));

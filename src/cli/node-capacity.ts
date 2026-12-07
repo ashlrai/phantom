@@ -1,6 +1,6 @@
 /** `phm node capacity` and `phm node route` (RQ-NODE-AUTOSCALE-1). Thin: parse argv, delegate to core. */
 import { constants } from 'node:fs';
-import { lstat, open, opendir, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, opendir, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { computeNodeCapacity, NODE_CAPACITY_SCHEMA, parseNodeCapacityDoc, type NodeCapacityDoc } from '../core/drive/nodes/capacity-model.js';
@@ -13,8 +13,8 @@ export const NODE_CAPACITY_USAGE = `Usage: phm node capacity [--node <id>] [--ou
        phm node route (--capacity <file> | --capacity-dir <dir>)... --costs <file> --jobs <file> [--outcomes <file>] [--outcomes-ledger] [--runs-dir <dir>] [--nodes <file>] [--exhausted <provider[,provider]>] [--json]
 
 capacity measures this node (CPU, memory, swap, swap growth, per-harness session footprint)
-and prints agents runnable now per harness. --out writes the document atomically (mode 0600);
-the previous document (default: --out) supplies swap growth and learned footprints.
+and prints agents runnable now per harness. --out writes the document atomically (mode 0600,
+creating missing parent directories); the previous document (default: --out) supplies swap growth and learned footprints.
 route scores (node, provider, model) per job from capacity documents, a cost/latency file
 and lane outcomes, and reports the fleet-wide runnable sessions per harness
 (fleet_runnable). --capacity-dir reads every *.json file in a directory as one
@@ -153,11 +153,16 @@ async function readCapacityDir(flag: string, dir: string, remaining: number): Pr
   return docs;
 }
 
-/** Atomic replace in the target's own directory; never follows a symlink at the target. */
+/** Atomic replace in the target's own directory; never follows a symlink at the target.
+ * Missing parent directories are created (mode 0700) so the documented
+ * `~/.ashlr-runs/metrics/` path works on a fresh install — only fleet
+ * machinery otherwise makes the runs dir, and a node that only measures
+ * itself would fail every scheduled write. */
 export async function writeCapacityDoc(path: string, doc: NodeCapacityDoc): Promise<void> {
   const target = resolve(path);
   const existing = await lstat(target).catch(() => null);
   if (existing && !existing.isFile()) throw new Error(`${path} exists and is not a regular file`);
+  await mkdir(dirname(target), { recursive: true, mode: 0o700 });
   const temp = join(dirname(target), `.node-capacity-${randomUUID()}.tmp`);
   const handle = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   try {
@@ -211,7 +216,7 @@ export async function cmdNodeCapacity(args: string[]): Promise<number> {
     return fail(json, 'capacity', error instanceof Error ? error.message : 'capacity measurement failed', 1, 'error');
   }
   if (out) {
-    try { await writeCapacityDoc(out, doc); } catch { return fail(json, 'capacity', `could not write ${out}; check the directory exists and is writable`, 1, 'error'); }
+    try { await writeCapacityDoc(out, doc); } catch { return fail(json, 'capacity', `could not write ${out}; check the path is writable`, 1, 'error'); }
   }
   // --json keeps the command envelope every node verb shares; the document's
   // own fields stay top-level, so stdout captured to a file still parses as a

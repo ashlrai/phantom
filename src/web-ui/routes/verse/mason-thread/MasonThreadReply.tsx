@@ -52,13 +52,15 @@ export function MasonThreadReply() {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); }
   };
   return (
-    <form className={styles.reply} onSubmit={onSubmit}>
-      <textarea className={styles.box} rows={2} value={draft} disabled={sending} maxLength={6000} aria-label="Message the Leader"
-        placeholder="Message the Leader. Enter sends, Shift+Enter adds a line." onChange={(e) => setDraft(e.target.value)} onKeyDown={onKeyDown} />
-      <button type="submit" className={styles.send} disabled={sending || !canSend(draft, sending)}>{sending ? 'Sending…' : 'Send'}</button>
-      {failure && <p className={styles.failure} role="alert">Not sent. {failure}</p>}
+    <>
+      <form className={styles.reply} onSubmit={onSubmit}>
+        <textarea className={styles.box} rows={2} value={draft} disabled={sending} maxLength={6000} aria-label="Message the Leader"
+          placeholder="Message the Leader. Enter sends, Shift+Enter adds a line." onChange={(e) => setDraft(e.target.value)} onKeyDown={onKeyDown} />
+        <button type="submit" className={styles.send} disabled={sending || !canSend(draft, sending)}>{sending ? 'Sending…' : 'Send'}</button>
+        {failure && <p className={styles.failure} role="alert">Not sent. {failure}</p>}
+      </form>
       <MutationTokenDialog open={unlockOpen} onClose={() => setUnlockOpen(false)} onUnlocked={() => void send()}
         reason="Messaging the Leader requires the dispatch token." tokenHelp="the mutation token ashlr verse printed" />
-    </form>
+    </>
   );
 }

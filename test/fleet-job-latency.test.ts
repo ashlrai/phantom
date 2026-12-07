@@ -215,6 +215,11 @@ it('counts dated Git-operation replays once even when JSON serialization changes
     JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(line)).reverse())));
   const replayed = [original, ...datedReceipts.map(line => `  ${line}  `), ...reordered].join('\n');
   expect(jobLatency(replayed)).toEqual(jobLatency(original));
+
+  const reformatted = datedReceipts.map(line =>
+    JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(line)).reverse()), null, 1)
+      .replace(/\n/g, ' '));
+  expect(jobLatency([original, ...reformatted].join('\n'))).toEqual(jobLatency(original));
 });
 
 it('preserves repeated Git-operation measurements without a timestamp', () => {
