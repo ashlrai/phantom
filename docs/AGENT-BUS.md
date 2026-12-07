@@ -403,6 +403,18 @@ store names its `state:`/`missing=` line inside the block rather than an
 invented verified pair; `--json` carries the block as `framed` beside the
 full `fleet.claim-drift.v1` result.
 
+The advisory fleet coordination
+ledger's three reads carry the same marking under their own family:
+`phm fleet coordination board|inbox|returns --frame <cli>` wraps the live
+claims, addressed messages and open proposals — or the parsed RESULT
+receipts — whose tasks, bodies, from/to/agent/repo labels and evidence
+text are all agent-authored ledger data — under BEGIN/END UNTRUSTED
+FLEET COORDINATION markers, with `--json` carrying the block as `framed`
+beside the full projection; an unreadable ledger keeps `state=unknown`
+with `expiredClaims` and the returns coverage counters `unknown` inside
+the block rather than an invented empty board, and the write verbs
+(claim, release, return, handoff, post, assign) take no frame.
+
 `phm leader inbox --frame <cli>` reads the same durable inbox as
 `phm comms inbox read` and `phm fleet inbox-acks`. The block uses the
 shared BEGIN/END UNTRUSTED MASON INBOX markers and reports `sourceState`,
