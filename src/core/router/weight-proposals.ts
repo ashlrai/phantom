@@ -420,6 +420,21 @@ export interface RouterWeightEvidence {
   pool_swap_gb_mean: number | null;
   pool_pressured: number;
   /**
+   * Group outcomes (the known cohort) whose standing pull request was
+   * a recorded red-master culprit — the merge pipeline's
+   * red-default-branch incident journal joined as `red_master`: proof
+   * the group's merge observably broke main, beside the clean
+   * held-merge tally it still feeds. `red_master_unresolved` counts
+   * the subset whose incident still records no fix at report time,
+   * and `red_master_minutes_to_fix_mean` the mean recorded
+   * detection→fix span over the resolved incidents — null when none
+   * resolved, never a zeroed figure. Advisory context like every
+   * other evidence field, never the weight.
+   */
+  red_master_known: number;
+  red_master_unresolved: number;
+  red_master_minutes_to_fix_mean: number | null;
+  /**
    * Group outcomes (the known cohort) carrying recorded merge-queue
    * evidence — the merge-events.jsonl observations joined as
    * `merge_queue` for the job's standing PR. `merge_queue_blocked_known`
@@ -1047,6 +1062,18 @@ export interface RouterWeightProposalSet {
   unknown_merge_queue_retries: number;
   unknown_merge_queue_recuts: number;
   /**
+   * Jobs inside the unknown cohort whose standing pull request was a
+   * recorded red-master culprit — the merge pipeline's
+   * red-default-branch incident journal joined as `red_master`: the
+   * incident is itself proof the merge landed and broke main, so it
+   * reads beside the merge-queue history as queue-side diagnostic
+   * context. It never feeds `unknown_unresolved` — the merge verdict
+   * still belongs to the jobs and reward ledgers. Reads the
+   * red-master side ledger, so the tally is real only when that tail
+   * was read.
+   */
+  unknown_red_masters: number;
+  /**
    * Jobs inside the unknown cohort carrying the node runner's recorded
    * execution verdict — `phm-node-runner.v1` finish rows joined as
    * `node_outcome`: the offloaded node-pack job's terminal verdict
@@ -1317,6 +1344,9 @@ interface WeightEvidenceTally {
   poolMemFreeSum: number; poolMemFreeKnown: number;
   poolSwapSum: number; poolSwapKnown: number;
   poolPressured: number;
+  redMaster: number;
+  redMasterUnresolved: number;
+  redMasterFixSum: number; redMasterFixKnown: number;
   mergeQueue: number;
   mergeQueueBlocked: number;
   mergeQueueBlockedReasons: Map<string, number>;
@@ -1385,6 +1415,7 @@ const freshTally = (): WeightEvidenceTally => ({
   pool: 0, poolKinds: new Map(),
   poolMemFreeSum: 0, poolMemFreeKnown: 0,
   poolSwapSum: 0, poolSwapKnown: 0, poolPressured: 0,
+  redMaster: 0, redMasterUnresolved: 0, redMasterFixSum: 0, redMasterFixKnown: 0,
   mergeQueue: 0, mergeQueueBlocked: 0, mergeQueueBlockedReasons: new Map(),
   mergeQueueCheckFailures: 0, mergeQueueConflicts: 0, mergeQueueRetries: 0,
   mergeQueueRecuts: 0, repos: 0, repoLabels: new Map(),
@@ -1583,6 +1614,9 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   pool_swap_known: t.poolSwapKnown,
   pool_swap_gb_mean: t.poolSwapKnown === 0 ? null : round6(t.poolSwapSum / t.poolSwapKnown),
   pool_pressured: t.poolPressured,
+  red_master_known: t.redMaster,
+  red_master_unresolved: t.redMasterUnresolved,
+  red_master_minutes_to_fix_mean: t.redMasterFixKnown === 0 ? null : round6(t.redMasterFixSum / t.redMasterFixKnown),
   merge_queue_known: t.mergeQueue,
   merge_queue_blocked_known: t.mergeQueueBlocked,
   merge_queue_blocked_reasons: t.mergeQueueBlocked === 0 ? null : topJobs(t.mergeQueueBlockedReasons, 'reason', MAX_MERGE_QUEUE_REASONS),
@@ -1723,6 +1757,7 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   let unknownReviewLoadFindingsKnown = 0;
   let unknownMergeQueue = 0;
   let unknownMergeQueueBlocked = 0;
+  let unknownRedMasters = 0;
   let unknownMergeQueueCheckFailures = 0;
   let unknownMergeQueueConflicts = 0;
   let unknownMergeQueueRetries = 0;
@@ -1963,6 +1998,13 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
         if (o.merge_queue.retries > 0) unknownMergeQueueRetries++;
         if (o.merge_queue.recuts > 0) unknownMergeQueueRecuts++;
       }
+      // The red-master join is post-merge breakage evidence on the same
+      // standing PR claim: an unknown-cohort job whose PR the merge
+      // pipeline recorded as a red-default-branch culprit carries the
+      // incident's own proof the merge landed — queue-side diagnostic
+      // like the merge-queue join, never a merge verdict and never a
+      // reduction of unknown_unresolved.
+      if (o.red_master != null) unknownRedMasters++;
       // The cross-review join is review-gate context like the merge-queue
       // join: the standing PR's newest recorded cross-model verdict
       // (approve/reject the reviewer's answers, failed/skipped the
@@ -2307,6 +2349,18 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
       if (o.merge_queue.retries > 0) t.mergeQueueRetries++;
       if (o.merge_queue.recuts > 0) t.mergeQueueRecuts++;
     }
+    // The red-master join is post-merge breakage evidence on the same
+    // standing PR claim: a group's merges that observably broke the
+    // default branch tally here — unresolved incidents and the
+    // recorded fix spans as advisory context like every other
+    // evidence field, never the weight. A recorded culprit is proof
+    // the merge landed; the held-merge tally it still feeds is the
+    // weight's own business.
+    if (o.red_master != null) {
+      t.redMaster++;
+      if (o.red_master.minutes_to_fix === null) t.redMasterUnresolved++;
+      else { t.redMasterFixKnown++; t.redMasterFixSum += o.red_master.minutes_to_fix; }
+    }
     if (o.repo !== null) {
       t.repos++;
       t.repoLabels.set(o.repo, (t.repoLabels.get(o.repo) ?? 0) + 1);
@@ -2464,6 +2518,7 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     unknown_merge_queue_conflicts: unknownMergeQueueConflicts,
     unknown_merge_queue_retries: unknownMergeQueueRetries,
     unknown_merge_queue_recuts: unknownMergeQueueRecuts,
+    unknown_red_masters: unknownRedMasters,
     unknown_publish_verdicts: unknownPublishVerdicts,
     unknown_publish_classes: topPublishClasses,
     unknown_launch_failures: unknownLaunchFailures,
@@ -2536,6 +2591,15 @@ export interface RouterWeightProposalReport {
   merge_events_state: RouterOutcomeRead['merge_events_state'];
   /** True when the merge-events tail was cut; joined evidence covers only the newest bytes. */
   merge_events_truncated: boolean;
+  /**
+   * Health of the red-master.jsonl tail behind the red_master outcome
+   * joins and the unknown_red_masters tally. Anything but 'read' means
+   * no incident evidence joined — the tally is then null (coverage
+   * unknown), never 0 claiming no breakage was recorded.
+   */
+  red_master_state: RouterOutcomeRead['red_master_state'];
+  /** True when the red-master tail was cut; joined incidents cover only the newest bytes. */
+  red_master_truncated: boolean;
   /**
    * Health of the revert-outcomes.jsonl ledger behind scan-detected
    * revert joins. Anything but 'read' means no `phm fleet reverts
@@ -2943,6 +3007,15 @@ export interface RouterWeightProposalReport {
   /** Of unknown_merge_queue, jobs whose PR recorded at least one recut request. */
   unknown_merge_queue_recuts: number | null;
   /**
+   * Jobs inside the unknown cohort whose standing pull request was a
+   * recorded red-master culprit — the merge pipeline's
+   * red-default-branch incident journal joined as `red_master`, proof
+   * the merge landed and broke main. Reads the red-master side
+   * ledger, so the tally is real only when that tail was read; null
+   * when it was not, never 0 claiming no breakage was recorded.
+   */
+  unknown_red_masters: number | null;
+  /**
    * Jobs inside the unknown cohort whose standing publish-station
    * verdict is a recorded non-PR disposition — see
    * RouterWeightProposalSet. Reads jobs-ledger rows only, so the
@@ -3125,6 +3198,7 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
     market_state: read.market_state, market_truncated: read.market_truncated,
     empty_tag_state: read.empty_tag_state, empty_tag_truncated: read.empty_tag_truncated,
     merge_events_state: read.merge_events_state, merge_events_truncated: read.merge_events_truncated,
+    red_master_state: read.red_master_state, red_master_truncated: read.red_master_truncated,
     revert_ledger_state: read.revert_ledger_state,
     authority_state: read.authority_state,
     reward_state: read.reward_state, reward_truncated: read.reward_truncated,
@@ -3172,6 +3246,7 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
       unknown_merge_queue_blocked_reasons: null,
       unknown_merge_queue_check_failures: null, unknown_merge_queue_conflicts: null,
       unknown_merge_queue_retries: null, unknown_merge_queue_recuts: null,
+      unknown_red_masters: null,
       unknown_publish_verdicts: null, unknown_publish_classes: null,
       unknown_launch_failures: null, unknown_launch_fail_reasons: null,
       unknown_launch_fail_classes: null, unknown_launch_fail_actions: null,
@@ -3276,6 +3351,7 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
     unknown_merge_queue_conflicts: read.merge_events_state === 'read' ? set.unknown_merge_queue_conflicts : null,
     unknown_merge_queue_retries: read.merge_events_state === 'read' ? set.unknown_merge_queue_retries : null,
     unknown_merge_queue_recuts: read.merge_events_state === 'read' ? set.unknown_merge_queue_recuts : null,
+    unknown_red_masters: read.red_master_state === 'read' ? set.unknown_red_masters : null,
     // Publish verdicts are jobs-ledger rows like the skip, keep-queued,
     // no-op, handoff, provider-wall, pool and node verdicts — no
     // side-ledger join — so the tallies are real whenever the jobs

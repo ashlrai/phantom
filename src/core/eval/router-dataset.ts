@@ -85,7 +85,7 @@ function hasDispatchEvidence(o: RouterOutcome): boolean {
     || o.usage_source !== null || o.usage_missing !== null
     || o.failure_class !== null || o.lane_override !== null || o.node_outcome !== null
     || o.claimed === true
-    || o.merge_queue !== null || o.ci_first_pass !== null
+    || o.merge_queue !== null || o.red_master != null || o.ci_first_pass !== null
     || o.reverted === true
     // A launch row's model — and a batch_claim's per-member model — is
     // dispatch-side evidence an enqueue or market decision never carries,

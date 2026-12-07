@@ -1322,7 +1322,42 @@ individual check observations leave CI first-pass evidence unknown
 independently: `RouterOutcomeRead.merge_events_state` reports its
 health and `merge_events_truncated` marks a cut tail; anything but
 `read` leaves every `merge_queue` null — unknown, never a guessed
-queue history. A sixth ledger joins under the ASHLR home root — the
+queue history. A further ledger joins under the runs dir —
+`metrics/red-master.jsonl`, the merge pipeline's post-merge
+breakage incident journal the merge-bisect machinery appends
+(src/core/fleet/merge-bisect.ts's `redMasterRow`,
+src/core/improve/merge-bisect-backlog.ts's reader): rows carry
+`{detected_et, culprit_sha, culprit_pr, fix_pr, fixed_et,
+minutes_to_fix}` where the `*_et` stamps are
+`YYYY-MM-DD HH:MM:SS EST|EDT` wall times (EST UTC-5, EDT UTC-4),
+`fixed_et`/`minutes_to_fix` are null together or set together, and
+unresolved incidents carry null fix fields. `foldRedMasterEvents`
+collapses the tail to per-PR `owner/repo#n` evidence under the same
+validation the backlog's own `parseRedMasterText` applies — a
+parseable detection stamp, the fix triple's all-or-nothing rule, a
+bounded culprit sha and null-or-positive culprit/fix PRs; anything
+else is skipped, never guessed. Rows group by culprit identity +
+detection stamp and the last row per incident stands, so a later
+fix record resolves the incident it answers; each recorded culprit
+PR then keeps its newest incident — detection instant descending,
+ties to the later-appended incident — because a re-break is the
+current state, not the history. The journal carries no repo
+column — its rows describe this install's merge pipeline — so each
+culprit PR claims under both of the hub repository's reviewed
+labels, the same dual-key rule `redMasterBreakageKeys` applies. The
+fold's `redMaster` option joins each outcome's `red_master` through
+the same unambiguous standing-PR claim the merge-queue, cross-review
+and review-load joins use; incidents detected after the report's
+start read as still-unresolved (point-in-time honesty — a fix
+stamped later cannot rewrite what the window saw). A recorded
+culprit is proof the merge landed and broke the default branch —
+advisory post-merge evidence that never feeds the merge verdict
+itself, routing, ranking, admission or weight math. The read
+degrades independently: `RouterOutcomeRead.red_master_state`
+reports its health and `red_master_truncated` marks a cut tail;
+anything but `read` leaves every `red_master` null — unknown,
+never a guessed breakage verdict. A sixth ledger joins under the
+ASHLR home root — the
 same root `ashlarDir` resolves for the eval passk projection
 (`ASHLR_HOME` honored): `<ashlr>/metrics/reward-signals.jsonl`, the
 reward-signal substrate's per-job resolved-outcome rows

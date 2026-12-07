@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import { canonicalJson } from '../authority/canonical-json.js';
+import { HUB_REPOSITORY_IDENTITY } from '../authority/repository-binding.js';
 import { ashlrHome } from '../cloud/store.js';
 import { readLaneScores, type LaneScoresRead } from '../eval/passk.js';
 import { parseEmptyTagReceipt } from '../fleet/empty-tag-receipt.js';
@@ -316,6 +317,7 @@ export const ROUTER_SPEND_LEDGER_RELATIVE = join('metrics', 'api-spend.jsonl');
 export const ROUTER_MARKET_LEDGER_RELATIVE = join('metrics', 'work-market.jsonl');
 export const ROUTER_EMPTY_TAGS_LEDGER_RELATIVE = join('metrics', 'empty-tags.jsonl');
 export const ROUTER_MERGE_EVENTS_LEDGER_RELATIVE = join('metrics', 'merge-events.jsonl');
+export const ROUTER_RED_MASTER_LEDGER_RELATIVE = join('metrics', 'red-master.jsonl');
 /**
  * The reward-signal ledger's path relative to the ASHLR home root —
  * `<ashlr>/metrics/reward-signals.jsonl`, the same root the eval
@@ -1378,6 +1380,27 @@ export interface RouterOutcome {
    */
   review_load: ReviewLoadEvidence | null;
   /**
+   * The job's standing pull request's recorded red-master incident
+   * evidence — metrics/red-master.jsonl's ops-side merge-pipeline
+   * journal (redMasterRow in src/core/fleet/merge-bisect.ts), joined
+   * by readRouterOutcomes under `red_master_state` through the same
+   * standing PR claim (`owner/repo#n`) the merge-queue, cross-review
+   * and review-load joins use. The journal carries no repo column —
+   * its rows describe this install's merge pipeline — so each
+   * recorded culprit PR claims under both of the hub repository's
+   * reviewed labels, the same dual-key rule redMasterBreakageKeys
+   * applies. See RedMasterEvidence for the field semantics: the
+   * newest incident detected for the PR stands, its fix fields null
+   * while unresolved. Null when the red-master ledger was not read,
+   * the job never claimed a canonical github.com pull URL
+   * unambiguously, or no incident named that PR — unknown, never a
+   * guessed breakage verdict. Advisory post-merge evidence only: a
+   * recorded culprit is proof the merge landed and broke the default
+   * branch, but the field never feeds the merge verdict itself,
+   * routing, ranking, admission or weight math.
+   */
+  red_master: RedMasterEvidence | null;
+  /**
    * The fleet's recorded first-minute launch resource probe for the
    * job — metrics/launch-cost.jsonl's fleet.launch-cost.v1 rows
    * (the contrib/mac/launch_cost.py producer, read for fleet vitals by
@@ -2428,6 +2451,16 @@ export interface RouterOutcomeFoldOptions {
    * every review_load stays null.
    */
   reviewLoads?: ReadonlyMap<string, ReviewLoadEvidence>;
+  /**
+   * `owner/repo#n` (lowercase repo) → the PR's standing red-master
+   * incident evidence, e.g. `foldRedMasterEvents` over
+   * <runs>/metrics/red-master.jsonl. The fold joins each outcome's
+   * standing PR claim (shared with `mergeEvents`/`crossReviews`/
+   * `reviewLoads`) to its summary as `red_master`; a job with no
+   * unambiguous claim or no recorded incident keeps null. Absent
+   * means no red-master join — every red_master stays null.
+   */
+  redMaster?: ReadonlyMap<string, RedMasterEvidence>;
 }
 
 /** Folds JSONL text into one outcome per job. Explicit fields only; nothing inferred. */
@@ -2701,7 +2734,7 @@ function foldRouterOutcomesWithCiCoverage(
       session_pool_outcome: null, session_pool_id: null,
       recovery_parent: null, recovery_reason: null,
       spawned_recovery: null, spawned_recovery_child: null,
-      merge_queue: null, cross_review: null, review_load: null,
+      merge_queue: null, cross_review: null, review_load: null, red_master: null,
       launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
       modeled_cost_usd: null,
       task_hash: null, prompt_hash: null, base_sha: null, rebase_hash: null,
@@ -3234,7 +3267,7 @@ function foldRouterOutcomesWithCiCoverage(
       }
     }
   }
-  if (rewards || spendCosts || opts.mergeEvents !== undefined || opts.crossReviews !== undefined || reviewReceipts !== undefined || opts.reviewLoads !== undefined || reviewLoadReceipts !== undefined || opts.revertedPrKeys?.size) {
+  if (rewards || spendCosts || opts.mergeEvents !== undefined || opts.crossReviews !== undefined || reviewReceipts !== undefined || opts.reviewLoads !== undefined || reviewLoadReceipts !== undefined || opts.redMaster !== undefined || opts.revertedPrKeys?.size) {
     for (const o of outcomes.values()) {
       const latestClaim = jobPrKeys.get(o.job_id);
       const verdictClaim = verdictPrKeys.get(o.job_id);
@@ -3270,6 +3303,16 @@ function foldRouterOutcomesWithCiCoverage(
             o.ci_first_pass = mergeQueueCiFirstPass(evidence, incomplete);
           }
         }
+      }
+      // The red-master join names the PR the merge pipeline recorded as
+      // a red-default-branch culprit — post-merge breakage evidence on
+      // the same standing claim merge_queue uses. Detection is
+      // post-merge by nature, so no verdict-time cutoff applies: the
+      // fold already bounded rows to the report start, and the newest
+      // incident for the PR stands.
+      if (opts.redMaster !== undefined) {
+        const evidence = opts.redMaster.get(prKey);
+        if (evidence !== undefined) o.red_master = { ...evidence };
       }
       // Reward merges carry a timestamp but no PR identity of their own.
       if (rewardMerge && !solePrClaim) continue;
@@ -4075,6 +4118,158 @@ export function foldMergeEventsCiFirstPass(
 }
 
 /**
+ * The red-master incident journal's row contract — metrics/red-master.jsonl,
+ * the ops-side merge pipeline's red-default-branch incident log appended by
+ * redMasterRow (src/core/fleet/merge-bisect.ts, the RQ-MERGE-THROUGHPUT-2
+ * pipeline): one {detected_et, culprit_sha, culprit_pr, fix_pr, fixed_et,
+ * minutes_to_fix} row per incident observation, ET-stamped
+ * `YYYY-MM-DD HH:MM:SS EST|EDT`, unresolved incidents carrying null fix
+ * fields. The parser stays local for the same reason the merge-event
+ * vocabulary does — a producer-side rename can never leak an
+ * unrecognized row into router.outcome.v1 — and the improve-side reader
+ * (src/core/improve/merge-bisect-backlog.ts) cannot be imported here: it
+ * already depends on this module for readLedgerTail.
+ */
+const RED_MASTER_ET_STAMP = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) (EST|EDT)$/;
+
+/** ET stamp → epoch ms — the writer's own format; EST is UTC-5, EDT UTC-4, anything else rejects. */
+function parseRedMasterEtMs(raw: unknown): number | null {
+  if (typeof raw !== 'string') return null;
+  const m = RED_MASTER_ET_STAMP.exec(raw);
+  if (m === null) return null;
+  const [y, mo, d, h, mi, s] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])];
+  const wall = Date.UTC(y, mo - 1, d, h, mi, s);
+  const dt = new Date(wall);
+  // Date.UTC normalizes out-of-range fields; a stamp the writer could
+  // never emit (month 13, Feb 30) must not silently become a real day.
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d
+    || dt.getUTCHours() !== h || dt.getUTCMinutes() !== mi || dt.getUTCSeconds() !== s) return null;
+  return wall + (m[7] === 'EST' ? 5 : 4) * 3_600_000;
+}
+
+const nullablePositivePr = (v: unknown): v is number | null =>
+  v === null || (typeof v === 'number' && Number.isSafeInteger(v) && v >= 1);
+const nullableCulpritSha = (v: unknown): v is string | null =>
+  v === null || (typeof v === 'string' && /^[0-9a-f]{4,64}$/i.test(v));
+
+/**
+ * One PR's standing red-master incident evidence — the merge pipeline's
+ * recorded post-merge breakage for the standing pull request. Every
+ * figure is a recorded journal field; an incident the journal never
+ * resolved keeps the fix fields null — unknown, never a zeroed or
+ * guessed fix span.
+ */
+export interface RedMasterEvidence {
+  /** ISO-8601 instant the standing incident row recorded the detection (detected_et). */
+  detected_at: string;
+  /** The recorded culprit commit sha — bounded hex, or null when the incident attributed none. */
+  culprit_sha: string | null;
+  /** The recorded fix PR; null while the incident is unresolved or none was recorded. */
+  fix_pr: number | null;
+  /** ISO-8601 instant the standing row recorded the fix (fixed_et); null while unresolved. */
+  fixed_at: string | null;
+  /** The writer's own detection→fix span in minutes; null while unresolved. */
+  minutes_to_fix: number | null;
+}
+
+/**
+ * Folds metrics/red-master.jsonl text into per-PR red-master incident
+ * evidence keyed `owner/repo#n` (lowercase repo — the same prKey shape
+ * pullRequestKey produces, so the outcome join needs no second
+ * canonicalization). Only rows passing the writer's own contract count —
+ * the same validation parseRedMasterText (merge-bisect-backlog.ts)
+ * applies: a parseable detected_et, fixed_et and minutes_to_fix null
+ * together or set together, a bounded culprit sha, and null-or-positive
+ * culprit/fix PRs. Malformed lines are skipped, never folded.
+ *
+ * Incident semantics mirror the merge-bisect backlog's own fold: rows
+ * group by culprit identity + detection stamp and the last row per
+ * incident key stands, so a later fix record resolves the incident it
+ * answers. Each recorded culprit PR then keeps its newest incident —
+ * detection instant descending, ties to the later-appended incident —
+ * because a re-break is the current state, not the history. The journal
+ * carries no repo column: its rows describe this install's merge
+ * pipeline, whose default branch is the hub repository's, so each
+ * culprit claims under BOTH of the repository's reviewed labels
+ * (`ashlrai/phantom` and its pre-rename `ashlrai/ashlr-hub` — one
+ * repositoryId, the same dual-key rule redMasterBreakageKeys applies).
+ * Rows detected after `throughMs` never join; a fix stamped after the
+ * report start reads as unrecorded — at that instant the incident
+ * stood unresolved, so fixed_at/minutes_to_fix/fix_pr stay null. PRs
+ * no jobs outcome claims unambiguously join nothing — the map itself
+ * never creates outcomes.
+ */
+export function foldRedMasterEvents(text: string, throughMs = Infinity): Map<string, RedMasterEvidence> {
+  interface Incident {
+    detectedMs: number;
+    culpritSha: string | null;
+    culpritPr: number;
+    fixPr: number | null;
+    fixedMs: number | null;
+    minutesToFix: number | null;
+  }
+  const incidents = new Map<string, Incident>();
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    const row = parseJsonObjectLine(line);
+    if (row === null) continue;
+    const detectedMs = parseRedMasterEtMs(row['detected_et']);
+    const fixedRaw = row['fixed_et'];
+    const fixedMs = fixedRaw === null ? null : parseRedMasterEtMs(fixedRaw);
+    const culpritSha = row['culprit_sha'];
+    const culpritPr = row['culprit_pr'];
+    const fixPr = row['fix_pr'];
+    const minutesRaw = row['minutes_to_fix'];
+    const minutesToFix: number | null | undefined =
+      minutesRaw === null ? null
+        : (typeof minutesRaw === 'number' && Number.isFinite(minutesRaw) && minutesRaw >= 0 ? minutesRaw : undefined);
+    if (detectedMs === null || detectedMs > throughMs
+        || (fixedRaw !== null && fixedMs === null)
+        || minutesToFix === undefined
+        || (fixedMs === null) !== (minutesToFix === null)
+        || !nullableCulpritSha(culpritSha)
+        || !nullablePositivePr(culpritPr)
+        || !nullablePositivePr(fixPr)) continue;
+    if (culpritPr === null) continue;
+    // A fix stamped after the report start had not completed at read
+    // time: the incident stands unresolved and the whole fix triple —
+    // completion stamp, span and fix PR — reads unrecorded, the same
+    // point-in-time rule the verdict-time joins apply.
+    const resolved = fixedMs !== null && fixedMs <= throughMs;
+    const key = `${culpritSha ?? 'unknown'}|${culpritPr}|${detectedMs}`;
+    incidents.set(key, {
+      detectedMs,
+      culpritSha,
+      culpritPr,
+      fixPr: resolved ? fixPr : null,
+      fixedMs: resolved ? fixedMs : null,
+      minutesToFix: resolved ? minutesToFix : null,
+    });
+  }
+  // Each culprit PR keeps its newest incident — detection instant
+  // descending, ties to the later-appended incident (the fold visits
+  // incidents in their first-row append order).
+  const newest = new Map<number, Incident>();
+  for (const incident of incidents.values()) {
+    const prev = newest.get(incident.culpritPr);
+    if (prev === undefined || incident.detectedMs >= prev.detectedMs) newest.set(incident.culpritPr, incident);
+  }
+  const evidence = new Map<string, RedMasterEvidence>();
+  for (const [pr, incident] of newest) {
+    const summary: RedMasterEvidence = {
+      detected_at: new Date(incident.detectedMs).toISOString(),
+      culprit_sha: incident.culpritSha,
+      fix_pr: incident.fixPr,
+      fixed_at: incident.fixedMs === null ? null : new Date(incident.fixedMs).toISOString(),
+      minutes_to_fix: incident.minutesToFix,
+    };
+    evidence.set(`${HUB_REPOSITORY_IDENTITY.renamedName}#${pr}`, summary);
+    evidence.set(`${HUB_REPOSITORY_IDENTITY.legacyName}#${pr}`, summary);
+  }
+  return evidence;
+}
+
+/**
  * The per-job evidence one reward-signal row contributes to an outcome —
  * the resolved merge verdict plus the recorded measurements the jobs fold
  * may have lost to tail truncation. Every figure stays null when the row
@@ -4689,6 +4884,18 @@ export interface RouterOutcomeRead extends RouterOutcomeFold {
    */
   job_cost_truncated: boolean;
   /**
+   * Health of the red-master.jsonl tail behind the red_master joins.
+   * Anything but 'read' means no incident evidence joined — outcomes
+   * keep red_master null, never a guessed breakage verdict.
+   */
+  red_master_state: Exclude<LedgerReadState, 'too-large'>;
+  /**
+   * True when the red-master tail exceeded the retained bound: joined
+   * incidents cover only the newest bytes, so older culprits read
+   * unrecorded.
+   */
+  red_master_truncated: boolean;
+  /**
    * True when the ledger exceeded the retained tail: the fold, and so every
    * count on this read, covers only the newest ROUTER_OUTCOME_LEDGER_LIMIT
    * bytes — a lower bound on the full history, never a claimed total.
@@ -4913,6 +5120,25 @@ function unionRevertKeys(authority: ReadonlySet<string> | undefined, scan: Reado
  * create outcomes. `job_cost_state` reports the ledger's health and
  * `job_cost_truncated` marks a cut tail; anything but 'read' leaves
  * `modeled_cost_usd` null — unknown, never a zeroed or guessed cost.
+ * An eleventh ledger joins under the runs dir —
+ * `<runsDir>/metrics/red-master.jsonl`
+ * (`ROUTER_RED_MASTER_LEDGER_RELATIVE`), the ops-side merge pipeline's
+ * red-default-branch incident journal redMasterRow appends to
+ * (src/core/fleet/merge-bisect.ts). `foldRedMasterEvents` keeps each
+ * culprit PR's newest incident under the writer's own row contract —
+ * ET stamps, the fixed_et/minutes_to_fix pairing and bounded
+ * culprit/fix identities — keyed under both of the hub repository's
+ * reviewed labels since the journal carries no repo column, and the
+ * fold's `redMaster` option joins each outcome's standing PR claim
+ * (shared with `mergeEvents`/`crossReviews`/`reviewLoads`) to its
+ * summary as `red_master`: the recorded detection instant, culprit
+ * sha and fix PR, with the fix fields null while the incident stands
+ * unresolved. Incident rows detected after the report start never
+ * join, and a fix stamped after it reads as unrecorded. Rows naming
+ * PRs no outcome claims unambiguously join nothing and never create
+ * outcomes. `red_master_state` reports the ledger's health and
+ * `red_master_truncated` marks a cut tail; anything but 'read' leaves
+ * every `red_master` null — unknown, never a guessed breakage verdict.
  */
 export async function readRouterOutcomes(opts: {
   runsDir?: string;
@@ -4954,6 +5180,9 @@ export async function readRouterOutcomes(opts: {
   const mergeEventsRead = await readLedgerTail(join(runsDir, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE));
   const mergeEventsState = mergeEventsRead.state;
   const mergeEventsTruncated = tailTruncated(mergeEventsRead);
+  const redMasterRead = await readLedgerTail(join(runsDir, ROUTER_RED_MASTER_LEDGER_RELATIVE));
+  const redMasterState = redMasterRead.state;
+  const redMasterTruncated = tailTruncated(redMasterRead);
   // The reward ledger lives under the ASHLR home root, not runsDir —
   // resolved exactly like passk's lane-scores projection so both
   // ashlarDir-rooted reads agree on the root (ASHLR_HOME honored).
@@ -5000,10 +5229,12 @@ export async function readRouterOutcomes(opts: {
       launch_cost_state: launchCostState, launch_cost_truncated: launchCostTruncated,
       cross_review_state: crossReviewState, cross_review_truncated: crossReviewTruncated,
       review_signal_state: reviewSignalState, review_signal_truncated: reviewSignalTruncated,
-      job_cost_state: jobCostState, job_cost_truncated: jobCostTruncated, truncated: false };
+      job_cost_state: jobCostState, job_cost_truncated: jobCostTruncated,
+      red_master_state: redMasterState, red_master_truncated: redMasterTruncated, truncated: false };
   }
   const ambiguousCiJobs = new Set<string>();
   const mergeEvents = mergeEventsRead.state === 'read' ? parseMergeEvents(mergeEventsRead.text, reportStartedAt) : undefined;
+  const redMaster = redMasterRead.state === 'read' ? foldRedMasterEvents(redMasterRead.text, reportStartedAt) : undefined;
   const rewards = rewardRead.state === 'read' ? foldRewardSignalsThrough(rewardRead.text, reportStartedAt) : undefined;
   const folded = foldRouterOutcomesWithCiCoverage(read.text, {
     passkFor: laneScoreLookup(laneScores),
@@ -5015,6 +5246,7 @@ export async function readRouterOutcomes(opts: {
       revertLedger.keys),
     mergeEvents: mergeEvents?.evidence,
     mergeEventsTruncated,
+    redMaster,
   }, ambiguousCiJobs, mergeEvents?.coverage, rewards, reportStartedAt,
   spendRead.state === 'read' && !spendTruncated ? foldSpendCosts(spendRead.text, reportStartedAt) : undefined,
   crossReviewRead.state === 'read' ? crossReviewReceipts(crossReviewRead.text, reportStartedAt) : undefined,
@@ -5117,5 +5349,6 @@ export async function readRouterOutcomes(opts: {
     cross_review_state: crossReviewState, cross_review_truncated: crossReviewTruncated,
     review_signal_state: reviewSignalState, review_signal_truncated: reviewSignalTruncated,
     job_cost_state: jobCostState, job_cost_truncated: jobCostTruncated,
+    red_master_state: redMasterState, red_master_truncated: redMasterTruncated,
     truncated: read.truncated };
 }
