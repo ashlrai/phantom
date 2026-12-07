@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -103,21 +103,35 @@ it('rejects invalid or duplicate --job values before reading', async () => {
 it('binds --job into checkpoint filter identity', async () => {
   const { dir, options } = setup();
   post(options, 'jc-a', { kind: 'work.status', jobId: 'RQ-JOB-A', status: 'queued' });
-  const checkpoint = join(dir, 'checkpoint.json');
+  // macOS checks the checkpoint directory's ACL chain up to the Ashlr home.
+  // A raw temp dir is not under that anchor, so the read fails before it writes.
+  const home = join(dir, 'ashlr-home');
+  const bus = join(home, 'bus');
+  mkdirSync(bus, { recursive: true });
+  chmodSync(home, 0o700);
+  chmodSync(bus, 0o700);
+  const checkpoint = join(bus, 'checkpoint.json');
   const state = () => JSON.parse(readFileSync(checkpoint, 'utf8')) as { filters: string };
+  const previous = process.env.ASHLR_HOME;
+  process.env.ASHLR_HOME = home;
 
   vi.spyOn(console, 'log').mockImplementation(() => {});
-  expect(await cmdCommsBus(['read', '--checkpoint', checkpoint, '--job', 'RQ-JOB-A'], options)).toBe(0);
-  expect(state().filters).toBe(JSON.stringify({ job: 'RQ-JOB-A' }));
-
-  // A different job or a dropped --job is a different filter set: fail closed.
-  const errors: string[] = [];
-  const spy = vi.spyOn(console, 'error').mockImplementation((...parts: unknown[]) => { errors.push(parts.join(' ')); });
   try {
-    expect(await cmdCommsBus(['read', '--checkpoint', checkpoint, '--job', 'RQ-JOB-B'], options)).toBe(1);
-    expect(await cmdCommsBus(['read', '--checkpoint', checkpoint], options)).toBe(1);
-  } finally { spy.mockRestore(); }
-  expect(errors.join('\n')).toContain('checkpoint filter mismatch');
+    expect(await cmdCommsBus(['read', '--checkpoint', checkpoint, '--job', 'RQ-JOB-A'], options)).toBe(0);
+    expect(state().filters).toBe(JSON.stringify({ job: 'RQ-JOB-A' }));
+
+    // A different job or a dropped --job is a different filter set: fail closed.
+    const errors: string[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((...parts: unknown[]) => { errors.push(parts.join(' ')); });
+    try {
+      expect(await cmdCommsBus(['read', '--checkpoint', checkpoint, '--job', 'RQ-JOB-B'], options)).toBe(1);
+      expect(await cmdCommsBus(['read', '--checkpoint', checkpoint], options)).toBe(1);
+    } finally { spy.mockRestore(); }
+    expect(errors.join('\n')).toContain('checkpoint filter mismatch');
+  } finally {
+    if (previous === undefined) delete process.env.ASHLR_HOME;
+    else process.env.ASHLR_HOME = previous;
+  }
 });
 
 it('advertises --job in bus help', async () => {
