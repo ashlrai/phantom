@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 1,
+  "asOf": "2026-12-07T22:49:33.809Z",
+  "owner": "ashlrai",
+  "scope": "Sum of GitHub stars and default-branch commits across Phantom ecosystem repos (ecosystem/repos.json).",
+  "totals": {
+    "repos": 11,
+    "stars": 60,
+    "commits": 23703,
+    "forks": 27
+  },
+  "repos": [
+    {
+      "repo": "phantom",
+      "url": "https://github.com/ashlrai/phantom",
+      "description": "Chasing open-source RSI (recursive self-improvement): a fully autonomous software factory that improves itself. Anyone can join Phantom with their own agents and compute: Claude Code, Codex, Devin, Grok and local models.",
+      "stars": 9,
+      "forks": 6,
+      "commits": 13938,
+      "defaultBranch": "master",
+      "pushedAt": "2026-12-07T22:48:54Z"
+    },
+    {
+      "repo": "phantom-secrets",
+      "url": "https://github.com/ashlrai/phantom-secrets",
+      "description": "Stop AI coding agents from leaking your API keys. Local proxy + MCP that swaps real secrets for phm_ tokens — works with Claude Code, Cursor, Windsurf, and Codex.",
+      "stars": 21,
+      "forks": 5,
+      "commits": 1550,
+      "defaultBranch": "main",
+      "pushedAt": "2026-12-07T14:25:55Z"
+    },
+    {
+      "repo": "locus",
+      "url": "https://github.com/ashlrai/locus",
+      "description": "Identity plane for coding agents: wrong account, impossible. Multi-account MCP/CLI bindings so agents never act in the wrong tenant. Works with Phantom: phm.dev",
+      "stars": 4,
+      "forks": 2,
+      "commits": 1076,
+      "defaultBranch": "main",
+      "pushedAt": "2026-12-07T14:25:44Z"
+    },
+    {
+      "repo": "lexicon",
+      "url": "https://github.com/ashlrai/lexicon",
+      "description": "A personal lexicon for voice-to-agents. One YAML file of the words speech-to-text gets wrong, applied everywhere your voice lands: MCP, Claude Code, the browser, macOS.",
+      "stars": 3,
+      "forks": 4,
+      "commits": 1321,
+      "defaultBranch": "main",
+      "pushedAt": "2026-12-07T05:43:46Z"
+    },
+    {
+      "repo": "ashlr-md",
+      "url": "https://github.com/ashlrai/ashlr-md",
+      "description": "An open-source, AI-native Markdown app for macOS, Windows, and Linux. Open any .md and it's instantly beautiful, with free on-device AI and agent (MCP) integration.",
+      "stars": 7,
+      "forks": 3,
+      "commits": 2191,
+      "defaultBranch": "main",
+      "pushedAt": "2026-12-07T06:06:54Z"
+    },
+    {
+      "repo": "ashlr-stack",
+      "url": "https://github.com/ashlrai/ashlr-stack",
+      "description": "Provision and connect development services through CLI and MCP tools, with Phantom for credential handling.",
+      "stars": 3,
+      "forks": 2,
+      "commits": 1611,
+      "defaultBranch": "main",
+      "pushedAt": "2026-12-07T14:25:05Z"
+    },
+    {
+      "repo": "ashlr-plugin",
+      "url": "https://github.com/ashlrai/ashlr-plugin",
+      "description": "Token-efficiency plugin for Claude Code and Codex: MCP tools and hooks that replace high-volume Read/Grep/Edit/Bash calls with compact equivalents, powered by @ashlr/core-efficiency.",
+      "stars": 5,
+      "forks": 4,
+      "commits": 1773,
+      "defaultBranch": "main",
+      "pushedAt": "2026-12-07T14:25:17Z"
+    },
+    {
+      "repo": "ashlr-core-efficiency",
+      "url": "https://github.com/ashlrai/ashlr-core-efficiency",
+      "description": "Token-efficiency primitives for Claude Code: genome, compression, provider-aware budgeting.",
+      "stars": 2,
+      "forks": 0,
+      "commits": 83,
+      "defaultBranch": "main",
+      "pushedAt": "2026-11-28T03:44:43Z"
+    },
+    {
+      "repo": "binshield",
+      "url": "https://github.com/ashlrai/binshield",
+      "description": "Supply-chain security for npm and PyPI: scans install scripts and native binaries (Ghidra decompilation, YARA, AI classification), checks OSV malware advisories, and gates PRs with a GitHub Action.",
+      "stars": 4,
+      "forks": 0,
+      "commits": 126,
+      "defaultBranch": "main",
+      "pushedAt": "2026-11-28T04:10:22Z"
+    },
+    {
+      "repo": "homebrew-phantom",
+      "url": "https://github.com/ashlrai/homebrew-phantom",
+      "description": "Homebrew tap for Phantom Secrets",
+      "stars": 2,
+      "forks": 0,
+      "commits": 18,
+      "defaultBranch": "main",
+      "pushedAt": "2026-10-06T15:27:34Z"
+    },
+    {
+      "repo": "homebrew-tap",
+      "url": "https://github.com/ashlrai/homebrew-tap",
+      "description": "Homebrew tap for Locus and Ashlr tools",
+      "stars": 0,
+      "forks": 1,
+      "commits": 16,
+      "defaultBranch": "main",
+      "pushedAt": "2026-11-10T04:37:01Z"
+    }
+  ]
+}
