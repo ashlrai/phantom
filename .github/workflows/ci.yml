@@ -1992,11 +1992,17 @@ jobs:
             echo "secret scan refused an incomplete commit range" >&2
             exit 1
           fi
-          # A PR must not allowlist its own leak: ignore any repo-supplied config.
+          # A PR must not allowlist its own leak. Drop repo-supplied config, then
+          # restore .gitleaksignore from the scan base only. HEAD and the PR
+          # tree never supply it, so a fingerprint takes effect only after
+          # that commit is the base. A missing base file leaves no ignore.
           rm -f .gitleaks.toml .gitleaksignore
+          if git cat-file -e "$base:.gitleaksignore" 2>/dev/null; then
+            git show "$base:.gitleaksignore" > .gitleaksignore
+          fi
           echo "scanning ${base}..${HEAD_SHA}"
           set +e
-          "$RUNNER_TEMP/gitleaks-bin/gitleaks" git . --log-opts="${base}..${HEAD_SHA}" --redact --no-banner --max-target-megabytes 5 --timeout 120 > "${RUNNER_TEMP}/secret-scan.out" 2>&1
+          "$RUNNER_TEMP/gitleaks-bin/gitleaks" git . --log-opts="${base}..${HEAD_SHA}" --redact --verbose --no-banner --max-target-megabytes 5 --timeout 120 > "${RUNNER_TEMP}/secret-scan.out" 2>&1
           code=$?
           set -e
           cat "${RUNNER_TEMP}/secret-scan.out"

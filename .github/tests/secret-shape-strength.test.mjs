@@ -121,6 +121,8 @@ test('the hosted secret jobs always scan and never reuse a receipt', () => {
   assert.match(scanJob, /pull_request\) base="\$\(git merge-base "\$PR_BASE" "\$HEAD_SHA"\)"/);
   assert.doesNotMatch(scanJob, /gitleaks detect/);
   assert.match(scanJob, /rm -f \.gitleaks\.toml \.gitleaksignore/);
+  assert.match(scanJob, /git show "\$base:\.gitleaksignore"/);
+  assert.match(scanJob, /--verbose/);
   assert.doesNotMatch(shape, /ci-green-reuse/);
   assert.doesNotMatch(scanJob, /ci-green-reuse/);
   assert.doesNotMatch(shape, /shape_reuse/);

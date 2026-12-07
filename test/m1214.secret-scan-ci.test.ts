@@ -40,12 +40,73 @@ describe('secret-scan CI job', () => {
     expect(install.run!.indexOf('sha256sum')).toBeLessThan(install.run!.indexOf('tar -xzf'));
   });
 
-  it('removes repo-supplied config before a redacted scan', () => {
+  it('removes repo-supplied config and restores .gitleaksignore from the scan base only', () => {
     const run = scan.run!;
-    expect(run).toContain('rm -f .gitleaks.toml .gitleaksignore');
-    expect(run.indexOf('rm -f .gitleaks.toml')).toBeLessThan(run.indexOf('gitleaks" git'));
+    const removeAt = run.indexOf('rm -f .gitleaks.toml .gitleaksignore');
+    const showAt = run.indexOf('git show "$base:.gitleaksignore"');
+    const scanAt = run.indexOf('gitleaks" git');
+    expect(removeAt).toBeGreaterThan(-1);
+    expect(showAt).toBeGreaterThan(removeAt);
+    expect(scanAt).toBeGreaterThan(showAt);
+    expect(run).toContain('git cat-file -e "$base:.gitleaksignore"');
+    expect(run).not.toMatch(/git show ['"]\$\{?HEAD/);
     expect(run).toContain('--redact');
+    expect(run).toContain('--verbose');
     expect(run).toMatch(/^set -euo pipefail/);
+    const ignore = readFileSync(resolve(repoRoot, '.gitleaksignore'), 'utf8');
+    const lines = ignore.split('\n').filter((line) => line.length > 0);
+    expect(ignore).toBe(`${lines.join('\n')}\n`);
+    expect(lines).toEqual([...lines].sort());
+    expect(lines).toEqual([
+      '5d4ebd92e9f52a2c7eab56d5eb780205d9d71fce:src/web-ui/routes/verse/leader-thread/surface-view-store.ts:generic-api-key:2',
+      '7802716cd96bf31cdd9fff172df14f51347f8d4d:test/mcp-coordination-observation-540s.test.ts:generic-api-key:12',
+      '7ddeee539bab94af0e83873b18465fbf111c1f70:handoff/RQ-DRAIN-PHX-REB-02/8223-resolved.patch:generic-api-key:687',
+      'bf12df318f42da2460b5173c103fa453f46a1e5b:test/ci-baseline.test.ts:generic-api-key:1997',
+      'bf12df318f42da2460b5173c103fa453f46a1e5b:test/fixtures/ci-baseline/native-broker-shared.log:generic-api-key:162',
+      'bf12df318f42da2460b5173c103fa453f46a1e5b:test/fixtures/ci-baseline/native-broker-shared.log:generic-api-key:37',
+      'bf12df318f42da2460b5173c103fa453f46a1e5b:test/fixtures/ci-baseline/native-broker-shared.log:generic-api-key:39',
+    ]);
+  });
+
+  it('uses the base ignore file and drops a PR-supplied allowlist', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'phantom-secret-scan-base-'));
+    try {
+      const work = join(dir, 'repo'); const runner = join(dir, 'runner');
+      mkdirSync(join(runner, 'gitleaks-bin'), { recursive: true });
+      writeFileSync(join(runner, 'gitleaks-bin', 'gitleaks'), `#!/bin/bash
+if [ -f .gitleaks.toml ]; then echo toml=present; else echo toml=absent; fi
+if [ -f .gitleaksignore ]; then printf 'ignore=%s' "$(cat .gitleaksignore)"; else echo ignore=missing; fi
+exit 0
+`);
+      execFileSync('chmod', ['755', join(runner, 'gitleaks-bin', 'gitleaks')]);
+      mkdirSync(work);
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: work, encoding: 'utf8' }).trim();
+      git('init', '-q', '-b', 'master'); git('config', 'user.email', 't@example.invalid'); git('config', 'user.name', 't');
+      writeFileSync(join(work, 'README.md'), 'clean\n'); git('add', '.'); git('commit', '-qm', 'root');
+      writeFileSync(join(work, '.gitleaksignore'), 'base-fingerprint\n'); git('add', '.'); git('commit', '-qm', 'base');
+      const base = git('rev-parse', 'HEAD');
+      writeFileSync(join(work, '.gitleaks.toml'), '[allowlist]\npaths = [\'\'\'.*\'\'\']\n');
+      writeFileSync(join(work, '.gitleaksignore'), 'pr-fingerprint\n');
+      git('add', '.'); git('commit', '-qm', 'pr allowlist');
+      const head = git('rev-parse', 'HEAD');
+      const scanned = spawnSync('bash', ['-c', scan.run!], { cwd: work, encoding: 'utf8', env: { ...process.env,
+        RUNNER_TEMP: runner, EVENT_NAME: 'pull_request', PR_BASE: base, MG_BASE: '', PUSH_BEFORE: '', HEAD_SHA: head } });
+      expect(scanned.status, scanned.stdout + scanned.stderr).toBe(0);
+      expect(scanned.stdout).toContain('toml=absent');
+      expect(scanned.stdout).toContain('ignore=base-fingerprint');
+      expect(scanned.stdout).not.toContain('pr-fingerprint');
+      git('checkout', '-qf', base);
+      execFileSync('git', ['rm', '-q', '.gitleaksignore'], { cwd: work });
+      git('commit', '-qm', 'base without ignore');
+      const bare = git('rev-parse', 'HEAD');
+      writeFileSync(join(work, '.gitleaksignore'), 'pr-fingerprint\n');
+      git('add', '.'); git('commit', '-qm', 'pr adds ignore');
+      const added = git('rev-parse', 'HEAD');
+      const noBase = spawnSync('bash', ['-c', scan.run!], { cwd: work, encoding: 'utf8', env: { ...process.env,
+        RUNNER_TEMP: runner, EVENT_NAME: 'pull_request', PR_BASE: bare, MG_BASE: '', PUSH_BEFORE: '', HEAD_SHA: added } });
+      expect(noBase.status, noBase.stdout + noBase.stderr).toBe(0);
+      expect(noBase.stdout).toContain('ignore=missing');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
   it('is a Merge Gate dependency that must succeed', () => {
@@ -85,7 +146,7 @@ describe('secret-scan CI job', () => {
       expect(leaked.stdout + leaked.stderr).toMatch(/leaks found: [1-9]/);
       expect(leaked.stdout + leaked.stderr).not.toContain(key);
       expect(existsSync(join(work, '.gitleaks.toml'))).toBe(false);
-      git('checkout', '-q', base);
+      git('checkout', '-qf', base);
       const clean = spawnSync('bash', ['-c', scan.run!], { cwd: work, encoding: 'utf8', env: { ...process.env,
         RUNNER_TEMP: runner, EVENT_NAME: 'push', PR_BASE: '', MG_BASE: '', PUSH_BEFORE: root, HEAD_SHA: base } });
       expect(clean.status, clean.stdout + clean.stderr).toBe(0);
