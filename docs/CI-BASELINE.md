@@ -1441,3 +1441,9 @@ master pass evidence and merge provenance.
 
 PRs sharing a head SHA are
 listed individually but count as one head for this threshold.
+
+Every explicit checkout receipt in a job log must match the analyzed head,
+including logs with repeated receipts or both explicit formats.
+
+A checkout
+command without its SHA also leaves the job unverifiable.
