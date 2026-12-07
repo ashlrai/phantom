@@ -242,6 +242,25 @@ describe('CI baseline evidence', () => {
     const cancelled = await analyzeCiBaseline('owner/repo', github({ count: 1, masterJobConclusion: 'cancelled' }).gh);
     expect(cancelled.groups[0]?.action).toBe('unknown');
   });
+  it('uses a matching master failure to corroborate one unaffected PR', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({ count: 1 }).gh);
+    expect(report.groups[0]).toMatchObject({
+      classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', unaffectedPrs: [1],
+    });
+    expect(report.updates).toMatchObject([{ pr: 1, ready: false }]);
+
+    const { gh } = github({ count: 1, contents: {}, contentsError: ['test/example.test.ts'] });
+    const unresolved = await analyzeCiBaseline('owner/repo', gh);
+    expect(unresolved.groups[0]).toMatchObject({ action: 'unknown', master: 'fail', unaffectedPrs: [] });
+    expect(unresolved.updates).toEqual([]);
+  });
+  it.each(['timed_out', 'neutral', 'success'])('requires a failed master job to corroborate a singleton when the job concluded %s', async masterJobConclusion => {
+    const report = await analyzeCiBaseline('owner/repo', github({ count: 1, masterJobConclusion }).gh);
+    expect(report.groups[0]).toMatchObject({ action: 'unknown', unaffectedPrs: [1] });
+    expect(report.updates).toEqual([]);
+  });
+
+
   it('uses a matching failed master job to corroborate one unaffected PR head', async () => {
     const report = await analyzeCiBaseline('owner/repo', github({ count: 1, flaky: true }).gh);
     expect(report.groups[0]).toMatchObject({

@@ -1451,3 +1451,6 @@ command without its SHA also leaves the job unverifiable.
 Every explicit
 checkout SHA and source-binding receipt in a job log must match the
 analyzed head, including when both formats appear.
+
+The PR still
+needs dependency evidence that its changes leave the failing check unaffected.
