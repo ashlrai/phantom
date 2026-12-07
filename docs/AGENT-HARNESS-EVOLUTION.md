@@ -345,6 +345,17 @@ authority surface (`src/core/learn/propose.ts`).
    `LAUNCH_INTERRUPTED`, `LAUNCH_FAILED`, `FORK_FAILED`) stay out — a
    terminal launch death's counted form is the jobs.jsonl `launch_failed`
    `give_up` receipt described above.
+   The stray-stop reaper's own audit ledgers contribute the terminations
+   jobs.jsonl never records: `queue/job-stops.jsonl` rows the reaper
+   itself wrote (`by:'stuck-jobs'`, `outcome:'stopped'` — jobs hung past
+   the stuck bar and SIGKILLed) count as timeout failures, and
+   `queue/stuck-jobs.jsonl` `ghost-closed` rows — run markers the reaper
+   closed after the pid was already gone, the only terminal record of a
+   job that died before writing finish evidence — count as `other`-theme
+   failures. Neither ledger records a lane, so engine and tier join from
+   the job's newest stamped jobs.jsonl row; operator, mobile and desktop
+   stops are deliberate acts and never count, and a recorded kill stands
+   over the ghost close that bookkeeping-follows it for the same job.
    One fact per job: the newest terminal row wins and a merge is
    final — unless revert evidence (`reverted:true`, a `reverted_at`/`revertedAt`
    stamp, or a `revert`/`reverted` event or phase name, the vocabulary the sibling

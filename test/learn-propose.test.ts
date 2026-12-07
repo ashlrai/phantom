@@ -6,7 +6,7 @@ import { automationTemplate, parseRrule } from '../src/core/automations/index.js
 import { cmdLearnPropose } from '../src/cli/learn-propose.js';
 import type { HarnessConfigV1 } from '../src/core/learn/harness-types.js';
 import {
-  clusterFailures, dispatchEventOutcomeRows, foldOutcomes, failureTheme, hypothesisFor, laneEngine, MAX_HYPOTHESES, proposeHarnessChanges, validateProposals,
+  clusterFailures, dispatchEventOutcomeRows, foldOutcomes, failureTheme, hypothesisFor, laneEngine, MAX_HYPOTHESES, proposeHarnessChanges, terminationOutcomeRows, validateProposals,
 } from '../src/core/learn/propose.js';
 
 // Tier-1 registry modules are not imported here (that would make this suite an owner-lane test); the state file is read directly.
@@ -83,6 +83,55 @@ const EVENT_LOG = [
   '2026-11-27 07:00:00 REAP TIMEOUT',
   'garbage line',
   '',
+].join('\n');
+
+/**
+ * The stray-stop reaper's audit ledgers under queue/: job-stops.jsonl's
+ * stopJob rows and stuck-jobs.jsonl's ghost-close rows. Only the reaper's
+ * own interventions are fleet failure evidence — operator stops are
+ * deliberate acts and refused/not-running calls stopped nothing.
+ */
+const REAPER_STOPS = [
+  // Reaper kills — a hung job's only terminal record; jobs.jsonl never sees it.
+  JSON.stringify({ at: at(1), id: 'RQ-K1', pids: [11, 12], outcome: 'stopped', by: 'stuck-jobs' }),
+  JSON.stringify({ at: at(3), id: 'RQ-K2', pids: [21], outcome: 'stopped', by: 'stuck-jobs' }),
+  // A second, older kill row for the same job: the newest stamp stands.
+  JSON.stringify({ at: at(4), id: 'RQ-K1', pids: [11], outcome: 'stopped', by: 'stuck-jobs' }),
+  // Unattributed kills still count — engine null, tier 'unknown'.
+  JSON.stringify({ at: at(1), id: 'RQ-K3', pids: [41], outcome: 'stopped', by: 'stuck-jobs' }),
+  JSON.stringify({ at: at(1), id: 'RQ-K4', pids: [42], outcome: 'stopped', by: 'stuck-jobs' }),
+  // Deliberate stops and no-op outcomes are not reaper evidence.
+  JSON.stringify({ at: at(1), id: 'RQ-O1', pids: [31], outcome: 'stopped', by: 'verse-operator' }),
+  JSON.stringify({ at: at(1), id: 'RQ-O2', pids: [32], outcome: 'stopped', by: 'mobile' }),
+  JSON.stringify({ at: at(1), id: 'RQ-O3', pids: [], outcome: 'not-running', by: 'stuck-jobs' }),
+  JSON.stringify({ at: at(1), id: 'RQ-O4', pids: [], outcome: 'refused', by: 'stuck-jobs' }),
+  // Contract violations never fold: bad ids, missing stamps, torn lines.
+  JSON.stringify({ at: at(1), id: 'bad id!', outcome: 'stopped', by: 'stuck-jobs' }),
+  JSON.stringify({ id: 'RQ-B1', outcome: 'stopped', by: 'stuck-jobs' }),
+  'not json',
+].join('\n');
+
+const REAPER_GHOSTS = [
+  JSON.stringify({ at: at(2), job: 'RQ-G1', action: 'ghost-closed' }),
+  JSON.stringify({ at: at(2), job: 'RQ-G2', action: 'ghost-closed' }),
+  // The ghost close that bookkeeping-follows a kill never masks its timeout verdict.
+  JSON.stringify({ at: at(0.5), job: 'RQ-K2', action: 'ghost-closed' }),
+  // Other actions and contract-violating rows stay out.
+  JSON.stringify({ at: at(1), job: 'RQ-X1', action: 'reaped' }),
+  JSON.stringify({ at: at(1), job: 'bad id!', action: 'ghost-closed' }),
+  JSON.stringify({ job: 'RQ-B2', action: 'ghost-closed' }),
+  'not json',
+].join('\n');
+
+/** Launch rows attributing lane and tier to the terminated jobs; excluded row kinds never attribute. */
+const TERM_ATTRIBUTION = [
+  JSON.stringify({ event: 'launch', job: 'RQ-K1', lane: 'claude', tier: 'work', ts: at(5) }),
+  JSON.stringify({ event: 'launch', job: 'RQ-K2', lane: 'codex-local', tier: 'fix', ts: at(5) }),
+  JSON.stringify({ event: 'launch', job: 'RQ-G1', lane: 'grok', tier: 'work', ts: at(5) }),
+  JSON.stringify({ event: 'launch', job: 'RQ-G2', lane: 'devin', ts: at(5) }),
+  // A declined launch and task_outcome bookkeeping never ran the job.
+  JSON.stringify({ event: 'launch', job: 'RQ-K3', lane: 'claude', tier: 'work', launched: false, ts: at(1) }),
+  JSON.stringify({ event: 'task_outcome', job: 'RQ-K4', lane: 'claude', outcome: 'failed', ts: at(1) }),
 ].join('\n');
 
 /** Four failure clusters plus merges and rows that must be ignored. */
@@ -379,6 +428,92 @@ describe('learn propose: ledger fold and clustering', () => {
     expect(clusters.find((c) => c.key === 'codex/work/timeout')?.failures).toBe(1);
   });
 
+  it('emits one synthetic row per reaper termination and skips every non-reaper shape', () => {
+    expect(terminationOutcomeRows(null, null, null, NOW.getTime())).toBeNull();
+    expect(terminationOutcomeRows('', '', null, NOW.getTime())).toBeNull();
+    expect(terminationOutcomeRows('not json\n{"by":"verse-operator"}', null, null, NOW.getTime())).toBeNull();
+    const text = terminationOutcomeRows(REAPER_STOPS, REAPER_GHOSTS, TERM_ATTRIBUTION, NOW.getTime());
+    const rows = (text ?? '').split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
+    // K1 once at its newest kill, K2's kill standing over its newer ghost
+    // close, G1/G2 ghosts and the two unattributed kills — six facts; the
+    // operator stops, no-op outcomes, bad ids, missing stamps and other
+    // actions never reach a row.
+    expect(rows).toHaveLength(6);
+    const byJob = new Map(rows.map((r) => [r['job'], r]));
+    expect(byJob.get('RQ-K1')).toMatchObject({ state: 'TIMEOUT', reason: 'stuck-kill', lane: 'claude', tier: 'work', ts: at(1) });
+    expect(byJob.get('RQ-K2')).toMatchObject({ state: 'TIMEOUT', reason: 'stuck-kill', lane: 'codex-local', tier: 'fix' });
+    expect(byJob.get('RQ-G1')).toMatchObject({ state: 'FAILED', reason: 'ghost-closed', lane: 'grok', tier: 'work' });
+    expect(byJob.get('RQ-G2')).toMatchObject({ state: 'FAILED', reason: 'ghost-closed', lane: 'devin' });
+    // K3's only jobs.jsonl row is a declined launch and K4's is
+    // task_outcome bookkeeping — neither attributes, so no lane/tier keys.
+    expect(byJob.get('RQ-K3')).not.toHaveProperty('lane');
+    expect(byJob.get('RQ-K3')).not.toHaveProperty('tier');
+    expect(byJob.get('RQ-K4')).not.toHaveProperty('lane');
+    for (const id of ['RQ-O1', 'RQ-O2', 'RQ-O3', 'RQ-O4', 'RQ-B1', 'RQ-X1', 'RQ-B2']) {
+      expect(byJob.has(id)).toBe(false);
+    }
+  });
+
+  it('folds termination rows as failures with jobs-ledger lane and tier attribution', () => {
+    const jobs = foldOutcomes(
+      [TERM_ATTRIBUTION, terminationOutcomeRows(REAPER_STOPS, REAPER_GHOSTS, TERM_ATTRIBUTION, NOW.getTime())],
+      NOW.getTime(), 7 * DAY,
+    );
+    expect(jobs.size).toBe(6);
+    // The reaper's stuck bar is a hang diagnosis: kills theme timeout like
+    // the REAP verdict; a silent death with no recorded cause stays other.
+    expect(jobs.get('RQ-K1')).toMatchObject({ failed: true, merged: false, theme: 'timeout', engine: 'claude-cli', tier: 'work' });
+    expect(jobs.get('RQ-K2')).toMatchObject({ failed: true, theme: 'timeout', engine: 'local', tier: 'fix' });
+    expect(jobs.get('RQ-G1')).toMatchObject({ failed: true, theme: 'other', engine: 'grok-cli', tier: 'work' });
+    expect(jobs.get('RQ-G2')).toMatchObject({ failed: true, theme: 'other', engine: 'devin-cli', tier: 'unknown' });
+    expect(jobs.get('RQ-K3')).toMatchObject({ failed: true, engine: null, tier: 'unknown' });
+    expect(jobs.get('RQ-K4')).toMatchObject({ failed: true, engine: null, tier: 'unknown' });
+    for (const id of ['RQ-O1', 'RQ-O2', 'RQ-O3', 'RQ-O4', 'RQ-B1', 'RQ-X1', 'RQ-B2']) {
+      expect(jobs.has(id)).toBe(false);
+    }
+  });
+
+  it('keeps termination rows inside the same newest-wins, merge-final and window rules', () => {
+    const kill = (job: string, iso: string) => JSON.stringify({ at: iso, id: job, pids: [1], outcome: 'stopped', by: 'stuck-jobs' });
+    const ghost = (job: string, iso: string) => JSON.stringify({ at: iso, job, action: 'ghost-closed' });
+    const term = (stops: string | null, ghosts: string | null, jobs: string | null = null) =>
+      terminationOutcomeRows(stops, ghosts, jobs, NOW.getTime());
+    // A merge stamped after the kill is the job's final state.
+    const merged = foldOutcomes([
+      JSON.stringify({ job: 'RQ-M1', lane: 'codex', outcome: 'MERGED', ts: at(1) }),
+      term(kill('RQ-M1', '2026-11-25T00:00:00Z'), null),
+    ], NOW.getTime(), 7 * DAY);
+    expect(merged.get('RQ-M1')?.merged).toBe(true);
+    // A merge is final even over a newer kill — a post-merge reaper row is
+    // lingering-process noise, never a new failure.
+    const mergedNewer = foldOutcomes([
+      JSON.stringify({ job: 'RQ-M2', lane: 'codex', outcome: 'MERGED', ts: at(2) }),
+      term(kill('RQ-M2', '2026-11-27T11:00:00Z'), null),
+    ], NOW.getTime(), 7 * DAY);
+    expect(mergedNewer.get('RQ-M2')?.merged).toBe(true);
+    // A newer failure receipt in jobs.jsonl supersedes an older kill.
+    const superseded = foldOutcomes([
+      JSON.stringify({ job: 'RQ-S1', lane: 'codex', outcome: 'FAILED', reason: 'ci checks failed', ts: at(1) }),
+      term(kill('RQ-S1', '2026-11-25T00:00:00Z'), null),
+    ], NOW.getTime(), 7 * DAY);
+    expect(superseded.get('RQ-S1')).toMatchObject({ failed: true, theme: 'checks' });
+    // And a newer kill supersedes an older jobs.jsonl failure.
+    const killed = foldOutcomes([
+      JSON.stringify({ job: 'RQ-S2', lane: 'codex', outcome: 'FAILED', reason: 'ci checks failed', ts: at(3) }),
+      term(kill('RQ-S2', '2026-11-26T00:00:00Z'), null),
+    ], NOW.getTime(), 7 * DAY);
+    expect(killed.get('RQ-S2')).toMatchObject({ failed: true, theme: 'timeout' });
+    // Stale rows still emit but foldOutcomes' window drops them; future
+    // stamps never become candidates at all.
+    const stale = foldOutcomes([
+      term(kill('RQ-OLD', '2026-10-01T00:00:00Z'), ghost('RQ-FUT', '2026-11-28T00:00:00Z')),
+    ], NOW.getTime(), 7 * DAY);
+    expect(stale.size).toBe(0);
+    // A ghost alone counts as a silent-death failure.
+    const solo = foldOutcomes([term(null, ghost('RQ-G9', '2026-11-26T00:00:00Z'))], NOW.getTime(), 7 * DAY);
+    expect(solo.get('RQ-G9')).toMatchObject({ failed: true, theme: 'other' });
+  });
+
   it('clusters by engine / tier / theme, worst first, weighting by lane error rate', () => {
     const jobs = foldOutcomes([LEDGER], NOW.getTime(), 7 * DAY);
     const health = { lanes: [{ lane: 'grok-cli', errorRate: 1 }] } as never;
@@ -424,6 +559,37 @@ describe('learn propose: hypotheses', () => {
       const report = await proposeHarnessChanges({ now: NOW, runsDir: dir });
       expect(report.totals).toEqual({ jobs: 1, merged: 0, failed: 1 });
       expect(report.clusters).toEqual([expect.objectContaining({ key: 'codex/unknown/timeout', failures: 1 })]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('reads the reaper termination journals under the runs queue dir', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'learn-propose-'));
+    try {
+      mkdirSync(join(dir, 'metrics'), { recursive: true });
+      mkdirSync(join(dir, 'queue'), { recursive: true });
+      // Three reaper kills on claude/work plus one unattributed ghost close;
+      // an operator stop in the same ledger never counts.
+      writeFileSync(join(dir, 'metrics', 'jobs.jsonl'), [
+        JSON.stringify({ event: 'launch', job: 'RQ-D1', lane: 'claude', tier: 'work', ts: at(5) }),
+        JSON.stringify({ event: 'launch', job: 'RQ-D2', lane: 'claude', tier: 'work', ts: at(5) }),
+        JSON.stringify({ event: 'launch', job: 'RQ-D3', lane: 'claude', tier: 'work', ts: at(5) }),
+      ].join('\n') + '\n');
+      writeFileSync(join(dir, 'queue', 'job-stops.jsonl'), [
+        JSON.stringify({ at: at(1), id: 'RQ-D1', pids: [1], outcome: 'stopped', by: 'stuck-jobs' }),
+        JSON.stringify({ at: at(1), id: 'RQ-D2', pids: [2], outcome: 'stopped', by: 'stuck-jobs' }),
+        JSON.stringify({ at: at(1), id: 'RQ-D3', pids: [3], outcome: 'stopped', by: 'stuck-jobs' }),
+        JSON.stringify({ at: at(1), id: 'RQ-D9', pids: [9], outcome: 'stopped', by: 'verse-operator' }),
+      ].join('\n') + '\n');
+      writeFileSync(join(dir, 'queue', 'stuck-jobs.jsonl'),
+        JSON.stringify({ at: at(1), job: 'RQ-D4', action: 'ghost-closed' }) + '\n');
+      const report = await proposeHarnessChanges({ now: NOW, runsDir: dir });
+      expect(report.totals).toEqual({ jobs: 4, merged: 0, failed: 4 });
+      expect(report.clusters).toEqual(expect.arrayContaining([
+        expect.objectContaining({ key: 'claude-cli/work/timeout', failures: 3 }),
+        expect.objectContaining({ key: 'unknown/unknown/other', failures: 1 }),
+      ]));
+      // The three-kill cluster clears the evidence floor and becomes a hypothesis.
+      expect(report.hypotheses.some((p) => p.clusterKey === 'claude-cli/work/timeout')).toBe(true);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
