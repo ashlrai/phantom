@@ -3750,7 +3750,14 @@ read's own clock in the same units, and the status `JobView` plus
 `JobOutcome` carry `enqueuedAt` when the job has one — pull's job payload
 deliberately omits it, since that feeds the runner's closed request
 protocol — so a pending job's wait age is `asOf - enqueuedAt`, never
-`Date.now` against stored state. A status `NodeView` carries `session`, the
+`Date.now` against stored state. The status `JobView` also carries `route`,
+the job's own `planRoutes` assignment inlined as `{ nodeId, fix? }` — the
+assigned node, or `nodeId: null` with the same unroutable `fix` `routes[]`
+reports — so a `--json` consumer reads the routing verdict on the job itself
+instead of joining `jobs[]` to `routes[]` by id. It is present only for jobs
+the plan routed this read (a completed, ownerless or out-of-scope job keeps it
+absent rather than reading as unrouted) and pull's job payload omits it for
+the same closed-protocol reason `enqueuedAt` does. A status `NodeView` carries `session`, the
 session number `beat`, `pull`, `renew`, `release`, `complete` and `leave`
 accept, only while the node is live (`expiresAt` ahead of `asOf`); an expired
 record omits it rather than hand out a dead session. A status `NodeView` also
