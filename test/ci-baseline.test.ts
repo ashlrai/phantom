@@ -256,6 +256,16 @@ describe('CI baseline evidence', () => {
     expect(calls.some(c => c.includes('PUT'))).toBe(false);
     expect(report.updates.every(u => !u.ready)).toBe(true);
   });
+  it('requires distinct unaffected heads to propose a shared-baseline fix', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({ sameHead: true }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.groups[0]).toMatchObject({
+      classification: 'unknown', action: 'unknown', unaffectedPrs: [1, 2],
+      runs: [{ head, runId: 2 }, { head, runId: 3 }],
+    });
+    expect(report.updates).toEqual([]);
+  });
+
   it('does not count two PRs on the same head as independent failures', async () => {
     const report = await analyzeCiBaseline('owner/repo', github({ sharedHead: true, pass: true }).gh);
     expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
