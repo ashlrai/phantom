@@ -88,10 +88,9 @@ export interface PrRatingSyncResult {
   rating?: Record<string, unknown>;
 }
 
-/** Default producer loader: resolves the sibling module when present, null when it has not landed. */
+/** Default producer loader: resolves the sibling module with a literal import so the sidecar bundler can include it. */
 const defaultLoadProducer: PrRatingProducerLoader = async () => {
-  const specifier = './pr-rating.js';
-  const mod: unknown = await import(specifier).then((m) => m, () => null);
+  const mod: unknown = await import('./pr-rating.js').then((m) => m, () => null);
   if (mod === null || typeof mod !== 'object') return null;
   const rateMergedPrs = (mod as { rateMergedPrs?: unknown }).rateMergedPrs;
   if (typeof rateMergedPrs !== 'function') return null;
