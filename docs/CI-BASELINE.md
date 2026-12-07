@@ -1422,3 +1422,7 @@ proves the module loaded.
 It also proves named tests passed when the
 module has a positive test count and no result qualifiers such as skipped
 or todo cases.
+
+Successful and neutral jobs may print failure
+text from expected failures or recovered attempts, so their text cannot
+establish a master failure or override a recorded master pass.
