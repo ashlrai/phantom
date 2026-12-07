@@ -60,6 +60,15 @@ status.
   `work.release` body's own `released`/`completed` outcome and a
   `work.result` carrying no outcome never match, and a value outside the
   vocabulary exits 2.
+- `--body-kind <kind>` matches the `busBodyKind` own-field discriminator —
+  the v2 `kind`, else `protocol.kind`, else the `type`/`schema` a kindless
+  notice keys on — the same match every bus read's `--body-kind` applies,
+  distinct from `--kind`'s protocol-v1 narrowing. The value is printable
+  ASCII, 1 to 128 characters; anything else exits 2.
+- `--result <reserved|admitted|complete|failed>` matches only `work.result`
+  bodies whose own `outcome` strictly equals the code — the same
+  `busBodyResultOutcome` match and `WORK_RESULT_OUTCOMES` vocabulary every
+  bus read's result filter shares. Any other value exits 2.
 - `--to`, `--from` and `--exclude-from` match the literal routing label or
   any other label of the same registered agent identity (handle, `agent:`
   address, stable id or alias), resolved once when the read starts; an
@@ -83,6 +92,23 @@ status.
   the subscription's own `group:<room>:<topic>` address — every retained
   receipt after the cursor addressed there that the page filters also
   keep — so a room poll learns its true backlog without paging it.
+- `--result <reserved|admitted|complete|failed>` keeps only `work.result`
+  bodies whose own `outcome` strictly equals the code — the same
+  `busBodyResultOutcome` own-field match and `WORK_RESULT_OUTCOMES`
+  vocabulary `phm messages --result`, `fleet bus-follow --result`,
+  `fleet_bus_inbox`'s `result` and the work feed's `--result` share. Every
+  other body kind — including a `work.release` body's own
+  `released`/`completed` outcome — and a `work.result` carrying no outcome
+  never matches; a value outside the vocabulary exits 2.
+- `--body-kind <kind>` keeps only envelopes whose body carries that exact
+  kind discriminator — the same `busBodyKind` own-field match every other
+  bus read's `--body-kind` applies; the printable-label rule of `--thread`
+  bounds the value and anything else exits 2.
+- `--result <reserved|admitted|complete|failed>` keeps only `work.result`
+  bodies whose own `outcome` strictly equals the code — the same
+  `busBodyResultOutcome` own-field match and `WORK_RESULT_OUTCOMES`
+  vocabulary every other bus read's `--result` shares; a value outside the
+  vocabulary exits 2.
 - Filtered reads keep the cursor, limit and checkpoint semantics documented in
   `phm comms bus --help`. Checkpoints bind the new filters into their identity.
 - The `read`/`watch` page scans the retained store tolerantly

@@ -760,6 +760,7 @@ compute scene draws its message lines at the same thickness.
 #### Agent conversations
 
 `phm agents conversations [--agent <name>] [--with <name>] [--waiting] [--blocked] [--state <waiting|answered|blocked|done>] [--job <id>] [--waiting-on <name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--in-reply-to <id>] [--id <envelope-id>] [--channel <name>] [--topic <topic>] [--priority <P0|P1|P2|P3>] [--from <name>] [--exclude-from <name>] [--to <name>] [--thread <label>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--kind <ask|reply|handoff|status|blocker>] [--limit <1..1024>] [--json]`
+`phm agents conversations [--agent <name>] [--with <name>] [--waiting] [--blocked] [--state <waiting|answered|blocked|done>] [--job <id>] [--waiting-on <name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--in-reply-to <id>] [--id <envelope-id>] [--channel <name>] [--topic <name>] [--priority <P0|P1|P2|P3>] [--from <name>] [--exclude-from <name>] [--to <name>] [--thread <label>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--kind <ask|reply|handoff|status|blocker>] [--limit <1..1024>] [--json]`
 groups the same bus read into threads by reply chain and by the declared
 conversation label a body carries, longest-waiting first and then newest
 first. `--agent` matches a participant's routing label and, through
@@ -838,6 +839,26 @@ composing with `--channel` into one room AND one topic while an agent
 address, a bare `group:<room>` or a malformed topic never matches — so
 "which threads touch channel X topic Y" is one filtered read, the value
 taking the same strict channel-name grammar. `--priority <P0|P1|P2|P3>` keeps only the threads
+channel-name grammar. `--topic <name>` keeps only the threads where at
+least one member message is addressed to a well-formed
+`group:<room>:<topic>` label carrying that exact topic component — the
+same `groupAddressTopicOf` parse `agents bus inbox --topic`,
+`channel read --topic`, `agents bus work next --topic` and the work
+feed's `--topic` apply, across every room and composing with `--channel`
+into one room AND one topic — so "which threads carry mail on topic X"
+is one filtered read, the value taking the strict channel-name grammar,
+a `to` that is no well-formed group address never matching.
+`--priority <P0|P1|P2|P3>` keeps only the threads
+least one member message's `to` label is a well-formed
+`group:<room>:<topic>` address carrying that exact topic component — the
+same `groupAddressTopicOf` parse `phm messages --topic`, `agents bus work
+feed --topic`, `work next --topic`, `inbox --topic`, `channel read
+--topic`, `wakes --topic` and `comms bus next --topic` apply, decided on
+each member message's `to` name — so "which threads carry release-topic
+traffic across every room" is one filtered read, composing with `--channel`
+into one room AND one topic while an agent address, a bare `group:<room>`
+or a malformed topic never matches, the value taking the same strict
+channel-name grammar. `--priority <P0|P1|P2|P3>` keeps only the threads
 where at least one member message carries that exact band — the same match
 every other bus read's `--priority` applies — so "which threads have urgent
 traffic" is one filtered read, a member message with no recorded band never

@@ -13,9 +13,16 @@ const privateText = 'synthetic private message body 600s';
 let leases: string[];
 let root: string, path: string, client: Client, server: ReturnType<typeof createFleetServer>;
 
+// Access time is the filesystem's to bump on any read (strictatime, or relatime
+// once a day), so it is not evidence that an observation mutated anything.
+function metadata(target: string) {
+  const { atimeMs: _atimeMs, atimeNs: _atimeNs, atime: _atime, ...rest } = statSync(target, { bigint: true });
+  return rest;
+}
+
 function snapshot() {
   const bytes = readFileSync(path);
-  return { bytes, metadata: statSync(path, { bigint: true }), entries: readdirSync(root).sort() };
+  return { bytes, metadata: metadata(path), entries: readdirSync(root).sort() };
 }
 async function read(name: string) {
   const result = await client.callTool({ name, arguments: {} });
@@ -115,14 +122,14 @@ describe('MCP coordination observations over a real isolated ledger', () => {
     // A directory cannot be read as a private ledger, even under privileged test users.
     if (kind === 'unreadable') mkdirSync(path);
     const entries = readdirSync(root);
-    const before = kind === 'malformed' ? snapshot() : statSync(root, { bigint: true });
+    const before = kind === 'malformed' ? snapshot() : metadata(root);
     for (const name of names) {
       const value = await read(name);
       expect(value).toMatchObject({ state: 'unknown', source: 'coordination-ledger' });
       expect(value[name.endsWith('claims') ? 'claims' : 'returns']).toEqual([]);
       expect(Number.isFinite(Date.parse(value.asOf))).toBe(true);
     }
-    expect(kind === 'malformed' ? snapshot() : statSync(root, { bigint: true })).toEqual(before);
+    expect(kind === 'malformed' ? snapshot() : metadata(root)).toEqual(before);
     expect(readdirSync(root)).toEqual(entries);
   });
 

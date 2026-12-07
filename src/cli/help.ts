@@ -504,6 +504,10 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
   {
     usage: 'ashlr agents conversations [--agent <name>] [--with <name>] [--waiting] [--blocked] [--state <waiting|answered|blocked|done>] [--job <id>] [--waiting-on <name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--in-reply-to <id>] [--id <envelope-id>] [--channel <name>] [--topic <topic>] [--priority <P0|P1|P2|P3>] [--from <name>] [--exclude-from <name>] [--to <name>] [--thread <label>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--kind <ask|reply|handoff|status|blocker>] [--limit <1..1024>] [--frame <cli>] [--json]',
     description: 'Agent-to-agent messages grouped into threads by reply chain: participants, latest subject, message count, last activity and one state (waiting for reply, answered, blocked or done). Longest-waiting first. An agent no label proves reads "unknown agent". --blocked keeps the threads a blocker or failed report left unanswered; --state keeps threads in one state; --job keeps the whole threads that name one job; --waiting-on keeps the waiting threads one agent owes a reply on; --since keeps the threads whose last activity is at or after the cutoff; --before keeps only the threads whose last activity is strictly before its own cutoff, composing with --since into one [since, before) window; --contains keeps only the threads where a member message\'s scrubbed subject carries that text; --in-reply-to keeps the threads a member message\'s body cites that envelope id through; --id keeps the one thread a member message\'s own envelope id names; --channel keeps the threads a member message addresses to that room; --topic keeps the threads a member message addresses to that group topic across every room; --priority keeps the threads a member message stamps with that band; --from keeps the threads a member message\'s sender wrote and --exclude-from drops them; --to keeps the threads a member message\'s addressed-to label matches; --thread keeps the threads a member message\'s declared thread bucket strictly equals; --body-kind keeps the threads a member message\'s body kind discriminator strictly equals; --result keeps the threads a member message\'s work.result receipt outcome strictly equals — every other body kind and an outcome-less work.result never matches; --kind keeps the threads a member message\'s classified kind (ask, reply, handoff, status or blocker) equals; --with narrows --agent to the threads holding the two-way exchange between the two named agents, needing --agent; --limit caps the threads shown while matched reports the full filtered count. --frame <cli> prints the same read as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS CONVERSATIONS markers, with --json carrying it as framed beside the projection. Read only.',
+    
+    
+    
+    
     safety: 'read',
     jsonShape: 'agents.conversations.v1 {schema, version, generatedAt, source, conversations[{id, participants[], subject, messageCount, lastAt, state, stateText, waiting, jobs[], links[], messages[{id, at, from, to, kind, subject, priority?, inReplyTo?, thread?, bodyKind?, result?, topic?}]}], matched, waiting, skipped}',
   },
@@ -945,6 +949,7 @@ export function agentDocsText(): string {
   lines.push('phantom_leader_assign, ashlr_comms_agent_status, ashlr_comms_agent_drafts,');
   lines.push('ashlr_comms_agent_run, ashlr_comms_agent_inbox, ashlr_comms_inbox (the ranked');
   lines.push('unified comms inbox `phm comms inbox` serves). Unknown evidence stays unknown and grants no send or spend.');
+  lines.push('ashlr_comms_agent_run, ashlr_comms_agent_inbox, ashlr_comms_agent_intake. Unknown evidence stays unknown and grants no send or spend.');
   lines.push('Self-surface tools: self_snapshot, self_screenshot, self_navigate, self_act, self_check.');
   lines.push('Forum tools: ashlr_forum, ashlr_forum_write.');
   lines.push('Agent bus claim tool: ashlr_agent_bus_claim — the `phm agents bus` claim');
@@ -1106,6 +1111,9 @@ export function agentDocsText(): string {
   lines.push('`fleet_claim_notices`) over MCP; read-only, no arguments, joins');
   lines.push('the claim ledger to the send-store delivery word and unknown');
   lines.push('stays unknown — a sent row is never delivery proof.');
+  lines.push('claim-notice view (`phm fleet claim-notices`/`fleet_claim_notices`)');
+  lines.push('over MCP; read-only, no arguments, receipt-verified delivery');
+  lines.push('verdicts, dry-run pending plan, unknown stays unknown.');
   lines.push('Comms work state: ashlr_comms_work_state — the one reply-state');
   lines.push('read (`phm work state`/`phm channels reply-state`/`fleet_work_state`)');
   lines.push('over MCP; read-only, required id, thread dedup and per-store');
@@ -1163,6 +1171,9 @@ export function agentDocsText(): string {
   lines.push('read-only, status/type/kind/id/since/before/contains/limit');
   lines.push('filters, missing stays a verified-empty ledger and');
   lines.push('unavailable stays unavailable — never an invented list.');
+  lines.push('Comms health: ashlr_comms_health — the comms transport health');
+  lines.push('read (`phm comms health`/`fleet_comms_health`) over MCP; read-only,');
+  lines.push('no arguments, token presence only, unknown stays unknown.');
   lines.push('Wiki tools (commit-pinned repo knowledge, read-only): phm_wiki_map reads a');
   lines.push('source map for one enrolled repo, phm_wiki_ecosystem reads relationships across');
   lines.push('the signed repository scope, and phm_wiki_brain reads system-map evidence and');
