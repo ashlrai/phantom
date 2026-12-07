@@ -4696,6 +4696,31 @@ describe('phm node contributor status nextStep', () => {
       .toContain('npm ci');
   });
 
+  it('orders the source-tree fix ahead of the registry-route fix in fork-path order', async () => {
+    // tree precedes npmRegistry in the documented order: a sparse or
+    // partial checkout can lack package.json or the lockfile, so `npm ci`
+    // dead-ends at the manifest read before the registry is ever
+    // contacted — the tree fix (materialize or re-clone) leads the
+    // install step's route and deps fixes. Regression: npmRegistry was
+    // emitted ahead of tree, inverting the documented order whenever both
+    // blocked at once.
+    const checkout = async () => ({ present: true, root: '/co' });
+    const sparse = await statusJson({ checkout, tree: () => 'sparse', npmRegistry: () => 'unreachable' });
+    const sparseVerdicts = (sparse.out['blockers'] as { verdict: string }[]).map(b => b.verdict);
+    expect(sparseVerdicts.indexOf('tree')).toBeGreaterThanOrEqual(0);
+    expect(sparseVerdicts.indexOf('npmRegistry')).toBeGreaterThan(sparseVerdicts.indexOf('tree'));
+    expect(sparse.out['nextStep']).toContain('git sparse-checkout disable');
+    // 'partial' orders the same way — the re-clone fix leads the route fix.
+    const partial = await statusJson({ checkout, tree: () => 'partial', npmRegistry: () => 'unreachable' });
+    const partialVerdicts = (partial.out['blockers'] as { verdict: string }[]).map(b => b.verdict);
+    expect(partialVerdicts.indexOf('tree')).toBeGreaterThanOrEqual(0);
+    expect(partialVerdicts.indexOf('npmRegistry')).toBeGreaterThan(partialVerdicts.indexOf('tree'));
+    expect(partial.out['nextStep']).toContain('git clone https://github.com/ashlrai/phantom.git');
+    // The route fix still leads deps on its own — only the tree leg moved.
+    const routeOnly = await statusJson({ checkout, npmRegistry: () => 'unreachable' });
+    expect(routeOnly.out['nextStep']).toContain('Restore the route to the npm registry');
+  });
+
   it('names the api.github.com route fix in fork-path order', async () => {
     // githubApi is ungated — every status reports it — and 'unreachable'
     // is its only blocking verdict: the route fix slots after git
