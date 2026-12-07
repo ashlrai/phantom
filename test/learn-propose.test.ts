@@ -213,16 +213,39 @@ describe('learn propose: ledger fold and clustering', () => {
       finish('RQ-F4', { exit_code: -9, empty: false, failure_class: 'failed_with_work' }),
       // Clean finishes stay in flight: exit 0, a diff, no failure fields.
       finish('RQ-OK1', { exit_code: 0, empty: false, diff_files: 2, pool_error: null, failure_reason: null }),
-      // A clean no-op empty finish still reads failed-empty as before.
-      finish('RQ-E1', { exit_code: 0, empty: true }),
+      // The producer's no_diff verdict — recorded empty_class, or re-derived
+      // from a clean exit-0 with no pool error on a pre-field row — is the
+      // legitimate no-op classify_empty calls "never a failure": it folds
+      // to nothing rather than minting an empty-theme failure.
+      finish('RQ-N1', { exit_code: 0, empty: true, empty_class: 'no_diff' }),
+      finish('RQ-N2', { exit_code: 0, empty: true }),
+      // An empty finish that cannot prove the no-op — no exit status, a
+      // recorded 'unknown', or a pool error — still reads failed.
+      finish('RQ-E1', { empty: true }),
+      finish('RQ-E2', { exit_code: 0, empty: true, empty_class: 'unknown' }),
+      finish('RQ-E3', { empty: true, pool_error: 'rate-limit' }),
+      // A no_diff label never hides contradictory failure evidence on the row.
+      finish('RQ-E4', { exit_code: 1, empty: true, empty_class: 'no_diff' }),
     ].join('\n')], NOW.getTime(), 7 * DAY);
     expect(jobs.get('RQ-F1')).toMatchObject({ failed: true, merged: false, theme: 'other', engine: 'codex' });
     expect(jobs.get('RQ-F2')).toMatchObject({ failed: true, theme: 'capacity' });
     expect(jobs.get('RQ-F3')).toMatchObject({ failed: true, theme: 'timeout' });
     expect(jobs.get('RQ-F4')).toMatchObject({ failed: true, theme: 'other' });
     expect(jobs.has('RQ-OK1')).toBe(false);
-    // empty:true with a null classified reason stays the empty theme, not a guess.
+    expect(jobs.has('RQ-N1')).toBe(false);
+    expect(jobs.has('RQ-N2')).toBe(false);
+    // An empty finish that cannot prove the no-op stays the empty theme, not a guess.
     expect(jobs.get('RQ-E1')).toMatchObject({ failed: true, theme: 'empty' });
+    expect(jobs.get('RQ-E2')).toMatchObject({ failed: true, theme: 'empty' });
+    expect(jobs.get('RQ-E3')).toMatchObject({ failed: true, theme: 'capacity' });
+    expect(jobs.get('RQ-E4')).toMatchObject({ failed: true, theme: 'empty' });
+    // A proven no-op is not failure evidence: it neither clusters nor
+    // erases an earlier recorded failure for the same job.
+    const resolved = foldOutcomes([[
+      finish('RQ-R1', { exit_code: 1, empty: false, ts: at(2) }),
+      finish('RQ-R1', { exit_code: 0, empty: true, empty_class: 'no_diff', ts: at(1) }),
+    ].join('\n')], NOW.getTime(), 7 * DAY);
+    expect(resolved.get('RQ-R1')).toMatchObject({ failed: true });
     // A later merge is the final state over an earlier finish failure.
     const merged = foldOutcomes([[
       finish('RQ-M1', { exit_code: 1, empty: false }),
