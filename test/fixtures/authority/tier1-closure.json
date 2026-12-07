@@ -1868,6 +1868,8 @@
     "src/core/learn/harness-registry.ts",
     "src/core/learn/harness-types.ts",
     "src/core/learn/playbooks.ts",
+    "src/core/learn/propose-sync.ts",
+    "src/core/learn/propose.ts",
     "src/core/learn/reflect.ts",
     "src/core/learn/retro/extract.ts",
     "src/core/learn/retro/feed.ts",
