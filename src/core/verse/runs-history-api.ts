@@ -3,10 +3,11 @@
  * verse-api.ts through the api-modules.ts contract).
  *
  * The durable fleet-runs series: lane running/target/queued/held, worker and
- * leader counts, paused — one JSONL sample per minute while something was
- * watching (see core/fleet/runs-history.ts). Reading the route is what drives
- * the sampler: each GET first offers `sampleIfDue`, then returns the window.
- * A sampling failure NEVER fails the read — the existing series is served.
+ * leader counts, paused — sampled on read and on the resident daemon's
+ * self-improvement cadence (see core/fleet/runs-history.ts). Reading the
+ * route also offers `sampleIfDue` before returning the window, so console
+ * use densifies the series between cadence passes; a sampling failure NEVER
+ * fails the read — the existing series is served.
  * stallWindows adds observed idle intervals; they do not prove dispatch failure.
  * Continuity is limited to consecutive samples at most 150 seconds apart.
  *

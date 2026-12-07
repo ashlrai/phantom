@@ -259,6 +259,28 @@ and tool arguments and outputs never leave the log — only the name,
 verdict and duration are recorded. First-write-wins dedup on the emitted
 content keeps the fold idempotent. `pr.rated` remains
 manual or producer-less until its own ingest lands.
+unreadable-journal rule apply. `pr.opened` remains unemitted (the jobs
+ledger records no honest opened timestamp) and the `tool.called` kind
+awaits its own ingest; `pr.rated` rows come from the caller-driven
+`phm metrics rate` verb described below.
+the journal's record time; 'no' and 'unknown' emit none, and
+closed-without-merge rows produce no merge row. First-write-wins
+dedup on `(kind, sessionId, repo#number)` and the same fail-closed
+unreadable-journal rule apply. A fourth off-tick job,
+`pr-opened-telemetry-sync` (`src/core/metrics/pr-opened.ts`), fills the
+last producer-less PR kind from both recorded open-evidence channels:
+the jobs ledger's publish/open receipts — the same `openedAt` evidence
+`jobTimelines` derives for the loop-stage gaps, where a pull-URL row
+whose phase is not a resolution and whose event is `publish` or whose
+phase reads OPEN supplies the stamp, earliest per job — and the
+outside-PR journal's gh `createdAt` on merged and closed rows alike.
+Fleet candidates keep the unambiguous single-job claim rule and carry
+only repo/number (diff, CI and deployment evidence is merge-frozen or
+later); outside candidates use the `outside-pr:<repo>#<n>` pseudo-session
+with the journal's recorded agent or 'unknown' and never a model. The
+same first-write-wins dedup and fail-closed rule apply across both
+channels in one pass. `pr.rated` and `tool.called` remain manual or
+producer-less until their own ingest lands.
 
 Consumers fold the same journal into work: `tool.called` rows feed the
 `toolCalledBacklogItems` improvement-backlog fold
@@ -335,6 +357,23 @@ Ships with `localModelRater(complete)` (any injected local endpoint) and a
 The caller injects the client and resolves credentials through Phantom
 Secrets. Phantom ships no key and makes no network call here.
 
+`phm metrics rate [--rate N] [--limit N]` is the shipped caller-driven
+surface (`src/core/metrics/pr-rating.ts`): it reads the `pr.merged` rows
+already in the journal, skips PRs carrying an `llm-judge` rating (a
+`human` rating does not block — the blend averages every recorded
+rating), gates the rest through the deterministic `sampled()` hash,
+fetches each candidate's title and body with one bounded
+`gh pr view --json title,body`, and grades the fetched set through
+`gradeBatch` with `localModelRater` over the model router (auto route,
+bulk task, low difficulty). gh misses, rater failures and `recordEvent`
+refusals are counted and dropped, never fabricated; `--limit` caps gh
+fetches — and therefore model calls — per run. Each accepted rating is
+appended as a `pr.rated` row under the `pr-rating:<repo>#<n>`
+pseudo-session with the rater's id as agent; `model` stays absent
+because `gradeBatch` does not attribute a completion to a rating under
+concurrency. Nothing runs automatically — schedule the verb (or wire a
+later iteration's daemon job) to keep the family fed.
+
 ## 4. Attribution and allocation
 
 `rollup()` aggregates value, tokens, wall time and cost by every attribution
@@ -361,6 +400,14 @@ denominator evidence — sessions that report no tokens have an unmeasured
 value per token, not a zero one, the same unknown-stays-unknown rule
 `valuePerUsd` follows for missing cost; leaderboards sort unmeasured arms
 last. `recommend(taskType, arms)` is a UCB1 bandit: unseen arms are
+`rollup()` aggregates value, tokens, wall time and cost by agent, model and
+strategy (leaderboards sorted by value per 1M tokens), plus per-day
+throughput. When a shipped merge's `repo#number` also carries a recorded
+`pr.opened` stamp, the rollup reports open→merge minutes — per PR on
+`prs[]`, pooled p50 per arm as `openToMergeP50Minutes`, and a rollup-level
+`openToMerge` `{samples, p50Minutes, p90Minutes}` that stays `null` when
+no shipped PR has both stamps; a missing or inverted pair stays unknown,
+never guessed. `recommend(taskType, arms)` is a UCB1 bandit: unseen arms are
 explored first, then the arm with the best normalized value per 1M tokens
 plus its confidence bonus wins; an arm with sessions but unmeasured
 efficiency scores on its exploration bonus alone and the reason says the
@@ -398,5 +445,14 @@ proposals withhold agent identities and measurements from public PR text.
   two lifecycle syncs' publish-receipt and `createdAt` folds;
   `pr.rated`, CI first-pass detail and `gh` coverage
   remain),
+  outside-agent merges via `outside-pr-telemetry-sync`, and PR opens via
+  `pr-opened-telemetry-sync`; `tool.called`, CI first-pass detail and
+  `gh` coverage remain),
   LLM-judge rubric job, DuckDB projection, Verse dashboard, team sharing.
+  lifecycle plus the honest token split via `session-telemetry-sync`,
+  and outside-agent merges via `outside-pr-telemetry-sync`;
+  `pr.opened`, `tool.called`, CI first-pass detail and `gh` coverage
+  remain), the caller-driven `phm metrics rate` grading surface for
+  `pr.rated` (automatic scheduling of it is still open),
+  DuckDB projection, Verse dashboard, team sharing.
 * Phase 3: LP allocator wired into dispatch; per-process A/B experiments.

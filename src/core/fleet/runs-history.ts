@@ -4,9 +4,10 @@
  *
  * The browser keeps a ring buffer that dies on reload; this file is the
  * server-side answer. One sample per line, appended by `sampleIfDue` — which
- * runs ON READ (at most one sample per `minIntervalMs`, default 60 s) — so the
- * series is honest about gaps: it covers the time something was watching,
- * never backfilled.
+ * runs ON READ (at most one sample per `minIntervalMs`, default 60 s) and on
+ * the resident daemon's `runs-history-sample` off-tick job on the
+ * self-improvement cadence — so the series is honest about gaps: it covers
+ * the time the fleet was measured, never backfilled.
  *
  * File: `$ASHLR_HOME/fleet/runs-history.jsonl` (default `~/.ashlr/fleet/`),
  * NEVER inside the runs directory. `ASHLR_RUNS_HISTORY_FILE` overrides with an

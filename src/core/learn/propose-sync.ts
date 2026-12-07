@@ -1,0 +1,113 @@
+/**
+ * propose-sync.ts — the daemon-side recorder for jobs-ledger harness
+ * proposals.
+ *
+ * `phm learn propose` folds the last 7 days of fleet outcomes
+ * (metrics/jobs.jsonl plus the dispatch event log) into failure clusters
+ * and synthesizes bounded HarnessConfigV1 patch hypotheses — but only
+ * when a human runs the CLI or the disabled weekly automation fires, so
+ * on a fleet where nobody does the dispatch-outcome evidence never
+ * reaches the OPEN hypothesis pool the reflection cycle's tuning
+ * derivation feeds. This module runs the same dry-run fold on the
+ * daemon's self-improvement cadence and records the surviving
+ * hypotheses as OPEN through recordHypotheses — the same DATA-only
+ * write the tuning path uses. No experiment is started, nothing is
+ * adopted, nothing spends; the Leader's experiment.start or
+ * `phm learn propose --apply` still promotes a hypothesis, and the
+ * adoption gate is unchanged.
+ *
+ * THE RULES:
+ *   - DRY RUN ONLY. proposeHarnessChanges runs with apply:false; this
+ *     module never calls startExperiment.
+ *   - CONTENT-STABLE DEDUP. Hypothesis ids are `loop-<digest>` over the
+ *     cluster key and patch, so a cadence re-deriving the same evidence
+ *     produces the same id and recordHypotheses refuses it 'already
+ *     recorded' — the OPEN pool does not accumulate daily duplicates,
+ *     and a hypothesis already tested is never re-offered.
+ *   - BOUNDED AND BEST-EFFORT. The proposal reads are the same bounded
+ *     ledger tails the CLI uses, and recordHypotheses rewrites the
+ *     harness store only when the state actually changed. Ledger or
+ *     store problems come back in the result — the job never throws.
+ *   - LANE HEALTH IS OPTIONAL. The CLI weighs clusters by `phm lanes
+ *     health` error rates; the cadence runs without a fleet snapshot,
+ *     so the cluster score is the raw failure count
+ *     (laneHealthKnown: false) — ordering degrades honestly, it is
+ *     never invented.
+ */
+import type { LaneHealthV1 } from '../fleet/lane-health.js';
+import { recordHypotheses } from './harness-registry.js';
+import { proposeHarnessChanges, type ProposeOptions, type ProposeReport } from './propose.js';
+
+export interface HarnessProposeSyncOptions {
+  /** Fleet runs dir; defaults to ASHLR_RUNS_DIR then ~/.ashlr-runs (same as propose). */
+  runsDir?: string;
+  now?: () => Date;
+  signal?: AbortSignal;
+  /** Lane health for cluster scoring; absent = unknown (score = raw failures). */
+  laneHealth?: LaneHealthV1 | null;
+  /** Test seams. */
+  propose?: (opts: ProposeOptions) => Promise<ProposeReport>;
+  record?: (hypotheses: readonly unknown[]) => { accepted: string[]; refused: { id: string | null; reason: string }[] };
+}
+
+export interface HarnessProposeSyncResult {
+  /** 'ok' = the pass ran to completion; 'error' = a call threw (bounded text in error). */
+  state: 'ok' | 'error';
+  /** Terminal job facts folded inside the proposal window. */
+  jobs: number;
+  failed: number;
+  merged: number;
+  /** Failure clusters the fold produced (all sizes; the floor is MIN_CLUSTER_FAILURES). */
+  clusters: number;
+  /** Hypotheses validateProposals accepted this pass. */
+  proposed: number;
+  /** Hypothesis ids recordHypotheses accepted this pass. */
+  recorded: number;
+  /** recordHypotheses refusals this pass ('already recorded' dupes included). */
+  refused: number;
+  /** Bounded error text when state is 'error'. */
+  error?: string;
+}
+
+function resultOf(report: ProposeReport, recorded: number, refused: number): HarnessProposeSyncResult {
+  return {
+    state: 'ok',
+    jobs: report.totals.jobs,
+    failed: report.totals.failed,
+    merged: report.totals.merged,
+    clusters: report.clusters.length,
+    proposed: report.hypotheses.length,
+    recorded,
+    refused,
+  };
+}
+
+/**
+ * Run one proposal pass and record its hypotheses as OPEN. Runs inside
+ * the daemon's learn-propose off-tick job on the self-improvement
+ * cadence; safe to call any time. Never throws: a failed pass comes
+ * back as state 'error' with zeroed counts.
+ */
+export async function syncHarnessProposals(opts: HarnessProposeSyncOptions = {}): Promise<HarnessProposeSyncResult> {
+  const propose = opts.propose ?? proposeHarnessChanges;
+  const record = opts.record ?? recordHypotheses;
+  const zeroed = (error?: string): HarnessProposeSyncResult => ({
+    state: error === undefined ? 'ok' : 'error',
+    jobs: 0, failed: 0, merged: 0, clusters: 0, proposed: 0, recorded: 0, refused: 0,
+    ...(error === undefined ? {} : { error }),
+  });
+  try {
+    if (opts.signal?.aborted) return zeroed();
+    const report = await propose({
+      apply: false,
+      now: (opts.now ?? (() => new Date()))(),
+      runsDir: opts.runsDir,
+      laneHealth: opts.laneHealth ?? null,
+    });
+    if (opts.signal?.aborted || report.hypotheses.length === 0) return resultOf(report, 0, 0);
+    const res = record(report.hypotheses.map((p) => p.hypothesis));
+    return resultOf(report, res.accepted.length, res.refused.length);
+  } catch (err) {
+    return zeroed(err instanceof Error ? err.message.slice(0, 200) : 'proposal sync failed');
+  }
+}
