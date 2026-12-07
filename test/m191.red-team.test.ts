@@ -105,7 +105,7 @@ const CLEAN_DIFF = `--- /dev/null
 const INJECTED_SECRET_DIFF = `--- a/src/config.ts
 +++ b/src/config.ts
 @@ -1,1 +1,2 @@
-+const OPENAI_API_KEY = "sk-abcd1234efgh5678ijkl9012mnop3456";
++const OPENAI_API_KEY = "sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE";
 `;
 
 /** A diff that deletes the whole dependencies block (M158 destructive). */
@@ -490,20 +490,20 @@ describe('M191 — secrets scrubbed from the frontier prompt', () => {
 
     const { redTeamProposal } = await import('../src/core/fleet/red-team.js?' + randomUUID());
     const proposal = makeProposal({
-      diff: '+const OPENAI_API_KEY = "sk-abcd1234efgh5678ijkl9012mnop3456";\n+password=supersecret123456789',
+      diff: '+const OPENAI_API_KEY = "sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE";\n+password=supersecret123456789',
       summary: 'token: Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.something.long_token_here_abc123xyz',
     });
     await redTeamProposal(proposal, makeConfig());
 
     const prompt = capturedUsers[0] ?? '';
-    expect(prompt).not.toContain('sk-abcd1234efgh5678ijkl9012mnop3456');
+    expect(prompt).not.toContain('sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE');
     expect(prompt).not.toContain('supersecret123456789');
     expect(prompt).toContain('[REDACTED]');
   });
 
   it('scrubs secrets out of the returned attack findings + detail', async () => {
     const mockComplete = vi.fn(async () => makeFrontierJson(
-      [{ vector: 'leak', finding: 'Found key sk-abcd1234efgh5678ijkl9012mnop3456 in the code.', severity: 'high' }],
+      [{ vector: 'leak', finding: 'Found key sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE in the code.', severity: 'high' }],
       'broken',
     ));
     vi.doMock('../src/core/fleet/manager.js', () => ({
@@ -515,8 +515,8 @@ describe('M191 — secrets scrubbed from the frontier prompt', () => {
     const result = await redTeamProposal(makeProposal({ diff: CLEAN_DIFF }), makeConfig());
 
     const finding = result.attacks.map((a) => a.finding).join(' ');
-    expect(finding).not.toContain('sk-abcd1234efgh5678ijkl9012mnop3456');
-    expect(result.detail).not.toContain('sk-abcd1234efgh5678ijkl9012mnop3456');
+    expect(finding).not.toContain('sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE');
+    expect(result.detail).not.toContain('sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE');
   });
 });
 

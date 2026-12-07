@@ -596,7 +596,7 @@ describe('fileSink — scrubs secrets before they touch disk', () => {
   });
 
   it('retains redaction state across nonterminal flush and empty lifecycle events', () => {
-    const secret = 'sk-abcdefghijklmnopqrstuvwxyz';
+    const secret = 'sk-FAKEFAKEFAKEFAKEFAKEFAKEFA';
     const sink = fileSink('run-lifecycle-boundary-1');
     sink(makeEvent({ text: secret.slice(0, 3) }));
     flushStreamSink(sink);
@@ -624,7 +624,7 @@ describe('fileSink — scrubs secrets before they touch disk', () => {
   });
 
   it('error drains a split secret safely and closes the sink', () => {
-    const secret = 'sk-abcdefghijklmnopqrstuvwxyz';
+    const secret = 'sk-FAKEFAKEFAKEFAKEFAKEFAKEFA';
     const sink = fileSink('run-lifecycle-error-1');
     sink(makeEvent({ text: secret.slice(0, 8) }));
     sink(makeEvent({ text: secret.slice(8) }));
