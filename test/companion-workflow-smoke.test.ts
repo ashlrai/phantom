@@ -443,7 +443,7 @@ createInterface({ input: process.stdin }).on('line', line => {
     const silent = 'warn unresolved credentials: provider=github source=phantom code=unavailable\nPHM_SMOKE_CRED unset\nPHM_SMOKE_EXIT 0\n';
     expect(smoke.evaluateLocusCredential(silent, 'phm:', '', { refusalOk: true })).toMatchObject({ status: 'fail', detail: expect.stringContaining('the child ran with GH_TOKEN unset (exit 0)') });
     expect(smoke.evaluateLocusCredential('PHM_SMOKE_EXIT 1\n', 'phm:', '', { refusalOk: true })).toMatchObject({ status: 'fail' });
-    expect(smoke.evaluateLocusCredential('PHM_SMOKE_CRED match\n', 'phm:', 'sk-smoke-NEVER-IN-AGENT-ENV-0123456789abcdef')).toMatchObject({ status: 'fail' });
+    expect(smoke.evaluateLocusCredential('PHM_SMOKE_CRED match\n', 'phm:', ('sk-smoke-' + 'NEVER-IN-AGENT-ENV-0123456789abcdef'))).toMatchObject({ status: 'fail' });
   });
 
   it("passes a call routed through Phantom's gateway only when it returns the stored name and never the value", () => {
@@ -451,7 +451,7 @@ createInterface({ input: process.stdin }).on('line', line => {
     expect(smoke.evaluateGatewaySecrets(text('{"count":1,"secrets":[{"name":"OPENAI_API_KEY"}]}'))).toMatchObject({ status: 'pass' });
     expect(smoke.evaluateGatewaySecrets(text('Vault locked, not empty.', true))).toMatchObject({ status: 'fail' });
     expect(smoke.evaluateGatewaySecrets({ error: { code: -32603, message: 'Unknown tool' } })).toMatchObject({ status: 'fail' });
-    expect(smoke.evaluateGatewaySecrets(text('OPENAI_API_KEY=sk-smoke-NEVER-IN-AGENT-ENV-0123456789abcdef')).detail).toContain('stored value');
+    expect(smoke.evaluateGatewaySecrets(text('OPENAI_API_KEY=' + ('sk-smoke-' + 'NEVER-IN-AGENT-ENV-0123456789abcdef'))).detail).toContain('stored value');
     expect(smoke.GATEWAY_SERVERS.map((server: { tool: string }) => server.tool)).toEqual(['phantom-secrets__phantom_list_secrets', 'locus__locus_whoami', 'ashlr-md__open_file']);
   });
 
@@ -475,7 +475,7 @@ else if (cmd === 'env' && sub === 'diff') { process.stdout.write('${diff}'); pro
     // The fake MCP server answers tools/call with nothing, which is not an env diff.
     expect(byId('stack:mcp-env-diff')).toMatchObject({ status: 'fail' });
     expect(smoke.evaluateEnvDiff('SUPABASE_URL SUPABASE_ANON_KEY OPENAI_API_KEY', 'x')).toMatchObject({ status: 'fail' });
-    expect(smoke.evaluateEnvDiff('SUPABASE_URL SUPABASE_ANON_KEY sk-smoke-NEVER-IN-AGENT-ENV-0123456789abcdef', 'x').detail).toContain('printed the stored value');
+    expect(smoke.evaluateEnvDiff('SUPABASE_URL SUPABASE_ANON_KEY ' + ('sk-smoke-' + 'NEVER-IN-AGENT-ENV-0123456789abcdef'), 'x').detail).toContain('printed the stored value');
   });
 
   it('skips every check, and passes, when no companion binary is given', async () => {

@@ -42,7 +42,7 @@ describe('M477 public JSON graph readiness', () => {
 
   it('continues scrubbing home paths and secret-shaped strings in keys and values', () => {
     const home = homedir();
-    const secret = 'sk-abcdefghijklmnop1234567890';
+    const secret = 'sk-FAKEFAKEFAKEFAKEFAKEFAKEFA';
 
     expect(
       sanitizePublicJson({

@@ -9,13 +9,13 @@
  * unreadable queue/status.json throws, and the caller decides how to
  * report the failure.
  */
-import { readdir, readFile, realpath, stat } from 'node:fs/promises';
-import { isAbsolute, join, sep } from 'node:path';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { readTail, runsRoot } from '../metrics/loop-collect.js';
 import { readFleetResourcePlan } from '../usage/resource-live/fleet-plan.js';
 import { readRunsDiskGate } from './disk-gate.js';
 import { diskGuardedJobIds } from './lane-starve.js';
-import { parseReadyMarketRows } from './unfed-market.js';
+import { readPromptTexts } from './prompt-texts.js';
 import {
   currentUnfed, foldClaimOverrides, foldDecisionOutcomes, foldMarketOverrides,
   foldReroutes, foldRouteRejections, foldUnfedHistory, readyHints, type UnfedReport,
@@ -59,46 +59,6 @@ async function listOptional(dir: string): Promise<string[] | null> {
   } catch {
     return null;
   }
-}
-
-/**
- * dispatchd's `_size_hint` prompt-file leg needs each envelope-less row's
- * prompt body: the row's own path when it sits under queue/prompts (the same
- * realpath check dispatchd applies), else the canonical queue/prompts/<job>.md,
- * with the runs-root <job>.prompt serving when the first read comes back
- * empty — dispatchd's `rd(a) or rd(b)` treats a missing or empty file alike.
- * Returns job -> body text ('' when neither file served one, which the market
- * reads as no size declaration — an unbounded hint, exactly like dispatchd's
- * math.inf). Rows whose router-queue.md envelope already proves a size are
- * skipped: the envelope shadows the prompt file in _size_hint too. A
- * published unfed_capacity verdict never consults per-row sizes, so callers
- * skip this read entirely in that case.
- */
-async function readPromptTexts(
-  root: string, ready: string | null, routerQueue: string | null,
-): Promise<Map<string, string>> {
-  const texts = new Map<string, string>();
-  if (ready === null) return texts;
-  const wanted: { job: string; prompt: string }[] = [];
-  const seen = new Set<string>();
-  for (const row of parseReadyMarketRows(ready, routerQueue).rows) {
-    if (row.sizeHint !== null || seen.has(row.id)) continue;
-    seen.add(row.id);
-    wanted.push({ job: row.id, prompt: row.prompt });
-  }
-  if (wanted.length === 0) return texts;
-  const promptsDir = join(root, 'queue', 'prompts');
-  const promptsReal = await realpath(promptsDir).catch(() => promptsDir);
-  await Promise.all(wanted.map(async ({ job, prompt }) => {
-    let primary = join(promptsDir, `${job}.md`);
-    if (isAbsolute(prompt)) {
-      const real = await realpath(prompt).catch(() => prompt);
-      if (real.startsWith(promptsReal + sep)) primary = prompt;
-    }
-    const text = (await readOptional(primary)) || (await readOptional(join(root, `${job}.prompt`)));
-    texts.set(job, text ?? '');
-  }));
-  return texts;
 }
 
 interface UnfedReadOptions {

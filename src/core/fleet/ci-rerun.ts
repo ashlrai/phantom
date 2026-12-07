@@ -230,7 +230,8 @@ export async function runCiRerunMaintenance(opts: CiRerunOptions) {
   const append = (entry: Entry) => {
     mkdirSync(dirname(paths.journalPath), { recursive: true });
     appendFileSync(paths.journalPath, JSON.stringify(entry) + '\n', { mode: 0o600 });
-    const fd = openSync(paths.journalPath, 'r');
+    // A read-only handle cannot be flushed on Windows (EPERM), which drops the rerun.
+    const fd = openSync(paths.journalPath, 'r+');
     try { fsyncSync(fd); } finally { closeSync(fd); }
     journal.push(entry);
   };

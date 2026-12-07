@@ -170,6 +170,29 @@ describe('fleet launchable', () => {
     expect(await cmdFleetLaunchable(['--json'])).toBe(0);
     expect(report().lanes[0]).toMatchObject({ launchable: 2, blocked: {}, openSupply: 0 });
   });
+  it('replays prompt-file size declarations through the market scope gates', async () => {
+    const promptDir = join(root, 'queue', 'prompts');
+    mkdirSync(promptDir, { recursive: true });
+    const promptPath = join(promptDir, 'RQ-A.md');
+    writeFileSync(promptPath, 'RQ-A (P1, pool=codex-local, size<=100): too big for local\n');
+    status({ 'codex-local': { target: 2, running: 0 } });
+    writeFileSync(join(queue, 'slots.json'), '{}');
+    writeFileSync(join(queue, 'ready.tsv'),
+      ['RQ-A', 'repo', 'codex-local', 'mid', promptPath].join('\t'));
+    // The oversize declaration fires the local scope gate exactly like
+    // dispatchd's _size_hint prompt leg — and like `phm fleet unfed` reports.
+    expect(await cmdFleetLaunchable(['--json'])).toBe(1);
+    expect(report().lanes[0]).toMatchObject({
+      lane: 'codex-local', launchable: 0, scored: 1,
+      blocked: { local_scope_unavailable: 1 }, openSupply: 0,
+    });
+    // A small declared size passes the gate and counts as launchable.
+    writeFileSync(promptPath, 'RQ-A (P1, pool=codex-local, size<=40): scoped local work\n');
+    expect(await cmdFleetLaunchable(['--json'])).toBe(1);
+    expect(report().lanes[0]).toMatchObject({
+      lane: 'codex-local', launchable: 1, blocked: {}, openSupply: 0,
+    });
+  });
   it('counts lane-open supply per lane through the market', async () => {
     const prompt = join(root, 'prompt.md');
     writeFileSync(prompt, 'task');
@@ -182,6 +205,10 @@ describe('fleet launchable', () => {
       ['RQ-LOC', 'repo', 'codex-local', 'fast', prompt].join('\t'),
       row('RQ-OPEN', '', prompt),
     ].join('\n'));
+    // codex-local's scope gate reads dispatchd's prompt-file size leg: the
+    // row needs a declared bound under queue/prompts or it reads unbounded.
+    mkdirSync(join(queue, 'prompts'), { recursive: true });
+    writeFileSync(join(queue, 'prompts', 'RQ-LOC.md'), 'RQ-LOC (size<=40): scoped local work\n');
     expect(await cmdFleetLaunchable(['--json'])).toBe(0);
     expect(report()).toMatchObject({ openRows: 1, lanes: [
       { lane: 'claude', free: 2, launchable: 1, scored: 1, blocked: {}, openSupply: 1 },

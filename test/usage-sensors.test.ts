@@ -13,6 +13,7 @@ import {
   SENSOR_TIMESTAMP_BASELINE,
   ACTIVE_USAGE_SENSOR_LANES,
   USAGE_SENSOR_SCHEMA,
+  USAGE_SENSOR_STALE_MS,
   presentUsageSensors,
   readingIsFresh,
   usageSensorReadingSchema,
@@ -112,7 +113,7 @@ describe('official usage fixtures', () => {
     const parsed = parseDevinDailyAcu(daily, fixture('devin-limit.json'), NOW);
     expect(parsed).toMatchObject({
       lane: 'devin', source: 'devin-api-v3-daily', used: 40, limit: 30, unit: 'acu',
-      observedAt: '2026-11-09T12:00:00.000Z', staleAfter: '2026-11-09T12:15:00.000Z',
+      observedAt: '2026-11-09T12:00:00.000Z', staleAfter: new Date(NOW + USAGE_SENSOR_STALE_MS).toISOString(),
     });
     expect(presentUsageSensors([parsed!], NOW).lanes.find(lane => lane.lane === 'devin')!.headroom).toBe(0);
   });
@@ -258,7 +259,8 @@ describe('journal consumers', () => {
     await mkdir(budgets, { recursive: true });
     const log = join(queue, 'usage-readings.log');
     await writeFile(log, JSON.stringify({
-      pool: 'grok-ultra', pctUsed: 10, fetchedAt: '2026-11-09T11:30:00.000Z',
+      pool: 'grok-ultra', pctUsed: 10,
+      fetchedAt: new Date(NOW - USAGE_SENSOR_STALE_MS - 60_000).toISOString(),
     }));
     const snapshot = await getFleetLaneSnapshot({
       queueDir: queue, budgetsDir: budgets, usageLogPaths: [log], now: () => new Date(NOW),
@@ -273,7 +275,8 @@ describe('journal consumers', () => {
     dirs.push(dir);
     await mkdir(join(dir, 'queue'), { recursive: true });
     await writeFile(join(dir, 'queue/usage-readings.log'), JSON.stringify({
-      pool: 'codex-personal', pctUsed: 10, resetAt: '2026-11-16T06:00:00Z', fetchedAt: '2026-11-09T11:30:00.000Z',
+      pool: 'codex-personal', pctUsed: 10, resetAt: '2026-11-16T06:00:00Z',
+      fetchedAt: new Date(NOW - USAGE_SENSOR_STALE_MS - 60_000).toISOString(),
     }));
     const view = await readMissionControl({ runsDir: dir, now: () => NOW });
     expect(view.resources).toEqual([]);
