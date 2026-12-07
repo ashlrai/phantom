@@ -1280,10 +1280,15 @@ export function githubContractSuites(changedPaths, fileExists, scriptDependents 
  * master with no local or hosted verdict. Any change under scripts/ or
  * .github/scripts/, or to a suite file itself, selects every suite present
  * on disk; Merge Gate's fast gate applies the same rule in domainTests.
- * `suites` is the caller's snapshot of the eligible `*.test.mjs` paths
- * that exist on disk.
+ * `SCRIPT_PARSE_SUITE` is the exception: when that file is on disk it is
+ * selected for every diff, so a script that does not parse fails here even
+ * when the diff never touches scripts/. `suites` is the caller's snapshot
+ * of the eligible `*.test.mjs` paths that exist on disk.
  */
 const REPO_NODE_SUITE = /^(?:scripts\/(?:[^/]+\/)*[^/]+|tests\/(?:[^/]+\/)*[^/]+|test\/(?!contracts\/)(?:[^/]+\/)*[^/]+)\.test\.mjs$/;
+
+/** node --check of every tracked scripts/*.js and *.mjs. Keep in step with ci-fast-select. */
+export const SCRIPT_PARSE_SUITE = 'test/scripts-parse-check.test.mjs';
 
 export function repoNodeTestSuites(changedPaths, suites) {
   const changed = new Set(changedPaths.filter(Boolean));
@@ -1291,7 +1296,9 @@ export function repoNodeTestSuites(changedPaths, suites) {
   if (eligible.length === 0) return [];
   const touched = [...changed].some((path) =>
     path.startsWith('scripts/') || path.startsWith('.github/scripts/') || REPO_NODE_SUITE.test(path));
-  return touched ? eligible.sort() : [];
+  const selected = touched ? eligible.sort() : [];
+  if (!eligible.includes(SCRIPT_PARSE_SUITE) || selected.includes(SCRIPT_PARSE_SUITE)) return selected;
+  return [...selected, SCRIPT_PARSE_SUITE].sort();
 }
 
 /** Eligible repo `*.test.mjs` paths present on disk (posix-separated), for repoNodeTestSuites. */

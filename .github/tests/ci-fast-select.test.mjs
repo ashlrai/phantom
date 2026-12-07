@@ -10,6 +10,7 @@ import { clearTimeout, setTimeout } from 'node:timers';
 import { RESOLVER, updateGraph } from '../scripts/ci-dep-graph.mjs';
 import {
   classifyPaths, plan, changedPaths, selectRelated, selectFallback, selectSmoke, loadSmokeSet, masterUnion,
+  SCRIPT_PARSE_TEST,
   TIER1_TESTS, MAX_RELATED_TESTS, FALLBACK_SHARDS, SMOKE_SCHEMA,
 } from '../scripts/ci-fast-select.mjs';
 import { commandsFor, failedTestFiles, settleJobs, shardWorkers } from '../scripts/ci-fast-run.mjs';
@@ -375,6 +376,20 @@ test('script-tree and repo suite edits select every repo node:test suite', (t) =
   for (const path of ['test/contracts/optin.test.mjs', 'contrib/mac/bridge.test.mjs', 'test/unrelated.test.ts']) {
     const r = planned(dir, [path]);
     assert.ok(!r.node.some((p) => repoSuites.includes(p)), `${path} selects no repo suite`);
+  }
+});
+
+test('the scripts parse check is selected on every plan once the suite is tracked', (t) => {
+  const { dir, commit } = repo(t, {
+    'docs/guide.md': '# guide\n',
+    'src/core/a.ts': 'export {}\n',
+    [SCRIPT_PARSE_TEST]: 'test(() => {});\n',
+    ...SMOKE_FILES,
+  });
+  commit('seed');
+  for (const path of ['docs/guide.md', 'src/core/a.ts', 'package.json']) {
+    const selected = plan({ cwd: dir, paths: [path] });
+    assert.ok(selected.node.includes(SCRIPT_PARSE_TEST), path);
   }
 });
 
