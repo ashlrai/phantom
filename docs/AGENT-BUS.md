@@ -1677,7 +1677,7 @@ hold coverage rule and reports incomplete coverage as degraded.
 `phm agents bus work feed [--status <s>] [--job <id>] [--repo <owner/name>]
 [--provider <p>] [--tier <fast|mid|work|frontier>] [--to <label>] [--with <peer>] [--owner <agent>]
 [--exclude-owner <agent>]
-[--channel <name>] [--topic <topic>] [--result <reserved|admitted|complete|failed>] [--id <envelope-id>]
+[--channel <name>] [--topic <topic>] [--result <reserved|admitted|complete|failed>] [--diverged] [--id <envelope-id>]
 [--claims] [--open] [--claimable]
 [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-200>] [--frame <cli>]`
 reads the
@@ -1772,7 +1772,17 @@ and which" is one filtered read and a `complete` result sitting on a
 still-`running` job — the divergence the citation exists to surface —
 answers directly; a job with no retained result never matches, unknown
 stays out of a positive filter, and an unrecognized value is a usage
-error like every other feed filter. `--id` keeps only jobs whose retained
+error like every other feed filter. `--diverged` keeps only jobs whose
+newest retained `work.result` citation reports a terminal outcome
+(`complete`/`failed`) newer than the job's last status move while the
+job still reads open — the `busWorkJobDivergedResult` verdict the
+unified inbox's reconciliation items share — so "which jobs reported
+done but were never reconciled" is one filtered read instead of a
+`--result` page eyeballed against timestamps; it needs no claims join,
+a job whose status already moved past the result, a job with no
+terminal result, and a job whose status and result cite the same
+instant all stay out, and an honest empty page means nothing diverges.
+`--id` keeps only jobs whose retained
 envelope citations include that wire id — the `work.post` announcement,
 the newest `work.status` receipt or the newest `work.result` receipt the
 job's state cites, the same ids the job line prints as `post=`/`status=`/

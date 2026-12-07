@@ -4338,11 +4338,16 @@ answer 503. Its query is the feed CLIs' filter set: `claims=true` adds the
 claims hold join, `open=true`/`claimable=true` imply it like the CLI flags,
 and `status`, `job`, `repo`, `provider`, `tier`, `to`, `with`, `owner`,
 `excludeOwner`, `since`,
-`before`, `contains`, `channel`, `topic`, `result` and `id` narrow the answer through the same
+`before`, `contains`, `channel`, `topic`, `result`, `diverged` and `id`
+narrow the answer through the same
 `projectBusWorkFeedView` the
 CLIs use — jobs answer newest-first, `to`/`owner` resolve through the
 server-side identity registry with exact-label fallback, `with` keeps only
 the two-way exchange the `to` agent and one peer name and requires `to`,
+`diverged=true` keeps only jobs whose newest retained `work.result`
+citation reports a terminal outcome (`complete`/`failed`) newer than the
+job's last status move while the job still reads open — the
+`busWorkJobDivergedResult` verdict, needing no claims join —
 `channel` is the
 strict channel-name grammar prefix-matching `group:<channel>:` on the
 announcement address, `topic` is the same grammar matched as the topic
@@ -4411,6 +4416,7 @@ hold coverage rule and reports incomplete coverage as degraded.
 exported read-only overlap predicate; acquisition and observation now share one
 structural overlap rule. `projectBusWorkFeedView(result, filters?)` applies the
 client-side feed filters (`{status?, jobId?, repo?, provider?, tier?, claimable?, open?,
+diverged?,
 since?, before?, toMatch?, withMatch?, ownerMatch?, excludeOwnerMatch?, contains?, channel?, topic?, result?, id?}`),
 newest-first order and per-job hold regrouping; `repo` is the lowercase
 `owner/name` key `busWorkFeedRepoKey(repo)` normalizes a `--repo` argument to
@@ -4468,7 +4474,14 @@ bare label or a `group:<room>` without a topic never matches. `result` keeps onl
 jobs whose newest retained `work.result` citation carries that outcome —
 one of the `WORK_RESULT_OUTCOMES` codes (`reserved`, `admitted`,
 `complete`, `failed`) — reported evidence that never moved the job's
-status, so a job with no retained result never matches. `sliceBusWorkFeedView(result, limit)` pages an
+status, so a job with no retained result never matches. `diverged` keeps
+only jobs whose newest retained `work.result` citation reports a terminal
+outcome (`complete`/`failed`) NEWER than the job's last status move while
+the job still reads open — the `busWorkJobDivergedResult` verdict the
+unified inbox's reconciliation items share: a result the last status
+already reflects or predates, an in-flight `reserved`/`admitted` outcome
+and a job already terminal never match, the verdict needs no claims join,
+and an honest empty view means nothing diverges. `sliceBusWorkFeedView(result, limit)` pages an
 ok view newest-first to `limit` jobs (1–`BUS_WORK_FEED_LIMIT_MAX`, 200),
 reporting `matched` as the true filtered total before the slice and
 `omitted` as the rest while claims holds regroup under the shown jobs only;
@@ -4486,12 +4499,13 @@ and a paged read's footer adds `matched=N omitted=M` —
 both feed CLIs use them, and both accept `--to <label>`, `--with <peer>`,
 `--owner
 <agent>`, `--job <id>`, `--repo <owner/name>`, `--provider <p>`,
-`--channel <name>`, `--topic <topic>`, `--result <reserved|admitted|complete|failed>`, `--id <envelope-id>`, `--claimable`, `--since <15m|2h|1d|ISO>`, `--before <15m|2h|1d|ISO>`, `--contains <text>` and
+`--channel <name>`, `--topic <topic>`, `--result <reserved|admitted|complete|failed>`, `--diverged`, `--id <envelope-id>`, `--claimable`, `--since <15m|2h|1d|ISO>`, `--before <15m|2h|1d|ISO>`, `--contains <text>` and
 `--limit <1-200>` beside
 `--status`; `--with` requires `--to` — with no addressed agent there is
 no exchange for the peer to pair with, the same rule every bus `--with`
-read enforces — `--claimable`
-implies the claims join, `--since` and `--before` parse through the shared `parseSince`
+read enforces — `--claimable` and `--diverged`
+are flag-style like `--open` — `--claimable`
+implies the claims join while `--diverged` needs none — `--since` and `--before` parse through the shared `parseSince`
 grammar — `since` inclusive, `before` exclusive on `updatedAt` — `--limit` runs `sliceBusWorkFeedView` after the filters (absent,
 the whole filtered view answers), `--id` keeps only jobs whose retained
 envelope citations include that wire id — the `work.post` announcement,
@@ -4502,8 +4516,8 @@ newest `work.status` receipt or newest `work.result` receipt, the same
 overlong values as usage errors.
 `phm fleet work-feed [--claims]
 [--to <label>] [--with <peer>] [--owner <agent>] [--job <id>] [--repo <owner/name>]
-[--provider <p>] [--channel <name>] [--topic <topic>] [--claimable] [--since <15m|2h|1d|ISO>] [--limit <1-200>]` and
-`phm agents bus work feed [--status] [--claims] [--claimable] [--to <label>]
+[--provider <p>] [--channel <name>] [--topic <topic>] [--diverged] [--claimable] [--since <15m|2h|1d|ISO>] [--limit <1-200>]` and
+`phm agents bus work feed [--status] [--claims] [--claimable] [--diverged] [--to <label>]
 [--with <peer>] [--owner <agent>] [--job <id>] [--repo <owner/name>] [--provider <p>]
 [--channel <name>] [--topic <topic>] [--since <15m|2h|1d|ISO>] [--limit <1-200>]` print the same
 projection — hold lines plus a `claims=` footer — and non-ok reads print
