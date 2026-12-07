@@ -59,6 +59,9 @@ The phone shell URL is the gateway's public origin followed by `/verse/m`, serve
 | `/api/verse/sessions` | Session list displays currently open sessions |
 | `/api/verse/control` | Control endpoint returns current gateway settings |
 | `/api/verse/fleet/live` | Fleet live shows currently active fleet members |
+| `/api/verse/fleet/admission` | Fleet admission shows current admission gate status |
+| `/api/verse/fleet/yield` | Fleet yield reports recent merge and job yield by family |
+| `/api/verse/fleet/memory/host-load` | Fleet host load reports current memory and host load headroom |
 | `/api/verse/fleet/grok-ultra` | Fleet grok ultra handles specialized computation queries |
 | `/api/verse/authority` | Authority endpoint returns current permission details |
 | `/api/verse/budget` | Budget status shows remaining token allowance |
