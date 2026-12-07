@@ -150,6 +150,31 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
 }
 
 describe('CI baseline evidence', () => {
+  it.each([
+    ['master', `/actions/runs?head_sha=${master}`],
+    ['PR', '/actions/runs?branch=feature'],
+  ])('withholds %s evidence when run grouping has invalid workflow IDs', async (source, endpoint) => {
+    const { gh } = github({ count: 1, pass: true });
+    for (const workflowId of [undefined, null, 0, -1, '1', 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      const report = await analyzeCiBaseline('owner/repo', async args => {
+        const result = await gh(args);
+        if (!args[1]?.includes(endpoint)) return result;
+        const page = JSON.parse(result.stdout);
+        const run = { ...page.workflow_runs[0], workflow_id: workflowId };
+        page.workflow_runs = [run, { ...run, id: 99, status: 'in_progress' }];
+        page.total_count = page.workflow_runs.length;
+        return { ...result, stdout: JSON.stringify(page) };
+      });
+      if (source === 'master') {
+        expect(report.master.known).toBe(false);
+        expect(report.groups[0]).toMatchObject({ classification: 'unknown', master: 'unknown' });
+      } else {
+        expect(report.master.known).toBe(true);
+        expect(report.freshness[0]?.state).toBe('unknown');
+        expect(report.groups).toEqual([]);
+      }
+    }
+  });
   it('parses desktop project labels and suite paths', () => {
     // vitest.config.web.ts's desktop project prints `|desktop|` labels and
     // `desktop/` paths; they are the same vitest evidence shapes as the
