@@ -692,10 +692,14 @@ describe('phm nodes', () => {
     expect(gh.out.split('\n')[1]).toBe('node-b: ready for work | memory free unknown | disk free unknown | CPU free unknown | lanes gh | gh auth missing | free slots 2 | jobs 0 | open 0');
     vi.restoreAllMocks();
     for (const bad of [['--nope'], ['--can-take'], ['--can-take', 'Bad Lane'], ['--can-take='], ['--can-take==codex'],
-      ['--can-take=codex', '--can-take', 'codex'], ['--json', '--json'], ['--json=x'], ['--discover=x']]) {
+      ['--can-take=codex', '--can-take', 'codex'], ['--json=x'], ['--discover=x']]) {
       expect(await run(bad)).toMatchObject({ code: 2, err: 1 });
       vi.restoreAllMocks();
     }
+    // A refused flag under --json answers with the parseable envelope on stdout.
+    const refused = await run(['--json', '--json']);
+    expect(refused).toMatchObject({ code: 2, err: 0 });
+    expect(JSON.parse(refused.out)).toMatchObject({ schemaVersion: 1, command: 'nodes', error: { code: 'usage' } });
     expect(await run(['--help'])).toMatchObject({ code: 0, err: 0 });
   });
 
