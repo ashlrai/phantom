@@ -254,6 +254,48 @@ describe('learn propose: ledger fold and clustering', () => {
     expect(merged.get('RQ-M1')?.merged).toBe(true);
   });
 
+  it('folds launch_failed give_up receipts as terminal failures and keeps transient launch rows out', () => {
+    const launch = (job: string, fields: Record<string, unknown>, daysAgo = 1) =>
+      JSON.stringify({ event: 'launch_failed', job, lane: 'codex', ts: at(daysAgo), ...fields });
+    const jobs = foldOutcomes([[
+      // Budget spent or permanent: the ready line dropped and no finish or
+      // publish ever follows — the solo job's only terminal record.
+      launch('RQ-L1', { reason: 'provider_unavailable', class: 'permanent', action: 'give_up', attempt: 1, max_attempts: 3 }),
+      // A retryable reason still gives up once the bounded attempt budget is spent.
+      launch('RQ-L2', { reason: 'resource_exhausted', class: 'retryable', action: 'give_up', attempt: 3, max_attempts: 3 }),
+      launch('RQ-L3', { reason: 'launch_timeout', class: 'retryable', action: 'give_up', attempt: 3, max_attempts: 3 }),
+      launch('RQ-L4', { reason: 'local_backend_unavailable', class: 'retryable', action: 'give_up', attempt: 3, max_attempts: 3, lane: 'local' }),
+      launch('RQ-L5', { reason: 'authentication', class: 'permanent', action: 'give_up', attempt: 1, max_attempts: 3 }),
+      // Transient backoff requeues the job — still in flight, never a verdict.
+      launch('RQ-R1', { reason: 'provider_unavailable', class: 'retryable', action: 'retry', attempt: 1, max_attempts: 3, retry_at: 123 }),
+      // A receipt with no action cannot prove the give-up verdict.
+      launch('RQ-R2', { reason: 'provider_unavailable', class: 'retryable', attempt: 1 }),
+      // launch_terminal fires on deferrals, skips and spawn failures beside
+      // the classified receipt — queue machinery, never a verdict.
+      JSON.stringify({ event: 'launch_terminal', job: 'RQ-T1', lane: 'codex', reason: 'launcher-exited', ts: at(1) }),
+      // A merge stamped after the give-up is the job's final state.
+      launch('RQ-M1', { reason: 'provider_unavailable', action: 'give_up', attempt: 3 }, 2),
+      JSON.stringify({ job: 'RQ-M1', lane: 'codex', outcome: 'MERGED', ts: at(1) }),
+      // And a merge is final over a newer give-up receipt.
+      JSON.stringify({ job: 'RQ-M2', lane: 'codex', outcome: 'MERGED', ts: at(3) }),
+      launch('RQ-M2', { reason: 'launch_interrupted', action: 'give_up', attempt: 3 }, 1),
+      // A give_up outside the window stays out.
+      launch('RQ-OLD', { reason: 'provider_unavailable', action: 'give_up', attempt: 3 }, 9),
+    ].join('\n')], NOW.getTime(), 7 * DAY);
+    // The closed launch_precheck reason vocabulary themes capacity causes
+    // onto the patch that weighs them; the rest fall back to the free-text read.
+    expect(jobs.get('RQ-L1')).toMatchObject({ failed: true, merged: false, theme: 'capacity', engine: 'codex', tier: 'unknown' });
+    expect(jobs.get('RQ-L2')).toMatchObject({ failed: true, theme: 'capacity' });
+    expect(jobs.get('RQ-L3')).toMatchObject({ failed: true, theme: 'timeout' });
+    expect(jobs.get('RQ-L4')).toMatchObject({ failed: true, theme: 'capacity', engine: 'local' });
+    expect(jobs.get('RQ-L5')).toMatchObject({ failed: true, theme: 'other' });
+    for (const id of ['RQ-R1', 'RQ-R2', 'RQ-T1', 'RQ-OLD']) {
+      expect(jobs.has(id)).toBe(false);
+    }
+    expect(jobs.get('RQ-M1')?.merged).toBe(true);
+    expect(jobs.get('RQ-M2')?.merged).toBe(true);
+  });
+
   it('folds publish-gate refusals as failures and keeps non-refusal verdicts out', () => {
     const pub = (job: string, cls: string | null, daysAgo = 1, extra: Record<string, unknown> = {}) =>
       JSON.stringify({ event: 'publish', job, lane: 'codex', class: cls, ts: at(daysAgo), ...extra });

@@ -317,6 +317,16 @@ authority surface (`src/core/learn/propose.ts`).
    "never a failure" (the recorded `empty_class` wins, rows predating the
    field re-derive from `exit_code`/`pool_error`, and `error`/`unknown` or
    unproven empties still count).
+   A `launch_failed` receipt whose `action` is `give_up` counts the same
+   way — dispatchd's bounded launch retry budget spent or the failure
+   judged permanent (`launch_precheck.launch_failure`), the ready line
+   dropped and the job's only terminal record when the launcher itself
+   kept dying; `retry` receipts are transient backoff and stay in flight,
+   and `launch_terminal` rows are queue machinery beside the classified
+   receipt, never a verdict. Its `reason` label feeds the theme through
+   the closed launch vocabulary: provider, host and local-backend
+   exhaustion map to `capacity`, `launch_timeout` themes `timeout`, and
+   the rest stay `other`.
    The publish station's recorded verdict joins the same way the outcome
    fold's `publish_class` does: the newest recognized `class` per job wins,
    and a `denied`/`abort_*` refusal — produced work that never became a PR —
@@ -328,8 +338,12 @@ authority surface (`src/core/learn/propose.ts`).
    kill verdicts as timeout failures — the fleet's terminal record for jobs
    the watchdog killed past their lane's runtime limit whose finish rows
    aged out of the retained tail; admission and skip lines
-   (`DONE-NOOP`, `SKIP_*`) and launch-infrastructure deaths (`LAUNCH_GAVE_UP`)
-   stay out. One fact per job: the newest terminal row wins and a merge is
+   (`DONE-NOOP`, `SKIP_*`) and the event log's launch-side markers
+   (`LAUNCH_GAVE_UP`, `LAUNCH_DEFERRED`, `LAUNCH_SKIPPED`,
+   `LAUNCH_INTERRUPTED`, `LAUNCH_FAILED`, `FORK_FAILED`) stay out — a
+   terminal launch death's counted form is the jobs.jsonl `launch_failed`
+   `give_up` receipt described above.
+   One fact per job: the newest terminal row wins and a merge is
    final — unless revert evidence (`reverted:true`, a `reverted_at`/`revertedAt`
    stamp, or a `revert`/`reverted` event or phase name, the vocabulary the sibling
    outcome folds share) is stamped at or after the merge, in which case the

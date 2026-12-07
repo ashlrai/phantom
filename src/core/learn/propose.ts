@@ -2,8 +2,8 @@
  * Harness self-improvement loop v1: `phm learn propose`.
  *
  * Reads the last 7 days of fleet outcomes (metrics/jobs.jsonl — state rows,
- * empty finishes, dispatchd's finish receipts and the publish station's
- * recorded verdicts — and the
+ * empty finishes, dispatchd's finish receipts, launch_failed give_up
+ * verdicts and the publish station's recorded verdicts — and the
  * runs-root dispatch event log's reap-timeout kill verdicts) plus
  * `phm lanes health`, clusters the failures by
  * engine / tier / reason theme, and turns the worst clusters into at most
@@ -256,6 +256,47 @@ function emptyIsFailure(row: Record<string, unknown>): boolean {
 }
 
 /**
+ * The launch_failed give_up verdict — dispatchd's bounded launch retry
+ * budget spent or the failure judged permanent
+ * (launch_precheck.launch_failure's `action`), so the ready line dropped
+ * and the job can never reach a finish or publish: the solo job's only
+ * terminal record when the launcher itself kept dying, the same evidence
+ * router/outcomes.ts joins as failure_class and
+ * routing/outcome-learning.ts counts as a dead launch. `retry` receipts
+ * are transient backoff — the job requeues and stays in flight — and
+ * `launch_terminal` rows fire on deferrals, skips and spawn failures
+ * beside the classified receipt (queue machinery, not a verdict), so
+ * neither joins here. The row's `reason` is the producer's fixed
+ * launch_precheck label vocabulary.
+ */
+function launchGaveUp(row: Record<string, unknown>, event: string): boolean {
+  if (event !== 'launch_failed') return false;
+  const action = row['action'];
+  return typeof action === 'string' && action.trim().toLowerCase() === 'give_up';
+}
+
+/**
+ * The give_up reason's cluster theme. The producer's reason vocabulary is
+ * closed (launch_precheck's _LAUNCH_REASONS plus classify_launch_failure's
+ * fixed labels), so the capacity-exhaustion causes map explicitly onto the
+ * theme whose patch can act on them — provider, host and local-backend
+ * exhaustion is lane-capacity evidence the lambdaPressure routing patch
+ * weighs — while credential (`authentication`), interrupt
+ * (`launch_interrupted`) and script (`launch_script_error`) causes stay
+ * 'other', `launch_timeout` reaches 'timeout' through the free-text read,
+ * and an unrecognized label falls back to it too.
+ */
+const LAUNCH_GAVE_UP_THEMES: Readonly<Record<string, FailureTheme>> = {
+  provider_unavailable: 'capacity',
+  resource_exhausted: 'capacity',
+  local_backend_unavailable: 'capacity',
+};
+
+function launchGaveUpTheme(reason: string): FailureTheme {
+  return LAUNCH_GAVE_UP_THEMES[reason] ?? failureTheme(reason);
+}
+
+/**
  * The publish receipt's recorded verdict class. reap-one.sh's RESULT-line
  * fold emits a closed set — `pr`, `archived`, `empty`, `denied`, `unknown`
  * — plus `abort_<word>` gate refusals (`abort_secret_shape` the
@@ -336,6 +377,16 @@ export function dispatchEventOutcomeRows(text: string | null): string | null {
  * with a diff stays in flight, and so does the legitimate no-op empty the
  * classifier calls "never a failure" — it folds to nothing rather than
  * minting an `empty`-theme failure the prompt overlay cannot fix.
+ * A `launch_failed` receipt whose `action` is `give_up` counts the same
+ * way — the bounded launch retry budget spent or the failure permanent,
+ * the ready line dropped, the job's only terminal record when the
+ * launcher itself kept dying (launchGaveUp). Its `reason` label feeds
+ * the theme through the closed launch_precheck vocabulary
+ * (launchGaveUpTheme): provider, host and local-backend exhaustion map
+ * to `capacity`, `launch_timeout` reaches `timeout`, and the rest stay
+ * `other`. `retry` receipts are transient backoff and `launch_terminal`
+ * rows are queue machinery beside the classified receipt — neither is a
+ * verdict, so neither joins.
  * The publish station's recorded verdict joins the same way the outcome
  * fold's `publish_class` does: every in-window publish receipt contributes
  * its newest recognized `class`, and a `denied`/`abort_*` refusal — produced
@@ -389,7 +440,8 @@ export function foldOutcomes(texts: readonly (string | null)[], now: number, win
         }
       }
       const merged = state === 'MERGED' || event === 'merged';
-      const failed = !merged && (FAILED_STATES.has(state) || FAILED_STATES.has(event.toUpperCase()) || emptyIsFailure(raw) || finishReceiptFailed(raw, event));
+      const gaveUp = launchGaveUp(raw, event);
+      const failed = !merged && (FAILED_STATES.has(state) || FAILED_STATES.has(event.toUpperCase()) || emptyIsFailure(raw) || finishReceiptFailed(raw, event) || gaveUp);
       if (!merged && !failed) continue;
       const prev = jobs.get(id);
       if (prev?.merged || (prev && prev.at > at)) continue;
@@ -406,7 +458,7 @@ export function foldOutcomes(texts: readonly (string | null)[], now: number, win
         at,
         merged,
         failed,
-        theme: failureTheme(reason),
+        theme: gaveUp ? launchGaveUpTheme(reason) : failureTheme(reason),
       });
     }
   }
