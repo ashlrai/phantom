@@ -1,12 +1,12 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { automationTemplate, parseRrule } from '../src/core/automations/index.js';
 import { cmdLearnPropose } from '../src/cli/learn-propose.js';
 import type { HarnessConfigV1 } from '../src/core/learn/harness-types.js';
 import {
-  clusterFailures, foldOutcomes, failureTheme, hypothesisFor, laneEngine, MAX_HYPOTHESES, proposeHarnessChanges, validateProposals,
+  clusterFailures, dispatchEventOutcomeRows, foldOutcomes, failureTheme, hypothesisFor, laneEngine, MAX_HYPOTHESES, proposeHarnessChanges, validateProposals,
 } from '../src/core/learn/propose.js';
 
 // Tier-1 registry modules are not imported here (that would make this suite an owner-lane test); the state file is read directly.
@@ -46,6 +46,43 @@ const REVERT_LEDGER = [
   JSON.stringify({ job: 'ok', lane: 'local', outcome: 'MERGED', ts: at(1), reverted: false }),
   // A bare revert marker with no verdict row invents no job fact.
   JSON.stringify({ job: 'ghost', lane: 'claude', phase: 'publish', ts: at(1), reverted: true }),
+].join('\n');
+
+/**
+ * The runs-root dispatch-events.log's plain-text rows (dispatchd ev()'s
+ * `%F %T KIND payload` local stamps). Only the watchdog's kill verdict is a
+ * terminal job failure; every other shape must stay out of the fold.
+ */
+const EVENT_LOG = [
+  // Kill verdicts — the fleet's terminal record for runtime-limit kills.
+  // Local stamps sit days back so every host zone keeps them inside the window.
+  '2026-11-25 09:00:00 REAP TIMEOUT RQ-T1 lane=codex age=3700s limit=3600s',
+  '2026-11-25 08:00:00 REAP TIMEOUT RQ-T2 lane=claude age=7200s limit=3600s',
+  '2026-11-24 20:00:00 REAP TIMEOUT RQ-T3 lane=? age=4000s limit=3600s',
+  '2026-11-26T07:30:00Z REAP TIMEOUT RQ-T4 lane=grok age=5000s limit=3600s',
+  // The kill's escalation sub-steps are the same decision, not new jobs.
+  '2026-11-27 09:00:05 REAP TIMEOUT RQ-T1 SIGTERM retry',
+  '2026-11-27 09:00:35 REAP TIMEOUT RQ-T1 SIGKILL',
+  '2026-11-27 09:01:05 REAP TIMEOUT RQ-T1 escalation-complete group-gone',
+  '2026-11-27 09:00:10 REAP TIMEOUT RQ-T1 identity-unknown retry',
+  '2026-11-27 09:00:12 REAP TIMEOUT RQ-T5 skip identity-mismatch',
+  // Admission, skip and launch-infrastructure verdicts carry no agent failure.
+  '2026-11-27 07:00:00 DONE-NOOP RQ-N1 [already-merged]',
+  '2026-11-27 07:00:00 SKIPPED_EMPTY RQ-N2',
+  '2026-11-27 07:00:00 SKIP_DONE RQ-N3',
+  '2026-11-27 07:00:00 SKIP_RETIRED RQ-N4',
+  '2026-11-27 07:00:00 SKIP_BATCHED RQ-N5',
+  '2026-11-27 07:00:00 LAUNCH_GAVE_UP RQ-N6 reason=provider_unavailable class=permanent attempts=3',
+  '2026-11-27 07:00:00 LAUNCH RQ-N7 lane=codex',
+  '2026-11-27 07:00:00 REAP RQ-N8 (codex)',
+  '2026-11-27 07:00:00 LANE_HOLD codex reason=pressure',
+  // Contract violations and near-miss kinds never fold.
+  '2026-11-27 07:00:00 REAP TIMEOUT RQ-B1 lane=bad!lane age=1s limit=1s',
+  '2026-11-27 07:00:00 REAP TIMEOUT RQ-B2 lane=codex age=soon limit=1s',
+  '2026-11-27 07:00:00 REAP_TIMEOUT RQ-B3 lane=codex age=1s limit=1s',
+  '2026-11-27 07:00:00 REAP TIMEOUT',
+  'garbage line',
+  '',
 ].join('\n');
 
 /** Four failure clusters plus merges and rows that must be ignored. */
@@ -117,6 +154,50 @@ describe('learn propose: ledger fold and clustering', () => {
     expect(jobs.get('RQ-MEMBER-1')).toMatchObject({ merged: true });
   });
 
+  it('emits one synthetic timeout row per reap-timeout kill verdict and skips every other shape', () => {
+    expect(dispatchEventOutcomeRows(null)).toBeNull();
+    expect(dispatchEventOutcomeRows('')).toBeNull();
+    expect(dispatchEventOutcomeRows('not a log line\n2026-11-27 09:00:00 LAUNCH RQ-X lane=codex')).toBeNull();
+    const rows = (dispatchEventOutcomeRows(EVENT_LOG) ?? '').split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toMatchObject({ job: 'RQ-T1', lane: 'codex', state: 'TIMEOUT', reason: 'reap_timeout' });
+    expect(typeof rows[0]!['ts']).toBe('string');
+  });
+
+  it('folds kill verdicts as timeout failures with lane attribution inside the window', () => {
+    const jobs = foldOutcomes([dispatchEventOutcomeRows(EVENT_LOG)], NOW.getTime(), 7 * DAY);
+    expect(jobs.size).toBe(4);
+    expect(jobs.get('RQ-T1')).toMatchObject({ failed: true, merged: false, theme: 'timeout', engine: 'codex', tier: 'unknown' });
+    expect(jobs.get('RQ-T2')).toMatchObject({ engine: 'claude-cli', theme: 'timeout' });
+    expect(jobs.get('RQ-T3')).toMatchObject({ engine: null });
+    expect(jobs.get('RQ-T4')).toMatchObject({ engine: 'grok-cli' });
+    for (const id of ['RQ-T5', 'RQ-N1', 'RQ-N2', 'RQ-N3', 'RQ-N4', 'RQ-N5', 'RQ-N6', 'RQ-N7', 'RQ-N8', 'RQ-B1', 'RQ-B2', 'RQ-B3']) {
+      expect(jobs.has(id)).toBe(false);
+    }
+  });
+
+  it('keeps kill verdicts inside the same newest-wins and window rules as ledger rows', () => {
+    const kill = (job: string, iso: string) => dispatchEventOutcomeRows(`[${iso}] REAP TIMEOUT ${job} lane=codex age=1s limit=1s`);
+    // A merge stamped after the kill is the job's final state.
+    const merged = foldOutcomes([
+      kill('RQ-M1', '2026-11-25T00:00:00Z'),
+      JSON.stringify({ job: 'RQ-M1', lane: 'codex', outcome: 'MERGED', ts: at(1) }),
+    ], NOW.getTime(), 7 * DAY);
+    expect(merged.get('RQ-M1')?.merged).toBe(true);
+    // A kill stamped after the merge is the newer fact and reads failed.
+    const killed = foldOutcomes([
+      kill('RQ-M2', '2026-11-27T11:00:00Z'),
+      JSON.stringify({ job: 'RQ-M2', lane: 'codex', outcome: 'MERGED', ts: at(2) }),
+    ], NOW.getTime(), 7 * DAY);
+    expect(killed.get('RQ-M2')).toMatchObject({ merged: false, failed: true, theme: 'timeout' });
+    // Kills outside the window — stale or future — never count.
+    const stale = foldOutcomes([
+      kill('RQ-OLD', '2026-10-01T00:00:00Z'),
+      kill('RQ-FUT', '2026-11-28T00:00:00Z'),
+    ], NOW.getTime(), 7 * DAY);
+    expect(stale.size).toBe(0);
+  });
+
   it('clusters by engine / tier / theme, worst first, weighting by lane error rate', () => {
     const jobs = foldOutcomes([LEDGER], NOW.getTime(), 7 * DAY);
     const health = { lanes: [{ lane: 'grok-cli', errorRate: 1 }] } as never;
@@ -149,6 +230,20 @@ describe('learn propose: hypotheses', () => {
   it('counts a merge postdated by revert evidence as failed in the report totals', async () => {
     const report = await proposeHarnessChanges({ now: NOW, jobsText: REVERT_LEDGER, eventsText: null });
     expect(report.totals).toEqual({ jobs: 6, merged: 3, failed: 3 });
+  });
+
+  it('reads the runs-ROOT dispatch-events.log for kill verdicts, never the planner queue log', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'learn-propose-'));
+    try {
+      mkdirSync(join(dir, 'metrics'), { recursive: true });
+      mkdirSync(join(dir, 'queue'), { recursive: true });
+      writeFileSync(join(dir, 'metrics', 'jobs.jsonl'), '');
+      writeFileSync(join(dir, 'dispatch-events.log'), '2026-11-26 09:00:00 REAP TIMEOUT RQ-ROOT lane=codex age=3700s limit=3600s\n');
+      writeFileSync(join(dir, 'queue', 'dispatch-events.log'), '2026-11-26 09:00:00 REAP TIMEOUT RQ-QUEUE lane=codex age=3700s limit=3600s\n');
+      const report = await proposeHarnessChanges({ now: NOW, runsDir: dir });
+      expect(report.totals).toEqual({ jobs: 1, merged: 0, failed: 1 });
+      expect(report.clusters).toEqual([expect.objectContaining({ key: 'codex/unknown/timeout', failures: 1 })]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
   it('refuses invalid patches instead of clamping them', () => {
