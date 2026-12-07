@@ -1071,7 +1071,23 @@ the source, since a throwing read is itself the degraded/unknown evidence
 and `unavailable`/`missing` never apply to a live probe that always
 resolves; deep links `phm fleet channel-health`, `phm channels slack
 status`, `phm imessage doctor`, `phm comms health --json`, `phm comms
-cycle`, `phm channels`) — and PARKED rows in the dispatch ready queue
+cycle`, `phm channels`) — and the `phm channels` overview's own
+failing/unknown verdicts the channel-health source does not already
+itemize (the same `readChannelsOverview` projection `phm channels`,
+`GET /api/channels`, `ashlr_comms_channels` and
+`fleet_channels_overview` serve, so the surfaces can never disagree:
+until now a configured channel that could not carry owner traffic — a
+Telegram credential that is missing, an email-drop config that is
+invalid or paused, a slack/imessage row whose whole health read failed
+— reported `failing`/`unknown` on `phm channels` while this view stayed
+silent; each uncovered failing row lists once as high `channel-blocked`
+and each uncovered unknown row as warn `channel-unknown`, while
+`connected` and `not-set-up` rows never list — setup state is not
+pending work — and a verdict channel-health already itemized never
+lists twice; `since`/`expiresAt` stay null and a throwing overview read
+reports `unavailable`, never an empty channel list passed off as fact;
+deep links the row's channel diagnostic plus `phm channels`, `phm
+channels status --json`) — and PARKED rows in the dispatch ready queue
 (the same `readFleetQueue` `depDetail` projection `phm fleet
 queue-parked`, `phm fleet parked` and the autopilot's `stale-parked-deps`
 gap serve, over `<runsDir>/queue/ready.tsv` plus `metrics/jobs.jsonl`, so
