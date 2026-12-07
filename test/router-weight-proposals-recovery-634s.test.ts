@@ -490,6 +490,10 @@ describe('outcome-quality evidence', () => {
       batch_members_known: 0,
       batch_size_known: 0,
       batch_size_mean: null,
+      market_view_known: 0,
+      market_view: null,
+      experiment_arms_known: 0,
+      experiment_arms: null,
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('evidence ci_first_pass=0.8(10)');
@@ -914,6 +918,102 @@ describe('outcome-quality evidence', () => {
     expect(out).toContain('batch=5(sized:4,size_mean:4)');
   });
 
+  it('folds the market\'s recorded lane view into group evidence with per-signal coverage', async () => {
+    // The newest route_decision's ranking_inputs[lane] is the lane_view()
+    // snapshot choose() sorted the eligible lanes on at decision time —
+    // decision-time market evidence about the executor behind each
+    // outcome's merge verdict. The known cohort's recorded views tally
+    // per signal with their own coverage: a view whose entry parsed
+    // without a figure counts toward market_view_known but no signal
+    // cell, and a job whose decision never named its lane stays
+    // uncounted — coverage, never zero-filled.
+    const fullView = (running: number, target: number, extra: Record<string, unknown>): Record<string, unknown> => ({
+      running, target, empty_rate: 0.2, yield_rate: 0.7, latency_s: 300,
+      cost_class: 'included', posture: 'balanced', ...extra,
+    });
+    const jobs = merged(20);
+    const decisionWithView = (job: string, i: number): object => {
+      // Ten jobs read a half-utilized included lane, eight a saturated
+      // metered one; job 18's entry parsed with only empty_rate; job
+      // 19's decision named beta, never alpha — its market_view stays
+      // null like every other unrecorded signal.
+      const ranking_inputs = i < 10 ? { alpha: fullView(2, 4, {}) }
+        : i < 18 ? { alpha: fullView(4, 4, { empty_rate: 0.4, yield_rate: 0.3, latency_s: 600, cost_class: 'metered', posture: 'preserve' }) }
+        : i === 18 ? { alpha: { empty_rate: 0.5 } }
+        : { beta: fullView(1, 4, {}) };
+      return { ...marketDecision(job, 'code', 1_000 + i), ranking_inputs };
+    };
+    // An unknown-cohort job carrying a recorded view stays out of the
+    // known group's tally like every other evidence signal.
+    writeMarket([
+      ...jobs.map((row, i) => decisionWithView(String((row as { job: string }).job), i)),
+      { ...marketDecision('synthetic-view-unq', 'code', 2_000), ranking_inputs: { alpha: fullView(4, 4, {}) } },
+    ]);
+    writeLedger([...jobs, event('synthetic-view-unq', 'alpha', 'code', 'VERIFIED')]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    const p = report.proposals[0];
+    expect(p).toMatchObject({ work_class: 'code', lane: 'alpha', known_n: 20 });
+    expect(p.evidence.market_view_known).toBe(19);
+    expect(p.evidence.market_view).toEqual({
+      // utilization derives running/max(1,target): 10 jobs at 0.5, 8 at 1.
+      utilization_known: 18, utilization_mean: 0.722222,
+      // empty_rate adds job 18's lone recorded figure: (10*0.2 + 8*0.4 + 0.5)/19.
+      empty_rate_known: 19, empty_rate_mean: 0.3,
+      yield_rate_known: 18, yield_rate_mean: 0.522222,
+      latency_known: 18, latency_s_mean: 433.333333,
+      postures: [{ posture: 'balanced', jobs: 10 }, { posture: 'preserve', jobs: 8 }],
+      cost_classes: [{ cost_class: 'included', jobs: 10 }, { cost_class: 'metered', jobs: 8 }],
+    });
+    // Advisory context only: the held-merge weight math never reads it.
+    expect(p.proposed_weight).toBe(0.6);
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('market_view=19(');
+    expect(out).toContain('postures:balanced:10,preserve:8');
+    expect(out).toContain('cost_classes:included:10,metered:8');
+  });
+
+  it('tallies recorded experiment (ab, arm) labels into per-group composition evidence', async () => {
+    // The router-queue line's ab=/arm= attributes — the TERRA-AB-1
+    // experiment vocabulary dispatchd's metric() stamps on every
+    // jobs.jsonl row — join as o.ab/o.arm. A group's held-merge rate
+    // pooling an experiment's control and treatment arms reads
+    // differently than a single-arm cohort, so the (ab, arm) pair
+    // tallies per cell with the missing half null, most jobs first —
+    // the same honest key foldExperimentArms uses.
+    writeLedger([
+      ...Array.from({ length: 12 }, (_, i) => event(`synthetic-exp-t-${i}`, 'alpha', 'code', 'MERGED', { ab: 'TERRA-AB-1', arm: 'treatment' })),
+      ...Array.from({ length: 8 }, (_, i) => event(`synthetic-exp-c-${i}`, 'alpha', 'code', 'MERGED', { ab: 'TERRA-AB-1', arm: 'control' })),
+      // An arm recorded without its experiment tag keeps its own cell
+      // with ab null; an experiment tag without an arm word likewise.
+      event('synthetic-exp-armonly', 'alpha', 'code', 'MERGED', { arm: 'treatment' }),
+      event('synthetic-exp-abonly', 'alpha', 'code', 'MERGED', { ab: 'TERRA-AB-1' }),
+      // A label outside the bounded job-tag shape never joins — the
+      // outcome fold skips it, so the row's valid arm still tallies
+      // under a null-ab cell rather than recording raw text.
+      event('synthetic-exp-bad', 'alpha', 'code', 'MERGED', { ab: 'bad label!', arm: 'treatment' }),
+      // merged:null outcomes stay out of the known cohort's tally.
+      event('synthetic-exp-unknown', 'alpha', 'code', 'VERIFIED', { ab: 'TERRA-AB-1', arm: 'treatment' }),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    const p = report.proposals[0];
+    expect(p).toMatchObject({ work_class: 'code', lane: 'alpha', known_n: 23 });
+    expect(p.evidence).toMatchObject({
+      experiment_arms_known: 23,
+      experiment_arms: [
+        { ab: 'TERRA-AB-1', arm: 'treatment', jobs: 12 },
+        { ab: 'TERRA-AB-1', arm: 'control', jobs: 8 },
+        { ab: null, arm: 'treatment', jobs: 2 },
+        { ab: 'TERRA-AB-1', arm: null, jobs: 1 },
+      ],
+    });
+    // Advisory context only: the held-merge weight math never reads it.
+    expect(p.proposed_weight).toBe(0.6);
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('experiment_arms=23(TERRA-AB-1/treatment:12,TERRA-AB-1/control:8,-/treatment:2,TERRA-AB-1/-:1)');
+  });
+
   it('keeps unrecorded signals null with zero coverage, never zero', async () => {
     writeLedger(merged(20));
     const { report } = await runJson();
@@ -958,6 +1058,8 @@ describe('outcome-quality evidence', () => {
       tiers_known: 20, tiers: [{ tier: 'work', jobs: 20 }],
       sublanes_known: 0, sublanes: null,
       batch_members_known: 0, batch_size_known: 0, batch_size_mean: null,
+      market_view_known: 0, market_view: null,
+      experiment_arms_known: 0, experiment_arms: null,
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).not.toContain('ci_first_pass=');

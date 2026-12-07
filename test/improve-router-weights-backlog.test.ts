@@ -93,6 +93,9 @@ describe('routerWeightBacklogItems', () => {
       tokens_total: 40000 + i * 100, diff_files: 3, diff_lines: 90, cost_usd: 0.4,
       acus: 1.2, ci_first_pass: i % 5 !== 0, usage_missing: 'devin-sessions-missing',
       repo: 'ashlrai/phantom', sublane: 'fable',
+      // The dispatch-stamped experiment labels ride every row: the
+      // group's arm composition joins the same cohort evidence.
+      ab: 'TERRA-AB-1', arm: i % 2 === 0 ? 'treatment' : 'control',
     });
     const richClosed = (i: number): string => J({
       job: `ev-c-claude-bulk-${i}`, lane: 'claude', model: 'synthetic-model', tier: 'work',
@@ -153,6 +156,7 @@ describe('routerWeightBacklogItems', () => {
       'models=20(synthetic-model:20)', 'tiers=20(work:20)', 'sublanes=20(fable:20)',
       'batch=1(sized:1,size_mean:4)',
       'session_pool=1(lease-expiry:1)',
+      'experiment_arms=20(TERRA-AB-1/control:10,TERRA-AB-1/treatment:10)',
     ]) {
       expect(up!.prompt).toContain(signal);
     }
@@ -263,6 +267,41 @@ describe('routerWeightBacklogItems', () => {
     expect(up!.prompt).toContain('market_preferred=beta:2,codex:1,devin:1');
     expect(up!.prompt).toContain('market_overrides=2(resource_fit:1,unknown_preference:1)');
     expect(up!.prompt).toContain('market_reasons=preferred_lane:3,no_runnable_lane:1');
+  });
+
+  it('quotes the market\'s recorded lane view inside the group evidence', async () => {
+    // The same newest route_decision's ranking_inputs entry for the
+    // lane that ran is decision-time market evidence about the
+    // executor — the prompt quotes the group's recorded views with
+    // their own coverage counts exactly as the report renders them.
+    const rows = mergedRows(20, 'codex', 'judgment');
+    const dir = await runsDir('runs-market-view', rows);
+    const view = (running: number, target: number, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+      running, target, empty_rate: 0.2, yield_rate: 0.7, latency_s: 300,
+      cost_class: 'included', posture: 'balanced', ...extra,
+    });
+    await writeFile(join(dir, 'metrics', 'work-market.jsonl'), [
+      // Ten jobs read a half-utilized included lane, eight a saturated
+      // metered one, two recorded no view for codex — market_view=18.
+      ...rows.map((row, i) => {
+        const job = JSON.parse(row).job as string;
+        const ranking_inputs = i < 10 ? { codex: view(2, 4) }
+          : i < 18 ? { codex: view(4, 4, { empty_rate: 0.4, yield_rate: 0.3, latency_s: 600, cost_class: 'metered', posture: 'preserve' }) }
+          : { claude: view(1, 4) };
+        return J({
+          schema: 'work-market.v1', event: 'route_decision', job,
+          chosen_lane: 'codex', preferred_lane: 'codex', work_class: 'judgment',
+          override: null, rejected_lanes: [], reason_codes: ['preferred_lane'],
+          ranking_inputs, ts: 3_000 + i,
+        });
+      }),
+    ].join('\n') + '\n');
+    const items = await routerWeightBacklogItems(opts(dir));
+    const up = items.find((i) => i.prompt.includes("'judgment'") && i.prompt.includes("'codex'"))!;
+    expect(up).toBeDefined();
+    expect(up!.prompt).toContain('market_view=18(');
+    expect(up!.prompt).toContain('postures:balanced:10,preserve:8');
+    expect(up!.prompt).toContain('cost_classes:included:10,metered:8');
   });
 
   it('names each degraded ledger in the coverage clause and clears it when that ledger reads', async () => {
