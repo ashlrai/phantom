@@ -937,7 +937,14 @@ function traceSourceState(record: TrajectoryRecord): TrajectoryTrace['sourceStat
     : 'incomplete';
 }
 
-function learningEligibilitySourceState(record: TrajectoryRecord): TrajectoryTrace['sourceState'] {
+/**
+ * The learning-eligibility source state summarizeTrajectoryLearning gates
+ * its outcome tallies on, exported so evidence folds outside the status
+ * report (the prompt-arm eval dataset) count exactly the population the
+ * learning metrics do — 'complete' records only, never a degraded or
+ * incomplete join passed off as outcome evidence.
+ */
+export function learningEligibilitySourceState(record: TrajectoryRecord): TrajectoryTrace['sourceState'] {
   if (record.terminalOutcome === 'no-proposal') return traceSourceState(record);
   if (record.terminalCarrierConflict) return 'incomplete';
 
