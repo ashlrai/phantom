@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { repoNodeTestSuites } from '../scripts/verify-changed.mjs';
+import { SCRIPT_PARSE_SUITE, repoNodeTestSuites } from '../scripts/verify-changed.mjs';
 
 // Repo *.test.mjs node:test suites outside the .github/tests stem mapping —
 // scripts/**, tests/** and test/** (test/contracts/ is the opt-in Secrets
@@ -67,6 +67,13 @@ describe('repoNodeTestSuites', () => {
 
   it('dedupes a repeated suite listing', () => {
     expect(repoNodeTestSuites(['scripts/foo.mjs'], [...suites, suites[0]])).toEqual(suites);
+  });
+
+  it('still runs the scripts parse check when the diff never touches scripts', () => {
+    const withParse = [...suites, SCRIPT_PARSE_SUITE];
+    expect(repoNodeTestSuites(['src/core/router/router.ts'], withParse)).toEqual([SCRIPT_PARSE_SUITE]);
+    expect(repoNodeTestSuites(['docs/verify-changed.md'], withParse)).toEqual([SCRIPT_PARSE_SUITE]);
+    expect(repoNodeTestSuites(['scripts/verify-changed.mjs'], withParse)).toEqual([...withParse].sort());
   });
 
   it('selects nothing for a diff outside the script trees and suites', () => {

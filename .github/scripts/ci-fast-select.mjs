@@ -776,7 +776,23 @@ function withSmoke(sel, smoke) {
   return tests;
 }
 
-export function plan({ cwd, paths, graph = null, base = null }) {
+/** node --check of every tracked scripts/*.js and *.mjs. Keep in step with verify-changed. */
+export const SCRIPT_PARSE_TEST = 'test/scripts-parse-check.test.mjs';
+
+// The suite does not import the scripts it checks, so a syntax error fails
+// this node:test with a path and line instead of aborting a sibling that
+// imported the broken file. Present on every plan once the file is tracked.
+export function pinScriptParseCheck(selection, cwd) {
+  let tracked = '';
+  try { tracked = git(cwd, ['ls-files', '--', SCRIPT_PARSE_TEST]).trim(); }
+  catch { return selection; }
+  if (tracked !== SCRIPT_PARSE_TEST) return selection;
+  const node = Array.isArray(selection.node) ? selection.node : [];
+  if (node.includes(SCRIPT_PARSE_TEST)) return selection;
+  return { ...selection, node: [SCRIPT_PARSE_TEST, ...node] };
+}
+
+function planUnpinned({ cwd, paths, graph = null, base = null }) {
   const verdict = classifyPaths(paths);
   if (verdict.mode === 'docs') {
     if (paths.length === 0) return { ...verdict, tests: [], node: [], web: [], shards: [], capped: 0, deferred: [] };
@@ -831,6 +847,10 @@ export function plan({ cwd, paths, graph = null, base = null }) {
   }
   if (nothing) return broaden({ cwd, paths, reason: 'no test maps to the changed paths' });
   return { ...verdict, ...sel, shards: [] };
+}
+
+export function plan(args) {
+  return pinScriptParseCheck(planUnpinned(args), args.cwd);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
