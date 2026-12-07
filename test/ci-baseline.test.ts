@@ -544,6 +544,21 @@ describe('CI baseline evidence', () => {
     expect(suite.groups[0]).toMatchObject({ classification: 'probable-flake', master: 'pass' });
   });
 
+  it.each(['0 tests', '4 tests | 4 skipped', '4 tests | 4 todo', '4 tests | 2 skipped | 2 todo',
+    '4 tests | 3 skipped | 2 todo', '4 tests | 1 skipped | 1 skipped', '4 tests | 1 failed'])(
+    'does not clear a suite-load failure with an unexecuted or invalid module summary: %s',
+    async summary => {
+      const { gh } = github({ count: 1, suite: true, pass: true, filePass: true });
+      const report = await analyzeCiBaseline('owner/repo', async args => {
+        const result = await gh(args);
+        return args[1]?.endsWith('/jobs/10/logs')
+          ? { ...result, stdout: result.stdout.replace('(4 tests)', `(${summary})`) }
+          : result;
+      });
+      expect(report.groups[0]).toMatchObject({ classification: 'unknown', action: 'unknown', master: 'unknown' });
+    },
+  );
+
   it.each(['4 tests | 1 skipped', '4 tests | 1 todo', '0 tests'])(
     'withholds named test pass evidence from a module summary with %s',
     async summary => {

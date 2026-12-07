@@ -1168,6 +1168,8 @@ test pass on master's current run produces
 whose conclusion is `failure` reports that test, including a qualification
 retry-flake verdict from that failed job. Matching text in a successful,
 timed-out, or neutral master job does not corroborate it. A suite-load
+failure is cleared by a module summary only when at least one case ran.
+All-skipped, all-todo, and invalid counts do not prove recovery. A suite-load
 failure for the same file on master leaves a named case unresolved even
 when another master job printed a green module line, and a named case
 failure blocks the green-module summary from proving the other cases in
