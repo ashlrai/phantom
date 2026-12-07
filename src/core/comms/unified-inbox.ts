@@ -2,7 +2,11 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
+<<<<<<< eib
  *   readUnifiedInbox(opts) — aggregates seventy-one local, read-only sources:
+=======
+ *   readUnifiedInbox(opts) — aggregates sixty-four local, read-only sources:
+>>>>>>> master
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -1402,6 +1406,7 @@
  *               unchanged, so the act links inspect (`phm sessions
  *               thread`, `phm job show`) rather than re-issue. Act:
  *               `phm sessions thread <job>`, `phm job show <job>`.
+<<<<<<< eib
  *   orders       Mason's timestamped inbox orders no job serves — the
  *               uncovered half of the `readOrderTrace` fold `phm fleet
  *               orders [--uncovered]` and `phm fleet order-state` share.
@@ -1434,6 +1439,8 @@
  *               orders' jobs — can never change the uncovered verdict.
  *               Act: `phm fleet orders --uncovered`, `phm fleet
  *               order-state`.
+=======
+>>>>>>> master
  *   claim-notices  Slack claim-transition notices the claim-notice pass
  *               still owes or can never deliver — the same
  *               `readClaimNoticeView` projection `ashlr_comms_claim_notices`,
@@ -1978,7 +1985,10 @@ import { forumRoot } from '../fleet/forum/view.js';
 import { readTrailClaims, type TrailClaimsRead, type TrailClaimView } from '../stigmergy.js';
 import { readJobControlLedger } from '../fleet/job-control.js';
 import { JOB_CONTROL_FILE, jobControlRecordLabel, type JobControlLedgerRow } from '../fleet/job-control-types.js';
+<<<<<<< eib
 import { parseOrderAt, readOrderTrace, type OrderTraceV1 } from '../fleet/order-trace.js';
+=======
+>>>>>>> master
 import { journalSchema, orchestrationJournalPath, type OrchestrationJournal } from '../fleet/orchestration-journal.js';
 import { readLedgerFile } from '../router/outcomes.js';
 import { FLEET_NEEDS_YOU_LEDGER_KINDS, FLEET_NEEDS_YOU_LEDGER_WINDOW_MS, needsYouFrom } from '../fleet/fleet-needs-you.js';
@@ -2032,8 +2042,13 @@ export const UNIFIED_INBOX_SOURCES = [
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'devin-consumption', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'queue-defects',
   'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
+<<<<<<< eib
   'job-control', 'orders', 'fleet-live', 'fleet-held', 'main-health', 'autofix-incidents', 'cos-delivery', 'node-pool', 'pins', 'holds', 'work-claims',
   'orchestration', 'bus-mirror'
+=======
+  'job-control', 'fleet-live', 'fleet-held', 'main-health', 'node-pool', 'pins', 'holds',
+  'orchestration',
+>>>>>>> master
 ] as const;
 export type UnifiedInboxSource = (typeof UNIFIED_INBOX_SOURCES)[number];
 export const isUnifiedInboxSource = (value: string): value is UnifiedInboxSource =>
@@ -2078,7 +2093,11 @@ export const UNIFIED_INBOX_KINDS = [
   'parked-dep-waiting', 'parked-dep-stale', 'parked-group', 'queue-defect', 'stuck-fix',
   'stranded-worktree', 'stranded-branch', 'dispatch-stuck',
   'apps-recovery-retrying', 'apps-recovery-silent', 'apps-recovery-failed',
+<<<<<<< eib
   'trail-claim', 'job-control-request', 'order-uncovered',
+=======
+  'trail-claim', 'job-control-request',
+>>>>>>> master
   'owner-hold', 'quarantine', 'revert', 'owner-lane-pr',
   'held-launch', 'idle-lane', 'launched-no-finish', 'finished-no-publish',
   'main-red', 'main-guardian-off', 'main-guardian-stale',
@@ -2886,11 +2905,14 @@ export interface UnifiedInboxOptions {
    * through `readJobControlLedger` — the same fold `phm sessions thread`
    * renders, so the two surfaces can never disagree. */
   readJobControl?: (options: { runsDir?: string; now?: () => number }) => Promise<JobControlSourceRead>;
+<<<<<<< eib
   /** Order-trace seam; default reads `readOrderTrace` — the same
    * MASON-INBOX-orders × prompt-citation fold `phm fleet orders` and
    * `phm fleet order-state` share, so the uncovered verdict can never
    * disagree with those surfaces. */
   readOrders?: typeof readOrderTrace;
+=======
+>>>>>>> master
   /** Fleet-live seam; default reads `listRepoHolds` plus `readLedger`'s
    * needs-you kinds and folds both through `needsYouFrom` — the same fold
    * and stores the Verse fleet-live strip's Needs-you drawer serves, so
@@ -9345,6 +9367,7 @@ async function readJobControlSource(options: { runsDir?: string; now?: () => num
 }
 
 /**
+<<<<<<< eib
  * One uncovered Mason order as an inbox item. The trace order carries no
  * text body — `readOrderTrace` never reads one into the fold — so the
  * title names only the timestamp and channel and the detail adds the
@@ -9425,6 +9448,8 @@ async function orderItems(read: NonNullable<UnifiedInboxOptions['readOrders']>,
 
 
 /**
+=======
+>>>>>>> master
  * Orchestration-journal receipts that can never resolve — the
  * `queue/specialists/orchestration.json` assignment journal
  * `orchestrateFleet` (src/core/fleet/orchestrate.ts) appends on every
@@ -10012,7 +10037,10 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const forum = await forumItems(options.readForumPending ?? readForumPendingSource, now, bus.covered.mentionWakes);
   const trail = trailItems(options.readTrail ?? readTrailClaims, options);
   const jobControl = await jobControlItems(options.readJobControl ?? readJobControlSource, options);
+<<<<<<< eib
   const orders = await orderItems(options.readOrders ?? readOrderTrace, options);
+=======
+>>>>>>> master
   const fleetLive = await fleetLiveItems(options.readFleetLive ?? readFleetLiveSource, options);
   const fleetHeld = await fleetHeldItems(options.readFleetHeld ?? readFleetHeldSource, options);
   const mainHealth = await mainHealthItems(options.readMainHealth ?? readFleetMainHealth, options);
@@ -10084,7 +10112,10 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     forum: forum.report,
     trail: trail.report,
     'job-control': jobControl.report,
+<<<<<<< eib
     orders: orders.report,
+=======
+>>>>>>> master
     'fleet-live': fleetLive.report,
     'fleet-held': fleetHeld.report,
     'main-health': mainHealth.report,
@@ -10097,7 +10128,11 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'bus-mirror': busMirror.report,
     orchestration: orchestration.report,
   };
+<<<<<<< eib
   const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items];
+=======
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...nodePool.items, ...pins.items, ...holds.items, ...orchestration.items];
+>>>>>>> master
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };

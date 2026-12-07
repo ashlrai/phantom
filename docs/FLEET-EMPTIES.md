@@ -169,7 +169,12 @@ frontier: fable, opus, sonnet). `phm pools` and `GET /api/app/pools` list the ca
 `detectModelCap(text)` returns model-specific cap evidence and a valid reset time when present; plan-wide
 limits do not create a model mark. The router accepts `RoutingContext.cappedModels`: a capped Fable
 is excluded from Claude candidates, and the quality frontier route uses Opus with the reason
-"Fable skipped: observed model cap". `phm pools --text` shows the model cap timestamp and the independent
+"Fable skipped: observed model cap". The fleet dispatch path reads the same ledger directly:
+`modelForSelectedEngine` (src/core/run/router.ts) steps a resolved Claude default to the next
+lighter uncapped family (opus → sonnet → haiku — never upgrading spend, never into Fable),
+excludes every capped-family catalog id from learned candidates, and keeps an explicit
+`foundry.models` pin ahead of observed caps; the reason names the skipped families.
+`phm pools --text` shows the model cap timestamp and the independent
 plan percentage, leaving an unmeasured plan reading unknown.
 The self-improvement backlog folds the ledger's degraded records into work (`src/core/improve/model-caps-backlog.ts`):
 an unreadable or off-contract document (which fails cap enforcement open and blocks producer overwrite), a live mark
@@ -178,3 +183,11 @@ lane × tier whose every model is capped each become an item; a missing file is 
 Not wired yet: the dispatcher calling `recordCapFromLog` and `recordModelSuccess` at finish and passing
 active model names to the router at launch (the dispatcher lives outside this repo), and a lane-wide hold
 for limits that name no model; those stay unknown.
+The daemon's `model-cap-sync` off-tick job (`src/core/fleet/model-cap-sync.ts`) now feeds the file on the
+self-improvement cadence: it folds the jobs ledger's current-attempt finishes, reads each job's worker log
+tail through `capFromLog` for model-limit marks and — on an explicit non-empty finish — clears marks for the
+model `.base.meta`'s `SUBLANE`/`MODEL` lines (or the launch row's `sublane`/`model` when meta is gone) prove
+ran. Marks carry the finish row's own timestamp, fold in finish order so a later success ends only older
+marks, and an unreadable caps ledger skips the pass rather than risking dropped marks. Still not wired: the
+dispatcher passing active model names to the router at launch (the dispatcher lives outside this repo) and a
+lane-wide hold for limits that name no model; those stay unknown.

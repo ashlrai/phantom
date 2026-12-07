@@ -30,7 +30,10 @@ import type { StuckJob as DispatchStuckJob } from '../src/core/fleet/stuck-jobs.
 import type { NotRunningRow } from '../src/core/fleet/fleet-held.js';
 import type { FleetMainHealthRepo } from '../src/core/fleet/main-health.js';
 import type { JobControlLedgerRow } from '../src/core/fleet/job-control-types.js';
+<<<<<<< eib
 import type { OrderTraceJob, OrderTraceV1 } from '../src/core/fleet/order-trace.js';
+=======
+>>>>>>> master
 import type { HoldItem, ProposalApprovalItem, Section, StagedPinItem, TeamApprovalItem } from '../src/core/approvals/surface.js';
 import type { SeatHandoff, SeatHandoffNoticeOwed, SeatHandoffNoticesRead, SeatHandoffPlanEntry, SeatHandoffsPlan } from '../src/core/bots/seats.js';
 import type { CommsRequest, CommsRequestsRead } from '../src/core/comms/requests.js';
@@ -10028,6 +10031,7 @@ describe('job-control requests in the unified inbox', () => {
   });
 });
 
+<<<<<<< eib
 describe('orders in the unified inbox', () => {
   const job = (over: Partial<OrderTraceJob> = {}): OrderTraceJob => ({
     id: 'RQ-SERVED', lane: 'codex', state: 'launched', url: null, ...over,
@@ -10150,6 +10154,8 @@ describe('orders in the unified inbox', () => {
   });
 });
 
+=======
+>>>>>>> master
 describe('orchestration journal in the unified inbox', () => {
   type Receipt = OrchestrationJournalRead['receipts'][number];
   const receipt = (over: Partial<Receipt> = {}): Receipt => ({
@@ -10755,6 +10761,7 @@ describe('web-ui inbox model vocabulary parity', () => {
     const view = readUnifiedInboxView(response(items));
     expect(view && !view.unavailable && view.items.map(i => i.id).sort())
       .toEqual(items.map(i => i.id).sort());
+<<<<<<< eib
   });
 });
 describe('readUnifiedInbox cos deliveries', () => {
@@ -11064,5 +11071,7 @@ describe('readUnifiedInbox work claims', () => {
     // The same envelope still lists as claimable bus work — the two
     // sources answer different questions and never dedupe each other.
     expect(inbox.items.some(i => i.source === 'bus' && i.id.includes('env-real'))).toBe(true);
+=======
+>>>>>>> master
   });
 });
