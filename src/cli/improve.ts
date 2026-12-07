@@ -30,7 +30,7 @@ const USAGE = `Usage:
   phm improve promote <id> --repo <dir> [--queue-merge] [--json]
   phm improve lessons [--json]
   phm improve nightly [--json] [--limit <1-200>]
-  phm improve experiment <status|plan|register|advance|activate> [args] [--json]`;
+  phm improve experiment <status|plan|register|advance|activate|assign|stamp> [args] [--json]`;
 
 export async function cmdImprove(argv: string[]): Promise<number> {
   const args = [...argv];
@@ -398,13 +398,16 @@ function nightlyLines(report: NightlyReport): string[] {
 
 // ---------------------------------------------------------------------------
 // phm improve experiment — the improve.experiment.v1 operator surface.
-// Thin dispatch over src/core/improve/experiments.ts and
-// src/core/improve/activation.ts: status/plan/assign are read-only;
-// register journals a proposed record; advance previews a guarded
-// transition by default and writes only with --apply (Stop/Pause freezes
-// exposure-increasing transitions); activate publishes the active-policy
-// pointer for an expanded experiment; assign reports the deterministic
-// arm (and ab=/arm= dispatch labels) a task id draws under live exposure.
+// Thin dispatch over src/core/improve/experiments.ts,
+// src/core/improve/activation.ts and src/core/improve/experiment-stamp.ts:
+// status/plan/assign and stamp's dry run are read-only; register journals a proposed
+// record; advance previews a guarded transition by default and writes only
+// with --apply (Stop/Pause freezes exposure-increasing transitions);
+// activate publishes the active-policy pointer for an expanded experiment;
+// assign reports the deterministic arm (and ab=/arm= dispatch labels) a
+// task id draws under live exposure; stamp resolves arms for queued tasks
+// and stamps the labels onto router-queue.md lines — dry-run by default,
+// --apply rewrites the queue under ready.lock.
 // ---------------------------------------------------------------------------
 
 const EXPERIMENT_USAGE = `Usage:
@@ -413,7 +416,8 @@ const EXPERIMENT_USAGE = `Usage:
   phm improve experiment register <record.json> [--json]
   phm improve experiment advance <id> --event <event.json> [--apply] [--json]
   phm improve experiment activate <id> --actor <who> [--json]
-  phm improve experiment assign <id> (--task <taskId> | --tasks <task-ids.json>) [--json]`;
+  phm improve experiment assign <id> (--task <taskId> | --tasks <task-ids.json>) [--json]
+  phm improve experiment stamp [--apply] [--runs-dir <dir>] [--json]`;
 
 function experimentUsageError(message?: string): number {
   if (message) console.error(message);
@@ -472,6 +476,7 @@ async function experiment(args: string[]): Promise<number> {
     case 'advance': return experimentAdvanceCmd(rest);
     case 'activate': return experimentActivateCmd(rest);
     case 'assign': return experimentAssignCmd(rest);
+    case 'stamp': return experimentStampCmd(rest);
     default: return experimentUsageError(verb ? `unknown experiment verb: ${verb}` : undefined);
   }
 }
@@ -628,4 +633,50 @@ async function experimentAssignCmd(args: string[]): Promise<number> {
   console.log(`${p.experimentId} ${p.state} ${p.kind} candidatePermille=${p.candidatePermille} total=${p.total}`);
   console.log(`  counts candidate=${p.counts.candidate} control=${p.counts.control} none=${p.counts.none} record=${p.recordDigest.slice(0, 12)}`);
   return 0;
+}
+
+/**
+ * Queue arm stamping (src/core/improve/experiment-stamp.ts): the writer
+ * activation.ts names as the remaining consumer — resolves each queued
+ * task's arm for the journal's live-exposure experiments and stamps the
+ * ab=/arm= labels dispatch copies onto jobs.jsonl rows. Read-only plan by
+ * default; --apply rewrites router-queue.md under ready.lock.
+ */
+async function experimentStampCmd(args: string[]): Promise<number> {
+  const json = args.includes('--json');
+  const apply = args.includes('--apply');
+  const bad = rejectUnknownOptions(args, { flags: ['--apply', '--json'], values: ['--runs-dir'] });
+  if (bad) return experimentUsageError(bad.message);
+  const positional = experimentPositionals(args, ['--runs-dir']);
+  const runsDir = experimentFlagValue(args, '--runs-dir');
+  if (positional.length !== 0 || (runsDir !== undefined && runsDir.trim() === '')) {
+    return experimentUsageError('Usage: phm improve experiment stamp [--apply] [--runs-dir <dir>] [--json]');
+  }
+  const { syncExperimentStamps } = await import('../core/improve/experiment-stamp.js');
+  const res = await syncExperimentStamps({ apply, ...(runsDir !== undefined ? { runsDir } : {}) });
+  const degraded = ['unreadable', 'not-file', 'too-large', 'error'].includes(res.queueState) ||
+    ['unreadable', 'not-file', 'error'].includes(res.jobsState);
+  if (json) {
+    console.log(JSON.stringify(res, null, 2));
+    return res.error !== undefined || degraded ? 1 : 0;
+  }
+  const j = res.journalState;
+  console.log(`journal=${j} live=${res.liveExperiments} queue=${res.queueState} jobs=${res.jobsState}${res.jobsTruncated ? ' (truncated)' : ''}`);
+  if (res.plan === null) {
+    if (j === 'missing') console.log('no experiment journal — nothing to allocate');
+    else if (j !== 'read') console.log(`journal ${j} — unverifiable exposure stamps nothing`);
+    else if (res.liveExperiments === 0) console.log('no live exposure — nothing to stamp');
+    else console.log(`queue=${res.queueState} — nothing to stamp`);
+  } else {
+    const c = res.plan.counts;
+    console.log(`  candidates=${c.candidates} stamped=${c.stamped} alreadyLabeled=${c.alreadyLabeled} executed=${c.executed} running=${c.running}${res.plan.editsTruncated ? ' (edit cap reached; rerun to continue)' : ''}`);
+    for (const e of res.plan.experiments) console.log(`  live ${e.id} ${e.state} ${e.kind} candidatePermille=${e.candidatePermille}`);
+    for (const edit of res.plan.edits.slice(0, 20)) {
+      console.log(`  ${edit.status} ${edit.jobId} -> ${edit.experimentId} arm=${edit.arm} bucket=${edit.bucket} (line ${edit.line + 1})`);
+    }
+    if (res.plan.edits.length > 20) console.log(`  … ${res.plan.edits.length - 20} more`);
+    console.log(apply ? `applied=${res.applied} attempts=${res.attempts}` : 'dry run — pass --apply to stamp router-queue.md');
+  }
+  if (res.error !== undefined) console.error(`! ${res.error}`);
+  return res.error !== undefined || degraded ? 1 : 0;
 }

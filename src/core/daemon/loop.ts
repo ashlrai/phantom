@@ -234,6 +234,7 @@ import {
   TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS,
   TICK_PHASE_SCORECARD_SNAPSHOT_MS,
   TICK_PHASE_EVAL_PRS_EXPORT_MS,
+  TICK_PHASE_EXPERIMENT_STAMP_MS,
   TICK_BUDGET_MS,
 } from './tick-phases.js';
 import { launchOffTickJob, cancelOffTickJobs, offTickJobsSnapshot } from './off-tick-jobs.js';
@@ -5028,6 +5029,21 @@ export async function tick(
           await syncJudgePlaybookLessons({ signal });
         }, { deadlineMs: TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       }
+      // Experiment arm stamping: the queue/dispatch writer activation.ts
+      // names as the remaining consumer. For every improve.experiment.v1
+      // record the verified journal holds in live exposure (canary or
+      // expanded — the only states that may carry candidatePermille),
+      // resolve each queued task's arm through experimentArmForTask and
+      // stamp the ab=/arm= labels dispatchd copies onto jobs.jsonl rows —
+      // the completedPerArm evidence expand requires. Jobs partition
+      // deterministically across concurrent live experiments; lines
+      // already labeled or already dispatched are never touched. The
+      // journal is chain-verified first: unverifiable exposure stamps
+      // nothing. Best-effort; launchOffTickJob keeps it single-flight.
+      launchOffTickJob('experiment-stamp', async signal => {
+        const { syncExperimentStamps } = await import('../improve/experiment-stamp.js');
+        await syncExperimentStamps({ signal, apply: true });
+      }, { deadlineMs: TICK_PHASE_EXPERIMENT_STAMP_MS, parentSignal: opts.signal, log: phaseLog });
     } else {
       await runPhase('reflection', TICK_PHASE_REFLECTION_MS, run);
     }

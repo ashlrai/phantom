@@ -315,6 +315,26 @@ and share bars; unqualified or in-flight outcomes never fold, a missing
 or degraded trace source withholds every lesson, and stable lesson text
 lets addDelta's dedupe reinforce a recurring pattern through hits. It is
 best-effort, never throws, and writes only the playbook journal.
+An `experiment-stamp` off-tick job on the same `selfImprove` cadence is
+the queue/dispatch writer `src/core/improve/activation.ts` names as the
+remaining consumer (`src/core/improve/experiment-stamp.ts`): for every
+`improve.experiment.v1` record the digest-chained journal verifies in
+live exposure (canary or expanded — the only states that may carry
+`candidatePermille`), it resolves each queued task's arm through
+`experimentArmForTask` and stamps the `ab=<id> arm=<candidate|control>`
+labels into the job's `router-queue.md` attribute envelope, which
+dispatchd's metric writer copies onto the jobs.jsonl rows the per-arm
+outcome fold tallies into `completedPerArm`. Only READY/CLAIMED lines
+with no `ab=`/`arm=` token and no execution-or-terminal jobs-ledger row
+are stamped — RUNNING lines, already-dispatched jobs and previously
+labeled lines are never touched, and concurrent live experiments share
+the single label slot through a deterministic per-job partition. The
+journal is verified before anything is planned, so corrupt or absent
+exposure stamps nothing; queue rewrites go through the dispatcher's
+`ready.lock` plus a whole-file before-snapshot check. It is best-effort,
+never throws, and writes only `queue/router-queue.md` under the runs
+dir; `phm improve experiment stamp [--apply] [--json]` runs the same
+pass by hand.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;
@@ -408,6 +428,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `eval-prs-export` | 2 min          | `TICK_PHASE_EVAL_PRS_EXPORT_MS`; interval-gated resident off-tick gh → metrics/eval-prs.json feed |
 | `learn-propose`   | 1 min            | `TICK_PHASE_LEARN_PROPOSE_MS`; resident off-tick jobs-ledger → harness-hypothesis feed |
 | `judge-lessons`  | 1 min            | `TICK_PHASE_JUDGE_LESSONS_MS`; resident off-tick judge-trace → ACE judge-playbook lesson feed (acePlaybook only) |
+| `experiment-stamp` | 1 min       | `TICK_PHASE_EXPERIMENT_STAMP_MS`; resident off-tick live-exposure → router-queue.md arm-label writer |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |
 | `capacity`       | 30 s             | `TICK_PHASE_CAPACITY_MS`; internally probed             |
