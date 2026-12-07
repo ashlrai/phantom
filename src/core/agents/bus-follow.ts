@@ -192,7 +192,7 @@ export async function followAgentBus(
     priority: request.priority, kind: request.kind, job: request.job, since: request.since,
     before: request.before, channel: request.channel, topic: request.topic,
     contains: request.contains,
-    before: request.before, channel: request.channel, topic: request.topic, contains: request.contains,
+       
     inReplyTo: request.inReplyTo, id: request.id, bodyKind: request.bodyKind, result: request.result,
   };
   let cursor = request.after ?? 0, delivered = 0, status: AgentBusFollowStatus = 'expired';

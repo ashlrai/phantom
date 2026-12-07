@@ -1778,7 +1778,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         thread: one('--thread'), from: one('--from'), excludeFrom: one('--exclude-from'), with: one('--with'),
         priority: priorityArg(), kind: kindArg(), job: one('--job'), since: sinceArg(), before: beforeArg(),
         channel: one('--channel'), topic: one('--topic'), contains: one('--contains'), inReplyTo, id: one('--id'),
-        channel: one('--channel'), topic: one('--topic'), contains: one('--contains'), inReplyTo: one('--in-reply-to'), id: one('--id'),
+            
         bodyKind: one('--body-kind'), result: resultArg(),
         ...(untilReply ? { untilReply: true } : {}),
       };
@@ -1864,9 +1864,6 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         channel: one('--channel'), topic: one('--topic'), contains: one('--contains'), priority: priorityArg(), before: beforeArg(), id: one('--id'),
         thread: one('--thread'), inReplyTo: one('--in-reply-to'), bodyKind: one('--body-kind'), result: resultArg(),
         referent: referentArg() };
-      const filter = { job: one('--job'), from: one('--from'), excludeFrom: one('--exclude-from'), to: one('--to'),
-        channel: one('--channel'), contains: one('--contains'), priority: priorityArg(), before: beforeArg(), id: one('--id'),
-        thread: one('--thread'), inReplyTo: one('--in-reply-to'), bodyKind: one('--body-kind'), result: resultArg() };
       const since = sinceArg();
       let page: WakePage | AllWakesPage;
       if (p.bools.has('--all')) {

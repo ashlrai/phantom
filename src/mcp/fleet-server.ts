@@ -13,11 +13,7 @@ import { defaultTailnetPeersDeps, readTailnetPeers } from '../core/fleet/tailnet
 import { defaultPoolReachDeps, readPoolReach } from '../core/fleet/pool-reach.js';
 import type { CoordinationClaimsFilters } from '../core/fleet/coordination-claims-view.js';
 import { defaultRuntimeIdentityDeps, readRuntimeIdentity } from '../core/fleet/runtime-identity.js';
-import { readFleetBoard, type FleetBoard } from '../core/fleet/coordination.js';
 
-import { readClaimNoticeView } from '../core/fleet/claim-notice-view.js';
-import { readChannelHealth } from '../core/fleet/channel-health.js';
-import { sanitizeIdentityText } from '../core/fleet/runtime-identity.js';
 import { scrubPrivateText } from '../core/util/scrub.js';
 import { MAX_FLEET_TICKS, MAX_FLEET_BUS_HOPS, readFleetLoop, readFleetStatus, readFleetBusHops,
   parseFleetBusHopsArgs, type FleetBusHopsArgs } from './fleet.js';
@@ -63,7 +59,6 @@ import { parseFleetBusThreadArgs, readFleetBusThread, type FleetBusThreadArgs } 
 import { parseFleetBusStatusArgs, readFleetBusStatus } from './fleet-bus-status.js';
 import { parseFleetBusClaimsArgs, readFleetBusClaims, type FleetBusClaimsArgs } from './fleet-bus-claims.js';
 import { parseFleetCoordinationClaimsArgs, readFleetCoordinationClaims } from './fleet-coordination-claims.js';
-import { type FleetCoordinationClaimsArgs } from './fleet-coordination-claims.js';
 
 import { parseFleetCoordinationReturnsArgs, readFleetCoordinationReturns, type FleetCoordinationReturnsArgs } from './fleet-coordination-returns.js';
 import { parseFleetCoordinationInboxArgs, readFleetCoordinationInbox, type FleetCoordinationInboxArgs } from './fleet-coordination-inbox.js';
@@ -162,7 +157,6 @@ import type { SessionHandoffListFilter } from '../core/agents/session-handoff.js
 import { UNIFIED_INBOX_CONTAINS_MAX, UNIFIED_INBOX_ID_MAX, UNIFIED_INBOX_KINDS, UNIFIED_INBOX_PRIORITIES, UNIFIED_INBOX_SOURCES } from '../core/comms/unified-inbox.js';
 import { BUS_PRIORITIES } from '../core/fleet/bus-envelope.js';
 
-import { type BusPriority } from '../core/fleet/bus-envelope.js';
 import { BUS_PROTOCOL_KINDS } from '../core/fleet/bus-protocol.js';
 import { BUS_THREAD_READ_LIMIT_MAX } from '../core/fleet/bus-thread-context.js';
 import { BUS_READ_CONTAINS_MAX, INBOX_KINDS, WAKE_REFERENT_STATES } from '../core/agents/bus-unified.js';
@@ -222,83 +216,8 @@ import { FLEET_RELEASE_CANDIDATE_REPO_PATTERN, FLEET_RELEASE_CANDIDATE_TAG_PATTE
 
 export const MAX_FLEET_OUTPUT_BYTES = 64 * 1024;
 
-export interface FleetWorkBoardArgs {
-  /** Cap on returned board items, applied newest-first after filtering. */
-  limit: number;
-  /** Exact channel_ref filter; omitted keeps every channel. */
-  thread?: string;
-  /** Classified-state filter; omitted keeps every state. */
-  state?: WorkItemState;
-  /** Epoch-ms floor on the request's recorded receivedAt (inclusive), resolved
-   * from the shared `15m|2h|1d|epoch-ms|ISO` grammar at parse time. */
-  since?: number;
-  /** Epoch-ms ceiling on the request's recorded receivedAt (exclusive),
-   * composing with `since` into one `[since, before)` window. */
-  before?: number;
-  /** Exact retained-envelope id — the same `--id` rule every bus read shares. */
-  id?: string;
-  /** Exact P0..P3 band — the same `--priority` rule every bus read shares. */
-  priority?: BusPriority;
-}
-
-const WORK_BOARD_ARG_KEYS = new Set(['limit', 'thread', 'state', 'since', 'before', 'id', 'priority']);
-
-/** Runtime argument validation: low-level SDK servers never check the
- * tools/list schema, so unknown keys — including any caller `root` —,
- * out-of-range limits, oversized or non-string threads, and since/before
- * values outside the shared time grammar are rejected before the store is
- * touched. The board always reads the server-owned default fleet root. */
-function parseFleetWorkBoardArgs(args: Record<string, unknown>): FleetWorkBoardArgs | null {
-  const limit = args['limit'] ?? WORK_BOARD_DEFAULT_LIMIT, thread = args['thread'], state = args['state'],
-    sinceRaw = args['since'], beforeRaw = args['before'], id = args['id'], priority = args['priority'];
-  if (Object.keys(args).some(key => !WORK_BOARD_ARG_KEYS.has(key)) ||
-    args['limit'] === null || args['thread'] === null || args['state'] === null ||
-    args['since'] === null || args['before'] === null || args['id'] === null || args['priority'] === null ||
-    typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > WORK_BOARD_MAX_LIMIT ||
-    thread !== undefined && (typeof thread !== 'string' || thread.length > 512) ||
-    state !== undefined && (typeof state !== 'string' || !(WORK_ITEM_STATES as readonly string[]).includes(state)) ||
-    sinceRaw !== undefined && typeof sinceRaw !== 'string' ||
-    beforeRaw !== undefined && typeof beforeRaw !== 'string' ||
-    id !== undefined && (typeof id !== 'string' || !/^[\x21-\x7e]{1,128}$/.test(id)) ||
-    priority !== undefined && (typeof priority !== 'string' || !(BUS_PRIORITIES as readonly string[]).includes(priority))) return null;
-  const since = sinceRaw === undefined ? undefined : parseSince(sinceRaw as string);
-  const before = beforeRaw === undefined ? undefined : parseSince(beforeRaw as string);
-  if (since !== undefined && (since === null || !Number.isSafeInteger(since) || since < 0)) return null;
-  if (before !== undefined && (before === null || !Number.isSafeInteger(before) || before < 0)) return null;
-  return { limit, thread: thread as string | undefined, state: state as WorkItemState | undefined,
-    since: since ?? undefined, before: before ?? undefined,
-    id: id as string | undefined, priority: priority as BusPriority | undefined };
-}
-
-/** One bounded board read through the canonical listWorkBoard listing — the
- * same classifier as `ashlr fleet work-board`, never a second one — with the
- * invocation clock stamped as `asOf`. */
-async function readFleetWorkBoard(input: FleetWorkBoardArgs) {
-  const now = Date.now();
-  const board = listWorkBoard({ root: join(ashlrHome(), 'fleet'), now, limit: input.limit, channelRef: input.thread,
-    state: input.state, id: input.id, priority: input.priority,
-    ...(input.since === undefined ? {} : { since: input.since }),
-    ...(input.before === undefined ? {} : { before: input.before }) });
-  return { ...board, asOf: new Date(now).toISOString() };
-}
-
 /** Same bound as the verse comms-status API uses for the bridge health read. */
 const CHANNEL_HEALTH_TIMEOUT_MS = 5_000;
-const SLACK_REPLIES_TIMEOUT_MS = 5_000;
-
-/** The whole-board read `phm fleet coordination board` serves: every live
- * claim, message and proposal plus the expired-claims count, stamped with the
- * invocation clock. `reap: false` keeps the read from appending an expiry row;
- * a throwing read degrades to the same unknown board `readFleetBoard` itself
- * reports — unknown stays unknown, never an invented board. */
-function readFleetCoordinationBoard() {
-  const now = Date.now();
-  let board: FleetBoard | null;
-  try { board = readFleetBoard({ now, reap: false }); } catch { board = null; }
-  const safe: FleetBoard = board ?? { schema: 'fleet.coordination.v1', state: 'unknown',
-    claims: [], messages: [], proposals: [], expiredClaims: null };
-  return { v: 1, source: 'coordination-ledger', asOf: new Date(now).toISOString(), ...safe };
-}
 
 /** Runtime identity: host, installed version and fleet-state freshness, sanitized by the reader. */
 async function readFleetRuntimeIdentity() {
@@ -334,36 +253,6 @@ const readFleetTailnetPeers = (read: () => Promise<unknown> = async () => readTa
 /** Pool reachability join (reader never throws; deps are fixed, no caller input). */
 const readFleetPoolReach = (read: () => Promise<unknown> = async () => readPoolReach(defaultPoolReachDeps()), timeoutMs?: number) =>
   readBounded(read, 'pool-reach', timeoutMs);
-
-/** Slack reply binding: the `replies` section of the offline bridge status plus its `at`. */
-async function readSlackRepliesEvidence() {
-  const status = buildSlackBridgeStatus();
-  const { state, answered, unanswered, oldestUnansweredAt, uncertainSends, unverified, uncertainRequests, rejected, futureDated, unansweredSample, busFailed, busFailedSample, sendsSkipped } = status.replies;
-  return { asOf: status.at, state, answered, unanswered, oldestUnansweredAt, uncertainSends, unverified, uncertainRequests, rejected, futureDated, unansweredSample, busFailed, busFailedSample,
-    ...(status.journal.projectionOmitted === true ? { journalProjectionOmitted: true } : {}),
-    ...(sendsSkipped !== undefined ? { sendsSkipped } : {}) };
-}
-
-/** Bounded Slack-replies read. A throw or timeout is reported as status
- * 'unknown' with a short code — never an invented answered/unanswered count. */
-async function readFleetSlackReplies(
-  read: () => Promise<unknown> = readSlackRepliesEvidence,
-  timeoutMs = SLACK_REPLIES_TIMEOUT_MS,
-): Promise<unknown> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      read(),
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
-      }),
-    ]);
-  } catch (error) {
-    return { status: 'unknown', reason: error instanceof Error && error.message === 'timeout' ? 'slack-replies-timeout' : 'slack-replies-unavailable' };
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
 
 export interface FleetReaders {
   stagingScanner?: StagingScanner;
