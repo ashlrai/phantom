@@ -4909,7 +4909,14 @@ filtered read is a view of the page rather than a subscription. An ok page
 reports `admitted`, the admitted page's own size before the filters narrowed
 `messages`, so a filtered read answers "N admitted, M shown" instead of an
 empty-looking page; the count is page-scoped, never the whole-store total this
-paged read does not scan. Every result also reports its proof coverage:
+paged read does not scan — `peers read --matched` adds the session's true
+filtered total (`countPeerInboxMatches` walks every live retained receipt after
+the page's cursor under the identical admission proofs and query filters, the
+same count `comms bus read --matched` reports scoped to this session's
+admission), a pure addition that reports `null` when the count cannot be proven
+(an unreadable ledger or dispatch journal leaves part of the admission proof
+unprovable) and never an invented 0; every other `agentnet` verb refuses the
+flag. Every result also reports its proof coverage:
 `workResults` the dispatch journal's `missing|available|unavailable` state —
 an unreadable journal degrades coverage but the ledger-admitted page still
 serves — and `coordination` the private `agentnet/coordination.json` admission
