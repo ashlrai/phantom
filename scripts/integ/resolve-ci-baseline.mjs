@@ -401,10 +401,13 @@ function unionDispatch(result, base, theirs, added) {
   const have = new Set(dispatchCalls(result).map(c => c.name));
   const baseNames = new Set(dispatchCalls(base).map(c => c.name));
   const calls = dispatchCalls(theirs);
+  const host = declarations(theirs).find(decl => decl.names.includes('parseBaselineFailures'));
   for (let i = 0; i < calls.length; i++) {
     const call = calls[i];
-    if (have.has(call.name) || baseNames.has(call.name)) continue;
+    if (call.name === 'parseBaselineFailures' || have.has(call.name) || baseNames.has(call.name)) continue;
+    if (!host || call.from < host.from || call.to > host.to) continue;
     const text = callEntryText(theirs, calls, i);
+    if (!text.includes('result.push')) continue;
     const current = dispatchCalls(result);
     const currentNames = new Set(current.map(c => c.name));
     let anchor = null;
