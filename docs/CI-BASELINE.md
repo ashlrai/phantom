@@ -1395,3 +1395,8 @@ maintenance time, per-repository counts (including `recurringFlakes` detected,
 and queue-blocked reason;
 `phm daemon status --json` exposes it as `ciReruns` (null before the first run).
 Cancellation stops further GitHub calls and records status `aborted`.
+
+Master pass evidence is also withheld when a
+checkout-verified master job fails without a parseable failure identity.
+
+Parsed failures from other master jobs remain available.
