@@ -370,6 +370,11 @@ Exports:
   a receipts file that is not the plain object `saveReceipts` writes, or any
   file the shared safe-read refuses, is `{status:'unavailable'}` — never an
   empty debt passed off as fact. Read-only: no locks, no writes.
+- `readSeatRoster(opts?: SeatOptions): Promise<BotSeat[]>` is the raw
+  configured-roster read `sendSeatMessage` resolves both ends against —
+  the same seats.json parse, returning the configured seats rather than
+  the projected seat views `readBotSeats` computes. Read-only: no locks,
+  no writes.
 - `sendSeatMessage({from, to, text, kind?, thread?, refs?, replyTo?}, opts?)`
   delegates configured participants to unified bus DMs under the seat's fleet
   root and clock, or owner notices; `from`/`to` accept a seat id or

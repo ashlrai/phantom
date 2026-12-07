@@ -4388,6 +4388,37 @@ authority, executes nothing, and a wake is a hint to read the inbox,
 never a command — the receiver still acts only through its own
 sanctioned verbs.
 
+`ashlr_agent_bus_seat_message` (the native `phm mcp` gateway,
+append-class) is the seat counterpart the conversational sends leave
+open: `phm bots message` — `sendSeatMessage`, the seat-to-seat bus DM
+and seat-to-owner thread notice — had no MCP surface, so an
+MCP-connected agent could read the roster
+(`ashlr_agent_bus_bot_seats`), the handoff plan
+(`ashlr_agent_bus_seat_handoffs`) and every bus slice but had to shell
+out to `phm` to speak AS a configured seat. `from`/`to`/`text` are
+required and take the CLI's exact resolution — a seat id or
+participantId on either end (a participantId wins over a seat id), with
+`to: "owner"` posting an owner-thread notice instead of a bus DM — and
+`kind`/`thread`/`refs`/`replyTo` carry the same v2 note fields
+`agents bus dm` exposes on the seat-to-seat leg, refused on owner
+notices which have no bus body. Every seat, fleet, runs and owner root
+stays server-owned — every `SeatOptions` key and caller path is refused
+before the roster read — the tool is refused under KILL before its
+handler runs, and the result is the `agent-bus.seat-message.v1`
+receipt: `posted`/`duplicate` on the bus and
+`accepted`/`duplicate`/`sent` on the owner thread are clean, every
+refused or failed status carries an `error` field, and thrown domain
+verdicts map onto the same honest statuses — secret-shaped text is
+`refused`, an unresolvable seat end is
+`unknown-sender`/`unknown-recipient`, note fields on an owner notice are
+`invalid`, an unreadable roster is `unavailable`. Seat labels are
+routing names resolved against the configured roster, never
+authenticated identities; a seat message grants no claim, release,
+dispatch or execution authority, and a seat-to-seat send still needs
+both participantIds registered as bus identities — the same
+unknown-sender/unknown-recipient verdicts `ashlr_agent_bus_send`'s dm
+reports.
+
 `ashlr_agent_bus_work_feed` (the native `phm mcp` gateway, read) is the
 fleet-wide work-feed read the claim, digest and write tools leave open:
 `ashlr_agent_bus_work` answers "what is pending for me" and

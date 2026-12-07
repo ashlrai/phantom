@@ -636,6 +636,7 @@
     "src/core/agents/bus-page-mcp.ts",
     "src/core/agents/bus-presence-mcp.ts",
     "src/core/agents/bus-seat-handoffs-mcp.ts",
+    "src/core/agents/bus-seat-message-mcp.ts",
     "src/core/agents/bus-send-mcp.ts",
     "src/core/agents/bus-show-mcp.ts",
     "src/core/agents/bus-status-channels.ts",

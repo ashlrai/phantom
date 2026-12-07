@@ -306,6 +306,19 @@ refusal contract `agents bus dm` keeps; only `posted`, `duplicate`,
 `accepted` or `sent` results exit 0. Provider adapter messaging
 is separate.
 
+The same send reaches MCP-connected agents as `ashlr_agent_bus_seat_message`
+on the native `phm mcp` gateway — the one shared adapter in
+`src/core/agents/bus-seat-message-mcp.ts` takes the CLI's exact flag set
+(`from`, `to`, `text`, plus the seat-to-seat `kind`/`thread`/`refs`/
+`replyTo` note fields), resolves every seat, fleet, runs and owner root
+server-side, refuses every `SeatOptions` key and caller path before the
+roster read, and keeps the same honest statuses — `posted`/`duplicate`
+on the bus and `accepted`/`duplicate`/`sent` on the owner thread clean,
+every refusal carrying an `error`. Seat labels stay routing names, never
+authenticated identities, and a seat-to-seat send still needs both
+participantIds registered as bus identities — the same
+unknown-sender/unknown-recipient verdicts `ashlr_agent_bus_send` reports.
+
 The console's `/bots` Seats section reads `GET /api/bots/seats`: display name,
 kind/provider, state, admission, quota evidence, current claims/jobs and recent
 handoffs. Unknown readings have no numeric meter. There is no web apply route.
