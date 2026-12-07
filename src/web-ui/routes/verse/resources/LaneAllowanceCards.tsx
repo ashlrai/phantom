@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { LaneAllowanceRow, LaneAllowanceSnapshot } from '../../../../core/usage/lane-allowance.js';
-import { RESOURCE_LIVE_STALE_MS } from '../../../../core/usage/resource-live/types.js';
+import { LANE_ALLOWANCE_STALE_MS } from '../../../../core/usage/resource-live/types.js';
 import { BrandMark } from '../../../components/primitives/BrandMark.js';
 import { WindowBar, WindowBarSwatch } from '../../../components/primitives/WindowBar.js';
 import { apiGet } from '../../../data/client.js';
@@ -61,7 +61,7 @@ export function LaneAllowanceCard({ row, now }: { row: LaneAllowanceRow; now: nu
   const expired = preview && (preview.expired || now >= Date.parse(preview.expiresAt));
   const previewAt = preview?.evidence ? Date.parse(preview.evidence.observedAt) : NaN;
   const free = !invalid && preview?.free === true && !expired && Number.isFinite(Date.parse(preview.expiresAt))
-    && preview.evidence?.accountId && preview.evidence.model && previewAt <= now && now - previewAt <= RESOURCE_LIVE_STALE_MS;
+    && preview.evidence?.accountId && preview.evidence.model && previewAt <= now && now - previewAt <= LANE_ALLOWANCE_STALE_MS;
   const displayRow = { ...row, posture: hasUsage && !stale ? row.posture : 'unknown' as const };
   const cost = !invalid && (hasUsage || free) ? row.costClass : 'unknown';
   const reason = invalid ? 'invalid-future' : row.reason ?? (row.postureReason === 'posture-unmeasured' ? row.postureReason : null);

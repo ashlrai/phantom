@@ -10,6 +10,7 @@ import { parseAdmissionCtl, type LoadAdmission } from '../core/fleet/load-owners
 import { queueStatusFailureMessage, readQueueStatusDocument, type QueueStatusFailure } from '../core/fleet/queue-status-read.js';
 import { readJobsTail } from '../core/fleet/report-ledger.js';
 import { settleAdvice } from '../core/fleet/settle-advice.js';
+import { summarizeAdmission } from '../core/fleet/admission-summary.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 /** A lane parked by a fleet-wide block is red once it has this many jobs queued. */
@@ -45,6 +46,7 @@ export interface FleetAdmissionLane {
 
 export interface FleetAdmissionReport {
   observed?: NonNullable<ReturnType<typeof observedAdmission>>;
+  admission?: ReturnType<typeof summarizeAdmission>;
   schema: typeof FLEET_ADMISSION_SCHEMA;
   readOnly: true;
   status: FleetAdmissionStatus;
@@ -58,7 +60,7 @@ export type FleetAdmissionReader = (path: string) => Promise<string>;
 
 const USAGE = `Usage: ashlr fleet admission [--json] [--details]
 Read why starts are waiting in one line. ASHLR_ADMISSION_CTL_PATH overrides the file.
---details shows the global cap, observed launches and why each lane is waiting. Read-only.
+--details shows the global cap, observed launches, launch pace and why each lane is waiting. Read-only.
 Default exits: 0 open, 1 blocked or settling, 2 unknown. --json includes the pacing cap and countdown.
 Details show the launch guard's settle seconds, host load and owned load separately.
 Load-only settle advice uses the last 24 hours of metrics/fleet-controller.jsonl; incomplete history stays unknown. No limits or settings change.
@@ -180,6 +182,7 @@ function formatFleetAdmission(report: FleetAdmissionReport): string {
   const guard = report.launchGuard, advice = report.settleAdvice;
   const lines = [
     `Admission: ${report.status}`,
+    ...(report.admission ? [report.admission.answer] : []),
     `Global cap ${global.cap}, running ${global.running} (${global.at_cap ? 'at the cap' : 'under the cap'})${global.non_cap_closed ? ', admission closed' : ''}, load ${global.load1}, admit reason: ${global.admit_reason ?? 'none'}`,
     `Launch guard: ${guard.state}; reason: ${guard.why ?? 'unknown'}; settle: ${guard.settleSeconds ?? 'unknown'} seconds; host load: ${guard.load1 ?? 'unknown'}; owned load: ${guard.ownedLoad1 ?? 'unknown'}.`,
     `Suggested settle: ${advice.recommendedSeconds ?? 'unknown'} seconds (${advice.hoursCovered}/24 hours observed). ${advice.reason} No settings changed.`,
@@ -239,6 +242,11 @@ export async function cmdFleetAdmission(
     const details = explainFleetAdmission(statusDoc.status, guard, history, now);
     const observed = observedAdmission(log, now);
     if (observed !== null) details.observed = observed;
+    if (log !== null) {
+      const targets = Object.fromEntries(details.lanes.map(lane => [lane.lane, { target: lane.target }]));
+      const admission = summarizeAdmission(guard, log, now, targets);
+      if (admission.ticks !== null) details.admission = admission;
+    }
     const report = sanitizePublicJson(details) as FleetAdmissionReport;
     console.log(args.includes('--json') ? JSON.stringify(report) : formatFleetAdmission(report));
     return report.status === 'red' ? 1 : 0;

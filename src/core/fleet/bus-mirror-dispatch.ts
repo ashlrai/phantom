@@ -10,7 +10,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { readFleetBusFeed, type BusFeedEvent } from './bus-feed.js';
+import { readFleetBusFeed, type BusFeedEvent, type BusFeedEventKind } from './bus-feed.js';
 import { appendBusInbox, inspectBusInbox, type BusInboxInspection, type BusInboxOptions, type BusInboxPost } from './bus-inbox.js';
 import { CHANNEL_BUS_TTL_MS } from './channel-bus-publish.js';
 import type { BusEnvelope } from './bus-envelope.js';
@@ -193,6 +193,215 @@ export async function mirrorDispatchToBus(deps: MirrorDispatchDeps = {}): Promis
     }
   } catch { result.reason = 'unavailable'; }
   return result;
+}
+
+// ---------------------------------------------------------------------------
+// The durable lag read — what a mirror that is not running leaves behind.
+// ---------------------------------------------------------------------------
+
+/** Age bound past which a pending event counts as stalled: the mirror's own
+ * 30s tick plus generous scheduling slack — anything older means passes are
+ * not completing, not that one is mid-flight. */
+export const BUS_MIRROR_LAG_STALE_MS = 5 * 60_000;
+/** Job tokens a lag verdict cites stay bounded like every other detail list. */
+const BUS_MIRROR_LAG_JOBS_MAX = 16;
+
+export type BusMirrorCursorState = 'present' | 'missing' | 'unreadable';
+
+export interface BusMirrorLagNewest {
+  kind: BusFeedEventKind;
+  /** ISO instant the event's timestamp proves; null when it does not parse. */
+  at: string | null;
+  text: string;
+}
+
+/**
+ * One feed page as the lag read consumes it — `FleetBusFeedV1` satisfies
+ * this structurally. Widened past `BusMirrorFeedPage` so the events source
+ * state and coverage fields reach the verdict; a reader that omits them
+ * simply cannot prove 'missing' or degraded coverage, and the read's own
+ * fields stay null rather than inventing a clear bill.
+ */
+export interface BusMirrorLagFeed {
+  events: BusFeedEvent[];
+  sources?: { events?: 'healthy' | 'missing' | 'degraded' };
+  eventsOmitted?: number | null;
+  eventsWindowed?: boolean | null;
+}
+
+export interface BusMirrorLagOptions {
+  /** Runs root the feed's events file and the cursor's `queue/` dir resolve
+   *  under; default `ASHLR_RUNS_DIR` ?? `~/.ashlr-runs` — the same resolution
+   *  the mirror's own `runsDir()` applies to its cursor file. */
+  runsDir?: string;
+  /** Cursor file override — the same seam `MirrorDispatchDeps.cursorFile`
+   *  gives the pass. */
+  cursorFile?: string;
+  /** Feed override — receives `{runsDir, limit}`; the default is
+   *  `readFleetBusFeed` at the mirror's widest page, the same page the pass
+   *  ends on after its limit-cut re-read. */
+  readFeed?: (opts: { runsDir: string; limit: number }) => Promise<BusMirrorLagFeed>;
+  /** Stale-age bound in ms; default `BUS_MIRROR_LAG_STALE_MS`. */
+  staleMs?: number;
+  now?: () => number;
+}
+
+export type BusMirrorLagRead =
+  | {
+      status: 'ok';
+      /** Feed events the cursor has not covered inside the scanned window —
+       *  exactly the set the mirror's next pass would process, counted with
+       *  the pass's own sort-and-skip rule. When `omitted` or `windowed`
+       *  report hidden older rows this is a proven floor, never the total. */
+      pending: number;
+      /** Pending events whose timestamp proves them older than the stale
+       *  bound — the debt a live mirror would already have cleared. Events
+       *  whose timestamp does not parse cannot prove staleness and count
+       *  toward `pending` only. */
+      stale: number;
+      /** The cursor file's state: a parsed `{at,key}` position, verified
+       *  absent, or present-but-unreadable. 'missing' and 'unreadable' make
+       *  the pass treat every event as uncovered — the pending count stays
+       *  exact either way; only the "already mirrored" boundary is unproven. */
+      cursor: BusMirrorCursorState;
+      /** The cursor's raw `at` stamp when present — detail text, never
+       *  trusted as a position on its own. */
+      cursorAt: string | null;
+      /** Feed coverage carried verbatim: parsed events beyond the shown page
+       *  and whether the file exceeded its read window. Null when the feed
+       *  did not observe them — unknown, never assumed clear. */
+      omitted: number | null;
+      windowed: boolean | null;
+      /** ISO instant the oldest pending event proves — when the unmirrored
+       *  debt began. Null when nothing pending carries a parseable time. */
+      pendingSince: string | null;
+      /** Distinct `RQ-PHX-*` tokens the pending events name, bounded — the
+       *  job citations an inbox item can join on. */
+      jobs: string[];
+      /** The newest pending event for item detail; null when nothing pends. */
+      newest: BusMirrorLagNewest | null;
+    }
+  /** Verified: the feed observed no complete dispatch events — nothing to mirror. */
+  | { status: 'missing' }
+  /** The feed or its coverage could not be proven — pending is unknown, never guessed. */
+  | { status: 'unavailable' };
+
+/** The cursor's three honest states, where the pass's own `readCursor`
+ * collapses all of them to null: a missing file and an unreadable one both
+ * leave the pass reprocessing everything, but only one of them is a proven
+ * "never ran" versus a corrupt position worth degrading on. */
+function readCursorState(file: string):
+  | { state: 'present'; cursor: BusMirrorCursor }
+  | { state: 'missing' }
+  | { state: 'unreadable' } {
+  let text: string;
+  try { text = readFileSync(file, 'utf8'); }
+  catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? { state: 'missing' } : { state: 'unreadable' };
+  }
+  try {
+    const raw: unknown = JSON.parse(text);
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { state: 'unreadable' };
+    const { at, key } = raw as Record<string, unknown>;
+    return typeof at === 'string' && typeof key === 'string'
+      ? { state: 'present', cursor: { at, key } } : { state: 'unreadable' };
+  } catch { return { state: 'unreadable' }; }
+}
+
+/** The event's provable instant: `atIso` carries the log writer's offset and
+ * wins when present; the local `at` stamp parses as this host's wall time —
+ * the same machine-local reading every other feed consumer applies. */
+function busFeedEventMs(event: BusFeedEvent): number | null {
+  if (event.atIso !== undefined) {
+    const ms = Date.parse(event.atIso);
+    if (Number.isFinite(ms)) return ms;
+  }
+  const ms = Date.parse(event.at.replace(' ', 'T'));
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * The durable read of mirror lag: join the feed's newest dispatch events
+ * against the persisted `{at,key}` cursor exactly the way
+ * `mirrorDispatchToBus` does, and report what a pass would still have to
+ * post. This is the only place the lag is visible — the pass's own state
+ * (`getBusMirrorState`) is in-process on the verse server, so an agent, a
+ * CLI read or a restarted host cannot see a stalled mirror without it.
+ *
+ * States mirror the feed's honesty rules: a throwing feed read or a
+ * degraded events source that produced no observed coverage is
+ * 'unavailable' (pending unknown, never guessed); a feed with no complete
+ * events is 'missing' (verified nothing to mirror — the cursor's own state
+ * is irrelevant when there is nothing to cover). Everything else is 'ok'
+ * with `pending`/`stale` computed over the same sorted rows and skip rule
+ * the pass applies, so this read and a live pass can never disagree about
+ * which events are uncovered.
+ */
+export async function readBusMirrorLag(options: BusMirrorLagOptions = {}): Promise<BusMirrorLagRead> {
+  const runsRoot = options.runsDir ?? runsDir();
+  const cursorFile = options.cursorFile ?? join(runsRoot, 'queue', 'bus-mirror.cursor');
+  const readFeed = options.readFeed ?? ((opts: { runsDir: string; limit: number }) => readFleetBusFeed(opts));
+  const staleMs = options.staleMs !== undefined && Number.isFinite(options.staleMs) && options.staleMs >= 0
+    ? options.staleMs : BUS_MIRROR_LAG_STALE_MS;
+  const nowMs = (options.now ?? Date.now)();
+  let feed: BusMirrorLagFeed;
+  try { feed = await readFeed({ runsDir: runsRoot, limit: BUS_MIRROR_FEED_LIMIT_MAX }); }
+  catch { return { status: 'unavailable' }; }
+  // A degraded events source that produced no observed coverage leaves the
+  // pending set unprovable — the same all-or-nothing rule the feed applies
+  // to its own omitted/windowed fields.
+  if (feed.sources?.events === 'degraded' && feed.eventsOmitted == null) return { status: 'unavailable' };
+  const events = feed.events ?? [];
+  // Verified-empty is 'missing' — except a degraded-but-observed read whose
+  // window held only a torn row: the file exists, so it flows through as a
+  // proven-empty 'ok' rather than a false "not set up".
+  if (events.length === 0 && feed.sources?.events !== 'degraded') return { status: 'missing' };
+  const cursorRead = readCursorState(cursorFile);
+  const cursor = cursorRead.state === 'present' ? cursorRead.cursor : null;
+  const rows = events
+    .map((event) => ({ event, envelope: buildFleetBusEnvelope(event) }))
+    .sort((a, b) => (a.event.at < b.event.at ? -1 : a.event.at > b.event.at ? 1 : 0));
+  let index = 0;
+  if (cursor !== null) {
+    while (index < rows.length && rows[index]!.event.at < cursor.at) index += 1;
+    const keyIndex = rows.findIndex((row, i) => i >= index &&
+      row.event.at === cursor.at && row.envelope.id === cursor.key);
+    if (keyIndex >= 0) index = keyIndex + 1;
+  }
+  const pending = rows.slice(index);
+  let stale = 0;
+  let pendingSinceMs: number | null = null;
+  const jobs = new Set<string>();
+  for (const row of pending) {
+    // The envelope's own `job` — the token `buildFleetBusEnvelope` already
+    // extracted from the bounded text — so the citation is exactly what a
+    // pass would post, and it applies even when the event's time cannot
+    // prove staleness.
+    const job = (row.envelope.body as { job?: unknown }).job;
+    if (typeof job === 'string' && jobs.size < BUS_MIRROR_LAG_JOBS_MAX) jobs.add(job);
+    const ms = busFeedEventMs(row.event);
+    if (ms === null) continue;
+    if (nowMs - ms > staleMs) stale += 1;
+    if (pendingSinceMs === null || ms < pendingSinceMs) pendingSinceMs = ms;
+  }
+  const newestRow = pending[pending.length - 1];
+  const newestMs = newestRow === undefined ? null : busFeedEventMs(newestRow.event);
+  return {
+    status: 'ok',
+    pending: pending.length,
+    stale,
+    cursor: cursorRead.state,
+    cursorAt: cursorRead.state === 'present' ? cursorRead.cursor.at : null,
+    omitted: feed.eventsOmitted ?? null,
+    windowed: feed.eventsWindowed ?? null,
+    pendingSince: pendingSinceMs === null ? null : new Date(pendingSinceMs).toISOString(),
+    jobs: [...jobs],
+    newest: newestRow === undefined ? null : {
+      kind: newestRow.event.kind,
+      at: newestMs === null ? null : new Date(newestMs).toISOString(),
+      text: newestRow.event.text,
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------

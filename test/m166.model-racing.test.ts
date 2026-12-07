@@ -329,7 +329,7 @@ describe('M166 — distillation persist', () => {
   });
 
   it('scrubs secrets from diffs before persisting', async () => {
-    const secretDiff = 'diff with sk-ant-api03-supersecretkey here';
+    const secretDiff = 'diff with sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123 here';
     const sandboxMock = makeSandboxMock({
       localDiff: secretDiff,
       frontierDiff: secretDiff,
@@ -358,8 +358,8 @@ describe('M166 — distillation persist', () => {
     const record = JSON.parse(line);
 
     // Secret must not appear in persisted diffs
-    expect(record.localDiff).not.toContain('sk-ant-api03-supersecretkey');
-    expect(record.frontierDiff).not.toContain('sk-ant-api03-supersecretkey');
+    expect(record.localDiff).not.toContain('sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123');
+    expect(record.frontierDiff).not.toContain('sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123');
     expect(record.localDiff).toContain('[REDACTED]');
   });
 

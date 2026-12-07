@@ -18,6 +18,7 @@
  */
 import { clampBudgetPolicy, currentStandingPolicy, currentStandingPolicyReadiness, standingAuthorizesDevin, type StandingPolicyReadiness } from '../authority/effective-config.js';
 import type { EffectivePolicy } from '../authority/types.js';
+import { validBacklogInputs } from '../cloud/backlog-inputs.js';
 import { isSafeBranchName } from '../cloud/checkout.js';
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import { defaultCloudGh } from '../cloud/tracker.js';
@@ -105,7 +106,7 @@ export interface DevinServiceDeps {
 }
 
 /** Internal launches from the fleet carry their work item. */
-export type DevinInternalLaunch = Omit<DevinLaunchRequest, 'origin'> & { origin: 'fleet'; backlogItemId?: string | null };
+export type DevinInternalLaunch = Omit<DevinLaunchRequest, 'origin'> & { origin: 'fleet'; backlogItemId?: string | null; backlogInputs?: string | null };
 /**
  * 3.15: the first message of a Verse chat on the Devin seat. Same gates, same
  * budget (the operator's gate, never the fleet's), same task record — but the
@@ -546,6 +547,7 @@ export async function launchDevinTask(req: DevinLaunchRequest | DevinInternalLau
   const chatLaunch = origin === 'chat' && (req as Partial<DevinChatLaunch>).contract === 'chat';
   const planOnly = chatLaunch && (req as Partial<DevinChatLaunch>).planOnly === true;
   const backlogItemId = typeof internal.backlogItemId === 'string' && REF_ID_RE.test(internal.backlogItemId) ? internal.backlogItemId : null;
+  const backlogInputs = backlogItemId ? validBacklogInputs(internal.backlogInputs) : null;
 
   // --- lane gates (no network) --------------------------------------------
   const section = readConfig(deps);
@@ -650,6 +652,7 @@ export async function launchDevinTask(req: DevinLaunchRequest | DevinInternalLau
     headSha: null,
     report: null,
     backlogItemId,
+    ...(backlogInputs ? { backlogInputs } : {}),
     ...(playbook.ref ? { playbookRef: playbook.ref } : {}),
     ...(sessionPlaybookId ? { playbookId: sessionPlaybookId } : {}),
     ...(chatLaunch && typeof (req as DevinChatLaunch).verseSessionId === 'string' ? { verseSessionId: (req as DevinChatLaunch).verseSessionId } : {}),

@@ -505,6 +505,11 @@ export interface SeatHandoffsPlan {
   schema: 'phantom-bot-handoffs-plan.v1';
   apply: false;
   seats: SeatHandoffPlanEntry[];
+  /** Echo of the read filter a filtered view applied — absent on the
+   * whole-roster plan and on any read that named no predicate, present on
+   * every `filterSeatHandoffsPlan` result that named at least one, so a
+   * consumer can always tell a slice from the roster. */
+  filter?: SeatHandoffsPlanFilter;
 }
 
 /**
@@ -548,12 +553,14 @@ export function seatHandoffContainsMatch(handoff: SeatHandoff, needle: string): 
 
 /** The narrowings `phm bots handoffs` applies to the fleet plan; every field optional, all conjunctive. */
 export interface SeatHandoffsPlanFilter {
-  /** Keep only the roster seat with this id. */
+  /** Keep only the roster seat with this id or bus participant label (exact match). */
   seat?: string;
   /** Keep only seats in this projected lifecycle state. */
   state?: SeatState['state'];
-  /** Keep only seats still carrying pending handoff records. */
+  /** Keep only seats still carrying pending handoff records; `false` keeps only seats carrying none. */
   pending?: boolean;
+  /** Keep only seats with this eligibility verdict — `true` the seats apply would accept, `false` the seats it would refuse; absent keeps both. */
+  eligible?: boolean;
   /**
    * Keep only records whose held work is this job: a `node-job` ref equal to
    * the job id, or a `bus-claim` key `blockedJobIds` proves blocks it — the
@@ -564,6 +571,9 @@ export interface SeatHandoffsPlanFilter {
   /** Keep only records whose held-work text carries this substring (raw text; normalized here). */
   contains?: string;
 }
+
+/** The read-filter shape under the name the seat-handoff filter surface first shipped it as. */
+export type SeatHandoffsFilter = SeatHandoffsPlanFilter;
 
 /**
  * One pending record's verdict under the record-level filters. `job`
@@ -601,14 +611,24 @@ export function filterSeatHandoffsPlan(plan: SeatHandoffsPlan, filter: SeatHando
   const needle = filter.contains?.toLowerCase().replace(/\s+/g, ' ').trim();
   const recordFilter = filter.job !== undefined || (needle !== undefined && needle !== '');
   const seats = plan.seats.flatMap(entry => {
-    if (filter.seat !== undefined && entry.seatId !== filter.seat) return [];
+    if (filter.seat !== undefined && entry.seatId !== filter.seat && entry.participantId !== filter.seat) return [];
     if (filter.state !== undefined && entry.state !== filter.state) return [];
-    if (filter.pending === true && entry.handoffs.length === 0) return [];
+    if (filter.eligible !== undefined && entry.eligible !== filter.eligible) return [];
+    if (filter.pending !== undefined && (entry.handoffs.length > 0) !== filter.pending) return [];
     if (!recordFilter) return [entry];
     const handoffs = entry.handoffs.filter(h => seatHandoffRecordMatch(h, filter.job, needle, blockedJobIds));
     return handoffs.length === 0 ? [] : [{ ...entry, handoffs }];
   });
-  return { ...plan, seats };
+  // Echo only the predicates actually applied: a needle that normalizes to
+  // nothing is no predicate, and an unfiltered read stays byte-identical.
+  const applied: SeatHandoffsPlanFilter = {};
+  if (filter.seat !== undefined) applied.seat = filter.seat;
+  if (filter.state !== undefined) applied.state = filter.state;
+  if (filter.eligible !== undefined) applied.eligible = filter.eligible;
+  if (filter.pending !== undefined) applied.pending = filter.pending;
+  if (filter.job !== undefined) applied.job = filter.job;
+  if (needle !== undefined && needle !== '') applied.contains = needle;
+  return { ...plan, seats, ...(Object.keys(applied).length === 0 ? {} : { filter: applied }) };
 }
 
 /**

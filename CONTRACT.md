@@ -513,13 +513,70 @@ for explicit CLI-only rollback, which holds when an app is installed. Neither
 mode grants authority or restarts the resident. `cmdDesktop` accepts optional upgrade dependencies as
 its fifth parameter; `parseDesktopInstallArgs` preserves `{apply}` for plain
 install and adds `mode`, `requireApp` and optional `to` for upgrade/rollback.
-The native `DesktopUpdateDependencies` port includes lowering-only
-`residentStop`; native installation requires Stop and known idle work, not a
-standing authority grant.
+The native `DesktopUpdateDependencies` port retains read-only
+`residentQuiescent` for manual Stop, which does not require a standing grant
+or unregister the resident. With interlock support and a verified running
+managed resident, verified apply may acquire its own transaction-bound local
+Stop. It records the resident, grant and surface before switching. A verified
+installation or abort can consume one in-process capability to restore that
+resident on the corresponding managed release only while those proofs still
+agree. Ownership, grant, surface and recovery failures return fixed holds.
+On supported hosts, the updater prefers an empty dispatcher queue and
+rechecks the verified stage while waiting. After five minutes it no longer
+defers just for queued work; active or unknown jobs and leases still block
+adoption. The owned pause has a 30-second pre-switch budget, with its last
+10 seconds reserved for switch checks. Expiry before the first app move
+aborts and restores verified previous state through the scoped capability.
+Release-train pause provenance is local: the updater only removes its own
+`RELEASE_AUTORUN_DESKTOP_UPDATE_OFF` marker, never `RELEASE_AUTORUN_OFF` or
+operator Stop provenance.
+For a covered `desktop install --upgrade` plan with a verified older app,
+the CLI coordinates the normal quit instead of requiring the native updater
+handoff. It waits for low activity, then verifies the app and its sidecar
+have exited before taking the same scoped pause. The plan and result carry
+`daemon.restart.ownerConfirmation: false` and
+`coveredBy: {grantId, surfaceDigest, transaction}`. The stage records the
+installation attempt before taking the pause; it is not reusable. A covered
+resume or apply hold receives a deduplicated Agent Bus record.
+At the custody boundary, `sign-desktop-update -` signs one update approval and
+its prospective standing grant with one Touch ID gesture. The approval uses a
+separate signing domain and binds the transaction ID, release digest, candidate
+authority surface, expiry, and exact grant payload. The helper does not install
+the grant, authorize resident startup, or consume an update stage. The desktop
+coordinator must verify and consume the stage separately, and may accept a
+replacement grant only after proving the paired installation.
+An eligible CLI upgrade not covered by the current grant returns one
+`ownerAction` (`reason`, `command`, `touchId: true`) and a
+`next-low-activity-window` schedule hint. The command is
+`phm desktop update sign-desktop-update --stage <id>`: it signs a
+candidate-bound continuation of verifiable prior scope, or the normal
+new-grant draft otherwise. The CLI records the attempt durably before quit
+and switch. The enabled native update loop retries a signed, unused stage
+every 30 seconds while it waits for idle. Active or unknown work still
+blocks it. Only after proving the installed pair and writing terminal proof
+does the updater accept the replacement grant. Rollback keeps the previous
+grant and does not authorize a different resident. The resumed resident
+passes normal grant checks. The owner ask, hold, and final outcome use
+deduplicated Agent Bus IDs derived from the approval stage.
 `phm desktop-update prepare --stage <id> --json` verifies the private staged
 app and the original CLI archive before Stop, including the app inventory and
 the candidate authority surface. It caches only the verified original package
 in the stage and does not change installed files, fleet state, or authority.
+`phm desktop update status --json` adds local interlock details under `drain`
+and the hosted release train's read-only `hostedReleaseTrain` state
+(`paused`, `enabled`, or `unknown`) to the native observation.
+Where interlock compatibility is unproven it reports
+`drain-interlock-unsupported`; on those hosts native installation still requires operator Stop.
+`~/.ashlr/KILL` remains operator-owned and separate from
+`~/.ashlr/DESKTOP_UPDATE_STOP`. The hosted status query never pauses or resumes
+publishing.
+On macOS, the CLI reports the dispatcher under `drain.hostCensus`. A missing
+capability marker on any installed host launcher reports `unsupported`, and a
+busy or unreadable census reports unknown work rather than idle. Qualified
+updates count active and unknown dispatcher work alongside native execution
+leases when the host supports the census. The dispatcher and its launchers
+refuse new work while `DESKTOP_UPDATE_STOP` is present. These source changes
+do not install or update any live host files; Security re-pinning still applies.
 The install module also exports `ConsumerInstallHeld` for shared error
 classification and the `directory`, `parents`, `owned`, `regular`, `write`,
 `sha`, `ioRead` and `packageReady` guards.
@@ -3196,7 +3253,11 @@ the approval-gated broker and bounded chief-of-staff delegation.
 `--id`, `--kind`, `--body-kind`, `--priority`, `--peer-kind`, `--thread`,
 `--job`, `--result`) owned by
 `agentnet/peer-inbox.ts`; they narrow the admitted page only and never affect
-admission or cursor semantics.
+admission or cursor semantics. `--matched` adds the session's true filtered
+total — `countPeerInboxMatches` walks every live retained receipt after the
+page's cursor under the identical admission proofs and filters, reporting
+`null` when the count cannot be proven (an unreadable dispatch journal leaves
+the work.result admission half unprovable) and never an invented 0.
 ## Persistent specialist identities (RQ-GROK-SPECIALISTS-1)
 
 `src/core/fleet/roster.ts` owns `fleet-specialist-roster.v1`: named identities,
@@ -6623,6 +6684,8 @@ and `fleet_bus_inbox`'s `before` apply — it also takes `id`/`inReplyTo` — th
 envelope-id and own-property reply-correlation matches — `kind`/`topic` —
 the protocol-v1 `protocolOf(body)?.kind` and `topicMatches` rules —
 `bodyKind`, the `busBodyKind` own-field discriminator match the addressed
+inbox/channel/wakes/conversations reads, `phm messages` and `comms bus
+read|watch` share (the v2
 inbox/channel/wakes/conversations reads, `phm messages` and the raw bus
 page reads — `comms bus read|watch --body-kind`, `fleet bus-follow
 --body-kind`, `phm bus inbox --body-kind` and `fleet_bus_inbox`'s
@@ -6632,6 +6695,8 @@ keys on; exact and case-sensitive, a kindless body never matching) —
 `result`, the `busBodyResultOutcome` own-field outcome match the
 `WORK_RESULT_OUTCOMES` vocabulary `phm messages --result`, `agents
 messages --result`, `fleet messages`, `bus recent`,
+`fleet_agent_messages`'s `result`, `comms bus read|watch --result` and the
+work feed's `--result` share
 `fleet_agent_messages`'s `result`, `comms bus read|watch --result`,
 `fleet_bus_inbox`'s `result` and the work feed's `--result` share
 messages --result`, `fleet messages`, `bus recent`, `phm bus inbox

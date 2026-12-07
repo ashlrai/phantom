@@ -105,14 +105,15 @@ substring or a body citation, so "where did envelope X go" is one filtered
 read — `--body-kind <kind>` for only the bodies carrying that exact kind
 discriminator — the same `busBodyKind` own-field exact match `agents bus
 inbox --body-kind`, `agents bus channel read --body-kind`, `agents bus
-wakes --body-kind`, `agents conversations --body-kind` and `fleet
-bus-follow --body-kind` apply, decided
+wakes --body-kind`, `agents conversations --body-kind`, `comms bus
+read|watch --body-kind` and `fleet bus-follow --body-kind` apply, decided
 on the raw body before projection so a body carrying no discriminator
 never matches and an unrecognized but printable value is an honest empty
 page — `--result <reserved|admitted|complete|failed>` for only the
 `work.result` receipts reporting that outcome — the same
-`WORK_RESULT_OUTCOMES` vocabulary the work feed's `--result` filter
-validates, read through the kind-scoped `busBodyResultOutcome` own-field
+`WORK_RESULT_OUTCOMES` vocabulary the work feed's `--result` filter and
+`comms bus read|watch --result` validate, read through the kind-scoped
+`busBodyResultOutcome` own-field
 match so a `work.release` body's own `released`/`completed` outcome, every
 other body kind and a result carrying no outcome never match — the
 envelope-level audit trail the feed's per-job newest-result `--result`
@@ -403,6 +404,18 @@ VERIFIED/DRIFT/UNKNOWN verdict stays on the exit code and an unreadable
 store names its `state:`/`missing=` line inside the block rather than an
 invented verified pair; `--json` carries the block as `framed` beside the
 full `fleet.claim-drift.v1` result.
+
+The advisory fleet coordination
+ledger's three reads carry the same marking under their own family:
+`phm fleet coordination board|inbox|returns --frame <cli>` wraps the live
+claims, addressed messages and open proposals — or the parsed RESULT
+receipts — whose tasks, bodies, from/to/agent/repo labels and evidence
+text are all agent-authored ledger data — under BEGIN/END UNTRUSTED
+FLEET COORDINATION markers, with `--json` carrying the block as `framed`
+beside the full projection; an unreadable ledger keeps `state=unknown`
+with `expiredClaims` and the returns coverage counters `unknown` inside
+the block rather than an invented empty board, and the write verbs
+(claim, release, return, handoff, post, assign) take no frame.
 
 `phm leader inbox --frame <cli>` reads the same durable inbox as
 `phm comms inbox read` and `phm fleet inbox-acks`. The block uses the
@@ -1800,7 +1813,12 @@ off one shared parser — `state`/`owner`/`excludeOwner`/`id`/`since`/
 `before`/`contains`/`limit` the same filters under the same validation —
 so an MCP-connected agent audits its own claim history on either surface
 without shelling out to `phm`; it accepts no caller root or path and
-passes a degraded source through untouched.
+passes a degraded source through untouched. The unified comms inbox's
+`work-claims` source lists the journal's expired-unsettled rows — claims
+whose lease lapsed without `complete` or `release` — as warn
+`work-claim-expired` items, so a claim that died mid-flight surfaces in
+the one pending view instead of needing this audit verb to be already
+known.
 
 **Job claims.** `phm agents bus work claim --job <id> --lease-ms <1..3600000>
 [--key <claimKey>] [--owner <label>] [--id <opId>] [--frame <cli>]` is the job-level companion
@@ -2198,7 +2216,13 @@ literal seat id or by its `participantId` under any of the agent's
 identity labels, never widened on an unreadable registry — that is
 eligible and still carries pending (not yet journaled) handoff records,
 the first 20 shown with `matched` the true total and `truncated`
-definitive. Each seat reports its config `seatId` (the `--seat` handle
+definitive. `phm bots handoffs` itself narrows the whole-roster plan
+with `--seat`, `--state`, `--eligible`/`--ineligible`, `--pending` and
+`--contains` — the eligibility, pending-record and held-work-text
+predicates this section shares through the same core projection —
+echoing the applied filter and never combining with `--apply` (see
+[BOT-SEATS](BOT-SEATS.md#inspect-and-hand-off)). Each seat reports its
+config `seatId` (the `--seat` handle
 `phm bots handoff` takes), `participantId`, projected lifecycle `state`
 and its `handoffs` — every live claim key or fenced node job the seat
 still holds as a `bus-claim`/`node-job` record carrying the
@@ -4559,6 +4583,7 @@ namespace prefix like `fleet.*`, and `--body-kind <kind>` keeps only
 envelopes whose body carries that exact kind discriminator — the same
 `busBodyKind` own-field match `agents bus inbox --body-kind`, `channel
 read --body-kind`, `wakes --body-kind`, `agents conversations --body-kind`,
+`phm messages --body-kind` and `comms bus read|watch --body-kind` apply:
 `phm messages --body-kind`, `bus recent --body-kind`, `phm bus
 inbox --body-kind` and `fleet bus-follow --body-kind` apply, shared by
 `comms bus read|watch`'s `--body-kind` and `fleet_bus_inbox`'s `bodyKind`:
@@ -4570,6 +4595,8 @@ printable value an honest empty stream. `--result
 own `outcome` strictly equals the code — the same `busBodyResultOutcome`
 own-field match and `WORK_RESULT_OUTCOMES` vocabulary `phm messages
 --result`, `agents messages --result`, `fleet messages`, `bus recent`,
+`fleet_bus_inbox`'s `result`, `fleet_agent_messages`'s `result`, `comms bus
+read|watch --result` and the
 `phm bus inbox --result`, `comms bus read|watch --result`,
 `fleet_bus_inbox`'s `result`, `fleet_agent_messages`'s `result` and the
 work feed's `--result` share —
@@ -4611,7 +4638,19 @@ grammar, resolved once when the read starts and composing with
 `--since`/`since` into one `[since, before)` window where a row stamped
 exactly at either bound never matches; a `comms bus --checkpoint` consumer
 binds the raw `--before` value into its filter identity the same way.
-`--channel <name>` narrows
+`--body-kind <kind>` and `--result
+<reserved|admitted|complete|failed>` narrow `comms bus read|watch` to
+envelopes whose body carries that exact kind discriminator or whose
+`work.result` body reports that outcome — the same `busBodyKind`/
+`busBodyResultOutcome` own-field matches `fleet bus-follow`,
+`fleet_bus_inbox`, `agents bus inbox`, `channel read`, `wakes`,
+`agents conversations` and `phm messages` apply: exact and
+case-sensitive, a body carrying no discriminator or no `work.result`
+outcome never matching, every other body kind — a `work.release` body's
+own outcome included — staying out, and an out-of-vocabulary `--result`
+an invalid read, never a widened one. A `comms bus --checkpoint` consumer
+binds both raw values into its filter identity the same way. `--channel
+<name>` narrows
 `comms bus read|watch`, `fleet bus-follow` and `fleet_bus_inbox`'s `channel`
 to envelopes addressed to `group:<name>:*` — the room's whole traffic under
 every topic, the same raw `to`-prefix rule `channel read`, `wakes --channel`,
@@ -4939,7 +4978,14 @@ filtered read is a view of the page rather than a subscription. An ok page
 reports `admitted`, the admitted page's own size before the filters narrowed
 `messages`, so a filtered read answers "N admitted, M shown" instead of an
 empty-looking page; the count is page-scoped, never the whole-store total this
-paged read does not scan. Every result also reports its proof coverage:
+paged read does not scan — `peers read --matched` adds the session's true
+filtered total (`countPeerInboxMatches` walks every live retained receipt after
+the page's cursor under the identical admission proofs and query filters, the
+same count `comms bus read --matched` reports scoped to this session's
+admission), a pure addition that reports `null` when the count cannot be proven
+(an unreadable ledger or dispatch journal leaves part of the admission proof
+unprovable) and never an invented 0; every other `agentnet` verb refuses the
+flag. Every result also reports its proof coverage:
 `workResults` the dispatch journal's `missing|available|unavailable` state —
 an unreadable journal degrades coverage but the ledger-admitted page still
 serves — and `coordination` the private `agentnet/coordination.json` admission

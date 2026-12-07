@@ -62,7 +62,7 @@ jobs:
       - name: Verify scrubber
         if: always() && steps.plan.outputs.report == 'true'
         env:
-          SCRUB_SHA256: 5aa902abedbb3bf7fa8d893b93969e247c82ff62ac26cd082215caabfb740265
+          SCRUB_SHA256: 5c865256e6809b7452ec6b9fbec1abf39bf01c351ed5a5d7b32d506f3d29d11a
         run: |
           set -euo pipefail
           echo "${SCRUB_SHA256}  .github/tests/secret-shape/scrub.pl" | sha256sum --check --strict

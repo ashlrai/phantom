@@ -15,7 +15,7 @@
  * nothing. No usable reading draws no share at all, so the bar is hatched: unknown is never 0%.
  */
 import type { LaneAllowanceRow } from '../../../../core/usage/lane-allowance.js';
-import { RESOURCE_LIVE_STALE_MS } from '../../../../core/usage/resource-live/types.js';
+import { LANE_ALLOWANCE_STALE_MS } from '../../../../core/usage/resource-live/types.js';
 import { elapsedWords, leadWords } from '../fleet-usage/window-pace-model.js';
 
 export interface LaneReading {
@@ -30,7 +30,7 @@ export function laneReading(row: LaneAllowanceRow, now: number): LaneReading {
   const observed = row.measuredAt ? Date.parse(row.measuredAt) : NaN;
   const invalid = row.freshness === 'invalid-future' || (row.measuredAt !== null && (!Number.isFinite(observed) || observed > now));
   const ageMinutes = !invalid && Number.isFinite(observed) ? Math.floor((now - observed) / 60_000) : null;
-  const stale = !invalid && (row.freshness === 'stale' || now - observed > RESOURCE_LIVE_STALE_MS);
+  const stale = !invalid && (row.freshness === 'stale' || now - observed > LANE_ALLOWANCE_STALE_MS);
   return { invalid, ageMinutes, stale, hasUsage: !invalid && ageMinutes !== null && row.used !== null && row.limit !== null && row.usedPct !== null };
 }
 

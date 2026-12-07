@@ -439,9 +439,9 @@ describe('minimalEnv', () => {
   it('carries no *_API_KEY / *_SECRET / *_TOKEN keys on this platform', () => {
     // Plant secret-shaped vars in the parent env; minimalEnv must not surface them.
     const planted = {
-      ANTHROPIC_API_KEY: 'sk-ant-shouldnotleak-0000000000000000',
+      ANTHROPIC_API_KEY: 'sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123',
       SOME_SECRET: 'shhhh',
-      GITHUB_TOKEN: 'ghp_shouldnotleak0000000000000000000000',
+      GITHUB_TOKEN: 'ghp_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE',
     };
     const prev: Record<string, string | undefined> = {};
     for (const [k, v] of Object.entries(planted)) {
@@ -503,7 +503,7 @@ describe('bash (runBash)', () => {
   // directly against minimalEnv() in the "minimalEnv" describe block below.
   it.skipIf(process.platform === 'win32')('does not leak the parent ANTHROPIC_API_KEY into the shell env', async () => {
     const prev = process.env.ANTHROPIC_API_KEY;
-    process.env.ANTHROPIC_API_KEY = 'sk-ant-shouldnotleak-0000000000000000';
+    process.env.ANTHROPIC_API_KEY = 'sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123';
     try {
       const out = await callEngineerTool(
         'bash',
@@ -512,7 +512,7 @@ describe('bash (runBash)', () => {
       );
       // The var is undefined in the minimal env, so it expands to empty.
       expect(out).toContain('key=[]');
-      expect(out).not.toContain('shouldnotleak');
+      expect(out).not.toContain('sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123');
     } finally {
       if (prev === undefined) delete process.env.ANTHROPIC_API_KEY;
       else process.env.ANTHROPIC_API_KEY = prev;

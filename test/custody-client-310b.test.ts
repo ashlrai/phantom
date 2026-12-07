@@ -28,9 +28,11 @@ import {
   custodyStatus,
   githubToken,
   keyIdForPublicKeyPem,
+  signDesktopUpdateApproval,
   signGrant,
   storeClaudeToken,
   storeGithubApp,
+  verifyDesktopUpdateApproval,
   _setCustodyRunnerForTest,
   type CustodyRunRequest,
   type CustodyRunResult,
@@ -69,6 +71,45 @@ function grant(keyId: string): StandingGrantV1 {
     '../tools/custody/Tests/CustodyCoreTests/Fixtures/standing-grant-fixture.json', import.meta.url)), 'utf8')) as { payload: StandingGrantV1 };
   return { ...fixture.payload, keyId };
 }
+
+describe('desktop update custody approval', () => {
+  it('requires both signatures and binds them to the release, stage, surface, and expiration', async () => {
+    const key = p256();
+    const now = Date.now();
+    const payload = {...grant(key.keyId), expiresAt: new Date(now + 60_000).toISOString()};
+    const binding = {
+      transaction: 'a'.repeat(32),
+      releaseDigest: 'b'.repeat(64),
+      surfaceDigest: payload.authoritySurfaceDigest,
+      expiresAtMs: now + 30_000,
+    };
+    const expected = canonicalJson({...binding, grant: payload});
+    const credentials = {keyId: key.keyId, publicKeyPem: key.pem};
+    const signature = (data: string) => sign('sha256', Buffer.from(data), {
+      key: key.privateKey, dsaEncoding: 'ieee-p1363',
+    }).toString('base64');
+    const approval = {
+      grant: {payload, signature: signature(STANDING_GRANT_SIGNING_DOMAIN + canonicalJson(payload))},
+      approvalSignature: signature('ashlr:desktop-update-approval:v1\0' + expected),
+    };
+    const calls = install(req => {
+      if (req.args[0] === 'pubkey') return ok(credentials);
+      expect(req.args).toEqual(['sign-desktop-update', '-']);
+      expect(req.input).toBe(expected);
+      return ok(approval);
+    });
+    await expect(signDesktopUpdateApproval(binding, payload)).resolves.toEqual(approval);
+    expect(calls).toHaveLength(2);
+    expect(verifyDesktopUpdateApproval(binding, approval, credentials, now)).toBe(true);
+    expect(verifyDesktopUpdateApproval(binding, approval, credentials, binding.expiresAtMs)).toBe(false);
+    for (const changed of [
+      {...binding, transaction: 'c'.repeat(32)}, {...binding, releaseDigest: 'c'.repeat(64)},
+      {...binding, surfaceDigest: 'c'.repeat(64)}, {...binding, expiresAtMs: binding.expiresAtMs + 1},
+    ]) expect(verifyDesktopUpdateApproval(changed, approval, credentials, now)).toBe(false);
+    expect(verifyDesktopUpdateApproval(binding, {...approval, approvalSignature: approval.grant.signature}, credentials, now)).toBe(false);
+    expect(verifyDesktopUpdateApproval(binding, {...approval, grant: {...approval.grant, signature: approval.approvalSignature}}, credentials, now)).toBe(false);
+  });
+});
 
 describe('helper install trust (root-owned or nothing)', () => {
   it('names the canonical install path and the custody data dir', () => {
@@ -290,7 +331,7 @@ describe('tokens — shape-checked, cached in memory, never echoed', () => {
       install(() => ok({ token: malformed, expiresAt: new Date(Date.now() + 3_000_000).toISOString() }));
       const error = await githubToken('ashlrai/bad-shape').catch((e: unknown) => e as Error);
       expect(error).toMatchObject({ code: 'bad-output' });
-      expect(error.message).not.toContain(malformed);
+      expect((error as Error).message).not.toContain(malformed);
     }
     install(() => ok({ token: ghs, expiresAt: new Date(Date.now() + 5 * 60 * 60_000).toISOString() }));
     await expect(githubToken('ashlrai/y')).rejects.toMatchObject({ code: 'bad-output' });
@@ -302,12 +343,12 @@ describe('tokens — shape-checked, cached in memory, never echoed', () => {
     install(() => refuse('github', `GitHub token request failed with HTTP 422: token ${ghs} rejected`, 7));
     const error = await githubToken('ashlrai/fleet-canary').catch((e: unknown) => e as Error);
     expect(error).toMatchObject({ code: 'github' });
-    expect(error.message).not.toContain(ghs);
+    expect((error as Error).message).not.toContain(ghs);
   });
 
   it('returns the Claude token only when it is one opaque line', async () => {
-    install(() => ok({ token: 'sk-ant-oat01-abcdefghijklmnopqrstuvwxyz', expiresAt: null }));
-    await expect(claudeToken()).resolves.toEqual({ token: 'sk-ant-oat01-abcdefghijklmnopqrstuvwxyz', expiresAt: null });
+    install(() => ok({ token: 'sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123', expiresAt: null }));
+    await expect(claudeToken()).resolves.toEqual({ token: 'sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123', expiresAt: null });
     install(() => ok({ token: 'two words here and more words', expiresAt: null }));
     await expect(claudeToken()).rejects.toMatchObject({ code: 'bad-output' });
   });
@@ -336,9 +377,9 @@ describe('storing credentials — stdin only, validated before the helper sees t
 
   it('sends the Claude token on stdin', async () => {
     const calls = install(() => ok({ ok: true }));
-    await storeClaudeToken('  sk-ant-oat01-abcdefghijklmnopqrstuvwxyz\n');
+    await storeClaudeToken('  sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123\n');
     expect(calls[0]!.args).toEqual(['store-claude-token']);
-    expect(calls[0]!.input).toBe('sk-ant-oat01-abcdefghijklmnopqrstuvwxyz\n');
+    expect(calls[0]!.input).toBe('sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123\n');
   });
 });
 

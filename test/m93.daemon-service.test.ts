@@ -19,6 +19,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 
+function mockCmd(call: readonly unknown[]): string {
+  return typeof call[0] === 'string' ? call[0] : '';
+}
+function mockArgs(call: readonly unknown[]): string[] {
+  return Array.isArray(call[1]) ? call[1] as string[] : [];
+}
+
 const installLaunchdPlistTransactionMock = vi.hoisted(() => vi.fn());
 const removeLaunchdPlistTransactionMock = vi.hoisted(() => vi.fn());
 const withServiceFileTransactionLockMock = vi.hoisted(() =>
@@ -640,6 +647,56 @@ describe('generateServiceDefinition — win32 (schtasks)', () => {
   });
 });
 
+describe('service definitions preserve platform path literals', () => {
+  it('escapes plist text while preserving the exact native runtime arguments', () => {
+    const nodePath = '/Applications/Node & Tools/node';
+    const binPath = '/Users/A & B/<checkout>/bin/ashlr';
+    const homeDir = '/Users/A & B';
+    const def = generateServiceDefinition({ ...baseOpts('darwin'), nodePath, binPath, homeDir });
+    expect(def.content).toContain('<string>/Applications/Node &amp; Tools/node</string>');
+    expect(def.content).toContain('<string>/Users/A &amp; B/&lt;checkout&gt;/bin/ashlr</string>');
+    expect(def.launchdRuntime?.arguments.slice(0, 2)).toEqual([nodePath, binPath]);
+    expect(def.launchdRuntime?.environment.HOME).toBe(homeDir);
+  });
+
+  it('quotes systemd paths and keeps percent and dollar characters literal', () => {
+    const def = generateServiceDefinition({ ...baseOpts('linux'),
+      nodePath: '/opt/Node $Runtime/node', binPath: '/home/A %h/${USER}/bin/ashlr', homeDir: '/home/A %h/${USER}' });
+    expect(def.content).toContain('ExecStart="/opt/Node $Runtime/node" "/home/A %%h/$${USER}/bin/ashlr" daemon start');
+    expect(def.content).toContain('Environment="HOME=/home/A %%h/${USER}"');
+    expect(def.content).toContain('StandardOutput=append:/home/A %%h/${USER}/.ashlr/daemon.systemd.log');
+  });
+
+  it('escapes systemd quotes and backslashes inside one executable argument', () => {
+    const def = generateServiceDefinition({ ...baseOpts('linux'), binPath: '/home/a"b\\c/bin/ashlr' });
+    expect(def.content).toContain('"/home/a\\"b\\\\c/bin/ashlr" daemon start');
+  });
+
+  it('preserves percent and exclamation marks in Windows batch launchers', () => {
+    const def = generateServiceDefinition({ ...baseOpts('win32'),
+      nodePath: 'C:\\Program Files\\nodejs\\node.exe', binPath: 'C:\\Users\\A%PATH%!\\bin\\ashlr' });
+    expect(def.content).toContain('setlocal DisableDelayedExpansion\r\n');
+    expect(def.content).toContain('"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\A%%PATH%%!\\bin\\ashlr"');
+  });
+
+  it.each(['darwin', 'linux', 'win32'] as const)('%s refuses injected definition lines', (platform) => {
+    expect(() => generateServiceDefinition({ ...baseOpts(platform), homeDir: '/home/a\nEnvironment=EVIL=1' }))
+      .toThrow('control characters');
+  });
+
+  it('Windows refuses quote injection in launcher paths', () => {
+    expect(() => generateServiceDefinition({ ...baseOpts('win32'), binPath: 'C:\\a" & echo injected' }))
+      .toThrow('cannot contain quotes');
+  });
+
+  it('status degrades to unknown when a definition cannot be generated', () => {
+    expect(serviceStatus({ platform: 'freebsd' as 'linux' })).toEqual({
+      installed: false, running: false, registrationState: 'unknown', runtimeState: 'unknown', platformSpec: 'unknown',
+    });
+    expect(serviceStatus({ ...baseOpts('linux'), homeDir: '/home/a\n' }).registrationState).toBe('unknown');
+  });
+});
+
 // ---------------------------------------------------------------------------
 // 4. install transaction — child_process mock assertions
 // ---------------------------------------------------------------------------
@@ -671,7 +728,7 @@ describe('install() — mocked spawnSync', () => {
 
   it('darwin: bootouts the old job then bootstraps the replacement', async () => {
     await install(baseOpts('darwin'));
-    const calls = spawnSyncMock.mock.calls.map((c: string[]) => c[0] + ' ' + (c[1] as string[]).join(' '));
+    const calls = spawnSyncMock.mock.calls.map((c) => `${c[0]} ${(c[1] ?? []).join(' ')}`);
     const hasUnload = calls.some((c: string) => c.includes('launchctl') && c.includes('bootout'));
     const hasLoad = calls.some((c: string) => c.includes('launchctl') && c.includes('bootstrap'));
     expect(hasUnload).toBe(true);
@@ -710,13 +767,13 @@ describe('install() — mocked spawnSync', () => {
     await expect(install(baseOpts('darwin'))).rejects.toThrow(
       'did not contain exactly one native state',
     );
-    expect(spawnSyncMock.mock.calls.some(([, args]: [string, string[]]) => args.includes('bootout'))).toBe(false);
+    expect(spawnSyncMock.mock.calls.some((call) => mockArgs(call).includes('bootout'))).toBe(false);
   });
 
   it('darwin: launchctl bootstrap receives the domain and plist path', async () => {
     await install(baseOpts('darwin'));
     const loadCall = spawnSyncMock.mock.calls.find(
-      (c: [string, string[]]) => c[0] === 'launchctl' && (c[1] as string[]).includes('bootstrap'),
+      (c) => mockCmd(c) === 'launchctl' && mockArgs(c).includes('bootstrap'),
     );
     expect(loadCall).toBeDefined();
     const plistPath = path.join(FAKE_HOME, 'Library', 'LaunchAgents', 'ai.ashlr.daemon.plist');
@@ -744,7 +801,7 @@ describe('install() — mocked spawnSync', () => {
       expect(options.preflight({ hasPrior: true }).ok).toBe(true);
       expect(options.unload().ok).toBe(true);
       expect(options.load().ok).toBe(true);
-      spawnSyncMock('launchctl', ['bootstrap', `gui/${process.getuid?.() ?? 0}`, 'interloper.plist']);
+      (spawnSyncMock as (cmd: string, args: string[]) => unknown)('launchctl', ['bootstrap', `gui/${process.getuid?.() ?? 0}`, 'interloper.plist']);
       const verified = options.verify();
       expect(verified.ok).toBe(false);
       expect(verified.stderr).toContain('expected loaded=false disabled=true');
@@ -802,7 +859,7 @@ describe('install() — mocked spawnSync', () => {
         : normal(cmd, args));
 
     await expect(install(baseOpts('darwin'))).rejects.toThrow('launchctl unload failed');
-    expect(spawnSyncMock.mock.calls.some(([, args]: [string, string[]]) => args.includes('bootstrap'))).toBe(false);
+    expect(spawnSyncMock.mock.calls.some((call) => mockArgs(call).includes('bootstrap'))).toBe(false);
   });
 
   it('darwin: refuses bootstrap while the snapshotted PID is still alive', async () => {
@@ -813,7 +870,7 @@ describe('install() — mocked spawnSync', () => {
         : normal(cmd, args));
 
     await expect(install(baseOpts('darwin'))).rejects.toThrow('prior launchd PID 123 remains alive');
-    expect(spawnSyncMock.mock.calls.some(([, args]: [string, string[]]) => args.includes('bootstrap'))).toBe(false);
+    expect(spawnSyncMock.mock.calls.some((call) => mockArgs(call).includes('bootstrap'))).toBe(false);
   });
 
   it('darwin: fails closed when bounded bootout --wait times out', async () => {
@@ -829,7 +886,7 @@ describe('install() — mocked spawnSync', () => {
         : normal(cmd, args));
 
     await expect(install(baseOpts('darwin'))).rejects.toThrow('ETIMEDOUT');
-    expect(spawnSyncMock.mock.calls.some(([, args]: [string, string[]]) => args.includes('bootstrap'))).toBe(false);
+    expect(spawnSyncMock.mock.calls.some((call) => mockArgs(call).includes('bootstrap'))).toBe(false);
   });
 
   it('darwin: rejects a loaded service without a trusted prior plist before mutation', async () => {
@@ -847,8 +904,8 @@ describe('install() — mocked spawnSync', () => {
     await expect(install(baseOpts('darwin'))).rejects.toThrow(
       'without a trusted prior plist',
     );
-    expect(spawnSyncMock.mock.calls.some(([, args]: [string, string[]]) => args.includes('bootout'))).toBe(false);
-    expect(spawnSyncMock.mock.calls.some(([, args]: [string, string[]]) => args.includes('bootstrap'))).toBe(false);
+    expect(spawnSyncMock.mock.calls.some((call) => mockArgs(call).includes('bootout'))).toBe(false);
+    expect(spawnSyncMock.mock.calls.some((call) => mockArgs(call).includes('bootstrap'))).toBe(false);
   });
 
   it('darwin: rollback restores the prior loaded and disabled states exactly', async () => {
@@ -1128,8 +1185,8 @@ describe('install() — mocked spawnSync', () => {
     await expect(install({ ...baseOpts('win32'), autostart: false })).rejects.toThrow(
       'Task Scheduler transaction unload failed: ERROR: Access is denied.',
     );
-    expect(spawnSyncMock.mock.calls.some(([cmd, args]: [string, string[]]) =>
-      cmd === 'schtasks' && args.includes('/Delete'))).toBe(false);
+    expect(spawnSyncMock.mock.calls.some((call) =>
+      mockCmd(call) === 'schtasks' && mockArgs(call).includes('/Delete'))).toBe(false);
   });
 
   it('win32: rejects noncanonical success from authority-bound deletion', async () => {
@@ -1384,7 +1441,7 @@ describe('uninstall() — mocked spawnSync', () => {
         error.code = 'ENOENT';
         throw error;
       }
-      return priorLstat!(candidate);
+      return (priorLstat as (candidate: fs.PathLike) => fs.Stats)(candidate);
     });
     spawnSyncMock.mockImplementation((cmd: string, args: string[]) => {
       if (isWindowsPowerShellCommand(cmd)) {
@@ -1869,8 +1926,8 @@ describe('ensureRunning() — mocked OS activation', () => {
 
     expect(status.running).toBe(true);
     expect(spawnSyncMock).toHaveBeenCalledTimes(2);
-    expect(spawnSyncMock.mock.calls.some(([, args]: [string, string[]]) =>
-      args.includes('kickstart'))).toBe(false);
+    expect(spawnSyncMock.mock.calls.some((call) =>
+      mockArgs(call).includes('kickstart'))).toBe(false);
   });
 
   it.each([
@@ -1965,8 +2022,8 @@ describe('ensureRunning() — mocked OS activation', () => {
 
     expect(status).toMatchObject({ running: false, runtimeState: 'unknown' });
     expect(withServiceFileTransactionLockMock).not.toHaveBeenCalled();
-    expect(spawnSyncMock.mock.calls.some(([, args]: [string, string[]]) =>
-      args.includes('kickstart'))).toBe(false);
+    expect(spawnSyncMock.mock.calls.some((call) =>
+      mockArgs(call).includes('kickstart'))).toBe(false);
   });
 
   it('darwin: treats an ambiguous locked recheck as unknown and never kickstarts', async () => {
@@ -1987,8 +2044,8 @@ describe('ensureRunning() — mocked OS activation', () => {
     expect(status).toMatchObject({ running: false, runtimeState: 'unknown' });
     expect(withServiceFileTransactionLockMock).toHaveBeenCalledOnce();
     expect(spawnSyncMock).toHaveBeenCalledTimes(2);
-    expect(spawnSyncMock.mock.calls.some(([, args]: [string, string[]]) =>
-      args.includes('kickstart'))).toBe(false);
+    expect(spawnSyncMock.mock.calls.some((call) =>
+      mockArgs(call).includes('kickstart'))).toBe(false);
   });
 
   it('darwin: keeps a failed non-forcing kickstart fail-closed', async () => {
@@ -2017,8 +2074,8 @@ describe('ensureRunning() — mocked OS activation', () => {
 
     expect(status).toMatchObject({ running: false, runtimeState: 'unknown' });
     expect(spawnSyncMock).toHaveBeenCalledTimes(4);
-    expect(spawnSyncMock.mock.calls.filter(([, args]: [string, string[]]) =>
-      args.includes('kickstart'))).toHaveLength(1);
+    expect(spawnSyncMock.mock.calls.filter((call) =>
+      mockArgs(call).includes('kickstart'))).toHaveLength(1);
   });
 
   it('linux: starts an inactive installed user unit', async () => {
@@ -2078,9 +2135,9 @@ describe('ensureRunning() — mocked OS activation', () => {
 
     expect(status).toMatchObject({ running: false, runtimeState: 'running' });
     const runIndex = spawnSyncMock.mock.calls.findIndex(
-      ([cmd, args]: [string, string[]]) =>
-        isWindowsPowerShellCommand(cmd) &&
-        args.join(' ').includes('$registered.Run($null)'),
+      (call) =>
+        isWindowsPowerShellCommand(mockCmd(call)) &&
+        mockArgs(call).join(' ').includes('$registered.Run($null)'),
     );
     expect(runIndex).toBe(2);
     const runCall = spawnSyncMock.mock.calls[runIndex] as [

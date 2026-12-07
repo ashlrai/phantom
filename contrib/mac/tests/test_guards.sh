@@ -7,18 +7,23 @@ ok(){ echo "PASS $1"; }; no(){ echo "FAIL $1"; fail=1; }
 BASE_SHA=742f050431e5f6c413eb04936905edb9ce07e4403e053090d13470fb829ac8b2
 sha256_of(){ /usr/bin/shasum -a 256 "$1" | /usr/bin/awk '{print $1}'; }
 [ "$(sha256_of "$B")" = "$BASE_SHA" ] && ok "base sha is 742f0504" || no "base sha $(sha256_of "$B")"
-cmp -s <(sed -n '198,200p' "$B") <(sed -n '202,204p' "$N") && ok "AUDIT-TAG-1 hunk byte-identical in base 198-200 and payload 202-204" || no "audit hunk mismatch"
+cmp -s <(sed -n '198,200p' "$B") <(sed -n '207,209p' "$N") && ok "AUDIT-TAG-1 hunk byte-identical in base 198-200 and payload 207-209" || no "audit hunk mismatch"
 HUNKS=$(diff "$B" "$N" | grep '^[0-9]')
-EXP='7c7,10
-159a163
-202,203c206,225
-230c252
-232,233c254,260
-235c262,264
-265a295'
-[ "$HUNKS" = "$EXP" ] && ok "exactly the seven rev2 hunks on fixture 742f0504 (AUDIT-TAG-1)" || { no "hunk list"; printf 'got:\n%s\nwant:\n%s\n' "$HUNKS" "$EXP"; }
-# Lines 17-45 of the base (selftest gating 17-22, REALHOME 23-35, OFF 38, KILL 41-45) are shifted by +3 in the payload (header comments).
-cmp -s <(sed -n '17,45p' "$B") <(sed -n '20,48p' "$N") && ok "selftest/REALHOME/OFF/KILL lines byte-identical (base 17-45 == payload 20-48)" || no "guard-region drift"
+EXP='1a2
+7c8,11
+9c13
+45a50,53
+159a168
+202,203c211,230
+222a250
+230c258
+232,233c260,266
+235c268,270
+265a301'
+[ "$HUNKS" = "$EXP" ] && ok "rev2 hunks plus the desktop-update hold on fixture 742f0504 (AUDIT-TAG-1)" || { no "hunk list"; printf 'got:\n%s\nwant:\n%s\n' "$HUNKS" "$EXP"; }
+# Lines 17-45 of the base (selftest gating, REALHOME, OFF, KILL) are shifted by +4
+# in the payload (header comments). The desktop-update hold is inserted after that region.
+cmp -s <(sed -n '17,45p' "$B") <(sed -n '21,49p' "$N") && ok "selftest/REALHOME/OFF/KILL lines byte-identical (base 17-45 == payload 21-49)" || no "guard-region drift"
 T=$(mktemp -d /tmp/ra-repin-rev3-guard.XXXXXX); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/stubs" "$T/bin" "$T/kill-dir" "$T/release-sign/autorun"; echo 'while (<STDIN>) { print; }' > "$T/bin/scrub.pl"
 for s in gh curl release-sign.sh; do printf '#!/bin/bash\necho "%s $*" >> "%s/called"\nexit 1\n' "$s" "$T/stubs" > "$T/stubs/$s"; chmod 700 "$T/stubs/$s"; done

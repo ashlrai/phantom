@@ -397,7 +397,7 @@ describe('determinism and safety', () => {
   });
 
   it('scrubs secrets from every section and the title', () => {
-    const key = 'sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWX';
+    const key = 'sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123';
     const l = log()
       .user(`use key ${key}`)
       .tool('Bash', { command: `curl -H "Authorization: Bearer ${key}" x` })

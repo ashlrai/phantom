@@ -13,7 +13,7 @@
  * Hermetic: HOME relocated to a tmp dir. FS and client mocked per m121/m135 conventions.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -25,6 +25,10 @@ import type { AshlrConfig } from '../src/core/types.js';
 
 const origHome = process.env.HOME;
 let tmpHome: string;
+
+beforeAll(async () => {
+  await import('../src/core/vision/strategist.js');
+}, 30_000);
 
 beforeEach(() => {
   tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'ashlr-m149-home-'));
@@ -498,7 +502,7 @@ describe('M149 — flag-ON: judgeProposal injects playbook into system prompt', 
       diff: '+const x = 1;\n',
       status: 'pending',
       createdAt: new Date().toISOString(),
-    } as Parameters<typeof judgeProposal>[0];
+    } as unknown as Parameters<typeof judgeProposal>[0];
 
     const verdict = await judgeProposal(proposal, mockCfgOn, mockClient);
 
@@ -527,7 +531,7 @@ describe('M149 — flag-ON: judgeProposal injects playbook into system prompt', 
       id: 'p-ace-2', title: 'Empty playbook test', summary: 'No judge entries.',
       kind: 'patch', engineModel: 'mock', repo: undefined,
       diff: '+foo();\n', status: 'pending', createdAt: new Date().toISOString(),
-    } as Parameters<typeof judgeProposal>[0];
+    } as unknown as Parameters<typeof judgeProposal>[0];
 
     await judgeProposal(proposal, mockCfgOn, mockClient);
 
@@ -560,7 +564,7 @@ describe('M149 — flag-OFF: byte-identical current behavior', () => {
       id: 'p-off-1', title: 'Flag-off test', summary: 'Should not inject playbook.',
       kind: 'fix', engineModel: 'mock', repo: undefined,
       diff: '+bar();\n', status: 'pending', createdAt: new Date().toISOString(),
-    } as Parameters<typeof judgeProposal>[0];
+    } as unknown as Parameters<typeof judgeProposal>[0];
 
     await judgeProposal(proposal, mockCfgOff, mockClient);
 

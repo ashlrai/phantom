@@ -86,10 +86,14 @@ irm https://raw.githubusercontent.com/ashlrai/phantom/master/scripts/install.ps1
 On Linux or macOS, the matching command is:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ashlrai/phantom/master/scripts/install-release.sh | bash
+curl -fsSL https://raw.githubusercontent.com/ashlrai/phantom/master/scripts/install-release.sh | sh
 ```
 
 Register the per-user daemon after install:
+
+The installers default to the complete npm package and verify the staged
+payload before installing it. See [platform installation](CROSS-PLATFORM.md)
+for version pins, native CLI assets and service troubleshooting.
 
 | OS | Service | Command |
 | --- | --- | --- |
@@ -112,7 +116,7 @@ installation, desktop installation and fleet activation are separate steps.
 Latest dated changelog release (verify promoted package availability before installing):
 
 ```sh
-npm install -g @ashlr/phantom@3.30.115
+npm install -g @ashlr/phantom@3.30.116
 phm --version
 ```
 <!-- fresh:end -->

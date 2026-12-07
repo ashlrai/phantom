@@ -12,12 +12,13 @@ import { evaluateSlackAudience } from '../agents/slack-audience.js';
 import { deliverSlackEnvelope, observeSlackAudience, type SlackCall } from '../agents/slack-transport.js';
 import { parseSlackThreadRef } from '../agents/slack-network.js';
 import { buildPeerInboxAdmission, peerInboxAdmittedCallsigns } from '../agents/peer-inbox-admission.js';
-import { appendBusInbox, scanBusInboxPage } from '../fleet/bus-inbox.js';
+import { appendBusInbox, scanBusInboxPage, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, type BusInboxReceipt } from '../fleet/bus-inbox.js';
 import { appendNeedsMasonLine } from '../fleet/needs-mason-append.js';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { ensurePrivateDirectory, writePrivateFileAtomic } from '../verse/preferences.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { agentnetPaths, authenticatePeer, callsignSchema, readPeerBindings, readPeerJson, type PeerSession } from './slack-identities.js';
+import { peerInboxMessageMatches, type PeerInboxFilters } from './peer-inbox.js';
 import { readWorkDispatchJournal, workDispatchResultBody } from './work-dispatch-journal.js';
 
 export const PEER_MAX_HOPS = 8, PEER_PAIR_LIMIT = 6, PEER_WINDOW_MS = 60_000;
@@ -200,13 +201,40 @@ function readCoordinationLedger(busRoot: string): { status: 'missing' | 'availab
   } catch { return { status: 'unavailable', rows: [] }; }
 }
 
-/** Raw bus labels are never identities. Only matching private admission receipts are peers. */
-export function readPeerInbox(session: PeerSession, after = 0, options: PeerBusOptions = {}) {
+/**
+ * The admission inputs one peer-inbox read resolves once: the authenticated
+ * peer, the coordination ledger's coverage, the dispatch journal's coverage
+ * and the shared per-receipt admission predicate. The page read and the
+ * `--matched` count share this loader, so a total can never disagree with
+ * the page it summarizes about what counts as admitted.
+ */
+function peerInboxAdmission(session: PeerSession, options: PeerBusOptions) {
   const paths = { ...agentnetPaths(), ...options }, now = (options.now ?? Date.now)();
   const peer = authenticatePeer(readPeerBindings(paths.bindings), session, now);
-  const page = scanBusInboxPage(after, 100, { root: paths.busRoot, now: () => now, includeOriginalEnvelope: true });
   const ledger = readCoordinationLedger(paths.busRoot);
   const journal = readWorkDispatchJournal(paths.busRoot);
+  // The shared peer-inbox admission rule `probePeerInbox` and the unified
+  // inbox's peer-inbox source apply — this read keeps its own sessioned
+  // store reads but the matching itself lives in `peer-inbox-admission`,
+  // narrowed to the authenticated peer's callsign, so the three surfaces
+  // can never disagree on what counts as admitted.
+  const admission = buildPeerInboxAdmission({
+    callsigns: new Set([peer.callsign]), ledgerRows: ledger.rows,
+    dispatched: new Map(journal.receipts.map(receipt => [receipt.receiptId, receipt])),
+    nowMs: now,
+  });
+  const admitted = (receipt: BusInboxReceipt): boolean => {
+    const original = receipt.originalEnvelope;
+    return original !== undefined && peerInboxAdmittedCallsigns(original, receipt.receivedAt,
+      admission, dispatch => JSON.stringify(workDispatchResultBody(dispatch))).length > 0;
+  };
+  return { paths, now, ledger, journal, admitted };
+}
+
+/** Raw bus labels are never identities. Only matching private admission receipts are peers. */
+export function readPeerInbox(session: PeerSession, after = 0, options: PeerBusOptions = {}) {
+  const { paths, now, ledger, journal, admitted } = peerInboxAdmission(session, options);
+  const page = scanBusInboxPage(after, 100, { root: paths.busRoot, now: () => now, includeOriginalEnvelope: true });
   if (page.status !== 'ok') return { ...page, workResults: journal.status, coordination: ledger.status };
   // The coordination ledger is the admission proof for every non-work.result
   // peer message; unreadable, the admitted set is unprovable, so the read
@@ -218,20 +246,46 @@ export function readPeerInbox(session: PeerSession, after = 0, options: PeerBusO
   if (ledger.status === 'unavailable') {
     return { status: 'unavailable' as const, workResults: journal.status, coordination: ledger.status };
   }
-  // The shared peer-inbox admission rule `probePeerInbox` and the unified
-  // inbox's peer-inbox source apply — this read keeps its own sessioned
-  // store reads but the matching itself lives in `peer-inbox-admission`,
-  // narrowed to the authenticated peer's callsign, so the three surfaces
-  // can never disagree on what counts as admitted.
-  const admission = buildPeerInboxAdmission({
-    callsigns: new Set([peer.callsign]), ledgerRows: ledger.rows,
-    dispatched: new Map(journal.receipts.map(receipt => [receipt.receiptId, receipt])),
-    nowMs: now,
-  });
-  const messages = page.messages.filter(receipt => {
-    const original = receipt.originalEnvelope;
-    return original !== undefined && peerInboxAdmittedCallsigns(original, receipt.receivedAt,
-      admission, dispatch => JSON.stringify(workDispatchResultBody(dispatch))).length > 0;
-  }).map(({ cursor, receivedAt, envelope }) => ({ cursor, receivedAt, envelope }));
+  const messages = page.messages.filter(admitted)
+    .map(({ cursor, receivedAt, envelope }) => ({ cursor, receivedAt, envelope }));
   return { ...page, messages, workResults: journal.status, coordination: ledger.status };
+}
+
+export type PeerInboxMatchCount =
+  | { status: 'ok'; matched: number }
+  | { status: 'invalid' | 'unavailable' | 'retryable' | 'full' | 'conflict' };
+
+/**
+ * The true filtered total `peers read --matched` reports: every live retained
+ * receipt after `after` that the session's admission proofs AND the shared
+ * post-admission filters keep — a bounded page walk under the identical
+ * admission predicate the page read applies, so the count can never
+ * disagree with the page it summarizes. A scan that fails mid-walk answers
+ * its own status and the caller reports `matched` unknown, never an invented
+ * count. An unreadable coordination ledger or dispatch journal leaves part of
+ * the admission proof unprovable, so the count answers 'unavailable' rather
+ * than silently undercounting; a verified-missing store proves nothing was
+ * published through it and counts exactly.
+ */
+export function countPeerInboxMatches(session: PeerSession, after: number,
+  filters: PeerInboxFilters, options: PeerBusOptions = {}): PeerInboxMatchCount {
+  if (!Number.isSafeInteger(after) || after < 0) return { status: 'invalid' };
+  const { paths, now, ledger, journal, admitted } = peerInboxAdmission(session, options);
+  if (ledger.status === 'unavailable' || journal.status === 'unavailable') return { status: 'unavailable' };
+  let cursor = after, matched = 0;
+  // The page-walk bound the local bus count reads apply: the store's own
+  // ceiling plus the extra page a full final page needs.
+  for (let page = 0; page <= Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ); page += 1) {
+    const result = scanBusInboxPage(cursor, BUS_INBOX_MAX_READ,
+      { root: paths.busRoot, now: () => now, includeOriginalEnvelope: true });
+    if (result.status !== 'ok') return { status: result.status };
+    for (const receipt of result.messages) {
+      if (!admitted(receipt)) continue;
+      const { cursor: rowCursor, receivedAt, envelope } = receipt;
+      if (peerInboxMessageMatches({ cursor: rowCursor, receivedAt, envelope }, filters)) matched += 1;
+    }
+    if (result.messages.length < BUS_INBOX_MAX_READ || result.nextCursor <= cursor) break;
+    cursor = result.nextCursor;
+  }
+  return { status: 'ok', matched };
 }

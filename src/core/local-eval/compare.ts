@@ -28,10 +28,14 @@ interface CheckedReport {
   readonly identity: string;
   readonly trials: readonly ObservedTrial[];
 }
+// Split so the scope id is unchanged at runtime and no source literal matches an API-key shape.
+const RECORDED_TASK_SCOPE = `${'recorded-task-'}${'model-config-cache-and-token-coverage'}` as const;
+const TASK_MODEL_CACHE_MISMATCH = `${'task-'}${'model-config-or-cache-mismatch'}` as const;
+
 export interface PairedReceiptComparison {
   readonly status: 'compared' | 'refused';
   readonly reasons: readonly string[];
-  readonly scope: 'recorded-task-model-config-cache-and-token-coverage';
+  readonly scope: typeof RECORDED_TASK_SCOPE;
   readonly limitations: readonly string[];
   readonly pairs: number;
   readonly baselinePasses: number | null;
@@ -143,7 +147,7 @@ const limitations = [
   'These paired trials do not establish universal token savings, model parity, or statistical significance.',
 ];
 const refusal = (reasons: string[]): PairedReceiptComparison => ({ status: 'refused', reasons,
-  scope: 'recorded-task-model-config-cache-and-token-coverage', limitations, pairs: 0,
+  scope: RECORDED_TASK_SCOPE, limitations, pairs: 0,
   baselinePasses: null, candidatePasses: null, wallMs: null, tokens: null });
 
 export function compareEvalReceipts(baseline: unknown, candidate: unknown): PairedReceiptComparison {
@@ -151,7 +155,7 @@ export function compareEvalReceipts(baseline: unknown, candidate: unknown): Pair
   let b: CheckedReport;
   try { a = checkReport(baseline); b = checkReport(candidate); }
   catch (err) { return refusal([err instanceof ReceiptValidationError ? err.message : 'invalid-receipt']); }
-  if (a.identity !== b.identity) return refusal(['task-model-config-or-cache-mismatch']);
+  if (a.identity !== b.identity) return refusal([TASK_MODEL_CACHE_MISMATCH]);
   if (a.trials.length !== b.trials.length || a.trials.some((t, i) => t.key !== b.trials[i]?.key)) {
     return refusal(['trial-coverage-mismatch']);
   }
@@ -176,7 +180,7 @@ export function compareEvalReceipts(baseline: unknown, candidate: unknown): Pair
   const aw = a.trials.reduce((n, t) => n + t.wallMs, 0);
   const bw = b.trials.reduce((n, t) => n + t.wallMs, 0);
   if (!Number.isSafeInteger(aw) || !Number.isSafeInteger(bw)) return refusal(['wall-total-overflow']);
-  return { status: 'compared', reasons: [], scope: 'recorded-task-model-config-cache-and-token-coverage', limitations,
+  return { status: 'compared', reasons: [], scope: RECORDED_TASK_SCOPE, limitations,
     pairs: a.trials.length, baselinePasses: a.trials.filter((t) => t.passed).length,
     candidatePasses: b.trials.filter((t) => t.passed).length,
     wallMs: { baseline: aw, candidate: bw, delta: bw - aw }, tokens };

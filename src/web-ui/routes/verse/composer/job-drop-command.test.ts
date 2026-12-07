@@ -27,7 +27,7 @@ it('refuses empty text, unknown options and more than 6000 UTF-8 bytes', () => {
 });
 
 it('mirrors the private core denylist and refuses each token', () => {
-  const core = readFileSync(new NodeURL('../../../../core/fleet/drop-job-writer.ts', import.meta.url), 'utf8');
+  const core = readFileSync(new NodeURL('../../../../core/fleet/drop-job-contract.ts', import.meta.url), 'utf8');
   const tokens = [...core.match(/const DENIED_TOKENS = \[([^\]]+)\]/)![1]!.matchAll(/'([^']+)'/g)].map(match => match[1]);
   expect(DENIED_TOKENS).toEqual(tokens);
   for (const token of DENIED_TOKENS) expect(parseJobCommand(`/job edit ${token} please`)).toEqual({ error: 'the fleet ingest rejects that path' });

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, writeFileSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -7,7 +7,11 @@ import {
   buildFleetBusEnvelope,
   fleetBusEventId,
   mirrorDispatchToBus,
+  readBusMirrorLag,
+  type BusMirrorLagFeed,
+  type BusMirrorLagOptions,
 } from '../src/core/fleet/bus-mirror-dispatch.js';
+import { readFleetBusFeed } from '../src/core/fleet/bus-feed.js';
 import { appendBusInbox, inspectBusInbox, listBusInboxAfter, type BusInboxInspection, type BusInboxPost } from '../src/core/fleet/bus-inbox.js';
 import { CHANNEL_BUS_TTL_MS } from '../src/core/fleet/channel-bus-publish.js';
 import type { BusFeedEvent, BusFeedEventKind } from '../src/core/fleet/bus-feed.js';
@@ -233,5 +237,158 @@ describe('fleet dispatch bus mirror', () => {
       inspect: () => ({ ...okInspect, source: 'unavailable' as const, retainedCount: null, retainedBytes: null }),
       cursorFile,
     })).toMatchObject({ reason: 'unavailable' });
+  });
+});
+
+describe('readBusMirrorLag', () => {
+  const NOW = Date.parse('2026-11-07T12:00:00Z');
+  /** dispatch-events.log stamps are local wall time; build them from an
+   * epoch so the read is TZ-proof, with `atIso` carrying the absolute
+   * instant the staleness check prefers. */
+  const stamp = (ms: number): string => {
+    const d = new Date(ms);
+    const p = (n: number): string => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  };
+  const ev = (ms: number, kind: BusFeedEventKind, text: string): BusFeedEvent => ({
+    at: stamp(ms), atIso: new Date(ms).toISOString(), kind, text,
+  });
+  const lagFeed = (events: BusFeedEvent[], over: Partial<BusMirrorLagFeed> = {}): BusMirrorLagFeed => ({
+    events, sources: { events: 'healthy' }, eventsOmitted: 0, eventsWindowed: false, ...over,
+  });
+  const cursorFile = (runs: string): string => join(runs, 'queue', 'bus-mirror.cursor');
+  const writeCursor = (runs: string, cursor: { at: string; key: string } | string): void => {
+    mkdirSync(join(runs, 'queue'), { recursive: true, mode: 0o700 });
+    writeFileSync(cursorFile(runs), typeof cursor === 'string' ? cursor : `${JSON.stringify(cursor)}\n`, { mode: 0o600 });
+  };
+  const read = (runs: string, feed: BusMirrorLagFeed | (() => Promise<BusMirrorLagFeed>),
+    over: Partial<BusMirrorLagOptions> = {}) =>
+    readBusMirrorLag({
+      runsDir: runs,
+      readFeed: typeof feed === 'function' ? feed : async () => feed,
+      now: () => NOW, ...over,
+    });
+
+  it('reports missing when the feed observed no complete events', async () => {
+    const runs = dir();
+    expect(await read(runs, lagFeed([], { sources: { events: 'missing' } }))).toEqual({ status: 'missing' });
+    expect(await read(runs, lagFeed([]))).toEqual({ status: 'missing' });
+  });
+
+  it('reports unavailable on a throwing feed or unobserved degraded coverage, never a guessed count', async () => {
+    const runs = dir();
+    const events = [ev(NOW - 60_000, 'launch', 'RQ-PHX-A1 x')];
+    expect(await read(runs, async () => { throw new Error('gone'); })).toEqual({ status: 'unavailable' });
+    expect(await read(runs, lagFeed(events, { sources: { events: 'degraded' }, eventsOmitted: null, eventsWindowed: null })))
+      .toEqual({ status: 'unavailable' });
+    // An observed degraded read — a torn final row the parser already
+    // excluded — still proves its coverage fields, so the verdict is 'ok'.
+    expect(await read(runs, lagFeed(events, { sources: { events: 'degraded' }, eventsOmitted: 2 })))
+      .toMatchObject({ status: 'ok', pending: 1 });
+    // The same observed-degraded read with no complete rows is a proven
+    // empty 'ok', not a false 'missing' — the file exists.
+    expect(await read(runs, lagFeed([], { sources: { events: 'degraded' }, eventsOmitted: 0 })))
+      .toMatchObject({ status: 'ok', pending: 0, stale: 0, newest: null });
+  });
+
+  it('counts every feed event pending with no cursor and stamps the debt', async () => {
+    const runs = dir();
+    const events = [
+      ev(NOW - 10 * 60_000, 'launch', 'RQ-PHX-A1 phantom claude frontier'),
+      ev(NOW - 60_000, 'published', 'RQ-PHX-A1 pr opened'),
+      ev(NOW - 30_000, 'inbox', 'new entry from mason'),
+    ];
+    const lag = await read(runs, lagFeed(events));
+    expect(lag).toMatchObject({
+      status: 'ok', pending: 3, stale: 1, cursor: 'missing', cursorAt: null,
+      omitted: 0, windowed: false,
+      pendingSince: new Date(NOW - 10 * 60_000).toISOString(),
+      jobs: ['RQ-PHX-A1'],
+      newest: { kind: 'inbox', at: new Date(NOW - 30_000).toISOString(), text: 'new entry from mason' },
+    });
+  });
+
+  it("skips the rows the cursor already covered, with the pass's own key rule", async () => {
+    const runs = dir();
+    const [e1, e2, e3, e4] = [
+      ev(NOW - 40 * 60_000, 'launch', 'RQ-PHX-A1 one'),
+      ev(NOW - 30 * 60_000, 'published', 'RQ-PHX-A1 two'),
+      // Same `at` as e2, later in the file: the recorded key marks e2 as the
+      // last mirrored row, so e3 still pends — the pass's findIndex rule.
+      ev(NOW - 30 * 60_000, 'published', 'RQ-PHX-A1 three'),
+      ev(NOW - 20 * 60_000, 'inbox', 'RQ-PHX-A1 four'),
+    ];
+    writeCursor(runs, { at: e2.at, key: fleetBusEventId('published', e2.at, e2.text) });
+    const lag = await read(runs, lagFeed([e4, e2, e1, e3]));
+    expect(lag).toMatchObject({
+      status: 'ok', pending: 2, stale: 2, cursor: 'present', cursorAt: e2.at,
+      pendingSince: new Date(NOW - 30 * 60_000).toISOString(),
+      newest: { kind: 'inbox', text: 'RQ-PHX-A1 four' },
+    });
+  });
+
+  it('counts staleness strictly past the bound and leaves unparseable times out of it', async () => {
+    const runs = dir();
+    const atBound = ev(NOW - 300_000, 'launch', 'RQ-PHX-A1 bound');
+    const pastBound = ev(NOW - 300_001, 'launch', 'RQ-PHX-A1 past');
+    const undated = { at: 'not a stamp', kind: 'other' as const, text: 'RQ-PHX-A1 undated' };
+    const lag = await read(runs, lagFeed([atBound, pastBound, undated]));
+    // Exactly at the 5-minute bound is not yet stale; a millisecond past is.
+    // The unparseable row still counts pending but can prove no staleness
+    // and no debt start — unknown stays out of both.
+    expect(lag).toMatchObject({
+      status: 'ok', pending: 3, stale: 1,
+      pendingSince: new Date(NOW - 300_001).toISOString(),
+    });
+  });
+
+  it('keeps the pending count exact under an unreadable cursor and reports the state', async () => {
+    const runs = dir();
+    writeCursor(runs, '{"at":"2026-11-07 10:00:00","key":');
+    const lag = await read(runs, lagFeed([ev(NOW - 60_000, 'launch', 'RQ-PHX-A1 x')]));
+    expect(lag).toMatchObject({ status: 'ok', pending: 1, cursor: 'unreadable', cursorAt: null });
+  });
+
+  it('leaves nothing pending when the cursor stands ahead of the feed head', async () => {
+    const runs = dir();
+    writeCursor(runs, { at: stamp(NOW + 60_000), key: 'fleet-launch-deadbeef' });
+    const lag = await read(runs, lagFeed([ev(NOW - 60_000, 'launch', 'RQ-PHX-A1 x')]));
+    expect(lag).toMatchObject({ status: 'ok', pending: 0, stale: 0, newest: null, pendingSince: null, jobs: [] });
+  });
+
+  it('carries the feed coverage fields verbatim, null when unreported', async () => {
+    const runs = dir();
+    const events = [ev(NOW - 60_000, 'launch', 'RQ-PHX-A1 x')];
+    expect(await read(runs, lagFeed(events, { eventsOmitted: 7, eventsWindowed: true })))
+      .toMatchObject({ omitted: 7, windowed: true });
+    const bare: BusMirrorLagFeed = { events };
+    expect(await read(runs, bare)).toMatchObject({ omitted: null, windowed: null });
+  });
+
+  it('agrees with a real pass: mirrored events leave nothing pending, new ones count', { timeout: 30_000 }, async () => {
+    const runs = dir();
+    const eventsFile = join(runs, 'dispatch-events.log');
+    const lines = [
+      `${stamp(NOW - 10 * 60_000)} LAUNCH RQ-PHX-A1 phantom claude frontier`,
+      `${stamp(NOW - 9 * 60_000)} PUBLISHED RQ-PHX-A1 pr opened`,
+      `${stamp(NOW - 8 * 60_000)} INBOX new entry from mason`,
+    ];
+    writeFileSync(eventsFile, `${lines.join('\n')}\n`, { mode: 0o600 });
+    const pass = () => mirrorDispatchToBus({
+      read: (opts: { limit: number }) => readFleetBusFeed({ runsDir: runs, limit: opts.limit }),
+      append: posted(), inspect: () => okInspect, cursorFile: cursorFile(runs),
+    });
+    expect(await pass()).toMatchObject({ scanned: 3, posted: 3, reason: 'ok' });
+    // The durable cursor the pass wrote is exactly what the lag read joins.
+    expect(await readBusMirrorLag({ runsDir: runs, now: () => NOW }))
+      .toMatchObject({ status: 'ok', pending: 0, stale: 0, cursor: 'present' });
+    appendFileSync(eventsFile, `${stamp(NOW - 30_000)} LAUNCH RQ-PHX-B2 phantom devin frontier\n`, { mode: 0o600 });
+    const lag = await readBusMirrorLag({ runsDir: runs, now: () => NOW });
+    expect(lag).toMatchObject({
+      status: 'ok', pending: 1, stale: 0, cursor: 'present',
+      pendingSince: new Date(NOW - 30_000).toISOString(), jobs: ['RQ-PHX-B2'],
+      // The feed's event text keeps its log token prefix.
+      newest: { kind: 'launch', text: 'LAUNCH RQ-PHX-B2 phantom devin frontier' },
+    });
   });
 });
