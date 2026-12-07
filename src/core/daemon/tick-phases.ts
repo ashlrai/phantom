@@ -64,6 +64,8 @@ export const TICK_PHASE_EXPERIMENT_STAMP_MS = 60_000;
 export const TICK_PHASE_MODEL_RACE_MS = 30 * 60_000;
 export const TICK_PHASE_ROUTE_SHADOW_SYNC_MS = 120_000;
 export const TICK_PHASE_WEIGHT_REPLAY_SYNC_MS = 120_000;
+/** Retro sweep + nightly retro: the heaviest self-improvement feed (multi-store reads, daily-capped model calls). */
+export const TICK_PHASE_RETRO_SWEEP_SYNC_MS = 5 * 60_000;
 export const TICK_PHASE_CAPACITY_MS = 30_000;
 export const TICK_PHASE_DISPATCH_PLAN_MS = 60_000;
 export const TICK_PHASE_NODE_BRIDGE_MS = 30_000;
