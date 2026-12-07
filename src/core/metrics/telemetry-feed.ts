@@ -261,9 +261,6 @@ export function planJobEmissions(
             repo, number,
             ...(o.diff_files !== null ? { files: o.diff_files } : {}),
             ...(o.ci_first_pass !== null ? { ciPassedFirstTry: o.ci_first_pass } : {}),
-            ...(o.review_findings !== null
-              ? { reviewFindings: o.review_findings.fixed + o.review_findings.rejected + o.review_findings.ignored }
-              : {}),
           },
           ts: iso(stampRewardMerge ?? endMs),
         });
