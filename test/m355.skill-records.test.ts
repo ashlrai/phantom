@@ -913,7 +913,7 @@ describe('M355 skill records', () => {
     expect(raw).not.toMatch(/RAW_(?:STDOUT|STDERR|COMMAND_OUTPUT)/);
     expect(raw).toContain('[REDACTED]');
 
-    const hostileSecret = 'sk-hostilelegacysecret123456789';
+    const hostileSecret = 'sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKE';
     const hostile = card({ name: `legacy ${hostileSecret}` });
     appendFileSync(file, JSON.stringify(hostile) + '\n', 'utf8');
     const serialized = JSON.stringify(readSkillCards());

@@ -813,7 +813,7 @@ describe('getPhantomStatus — safety: JSON output never leaks values', () => {
       spawnStatusInitialized(),
       // Simulate a rogue/extended JSON shape that includes value fields.
       makeSpawnResult(JSON.stringify([
-        { name: 'ANTHROPIC_API_KEY', value: 'sk-abc123verylongsecretvalue' },
+        { name: 'ANTHROPIC_API_KEY', value: 'sk-FAKEFAKEFAKEFAKEFAKEFAKEF' },
         { name: 'GITHUB_TOKEN',      value: 'ghp_supersecrettoken12345678' },
       ]) + '\n'),
     ]);
@@ -828,14 +828,14 @@ describe('getPhantomStatus — safety: JSON output never leaks values', () => {
   it('secretNames do not contain any of the secret values', () => {
     const status = getPhantomStatus();
     const allText = status.secretNames.join('\n');
-    expect(allText).not.toContain('sk-abc123verylongsecretvalue');
+    expect(allText).not.toContain('sk-FAKEFAKEFAKEFAKEFAKEFAKEF');
     expect(allText).not.toContain('ghp_supersecrettoken12345678');
   });
 
   it('the full serialized PhantomStatus does not contain secret values', () => {
     const status = getPhantomStatus();
     const json = JSON.stringify(status);
-    expect(json).not.toContain('sk-abc123verylongsecretvalue');
+    expect(json).not.toContain('sk-FAKEFAKEFAKEFAKEFAKEFAKEF');
     expect(json).not.toContain('ghp_supersecrettoken12345678');
   });
 
@@ -846,7 +846,7 @@ describe('getPhantomStatus — safety: JSON output never leaks values', () => {
       spawnStatusInitialized(),
       makeSpawnResult(JSON.stringify([
         'ANTHROPIC_API_KEY',
-        'sk-abc123verylongsecretvalue',
+        'sk-FAKEFAKEFAKEFAKEFAKEFAKEF',
         'ghp_supersecrettoken12345678',
         'ASHLR_PULSE_PAT',
       ]) + '\n'),
@@ -858,7 +858,7 @@ describe('getPhantomStatus — safety: JSON output never leaks values', () => {
     expect(status.secretNames).toEqual(['ANTHROPIC_API_KEY', 'ASHLR_PULSE_PAT']);
     expect(status.capability.knownFleetSecrets.pulsePatPresent).toBe(true);
     expect(status.capability.knownFleetSecrets.pulseCredentialPresent).toBe(true);
-    expect(serialized).not.toContain('sk-abc123verylongsecretvalue');
+    expect(serialized).not.toContain('sk-FAKEFAKEFAKEFAKEFAKEFAKEF');
     expect(serialized).not.toContain('ghp_supersecrettoken12345678');
   });
 

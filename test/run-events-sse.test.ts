@@ -406,7 +406,7 @@ describe('GET /api/run/:id/events — secret scrubbing', () => {
   it('never puts a fake secret token on the wire', async () => {
     const h = await startServer(makeConfig(), makeOpts());
     openHandles.push(h);
-    const secret = 'sk-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const secret = 'sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE';
     currentRun = runAt({ stepCount: 1, status: 'done', taskStatus: 'done', extraSummary: `leaked key ${secret}` });
     const auth = await authenticatedSse(h);
 
@@ -428,7 +428,7 @@ describe('GET /api/run/:id/events — secret scrubbing', () => {
   // without the scrub applying, which is exactly the regression this
   // guards against being silently disabled.
   it('sanity: a run summary WOULD contain the raw secret if scrubbing were skipped', () => {
-    const secret = 'sk-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const secret = 'sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE';
     const unscrubbed = runAt({ stepCount: 1, extraSummary: `leaked key ${secret}` });
     expect(JSON.stringify(unscrubbed)).toContain(secret);
   });
@@ -543,7 +543,7 @@ describe('GET /api/run/:id/events — output-chunk (durable stream file)', () =>
   it('never sends the raw secret when the stream file itself is unscrubbed (defense-in-depth via sanitizePublicJson)', async () => {
     const h = await startServer(makeConfig(), makeOpts());
     openHandles.push(h);
-    const secret = 'sk-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const secret = 'sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE';
     currentRun = runAt({ stepCount: 0, status: 'done', taskStatus: 'done' });
     // Simulate a hypothetical bug where fileSink's own scrub was bypassed —
     // this route's sanitizePublicJson() is the second, independent layer.
@@ -564,7 +564,7 @@ describe('GET /api/run/:id/events — output-chunk (durable stream file)', () =>
   // above: proves this suite would fail if sanitizePublicJson were ever
   // skipped for output-chunk payloads specifically.
   it('sanity: an unscrubbed stream-file line WOULD contain the raw secret if read verbatim', () => {
-    const secret = 'sk-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const secret = 'sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE';
     const line = JSON.stringify({ ts: new Date().toISOString(), kind: 'model-delta', text: `leaked ${secret}` });
     expect(line).toContain(secret);
   });

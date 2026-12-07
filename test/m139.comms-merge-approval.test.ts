@@ -478,14 +478,14 @@ describe('handleManagerApproval', () => {
       kind: 'patch',
       title: 'Secret diff',
       summary: 'test',
-      diff: `+token=sk-abc12345678901234567890\n+api_key=ghp_abc12345678901234567890\n`,
+      diff: `+token=sk-FAKEFAKEFAKEFAKEFAKEFAK\n+api_key=ghp_FAKEFAKEFAKEFAKEFAKEFAK\n`,
     });
 
     await invokeApprovalHandler(cfgEnabled(), 2, { proposalId: p.id });
 
     const [text] = mockSendIMessage.mock.calls[0] as [string, unknown];
-    expect(text).not.toContain('sk-abc');
-    expect(text).not.toContain('ghp_abc');
+    expect(text).not.toContain('sk-FAKE');
+    expect(text).not.toContain('ghp_FAKE');
     expect(text).toContain('[REDACTED]');
   });
 

@@ -338,8 +338,8 @@ describe('H1 audit trail — the chain is fully recorded', () => {
       // Plant secret-shaped tokens in the human-readable proposal fields that
       // flow into audit summaries. stripSecrets() must redact them before they
       // are persisted — the raw audit bytes must never contain them.
-      const OPENAI = 'sk-live-ABCDEF0123456789ABCDEF0123456789';
-      const GH_PAT = 'ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+      const OPENAI = 'sk-live-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE';
+      const GH_PAT = 'ghp_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE';
       const BEARER_TOKEN = 'abcdefghijklmnopqrstuvwxyz0123456789';
 
       const created = createProposal({
