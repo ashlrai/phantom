@@ -365,26 +365,6 @@ async function readFleetSlackReplies(
   }
 }
 
-/** Read the desktop claim-notice evidence without exposing reader failures. */
-async function readFleetClaimNotices(
-  read: () => Promise<unknown> = () => readClaimNoticeView(),
-): Promise<unknown> {
-  const timeout = Symbol('claim-notices-timeout');
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      read(),
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(timeout), 5_000);
-      }),
-    ]);
-  } catch (error) {
-    return { status: 'unknown', reason: error === timeout ? 'claim-notices-timeout' : 'claim-notices-unavailable' };
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
-
 export interface FleetReaders {
   stagingScanner?: StagingScanner;
   stagingInventory?: (input: FleetStagingInventoryArgs) => Promise<unknown>;

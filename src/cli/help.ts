@@ -1111,6 +1111,9 @@ export function agentDocsText(): string {
   lines.push('`fleet_claim_notices`) over MCP; read-only, no arguments, joins');
   lines.push('the claim ledger to the send-store delivery word and unknown');
   lines.push('stays unknown — a sent row is never delivery proof.');
+  lines.push('claim-notice view (`phm fleet claim-notices`/`fleet_claim_notices`)');
+  lines.push('over MCP; read-only, no arguments, receipt-verified delivery');
+  lines.push('verdicts, dry-run pending plan, unknown stays unknown.');
   lines.push('Comms work state: ashlr_comms_work_state — the one reply-state');
   lines.push('read (`phm work state`/`phm channels reply-state`/`fleet_work_state`)');
   lines.push('over MCP; read-only, required id, thread dedup and per-store');
