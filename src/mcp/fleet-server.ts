@@ -62,10 +62,10 @@ import { parseFleetBusThreadArgs, readFleetBusThread, type FleetBusThreadArgs } 
 import { parseFleetBusStatusArgs, readFleetBusStatus } from './fleet-bus-status.js';
 import { parseFleetBusClaimsArgs, readFleetBusClaims, type FleetBusClaimsArgs } from './fleet-bus-claims.js';
 import { parseFleetCoordinationClaimsArgs, readFleetCoordinationClaims } from './fleet-coordination-claims.js';
+import { type FleetCoordinationClaimsArgs } from './fleet-coordination-claims.js';
 import { parseFleetCoordinationReturnsArgs, readFleetCoordinationReturns, type FleetCoordinationReturnsArgs } from './fleet-coordination-returns.js';
 import { parseFleetCoordinationInboxArgs, readFleetCoordinationInbox, type FleetCoordinationInboxArgs } from './fleet-coordination-inbox.js';
 import { parseFleetCoordinationBoardArgs, readFleetCoordinationBoard, type FleetCoordinationBoardArgs } from './fleet-coordination-board.js';
-import { type FleetCoordinationClaimsArgs } from './fleet-coordination-claims.js';
 
 import { parseFleetBusBoardArgs, readFleetBusBoard, type FleetBusBoardArgs } from './fleet-bus-board.js';
 import {
