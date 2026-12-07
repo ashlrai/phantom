@@ -18,6 +18,9 @@ import { join } from 'node:path';
 
 let calls: { file: string; args: string[] }[] = [];
 let stdoutFor: (args: string[]) => string = () => '';
+// Optional per-call error injection (e.g. osascript failing so the ack
+// send resolves ok:false); null keeps the success path.
+let execErrorFor: ((file: string, args: string[]) => Error | null) | null = null;
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
@@ -25,7 +28,8 @@ vi.mock('node:child_process', async (importOriginal) => {
     ...actual,
     execFile: (file: string, args: string[], _opts: unknown, cb: (e: Error | null, out: string, err: string) => void) => {
       calls.push({ file, args });
-      cb(null, stdoutFor(args), '');
+      const err = execErrorFor?.(file, args) ?? null;
+      cb(err, stdoutFor(args), err === null ? '' : String(err));
       return {} as ReturnType<typeof actual.execFile>;
     },
   };
@@ -72,6 +76,7 @@ const inbox = () => readFileSync(join(runsDir, 'leader', 'MASON-INBOX.md'), 'utf
 
 beforeEach(() => {
   calls = [];
+  execErrorFor = null;
   previousHome = process.env['HOME'];
   home = mkdtempSync(join(tmpdir(), 'imsg-home-'));
   runsDir = mkdtempSync(join(tmpdir(), 'imsg-runs-'));
@@ -224,6 +229,23 @@ describe('ingestIMessages', () => {
     expect(osa).toHaveLength(1);
     expect(osa[0]!.args[1]).toContain(`participant "${MASON}"`);
     expect(osa[0]!.args[1]).toContain(lines[0].text);
+    // The send outcome is journaled: 'sent' is the transport's ok report.
+    const sends = readFileSync(join(runsDir, 'imessage', 'ack-sends.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toMatchObject({ rowid: 3, receipt: lines[0].receipt, send: 'sent' });
+    expect(JSON.stringify(sends[0])).not.toContain('hello fleet');
+  });
+
+  it('journals a failed ack send when the transport reports not-ok', async () => {
+    writeCursor(0, runsDir);
+    execErrorFor = (file) => (file === 'osascript' ? new Error('execution error: Not authorized (-1743)') : null);
+    stdoutFor = () => JSON.stringify([row(3, 'hello fleet')]);
+    const result = await ingestIMessages(cfg(), ingestDeps());
+    // The receipt still lands; only the send outcome is 'failed'.
+    expect(result).toMatchObject({ ok: true, accepted: 1, cursor: 3 });
+    const sends = readFileSync(join(runsDir, 'imessage', 'ack-sends.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toMatchObject({ rowid: 3, send: 'failed' });
   });
 
   it('a repeat of the same words is a duplicate, not a second entry', async () => {
@@ -234,6 +256,10 @@ describe('ingestIMessages', () => {
     expect(inbox().match(/\[src:imessage id:/g)).toHaveLength(1);
     // A same-channel repeat is recorded but not re-sent: one outbound ack only.
     expect(calls.filter((c) => c.file === 'osascript')).toHaveLength(1);
+    // And only the attempted send journals an outcome — the pure duplicate writes none.
+    const sends = readFileSync(join(runsDir, 'imessage', 'ack-sends.jsonl'), 'utf8').trim().split('\n');
+    expect(sends).toHaveLength(1);
+    expect(JSON.parse(sends[0]!)).toMatchObject({ rowid: 1, send: 'sent' });
   });
 
   it('refuses secret-shaped text without storing it, and still moves the cursor past it', async () => {
