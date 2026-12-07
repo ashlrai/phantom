@@ -177,6 +177,118 @@ describe('phm comms-agent', () => {
     await expect(appendRunRecord(runsDir, { ...record('2026-01-03T00:00:00.000Z'), sends: [{ transport: 'email', recipient: 'x', status: 'bogus' as never, reason: 'r' }] })).rejects.toThrow('Run record is not storable.');
   });
 
+  it('runs pages the run journal newest-first with the lastRun projection', async () => {
+    const runsDir = temp();
+    const record = (at: string, kept: number): CommsRunRecord => ({
+      at,
+      schema: 'comms-agent.run.v1',
+      lane: 'local',
+      laneReason: 'The router selected an available lane.',
+      triage: { kept, archived: 1, drafted: 1, deleted: 0 },
+      sends: [
+        { transport: 'email', recipient: 'ada@example.com', status: 'drafted', reason: 'Needs owner approval.' },
+        { transport: 'imessage', recipient: '+1555', status: 'refused', reason: 'Communications are paused.' },
+      ],
+      summaries: [{ id: 'mail-1', class: 'person', summary: 'Question from Ada' }],
+    });
+    await appendRunRecord(runsDir, record('2026-01-01T00:00:00.000Z', 1));
+    await appendRunRecord(runsDir, record('2026-01-02T00:00:00.000Z', 2));
+    await appendRunRecord(runsDir, record('2026-01-03T00:00:00.000Z', 3));
+
+    const out = capture();
+    expect(await cmdCommsAgent(['runs', '--dir', runsDir, '--json'])).toBe(0);
+    const page = JSON.parse(out.lines.at(-1) ?? '{}') as {
+      ok: boolean; schema: string; matched: number; truncated: boolean; skipped: number;
+      runs: Array<Record<string, unknown>>;
+    };
+    out.restore();
+    expect(page.ok).toBe(true);
+    expect(page.schema).toBe('comms-agent.runs.v1');
+    expect(page.matched).toBe(3);
+    expect(page.truncated).toBe(false);
+    expect(page.skipped).toBe(0);
+    // Newest first in the journal's own append order; each entry is the
+    // lastRun projection — triage depth, send outcome counts, summaries.
+    expect(page.runs.map(run => run.at)).toEqual([
+      '2026-01-03T00:00:00.000Z', '2026-01-02T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
+    ]);
+    expect(page.runs[0]).toMatchObject({
+      lane: 'local', kept: 3, archived: 1, drafted: 1,
+      sendOutcomes: { sent: 0, drafted: 1, refused: 1 },
+      summaries: [{ id: 'mail-1', class: 'person', summary: 'Question from Ada' }],
+    });
+
+    // An unfiltered page's runs[0] is the same record status.lastRun reports.
+    const status = capture();
+    expect(await cmdCommsAgent(['status', '--dir', runsDir, '--json'])).toBe(0);
+    const snapshot = JSON.parse(status.lines.at(-1) ?? '{}') as { lastRun: { source: string; run: { at: string } | null } };
+    status.restore();
+    expect(snapshot.lastRun.source).toBe('available');
+    expect(snapshot.lastRun.run?.at).toBe(page.runs[0]!.at);
+
+    // --limit clips the page while matched keeps the true filtered total.
+    const limited = capture();
+    expect(await cmdCommsAgent(['runs', '--dir', runsDir, '--limit', '2', '--json'])).toBe(0);
+    const clipped = JSON.parse(limited.lines.at(-1) ?? '{}') as { matched: number; truncated: boolean; runs: unknown[] };
+    limited.restore();
+    expect(clipped.matched).toBe(3);
+    expect(clipped.truncated).toBe(true);
+    expect(clipped.runs).toHaveLength(2);
+    expect((clipped.runs[0] as { at: string }).at).toBe('2026-01-03T00:00:00.000Z');
+
+    // --since/--before window on the completion stamp under [since, before).
+    const windowed = capture();
+    expect(await cmdCommsAgent(['runs', '--dir', runsDir, '--since', '2026-01-02T00:00:00.000Z', '--before', '2026-01-03T00:00:00.000Z', '--json'])).toBe(0);
+    const windowedPage = JSON.parse(windowed.lines.at(-1) ?? '{}') as { matched: number; truncated: boolean; runs: Array<{ at: string }> };
+    windowed.restore();
+    expect(windowedPage.matched).toBe(1);
+    expect(windowedPage.truncated).toBe(false);
+    expect(windowedPage.runs.map(run => run.at)).toEqual(['2026-01-02T00:00:00.000Z']);
+  }, 60_000);
+
+  it('runs reports an absent journal as an empty page and damaged rows as skipped', async () => {
+    const runsDir = temp();
+    const empty = capture();
+    expect(await cmdCommsAgent(['runs', '--dir', runsDir, '--json'])).toBe(0);
+    const emptyPage = JSON.parse(empty.lines.at(-1) ?? '{}') as { matched: number; skipped: number; runs: unknown[] };
+    empty.restore();
+    expect(emptyPage).toMatchObject({ matched: 0, skipped: 0, runs: [] });
+
+    // A damaged row could be a completed pass: skipped names it, never silent.
+    mkdirSync(join(runsDir, 'comms-agent'), { recursive: true });
+    writeFileSync(join(runsDir, 'comms-agent', 'runs.jsonl'), '{ not json\n', { mode: 0o600 });
+    const damaged = capture();
+    expect(await cmdCommsAgent(['runs', '--dir', runsDir, '--json'])).toBe(0);
+    const damagedPage = JSON.parse(damaged.lines.at(-1) ?? '{}') as { matched: number; skipped: number; runs: unknown[] };
+    damaged.restore();
+    expect(damagedPage.matched).toBe(0);
+    expect(damagedPage.skipped).toBe(1);
+    expect(damagedPage.runs).toEqual([]);
+  }, 60_000);
+
+  it('runs refuses the read filters that belong to other verbs', async () => {
+    const runsDir = temp();
+    for (const args of [
+      ['runs', '--transport', 'email'],
+      ['runs', '--class', 'person'],
+      ['runs', '--from', 'a@example.com'],
+      ['runs', '--status', 'sent'],
+      ['runs', '--to', 'a@example.com'],
+      ['runs', '--contains', 'x'],
+      ['runs', '--id', 'd-1'],
+      ['runs', '--message-id', 'm-1'],
+      ['runs', '--frame', 'claude'],
+      ['runs', '--since', 'not-a-time'],
+      ['runs', '--limit', '0'],
+      ['runs', '--limit', '201'],
+      ['runs', '--limit', 'x'],
+    ]) {
+      const out = capture();
+      expect(await cmdCommsAgent([...args, '--dir', runsDir, '--json'])).toBe(2);
+      out.restore();
+    }
+  }, 60_000);
+
   it('drafts --status/--transport select pending or sent slices', async () => {
     const runsDir = temp();
     const draft = (id: string, status: 'pending' | 'sent', transport: CommsTransport): CommsDraft => ({
