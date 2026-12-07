@@ -27,8 +27,8 @@ describe('README top-half brand contract', () => {
     expect(quickstart).toContain('http://127.0.0.1:7777/verse/');
   });
 
-  it('links the phm.dev/connect onboarding path', () => {
-    expect(readme).toContain('](https://phm.dev/connect)');
+  it('links the in-repo guided onboarding doc', () => {
+    expect(readme).toContain('](docs/ECOSYSTEM-ONBOARDING.md)');
   });
 
   it('keeps the candidate-version honesty line exactly once', () => {
