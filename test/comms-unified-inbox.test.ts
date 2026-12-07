@@ -161,6 +161,11 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
   // hermetic. The source has its own describe block below — injected
   // reads plus real journal files written under the temp runsDir.
   readOrchestration: async () => ({ journals: [{ label: 'default', dir: join(root, 'no-orchestration'), state: 'missing' as const, receipts: [] }] }),
+  // The Devin consumption-connection marker resolves under the
+  // worker-shared ASHLR_HOME (`<ashlrHome>/devin/`), outside this file's
+  // temp dirs; pin a verified-settled read so the suite stays hermetic.
+  // The source has its own describe block below with injected verdicts.
+  readDevinConsumptionUnconfirmed: () => false,
   ...extra,
 });
 
@@ -6922,6 +6927,52 @@ describe('readUnifiedInbox send gate', () => {
     // A gate verdict names no job — --job never matches it.
     const byJob = await readGate(pending.kill, pending.pause, { filter: { job: 'job-1' } });
     expect(byJob.items.filter(i => i.source === 'send-gate')).toHaveLength(0);
+  });
+});
+
+describe('readUnifiedInbox devin consumption', () => {
+  // The verdict arrives through the option seam so this suite stays out of
+  // the devin store's owner lane; the default read is pinned settled above.
+  const readConsumption = (unconfirmed: boolean | (() => boolean), extra: Partial<UnifiedInboxOptions> = {}) =>
+    read({ readDevinConsumptionUnconfirmed: typeof unconfirmed === 'function' ? unconfirmed : () => unconfirmed, ...extra });
+
+  it('reports a settled or absent marker healthy with a real zero', async () => {
+    const inbox = await readConsumption(false);
+    expect(inbox.sources['devin-consumption']).toEqual({ state: 'healthy', pending: 0 });
+    expect(inbox.items.filter(i => i.source === 'devin-consumption')).toHaveLength(0);
+  });
+
+  it('lists an unconfirmed marker as a high item with its reconnect acts', async () => {
+    const inbox = await readConsumption(true);
+    expect(inbox.sources['devin-consumption']).toEqual({ state: 'healthy', pending: 1 });
+    const item = inbox.items.find(i => i.id === 'devin-consumption:unconfirmed')!;
+    expect(item).toMatchObject({
+      source: 'devin-consumption', kind: 'devin-consumption-unconfirmed',
+      severity: 'high', blocking: false,
+      title: 'Devin consumption connection unconfirmed — launches refused',
+      since: null, expiresAt: null,
+    });
+    expect(item.detail).toContain('fail closed');
+    expect(item.act).toEqual(['phm devin status --json', 'phm devin connect']);
+    expect(item.jobIds).toBeUndefined();
+  });
+
+  it('reports a throwing seam unavailable with a null pending — unknown stays unknown', async () => {
+    const inbox = await readConsumption(() => { throw new Error('marker boom'); });
+    expect(inbox.sources['devin-consumption']).toEqual({ state: 'unavailable', pending: null });
+    expect(inbox.items.filter(i => i.source === 'devin-consumption')).toHaveLength(0);
+  });
+
+  it('narrows under --source and --kind like every other source', async () => {
+    const bySource = await readConsumption(true, { filter: { source: 'devin-consumption' } });
+    expect(bySource.items).toHaveLength(1);
+    expect(bySource.items[0]!.source).toBe('devin-consumption');
+    const byKind = await readConsumption(true, { filter: { kind: 'devin-consumption-unconfirmed' } });
+    expect(byKind.items.map(i => i.id)).toEqual(['devin-consumption:unconfirmed']);
+    expect(byKind.sources['devin-consumption']).toEqual({ state: 'healthy', pending: 1 });
+    // The verdict names no job — --job never matches it.
+    const byJob = await readConsumption(true, { filter: { job: 'job-1' } });
+    expect(byJob.items.filter(i => i.source === 'devin-consumption')).toHaveLength(0);
   });
 });
 

@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates sixty-three local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates sixty-four local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -871,6 +871,33 @@
  *               status`, `phm fleet resume` (the kill item's release —
  *               the pause flag clears through the owner 'resume' comms
  *               command or `setPause(false)`, which no CLI verb wraps).
+ *   devin-consumption  the Devin lane's consumption-connection settlement
+ *               marker (`<ashlrHome>/devin/consumption-connection.state`)
+ *               through the same `devinConsumptionConnectionUnconfirmed`
+ *               inspection the consumption cache and the launch path
+ *               themselves apply, so the inbox and the lane can never
+ *               disagree. Every `devin connect`/`disconnect` transition
+ *               writes 'pending' before touching the Keychain and
+ *               'settled' after; a crash between them leaves the durable
+ *               marker pending — or unreadable or unsafe — and the lane
+ *               fails closed: `launchDevinTask` refuses every new session
+ *               ("the Devin connection change is not confirmed") and the
+ *               organization consumption reads report 'unavailable'
+ *               until a later connect re-settles it. Until now that
+ *               fence was invisible here: Devin work kept listing while
+ *               the lane refused every launch, and an agent had to
+ *               already know the Devin panel to learn why. An
+ *               unconfirmed marker lists once as a high
+ *               `devin-consumption-unconfirmed` — the lane is provably
+ *               down for launches, the same class `channel-blocked`
+ *               ranks — `since`/`expiresAt` stay null: the marker keeps
+ *               no provable time and the fence waits for its
+ *               re-settlement, never a guessed deadline. A confirmed or
+ *               absent marker is a verified-open source with a real
+ *               zero; a throwing seam reports 'unavailable' with a null
+ *               pending — unknown stays unknown, never an open lane
+ *               passed off as fact. Act: `phm devin status --json`,
+ *               `phm devin connect`.
  *   router-queue  READY jobs in the dispatch router queue
  *               (`<runsDir>/queue/router-queue.md`) that no recorded
  *               LAUNCH in `dispatch-events.log` proves ever started —
@@ -1663,6 +1690,7 @@ import { readInboxAcks, type InboxAcksRead } from '../fleet/inbox-acks-read.js';
 import { inboxEntryMs } from '../fleet/inbox-ack-match.js';
 import { commsRequestAgeStartMs, commsRequestTtlMs, DEFAULT_REQUEST_TTL_HOURS, readCommsRequests, type CommsRequest, type CommsRequestsRead } from './requests.js';
 import { probePauseState, type PauseProbe } from './pause.js';
+import { devinConsumptionConnectionUnconfirmed } from '../devin/store.js';
 import { readAgentConversations, plainAge, type AgentConversations } from '../fleet/agent-conversations.js';
 import { readSlackJournal, type SlackJournalRead, type SlackObservation } from '../agents/slack-journal.js';
 import { readSlackSendReceipts, type SlackSendReceiptRead } from '../agents/slack-send-receipts.js';
@@ -1777,7 +1805,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'owner-delivery', 'owner-mirror', 'owner-pair', 'owner-chat', 'channel-mirror', 'inbox-acks', 'drafts', 'comms-mail', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
-  'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'queue-defects',
+  'send-gate', 'devin-consumption', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'queue-defects',
   'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
   'job-control', 'fleet-live', 'fleet-held', 'main-health', 'node-pool', 'pins', 'holds',
   'orchestration',
@@ -1819,7 +1847,7 @@ export const UNIFIED_INBOX_KINDS = [
   'coordination-message', 'coordination-assignment', 'coordination-return-unposted',
   'claim-drift-bus', 'claim-drift-coordination', 'claim-drift-owner',
   'claim-unbound', 'claim-notice-pending',
-  'send-gate-kill', 'send-gate-pause', 'router-queue-job',
+  'send-gate-kill', 'send-gate-pause', 'devin-consumption-unconfirmed', 'router-queue-job',
   'stuck-ghost', 'stuck-job',
   'channel-blocked', 'channel-degraded', 'channel-unknown',
   'parked-dep-waiting', 'parked-dep-stale', 'parked-group', 'queue-defect', 'stuck-fix',
@@ -2460,6 +2488,8 @@ export interface UnifiedInboxOptions {
   readKillSwitch?: typeof readKillSwitch;
   /** Comms-pause seam; default reads `probePauseState` — the same inspection the sendGate pause verdict serves. */
   probePause?: typeof probePauseState;
+  /** Devin consumption-connection seam; default reads `devinConsumptionConnectionUnconfirmed` — the same inspection the consumption cache and the launch refusal apply. */
+  readDevinConsumptionUnconfirmed?: () => boolean;
   /** Router-queue seam; default reads `<runsDir>/queue/router-queue.md` and
    * `dispatch-events.log` through `readStuckQueue` — the same bounded read
    * `phm queue stuck` and the desktop Queue view serve. */
@@ -6682,6 +6712,50 @@ function sendGateItems(readKill: NonNullable<UnifiedInboxOptions['readKillSwitch
   return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
 
+/**
+ * The Devin lane's consumption-connection settlement marker — the same
+ * `devinConsumptionConnectionUnconfirmed` read the consumption cache and
+ * `launchDevinTask`'s refusal apply, so the inbox and the lane can never
+ * disagree. Every connect/disconnect transition leaves 'pending' on disk
+ * before the Keychain moves and 'settled' after; a crash between them —
+ * or an unreadable or unsafe marker — keeps every new Devin session
+ * refused ("the Devin connection change is not confirmed") and every
+ * organization consumption read 'unavailable' until a later connect
+ * re-settles it. Until now that fence had no aggregate surface: Devin
+ * work kept listing while the lane refused every launch, and an agent
+ * had to already know the Devin panel to learn why. An unconfirmed
+ * verdict lists once as a high `devin-consumption-unconfirmed` — the
+ * lane is provably down for launches, the same class `channel-blocked`
+ * ranks — `since`/`expiresAt` stay null: the marker keeps no provable
+ * time and the fence waits for its re-settlement, never a guessed
+ * deadline. A confirmed or absent marker is a verified-open source with
+ * a real zero; a throwing seam reports 'unavailable' with a null
+ * pending — unknown stays unknown, never an open lane passed off as
+ * fact. The verdict is a single total boolean by contract; the try only
+ * guards an injected seam, matching the send-gate reads' own discipline.
+ */
+function devinConsumptionItems(read: () => boolean): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let unconfirmed: boolean;
+  try { unconfirmed = read(); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (!unconfirmed) return { report: { state: 'healthy', pending: 0 }, items: [] };
+  return {
+    report: { state: 'healthy', pending: 1 },
+    items: [{
+      id: 'devin-consumption:unconfirmed',
+      source: 'devin-consumption',
+      kind: 'devin-consumption-unconfirmed',
+      severity: 'high',
+      blocking: false,
+      title: 'Devin consumption connection unconfirmed — launches refused',
+      detail: oneLine('the consumption-connection marker is pending, unreadable or unsafe — Devin session launches and organization consumption reads fail closed until `phm devin connect` re-settles it', DETAIL_MAX) || null,
+      since: null,
+      expiresAt: null,
+      act: ['phm devin status --json', 'phm devin connect'],
+    }],
+  };
+}
+
 /** Compact wait label for a queue job's recorded age: `42s`, `18m`, `5h12m`, `3d4h`. */
 const queueWaitLabel = (ageS: number): string => {
   if (ageS < 90) return `${ageS}s`;
@@ -8852,6 +8926,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const claimDrift = claimDriftItems(options.readClaimDrift ?? readClaimStoreDrift, options);
   const claimNotices = await claimNoticeItems(options.readClaimNotices ?? readClaimNoticesDefault, options);
   const sendGate = sendGateItems(options.readKillSwitch ?? readKillSwitch, options.probePause ?? probePauseState);
+  const devinConsumption = devinConsumptionItems(options.readDevinConsumptionUnconfirmed ?? devinConsumptionConnectionUnconfirmed);
   const routerQueue = await routerQueueItems(options.readRouterQueue ?? readRouterQueueSource, options);
   const jobsStuck = await jobsStuckItems(options.readJobsStuck ?? readJobsStuckSource, options);
   const channelHealth = await channelHealthItems(options);
@@ -8917,6 +8992,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'claim-drift': claimDrift.report,
     'claim-notices': claimNotices.report,
     'send-gate': sendGate.report,
+    'devin-consumption': devinConsumption.report,
     'router-queue': routerQueue.report,
     'jobs-stuck': jobsStuck.report,
     'channel-health': channelHealth.report,
@@ -8938,7 +9014,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     holds: holds.report,
     orchestration: orchestration.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...nodePool.items, ...pins.items, ...holds.items, ...orchestration.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...nodePool.items, ...pins.items, ...holds.items, ...orchestration.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };
