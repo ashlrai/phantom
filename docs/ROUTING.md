@@ -3495,9 +3495,16 @@ across the fleet — the recorded executor composition —
 `models_known` counts the known-cohort outcomes carrying a recorded
 `model` and `models` breaks the count down by model label while
 `tiers_known`/`tiers` do the same for the recorded queue `tier`
-(most jobs first), so a group's merge rate carried by one executor
-or pooling several scope budgets reads differently than a spread
-roster — and the dispatch lane-override tally —
+(most jobs first), and `sublanes_known`/`sublanes` do the same for
+the recorded dispatch `sublane` label — dispatchd's broker-share
+marker for the claude pool's `SUBLANE claude:fable` planning and
+orchestration share, the only recorded marker of which share
+produced a merge since a broker-share row's `model` carries the
+lane's configured launch label rather than the model that ran — so
+a group's merge rate carried by one executor, pooling several
+scope budgets or mixing broker-share planning work with
+catalog-model coding reads differently than a spread roster — and
+the dispatch lane-override tally —
 `lane_overrides_known` counts the known-cohort outcomes whose newest
 claim left its recorded lane hint and `lane_override_reasons` breaks
 the count down by recorded reason (`resource_fit`,
