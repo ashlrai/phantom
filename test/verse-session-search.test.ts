@@ -277,8 +277,8 @@ describe('snippets', () => {
   });
 
   it('scrubs secrets from snippets', () => {
-    const result = run({ a: [user('rotate the key sk-ant-api03-SECRETSECRETSECRETSECRET now')] }, 'rotate');
-    expect(result.hits[0].snippet).not.toContain('SECRETSECRET');
+    const result = run({ a: [user('rotate the key sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123 now')] }, 'rotate');
+    expect(result.hits[0].snippet).not.toContain('sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123');
     expect(result.hits[0].snippet).toContain('[REDACTED]');
   });
 });

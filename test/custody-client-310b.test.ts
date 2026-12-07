@@ -306,8 +306,8 @@ describe('tokens — shape-checked, cached in memory, never echoed', () => {
   });
 
   it('returns the Claude token only when it is one opaque line', async () => {
-    install(() => ok({ token: 'sk-ant-oat01-abcdefghijklmnopqrstuvwxyz', expiresAt: null }));
-    await expect(claudeToken()).resolves.toEqual({ token: 'sk-ant-oat01-abcdefghijklmnopqrstuvwxyz', expiresAt: null });
+    install(() => ok({ token: 'sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123', expiresAt: null }));
+    await expect(claudeToken()).resolves.toEqual({ token: 'sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123', expiresAt: null });
     install(() => ok({ token: 'two words here and more words', expiresAt: null }));
     await expect(claudeToken()).rejects.toMatchObject({ code: 'bad-output' });
   });
@@ -336,9 +336,9 @@ describe('storing credentials — stdin only, validated before the helper sees t
 
   it('sends the Claude token on stdin', async () => {
     const calls = install(() => ok({ ok: true }));
-    await storeClaudeToken('  sk-ant-oat01-abcdefghijklmnopqrstuvwxyz\n');
+    await storeClaudeToken('  sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123\n');
     expect(calls[0]!.args).toEqual(['store-claude-token']);
-    expect(calls[0]!.input).toBe('sk-ant-oat01-abcdefghijklmnopqrstuvwxyz\n');
+    expect(calls[0]!.input).toBe('sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123\n');
   });
 });
 

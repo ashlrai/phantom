@@ -117,9 +117,9 @@ describe('M180 handleStrategicMessage → the Leader thread (3.14)', () => {
   });
 
   it('scrubs secrets from the reply', async () => {
-    mockAppendMasonMessage.mockResolvedValue(threadReply('Use sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123456789 now'));
+    mockAppendMasonMessage.mockResolvedValue(threadReply('Use sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123 now'));
     const reply = await handleStrategicMessage('Which key?', makeCfg() as never);
-    expect(reply).not.toContain('sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123456789');
+    expect(reply).not.toContain('sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123');
   });
 
   it('never throws: a thread failure returns a safe sentence', async () => {
