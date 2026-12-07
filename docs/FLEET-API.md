@@ -495,7 +495,9 @@ was requested on the worker.
 
 `phm fleet lane-slots --json` and the live API use the same replica. A
 worker's `capReason` names the leader's grant sequence and machine when a
-grant is in force there; no grant is imported. After two minutes without a
+grant is in force there; no grant is imported. When the leader has no fresh
+standing lane observation its slot counts are placeholders, and the worker
+exposes them as null — never as an observed zero. After two minutes without a
 fresh observation, the worker exposes null slot and busy counts (not zero),
 and reports when the leader was last reached. Queue and resource requests
 return 503 with the observation source and reason when data is unavailable.
@@ -923,7 +925,13 @@ about one
 v2 job — a `work.post`, its `work.status`,
 `work.result`, `work.claim` and `work.release` bodies sharing a `jobId`, or a
 claim-key-only body the post lists — form one `job:<id>` thread even without
-replies, and a `failed` or `complete` outcome marks it blocked or done. Any
+replies, and a `failed` or `complete` outcome marks it blocked or done. A
+thread reports `waiting` while its latest ask or handoff is unanswered:
+the request stays open until a message from a different sender follows it
+— the requester's own later posts (a nudge, a status) never answer it —
+so `waiting.on`/`since`/`ms` name the request, not the latest message; a
+`blocked` or `done` report on the latest message still wins the state, and
+any other participant's later message answers it into `answered`. Any
 body carrying a declared label — the v2 `thread` field `--thread` reads
 filter on (the same key `phm agents messages` reports as `threadId`), a
 `threadId`, or a `job:<id>` key — buckets its conversation under that label

@@ -125,7 +125,9 @@ against the caps a node advertises, so name the agent CLIs this computer can
 run — `codex`, `claude`, `aider`, `gemini`, `copilot`, `goose`, `droid` and the
 other measured harnesses — and a job that requires one routes here.
 `phm node capacity` measures this machine per harness and reports how many
-agent sessions each can start right now (unmeasured stays unknown).
+agent sessions each can start right now (unmeasured stays unknown); the
+document names this computer by the same sanitized hostname the join used.
+A hostname that cannot form a node id is refused: pass `--node <id>`.
 Either way, advertise only
 what this computer
 can actually do: jobs select nodes that advertise all their required
@@ -257,7 +259,10 @@ phm node beat --node <nodeId> --session 1 --probe-auth --watch
 `--watch` repeats the ordinary beat every 10 seconds (or `--every <seconds>`,
 between 1 and 25) and re-measures capacity and host stats on this computer each pass,
 so do not also pass `--capacity` or `--host-stats` — an explicit flag wins and
-would freeze a stale sample. Each pass also self-reports `--usage` as this
+would freeze a stale sample. When a pass measures a capacity hold the watch
+says so once — on entry, on a reason change, and when it clears — so a node
+that takes no work explains itself, including a hold the beat sample cannot
+name, instead of only repeating the heartbeat. Each pass also self-reports `--usage` as this
 session's live claims over the measured slot budget (the pool worker's
 formula), so routing sees this computer's real load; pass `--usage` yourself to
 pin a different self-report, and a pass that cannot measure or read claims
@@ -295,7 +300,13 @@ GitHub authentication.
 
 The same registry is the queue: a job enqueued on this computer under the
 same owner scope is routed to a live node that advertises the job's
-capabilities. Run the whole loop here — enqueue, plan, pull:
+capabilities. A join into a scope that already holds such work names it in
+the reply: `routedJobs` under `--json` counts the jobs the router assigns to
+the new node — the same read `pull` makes, so the number is what successive
+pulls hand out — and text mode prints the count with the `phm node pull`
+command that takes the next one. Jobs in an owner the node did not join, or
+whose required caps it does not advertise, never count; an empty scope
+leaves the field absent. Run the whole loop here — enqueue, plan, pull:
 
 ```sh
 phm node enqueue --job hello-1 --owner acme --json
@@ -734,6 +745,10 @@ capabilities (`--requires gh` also needs a `--probe-auth` heartbeat reporting
 `ok`) and carries secret names, never values; a job no live node can take
 stays pending and `plan` prints the fix. See the
 [node router guide](NODE-ROUTER.md) for routing, leases and fencing.
+live enrollment. Both report this machine's local-registry nodes; `leave`'s
+text names them as nodes it does not touch, with the `phm node leave` that
+retires one — the contributor fleet and this local enrollment are separate.
+The
 
 ## Leave
 

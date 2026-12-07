@@ -32,7 +32,16 @@ describe('Slack send-store cap recovery preserves exact request evidence', () =>
         ts: `179452000${i + 3}.000001`, digest: payloads[1], clientId: payloads[1] }));
       const messages: Record<string, unknown> = Object.fromEntries(keys.map((key, i) => [key, replies[i]]));
       if (cap === 'rows') {
-        for (let i = 0; i < 1022; i++) messages[i.toString(16).padStart(64, '0')] = replies[0];
+        // Filler rows must be their own Slack messages. Cloning the real
+        // reply's ts puts many send keys on one physical message, which the
+        // binder correctly refuses.
+        for (let i = 0; i < 1022; i++) {
+          messages[i.toString(16).padStart(64, '0')] = {
+            state: 'sent', channel: channelId, thread: threadTs,
+            ts: `170000${String(i).padStart(6, '0')}.000001`,
+            digest: payloads[1], clientId: payloads[1],
+          };
+        }
       }
       const save = (rows: Record<string, unknown>, padding = '') => {
         const bytes = JSON.stringify({ version: 1, messages: rows, padding });

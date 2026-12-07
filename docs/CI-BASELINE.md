@@ -140,7 +140,9 @@ failure text in a neutral job neither hides sibling evidence nor becomes
 a master failure. A run record that includes `run_attempt` is read at
 `.../attempts/<n>/jobs` so a newer attempt cannot replace the observed
 one; a missing attempt keeps the run-level job list, and an invalid
-attempt reads unknown. A workflow whose conclusion is `failure` is also
+attempt reads unknown. When that attempt is a positive integer that can
+name the following attempt, the failure group's run records it as
+`runAttempt`. An omitted or non-recordable attempt leaves the field off. A workflow whose conclusion is `failure` is also
 a verdict. Verified master failures still contribute evidence. A missing log for a job that
 reached a verdict still makes the run's logs unusable. `skipped` and `neutral` conclusions are
 deliberate non-verdicts. Jobs with either conclusion are omitted before
@@ -1331,11 +1333,18 @@ the result is unknown and excluded from both call totals and verdict polling. Re
 
 An `ok` journal row only proves the `gh run rerun` call succeeded, not that the
 flake passed. On each maintenance pass, after queueing work, the loop resolves
-pending reruns by reading `repos/<repo>/actions/runs/<runId>`: a completed run
-with conclusion `success` journals a `pass` verdict, `failure` or `timed_out`
+pending reruns from the successful-call receipt. When that receipt carries
+`runAttempt` (the failed attempt baseline observed), the read is
+`repos/<repo>/actions/runs/<runId>/attempts/<runAttempt+1>` and the payload's
+`run_attempt` must equal that next attempt. A receipt with no observed attempt
+uses `repos/<repo>/actions/runs/<runId>`. A completed attempt with conclusion
+`success` journals a `pass` verdict, `failure` or `timed_out`
 a `fail`, and any other reported conclusion (cancelled, skipped, neutral,
 startup failure, stale) an `inconclusive` one. Verdicts require a matching run
 ID and head SHA, a nonempty conclusion, and a `run_attempt` of at least two.
+When a next attempt was requested, a different `run_attempt` — including the
+failed attempt or a later rerun — stays pending. The journaled verdict keeps
+the failed `runAttempt`, not the attempt that was polled.
 The recorded `run_started_at` must be no earlier than one minute before the
 successful rerun call was journaled, and `updated_at` must fall between
 that start and the time Phantom observes the API response, inclusive.

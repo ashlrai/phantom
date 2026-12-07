@@ -364,7 +364,8 @@ degraded, per-lane `ready` stays null. The dispatcher’s `queued` count remains
 visible for fresh ticks and can include parked work.
 When the dispatcher's work-market inputs are readable, autopilot replays each
 lane's hinted ready rows through the shared market (`phm fleet unfed`'s
-eligibility port) and reports the survivors as the lane's `launchable` count.
+eligibility port, prompt-file `size<=` declarations included) and reports
+the survivors as the lane's `launchable` count.
 A starved-lane gap then counts launchable rows, so a lane whose every hinted
 row the market rejects — exhausted quota, missing capability, tier or cost
 class — is blocked rather than starved. Without that evidence starvation
@@ -1302,7 +1303,13 @@ runs root — each starved lane also reports `blocked`, a tally of the
 work-market reason codes its own market-hinted ready rows are rejected
 for (the same `derivedRowCodes` rules `phm fleet unfed` replays, including
 the Devin scope, recovery-lane and promo cost-class gates), and
-`scored`, how many ready rows the tally covers. Lane-open rows and rows in
+`scored`, how many ready rows the tally covers. Envelope-less rows also
+resolve their `size<=` bound from the prompt body exactly like
+`phm fleet unfed` — `queue/prompts/<job>.md` (or the row's own prompt
+path under that directory) with the runs-root `<job>.prompt` fallback —
+so the local and Devin scope gates see the same declared sizes the
+dispatcher does; a row with no declaration anywhere reads unbounded.
+Lane-open rows and rows in
 other ready.tsv dialects are never scored. `blocked` and `scored` stay
 `null` when `slots.json` is absent or unreadable, and the text output says
 `blocked unknown`; an unreadable optional input never fails the report.
@@ -1356,9 +1363,9 @@ set `ASHLR_RUNS_DIR` to inspect another runs directory.
 
 When the market inputs are readable — the same `queue/slots.json`,
 `models.json`, `queue/budget-overrides.json`, `queue/adaptive.json`,
-`HOLD`, `bin/batch-sessions.json`, `queue/claude-recoveries.json` and
-`state/resource-live.json` under the runs root `phm fleet lane-starve`
-reads — each lane
+`HOLD`, `bin/batch-sessions.json`, `queue/claude-recoveries.json`,
+`state/resource-live.json` and prompt-body size reads under the runs
+root `phm fleet lane-starve` reads — each lane
 replays its surviving rows through the shared work market
 (`derivedRowCodes`, the per-lane view `phm fleet unfed` derives):
 `launchable` then counts only the hinted rows the market would not
@@ -1657,13 +1664,19 @@ count. Each job counts once, and its first valid READY row determines whether
 it also counts toward a lane. Per-lane ready counts include only jobs with a
 lane hint. `oldestWaitSeconds` covers ready and parked jobs and
 measures each job's current queue dwell in `~/.ashlr-runs/metrics/jobs.jsonl`:
-`enqueue`/`queued` rows, `launch_failed` retries and retried `task_outcome`
-rows are arrivals, while `claim`, `batch_claim` and `launch` end a dwell, so a
-re-queued job's wait restarts at its re-arrival rather than its first-ever
-enqueue. The lane report replays dated queue events in timestamp order, using
-ledger order for equal timestamps. It is `null` when there are no waiting jobs,
-the queue or metrics are unavailable, or any waiting job's arrival is unevidenced — including silent
-requeues (deferred launches, released batches) that leave no ledger row.
+`enqueue`/`queued` rows, `launch_failed` retries, retried `task_outcome`
+rows and `launch_terminal` rows are arrivals, while `claim`, `batch_claim`,
+`launch` and `launch_failed` give-ups end a dwell, so a re-queued job's wait
+restarts at its re-arrival rather than its first-ever enqueue. dispatchd
+writes `launch_terminal` for every solo launch that ends without launching —
+deferred, spawn-failed, retried and interrupted attempts — and requeues the
+line on all but the give-up and skip endings, so the stamp evidences those
+requeues; a give-up ending suppresses the terminal that follows it because
+that attempt dropped the line. The lane report replays dated queue events in
+timestamp order, using ledger order for equal timestamps. It is `null` when
+there are no waiting jobs, the queue or metrics are unavailable, or any
+waiting job's arrival is unevidenced — including silent requeues (released
+batches, row-less re-adds) that leave no ledger row naming the job.
 A departure or retry with a missing or unreadable timestamp clears the
 previous wait. A later dated arrival establishes a new wait. These waits
 also appear on the Leader board. The
@@ -2367,15 +2380,16 @@ untouched. Older records that omit the admission timestamp still use
 ## Is each pool fed?
 
 Run `phm queue supply` for one plain line per pool: usage left, hours to reset, jobs queued for the pool, its starts
-per hour over the last 6 hours, and the hours of work queued (ready jobs divided by starts per hour). Pools that need work
+per hour over the last 6 hours, and the hours of work queued (the pool's hinted ready jobs plus lane-open rows, divided by starts per hour). Pools that need work
 come first: "Claude: 0 jobs queued, 16% left, about 3 hours of usage idle" or "codex-personal: 104 jobs queued, plan used
 up until Sat 3:30 PM". `--json` returns `queue.supply.v1` for agents. It is read-only and built from `phm pools`, the
 ready queue and the dispatch events. A figure that cannot be read is `null` and shown as unknown — including the idle
 time, which stays unknown when the pool's burn rate has too few readings rather than reporting the bare time to reset. A missing `ready.tsv`
 leaves the ready count unknown and suppresses the `supply_low` alert. An observed empty file counts as zero. Ready jobs
 are counted by the lane the work market resolves for the row — its requirements `preferred_lane`, read from the row's
-spec or its router-queue.md envelope when the row carries no spec, else the lane column — so a job the market leaves
-lane-open, or one it would reject, is not counted.
+spec or its router-queue.md envelope when the row carries no spec, else the lane column. Lane-open rows are shared
+supply any pool may take: they count toward every pool's hours of work and are reported once as `open_rows`, never
+inside a pool's own `ready`. Rows the market would reject never count as supply and are reported as `invalid_rows`.
 The first valid dispatcher row for each job ID determines its hint, including
 when the hint leaves the job lane-open. Duplicate copies add no supply.
 A resolved hint is format-checked, not membership-checked: a job can name a lane no pool row reports (a mistyped or
@@ -2391,8 +2405,9 @@ six-hour window. Otherwise the launch rate and the duration of a nonempty
 queue stay unknown. A nonempty queue with unavailable launch coverage or zero
 observed starts has an `unknown` supply verdict and suppresses the
 `supply_low` alert. If `phm pools waste` flags that pool for quota waste, it
-suggests checking the lane and shows the observed job count. An observed
-empty ready queue still has zero hours of work.
+suggests checking the lane and shows the jobs that pool could take, hinted
+rows plus shared lane-open supply. An observed empty ready queue, with no
+lane-open rows, still has zero hours of work.
 
 ## Which producer earns its slots?
 

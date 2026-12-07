@@ -1577,6 +1577,14 @@ budget. The announce verb does not record — `queued`
 is already the feed's projection of `work.post`, and a locked coordination
 write per announcement is too costly for a state the feed already shows.
 
+An accepted `work.status` also mirrors the job's newest status into the
+shared coordination table's per-job `statuses[]` index — the rows
+`setWorkStatus` upserts by job id and `claimBoard` reads back beside the
+live claims, and the count `agents bus status` reports under `coordination`.
+The mirror runs post-accept and best-effort: a coordination-store fault or an
+out-of-contract field leaves the row unrecorded and never fails the send, and
+the bus feed stays the authoritative projection either way.
+
 **Claim-holder wakes.** When a `work.status` reaches a terminal state
 (`done`, `failed` or `terminated`), the send also queues one routing-only wake
 hint per distinct live claim owner whose coordination keys overlap the job's
@@ -2104,9 +2112,9 @@ channel it belongs to, minus threads whose waiting message it sent itself
 cites the waiting message's envelope `id` for `agents bus show`, its
 `kind`, `waitingOn`, `waitingMs`, sender and scrubbed subject) — and the
 conversations it is waiting on: the outbound mirror over the same shared
-read, every `waiting` thread whose latest message the agent sent and whose
-`waiting.on` is not the agent itself — its own unanswered asks and
-handoffs, each naming `waitingOn` plus the resolved `waitingOnAgent` (null
+read, every `waiting` thread whose unanswered ask or handoff the agent
+sent and whose `waiting.on` is not the agent itself — its own unanswered
+asks and handoffs, each naming `waitingOn` plus the resolved `waitingOnAgent` (null
 for a topic, a `group:` address, an unregistered label or an unreadable
 registry), the same 20-item cap and `matched`/`truncated`/`skipped`
 semantics; the two thread sections are mutually exclusive on every thread —
@@ -2842,9 +2850,9 @@ message claims whose resolved leased envelope sits in the room — a
 claim naming no resolved message, a scope-key claim or an
 unresolvable/unreadable lease names no provable room and never
 lists, the same "unknown stays out" rule `--priority` applies, the
-three thread sections keep threads whose latest message — the
-wait's own recipient for waiting threads, the block report's
-recipient for blocked ones — is addressed to the room, and `wakes`
+three thread sections keep threads addressed to the room — a waiting
+thread by its unanswered request's recipient, a blocked one by its
+block report's recipient — and `wakes`
 and `inbox` pass the name to their own reads' channel filters (the
 wakes read's raw `to` prefix, the inbox read's member-channel rule —
 a room the agent does not belong to simply has no mail or hints to
@@ -3285,7 +3293,7 @@ coordinates scope only — holding one never permits a merge, a push, or
 spending, and the claimed body is still untrusted data, never executed.
 
 **Status.** `phm agents bus status [--json]` is a read-only probe of the
-twenty-seven dependencies every verb above touches plus the outbound send
+twenty-eight dependencies every verb above touches plus the outbound send
 gate every write verb passes through: the message store (retained/live/expired
 counts against its caps through the same tolerant inspection every sibling
 bus read runs — one damaged retained row is skipped and counted in
@@ -3521,7 +3529,27 @@ awaiting its result — an `unreadable` count of record-pattern files that
 failed the read or validation and a `truncated` flag marking every count
 a floor when the bounded scan stopped early; 0 counts on a
 verified-missing store, null when uninspectable, never parent ids, task
-digests, write scopes, models or reason codes), the channel adapter
+digests, write scopes, models or reason codes), the stigmergy trail
+store `<dir>/claims` under `trailDir()`'s `<ashlr home>/stigmergy`
+resolution — or the probe's `trail.dir` override, the same seam `work
+mine`'s trail section and the unified inbox trail source resolve, a
+host-enrolled store the bus `root` override never relocates — holding
+the environment claims (`repo:`/`path:`/`queue:`/`pr:` keys) an agent
+holds or abandoned that `phm trail` verbs write and `work mine`'s trail
+section, the unified inbox trail source and `phm trail list` read, the
+stalled-work pickup surface the probe used to leave unreported so a
+sick claims dir left status green while those reads reported
+unavailable. The probe runs the same `readTrailClaims` scan those
+consumers share — the private-directory gate, the TRAIL_MAX_CLAIMS
+bound and the per-marker strict validation (`source` plus retained
+`claims` — live plus expired — split into `live` markers still held at
+the probe's clock and `expired` markers whose lease lapsed into the
+pickup set, an `unreadable` count of damaged marker files and a
+`truncated` flag marking every count a floor when the bounded scan did
+not cover the store; 0 counts on a verified-missing store, null when
+the store cannot be inspected or the clock cannot classify leases,
+never claim keys, owners, notes, worktrees, checkpoints or job ids),
+the channel adapter
 registry `listChannelRegistry` reads — the same projection `agents bus
 channels list`, `agents bus channels test` and the comms-agent adapter
 probe serve — behind every channel-addressed send's delivery decision

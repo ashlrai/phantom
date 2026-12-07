@@ -10,7 +10,14 @@ import { enqueueFlakeFixes, JOURNAL_TEST_MAX, recurringFlakes, RECURRING_FLAKE_W
 import { scrubSecrets } from '../util/scrub.js';
 import { defaultCiGh } from './ci-failure-groups.js';
 
-type Entry = { at: string; repo: string; head: string; runId: number; pr: number; outcome: 'attempt' | 'ok' | 'failed' | 'verdict'; test?: string; tests?: string[]; verdict?: 'pass' | 'fail' | 'inconclusive' };
+type Entry = { at: string; repo: string; head: string; runId: number; runAttempt?: number; pr: number; outcome: 'attempt' | 'ok' | 'failed' | 'verdict'; test?: string; tests?: string[]; verdict?: 'pass' | 'fail' | 'inconclusive' };
+
+/** Failed attempt recorded by baseline. The following attempt stays a safe integer. */
+function observedFailedAttempt(attempt: number | undefined): number | undefined {
+  return attempt !== undefined && Number.isSafeInteger(attempt) && attempt >= 1 && attempt < Number.MAX_SAFE_INTEGER
+    ? attempt
+    : undefined;
+}
 type VerdictCursor = Pick<Entry, 'at' | 'repo' | 'head' | 'runId'>;
 type RepoStatus = { groups: number; attempted: number; ok: number; failed: number; skippedDuplicate: number; skippedCap: number; queued: number; flakeFixesQueued: number; recurringFlakes: number; verdictsPending: number; verdictsResolved: number; verdictCursor?: VerdictCursor; queueBlocked: string | null; errors: string[] };
 
@@ -137,13 +144,15 @@ function hourlyAttempts(entries: readonly Entry[], nowMs: number): number {
 }
 
 /** Map a workflow-run API payload to a verdict; null means not yet resolvable. */
-function verdictFromRun(data: unknown, entry: Entry, observedAt: number): Entry['verdict'] | null {
+function verdictFromRun(data: unknown, entry: Entry, observedAt: number, expectedAttempt?: number): Entry['verdict'] | null {
   if (typeof data !== 'object' || data === null) return null;
   const run = data as { id?: unknown; status?: unknown; conclusion?: unknown; head_sha?: unknown; updated_at?: unknown; run_attempt?: unknown; run_started_at?: unknown };
   if (run.id !== entry.runId || run.head_sha !== entry.head || run.status !== 'completed') return null;
   if (typeof run.conclusion !== 'string' || !run.conclusion.trim() || typeof run.updated_at !== 'string') return null;
   if (typeof run.run_attempt !== 'number' || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 2
       || typeof run.run_started_at !== 'string') return null;
+  // A pinned rerun accepts only the attempt baseline named.
+  if (expectedAttempt !== undefined && run.run_attempt !== expectedAttempt) return null;
   const started = Date.parse(run.run_started_at);
   const updated = Date.parse(run.updated_at);
   if (!Number.isFinite(started) || !Number.isFinite(updated)
@@ -187,6 +196,7 @@ export function readCiReruns(path = ciRerunPaths().journalPath, now = Date.now()
         try {
           const e = JSON.parse(line) as Entry;
           if (typeof e.repo === 'string' && typeof e.head === 'string' && Number.isSafeInteger(e.runId) && Number.isFinite(Date.parse(e.at))
+            && (e.runAttempt === undefined || observedFailedAttempt(e.runAttempt) === e.runAttempt)
             && ['attempt', 'ok', 'failed', 'verdict'].includes(e.outcome)
             && (e.outcome !== 'verdict' || (VERDICTS as readonly string[]).includes(e.verdict ?? ''))) entries.push(e);
         } catch { /* malformed journal row */ }
@@ -230,7 +240,8 @@ export async function runCiRerunMaintenance(opts: CiRerunOptions) {
   const append = (entry: Entry) => {
     mkdirSync(dirname(paths.journalPath), { recursive: true });
     appendFileSync(paths.journalPath, JSON.stringify(entry) + '\n', { mode: 0o600 });
-    const fd = openSync(paths.journalPath, 'r');
+    // A read-only handle cannot be flushed on Windows (EPERM), which drops the rerun.
+    const fd = openSync(paths.journalPath, 'r+');
     try { fsyncSync(fd); } finally { closeSync(fd); }
     journal.push(entry);
   };
@@ -299,7 +310,11 @@ export async function runCiRerunMaintenance(opts: CiRerunOptions) {
             const cap = opts.maxPerHour ?? 10;
             const evaluatedAt = now();
             if (!Number.isFinite(cap) || hourlyAttempts(observedAttempts(journal, evaluatedAt), evaluatedAt) >= Math.max(0, cap)) { s.skippedCap++; continue; }
-            const entry: Entry = { at: new Date(now()).toISOString(), repo, ...run, outcome: 'attempt' };
+            const runAttempt = observedFailedAttempt(run.runAttempt);
+            const entry: Entry = {
+              at: new Date(now()).toISOString(), repo, pr: run.pr, head: run.head, runId: run.runId, outcome: 'attempt',
+              ...(runAttempt !== undefined ? { runAttempt } : {}),
+            };
             const key = rerunKey({ repo, ...run });
             const tests = [...(testsByRun.get(key) ?? [])];
             if (tests.length === 1) entry.test = tests[0];
@@ -348,11 +363,16 @@ export async function runCiRerunMaintenance(opts: CiRerunOptions) {
           opts.signal.throwIfAborted();
           let verdict: Entry['verdict'] | null = null;
           let observedAt = 0;
+          const failedAttempt = observedFailedAttempt(p.runAttempt);
+          const expectedAttempt = failedAttempt === undefined ? undefined : failedAttempt + 1;
           try {
-            const r = await gh(['api', `repos/${repo}/actions/runs/${p.runId}`]);
+            const endpoint = expectedAttempt === undefined
+              ? `repos/${repo}/actions/runs/${p.runId}`
+              : `repos/${repo}/actions/runs/${p.runId}/attempts/${expectedAttempt}`;
+            const r = await gh(['api', endpoint]);
             if (r.ok) {
               observedAt = now();
-              try { verdict = verdictFromRun(JSON.parse(r.stdout), p, observedAt); }
+              try { verdict = verdictFromRun(JSON.parse(r.stdout), p, observedAt, expectedAttempt); }
               catch { /* malformed run payload: stays pending for a later pass */ }
             }
           } catch (error) { if (opts.signal.aborted) throw error; }
@@ -362,7 +382,10 @@ export async function runCiRerunMaintenance(opts: CiRerunOptions) {
           const tests = attempt ? triggeringTests(attempt) : [];
           // Older or truncated journals can have a call receipt without its attempt.
           const test = p.test && (!attempt || (attempt.head === p.head && tests.length === 1 && tests[0] === p.test)) ? p.test : undefined;
-          append({ at: new Date(observedAt).toISOString(), repo: p.repo, head: p.head, runId: p.runId, pr: p.pr, outcome: 'verdict', verdict, ...(test ? { test } : {}) });
+          append({
+            at: new Date(observedAt).toISOString(), repo: p.repo, head: p.head, runId: p.runId, pr: p.pr,
+            outcome: 'verdict', verdict, ...(failedAttempt !== undefined ? { runAttempt: failedAttempt } : {}), ...(test ? { test } : {}),
+          });
           s.verdictsResolved++;
         }
       } catch (error) {

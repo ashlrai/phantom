@@ -1,4 +1,4 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, the local-model lane state (local-lanes.json's plan and, when it advertises caps, the loopback oMLX endpoint verdict — the join reply's own localLanes/localLaneInit pair), git presence, author-identity and commit-signing verdicts, npm verdict, the advisory pnpm verdict and its pinned-version read the parallel-worktree install needs, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the gh credential's repo-scope verdict, the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether its working tree carries the source-tree entries the documented commands run from, whether its `origin` remote fetches the canonical repository, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, whether the checkout's `origin/master` tracking ref matches the head `git fetch origin` would write, memory headroom on this machine and free disk space on the home filesystem. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status and leave read this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, the local-model lane state (local-lanes.json's plan and, when it advertises caps, the loopback oMLX endpoint verdict — the join reply's own localLanes/localLaneInit pair), git presence, author-identity and commit-signing verdicts, npm verdict, the advisory pnpm verdict and its pinned-version read the parallel-worktree install needs, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the gh credential's repo-scope verdict, the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether its working tree carries the source-tree entries the documented commands run from, whether its `origin` remote fetches the canonical repository, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, whether the checkout's `origin/master` tracking ref matches the head `git fetch origin` would write, memory headroom on this machine and free disk space on the home filesystem. */
 import { spawnSync } from 'node:child_process';
 import { statfsSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
@@ -60,7 +60,8 @@ deployed yet, so the surface is a plan, not a service:
                 the single
                 highest-priority missing prerequisite those verdicts imply
                 (exit 0).
-  leave         Reports left:false: there is no contributor session to revoke (exit 0).
+  leave         Reports left:false: there is no contributor session to revoke, and
+                names this machine's local-registry nodes it does not touch (exit 0).
 
 What works today instead: code via fork pull request (docs/CONTRIBUTE-WITH-AN-AGENT.md),
 this machine as a local node (docs/add-a-computer.md), the team pool by invitation
@@ -163,7 +164,7 @@ export interface ContributorPnpmProbe {
 }
 
 export interface ContributorDeps {
-  /** Test seam for status's local-registry read: this machine's standalone
+  /** Test seam for status and leave's local-registry read: this machine's standalone
    *  node records, or null when the registry does not report them — a
    *  pool-configured Mac keeps its nodes on the primary's witness, and an
    *  unreadable store is unknown, never an empty list. */
@@ -443,7 +444,7 @@ function withUnverifiedCaps(
   });
 }
 
-/** status's real read: the node records this machine holds in the standalone
+/** status and leave's real read: the node records this machine holds in the standalone
  *  registry — the compute it already contributes through the path that works
  *  today. Mirrors `phm node lanes`' registry check: a pool Mac's nodes live on
  *  the primary's witness (null — this store is not their authority), a missing
@@ -1920,6 +1921,7 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     // --json carries the honest field either way.
     const load = typeof n.usage === 'number' && n.usage > 0 ? `, load ${n.usage / 10}%` : '';
     const auth = n.auth !== undefined && n.auth !== 'ok' && n.lanes.includes('gh') ? `, gh auth ${n.auth}` : '';
+    const lanes = n.lanes.length === 0 ? 'none — only jobs with no --requires can route to it' : n.lanes.join(', ');
     // The same unverified-caps verdict node status and phm nodes print: an
     // advertised agent-CLI cap with no binary at the checked install paths
     // would otherwise read as a ready lane here too.
@@ -1953,7 +1955,7 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     // the rejoin for an expired session, the keep-alive beat for a stale
     // heartbeat — so the status line hands over the fix, not just the state.
     const recovery = n.recovery === undefined ? '' : ` — run: ${n.recovery}`;
-    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${n.lanes.join(', ') || 'none'}) ${session}${held}${slots}${open}${running}${load}${auth}${unverified}${localLane}${signedOut}${phmDrift}${recovery}`;
+    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${lanes}) ${session}${held}${slots}${open}${running}${load}${auth}${unverified}${localLane}${signedOut}${phmDrift}${recovery}`;
   });
   // Only a node advertising an OLDER build is self-update's rejoin case —
   // 'ahead' is newer, not stale, and unreported/unknown attach no drift —
@@ -2479,6 +2481,23 @@ function nextStepLine(nextStep: string | null | undefined): string {
   return ` Next: ${nextStep}`;
 }
 
+/** leave's local-registry clause: "stop contributing" is the question leave
+ *  answers, and a bare "nothing to revoke" would leave a still-live local
+ *  node unmentioned — the contributor fleet and the standalone registry are
+ *  separate enrollments, so the clause names the nodes this command does not
+ *  touch and the `phm node leave` that retires them. Unlike status it speaks
+ *  only when nodes exist: an empty or unreported registry adds nothing to a
+ *  leave answer. A single node gets its exact retire command; several get
+ *  the flag form since each record's session number differs. */
+function leaveLocalNodesClause(localNodes: readonly ContributorLocalNode[] | null): string {
+  if (localNodes === null || localNodes.length === 0) return '';
+  const nodes = localNodes.map(n => `${n.nodeId} (session ${n.session} ${n.sessionLive ? 'live' : 'expired'})`);
+  const retire = localNodes.length === 1
+    ? `retire it with \`phm node leave --node ${localNodes[0]!.nodeId} --session ${localNodes[0]!.session}\``
+    : 'retire one with `phm node leave --node <id> --session <n>`';
+  return ` This machine's local registry still holds ${localNodes.length === 1 ? 'a node' : `${localNodes.length} nodes`} this leave does not touch: ${nodes.join('; ')} — ${retire} (docs/add-a-computer.md).`;
+}
+
 export async function cmdNodeContributor(args: string[], deps: ContributorDeps = {}): Promise<number> {
   // Help never acts; cmdNode's dispatcher-level --help normally answers first.
   if (args.includes('--help') || args.includes('-h')) { console.log(CONTRIBUTOR_USAGE); return 0; }
@@ -2594,7 +2613,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // probes still run inline in the same order, and the gated probes
   // (ghFork, ghScopes, the checkout-repo chain, phm) stay lazy — they
   // invoke only when their gate resolves. join and leave start nothing.
-  const localNodesP = v === 'status' ? Promise.resolve((deps.localNodes ?? (() => readLocalNodes(deps.cliBinaryDeps ?? {})))()) : undefined;
+  const localNodesP = v === 'status' || v === 'leave' ? Promise.resolve((deps.localNodes ?? (() => readLocalNodes(deps.cliBinaryDeps ?? {})))()) : undefined;
   const githubGitP = v === 'status' ? Promise.resolve((deps.githubGit ?? (async () => { try { return await probeGithubGit(); } catch { return 'unknown' as ContributorGithubGitVerdict; } }))()) : undefined;
   const githubApiP = v === 'status' ? Promise.resolve((deps.githubApi ?? (async () => { try { return await probeGithubApi(); } catch { return 'unknown' as ContributorGithubApiVerdict; } }))()) : undefined;
   const checkoutP = v === 'status' ? Promise.resolve((deps.checkout ?? readCheckout)()) : undefined;
@@ -3115,6 +3134,6 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     forkRemoteLine(forkRemote), pushAuthLine(pushAuth), originSyncLine(originSync),
     memoryLine(memory), diskLine(disk), nextStepLine(nextStep),
   ].map(clause => clause.trim()).filter(clause => clause.length > 0).concat(JOIN_POINTERS).join('\n'));
-  else console.log(['Nothing to revoke: no contributor session exists and the public broker is not deployed.', ...JOIN_POINTERS].join('\n'));
+  else console.log([`Nothing to revoke: no contributor session exists and the public broker is not deployed.${leaveLocalNodesClause(localNodes ?? null)}`, ...JOIN_POINTERS].join('\n'));
   return 0;
 }

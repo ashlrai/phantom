@@ -1,8 +1,7 @@
-import { canonicalJson } from '../authority/canonical-json.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { ledgerEventName } from './empty-cause.js';
 import { prKeyOf } from './eval-report.js';
-import { isNodePoolLedgerRow, ledgerEventTs, ledgerJobId } from './jobs-ledger-dialect.js';
+import { gitOperationReceiptKey, isNodePoolLedgerRow, ledgerEventTs, ledgerJobId } from './jobs-ledger-dialect.js';
 
 const jobPhases = [
   ['queue_wait', 'queued', 'launch', 'Measure admission delays and remove the largest queue bottleneck.'],
@@ -41,6 +40,47 @@ function boundaryEvent(row: Record<string, unknown>): string | undefined {
   const raw = ledgerEventName(row);
   if (raw === 'enqueue' || raw === 'enqueued') return 'queued';
   return raw ?? undefined;
+}
+
+/** Publish-shaped and reconciler rows are not explicit merge events. */
+function terminalCopy(row: Record<string, unknown>): boolean {
+  return ledgerEventName(row) === 'publish' || row.source === 'metrics-outcomes-reconciler';
+}
+
+const MERGE_TIME_KEYS = ['mergedAt', 'pr_merged_at', 'merged_at'] as const;
+
+/**
+ * Timestamp for one boundary. Merge receipts use `mergedAt`, `pr_merged_at`,
+ * or `merged_at` only, so a status, publish, or reconciler row cannot borrow
+ * its observation time. An explicit `merged` event may use its own receipt
+ * timestamp. A copied publish or reconciler close still requires `closedAt`.
+ */
+function boundaryTs(row: Record<string, unknown>, event: string): number | null {
+  if (event === 'merged') {
+    for (const key of MERGE_TIME_KEYS) {
+      const at = parseLedgerTs(row[key]);
+      if (at !== null) return at;
+    }
+    if (ledgerEventName(row) === 'merged' && !terminalCopy(row)) return ledgerEventTs(row, 'MERGED');
+    return null;
+  }
+  if (event === 'closed' && terminalCopy(row)) return parseLedgerTs(row.closedAt);
+  return ledgerEventTs(row, event.toUpperCase());
+}
+
+/** Record PR identity on a boundary without adding a timestamp. */
+function notePr(events: Events, event: string, at: number, row: Record<string, unknown>): void {
+  if (!prEvidenceEvents.includes(event)) return;
+  let boundary = events.get(event);
+  for (const url of [row.url, row.prUrl, row.pr_url, row.pr, row.html_url]) {
+    const pr = prKeyOf(url);
+    if (!pr) continue;
+    boundary ??= { times: new Set<number>(), prsByTime: new Map<number, Set<string>>() };
+    const prs = boundary.prsByTime.get(at) ?? new Set<string>();
+    prs.add(pr.key);
+    boundary.prsByTime.set(at, prs);
+    events.set(event, boundary);
+  }
 }
 
 const gitOperations = ['index.lock', 'worktree_add', 'worktree_remove', 'fetch', 'push'] as const;
@@ -180,15 +220,9 @@ export function jobLatency(text: string | null, phases: readonly (readonly [stri
           ignored++;
           continue;
         }
-        // Deduplicate complete dated receipts so distinct operations recorded
-        // at the same time keep their own samples.
+        // Distinct receipts can share a timestamp when operations finish together.
         if (Number.isFinite(observation.end)) {
-          let receipt = line.trim();
-          try {
-            receipt = canonicalJson(row);
-          } catch {
-            // Preserve exact-text deduplication when canonicalization fails.
-          }
+          const receipt = gitOperationReceiptKey(row, line);
           if (seenGitReceipts.has(receipt)) continue;
           seenGitReceipts.add(receipt);
         }
@@ -199,27 +233,23 @@ export function jobLatency(text: string | null, phases: readonly (readonly [stri
     // Batch members carry their own evidence. The session is a shared worker.
     if (id?.startsWith('RQ-BATCH-')) continue;
     if (id === null || event === undefined) { ignored++; continue; }
-    // Reconciled publish rows can retain the original publish timestamp.
-    // Only the terminal timestamp proves when the PR merged or closed.
-    const copiedPublish = ledgerEventName(row) === 'publish' || row.source === 'metrics-outcomes-reconciler';
-    const timestamp = copiedPublish && event === 'merged' ? parseLedgerTs(row.mergedAt)
-      : copiedPublish && event === 'closed' ? parseLedgerTs(row.closedAt)
-      : ledgerEventTs(row, event.toUpperCase());
-    const at = timestamp ?? NaN;
+    const at = boundaryTs(row, event);
     const events: Events = jobs.get(id) ?? new Map();
-    const boundary = events.get(event) ?? { times: new Set<number>(), prsByTime: new Map<number, Set<string>>() };
-    if (!Number.isFinite(at)) ignored++;
-    boundary.times.add(at);
-    if (prEvidenceEvents.includes(event)) {
-      for (const url of [row.url, row.prUrl, row.pr_url, row.pr, row.html_url]) {
-        const pr = prKeyOf(url);
-        if (!pr) continue;
-        const prs = boundary.prsByTime.get(at) ?? new Set<string>();
-        prs.add(pr.key);
-        boundary.prsByTime.set(at, prs);
-      }
+    jobs.set(id, events);
+    // A status receipt without a merge time proves the job exists but supplies
+    // no boundary, so a later row can still measure the merge. Its PR identity
+    // stays undated evidence and can still withhold another span.
+    if (event === 'merged' && at === null && (ledgerEventName(row) !== 'merged' || terminalCopy(row))) {
+      ignored++;
+      notePr(events, event, Number.NaN, row);
+      continue;
     }
-    events.set(event, boundary); jobs.set(id, events);
+    const stamp = at ?? Number.NaN;
+    const boundary = events.get(event) ?? { times: new Set<number>(), prsByTime: new Map<number, Set<string>>() };
+    if (!Number.isFinite(stamp)) ignored++;
+    boundary.times.add(stamp);
+    events.set(event, boundary);
+    notePr(events, event, stamp, row);
     if (phases === jobPhases && event === 'checkout_complete' && typeof row.manual_checkout_recovery === 'boolean') {
       const values = recovery.get(id) ?? new Set<number>();
       values.add(Number(row.manual_checkout_recovery));

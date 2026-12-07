@@ -20,6 +20,7 @@ import {
 } from '../core/router/community-seats.js';
 import { readControllerQuality, type ControllerQualityRead, type ControllerQualityReceipt } from '../core/router/controller-quality.js';
 import { readRouterOutcomes, type RouterOutcomeRead } from '../core/router/outcomes.js';
+import { readLatestWeightReplay, type WeightReplayJournalRead, type WeightReplayRow } from '../core/router/weight-replay-sync.js';
 import { buildRouterWeightProposalReport, type RouterWeightEvidence, type RouterWeightProposalReport } from '../core/router/weight-proposals.js';
 
 export const FLEET_ROUTER_WEIGHTS_USAGE =
@@ -107,6 +108,17 @@ function evidenceSuffix(e: RouterWeightEvidence): string {
       (e.market_lanes !== null && e.market_lanes.length > 0
         ? `,lanes:${e.market_lanes.map(l => `${l.lane}:${l.jobs}`).join(',')}` : '') + ')');
   }
+  if (e.market_view_known > 0 && e.market_view !== null) {
+    const v = e.market_view;
+    const figures: string[] = [];
+    if (v.utilization_mean !== null) figures.push(`util:${v.utilization_mean}(${v.utilization_known})`);
+    if (v.empty_rate_mean !== null) figures.push(`empty_rate:${v.empty_rate_mean}(${v.empty_rate_known})`);
+    if (v.yield_rate_mean !== null) figures.push(`yield_rate:${v.yield_rate_mean}(${v.yield_rate_known})`);
+    if (v.latency_s_mean !== null) figures.push(`latency_s:${v.latency_s_mean}(${v.latency_known})`);
+    if (v.postures.length > 0) figures.push(`postures:${v.postures.map(p => `${p.posture}:${p.jobs}`).join(',')}`);
+    if (v.cost_classes.length > 0) figures.push(`cost_classes:${v.cost_classes.map(c => `${c.cost_class}:${c.jobs}`).join(',')}`);
+    parts.push(`market_view=${e.market_view_known}` + (figures.length > 0 ? `(${figures.join(',')})` : ''));
+  }
   if (e.handoff_known > 0) {
     parts.push(`handoff=${e.handoff_known}` +
       (e.handoff_triggers !== null && e.handoff_triggers.length > 0
@@ -163,6 +175,10 @@ function evidenceSuffix(e: RouterWeightEvidence): string {
     parts.push(`batch=${e.batch_members_known}` +
       `(sized:${e.batch_size_known}` +
       (e.batch_size_mean !== null ? `,size_mean:${e.batch_size_mean}` : '') + ')');
+  }
+  if (e.experiment_arms_known > 0 && e.experiment_arms !== null) {
+    parts.push(`experiment_arms=${e.experiment_arms_known}` +
+      `(${e.experiment_arms.map(a => `${a.ab ?? '-'}/${a.arm ?? '-'}:${a.jobs}`).join(',')})`);
   }
   return parts.length === 0 ? '' : ` evidence ${parts.join(' ')}`;
 }
@@ -274,6 +290,37 @@ function communitySeatLines(report: RouterWeightProposalReport): string[] {
     }
   }
   return lines;
+}
+
+/**
+ * The recorded weight-replay verdict beside the proposals it evaluates:
+ * `phm fleet router-weights` prints the newest router.weight-replay.v1 row
+ * the daemon's weight-replay-sync job journaled — the in-sample comparison
+ * of the learned weight table against the logged routing on the same
+ * outcome fold. Null-valued metrics print 'unknown', never 0.
+ */
+function replayLine(row: WeightReplayRow): string {
+  const num = (v: number | null): string => v === null ? 'unknown' : String(v);
+  const w = row.policies.weights;
+  const l = row.policies.logged;
+  const coverage = `changed=${w.coverage.changed} unobserved=${w.coverage.unobserved} observed=${w.coverage.observed} held=${w.coverage.held} pending=${w.coverage.pending}`;
+  return `replay ${row.at}: dataset jobs=${row.dataset.jobs} outcomes=${JSON.stringify(row.dataset.outcomes)} ` +
+    `weight_table=${row.proposals.weight_table.length} — ` +
+    `weights mergeRate=${num(w.mergeRate.value)}(n=${w.mergeRate.n}) cost/merge=${num(w.costPerMergedPrUsd.value)} ` +
+    `vs logged mergeRate=${num(l.mergeRate.value)}(n=${l.mergeRate.n}) cost/merge=${num(l.costPerMergedPrUsd.value)}; ` +
+    `${coverage}; in-sample evidence_sha=${row.evidence_sha.slice(0, 12)} (weights fit the same window they were computed from — an upper bound, not held-out proof)`;
+}
+
+/** Text coverage lines for the replay journal's read state; silent on a clean read with a row. */
+function replayCoverageLines(read: WeightReplayJournalRead): string[] {
+  if (read.state === 'missing') return [];
+  if (read.state !== 'read') {
+    return [`replay coverage: router-weight-replay.jsonl ${read.state}; no recorded replay verdict`];
+  }
+  if (read.row === null) {
+    return ['replay coverage: router-weight-replay.jsonl read but no valid router.weight-replay.v1 rows'];
+  }
+  return [replayLine(read.row)];
 }
 
 function proposalLines(report: RouterWeightProposalReport): string[] {
@@ -537,6 +584,17 @@ export async function cmdFleetRouterWeights(
       areas: { cells: [], unknown: null, empty: null }, coverage: null,
     }));
   const report = buildRouterWeightProposalReport(result, now(), { controllerQuality: controller, communitySeats });
-  console.log(parsed.json ? JSON.stringify(report) : proposalLines(report).join('\n'));
+  // The recorded replay verdict is advisory context like the community-seat
+  // read: a journal problem degrades to a coverage line, never a command
+  // failure. `latest_replay` carries the newest router.weight-replay.v1 row
+  // the daemon's weight-replay-sync job journaled (null when none exists);
+  // `replay_state` reports the journal read behind it.
+  const replay = await readLatestWeightReplay(runsOpts).catch(
+    (): WeightReplayJournalRead => ({ state: 'unreadable', path: '', truncated: false, row: null, invalidRows: 0 }));
+  if (parsed.json) {
+    console.log(JSON.stringify({ ...report, latest_replay: replay.row, replay_state: replay.state }));
+  } else {
+    console.log([...proposalLines(report), ...replayCoverageLines(replay)].join('\n'));
+  }
   return result.state === 'read' ? 0 : 1;
 }

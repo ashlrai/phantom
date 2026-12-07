@@ -245,7 +245,13 @@ describe('phm router outcomes', () => {
     // before the outcome rows, observations summing the recorded
     // magnitudes (two blocker reasons, four check observations, two
     // failed observations).
-    expect(lines.slice(6, 14)).toEqual([
+    // The recorded blockers also fold into two merge_queue_reason cells.
+    expect(lines.filter(l => l.startsWith('merge_queue_reason='))).toEqual([
+      'merge_queue_reason=conflict jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown conflicts=1 check_failures=1 retries=1 recuts=0',
+      'merge_queue_reason=required_checks jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown conflicts=1 check_failures=1 retries=1 recuts=0',
+    ]);
+    const s0 = lines.findIndex(l => l.startsWith('merge_signal='));
+    expect(lines.slice(s0, s0 + 8)).toEqual([
       'merge_signal=auto_merge_enabled jobs=1 observations=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown',
       'merge_signal=blocked jobs=1 observations=2 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown',
       'merge_signal=check_failed jobs=1 observations=2 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown',
@@ -255,9 +261,9 @@ describe('phm router outcomes', () => {
       'merge_signal=required_check_failed jobs=1 observations=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown',
       'merge_signal=retried jobs=1 observations=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown',
     ]);
-    expect(lines[14]).toBe('wall_band=secs_300_899 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown');
-    expect(lines[15]).toBe('cost_signal=cost_usd cost_band=usd_1_4 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown figure_mean=1.5');
-    expect(lines[17]).toContain('merge_queue=events:5,blocked:[required_checks,conflict],conflicts:1,check_failures:2,required_check_failures:1,checks_passed:1,check_observations:4,retries:1,retry_failures:0,recuts:0,auto_merge:enabled');
+    expect(lines[s0 + 8]).toBe('wall_band=secs_300_899 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown');
+    expect(lines[s0 + 9]).toBe('cost_signal=cost_usd cost_band=usd_1_4 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown figure_mean=1.5');
+    expect(lines[s0 + 13]).toContain('merge_queue=events:5,blocked:[required_checks,conflict],conflicts:1,check_failures:2,required_check_failures:1,checks_passed:1,check_observations:4,retries:1,retry_failures:0,recuts:0,auto_merge:enabled');
 
     const h = harness(canned(read({ outcomes: [outcome('A')], merge_events_state: 'unreadable' })));
     expect(await cmdRouterOutcomes(['--json'], h.readFn)).toBe(0);
@@ -1024,6 +1030,43 @@ describe('phm router outcomes', () => {
     const outcomeIdx = lines.findIndex(l => l.startsWith('S1 '));
     expect(blockIdx).toBeGreaterThan(-1);
     expect(outcomeIdx).toBeGreaterThan(blockIdx);
+  });
+
+  it('tallies the recorded usage capture gaps into the usage_gaps block', async () => {
+    const report = buildRouterOutcomesReport(read({
+      outcomes: [
+        outcome('A1', { usage_missing: 'tokens-line-not-in-log', merged: true, reverted: false, empty: true }),
+        outcome('A2', { usage_missing: 'tokens-line-not-in-log', merged: false, tokens_total: 900 }),
+        outcome('B1', { usage_missing: 'devin-session-db-missing', merged: null, acus: null }),
+        // A captured finish and a lane with no gap evidence join no cell.
+        outcome('S1', { usage_missing: null, usage_source: 'claude-result-json', tokens_total: 5000 }),
+        outcome('S2', { usage_missing: null }),
+      ],
+    }), 100);
+    expect(report.usage_gaps).toEqual([
+      {
+        reason: 'tokens-line-not-in-log', jobs: 2, usage_known: 1,
+        resolved: 2, held: 1, reverted: 0, merge_rate: 0.5,
+        ci_first_pass_known: 2, ci_first_pass_rate: 1,
+        cost_known: 2, cost_usd_mean: 1.5, wall_known: 2, wall_s_mean: 600,
+        empty_known: 1, empty: 1, empty_rate: 1,
+      },
+      {
+        reason: 'devin-session-db-missing', jobs: 1, usage_known: 0,
+        resolved: 0, held: 0, reverted: 0, merge_rate: null,
+        ci_first_pass_known: 1, ci_first_pass_rate: 1,
+        cost_known: 1, cost_usd_mean: 1.5, wall_known: 1, wall_s_mean: 600,
+        empty_known: 0, empty: 0, empty_rate: null,
+      },
+    ]);
+    const lines = routerOutcomeLines(report);
+    expect(lines).toContain('usage_gap=tokens-line-not-in-log jobs=2 usage_known=1 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=1 (2 known) cost_usd_mean=1.5 wall_s_mean=600 empty=1 (1 known)');
+    expect(lines).toContain('usage_gap=devin-session-db-missing jobs=1 usage_known=0 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown');
+    // The gap cells render after the other tally blocks and before the outcome rows.
+    const gapIdx = lines.findIndex(l => l.startsWith('usage_gap='));
+    const outcomeIdx = lines.findIndex(l => l.startsWith('S1 '));
+    expect(gapIdx).toBeGreaterThan(-1);
+    expect(outcomeIdx).toBeGreaterThan(gapIdx);
   });
 
   it('reports a missing ledger as state=missing with exit 0', async () => {

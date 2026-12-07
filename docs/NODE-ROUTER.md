@@ -197,6 +197,16 @@ registry the node works the printed task by hand, so `--requires` can name
 just the lane caps the job needs — `pack:codex-file` remains the job's pack
 label either way.
 
+When the task text already lives in a file, `--task-file <path>` (or `-` to
+read stdin) is the whole-text spelling of the same pair — the digest and part
+split are computed for you, and it cannot be combined with
+`--task-part`/`--task-sha256`:
+
+```sh
+phm node enqueue --job review-1 --owner acme --requires codex,pack:codex-file \
+  --pack codex-file --task-file task.md --json
+```
+
 `phm node result --job <id> --owner <scope>` is the read-only way back to a
 job's outcome: `pending`, `running` (naming the node whose live claim can act,
 or `no live claim` once the claim lapsed or was fenced — the same words
@@ -444,7 +454,13 @@ measurement reports a hold the sample cannot express (`cpu-*`, `host-slots-*`)
 omits `--capacity` but still advertises `--slots 0` — the same zero bound the
 pool worker sends — so the node holds admission instead of keeping its last
 reported slots; a caller-supplied `--slots` wins, and a measurement that fails
-stays unknown rather than held. The interval
+stays unknown rather than held. Each pass that measures a hold also announces
+it once — on entry, on a reason change, when it clears, and when measurement
+stops — so the watch's own output says why the node takes no work, including
+a hold the sample cannot name (under `--json` the same transitions print as
+`watch.event` `capacity-held`, `capacity-cleared` or `capacity-unknown`
+lines); a caller-supplied `--capacity` is never second-guessed. The beat line
+still repeats a hold the sample can store on every pass. The interval
 defaults to 10 seconds and must be between 1 and 25 seconds, inside the
 30-second expiry window the node session shares with the leader lease while
 this node holds it. A heartbeat from the current leader renews that lease
@@ -1001,11 +1017,17 @@ how many more agent sessions of each harness it can start now:
 phm node capacity --out ~/.ashlr-runs/metrics/node-capacity.json --json
 ```
 
+The `--out` write is atomic (mode 0600) and creates missing parent
+directories, so the documented path works on a fresh install.
+
 The document (`phantom.node-capacity.v1`) carries `node`, `measured_at`, `cpu`,
 `mem_free`, `swap`, `per_harness_footprint`, `agents_runnable_now` and `basis`.
 `node` defaults to this host's sanitized hostname — the same id a bare
-`phm node join` assigns and the beat sample's `hostId` carries, so a route plan
-names the node the registry knows; pass `--node <id>` to name another.
+`phm node join` assigns and the beat sample's `hostId` carries, `.local`
+suffix included, so a route plan names the node the registry knows; pass
+`--node <id>` to name another. A hostname that cannot form a node id is
+refused with that `--node` fix rather than writing a document `phm node route`
+would reject.
 `--out` writes that bare document; `--json` prints it inside the standard
 command envelope (`schemaVersion` and `command` ahead of the document's own
 fields), so stdout saved to a file still parses as a capacity document —
@@ -1184,9 +1206,9 @@ No public broker is deployed, so the command is a plan, not a service:
   contribution paths that work now.
 - `status` and `leave` answer truthfully — `enrolled:false` and
   `left:false`/`no-contributor-session` — so scripts never mistake the stub
-  for a live enrollment. `status` alone also reports `localNodes`: this
-  machine's own records in the local standalone registry (`~/.ashlr/nodes`,
-  the compute path that works today) — each joined node's owners, advertised
+  for a live enrollment. Both also report `localNodes`: this machine's own
+  records in the local standalone registry (`~/.ashlr/nodes`, the compute
+  path that works today) — each joined node's owners, advertised
   lanes, session state and the admission truth `phm node status` carries:
   `routingLive` applies the router's heartbeat-freshness rule (a session kept
   alive only by claim renewals reads live but routes nothing), `openJobs`
@@ -1631,6 +1653,15 @@ No public broker is deployed, so the command is a plan, not a service:
   `os.totalmem`; it touches the network only when the plan advertises
   caps, and `join`/`leave` never run it. Every verb's
   `--json` answer carries `plan`
+  than reading as an all-clear. A node advertising no work lanes says so in
+  text — only jobs with no `--requires` can route to it, the same verdict
+  `join`'s reply gives. The field is `[]` when the machine holds
+  store stays unknown rather than claiming "no nodes". `leave` adds one
+  clause status does not: the contributor fleet and the standalone registry
+  are separate enrollments, so when local nodes exist its text names them as
+  nodes this leave does not touch, with the `phm node leave --node <id>
+  --session <n>` that retires one — "stop contributing" never silently
+  leaves a live local node behind. Every verb's `--json`
   (`phm node contributor --json`), the command whose `today` list names the
   contribution paths that work now, `workDiscovery`
   (`phm fleet supply --contributor --json`), the read-only command that lists

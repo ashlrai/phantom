@@ -71,7 +71,7 @@ it('prints the default preview and atomically replaces a prior file with explici
   });
   expect(gh.mock.calls[1]?.[0]).toEqual(['pr', 'list', '--repo', REPO, '--state', 'merged',
     '--search', 'merged:>=2026-11-24', '--limit', '50', '--json', EVAL_PRS_FIELDS]);
-  expect(EVAL_PRS_FIELDS.split(',')).toEqual(['url', 'number', 'title', 'state', 'mergedAt', 'mergeCommit', 'body', 'headRefOid']);
+  expect(EVAL_PRS_FIELDS.split(',')).toEqual(['url', 'number', 'title', 'state', 'mergedAt', 'mergeCommit', 'body', 'headRefOid', 'author']);
   await expect(stat(runsDir)).rejects.toMatchObject({ code: 'ENOENT' });
 
   await seedPrior();

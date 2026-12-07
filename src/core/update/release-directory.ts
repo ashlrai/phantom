@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, relative, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
-import { list, extract } from 'tar';
+import { listSync, extractSync } from 'tar';
 import { credentialSpawnSync as spawnSync } from '../integrations/secrets.js';
 import { probeNpmRegistry, registryBytes } from './registry.js';
 
@@ -107,13 +107,13 @@ export async function updateReleaseDirectory(root: string, options: Options = {}
     }
     result.verified = true;
     let safe = true;
-    list({ file: archive, sync: true, strict: true, onReadEntry: entry => {
+    listSync({ file: archive, strict: true, onReadEntry: entry => {
       if (!entry.path.startsWith('package/') || entry.path.includes('\\') || entry.path.split('/').includes('..') ||
           !['File', 'Directory'].includes(entry.type)) safe = false;
     } });
     if (!safe) throw new Error('Release archive contains unsafe entries');
     const unpacked = join(stage, 'unpacked'); fs.mkdirSync(unpacked);
-    extract({ file: archive, cwd: unpacked, strip: 1, sync: true, strict: true });
+    extractSync({ file: archive, cwd: unpacked, strip: 1, strict: true });
     const pkg = JSON.parse(fs.readFileSync(join(unpacked, 'package.json'), 'utf8'));
     if (pkg.name !== local.name || pkg.version !== result.to) throw new Error('Release package identity mismatch');
     fs.chmodSync(join(unpacked, 'bin/ashlr'), 0o755);

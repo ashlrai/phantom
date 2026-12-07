@@ -1533,6 +1533,10 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           `unsettled=${result.subagents.unsettled ?? unknown} ` +
           `unreadable=${result.subagents.unreadable ?? unknown} ` +
           `truncated=${result.subagents.truncated ?? unknown}`,
+        `trail ${result.trail.source} claims=${result.trail.claims ?? unknown} ` +
+          `live=${result.trail.live ?? unknown} expired=${result.trail.expired ?? unknown} ` +
+          `unreadable=${result.trail.unreadable ?? unknown} ` +
+          `truncated=${result.trail.truncated ?? unknown}`,
         `channels ${result.channels.adapters === null ? 'unavailable' : result.channels.adapters.map(a =>
           `${a.id}=${a.adapterRegistered ? (a.healthy === 'unknown' ? 'unknown' : a.healthy ? 'ok' : 'down') : 'no-adapter'}`).join(' ')}`,
         `sendGate ${result.sendGate.state} kill=${result.sendGate.kill.state}:${result.sendGate.kill.reason} ` +

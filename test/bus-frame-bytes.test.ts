@@ -16,6 +16,7 @@ import {
   CLAIM_DRIFT_FRAME_BEGIN, CLAIM_DRIFT_FRAME_END,
   NEEDS_YOU_FRAME_BEGIN, NEEDS_YOU_FRAME_END,
   BUS_STATUS_FRAME_BEGIN, BUS_STATUS_FRAME_END,
+  OUTBOUND_DRAFT_FRAME_BEGIN, OUTBOUND_DRAFT_FRAME_END,
   OWNER_THREAD_FRAME_BEGIN, OWNER_THREAD_FRAME_END, PEER_MAIL_FRAME_BEGIN, PEER_MAIL_FRAME_END,
   SESSION_HANDOFF_FRAME_BEGIN, SESSION_HANDOFF_FRAME_END,
   TEAMMATE_ROSTER_FRAME_BEGIN, TEAMMATE_ROSTER_FRAME_END,
@@ -24,11 +25,13 @@ import {
   frameAgentChat, frameAgentMesh, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
   frameBusStatus, frameCommsBusRead, frameCommsDrafts, frameCommsInbox, frameCommsRequests, frameFleetClaimDrift, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer, frameFleetTeammates,
   frameFleetNeedsTriage, frameFleetWorkBoard, frameJobLog, frameLeaderInbox, frameMasonInboxRead, frameNeedsYouList,
+  frameOutboundDraft, frameOutboundDraftList,
   frameOwnerThread, framePeerMail, framePhantomBot,
   framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan,
   frameSessionHandoff, frameTeammateTexts, frameWorklog,
 } from '../src/core/agents/bus-cli-adapters.js';
 import type { AgentWakeRow, ChannelReadMessage, InboxMessage } from '../src/core/agents/bus-unified.js';
+import type { Draft as OutboundDraft } from '../src/core/cos/drafts.js';
 import type { BotSeatsRoster, SeatHandoff, SeatHandoffPlanEntry, SeatHandoffsApplySeat } from '../src/core/bots/seats.js';
 import type { PhantomBot } from '../src/core/agents/phantom-bot.js';
 import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
@@ -91,6 +94,14 @@ describe('bus frame UTF-8 byte budget', () => {
     ['comms-requests', COMMS_REQUESTS_FRAME_BEGIN, COMMS_REQUESTS_FRAME_END,
       (text: string) => frameCommsRequests('codex',
         Array(200).fill(`2026-01-01T00:00:00.000Z  answered  approval  merge-gate  req-answ  ${text}`))],
+    // 200 draft metadata rows — one per stored record, no summary tail.
+    ['outbound-drafts', OUTBOUND_DRAFT_FRAME_BEGIN, OUTBOUND_DRAFT_FRAME_END,
+      (text: string) => frameOutboundDraftList('codex',
+        Array.from({ length: 200 }, (_, i) => outboundDraft(i, text)))],
+    // One draft whose 199-line body plus its header row make the 200 rows.
+    ['outbound-draft', OUTBOUND_DRAFT_FRAME_BEGIN, OUTBOUND_DRAFT_FRAME_END,
+      (text: string) => frameOutboundDraft('codex',
+        outboundDraft(0, text, Array.from({ length: 199 }, () => text).join('\n')))],
     ['peer-mail', PEER_MAIL_FRAME_BEGIN, PEER_MAIL_FRAME_END,
       (text: string) => framePeerMail('codex', Array(200).fill(envelope(text)))],
     ['work-board', WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END,
@@ -218,6 +229,13 @@ describe('bus frame UTF-8 byte budget', () => {
         id: `n-${n}`, kind: 'fyi' as const, title: text, createdAt: '2026-01-01T00:00:00.000Z' })),
       profile: 'helper',
     };
+  }
+
+  /** One stored outbound draft — only the fields the frame renders need real values. */
+  function outboundDraft(i: number, text: string, body?: string): OutboundDraft {
+    return { id: `d-${i.toString(16).padStart(16, '0')}`, status: 'pending', channel: 'email',
+      to: 'reader@example.com', subject: `Draft ${i} ${text}`, body: body ?? text, source: `s${i}.eml`,
+      digest: 'a'.repeat(64), createdAt: '2026-01-01T00:00:00.000Z' };
   }
 
   /** The needs-triage frame opens with a static status/applied head, so the

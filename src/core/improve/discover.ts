@@ -270,6 +270,15 @@
  *     below), so a backend whose merges keep ending reverted or regressed
  *     becomes work instead of sitting in `phm fleet status`, a report
  *     someone had to run;
+ *   - the attempt join's causal-coverage degradation: causal dimensions
+ *     the fold marks below its usability bars, majority-missing
+ *     evidence joins on dispatch-rooted attempts and recurring
+ *     non-transient gap causes that
+ *     `attemptCoverage.causalWeak`, `.causalGapDiagnostics` and `.gaps`
+ *     publish (attemptCoverageBacklogItems below), so attempts the
+ *     learning loop cannot attribute to a route, policy version, epoch
+ *     and label become work instead of sitting in `phm fleet status`,
+ *     a report someone had to run;
  *   - the precheck-skip ledger's recurring skip evidence: the
  *     `queue/precheck-skips.tsv` rows dispatchd appends for every job
  *     its empty-run precheck or dupcheck gate finishes as DONE-NOOP —
@@ -732,6 +741,19 @@
  *     whose orders keep merging jobs while no verified result
  *     receipt ever lands looked like quiet passes, every affected
  *     order's board notification silently missing;
+ *   - the self-heal cycle journal's recurring adverse evidence: the
+ *     per-rotation `fleet.self-heal-cycle.v1` lines
+ *     appendSelfHealCycleRow appends to
+ *     metrics/self-heal-cycles.jsonl under the fleet runs directory on
+ *     every `runSelfHealCycle` enrollment pass — carrying enrolled and
+ *     checked counts, the broken checkout paths, healProposed, deferred
+ *     and budgetExhausted (selfHealCycleBacklogItems below). Until now
+ *     the cycle result evaporated after each tick — only checkedRepos
+ *     fed the backlog refresh and `selfHeal: true` reached the tick
+ *     summary — while self-heal-queue.json keeps one deduped entry per
+ *     broken repo, so a repo detection kept failing and an enrollment
+ *     tail the budget never reached left no durable trace and never
+ *     became work;
  *   - the autonomous-action audit journal's recurring adverse outcomes:
  *     the per-action {ts, action, repo, sandboxId, summary, result}
  *     rows audit() in src/core/sandbox/audit.ts appends to
@@ -3636,6 +3658,20 @@
  *     stated as lower bounds, and items emitted only for the
  *     fleet's own repository since the journal describes this
  *     install's release pipeline for ashlrai/phantom;
+ *   - the release announcement pass journal: one bounded row per
+ *     runReleaseAnnouncement invocation under
+ *     ~/.ashlr/vision/leader/release-announce.jsonl — outcome, dying
+ *     stage, the release observation or an explicit null, installed
+ *     version and post count, never message text
+ *     (releaseAnnounceBacklogItems below). The milestone journal
+ *     cannot see a pass that threw, a state lock that kept refusing
+ *     the pass, or a read that returned no release (it writes nothing
+ *     for a null release). Error cells emit per dying stage and the
+ *     lock-refusal and release-unobserved cells at three rows across
+ *     two distinct UTC days inside the 7-day window. A release that
+ *     stays not-live stays with releaseLiveBacklogItems, which already
+ *     carries the milestone reason, so this fold does not queue that
+ *     stall a second time;
  *   - the leader orchestration cycle's assignment journal:
  *     orchestrateFleet appends one receipt per advisory assignment
  *     to queue/specialists/orchestration.json under the specialists
@@ -4148,6 +4184,13 @@
  *     refreshes re-assert rather than twin, and items emit only for
  *     the fleet's own repository since goals and the merge journal
  *     describe this install's fleet;
+ *   - the typed-routing observation journal's recurring failures: the
+ *     dispatcher's per-tick `phm route decide` samples journaled to
+ *     metrics/route.explain.jsonl — 'unavailable' service rows that
+ *     outnumber observed picks and degraded reason codes on observed
+ *     decisions (routeExplainBacklogItems below), so a dark or degraded
+ *     typed-routing service becomes work instead of sitting in
+ *     `phm route explain`'s digest, a report someone had to run.
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -4216,6 +4259,7 @@ import { skillOutcomeBacklogItems } from './skill-outcome-backlog.js';
 import { trajectoryGapBacklogItems } from './trajectory-gap-backlog.js';
 import { trajectoryBackendBacklogItems } from './trajectory-backend-backlog.js';
 import { trajectoryRouteDiagnosticsBacklogItems } from './trajectory-route-diagnostics-backlog.js';
+import { attemptCoverageBacklogItems } from './attempt-coverage-backlog.js';
 import { skillEvidenceBacklogItems } from './skill-evidence-backlog.js';
 import { learnedRoutingBacklogItems } from './learned-routing-backlog.js';
 import { precheckSkipBacklogItems } from './precheck-skip-backlog.js';
@@ -4268,6 +4312,7 @@ import { selfrunBacklogItems } from './selfrun-backlog.js';
 import { leaderTickBacklogItems } from './leader-tick-backlog.js';
 import { orderNoticeBacklogItems } from './order-notice-backlog.js';
 import { orderResultsBacklogItems } from './order-results-backlog.js';
+import { selfHealCycleBacklogItems } from './self-heal-cycle-backlog.js';
 import { auditBacklogItems } from './audit-backlog.js';
 import { desktopErrorBacklogItems } from './desktop-error-backlog.js';
 import { daemonActivityBacklogItems } from './daemon-activity-backlog.js';
@@ -4377,6 +4422,7 @@ import { cruiseAlertsBacklogItems } from './cruise-alerts-backlog.js';
 import { cruiseActionsBacklogItems } from './cruise-actions-backlog.js';
 import { growthBacklogItems } from './growth-backlog.js';
 import { northstarBacklogItems } from './northstar-backlog.js';
+import { routeExplainBacklogItems } from './route-explain-backlog.js';
 import { readStandingRevertKeys } from './revert-ledger.js';
 import { reviewBlocksBacklogItems } from './review-blocks-backlog.js';
 import { capacityHistoryBacklogItems } from './capacity-history-backlog.js';
@@ -4427,7 +4473,7 @@ import { sessionHandoffBacklogItems } from './session-handoff-backlog.js';
 import { scorecardTrendBacklogItems } from './scorecard-trend-backlog.js';
 import { scorecardHistoryBacklogItems } from './scorecard-history-backlog.js';
 import { scorecardSourceBacklogItems } from './scorecard-source-backlog.js';
-import { releaseLiveBacklogItems } from './release-live-backlog.js';
+import { releaseAnnounceBacklogItems, releaseLiveBacklogItems } from './release-live-backlog.js';
 import { diskMaintBacklogItems } from './disk-maint-backlog.js';
 import { retroSweepBacklogItems } from './retro-sweep-backlog.js';
 import { nightlyRetroBacklogItems } from './nightly-retro-backlog.js';
@@ -4995,6 +5041,19 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository.
   await feed('trajectoryBackendBacklogItems', () => trajectoryBackendBacklogItems({ repo }));
   await feed('trajectoryRouteDiagnosticsBacklogItems', () => trajectoryRouteDiagnosticsBacklogItems({ repo }));
+
+  // Attempt causal coverage: the sibling attempt join publishes a
+  // different spine — whether each dispatch-rooted attempt can be
+  // attributed to its trajectory, route, policy version, learning
+  // epoch and authoritative label, plus which evidence ledgers joined.
+  // Its below-bar causal dimensions, majority-missing evidence joins
+  // and recurring non-transient gap causes only ever reached
+  // `phm fleet status`, a report someone had to run and read, even
+  // though the join is what router tuning, skill outcomes and
+  // learning-epoch comparisons stand on. Same bounded read; a cell
+  // emits only at the recurring bars inside the window and only for
+  // the fleet's own repository.
+  await feed('attemptCoverageBacklogItems', () => attemptCoverageBacklogItems({ repo }));
 
   // Learned-skill evidence ledgers: the signed skill-card corpus's own
   // read verdict and current-revision conflicts, plus the skill-use
@@ -7900,6 +7959,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // column.
   await feed('laneTargetChangesBacklogItems', () => laneTargetChangesBacklogItems({ repo }));
 
+  // Self-heal cycle journal recurring adverse evidence — the
+  // fleet.self-heal-cycle.v1 rows appendSelfHealCycleRow writes to
+  // metrics/self-heal-cycles.jsonl on every runSelfHealCycle enrollment
+  // rotation, carrying enrolled/checked counts, broken checkout paths,
+  // healProposed, deferred and budgetExhausted. Until now the cycle
+  // result evaporated after each tick: only checkedRepos fed the
+  // backlog refresh, so persistent per-repo breakage (the queue file
+  // dedupes to one entry per repo) and enrollment tails the budget
+  // never reached never became work. A cell emits only at the
+  // recurring bars of cycles across distinct UTC days inside the
+  // window, clean rotations never emit, an unreadable read yields
+  // nothing while a truncated tail folds lower-bound flagged, and only
+  // the fleet's own repository inherits the items since the journal
+  // describes this install's machinery and carries no owner/name
+  // column.
+  items.push(...await selfHealCycleBacklogItems({ repo }));
+
   // Queued-job reassignment audit journal (<runs>/queue/reassign.log):
   // the guarded append-only audit trail reassignQueuedJobs writes —
   // one `<iso>\t<job>\t<fromLane>\t<toLane>\t<by>\t<reason>` line per
@@ -8934,6 +9010,10 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // inside a seven-day window and a fresh (<=24h) newest row
   // (releaseLiveBacklogItems below).
   await feed('releaseLiveBacklogItems', () => releaseLiveBacklogItems({ repo }));
+  // Pass journal (<leaderRoot>/release-announce.jsonl): one row per
+  // runReleaseAnnouncement for throws, lock refusals and null release
+  // reads. Not-live milestones stay with the feed above.
+  await feed('releaseAnnounceBacklogItems', () => releaseAnnounceBacklogItems({ repo }));
 
   // Scheduled disk-maintenance journals (~/.ashlr/logs/
   // disk-maint.jsonl and disk-maint-worktrees.jsonl under the user's
@@ -9942,6 +10022,21 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since goals and the merge journal
   // describe this install's fleet.
   await feed('goalDriftBacklogItems', () => goalDriftBacklogItems({ repo }));
+
+  // Typed-routing observation journal: the dispatcher's per-tick
+  // `phm route decide` samples — recurring 'unavailable' service rows
+  // (the call itself failing: missing CLI, sample-budget timeout,
+  // invalid envelope) and recurring degraded reason codes on observed
+  // picks (schema-invalid/-retry, backend-unavailable, deadline,
+  // deterministic-fallback) — become backlog items too. Until now they
+  // only ever reached `phm route explain`'s typed_decisions digest, a
+  // report someone had to run and read; a dark or degraded typed-routing
+  // service looked identical to a healthy one until someone opened it.
+  // Same bounded journal tail read and the same producer-contract row
+  // validation the digest applies; the service cell emits only while
+  // unavailable outnumbers observed inside the window, a code only at
+  // the recurring bar, and only for the fleet's own repository.
+  await feed('routeExplainBacklogItems', () => routeExplainBacklogItems({ repo }));
   return { items, errors };
 }
 

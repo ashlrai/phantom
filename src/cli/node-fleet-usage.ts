@@ -3,7 +3,7 @@ export const NODE_FLEET_VERBS = ['join', 'beat', 'enqueue', 'plan', 'pull', 'ren
 
 export const NODE_FLEET_USAGE = `Usage: phm node join [--node <id>] --owner <scope[,scope]> [--caps <cap[,cap]>] [--slots 0-64] [--watch [--every <seconds>]] [--json]
        phm node beat --node <id> --session <n> [--usage 0-1000] [--slots 0-64] [--capacity <sample-json>] [--host-stats <sample-json>] [--auth ok|missing|unknown | --probe-auth] [--watch [--every <seconds>]] [--json]
-       phm node enqueue --job <id> --owner <scope> [--requires <cap[,cap]>] [--pack <id>] [--secrets <NAME[,NAME]>] [--task-part <text>] [--task-sha256 sha256:<hex>] [--json]
+       phm node enqueue --job <id> --owner <scope> [--requires <cap[,cap]>] [--pack <id>] [--secrets <NAME[,NAME]>] [--task-part <text>] [--task-sha256 sha256:<hex>] [--task-file <path>|-] [--json]
        phm node plan [--owner <scope>] [--json]
        phm node pull --node <id> --session <n> [--json]
        phm node renew --job <id> --node <id> --session <n> --token <n> --leader-token <n> [--watch [--every <seconds>]] [--json]
@@ -55,7 +55,10 @@ exact joined text — \`phm node task-digest\` prints it for the same
 \`sha256sum\`, \`shasum -a 256\`, \`Get-FileHash\`). An embedded
 task requires \`--pack codex-file\`, \`--pack codex-file\` requires the embedded
 task (the pack's only input is the task text), and the two flags together or
-neither — enqueue refuses the pair split either way.
+neither — enqueue refuses the pair split either way. \`--task-file <path>\` (or
+\`-\` to read stdin) is the whole-text spelling of the same pair: the file's
+contents become the embedded task and the digest and part split are computed
+for you. It cannot be combined with \`--task-part\`/\`--task-sha256\`.
 
 \`beat --watch\` repeats the beat every --every seconds (default 10, at most 25 — sessions
 expire 30 s after the last beat) until Ctrl-C. Every standalone beat — a paced single beat or a

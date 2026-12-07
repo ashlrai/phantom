@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { registerNativeTools, type NativeToolImpl } from './mcp-native.js';
 import { FLEET_APPS } from './fleet/app-await.js';
+import './comms/unified-inbox-apps-recovery.js';
 
 const runsDir = (): string => process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
 

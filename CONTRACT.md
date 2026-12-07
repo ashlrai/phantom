@@ -665,8 +665,13 @@ for unproven previews; future measurements show clock skew, not zero age.
 
 # CI baseline evidence
 
-Failure groups add `runs: {pr: number, head: string, runId: number}[]`, linking
+Failure groups add `runs: {pr: number, head: string, runId: number, runAttempt?: number}[]`, linking
 only the failed job evidence to its workflow run and current PR head.
+`runAttempt`, when present, is the failed workflow attempt observed on that
+run. Rerun journal rows may carry the same field. Verdict polling reads
+`actions/runs/<runId>/attempts/<runAttempt+1>` when it is present and requires
+the payload `run_attempt` to match; a receipt without it reads the run and
+keeps the attempt-start guard.
 `src/core/fleet/ci-rerun.ts` exports `CiRerunOptions` and
 `runCiRerunMaintenance(opts)`: injectable repositories, cancellation, GitHub,
 analyzer, clock, authority/KILL readers, queue and journal/status paths. Only
@@ -681,8 +686,9 @@ attempts older than 24 hours stop being polled, and each pass checks at most
 eight pending reruns per repository. `success` maps to `pass`, `failure` and
 `timed_out` to `fail`, other completed conclusions to `inconclusive`; runs
 still in progress stay pending, as do reads without a matching run ID and
-head SHA, a nonempty conclusion, or a parseable update time within the
-rerun's freshness guard.
+head SHA, a nonempty conclusion, a `run_attempt` equal to the requested next
+attempt when the call receipt carried `runAttempt`, or a parseable update
+time within the rerun's freshness guard.
 The same module exports `observedAttempts(entries, nowMs)` for journal
 consumers. It returns the earliest visible attempt per case-insensitive
 repository and workflow run ID. Conflicting head SHAs or sets of triggering
@@ -2194,10 +2200,17 @@ after reservations and reserve with room for one session, or for an unexpired
 selected Lightning/Flash free preview (`zeroCost: true`); otherwise `metered`.
 Unknown usage stays null. See [queue cost evidence](docs/QUEUE.md#resource-posture-the-lane-is-a-hint).
 
-`router/typed-decisions.ts` exports `foldTypedDecisions(text, path, truncated)`
-and `readTypedDecisions({runsDir?, limit?})`, producing a
+`router/typed-decisions.ts` exports `foldTypedDecisions(text, path, truncated)`,
+`readTypedDecisions({runsDir?, limit?})` and
+`typedDecisionSampleFrom(raw)`, producing a
 `route.typed-decisions.v1` digest of the dispatcher's typed-routing audit
 journal `<runsDir>/metrics/route.explain.jsonl` (`TYPED_DECISIONS_LEDGER_RELATIVE`).
+`typedDecisionSampleFrom` validates one parsed journal value into a
+`TypedDecisionSample` (`ts` epoch seconds, `status` `observed`/`unavailable`,
+the allowlisted `JournalDecision` on observed rows — null on unavailable —
+and the parsed `row` for optional metrics), returning null for anything
+the producer could not have written; the digest and the improvement
+backlog's recurring-failure fold share it so one contract decides validity.
 The read retains the newest `TYPED_DECISIONS_LEDGER_LIMIT` (8 MiB) via
 `readLedgerTail` — symlink and non-file refusals included — and reports
 `state` (`read`/`missing`/`unreadable`/`not-file`), `truncated`, `records`,
@@ -3691,6 +3704,11 @@ the router may re-dispatch, never as held.
 
 ## Fleet job latency Git observations (`fleet.job-latency.v1`)
 
+Git contention reporting and improvement discovery count timestamped
+Git-operation receipts with identical JSON fields and values once, regardless
+of field order or whitespace. `gitOperationReceiptKey(row, line)` uses the
+trimmed input line when the parsed row cannot be canonically encoded.
+
 `phm fleet job-latency --json` and `phm pulse merge-latency --json` read
 only the local jobs ledger. Both default to `metrics/jobs.jsonl` under
 an absolute `ASHLR_RUNS_DIR`, or `~/.ashlr-runs` otherwise.
@@ -3711,11 +3729,19 @@ Other receipts for the same job and batch members' own execution
 receipts still contribute their recorded boundaries. Excluded rows do not
 count as ignored events. Merge and close verdicts across
 `outcome|state|status|phase|result|conclusion` take precedence over a publish
-claim, even when that claim is carried in an earlier field. A terminal receipt
-that names the publish event or comes from the metrics outcomes reconciler
-requires a parseable `mergedAt` or `closedAt` matching its verdict. If that
-timestamp is missing or invalid, the receipt still contributes its PR identity
-as undated evidence. A phase is
+claim, even when that claim is carried in an earlier field. The `merge` phase
+and `phm pulse merge-latency`'s `open_to_merge` phase take their merge boundary
+from the first parseable `mergedAt`, `pr_merged_at`, or `merged_at`. An explicit
+`merged` event may also supply its event timestamp, unless the receipt names the
+publish event or comes from the metrics outcomes reconciler. Every other
+status-only merge receipt, including those two, ignores a generic timestamp. A
+status-only merge receipt without a parseable merge time stays in the job count,
+increments `ignored_events`, and records no merge boundary, so a later row that
+supplies a merge time can still measure the job. A publish-named or reconciler
+receipt whose merge or close time is missing or invalid still contributes its
+PR identity as undated evidence. A close receipt that names the publish event
+or comes from the metrics outcomes reconciler requires a parseable `closedAt`.
+A phase is
 unmeasured when a recorded launch falls
 after its start and at or before its end, or when a launch has no usable
 timestamp. A launch tied with the start also makes the phase unmeasured
@@ -4999,10 +5025,12 @@ the time filters, which bound `preparedAt` where those sections bound
 section with real zeros; an unsafe or unreadable one reports
 `unavailable`, never an invented empty backlog, and `corrupt` counts
 the record-pattern files that failed the strict parse or name binding.
-`threads` lists the conversation threads whose latest message still wants
-the agent's answer — the same `state:'waiting'` threads
+`threads` lists the conversation threads whose unanswered ask or handoff
+still wants the agent's answer — the same `state:'waiting'` threads
 `agents conversations --waiting-only` computes from the one shared
-conversations projection, narrowed to waits the agent owes: `waiting.on`
+conversations projection, where a request stays open until a message from
+a different sender answers it (the requester's own later posts never do),
+narrowed to waits the agent owes: `waiting.on`
 names the agent under any of its identity labels or a
 `group:<channel>:<topic>` address of a registry channel it belongs to (the
 same membership rule the other sections apply, minus threads whose waiting
@@ -5018,8 +5046,8 @@ the true total and `truncated` definitive. The section reports
 keeps the damaged-row count — or `{status:'unavailable'}` when the bus
 store cannot be read; a missing store is a verified-empty `ok`.
 `awaiting` is the outbound mirror of `threads` over the same shared
-conversations read: every `state:'waiting'` thread whose latest message
-the agent itself sent (`isSelf` on the last message's `from`) and whose
+conversations read: every `state:'waiting'` thread whose unanswered
+request the agent itself sent and whose
 `waiting.on` does not resolve back to the agent — the agent's own asks
 and handoffs nobody has answered yet, so "is my question still
 outstanding?" needs no second `agents conversations` read. The two
@@ -6586,8 +6614,8 @@ their own job id when the row's first cell is a dispatchd-valid non-status
 id, stuck-fix
 rows by their own FIXUP-MAIN job id, stranded-work rows by their own job
 id, stranded-branches rows by their own job id, dispatch-stuck rows by
-their own job id and job-control requests by
-their own job id) for `comms
+their own job id, job-control requests by
+their own job id and leader-office assignments by their `rq`) for `comms
 inbox --job` to match against,
 absent when no job relation is provable; `busReadContains(value)` and
 `busReadContainsMatch(body, needle)` — bounded by `BUS_READ_CONTAINS_MAX` —
@@ -7148,7 +7176,7 @@ the full read the same way, and the write verbs (`claim`, `release`,
 `return`, `handoff`, `post`, `assign`) take no frame.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
-read-only probe over the twenty-seven dependencies the unified verbs touch — the
+read-only probe over the twenty-eight dependencies the unified verbs touch — the
 message store (the tolerant `inspectBusInbox` read every sibling probe
 shares — one damaged retained row is skipped and counted in `skipped`
 rather than failing the whole section `unavailable` while `deadLetters`,
@@ -7350,7 +7378,23 @@ count of record-pattern files that failed the read or validation and a
 `truncated` flag marking every count a floor when the bounded scan
 stopped early; 0 counts on a verified-missing store, null when
 uninspectable, never parent ids, task digests, write scopes, models or
-reason codes), the channel adapter
+reason codes), the stigmergy trail store (`readTrailClaims` over
+`<dir>/claims` under `trailDir()`'s `<ashlr home>/stigmergy` resolution —
+or the probe's `trail.dir` override, the same seam `work mine`'s trail
+section (`BusWorkMineOptions.trail.dir`) and the unified inbox trail
+source (`trailDir` option) resolve — the host-enrolled marker store the
+`phm trail` verbs write that a bus `root` override never relocates; the
+same bounded scan those consumers share — the private-directory gate,
+the TRAIL_MAX_CLAIMS bound and the per-marker strict validation;
+`source` plus retained `claims` — live plus expired — split into `live`
+markers still held at the probe's clock and `expired` markers whose
+lease lapsed into the stalled-work pickup set `work mine` and the inbox
+trail source list, an `unreadable` count of damaged marker files and a
+`truncated` flag marking every count a floor when the bounded scan did
+not cover the store; 0 counts on a verified-missing store, null when
+the store cannot be inspected or the clock cannot classify leases,
+never claim keys, owners, notes, worktrees, checkpoints or job ids), the
+channel adapter
 registry
 (`listChannelRegistry` over the process-local adapter table — the same
 read `agents bus channels list`, `agents bus channels test` and the
@@ -7789,6 +7833,19 @@ marketText, 'missing' when the ledger read came back null, else 'healthy'),
 `truncated` for a bounded tail and `classifiedJobs` for the folded class-map
 size. Ranked entries gain kind 'work-class'.
 
+The author dimension groups every merged PR by the gh export's recorded
+author login, lowercased. `EvalPullRequest.authorLogin` and
+`GhPullRequest.authorLogin` keep the recorded login, or null when the
+export carried no usable author. gh's `author` is a `{ login }` object or
+a bare login string; the login must match a bounded GitHub login grammar
+(optional literal `[bot]` suffix), and anything else is dropped rather
+than stored raw. `byAuthor` covers the whole cohort, like `byRepo`: the
+jobs ledger records no author, so launch/finish/publish counters stay
+zero, and merges with no usable author group under `unknown`. The login
+is never inferred from job ids, branch names or commit text. Ranked
+entries gain kind `author`. `phm fleet eval-prs-export` requests `author`
+on its scalar field set so the live export carries the login.
+
 Each `ci` bucket (`clean`, `failedChecks`, `jobFinishFailed`) retains its total
 `merged` count and exposes `resolved`, the number of stable or adverse
 post-merge outcomes. `adverseRate` is `adverse / resolved`. Rates with zero
@@ -7833,7 +7890,12 @@ both fields null. Queue counts use independent dispatcher evidence.
 
 ## Fleet lane slot observations
 
-`buildFleetLiveSnapshot()` returns `laneSlotsObserved` alongside `snapshot`.
-It is true when the projected lane slots come from a standing tick at most
-ten minutes old and at or before snapshot time. Consumers reporting measured
-capacity use this flag even when the snapshot provides a fleet-state reason.
+`buildFleetLiveSnapshot()` returns `laneSlotsObserved` alongside `snapshot`,
+and `snapshot.laneSlotsObserved` carries the same flag so it survives the
+fleet replica. It is true when the projected lane slots come from a standing
+tick at most ten minutes old and at or before snapshot time. Consumers
+reporting measured capacity use this flag even when the snapshot provides a
+fleet-state reason. `readFleetLiveReplica()` reports `slots: null` on every
+lane when the leader's flag is false, so a worker never reads the leader's
+placeholder zero as an observed count; the field is absent on replicas
+served by older builds and readers treat it as unknown.

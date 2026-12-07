@@ -1,0 +1,202 @@
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, appendFileSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cmdRoute } from '../src/cli/route.js';
+import type { RouterOutcome } from '../src/core/router/outcomes.js';
+import {
+  buildShadowRouteRequestRow, parseShadowRouteRequestRow, recordShadowRouteRequest,
+  SHADOW_REQUEST_SCHEMA, SHADOW_REQUESTS_LEDGER_RELATIVE,
+} from '../src/core/router/shadow-policy.js';
+import {
+  syncRouteShadowEvaluations, SHADOW_EVAL_STATE_RELATIVE, SHADOW_EVAL_STATE_SCHEMA,
+  type ShadowEvalSyncDeps,
+} from '../src/core/router/shadow-request-sync.js';
+import type { RouteSources } from '../src/core/routing/decision-candidates.js';
+import type { RouteRequest } from '../src/core/routing/decision-schema.js';
+
+let root: string;
+let runs: string;
+let logged: string[];
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'route-shadow-sync-'));
+  runs = join(root, 'runs');
+  mkdirSync(join(runs, 'queue'), { recursive: true });
+  mkdirSync(join(runs, 'metrics'), { recursive: true });
+  vi.stubEnv('HOME', join(root, 'home'));
+  vi.stubEnv('ASHLR_HOME', join(root, 'ashlr'));
+  vi.stubEnv('ASHLR_RUNS_DIR', runs);
+  vi.stubEnv('PHANTOM_ROUTE_DISABLE_MODELS', '1');
+  logged = [];
+  vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => { logged.push(a.map(String).join(' ')); });
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  rmSync(root, { recursive: true, force: true });
+});
+
+const mkRequest = (over: Partial<RouteRequest> = {}): RouteRequest => ({
+  job: 'RQ-SHADOW-1', task_class: 'bug-fix', repo: 'phantom', tier_hint: 'work',
+  lane_candidates: ['alpha', 'beta'],
+  quota_state: { alpha: 'available', beta: 'available' },
+  machine_state: { admit: true, running_by_lane: { alpha: 0, beta: 0 } },
+  ...over,
+});
+
+const mkSources = (): RouteSources => ({
+  models: { alpha: 'gpt-6.1-sol', beta: 'gpt-6.1-sol' },
+  slots: { alpha: { target: 2, hard_cap: 2 }, beta: { target: 2, hard_cap: 2 } },
+  admission: { admit: true },
+});
+
+const mkOutcome = (job_id: string, lane: string, merged: boolean | null): RouterOutcome => ({
+  job_id, lane, repo: 'phantom', work_class: 'standard', merged, reverted: false,
+} as RouterOutcome);
+
+const requestRows = (): string[] =>
+  readFileSync(join(runs, SHADOW_REQUESTS_LEDGER_RELATIVE), 'utf8').split('\n').filter(Boolean);
+const shadowRows = (): string[] =>
+  readFileSync(join(runs, 'metrics/route.shadow.jsonl'), 'utf8').split('\n').filter(Boolean);
+
+const deps = (over: Partial<ShadowEvalSyncDeps> = {}): ShadowEvalSyncDeps => ({
+  sources: async () => mkSources(),
+  outcomes: async () => [
+    mkOutcome('j1', 'alpha', false), mkOutcome('j2', 'alpha', false), mkOutcome('j3', 'alpha', true),
+    mkOutcome('j4', 'beta', true), mkOutcome('j5', 'beta', true), mkOutcome('j6', 'beta', true),
+  ],
+  quality: async () => [],
+  ...over,
+});
+
+describe('request row capture contract', () => {
+  it('round-trips a built row and rejects malformed lines', async () => {
+    const decision = { lane: 'alpha', model: 'gpt-6.1-sol', reason_codes: ['cheapest'], path: 'x' };
+    const row = buildShadowRouteRequestRow(mkRequest(), decision, 1_700_000_000_000);
+    expect(row).toMatchObject({
+      schema: SHADOW_REQUEST_SCHEMA, at: '2023-11-14T22:13:20.000Z',
+      live: { lane: 'alpha', model: 'gpt-6.1-sol', reason_codes: ['cheapest'] },
+    });
+    // A decision without a lane field records live:null, never a guessed pick.
+    expect(buildShadowRouteRequestRow(mkRequest(), { pairing: true }).live).toBeNull();
+
+    await recordShadowRouteRequest(runs, row);
+    const parsed = parseShadowRouteRequestRow(JSON.parse(requestRows()[0]!));
+    expect(parsed).toMatchObject({ schema: SHADOW_REQUEST_SCHEMA, live: { lane: 'alpha' } });
+    expect(parsed?.request.lane_candidates).toEqual(['alpha', 'beta']);
+
+    expect(parseShadowRouteRequestRow(null)).toBeNull();
+    expect(parseShadowRouteRequestRow({ schema: 'other' })).toBeNull();
+    expect(parseShadowRouteRequestRow({ schema: SHADOW_REQUEST_SCHEMA, at: 'x', request: { bogus: true } })).toBeNull();
+    expect(parseShadowRouteRequestRow({
+      schema: SHADOW_REQUEST_SCHEMA, at: 'x', request: mkRequest(), live: { lane: 42 },
+    })).toBeNull();
+  });
+});
+
+describe('syncRouteShadowEvaluations', () => {
+  it('reports missing and unreadable journals without writing', async () => {
+    const missing = await syncRouteShadowEvaluations({ runsDir: runs, deps: deps() });
+    expect(missing).toMatchObject({ state: 'missing', requests_seen: 0, evaluated: 0 });
+
+    rmSync(join(runs, 'metrics'), { recursive: true, force: true });
+    mkdirSync(join(runs, 'metrics'), { recursive: true });
+    const outside = join(root, 'outside.jsonl');
+    writeFileSync(outside, '{}\n');
+    symlinkSync(outside, join(runs, SHADOW_REQUESTS_LEDGER_RELATIVE));
+    const linked = await syncRouteShadowEvaluations({ runsDir: runs, deps: deps() });
+    expect(linked.state).toBe('unreadable');
+    rmSync(join(runs, SHADOW_REQUESTS_LEDGER_RELATIVE));
+  });
+
+  it('evaluates recorded requests into route.shadow.v1 rows using the recorded live pick', async () => {
+    await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-LIVE-1' }), { lane: 'alpha', model: 'm', reason_codes: ['x'] }, 1));
+    const result = await syncRouteShadowEvaluations({ runsDir: runs, deps: deps() });
+    expect(result).toMatchObject({ state: 'read', requests_seen: 1, invalid_rows: 0, evaluated: 1, failed: 0, deferred_rows: 0 });
+
+    const rows = shadowRows().map(l => JSON.parse(l));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      schema: 'route.shadow.v1', advisory: true, dispatched: false,
+      job: 'RQ-LIVE-1', repo: 'phantom', live_lane: 'alpha', shadow_lane: 'beta',
+      disagreed: true, support_status: 'supported', work_class: 'standard',
+    });
+    // Watermark persisted past the one row.
+    const state = JSON.parse(readFileSync(join(runs, SHADOW_EVAL_STATE_RELATIVE), 'utf8'));
+    expect(state).toMatchObject({ schema: SHADOW_EVAL_STATE_SCHEMA, offset: requestRows()[0]!.length + 1 });
+
+    // Second run sees nothing new.
+    const again = await syncRouteShadowEvaluations({ runsDir: runs, deps: deps() });
+    expect(again).toMatchObject({ requests_seen: 0, evaluated: 0 });
+    expect(shadowRows()).toHaveLength(1);
+  });
+
+  it('skips malformed lines, honors the per-run cap, and defers the rest', async () => {
+    appendFileSync(join(runs, SHADOW_REQUESTS_LEDGER_RELATIVE), 'not json\n');
+    await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-A' }), { lane: 'alpha' }, 1));
+    await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-B' }), { lane: 'alpha' }, 2));
+
+    const first = await syncRouteShadowEvaluations({ runsDir: runs, maxEvals: 1, deps: deps() });
+    expect(first).toMatchObject({ requests_seen: 3, invalid_rows: 1, evaluated: 1, deferred_rows: 1 });
+    expect(shadowRows()).toHaveLength(1);
+
+    const second = await syncRouteShadowEvaluations({ runsDir: runs, maxEvals: 1, deps: deps() });
+    expect(second).toMatchObject({ requests_seen: 1, evaluated: 1, deferred_rows: 0 });
+    expect(shadowRows()).toHaveLength(2);
+    expect(shadowRows().map(l => JSON.parse(l).job)).toEqual(['RQ-A', 'RQ-B']);
+  });
+
+  it('defers valid rows when evidence reads fail and retries next run', async () => {
+    await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-DEFER' }), { lane: 'alpha' }, 1));
+    const failing = deps({ outcomes: async () => { throw new Error('ledger down'); } });
+    const deferred = await syncRouteShadowEvaluations({ runsDir: runs, deps: failing });
+    expect(deferred).toMatchObject({ state: 'deferred', evaluated: 0, deferred_rows: 1 });
+    expect(() => readFileSync(join(runs, 'metrics/route.shadow.jsonl'), 'utf8')).toThrow();
+
+    const recovered = await syncRouteShadowEvaluations({ runsDir: runs, deps: deps() });
+    expect(recovered).toMatchObject({ evaluated: 1, deferred_rows: 0 });
+    expect(shadowRows()).toHaveLength(1);
+  });
+
+  it('counts evaluation failures without stalling the journal', async () => {
+    await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-OK' }), { lane: 'alpha' }, 1));
+    const boom = deps({
+      evaluate: () => { throw new Error('eval boom'); },
+      record: async () => { throw new Error('never reached'); },
+    });
+    const result = await syncRouteShadowEvaluations({ runsDir: runs, deps: boom });
+    expect(result).toMatchObject({ evaluated: 0, failed: 1, deferred_rows: 0 });
+    // The failed row still advanced the watermark — poison cannot stall.
+    const state = JSON.parse(readFileSync(join(runs, SHADOW_EVAL_STATE_RELATIVE), 'utf8'));
+    expect(state.offset).toBeGreaterThan(0);
+  });
+});
+
+describe('phm route decide capture', () => {
+  it('appends a shadow-request row after answering, and the env flag opts out', async () => {
+    writeFileSync(join(runs, 'models.json'), JSON.stringify({ alpha: 'gpt-6.1-sol', beta: 'gpt-6.1-sol' }));
+    writeFileSync(join(runs, 'queue/slots.json'), JSON.stringify({ alpha: { target: 2, hard_cap: 2 }, beta: { target: 2, hard_cap: 2 } }));
+    writeFileSync(join(runs, 'queue/admission.json'), '{"admit":true}');
+    const reqPath = join(root, 'req.json');
+    writeFileSync(reqPath, JSON.stringify(mkRequest({ job: 'RQ-DECIDE-1' })));
+
+    expect(await cmdRoute(['decide', '--input', reqPath, '--root', runs, '--json'])).toBe(0);
+    const decision = JSON.parse(logged.at(-1)!);
+    expect(decision.lane).toBeTruthy();
+
+    const rows = requestRows().map(l => JSON.parse(l));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      schema: SHADOW_REQUEST_SCHEMA,
+      request: { job: 'RQ-DECIDE-1', repo: 'phantom' },
+      live: { lane: decision.lane },
+    });
+
+    vi.stubEnv('ASHLR_ROUTE_SHADOW_RECORD', '0');
+    expect(await cmdRoute(['decide', '--input', reqPath, '--root', runs, '--json'])).toBe(0);
+    expect(requestRows()).toHaveLength(1);
+  });
+});

@@ -13,9 +13,17 @@
  * live), the installed version from app-update-status.ts, the post from
  * vision/leader-thread.ts `postLeaderMessage`, and the lock from
  * local-store-lock.ts. No new network code and no new channel sender.
+ *
+ * Every pass also appends one bounded row to
+ * `<stateDir>/release-announce.jsonl` (outcome, stage, the release
+ * observation, installed version, post count — never message text). The
+ * milestone journal below records why a release stayed dark; this pass
+ * journal is the only durable trace of a throw, a lock refusal, or a read
+ * that returned no release at all.
  */
 import { appendFileSync, closeSync, constants, openSync } from 'node:fs';
 import { join } from 'node:path';
+import { scrubSecrets } from '../util/scrub.js';
 import { fetchLatestRelease, observeMilestones, readPublicReleaseFeed, type MilestoneObservation, type MilestoneReader, type ReleaseRunner } from './release-live-notice.js';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from './local-store-lock.js';
 import { ensurePrivateDirectory, readPrivateFileCapped, readPrivateFileTailCapped, writePrivateFileAtomic } from '../verse/preferences.js';
@@ -121,7 +129,7 @@ export async function readLiveRelease(
 }
 
 // ---------------------------------------------------------------------------
-// Observation journal — the only durable record of release→feed liveness.
+// Observation journal — durable record of release→feed liveness.
 //
 // The announce pass is the fleet's only scheduled reader of the release
 // milestones (published assets uploaded, public updater feed serving the
@@ -131,7 +139,8 @@ export async function readLiveRelease(
 // a fold could count. appendReleaseLiveObservation writes one bounded row
 // per announce read to <stateDir>/release-live-observations.jsonl so
 // src/core/improve/release-live-backlog.ts can fold a feed or publication
-// that stays dark across days into work.
+// that stays dark across days into work. A null release writes nothing
+// here; pass throws and lock refusals are the separate pass journal.
 //
 // Rows carry ids, timestamps, closed status vocabularies and the
 // milestones' own reason strings — never message text, tokens or feed
@@ -234,28 +243,140 @@ export interface ReleaseAnnounceDeps {
 }
 export interface ReleaseAnnounceResult { posted: string[]; skipped: 'locked' | null }
 
-export async function runReleaseAnnouncement(deps: ReleaseAnnounceDeps): Promise<ReleaseAnnounceResult> {
-  // Network reads stay outside the lock; the lock only guards the sync section.
-  const release = await deps.readRelease();
-  let installed: string | null = null;
-  try { installed = deps.readInstalled(); } catch { installed = null; }
-  ensurePrivateDirectory(deps.stateDir);
-  const path = join(deps.stateDir, 'release-announce.json');
-  const lock = acquireLocalStoreLockWithOutcome(`${path}.lock`);
-  if (lock.state !== 'acquired') return { posted: [], skipped: 'locked' };
-  const posted: string[] = [];
+// ---------------------------------------------------------------------------
+// Pass journal — one bounded row per runReleaseAnnouncement invocation.
+//
+// release-live-observations.jsonl records milestone verdicts for a release
+// that was actually read. It does not record a pass that threw, a state
+// lock that refused the pass, or a read that returned no release (that
+// writer returns false for a null release). This journal does. Rows hold
+// versions, booleans, counts and timestamps only — never message text.
+// Appends are best-effort: a journal failure never fails the announcement.
+// ---------------------------------------------------------------------------
+
+/** ~2 weeks of 5-minute leader ticks; compaction keeps the newest whole rows inside half of it. */
+export const RELEASE_ANNOUNCE_JOURNAL_MAX_BYTES = 1024 * 1024;
+export const RELEASE_ANNOUNCE_JOURNAL_FILE = 'release-announce.jsonl';
+
+export type AnnounceJournalStage = 'read' | 'lock' | 'post' | 'write';
+export interface AnnounceJournalRow {
+  v: 1;
+  at: string;
+  outcome: 'ok' | 'locked' | 'error';
+  /** Coarse pass stage an 'error' row died in; 'ok' rows record 'write' (the sync section finished). */
+  stage: AnnounceJournalStage;
+  /** The release observation; absent when readRelease never returned (error rows only). */
+  release?: { version: string; live: boolean; detail: string | null } | null;
+  /** Installed bundle version; absent until readInstalled ran. */
+  installed?: string | null;
+  /** Post-pass state, 'ok' rows only. */
+  announced?: string | null;
+  installedAnnounced?: string | null;
+  /** Messages actually posted this pass ('ok' rows only). */
+  posted?: number;
+}
+
+/** The pass journal inside an announce state dir (the Leader root in production). */
+export function releaseAnnounceJournalPath(stateDir: string): string {
+  return join(stateDir, RELEASE_ANNOUNCE_JOURNAL_FILE);
+}
+
+/** Journal strings are untrusted; flatten, scrub and cap before they are stored. */
+function journalScalar(value: string | null, max: number): string | null {
+  if (value === null) return null;
+  const cleaned = scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
+  return cleaned === '' ? null : cleaned;
+}
+
+/** Shape one ObservedRelease for the journal. Milestone reasons stay on the observation journal. */
+function announceReleaseFact(release: ObservedRelease): NonNullable<AnnounceJournalRow['release']> {
+  return {
+    version: journalScalar(release.version, 64) ?? '',
+    live: release.live === true,
+    detail: null,
+  };
+}
+
+/** Bounded, private, never-throwing append; whole-row tail compaction on overflow. */
+function recordAnnounceJournal(stateDir: string, row: AnnounceJournalRow): void {
   try {
-    let state: ReleaseAnnounceState;
-    try { state = parseReleaseAnnounceState(readPrivateFileCapped(path, STATE_MAX_BYTES)?.text ?? null); }
-    catch { state = { ...EMPTY }; }
-    const plan = planReleaseAnnouncement(state, release, installed);
-    // A failed post leaves the state unadvanced, so the next tick retries it.
-    for (const message of plan.messages) { deps.post(message); posted.push(message); }
-    if (JSON.stringify(plan.state) !== JSON.stringify(state)) {
-      writePrivateFileAtomic(path, `${JSON.stringify(plan.state)}\n`);
+    ensurePrivateDirectory(stateDir);
+    const path = releaseAnnounceJournalPath(stateDir);
+    const line = `${JSON.stringify(row)}\n`;
+    const lineBytes = Buffer.byteLength(line);
+    const tail = readPrivateFileTailCapped(path, RELEASE_ANNOUNCE_JOURNAL_MAX_BYTES);
+    const size = tail?.bytes ?? 0;
+    if (tail !== null && size + lineBytes > RELEASE_ANNOUNCE_JOURNAL_MAX_BYTES) {
+      const lines = tail.text.split('\n').filter(entry => entry.trim() !== '');
+      // A tail cut mid-line is not a row. Drop it before keeping whole records.
+      if (tail.truncated && lines.length > 0) lines.shift();
+      const kept: string[] = [];
+      let bytes = 0;
+      const budget = Math.floor(RELEASE_ANNOUNCE_JOURNAL_MAX_BYTES / 2);
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const cost = Buffer.byteLength(lines[i]!) + 1;
+        if (bytes + cost > budget) break;
+        kept.unshift(lines[i]!);
+        bytes += cost;
+      }
+      writePrivateFileAtomic(path, kept.length === 0 ? '' : `${kept.join('\n')}\n`);
     }
-  } finally { releaseLocalStoreLock(lock.lock); }
-  return { posted, skipped: null };
+    const fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+    try { appendFileSync(fd, line); } finally { closeSync(fd); }
+  } catch { /* evidence is best-effort; the announcement never depends on it */ }
+}
+
+export async function runReleaseAnnouncement(deps: ReleaseAnnounceDeps): Promise<ReleaseAnnounceResult> {
+  const journal = (row: Omit<AnnounceJournalRow, 'v' | 'at'>): void => {
+    try {
+      recordAnnounceJournal(deps.stateDir, { v: 1, at: new Date().toISOString(), ...row });
+    } catch { /* evidence is best-effort; even a bad clock cannot fail the pass */ }
+  };
+  let stage: AnnounceJournalStage = 'read';
+  // undefined until the read returns: an error row must not confuse
+  // "readRelease threw" with "readRelease observed nothing" (release: null).
+  let release: ObservedRelease | null | undefined;
+  let installed: string | null | undefined;
+  const known = (): Pick<AnnounceJournalRow, 'release' | 'installed'> => ({
+    ...(release === undefined ? {} : { release: release === null ? null : announceReleaseFact(release) }),
+    ...(installed === undefined ? {} : { installed: journalScalar(installed, 64) }),
+  });
+  try {
+    // Network reads stay outside the lock; the lock only guards the sync section.
+    release = await deps.readRelease();
+    try { installed = deps.readInstalled(); } catch { installed = null; }
+    ensurePrivateDirectory(deps.stateDir);
+    const path = join(deps.stateDir, 'release-announce.json');
+    stage = 'lock';
+    const lock = acquireLocalStoreLockWithOutcome(`${path}.lock`);
+    if (lock.state !== 'acquired') {
+      journal({ outcome: 'locked', stage, ...known() });
+      return { posted: [], skipped: 'locked' };
+    }
+    const posted: string[] = [];
+    try {
+      let state: ReleaseAnnounceState;
+      try { state = parseReleaseAnnounceState(readPrivateFileCapped(path, STATE_MAX_BYTES)?.text ?? null); }
+      catch { state = { ...EMPTY }; }
+      stage = 'post';
+      const plan = planReleaseAnnouncement(state, release, installed);
+      // A failed post leaves the state unadvanced, so the next tick retries it.
+      for (const message of plan.messages) { deps.post(message); posted.push(message); }
+      stage = 'write';
+      if (JSON.stringify(plan.state) !== JSON.stringify(state)) {
+        writePrivateFileAtomic(path, `${JSON.stringify(plan.state)}\n`);
+      }
+      journal({
+        outcome: 'ok', stage, ...known(),
+        announced: plan.state.announced, installedAnnounced: plan.state.installedAnnounced,
+        posted: posted.length,
+      });
+      return { posted, skipped: null };
+    } finally { releaseLocalStoreLock(lock.lock); }
+  } catch (error) {
+    journal({ outcome: 'error', stage, ...known() });
+    throw error;
+  }
 }
 
 /** Production wiring: the owner thread post, the installed bundle, the Leader state dir. */

@@ -2640,6 +2640,156 @@ the block covers the whole retained window, not just the
 `--limit` page, renders one `exit_class=` text line per
 cell before the outcome rows, and stays empty when no
 retained outcome recorded an exit status.
+The report's `merge_queue_reasons` block is the same rollup for the
+merge queue's recorded per-PR blocker reasons:
+`foldMergeQueueReasonOutcomes`
+(`src/core/router/merge-queue-reason-outcomes.ts`) tallies every
+retained-window outcome per distinct reason its standing PR's
+`merge_queue.blocked_reasons` carries — the merge-events ledger's
+closed `required_checks`/`review`/`conflict`/`queue`/`other`
+vocabulary, joined through the job's unambiguous canonical PR claim —
+reporting jobs, resolved, held and reverted merges, the held-merge
+rate, CI first-pass rate, mean `cost_usd` and mean `wall_s` figures,
+the recorded empty-finish verdict and the count of blocked jobs whose
+queue record also counted a conflict, a failed check observation, a
+merge-retry request or a recut request, each rate over its own stated
+denominator. An outcome joins a cell for each distinct reason its
+record carries — a PR routinely recorded several blockers across its
+queue lifetime, so cells overlap by design — while outcomes with no
+merge-events evidence or no recorded `blocked` row join no cell: the
+untallied remainder is the no-recorded-block cohort, never guessed
+onto a reason. This is the queue-friction verdict no other surface
+shows: the per-job `merge_queue=` label answers one job at a time,
+the weight fold's per-group `merge_queue_blocked_reasons` diagnostic
+counts blocks without joining that group's outcomes, and the
+merge-wait/merge-latency readers score queue delay without splitting
+it by recorded cause — so which recorded merge-queue blockers precede
+held merges and first-pass CI, which precede work that never resolves
+or still finishes empty, and whether blocked PRs carried other queue
+friction were unanswerable until now. The blocker describes the PR's
+whole retained queue record, not necessarily the attempt that
+produced the outcome, and a blocked PR that later merged still
+tallies — `merge_rate` is the blocked cohort's realized yield,
+correlation never a causal claim about which block cost the latency.
+Cells sort by jobs descending then reason and cap at 16; the block
+covers the whole retained window, not just the `--limit` page, and
+stays empty when no retained outcome's standing PR recorded a
+merge-queue block — including when the merge-events ledger was not
+read, which leaves every `merge_queue` null
+(`merge_events_state` reports the coverage).
+The report's `usage_gaps` block is the same rollup for the finish
+row's recorded usage-capture gap: `foldUsageGapOutcomes`
+(`src/core/router/usage-gap-outcomes.ts`) tallies every
+retained-window outcome per recorded `usage_missing` label — an
+outcome joins a cell when `usage_missing` is non-null — reporting
+jobs, `usage_known` (the count still carrying recorded usage
+evidence beside the standing label — `tokens_total` or `acus`
+non-null, which a recovered capture or a lane billing ACUs without
+token totals both produce), resolved, held and reverted merges, the
+held-merge rate, CI first-pass rate, mean `cost_usd` and mean
+`wall_s` figures and the recorded empty-finish verdict, each rate
+over its own stated denominator. The label is dispatchd's
+`job_usage()` vocabulary verbatim — `devin-session-db-missing`,
+`devin-session-db-unreadable`, `devin-no-session-for-worktree`,
+`devin-usage-incomplete`, `devin-usage-not-reported`,
+`claude-usage-incomplete`, `claude-result-not-in-log`,
+`tokens-line-not-in-log` — kept in the same bounded identifier-label
+shape `failure_class` keeps, so a producer's own bounded drift joins
+as its own visible cell rather than being dropped. The fold's
+newest-recognized-label rule keeps a standing gap even when a later
+finish captured usage (the explicit null never overwrites), so the
+cell key marks a gap episode, not the job's final capture state —
+`merge_rate` and the other figures carry that gap-episode cohort's
+realized outcome. This is the capture-gap calibration verdict no
+other surface shows: the per-job `usage_missing` field is JSON-only
+(the text line never printed it), the weight fold tallies usage
+coverage as counts inside its weight evidence, and the usage-gap
+improvement backlog turns recurring labels into queue items over a
+7-day window with lane/repo attribution but no outcome join — so
+which recorded capture gaps precede held merges and first-pass CI
+at what cost and wall, which precede work that never resolves or
+still finishes empty, and whether a gap marks a pure metrics blind
+spot (the work itself healthy) or a symptom of runs that were
+already failing were unanswerable until now. Cells sort by jobs
+descending then reason and cap at 32; the block covers the whole
+retained window, not just the `--limit` page, and stays empty when
+no retained outcome carried a recorded `usage_missing` label.
+The report's `usage_provenance` block is the same rollup for the
+finish row's recorded usage provenance labels:
+`foldUsageProvenanceOutcomes`
+(`src/core/router/usage-provenance-outcomes.ts`) tallies every
+retained-window outcome per recorded (kind, label) — an outcome
+joins a `source` cell when `usage_source` is non-null and a
+`missing` cell when `usage_missing` is non-null, both when it
+carries both — reporting jobs, the `tokens_known` capture-success
+count of members with a recorded `tokens_total`, resolved, held
+and reverted merges, the held-merge rate, CI first-pass rate,
+mean `cost_usd` and mean `wall_s` figures and the recorded
+empty-finish verdict, each over its own stated denominator. The
+labels are dispatchd's own `job_usage()` provenance: `usage_source`
+names the measurement path that supplied the usage block
+(`devin-sessions-db`, `claude-result-json`, `tokens-line`) and
+`usage_missing` names why the token total stayed unknowable —
+the devin-*, claude-* and tokens-line- capture-gap vocabulary
+(contrib/mac/dispatchd.py) — and the two are independent evidence,
+not a partition: the Devin lane records `devin-sessions-db` source
+and `devin-usage-incomplete` missing on the same finish when its
+sessions.db answered with billed ACUs but a response lacked token
+metrics. Until now the pair reached only the weight fold's
+`usage_missing`/`usage_sources` top-label diagnostics — raw label
+counts joined to no outcome evidence — the token-mix and cost
+blocks' measured figures, which never name which path produced
+them or which gap left a job unmeasured, and nowhere on the
+per-job line, so which recorded provenance labels precede held
+merges and first-pass CI, which precede work that never resolves
+or still finishes empty, and whether a `missing` cohort still
+recorded a token total through another attempt or the Devin
+lane's tokens-line fallback had no aggregate answer. The labels
+are attempt evidence — they stay recorded after a later attempt
+measures usage or merges — so `merge_rate` is the recorded-
+provenance cohort's realized yield, correlation never a causal
+claim; the untallied remainder is the no-recorded-provenance
+cohort — pre-field rows and evidence that aged out of the tail —
+never guessed onto a path or a gap. Cells sort by jobs descending,
+then kind (`missing` before `source`), then label, and cap at
+`USAGE_PROVENANCE_OUTCOMES_MAX_CELLS` (24); the block covers the
+whole retained window, not just the `--limit` page, renders one
+`kind=`/`label=` text line per cell before the outcome rows, and
+stays empty when no retained outcome carried a recorded usage
+provenance label.
+The report's `empty_verdicts` block is the same rollup for the
+fleet's recorded finish productivity verdict:
+`foldEmptyVerdicts`
+(`src/core/router/empty-verdict-outcomes.ts`) tallies every
+retained-window outcome per recorded `empty` — the finish row's
+boolean (`true` when the finished worktree held no publishable
+diff, `false` when it held one; dispatchd's job_diff_metrics
+writes it on finish metric rows and the outcome fold keeps the
+newest explicit boolean) — reporting jobs, resolved, held and
+reverted merges, the held-merge rate, CI first-pass rate, mean
+`cost_usd`, mean `wall_s` and the recorded diff-size means
+(`diff_files`/`diff_lines`, each over its own known subset),
+each figure over its own stated denominator. Until now the
+verdict reached only the per-job `empty=` label, every
+per-group tally's `empty_known`/`empty_rate` figure — each
+cell answers "of THIS group's jobs, how many finished empty"
+inside its own cohort — the `empty_classes`/`empty_tags` cause
+folds, which split only the empty side by recorded cause, and
+`phm fleet empties`, which groups the same empty side for a
+bounded window: the cohort-level question the verdict exists
+for — of the jobs whose finish recorded a diff versus those
+whose finish recorded none, what did each cohort realize — had
+no aggregate answer. Merge and outcome evidence lands
+independently of the finish verdict, so a cell's `merge_rate`
+is the recorded cohort's realized yield, correlation never a
+causal claim; an outcome whose finish rows never recorded
+`empty` joins no cell — missing evidence is not a third
+verdict. Cells sort by jobs descending then verdict and cap at
+`EMPTY_VERDICT_OUTCOMES_MAX_CELLS` (8); the block covers the
+whole retained window, not just the `--limit` page, renders
+one `empty_verdict=` text line per cell before the outcome
+rows, and stays empty when no retained outcome recorded the
+finish verdict.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
@@ -3966,7 +4116,34 @@ cell). Batch members share one session and end through the member
 group's held-merge rate built partly on batched work reads
 differently than one built on solo dispatches — the batched share
 and session-size dose behind the merge figure, advisory context
-like every other evidence field, never the weight. The weight
+like every other evidence field, never the weight. The same evidence
+block also tallies the market's recorded lane view —
+`market_view_known` counts the known-cohort outcomes whose newest
+`route_decision` recorded a `ranking_inputs` entry for the lane that
+ran (the `lane_view()` snapshot `choose()` sorted the eligible lanes
+on at decision time) and `market_view` breaks the recorded views
+down per signal — `utilization`/`empty_rate`/`yield_rate`/`latency_s`
+each with its own coverage count and mean over the views that
+recorded the figure, plus the `posture`/`cost_class` label tallies
+(most jobs first) — so a group's held-merge rate resting on lanes
+the market itself read as saturated, slow or costly shows the
+decision-time market reading behind it, advisory context like every
+other evidence field, never the weight. The weight
+like every other evidence field, never the weight. The same
+evidence block also tallies the dispatch-stamped experiment labels —
+`experiment_arms_known` counts the known-cohort outcomes carrying a
+recorded `ab` or `arm` (the router-queue line's `ab=`/`arm=`
+attributes, the TERRA-AB-1 experiment vocabulary dispatchd's
+metric() stamps on every jobs.jsonl row and the outcome fold joins
+newest-recognized-wins in the bounded job-tag shape) and
+`experiment_arms` breaks the count down by recorded `(ab, arm)`
+pair, most jobs first — the same honest key `foldExperimentArms`
+uses, so an arm recorded without its experiment tag (or vice versa)
+keeps its own cell with the missing half null. A group's
+held-merge rate pooling an experiment's control and treatment arms
+reads differently than a single-arm cohort — the arm composition
+behind the merge figure, advisory context like every other evidence
+field, never the weight. The weight
 math
 still moves on
 held-merge rate alone; the evidence is context for whoever applies a
@@ -3975,6 +4152,27 @@ for signals with coverage. The report is advisory-only: it writes nothing, never
 touches `weights.json`, and changes no live routing, rank or admission. A
 missing or unreadable ledger reports `status: "unavailable"` with null
 counts rather than an empty success.
+
+The proposals' counterfactual check is also recorded automatically. On the
+daemon's self-improvement cadence a `weight-replay-sync` off-tick job
+(`src/core/router/weight-replay-sync.ts`, documented in
+[daemon-tick-phases](daemon-tick-phases.md)) folds the same bounded outcome
+projection `phm eval dataset` uses into a router-eval.v1 dataset, replays
+both the learned weight table these proposals imply and the `logged`
+baseline policy through the eval harness, and appends one
+`router.weight-replay.v1` row to `<runs>/metrics/router-weight-replay.jsonl`.
+Each row records the dataset fold (job count, outcome mix, content sha),
+the proposal summary and weight table actually replayed, per-source ledger
+read states, both policies' merge-rate/cost/wall-time metric reports with
+intervals, and an `evidence_sha` content hash — deduplicated so an
+unchanged evidence window appends nothing. The verdict is in-sample
+evidence: the weights were computed from the same window they are scored
+on, an upper bound on fit rather than held-out proof, and changed
+decisions replay `unobserved` because live folds carry no counterfactual
+arms. `phm fleet router-weights` surfaces the newest row as
+`latest_replay` in `--json` (with `replay_state` reporting the journal
+read) and as a `replay …` line in text, so the recorded verdict sits
+beside the proposals it evaluates.
 
 ## Revert outcome scan
 
@@ -4044,3 +4242,20 @@ unsupported rows counted separately) are reported alongside a
 `promotion_gate` requiring prospective
 matched evidence before any live routing change. When `metrics/route.shadow.jsonl`
 exists, `phm route explain --json` exposes the same report as `shadow_comparison`.
+
+The journal does not depend on the manual verb alone. `phm route decide` —
+the call dispatchd's per-tick `observe_typed_route` samples on the first
+ready queue row — appends each request together with the live pick it
+returned as a `route.shadow-request.v1` row to
+`metrics/route.shadow-requests.jsonl` (`ASHLR_ROUTE_SHADOW_RECORD=0` opts
+out; the append is advisory and can never change the decision). On the
+daemon's self-improvement cadence the `route-shadow-eval-sync` off-tick job
+(`syncRouteShadowEvaluations` in `src/core/router/shadow-request-sync.ts`)
+replays the rows past its `metrics/route.shadow-eval.json` byte-offset
+watermark through `evaluateShadowPolicy` on fresh route sources, router
+outcomes and controller-quality receipts, and appends the same
+`route.shadow.v1` records — capped per run, abortable, and deferred rather
+than guessed when the evidence reads fail. The recorded live lane is passed
+through as `live_lane`, so `live` in each record is what production
+actually chose while candidate ranking and outcome support reflect
+evaluation-time evidence.

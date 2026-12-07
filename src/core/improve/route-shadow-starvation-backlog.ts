@@ -2,14 +2,20 @@
  * Route shadow-policy journal evidence starvation → self-improvement
  * backlog item.
  *
- * `phm route shadow eval --record` (src/cli/route.ts) is the ONLY writer
- * of <runsDir>/metrics/route.shadow.jsonl: one advisory route.shadow.v1
+ * `phm route shadow eval --record` (src/cli/route.ts) and the daemon's
+ * route-shadow-eval-sync off-tick job both write
+ * <runsDir>/metrics/route.shadow.jsonl: one advisory route.shadow.v1
  * record per evaluation through recordShadowPolicyDecision
  * (src/core/router/shadow-policy.ts) carrying the request's
  * repo/task_class/work_class/tier_hint, the eligible lane set, the live router's
  * pick, the class-failure-avoidance policy's pick, the support verdict
  * and the per-lane outcome stats it ranked on — always
- * dispatched:false, never touching live routing. The journal exists to
+ * dispatched:false, never touching live routing. The sync consumes
+ * metrics/route.shadow-requests.jsonl — the route.shadow-request.v1
+ * rows `phm route decide` appends per call, which is the verb
+ * dispatchd's per-tick observe_typed_route samples on the first ready
+ * queue row — so real traffic now feeds the journal without anyone
+ * running the eval by hand. The journal exists to
  * accumulate the prospective matched evidence buildShadowPolicyReport's
  * promotion_gate requires before any live routing change
  * (requires_prospective_matched_evidence: true, automatic_escalation:
@@ -19,8 +25,11 @@
  * per-tick observe_typed_route appends route.explain.v1 rows to
  * metrics/route.explain.jsonl whenever a ready queue row exists, and the
  * daemon's beside-dispatch shadows fill ~/.ashlr/routing/decisions.jsonl.
- * route.shadow.jsonl has none — the eval only lands when someone runs
- * the CLI by hand AND remembers --record. shadow-route-backlog folds
+ * route.shadow.jsonl gained its automatic producer with the
+ * request-capture/sync pair — but the chain has three links that can
+ * each starve it: `route decide` must be sampled (typed routing
+ * active), the request journal must accumulate rows, and the daemon's
+ * selfImprove cadence must run the sync. shadow-route-backlog folds
  * the journal's recurring adverse divergence, but divergence needs
  * records first: a journal that starves yields no cells, so the dry
  * evidence channel itself never became work.
@@ -360,9 +369,9 @@ export function routeShadowWitnessActive(
 // Item builder
 // ---------------------------------------------------------------------------
 
-const EVIDENCE = 'The evidence is metrics/route.shadow.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR): `phm route shadow eval --record` appends one advisory route.shadow.v1 record per evaluation through recordShadowPolicyDecision (src/core/router/shadow-policy.ts) — the request\'s repo/task_class/work_class/tier_hint, the eligible lane set, the live router\'s pick, the class-failure-avoidance policy\'s pick, the support verdict and the per-lane outcome stats it ranked on — always dispatched:false, never touching live routing. Its only writer is that manual CLI verb: dispatchd\'s per-tick observe_typed_route auto-appends route.explain.v1 rows to metrics/route.explain.jsonl but records no shadow evaluation, and the daemon\'s beside-dispatch shadows fill ~/.ashlr/routing/decisions.jsonl instead. Until this feed the supply side had no reader at all — shadow-route-backlog folds the journal\'s recurring adverse divergence, which needs records first, so a starving channel never became work.';
+const EVIDENCE = 'The evidence is metrics/route.shadow.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR): `phm route shadow eval --record` and the daemon\'s route-shadow-eval-sync off-tick job both append one advisory route.shadow.v1 record per evaluation through recordShadowPolicyDecision (src/core/router/shadow-policy.ts) — the request\'s repo/task_class/work_class/tier_hint, the eligible lane set, the live router\'s pick, the class-failure-avoidance policy\'s pick, the support verdict and the per-lane outcome stats it ranked on — always dispatched:false, never touching live routing. The sync\'s supply is metrics/route.shadow-requests.jsonl: `phm route decide` — the verb dispatchd\'s per-tick observe_typed_route samples on the first ready queue row — appends each request+live pair as route.shadow-request.v1 (ASHLR_ROUTE_SHADOW_RECORD=0 opts out), and syncRouteShadowEvaluations (src/core/router/shadow-request-sync.ts) replays the watermark-bounded backlog on the self-improvement cadence into the same records. dispatchd\'s route.explain.v1 rows and the daemon\'s beside-dispatch shadows (~/.ashlr/routing/decisions.jsonl) remain separate channels. Until this feed the supply side had no reader at all — shadow-route-backlog folds the journal\'s recurring adverse divergence, which needs records first, so a starving channel never became work.';
 
-const NO_CHANGE = 'If the window has rolled forward, shadow evals are deliberately manual and the promotion gate\'s evidence requirement is expected to be met by hand, the fleet\'s routing activity has moved off the typed path this witness measures, or this checkout is not the fleet repository the journals describe — report no-change and name the evidence.';
+const NO_CHANGE = 'If the window has rolled forward, the fleet\'s routing activity has moved off the typed path this witness measures (no route.decide samples means no request rows for the sync to evaluate), foundry.selfImprove is off so the cadence never runs the sync, ASHLR_ROUTE_SHADOW_RECORD=0 is set on the dispatcher environment, the promotion gate\'s evidence requirement is expected to be met by hand, or this checkout is not the fleet repository the journals describe — report no-change and name the evidence.';
 
 const hoursText = (seconds: number): string =>
   seconds >= 7_200 ? `${(seconds / 3_600).toFixed(1)} hours` : `${Math.max(1, Math.round(seconds / 60))} minutes`;
@@ -397,13 +406,13 @@ function starvationPrompt(
     '',
     `The witness: metrics/route.explain.jsonl holds ${witness.observed} observed typed-route decision(s) spanning ${hoursText(spanS)}, the newest ${ageText(nowMs, witness.newestTs)}${witness.truncated ? ' (retained-tail lower bound)' : ''}. The supply: ${fold.records} valid route.shadow.v1 record(s) inside the window${fold.invalidRows > 0 ? `, ${fold.invalidRows} retained line(s) failed the producer contract` : ''} across ${fold.days.size} UTC day(s) — ${fold.supported} supported pick(s) (${fold.disagreedSupported} disagreeing with the live lane), ${fold.insufficientSupport} insufficient_support echo(es), ${fold.noCandidates} no_candidates row(s). Of the supported records ${fold.supportedWithJob} carried a job id and ${fold.supportedNoJob} carried none — job-less evals can never join an outcome. The join resolved ${verdict.matched} pair(s) (${verdict.good} good, ${verdict.failures} failure) with ${verdict.unresolvedJoinable} joinable record(s) still unknown.`,
     '',
-    `buildShadowPolicyReport's promotion_gate requires prospective matched evidence before any live routing change (requires_prospective_matched_evidence: true, automatic_escalation: false). At this supply rate the gate's evidence never arrives: the journal's only writer is the manual \`phm route shadow eval --record\` verb, so matched pairs accumulate only when someone remembers to run the eval by hand — fleet pace versus human pace.`,
+    `buildShadowPolicyReport's promotion_gate requires prospective matched evidence before any live routing change (requires_prospective_matched_evidence: true, automatic_escalation: false). At this supply rate the gate's evidence never arrives fast enough: the automatic chain — \`phm route decide\` request capture into metrics/route.shadow-requests.jsonl plus the daemon's route-shadow-eval-sync replay into route.shadow.jsonl — exists, so matched pairs should accrue at fleet pace; when they do not, one of its links is broken or starved.`,
     '',
     `First recorded ${fold.firstMs === null ? 'unknown' : new Date(fold.firstMs).toISOString()}, last ${fold.lastMs === null ? 'unknown' : new Date(fold.lastMs).toISOString()}.${lowerBound ? ' The shadow journal tail was truncated at the bounded read, so these counts cover only the retained window — a lower bound, not the full window.' : ''}`,
     '',
     EVIDENCE,
     '',
-    `Investigate wiring an automatic shadow-policy recording path beside the typed-route observation — for example dispatchd evaluating \`phm route shadow eval --record\` on the same sampled ready row it already sends to \`phm route decide\` each tick, or a daemon-side beside-dispatch hook — so prospective matched evidence accrues at fleet pace. Recording stays advisory-only (dispatched:false) under the same row contract; the eval already owns schema checks, loopback transport and the outcomes join. If the manual cadence is intentional, document why the promotion gate's evidence requirement is expected to be met by hand and report no-change. ${NO_CHANGE}`,
+    `Trace the automatic chain link by link before touching the policy: (1) is dispatchd still sampling \`phm route decide\` per tick — metrics/route.explain.jsonl observed rows say yes, and metrics/route.shadow-requests.jsonl should hold matching route.shadow-request.v1 rows (check ASHLR_ROUTE_SHADOW_RECORD is not '0' in the dispatcher environment); (2) is the request journal accumulating — a thin or absent route.shadow-requests.jsonl while route.explain rows flow means the capture write is failing or disabled; (3) is the daemon's route-shadow-eval-sync running — foundry.selfImprove must be true for the every-20th-tick cadence, and metrics/route.shadow-eval.json is its byte-offset watermark (absent or stale beside a growing request journal means the sync never ran or keeps deferring); (4) are evaluated rows landing — route.shadow.jsonl records' \`at\` stamps should track the sync's cadence. A sync that defers on evidence-read failures shows state 'deferred' in its result; per-row failures are counted, never retried. If every link is healthy and matched evidence still trickles, the constraint is outcome resolution time (jobs must reach MERGED/CLOSED before classifyOutcome resolves them) — name that and report no-change. ${NO_CHANGE}`,
   ].join('\n');
 }
 

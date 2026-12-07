@@ -51,6 +51,7 @@ const probe = (over: Partial<UnifiedBusStatus> = {}): UnifiedBusStatus => ({
   orgOutbox: { source: 'missing', pending: 0 },
   forum: { source: 'missing', posts: 0, threads: 0, channels: 0, wakes: 0 },
   subagents: { source: 'missing', records: 0, unsettled: 0, unreadable: 0, truncated: false },
+  trail: { source: 'missing', claims: 0, live: 0, expired: 0, unreadable: 0, truncated: false },
   channels: { source: 'available', adapters: [
     { id: 'bus', adapterRegistered: true, healthy: true },
     { id: 'slack', adapterRegistered: false, healthy: 'unknown' },

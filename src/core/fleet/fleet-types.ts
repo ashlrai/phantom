@@ -664,6 +664,13 @@ export interface FleetLiveSnapshotV1 {
   /** Short commit of the build serving this view; null/absent = unknown. */
   commit?: string | null;
   lanes: FleetLiveLaneState[];
+  /**
+   * False when no fresh standing tick observed the lanes: every lane's
+   * `slots` is then a placeholder, not a measurement (see
+   * STALE_STANDING_TICK_REASON). Absent from a snapshot served by an
+   * older build — readers treat it as unknown, never as observed.
+   */
+  laneSlotsObserved?: boolean;
   /** Live runs plus the last 12 h (Swimlane), newest first. */
   runs: FleetLiveRun[];
   funnel: FleetGateFunnel | null;

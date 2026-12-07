@@ -1,4 +1,5 @@
 /** `phm node join|beat|enqueue|plan|pull|renew|complete|status|leave`: thin handlers over DriveNodes. */
+import { readFile } from 'node:fs/promises';
 import { statfsSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import type { NodesStore, RouteAssignment } from '../core/drive/nodes/index.js';
@@ -16,6 +17,7 @@ import type { HostHeadroom } from '../core/run/host-headroom.js';
 import { allocatableMemoryHeadroom } from '../core/drive/nodes/capacity.js';
 import type { LocalLaneJoinReport, LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
+import { embeddedTaskFromText, nodeTaskArgs } from '../core/drive/nodes/task.js';
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
 import { beatMeasurementFlags, standaloneClaims, type NodeBeatWatchDeps } from './node-beat-watch.js';
 
@@ -102,6 +104,9 @@ export interface NodeFleetDeps {
    * this machine is the node; a pool join delegates to cmdNodePool before
    * this path runs. */
   memoryHeadroom?: () => HostHeadroom | null;
+  /** Test seam for `enqueue --task-file -` (the task text on stdin); defaults
+   * to reading process.stdin. Only consulted when the flag asks for stdin. */
+  readTaskStdin?: () => Promise<string>;
 }
 
 
@@ -447,6 +452,68 @@ async function statusLaneStale(
   return out.size > 0 ? out : undefined;
 }
 
+/** `--task-file <path>` (`-` reads stdin) is the whole-text spelling of the
+ * --task-part/--task-sha256 pair: the source's text becomes the embedded task
+ * the store already transports, so an enqueue caller never computes the
+ * digest or splits parts by hand. It is resolved here — before flag parsing,
+ * on both the standalone and pool paths — into the same --task-part args the
+ * wire already carries, so runNodeFleet and the SSH endpoint see no new flag.
+ * The produced args go through parseNodeFleetFlags and the store's own
+ * validation unchanged; only the file read and the digest live here. */
+async function readTaskFileStdin(): Promise<string> {
+  if (process.stdin.isTTY) throw new Error('stdin is a terminal');
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+const TASK_FILE_FLAG = '--task-file';
+const TASK_PART_FLAGS = ['--task-part', '--task-sha256'];
+const hasTaskPartFlag = (arg: string): boolean => TASK_PART_FLAGS.some(f => arg === f || arg.startsWith(`${f}=`));
+
+async function resolveEnqueueTaskFile(args: string[], readStdin: () => Promise<string>): Promise<string[]> {
+  const hits = args.flatMap((a, i) => (a === TASK_FILE_FLAG || a.startsWith(`${TASK_FILE_FLAG}=`)) ? [i] : []);
+  if (hits.length === 0) return args;
+  if (hits.length > 1) {
+    throw new UsageError('duplicate-flag', '--task-file was given more than once.',
+      'Pass it once, or use --task-part/--task-sha256 for parts you assembled yourself. Run: phm node --help');
+  }
+  const i = hits[0]!;
+  const arg = args[i]!;
+  const inline = arg.startsWith(`${TASK_FILE_FLAG}=`) ? arg.slice(TASK_FILE_FLAG.length + 1) : undefined;
+  const value = inline ?? args[i + 1];
+  if (value === undefined || value === '' || (inline === undefined && value.startsWith('--'))) {
+    throw new UsageError('missing-value', '--task-file needs a path, or - to read the task from stdin.', 'Run: phm node --help');
+  }
+  // The flag and its separate value (when not --task-file=<path>) are the only
+  // argv slots this rewrite owns; a --task-part/--task-sha256 anywhere else
+  // would give the job two task texts, so the mix is refused by name.
+  const consumed = new Set(inline === undefined ? [i, i + 1] : [i]);
+  if (args.some((a, j) => !consumed.has(j) && hasTaskPartFlag(a))) {
+    throw new UsageError('conflicting-task', '--task-file cannot be combined with --task-part or --task-sha256: both name the embedded task text.',
+      'Use --task-file for the whole text, or the --task-part/--task-sha256 pair for parts you assembled yourself. Run: phm node --help');
+  }
+  let text: string;
+  if (value === '-') {
+    if (process.stdin.isTTY) {
+      throw new UsageError('bad-task-file', '--task-file - reads the task from stdin, but stdin is a terminal.',
+        'Pipe the task text in, or pass a file path. Run: phm node --help');
+    }
+    try { text = await readStdin(); }
+    catch { throw new UsageError('bad-task-file', 'Could not read the task from stdin.', 'Pipe the task text on stdin, or pass a file path. Run: phm node --help'); }
+  } else {
+    try { text = await readFile(value, 'utf8'); }
+    catch { throw new UsageError('bad-task-file', `Cannot read the task file ${JSON.stringify(value)}.`, 'Check the path exists and is readable, or pass - to read stdin. Run: phm node --help'); }
+  }
+  let packed: string[];
+  try { packed = nodeTaskArgs(embeddedTaskFromText(text)); }
+  catch (error) {
+    const reason = error instanceof Error && error.message.startsWith('Invalid embedded node task') ? error.message : 'Invalid embedded node task.';
+    throw new UsageError('bad-task', reason, 'Pass non-empty task text of at most 16 KiB with no secret-shaped strings. Run: phm node --help');
+  }
+  return [...args.filter((_, j) => !consumed.has(j)), ...packed];
+}
+
 function text(verb: string, out: Record<string, unknown>, notes?: {
   rejoin?: ReadonlyMap<string, string>;
   drift?: SelfUpdatePlan;
@@ -517,6 +584,17 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       // only one never pointed at from the CLI.
       'Guided first-run walkthrough — verify, enqueue, plan and pull a job on this computer: docs/add-a-computer.md.',
     ];
+    // A join into a scope already holding routable work names the count and
+    // the pull that takes the next job — the reply otherwise stops at "stay
+    // live" and leaves a first-run node to discover `phm node plan` itself.
+    // routedJobs is the router's assignment to this node, so the number is
+    // what `phm node pull` can actually hand out, not a queue-size guess; it
+    // rides --json too, absent when nothing routes here.
+    const routedJobs = typeof out['routedJobs'] === 'number' && out['routedJobs'] > 0 ? out['routedJobs'] : 0;
+    if (routedJobs > 0) {
+      lines.push(`${routedJobs} ${routedJobs === 1 ? 'job routes' : 'jobs route'} to this node — pull the next one:`);
+      lines.push(`  phm node pull --node ${String(out['nodeId'])} --session ${String(out['session'])}`);
+    }
     // The local-lanes.json diagnostic has three shapes: 'invalid' (the node
     // joined without its lane caps — name the broken file), 'advertised' (the
     // plan merged omlx caps — name the model and slots behind them, then what
@@ -1408,6 +1486,10 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       joinWatch = parsed;
       args = parsed.base;
     }
+    // `--task-file` resolves to the --task-part/--task-sha256 args the store
+    // already transports, before parsing — so the standalone and pool paths
+    // both see only flags the shared parser and wire already accept.
+    if (verb === 'enqueue') args = await resolveEnqueueTaskFile(args, deps.readTaskStdin ?? readTaskFileStdin);
     const flags = parseNodeFleetFlags(verb, args);
     if (!deps.store) {
       const { cmdNodePool, hasNodePool } = await import('./node-pool.js');
@@ -1840,6 +1922,25 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       if (nodeId !== undefined && session !== undefined) {
         out['next'] = `phm node pull --node ${nodeId} --session ${session}`;
       }
+      // A join into a scope already holding routable work names it: the
+      // keep-alive line says how to stay live, but a first-run node also needs
+      // to know there is work to pull and the command that takes it. Count the
+      // jobs the router assigns to this node — the same planRoutes read pull
+      // makes, so the count is exactly what successive `phm node pull`s can
+      // hand out, never a guess at the queue. The owner fence inside the
+      // router scopes every assignment to the joined owners, so one unscoped
+      // plan covers them all; nodes already live keep their better routes and
+      // only this node's assignments count. Best-effort like the enqueue
+      // route annotation: a plan that cannot run leaves the bare join reply.
+      try {
+        const nodeId = String(out['nodeId']);
+        const routed = drive.plan().filter(route => route.nodeId === nodeId).length;
+        if (routed > 0) out['routedJobs'] = routed;
+      } catch {
+        // The join already succeeded; a route count that cannot be planned is
+        // an annotation, not a reason to fail it — the same degrade the
+        // enqueue route annotation uses.
+      }
     }
     // A fresh enqueue's reply is the bare id; the job it queued is the same one
     // `phm node plan` routes, so name that assignment — a node id, or the plan's
@@ -1990,8 +2091,12 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // strings (no values echoed), so they are shown; anything else stays masked.
     const operatorMessage = /^(?:Invalid |Drive |(?:Universe|Private) storage|Unsafe drive|Cannot create filesystem root)/;
     const message = error instanceof Error && (known || operatorMessage.test(error.message)) ? error.message : 'Node store unavailable or invalid.';
+    // The state file's own failures are neither flag errors nor lock
+    // contention: name the file and its recovery instead of either generic fix.
+    const storeState = /^(?:Unsafe drive nodes state|Invalid drive nodes state|Drive nodes state capacity exceeded)$/.test(message);
     const fix = known ? error.fix : message === 'Drive nodes state file is corrupt'
       ? `The registry file ${nodesDirLabel}/nodes.json is corrupt and cannot be read. To start a fresh registry — queued jobs and live sessions are lost — move that file aside and retry.`
+      : storeState ? `The node store file ${nodesDirLabel}/nodes.json failed its integrity checks — unsafe file, invalid state, or over the 16 MiB bound. Inspect it; if it cannot be repaired, move it aside and rejoin — the store never resets its records on its own.`
       : /^Invalid drive/.test(message) ? 'Check ids (letters, digits, . _ : / -), caps (lowercase) and secret NAMES (UPPER_SNAKE). Run: phm node --help'
       : `Check that ${nodesDirLabel} is a private (0700) directory you own, and that no other process holds its lock.`;
     const code = known ? error.code : 'rejected';

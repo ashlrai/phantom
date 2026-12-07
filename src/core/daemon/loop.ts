@@ -221,6 +221,7 @@ import {
   TICK_PHASE_CI_RERUN_MS,
   TICK_PHASE_REWARD_SYNC_MS,
   TICK_PHASE_PR_TELEMETRY_SYNC_MS,
+  TICK_PHASE_ROUTE_SHADOW_SYNC_MS,
   TICK_PHASE_SESSION_TELEMETRY_SYNC_MS,
   TICK_PHASE_OUTSIDE_PR_TELEMETRY_SYNC_MS,
   TICK_PHASE_TOOL_TELEMETRY_SYNC_MS,
@@ -228,12 +229,17 @@ import {
   TICK_PHASE_EMPTY_TAG_SYNC_MS,
   TICK_PHASE_MODEL_CAP_SYNC_MS,
   TICK_PHASE_VISIT_SYNC_MS,
+  TICK_PHASE_TELEMETRY_SYNC_MS,
   TICK_PHASE_SWAPOUT_SYNC_MS,
   TICK_PHASE_RUNS_HISTORY_SAMPLE_MS,
   TICK_PHASE_CI_BOUNDARY_SYNC_MS,
   TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS,
   TICK_PHASE_SCORECARD_SNAPSHOT_MS,
   TICK_PHASE_EVAL_PRS_EXPORT_MS,
+  TICK_PHASE_EXPERIMENT_STAMP_MS,
+  TICK_PHASE_MODEL_RACE_MS,
+  TICK_PHASE_WEIGHT_REPLAY_SYNC_MS,
+  TICK_PHASE_RETRO_SWEEP_SYNC_MS,
   TICK_BUDGET_MS,
 } from './tick-phases.js';
 import { launchOffTickJob, cancelOffTickJobs, offTickJobsSnapshot } from './off-tick-jobs.js';
@@ -4872,6 +4878,22 @@ export async function tick(
         if (report.state !== 'written') return skipTickPhase(report.detail ?? report.state);
       }, { deadlineMs: TICK_PHASE_EVAL_PRS_EXPORT_MS, parentSignal: opts.signal, log: phaseLog });
     }
+    // M166 model racing: foundry.modelRacing.enabled opts the daemon into a
+    // SAMPLED local-vs-frontier race — one queued autonomy item per interval,
+    // capped per day and deduped by taskId inside the sync — so the
+    // distillation journal (~/.ashlr/racing/) accumulates real evidence
+    // instead of staying empty. Independent of selfImprove: the flag is its
+    // own opt-in. launchOffTickJob keeps it single-flight.
+    if (
+      offTickMaintenance && !stopRequested() &&
+      liveCfg.foundry?.modelRacing?.enabled === true &&
+      state.ticks.length % 20 === 0
+    ) {
+      launchOffTickJob('model-race', async signal => {
+        const { syncModelRaceSample } = await import('../fleet/model-race-sync.js');
+        await syncModelRaceSample(liveCfg, { signal });
+      }, { deadlineMs: TICK_PHASE_MODEL_RACE_MS, parentSignal: opts.signal, log: phaseLog });
+    }
     if (
       stopRequested() ||
       (liveCfg.foundry as Record<string, unknown>)?.['selfImprove'] !== true ||
@@ -4970,12 +4992,12 @@ export async function tick(
         const { syncModelCapsFromJobsLedger } = await import('../fleet/model-cap-sync.js');
         await syncModelCapsFromJobsLedger({ signal });
       }, { deadlineMs: TICK_PHASE_MODEL_CAP_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
-      // Queue station visits: fold the same jobs-ledger tail plus live READY
-      // rows into visits.jsonl, the journal `phm queue stats` and
-      // /api/queue/stats read. Best-effort and idempotent — planVisitSync
-      // refuses regressions and dedups against the journal; an unreadable
-      // journal skips the append rather than risking duplicates.
-      // launchOffTickJob keeps it single-flight.
+      // Queue station visits: fold the same jobs-ledger tail plus the
+      // merge-events check observations and live READY rows into visits.jsonl,
+      // the journal `phm queue stats` and /api/queue/stats read. Best-effort
+      // and idempotent — planVisitSync refuses regressions and dedups against
+      // the journal; an unreadable journal skips the append rather than
+      // risking duplicates. launchOffTickJob keeps it single-flight.
       launchOffTickJob('visit-sync', async signal => {
         const { syncQueueVisits } = await import('../queue/visit-sync.js');
         await syncQueueVisits({ signal });
@@ -5015,6 +5037,17 @@ export async function tick(
         const { snapshotScorecardIfDue } = await import('../fleet/scorecard.js');
         snapshotScorecardIfDue();
       }, { deadlineMs: TICK_PHASE_SCORECARD_SNAPSHOT_MS, parentSignal: opts.signal, log: phaseLog });
+      // Learned-weight replay producer: fold the same outcome ledgers into a
+      // router-eval.v1 dataset, replay the weight proposals' table and the
+      // logged baseline through the eval harness, and journal the comparison
+      // to metrics/router-weight-replay.jsonl — the counterfactual verdict
+      // `phm fleet router-weights` and `phm eval router --policy weights`
+      // could only produce by hand. In-sample evidence, deduplicated by
+      // content hash; best-effort; launchOffTickJob keeps it single-flight.
+      launchOffTickJob('weight-replay-sync', async signal => {
+        const { syncWeightReplay } = await import('../router/weight-replay-sync.js');
+        await syncWeightReplay({ signal });
+      }, { deadlineMs: TICK_PHASE_WEIGHT_REPLAY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // ACE judge playbook producer: distill the judge-trace ledger's
       // qualified verdict↔outcome record into 'judge' playbook lessons —
       // the channel manager.ts renders into every judgeProposal prompt
@@ -5028,6 +5061,60 @@ export async function tick(
           await syncJudgePlaybookLessons({ signal });
         }, { deadlineMs: TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       }
+      // Experiment arm stamping: the queue/dispatch writer activation.ts
+      // names as the remaining consumer. For every improve.experiment.v1
+      // record the verified journal holds in live exposure (canary or
+      // expanded — the only states that may carry candidatePermille),
+      // resolve each queued task's arm through experimentArmForTask and
+      // stamp the ab=/arm= labels dispatchd copies onto jobs.jsonl rows —
+      // the completedPerArm evidence expand requires. Jobs partition
+      // deterministically across concurrent live experiments; lines
+      // already labeled or already dispatched are never touched. The
+      // journal is chain-verified first: unverifiable exposure stamps
+      // nothing. Best-effort; launchOffTickJob keeps it single-flight.
+      launchOffTickJob('experiment-stamp', async signal => {
+        const { syncExperimentStamps } = await import('../improve/experiment-stamp.js');
+        await syncExperimentStamps({ signal, apply: true });
+      }, { deadlineMs: TICK_PHASE_EXPERIMENT_STAMP_MS, parentSignal: opts.signal, log: phaseLog });
+      // Agent-quality telemetry producer: fold the same jobs-ledger tail into
+      // events.jsonl session/usage/pr.* rows — the kinds scoring, metrics
+      // recommend and the telemetry-quality backlog read but nothing wrote.
+      // First-write-wins markers in telemetry-feed.jsonl keep replays from
+      // duplicating usage (the rollup sums usage events). Best-effort;
+      // launchOffTickJob keeps it single-flight.
+      launchOffTickJob('telemetry-sync', async signal => {
+        const { syncTelemetryEventsFromLedgers } = await import('../metrics/telemetry-feed.js');
+        await syncTelemetryEventsFromLedgers({ signal, revertedPrKeys: revertedKeys() });
+      }, { deadlineMs: TICK_PHASE_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Lane-shadow producer: `phm route decide` journals each sampled
+      // dispatch request (route.shadow-request.v1); this pass replays the
+      // backlog through evaluateShadowPolicy on fresh sources, outcomes and
+      // quality receipts and appends the route.shadow.v1 records
+      // route-shadow-starvation-backlog and shadow-route-backlog read — the
+      // channel whose only writer used to be the manual `route shadow eval
+      // --record` verb. Watermark-bounded, capped per run, best-effort;
+      // launchOffTickJob keeps it single-flight.
+      launchOffTickJob('route-shadow-eval-sync', async signal => {
+        const { syncRouteShadowEvaluations } = await import('../router/shadow-request-sync.js');
+        await syncRouteShadowEvaluations({ signal });
+      }, { deadlineMs: TICK_PHASE_ROUTE_SHADOW_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Retro sweep + nightly retro producer: the sweep's only schedulers
+      // were the Verse console's hourly timer and the Lessons endpoints —
+      // all inside the console process — while the daemon is where its
+      // output is consumed (withApprovedKnowledge injects approved
+      // knowledge into every dispatched prompt). On a headless install
+      // nothing ran a sweep, so the learning pipeline starved behind a
+      // healthy-looking injection channel. The sync shares the sweep's
+      // freshness gate — a completed sweep under the hourly interval old,
+      // from any caller — so this job and the Verse timer coordinate
+      // through retro-sweep.json instead of doubling up; the nightly retro
+      // self-gates once per UTC night, the same ASHLR_RETRO_SWEEP_TIMER
+      // kill switch and test-runner default apply. Best-effort;
+      // launchOffTickJob keeps it single-flight.
+      launchOffTickJob('retro-sweep-sync', async signal => {
+        const { runRetroSweepSync } = await import('../learn/retro/sweep-sync.js');
+        await runRetroSweepSync({ cfg: liveCfg, signal });
+      }, { deadlineMs: TICK_PHASE_RETRO_SWEEP_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
     } else {
       await runPhase('reflection', TICK_PHASE_REFLECTION_MS, run);
     }

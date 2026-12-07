@@ -17,6 +17,7 @@ import { acquireCoordination, setWorkStatus } from '../src/core/agents/claim-sto
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
 import { readUnifiedInbox, UNIFIED_INBOX_KINDS, UNIFIED_INBOX_MAX_ITEMS, UNIFIED_INBOX_SOURCES, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type NodePoolJobRow, type NodePoolSourceRead, type OrchestrationJournalRead, type OrchestrationSourceRead, type QueueDefectsRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions, type CosDeliveryPending, type CosDeliveryPendingRead, type AutofixIncidentPending, type AutofixIncidentsSourceRead} from '../src/core/comms/unified-inbox.js';
+import '../src/core/comms/unified-inbox-apps-recovery.js';
 import { readUnifiedInboxView } from '../src/web-ui/routes/verse/fleet-inbox/unified-inbox-model.js';
 import type { NeedsYouItem } from '../src/core/verse/workbench-types.js';
 import { writeSubagentRecord } from '../src/core/subagent/spawn.js';
@@ -62,6 +63,7 @@ import type { ClaimDriftRow, ClaimStoreDrift } from '../src/core/fleet/claim-sto
 import { CLAIM_NOTICE_VIEW_ROWS, type ClaimNoticeView } from '../src/core/fleet/claim-notice-view.js';
 import type { OwnerChatReceipt } from '../src/core/agents/chat-owner-receipts.js';
 import type { SessionHandoffList, SessionHandoffListEntry } from '../src/core/agents/session-handoff.js';
+import type { LeaderAssignment } from '../src/core/agents/leader-office.js';
 import type { WorkBoardItem, WorkBoardResult } from '../src/core/comms/work-board.js';
 import type { InboxAcksRead, InboxAckReportRow } from '../src/core/fleet/inbox-acks-read.js';
 import type { WorkItemState } from '../src/core/comms/work-item-state.js';
@@ -121,6 +123,10 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
   // dir; pin a verified-absent read so the suite stays hermetic. The source
   // has its own describe block below with an injected reader.
   readOwnerChat: () => ({ status: 'missing' }),
+  // The leader-office store lives under the real home dir; pin a
+  // verified-absent read so the suite stays hermetic. The source has its own
+  // describe block below with an injected reader.
+  readLeaderOffice: () => ({ status: 'missing' }),
   // The work board classifies every durable bus envelope as a request, so the
   // fixtures this suite posts would all list as RECEIVED; pin a verified-empty
   // board so only the dedicated describe block exercises the real projection.
@@ -261,6 +267,7 @@ describe('readUnifiedInbox sources', () => {
         'fleet-live': { state: 'healthy', pending: 0 },
         'main-health': { state: 'healthy', pending: 0 },
         'node-pool': { state: 'missing', pending: 0 },
+        'leader-office': { state: 'missing', pending: 0 },
       },
     });
   });
@@ -1767,6 +1774,24 @@ describe('agent conversation threads in the unified inbox', () => {
     const item = inbox.items.find(i => i.id === 'conversations:esc-3')!;
     expect(item).toMatchObject({ kind: 'agent-thread', severity: 'warn', title: 'please take this' });
     expect(item.detail).toContain('waiting on worker');
+  });
+
+  it('keeps a handoff wait warned when the sender posts a follow-up in the thread', async () => {
+    const id = postV2Body({ kind: 'handoff', text: 'please take this', thread: 'esc-9' },
+      { from: 'agent:lead', to: 'agent:worker', at: now - 3_600_000 });
+    // The sender's own status note is not an answer: the wait still names
+    // the handoff — its warn severity, title, deep link and recipient.
+    postV2Body({ kind: 'note', text: 'bumping this', thread: 'esc-9' },
+      { from: 'agent:lead', to: 'agent:worker', at: now - 60_000 });
+    const inbox = await read();
+    const item = inbox.items.find(i => i.id === 'conversations:esc-9')!;
+    expect(item).toMatchObject({
+      kind: 'agent-thread', severity: 'warn', blocking: false, title: 'please take this',
+      detail: 'from lead · waiting on worker · 2 messages · waiting 1h 0m',
+      since: new Date(now - 3_600_000).toISOString(),
+      act: ['phm agents conversations', `phm agents bus show ${id}`,
+        'phm agents bus post --to <sender-label> --text "<reply>" --thread esc-9'],
+    });
   });
 
   it('clears the item once the thread is answered', async () => {
@@ -4611,6 +4636,141 @@ describe('readUnifiedInbox teammate tasks', () => {
     });
     expect(degraded.sources['teammate-tasks']).toEqual({ state: 'degraded', pending: 0 });
     expect(degraded.items.filter(i => i.source === 'needs-you')).toHaveLength(1);
+  });
+});
+
+describe('readUnifiedInbox teammate responder', () => {
+  const ledgerDir = () => join(runsDir, 'imessage');
+  const SENDER = `imessage:${'a'.repeat(16)}`;
+  /** A schema-valid stored reply receipt; `over` replaces fields (undefined drops the key). */
+  const reply = (over: Record<string, unknown> = {}) => ({
+    rowid: 5000, senderId: SENDER, state: 'drafted', at: now - 600_000, claimUntil: now + 60_000,
+    ...over,
+  });
+  /** A schema-valid stored work receipt; `over` replaces fields. */
+  const job = (over: Record<string, unknown> = {}) => ({
+    hash: 'b'.repeat(64), id: 'RQ-DOT-fake-work-1700000000000', repo: 'phantom', lane: 'codex-personal',
+    at: now - 300_000, state: 'prepared', ...over,
+  });
+  const writeReceipts = (store: unknown) => {
+    mkdirSync(ledgerDir(), { recursive: true, mode: 0o700 });
+    writeFileSync(join(ledgerDir(), 'teammate-replies.json'), JSON.stringify(store), { mode: 0o600 });
+  };
+
+  it('lists unsettled reply attempts and unconfirmed work receipts with honest severity, times and acts', async () => {
+    writeReceipts({
+      v: 1,
+      replies: [
+        reply({ rowid: 41, state: 'claimed', at: now - 30_000, claimUntil: now + 90_000 }),
+        reply({ rowid: 42, state: 'claimed', at: now - 400_000, claimUntil: now - 60_000 }),
+        reply({ rowid: 43, state: 'drafted', at: now - 900_000, text: 'fake drafted reply body' }),
+        reply({ rowid: 44, state: 'sending', at: now - 3_600_000, attemptedAt: now - 3_300_000, sendAttempts: 2, text: 'fake sending body' }),
+        reply({ rowid: 45, state: 'sent', at: now - 7_200_000 }),
+        reply({ rowid: 46, state: 'suppressed', at: now - 7_200_000 }),
+      ],
+      jobs: [
+        job({ id: 'RQ-DOT-alpha-1', state: 'prepared', at: now - 1_800_000 }),
+        job({ id: 'RQ-DOT-beta-2', state: 'appending', at: now - 600_000 }),
+        job({ id: 'RQ-DOT-gamma-3', state: 'queued', at: now - 600_000 }),
+      ],
+      scanAfter: 46,
+    });
+    const inbox = await read();
+    expect(inbox.sources['teammate-responder']).toEqual({ state: 'healthy', pending: 6 });
+    const items = inbox.items.filter(i => i.source === 'teammate-responder');
+    expect(items.map(i => i.id).sort()).toEqual([
+      'teammate-responder:job-RQ-DOT-alpha-1', 'teammate-responder:job-RQ-DOT-beta-2',
+      'teammate-responder:reply-41', 'teammate-responder:reply-42',
+      'teammate-responder:reply-43', 'teammate-responder:reply-44',
+    ].sort());
+    const byId = (id: string) => items.find(i => i.id === id)!;
+    const replyActs = ['phm fleet teammate-texts', 'phm fleet teammate-latency'];
+    expect(byId('teammate-responder:reply-41')).toMatchObject({
+      kind: 'teammate-reply', severity: 'info', blocking: false,
+      title: 'teammate reply claimed · text 41',
+      since: '2026-11-07T11:59:30.000Z', expiresAt: null, act: replyActs,
+    });
+    expect(byId('teammate-responder:reply-41').detail).toContain('reply claimed, awaiting draft');
+    expect(byId('teammate-responder:reply-41').detail).not.toContain('claim lease ended');
+    expect(byId('teammate-responder:reply-42').detail).toContain('claim lease ended');
+    expect(byId('teammate-responder:reply-43')).toMatchObject({
+      kind: 'teammate-reply', severity: 'info',
+      detail: expect.stringContaining('reply drafted, awaiting send'),
+      since: '2026-11-07T11:45:00.000Z',
+    });
+    expect(byId('teammate-responder:reply-44')).toMatchObject({
+      kind: 'teammate-reply', severity: 'warn',
+      detail: expect.stringContaining('send in flight, outcome unconfirmed'),
+      // 'sending' cites the send attempt time, not the claim open.
+      since: '2026-11-07T11:05:00.000Z', expiresAt: null,
+    });
+    expect(byId('teammate-responder:reply-44').detail).toContain('2 stale send attempts re-queued');
+    expect(byId('teammate-responder:job-RQ-DOT-alpha-1')).toMatchObject({
+      kind: 'teammate-work', severity: 'info', blocking: false,
+      title: 'teammate work RQ-DOT-alpha-1 prepared',
+      since: '2026-11-07T11:30:00.000Z', expiresAt: null,
+      jobIds: ['RQ-DOT-alpha-1'],
+      act: ['phm queue list', 'phm queue dupcheck RQ-DOT-alpha-1'],
+    });
+    expect(byId('teammate-responder:job-RQ-DOT-alpha-1').detail).toContain('prompt recorded, queue append never ran');
+    expect(byId('teammate-responder:job-RQ-DOT-beta-2')).toMatchObject({
+      kind: 'teammate-work', severity: 'warn',
+      detail: expect.stringContaining('queue append outcome unknown'),
+      jobIds: ['RQ-DOT-beta-2'], since: '2026-11-07T11:50:00.000Z',
+    });
+    // The drafted reply body and send receipt never reach an item.
+    const serialized = JSON.stringify(items);
+    for (const secret of ['fake drafted reply body', 'fake sending body']) expect(serialized).not.toContain(secret);
+  });
+
+  it('reports missing, verified-empty and unreadable stores honestly', async () => {
+    expect((await read()).sources['teammate-responder']).toEqual({ state: 'missing', pending: 0 });
+    writeReceipts({ v: 1, replies: [], jobs: [] });
+    expect((await read()).sources['teammate-responder']).toEqual({ state: 'healthy', pending: 0 });
+    writeFileSync(join(ledgerDir(), 'teammate-replies.json'), '{oops', { mode: 0o600 });
+    const broken = await read();
+    expect(broken.sources['teammate-responder']).toEqual({ state: 'unavailable', pending: null });
+    expect(broken.items.filter(i => i.source === 'teammate-responder')).toHaveLength(0);
+    writeReceipts({ v: 1, replies: [{ rowid: 'bad' }] });
+    expect((await read()).sources['teammate-responder']).toEqual({ state: 'unavailable', pending: null });
+    writeReceipts({ v: 2, replies: [] });
+    expect((await read()).sources['teammate-responder']).toEqual({ state: 'unavailable', pending: null });
+    writeReceipts({ v: 1, replies: [], jobs: [{ hash: 'bad', id: 'RQ-DOT-x-1', repo: 'phantom', lane: 'codex-personal', at: now, state: 'queued' }] });
+    expect((await read()).sources['teammate-responder']).toEqual({ state: 'unavailable', pending: null });
+  });
+
+  it('filters by source, kind and --job; reply attempts never match a job filter', async () => {
+    writeReceipts({
+      v: 1,
+      replies: [reply({ rowid: 50 })],
+      jobs: [job({ id: 'RQ-DOT-jobfilter-9' })],
+    });
+    const bySource = await read({ filter: { source: 'teammate-responder' } });
+    expect(bySource.total).toBe(2);
+    expect(bySource.items.every(i => i.source === 'teammate-responder')).toBe(true);
+    const byKind = await read({ filter: { kind: 'teammate-work' } });
+    expect(byKind.items.filter(i => i.source === 'teammate-responder').map(i => i.id)).toEqual(['teammate-responder:job-RQ-DOT-jobfilter-9']);
+    const byJob = await read({ filter: { job: 'RQ-DOT-jobfilter-9' } });
+    expect(byJob.items.filter(i => i.source === 'teammate-responder').map(i => i.id)).toEqual(['teammate-responder:job-RQ-DOT-jobfilter-9']);
+    const byReplyKind = await read({ filter: { kind: 'teammate-reply' } });
+    expect(byReplyKind.items.filter(i => i.source === 'teammate-responder').map(i => i.id)).toEqual(['teammate-responder:reply-50']);
+  });
+
+  it('builds items from an injected read and reports seam states while other sources list', async () => {
+    writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- fake needs-you line\n');
+    const throwing = await read({ readTeammateResponder: () => { throw new Error('boom'); } });
+    expect(throwing.sources['teammate-responder']).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'needs-you')).toHaveLength(1);
+    const injected = await read({
+      readTeammateResponder: () => ({
+        state: 'ok' as const, jobs: [],
+        replies: [{ rowid: 77, senderId: `imessage:${'c'.repeat(16)}`, state: 'sending' as const, at: now - 2_000, claimUntil: now + 60_000, attemptedAt: now - 1_000 }],
+      }),
+    });
+    expect(injected.sources['teammate-responder']).toEqual({ state: 'healthy', pending: 1 });
+    expect(injected.items.find(i => i.id === 'teammate-responder:reply-77')).toMatchObject({ kind: 'teammate-reply', severity: 'warn' });
+    const missing = await read({ readTeammateResponder: () => ({ state: 'missing' as const, replies: [], jobs: [] }) });
+    expect(missing.sources['teammate-responder']).toEqual({ state: 'missing', pending: 0 });
   });
 });
 
@@ -11064,5 +11224,119 @@ describe('readUnifiedInbox work claims', () => {
     // The same envelope still lists as claimable bus work — the two
     // sources answer different questions and never dedupe each other.
     expect(inbox.items.some(i => i.source === 'bus' && i.id.includes('env-real'))).toBe(true);
+  });
+});
+
+describe('readUnifiedInbox leader office', () => {
+  type OfficeRead = NonNullable<UnifiedInboxOptions['readLeaderOffice']>;
+  const officeAssignment = (over: Partial<LeaderAssignment> = {}): LeaderAssignment => ({
+    rq: 'RQ-TEST-1', owner: 'engineering', lane: 'work', due: '2026-11-10',
+    status: 'assigned', outcome: null, summary: 'fix the flaky test',
+    updatedAt: '2026-11-07T10:00:00.000Z', ...over,
+  });
+  const officeOk = (assignments: LeaderAssignment[]): OfficeRead => () => ({ status: 'ok', assignments });
+  const readOffice = (readLeaderOffice: UnifiedInboxOptions['readLeaderOffice'], extra: Partial<UnifiedInboxOptions> = {}) =>
+    read({ readLeaderOffice, ...extra });
+
+  it('lists every open status under its kind, severity and blocking verdict', async () => {
+    const inbox = await readOffice(officeOk([
+      officeAssignment({ rq: 'RQ-ESC-1', status: 'escalated', owner: 'leader', lane: 'frontier', summary: 'secrets/keys', due: null }),
+      officeAssignment({ rq: 'RQ-NEW-1', status: 'assigned' }),
+      officeAssignment({ rq: 'RQ-NEW-2', status: 'in_progress' }),
+      officeAssignment({ rq: 'RQ-BLK-1', status: 'blocked' }),
+      officeAssignment({ rq: 'RQ-PRP-1', status: 'proposed' }),
+    ]));
+    expect(inbox.sources['leader-office']).toEqual({ state: 'healthy', pending: 5 });
+    const esc = inbox.items.find(i => i.id === 'leader-office:RQ-ESC-1')!;
+    expect(esc).toMatchObject({
+      source: 'leader-office', kind: 'leader-office-escalated', severity: 'warn', blocking: true,
+      title: 'Leader escalation RQ-ESC-1', since: '2026-11-07T10:00:00.000Z', expiresAt: null,
+      jobIds: ['RQ-ESC-1'], act: ['phm leader status --json'],
+    });
+    expect(esc.detail).toContain('needs the owner');
+    expect(esc.detail).toContain('secrets/keys');
+    const open = inbox.items.filter(i => i.kind === 'leader-office-open');
+    expect(open.map(i => i.id).sort()).toEqual(
+      ['leader-office:RQ-BLK-1', 'leader-office:RQ-NEW-1', 'leader-office:RQ-NEW-2', 'leader-office:RQ-PRP-1'].sort());
+    for (const item of open) expect(item.blocking).toBe(false);
+    // blocked and proposed wait on a claim conflict or a standing grant —
+    // warn; assigned and in_progress are tracked work the router admitted —
+    // info.
+    expect(inbox.items.find(i => i.id === 'leader-office:RQ-BLK-1')).toMatchObject({ severity: 'warn' });
+    expect(inbox.items.find(i => i.id === 'leader-office:RQ-PRP-1')).toMatchObject({ severity: 'warn' });
+    expect(inbox.items.find(i => i.id === 'leader-office:RQ-NEW-1')).toMatchObject({ severity: 'info' });
+    expect(inbox.items.find(i => i.id === 'leader-office:RQ-NEW-2')).toMatchObject({ severity: 'info' });
+  });
+
+  it('carries owner, lane, due and summary in an open item detail and the assign deep link', async () => {
+    const inbox = await readOffice(officeOk([officeAssignment()]));
+    const item = inbox.items.find(i => i.id === 'leader-office:RQ-TEST-1')!;
+    expect(item).toMatchObject({
+      kind: 'leader-office-open', title: 'Leader assignment RQ-TEST-1 (assigned)',
+      detail: 'owner engineering · lane work · due 2026-11-10 — fix the flaky test',
+      act: ['phm leader status --json',
+        'phm leader assign --rq RQ-TEST-1 --owner engineering --summary "<work summary>" --status <status> --json'],
+    });
+  });
+
+  it('keeps since honest — a recorded updatedAt lists, an unparseable one stays null', async () => {
+    const inbox = await readOffice(officeOk([
+      officeAssignment({ rq: 'RQ-DATED-1' }),
+      officeAssignment({ rq: 'RQ-DATED-2', updatedAt: 'not-a-date' }),
+    ]));
+    expect(inbox.items.find(i => i.id === 'leader-office:RQ-DATED-1')!.since).toBe('2026-11-07T10:00:00.000Z');
+    expect(inbox.items.find(i => i.id === 'leader-office:RQ-DATED-2')!.since).toBeNull();
+  });
+
+  it('lists a row without an rq under a positional label and no job citation', async () => {
+    const inbox = await readOffice(officeOk([officeAssignment({ rq: '' })]));
+    const item = inbox.items.find(i => i.source === 'leader-office')!;
+    expect(item.id).toBe('leader-office:row-1');
+    expect(item.title).toBe('Leader assignment row-1 (assigned)');
+    expect(item.jobIds).toBeUndefined();
+    // Without an rq the assign deep link cannot form — only the status read stays.
+    expect(item.act).toEqual(['phm leader status --json']);
+  });
+
+  it('reports a verified-absent office file missing and a real zero pending', async () => {
+    const inbox = await readOffice(() => ({ status: 'missing' }));
+    expect(inbox.sources['leader-office']).toEqual({ state: 'missing', pending: 0 });
+    expect(inbox.items.filter(i => i.source === 'leader-office')).toHaveLength(0);
+  });
+
+  it('reports an unreadable or invalid office file unavailable — never an empty office', async () => {
+    const inbox = await readOffice(() => ({ status: 'unavailable' }));
+    expect(inbox.sources['leader-office']).toEqual({ state: 'unavailable', pending: null });
+    expect(inbox.items.filter(i => i.source === 'leader-office')).toHaveLength(0);
+  });
+
+  it('keeps a readable office with no open assignments healthy at a real zero', async () => {
+    const inbox = await readOffice(officeOk([]));
+    expect(inbox.sources['leader-office']).toEqual({ state: 'healthy', pending: 0 });
+    expect(inbox.items.filter(i => i.source === 'leader-office')).toHaveLength(0);
+  });
+
+  it('degrades to unavailable when the read throws', async () => {
+    const inbox = await read({ readLeaderOffice: () => { throw new Error('office boom'); } });
+    expect(inbox.sources['leader-office']).toEqual({ state: 'unavailable', pending: null });
+    expect(inbox.items.filter(i => i.source === 'leader-office')).toHaveLength(0);
+  });
+
+  it('narrows under --source, --kind, --job and --blocking like every other source', async () => {
+    const assignments = [
+      officeAssignment({ rq: 'RQ-ESC-1', status: 'escalated', owner: 'leader', lane: 'frontier', summary: 'secrets/keys', due: null }),
+      officeAssignment({ rq: 'RQ-NEW-1', status: 'assigned' }),
+      officeAssignment({ rq: 'RQ-NEW-2', status: 'blocked' }),
+    ];
+    const bySource = await readOffice(officeOk(assignments), { filter: { source: 'leader-office' } });
+    expect(bySource.items).toHaveLength(3);
+    expect(bySource.items.every(i => i.source === 'leader-office')).toBe(true);
+    expect(bySource.sources['leader-office']).toEqual({ state: 'healthy', pending: 3 });
+    const byKind = await readOffice(officeOk(assignments), { filter: { kind: 'leader-office-escalated' } });
+    expect(byKind.items.map(i => i.id)).toEqual(['leader-office:RQ-ESC-1']);
+    const byJob = await readOffice(officeOk(assignments), { filter: { job: 'RQ-NEW-1' } });
+    expect(byJob.items.filter(i => i.source === 'leader-office').map(i => i.id)).toEqual(['leader-office:RQ-NEW-1']);
+    const byBlocking = await readOffice(officeOk(assignments), { filter: { blocking: true } });
+    expect(byBlocking.items.filter(i => i.source === 'leader-office').map(i => i.id)).toEqual(['leader-office:RQ-ESC-1']);
   });
 });

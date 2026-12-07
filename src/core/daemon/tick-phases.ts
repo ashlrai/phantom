@@ -48,12 +48,24 @@ export const TICK_PHASE_SKILL_NUDGE_MS = 60_000;
 export const TICK_PHASE_EMPTY_TAG_SYNC_MS = 60_000;
 export const TICK_PHASE_MODEL_CAP_SYNC_MS = 60_000;
 export const TICK_PHASE_VISIT_SYNC_MS = 60_000;
+export const TICK_PHASE_TELEMETRY_SYNC_MS = 60_000;
 export const TICK_PHASE_SWAPOUT_SYNC_MS = 60_000;
 export const TICK_PHASE_RUNS_HISTORY_SAMPLE_MS = 60_000;
 export const TICK_PHASE_CI_BOUNDARY_SYNC_MS = 120_000;
 export const TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS = 60_000;
 export const TICK_PHASE_SCORECARD_SNAPSHOT_MS = 120_000;
 export const TICK_PHASE_EVAL_PRS_EXPORT_MS = 120_000;
+export const TICK_PHASE_EXPERIMENT_STAMP_MS = 60_000;
+/**
+ * Sampled model race (M166): two sequential sandboxed engine runs plus
+ * judging. The off-tick signal aborts the race at the deadline; a partial
+ * record is still honest evidence.
+ */
+export const TICK_PHASE_MODEL_RACE_MS = 30 * 60_000;
+export const TICK_PHASE_ROUTE_SHADOW_SYNC_MS = 120_000;
+export const TICK_PHASE_WEIGHT_REPLAY_SYNC_MS = 120_000;
+/** Retro sweep + nightly retro: the heaviest self-improvement feed (multi-store reads, daily-capped model calls). */
+export const TICK_PHASE_RETRO_SWEEP_SYNC_MS = 5 * 60_000;
 export const TICK_PHASE_CAPACITY_MS = 30_000;
 export const TICK_PHASE_DISPATCH_PLAN_MS = 60_000;
 export const TICK_PHASE_NODE_BRIDGE_MS = 30_000;

@@ -205,6 +205,19 @@ same cadence folds the same jobs-ledger tail plus the live READY rows of
 --apply` appends by hand, now automatic, so `phm queue stats` and
 `/api/queue/stats` stay fed; it is best-effort, never throws, dedups
 against the journal and skips the append when the journal is unreadable.
+A `telemetry-sync` off-tick job on the
+same cadence folds the same jobs-ledger tail into the agent-quality
+telemetry journal (`src/core/metrics/telemetry-feed.ts`) — the
+`session.started`/`usage`/`session.ended`/`pr.merged`/`pr.reverted` rows
+`scoring.ts`, `phm metrics recommend` and the telemetry-quality backlog
+read but nothing wrote. Emission is first-write-wins per job and event
+signature, deduplicated by markers in `metrics/telemetry-feed.jsonl`
+(the rollup sums usage events, so a replayed pass must never re-emit);
+a changed terminal verdict emits a corrective `session.ended` row.
+Jobs without dispatch evidence or still awaiting a merge verdict emit
+nothing, unrecorded fields stay absent, and `deployedToProduction` is
+never claimed; it is best-effort, never throws, and writes only under
+`~/.ashlr/metrics`.
 A `swapout-sync` off-tick job runs on every resident tick — outside the
 `selfImprove` cadence, since it is host evidence rather than queue work —
 and folds the bridge's latest `memstat.json` sample into
@@ -284,8 +297,9 @@ opts out). One bounded `gh pr list --state merged` read per discovered
 fleet repo with the light scalar field set — the heavy
 `files`/`statusCheckRollup`/`commits` fields exceed GitHub's GraphQL
 node budget at fleet merge volume, so commit-subject and check evidence
-stay honestly absent while `stable` durability, gh-revert title refs and
-mergeCommit joins resolve (`src/core/fleet/eval-prs-export.ts`). The
+stay honestly absent while `stable` durability, gh-revert title refs,
+mergeCommit joins and the recorded author login resolve
+(`src/core/fleet/eval-prs-export.ts`). The
 write is atomic under `metrics/`. A failed, incomplete, over-cap, or
 cancelled pass leaves the previous complete export in place.
 `phm fleet eval-prs-export` runs the same producer by hand
@@ -315,6 +329,52 @@ and share bars; unqualified or in-flight outcomes never fold, a missing
 or degraded trace source withholds every lesson, and stable lesson text
 lets addDelta's dedupe reinforce a recurring pattern through hits. It is
 best-effort, never throws, and writes only the playbook journal.
+An `experiment-stamp` off-tick job on the same `selfImprove` cadence is
+the queue/dispatch writer `src/core/improve/activation.ts` names as the
+remaining consumer (`src/core/improve/experiment-stamp.ts`): for every
+`improve.experiment.v1` record the digest-chained journal verifies in
+live exposure (canary or expanded — the only states that may carry
+`candidatePermille`), it resolves each queued task's arm through
+`experimentArmForTask` and stamps the `ab=<id> arm=<candidate|control>`
+labels into the job's `router-queue.md` attribute envelope, which
+dispatchd's metric writer copies onto the jobs.jsonl rows the per-arm
+outcome fold tallies into `completedPerArm`. Only READY/CLAIMED lines
+with no `ab=`/`arm=` token and no execution-or-terminal jobs-ledger row
+are stamped — RUNNING lines, already-dispatched jobs and previously
+labeled lines are never touched, and concurrent live experiments share
+the single label slot through a deterministic per-job partition. The
+journal is verified before anything is planned, so corrupt or absent
+exposure stamps nothing; queue rewrites go through the dispatcher's
+`ready.lock` plus a whole-file before-snapshot check. It is best-effort,
+never throws, and writes only `queue/router-queue.md` under the runs
+dir; `phm improve experiment stamp [--apply] [--json]` runs the same
+pass by hand.
+A `weight-replay-sync` off-tick job on the same `selfImprove` cadence
+folds the same bounded outcome projection `phm eval dataset` uses into a
+router-eval.v1 dataset, replays both the learned weight table
+`phm fleet router-weights` proposes and the `logged` baseline policy
+through the eval harness, and appends one `router.weight-replay.v1` row
+to `<runs>/metrics/router-weight-replay.jsonl`
+(`src/core/router/weight-replay-sync.ts`) — the counterfactual verdict
+those commands could only produce by hand, now recorded on real traffic.
+The comparison is in-sample evidence (the weights were computed from the
+same window — an upper bound on fit, never held-out proof), changed
+decisions replay `unobserved` since live folds carry no counterfactual
+arms, dedup is by content hash rather than clock so an unchanged evidence
+window appends nothing, and `phm fleet router-weights` surfaces the
+newest row as `latest_replay`. It is best-effort, never throws, and
+writes only under the runs dir.
+A `retro-sweep-sync` off-tick job on the same `selfImprove` cadence runs the
+retro sweep and the nightly retro (`src/core/learn/retro/sweep-sync.ts`) —
+the producers whose only schedulers were the Verse console's hourly timer and
+the Lessons endpoints, all inside the console process, while the daemon is
+where approved knowledge is consumed at dispatch. The sync shares the sweep's
+freshness gate — a completed sweep younger than the hourly interval, stamped
+in `retro-sweep.json` by any caller — so it and the Verse timer interleave
+rather than double up, attempts the self-gated nightly retro every pass, and
+honors the same `ASHLR_RETRO_SWEEP_TIMER` kill switch and test-runner
+default. It is best-effort, never throws, and writes only under
+`~/.ashlr/learn/`.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;
@@ -400,6 +460,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `empty-tag-sync` | 1 min            | `TICK_PHASE_EMPTY_TAG_SYNC_MS`; resident off-tick empty-tag/dupcheck evidence feed |
 | `model-cap-sync` | 1 min            | `TICK_PHASE_MODEL_CAP_SYNC_MS`; resident off-tick worker-log/meta → model-caps.json feed |
 | `visit-sync`     | 1 min            | `TICK_PHASE_VISIT_SYNC_MS`; resident off-tick queue-visit journal feed |
+| `telemetry-sync` | 1 min            | `TICK_PHASE_TELEMETRY_SYNC_MS`; resident off-tick jobs-ledger → telemetry events feed |
 | `swapout-sync`   | 1 min            | `TICK_PHASE_SWAPOUT_SYNC_MS`; resident off-tick memstat → swapout-rate ledger feed |
 | `runs-history-sample` | 1 min       | `TICK_PHASE_RUNS_HISTORY_SAMPLE_MS`; resident off-tick runs-history.jsonl sampler feed |
 | `ci-boundary-sync` | 2 min          | `TICK_PHASE_CI_BOUNDARY_SYNC_MS`; resident off-tick gh → jobs.jsonl CI-boundary feed |
@@ -408,6 +469,9 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `eval-prs-export` | 2 min          | `TICK_PHASE_EVAL_PRS_EXPORT_MS`; interval-gated resident off-tick gh → metrics/eval-prs.json feed |
 | `learn-propose`   | 1 min            | `TICK_PHASE_LEARN_PROPOSE_MS`; resident off-tick jobs-ledger → harness-hypothesis feed |
 | `judge-lessons`  | 1 min            | `TICK_PHASE_JUDGE_LESSONS_MS`; resident off-tick judge-trace → ACE judge-playbook lesson feed (acePlaybook only) |
+| `experiment-stamp` | 1 min       | `TICK_PHASE_EXPERIMENT_STAMP_MS`; resident off-tick live-exposure → router-queue.md arm-label writer |
+| `weight-replay-sync` | 2 min        | `TICK_PHASE_WEIGHT_REPLAY_SYNC_MS`; resident off-tick learned-weight replay feed |
+| `retro-sweep-sync` | 5 min           | `TICK_PHASE_RETRO_SWEEP_SYNC_MS`; resident off-tick retro sweep + nightly retro, freshness-gated |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |
 | `capacity`       | 30 s             | `TICK_PHASE_CAPACITY_MS`; internally probed             |
@@ -450,6 +514,13 @@ owner's Mac). Now:
 - `~/.ashlr/self-heal-cursor.json` names the last repo reached, and the next
   cycle starts after it. A large enrollment is covered over several ticks.
   The result reports `deferred` (repos not reached) and `budgetExhausted`.
+- each rotation also appends one `fleet.self-heal-cycle.v1` line to
+  `metrics/self-heal-cycles.jsonl` under the fleet runs directory
+  (`~/.ashlr-runs` or `$ASHLR_RUNS_DIR`): enrolled/checked counts, the broken
+  checkout paths, heal proposals, `deferred` and `budgetExhausted`.
+  `phm improve discover` folds recurring deferred tails and persistently
+  broken repos into the self-improvement backlog; targeted
+  `runSelfHealCycleForRepos` verification re-checks do not journal.
 
 ## Idle parking backs off
 
