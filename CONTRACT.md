@@ -4822,7 +4822,7 @@ no execution authority; the token returns only to its acquirer.
 `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--no-seats]`. `readBusWorkMine(agent, options?)`
 (`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `includeSeats?`, `coordination?`, `forum?`, `trail?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `now?: () => number` frozen once
 across all reads) returns `BusWorkMineResult`: `{status:'ok', agent,
-asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, claimDrift, jobs, announced, next, handoffs, deadLetters, contextReplies, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, sendGate, orgOutbox, seats?, forum?, peers?, peerDispatch?, trail?}` or `{status:'invalid',
+asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, claimDrift, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, sendGate, orgOutbox, seats?, forum?, peers?, peerDispatch?, trail?}` or `{status:'invalid',
 reason}` for a
 ref outside the printable-label rule, a `job` outside the same rule
 (`invalid-job`), a `contains` outside the shared bounded free-text
@@ -4965,6 +4965,48 @@ open with claim keys appears in both `jobs` (the claimable view) and
 `announced` (the ownership view). The section carries the same feed `skipped`
 damaged-row count the jobs section reports, on `ok` and `refused` alike. A non-ok feed reports the section's own
 `refused`/`unavailable`/`retryable`/`invalid` state, never an empty list.
+`statuses` is the announced side's durable complement: the agent's slice of
+the coordination `statuses` table `setWorkStatus` upserts on every accepted
+`work.status` — the same store `agents bus status` counts and `agents bus
+work statuses` lists — restricted to non-terminal rows (`done`/`terminated`
+drop off exactly like `announced`; `failed` stays because only the announcer
+may move it) whose job the live feed no longer projects. Once an
+announcement's retained receipts expire or are skipped as damaged the feed
+forgets the job while the registry row survives, so this section keeps
+answering "what did I post and where does it stand" — including the
+`running`/`idle`/`blocked`/`failed` states only the announcer may move and
+the open `queued`/`rescheduled` rows a worker can still claim through
+`claim acquire --key`, which needs no feed job. It reports
+`{status:'ok', source, matched, items, truncated}` or
+`{status:'unavailable'}`: `source` is the coordination read's own state —
+`missing` a verified-empty registry, `unavailable` collapsing the section to
+unknown, never an empty list — and a row whose job the feed still shows
+stays under `announced` (the live projection is authoritative), while a
+non-ok feed cannot prove coverage so no job id is excluded then and every
+owned non-terminal row lists rather than none. `matched` counts the rows
+the applied filters keep before the `WORK_MINE_STATUSES_MAX` display cap,
+newest `updatedAt` first with job id breaking ties, and `truncated` is
+definitive. Each `BusWorkMineStatus` item carries the row's structured
+fields — `jobId`, `status` (a `WORK_STATUSES` member the store proved on
+read), epoch-ms `updatedAt`, announcer `owner` label, `provider`, `repo`,
+`claimKeys` — plus live claim coverage computed through the shared
+`busWorkFeedClaimOverlapIndex` over the coordination read's live claims:
+hold coverage is always complete here (statuses exist only when the
+coordination read is 'available', which lists every claim row), so `held`/
+`heldKeys`/`freeKeys` are definite booleans/lists, never the feed
+sections' tri-state, and `holders` lists the shown live holds as
+`BusWorkMineJobHold` entries capped at `WORK_MINE_STATUS_HOLDERS_MAX` per
+row with `holdersTruncated` marking a cut — never fencing tokens or lease
+source ids. The registry row carries no title, priority, recipient,
+deadline or envelope citation, so none is invented. `--job` keeps one
+exact job id, `--contains` searches the same fields `work statuses
+--contains` does (job id, owner, provider, repo, status, claim keys),
+`--since`/`--before` bound `updatedAt`, and `--from`/`--exclude-from`
+apply the announced section's announcer-as-sender owner rule; every other
+filter leaves the section whole — the row carries no priority, recipient,
+wire-body citation, body kind, result or thread label the digest could
+prove (the same "unknown stays unfiltered" rule `claimDrift` and
+`channels` follow).
 `next` lists the
 claimable work envelopes addressed to the agent — every live receipt whose
 `isClaimableWork` body (`kind:'work'` or a protocol-v1 `task`) and whose `to`/`from`

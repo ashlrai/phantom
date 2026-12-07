@@ -8,7 +8,10 @@
  * (message-id leases resolved to the retained envelope they cover), open
  * and announced work-feed jobs with per-key hold coverage — each blocked
  * key's shown holders (owner label, lease expiry, claim class) named
- * inline — claimable work
+ * inline — plus the durable work-status registry rows those announcements
+ * left behind once their retained receipts rolled off, so a feed-forgotten
+ * job's last recorded status and live claim coverage still answer "where
+ * does my announced work stand" — claimable work
  * envelopes and worker-handoff assignments in bus-next order, the
  * conversation threads waiting on its answer, its own unanswered asks,
  * blocked threads it is party to, wake hints, the next inbox page,

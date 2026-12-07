@@ -2724,6 +2724,32 @@ declarations. The hold fields let the announcer see that a job reporting
 without a second `claim list` or `work feed --claims` read; only the
 announcer may reschedule or terminate it. A non-ok feed reports the section's own
 `refused`/`unavailable`/`retryable`/`invalid` state, never an empty list.
+A `statuses` section is the announced side's durable complement: once an
+announcement's retained receipts expire or are skipped as damaged the feed
+forgets the job while the coordination `statuses` table — the same store
+`agents bus status` counts and `agents bus work statuses` lists — still
+records its last accepted status, so the section keeps answering "what did
+I post and where does it stand" for every non-terminal registry row the
+agent's labels announced that the live feed no longer projects (`done`/
+`terminated` drop off like `announced`; `failed` stays because only the
+announcer may move it). Each item carries the row's structured fields —
+job id, last recorded status, epoch-ms `updatedAt`, announcer owner label,
+provider, repo and claim keys — plus definite live claim coverage (`held`/
+`heldKeys`/`freeKeys`/`holders`, complete by construction since statuses
+exist only when the coordination read lists every claim row), so an open
+`queued`/`rescheduled` row still reads as work a peer can claim through
+`claim acquire --key` — which needs no feed job — and a `running`/`idle`
+row with no live hold reads as stalled work only the announcer can move.
+A row whose job the feed still shows stays under `announced` — the live
+projection is authoritative — a non-ok feed cannot prove coverage so every
+owned non-terminal row lists rather than none, and an unreadable
+coordination table reports the section `unavailable`, never an empty
+list. `--job`, `--contains` (the same fields `work statuses --contains`
+searches), `--since`/`--before` and `--from`/`--exclude-from` narrow it;
+every other filter leaves the section whole, the same "unknown stays
+unfiltered" rule `claimDrift` and `channels` follow, since the row
+carries no title, priority, recipient, wire-body citation, body kind,
+result or thread label the digest could prove.
 For the
 `next`/`handoffs` sections "addressed to it" means any label of the resolved
 identity or a `group:<channel>:<topic>` address of a registry channel it

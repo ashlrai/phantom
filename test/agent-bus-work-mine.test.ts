@@ -625,6 +625,184 @@ describe('readBusWorkMine', () => {
       receipt: { id: 'post-dup-2' } });
   });
 
+  it('keeps the agent\'s announced jobs visible in statuses after the feed forgets them', async () => {
+    const options = setup();
+    register(options, 'atlas', 'nova');
+    registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
+    registerAgentIdentity({ handle: 'nova', runtime: { cli: 'codex', provider: 'codex-personal', model: null } }, options);
+
+    await announce(options, 'atlas', 'RQ-S-1', ['queue:RQ-S-1', 'repo:a/b']);
+    await announce(options, 'atlas', 'RQ-S-2', ['queue:RQ-S-2']);
+    await announce(options, 'nova', 'RQ-S-N', ['queue:RQ-S-N']);
+    options.clock.now += 1_000;
+    expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-S-1', status: 'running', id: 'ws-s1' }, options))
+      .toMatchObject({ status: 'posted' });
+    options.clock.now += 1_000;
+    expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-S-2', status: 'blocked', id: 'ws-s2' }, options))
+      .toMatchObject({ status: 'posted' });
+    expect(await updateWorkStatus({ from: 'nova', jobId: 'RQ-S-N', status: 'failed', id: 'ws-sn' }, options))
+      .toMatchObject({ status: 'posted' });
+
+    // While the retained receipts live the feed is authoritative: announced
+    // owns the jobs and the registry slice stays empty.
+    const live = readBusWorkMine('atlas', options);
+    expect(live.status).toBe('ok');
+    if (live.status !== 'ok') throw new Error('unreachable');
+    expect(live.announced).toMatchObject({ status: 'ok', matched: 2 });
+    expect(live.statuses).toMatchObject({ status: 'ok', source: 'available', matched: 0, items: [] });
+
+    // Roll the clock past the work TTL: every retained receipt expires, the
+    // feed forgets the jobs, and the durable registry rows are the only
+    // trace of what the agent announced and where each stands.
+    options.clock.now += 8 * 24 * 60 * 60 * 1000;
+
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.announced).toMatchObject({ status: 'ok', matched: 0, items: [] });
+    expect(result.statuses).toMatchObject({ status: 'ok', source: 'available', matched: 2, truncated: false });
+    if (result.statuses.status !== 'ok') throw new Error('unreachable');
+    // Newest recorded status first; nova's failed job is not atlas's slice.
+    expect(result.statuses.items.map(item => item.jobId)).toEqual(['RQ-S-2', 'RQ-S-1']);
+    const byId = new Map(result.statuses.items.map(item => [item.jobId, item]));
+    expect(byId.get('RQ-S-2')).toMatchObject({ status: 'blocked', owner: 'agent:atlas',
+      provider: 'claude', repo: 'a/b', claimKeys: ['queue:RQ-S-2'],
+      held: false, heldKeys: [], freeKeys: ['queue:RQ-S-2'], holders: [], holdersTruncated: false });
+    expect(byId.get('RQ-S-1')).toMatchObject({ status: 'running', claimKeys: ['queue:RQ-S-1', 'repo:a/b'],
+      held: false, heldKeys: [], freeKeys: ['queue:RQ-S-1', 'repo:a/b'] });
+    // The human lines carry the same registry rows announced can no longer show.
+    const text = formatBusWorkMine(result);
+    expect(text.some(line => line.startsWith('statuses=2 shown=2'))).toBe(true);
+    expect(text.some(line => line.includes('RQ-S-2 blocked') && line.includes('heldkeys=none'))).toBe(true);
+
+    // nova's slice holds only its own feed-forgotten announcement.
+    const other = readBusWorkMine('nova', options);
+    expect(other.status).toBe('ok');
+    if (other.status !== 'ok') throw new Error('unreachable');
+    expect(other.statuses).toMatchObject({ status: 'ok', matched: 1 });
+    if (other.statuses.status !== 'ok') throw new Error('unreachable');
+    expect(other.statuses.items[0]).toMatchObject({ jobId: 'RQ-S-N', status: 'failed', owner: 'agent:nova' });
+  });
+
+  it('annotates feed-forgotten statuses with live claim coverage and applies the provable filters', async () => {
+    const options = setup();
+    register(options, 'atlas', 'nova');
+    registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
+    registerAgentIdentity({ handle: 'nova', runtime: { cli: 'codex', provider: 'codex-personal', model: null } }, options);
+
+    await announce(options, 'atlas', 'RQ-T-1', ['queue:RQ-T-1', 'repo:a/b']);
+    await announce(options, 'atlas', 'RQ-T-2', ['queue:RQ-T-2']);
+    await announce(options, 'atlas', 'RQ-T-3', ['queue:RQ-T-3']);
+    await announce(options, 'atlas', 'RQ-T-4', []);
+    options.clock.now += 1_000;
+    expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-T-1', status: 'running', id: 'ws-t1' }, options))
+      .toMatchObject({ status: 'posted' });
+    options.clock.now += 1_000;
+    expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-T-2', status: 'queued', id: 'ws-t2' }, options))
+      .toMatchObject({ status: 'posted' });
+    options.clock.now += 1_000;
+    expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-T-3', status: 'done', id: 'ws-t3' }, options))
+      .toMatchObject({ status: 'posted' });
+    options.clock.now += 1_000;
+    expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-T-4', status: 'failed', id: 'ws-t4' }, options))
+      .toMatchObject({ status: 'posted' });
+
+    // Expire the retained receipts, then take a live hold on one declared key.
+    options.clock.now += 8 * 24 * 60 * 60 * 1000;
+    claim(options, 'queue:RQ-T-1', 'nova', 'test:nova-t1', options.clock.now);
+
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok' || result.statuses.status !== 'ok') throw new Error('unreachable');
+    // done drops off like announced; failed stays — only the announcer may move it.
+    expect(result.statuses.matched).toBe(3);
+    const byId = new Map(result.statuses.items.map(item => [item.jobId, item]));
+    expect(byId.has('RQ-T-3')).toBe(false);
+    // The claimed key reads held with its holder named; the repo key stays provably free.
+    expect(byId.get('RQ-T-1')).toMatchObject({ status: 'running', held: true,
+      heldKeys: ['queue:RQ-T-1'], freeKeys: ['repo:a/b'], holdersTruncated: false });
+    expect(byId.get('RQ-T-1')!.holders).toEqual([
+      { claimKey: 'queue:RQ-T-1', owner: 'nova', leaseUntil: options.clock.now + 60_000, origin: 'resource' }]);
+    expect(byId.get('RQ-T-2')).toMatchObject({ status: 'queued', held: false,
+      heldKeys: [], freeKeys: ['queue:RQ-T-2'], holders: [] });
+    expect(byId.get('RQ-T-4')).toMatchObject({ status: 'failed', claimKeys: [], held: false,
+      heldKeys: [], freeKeys: [] });
+
+    // --job keeps the one exact registry row.
+    const one = readBusWorkMine('atlas', { ...options, job: 'RQ-T-2' });
+    expect(one.status).toBe('ok');
+    if (one.status !== 'ok' || one.statuses.status !== 'ok') throw new Error('unreachable');
+    expect(one.statuses).toMatchObject({ matched: 1 });
+    expect(one.statuses.items[0]).toMatchObject({ jobId: 'RQ-T-2' });
+
+    // --contains searches the same fields `work statuses --contains` does:
+    // a claim-key needle keeps the row declaring it, a status needle keeps
+    // the row recording it.
+    const keyNeedle = readBusWorkMine('atlas', { ...options, contains: 'queue:RQ-T-2' });
+    expect(keyNeedle.status).toBe('ok');
+    if (keyNeedle.status !== 'ok' || keyNeedle.statuses.status !== 'ok') throw new Error('unreachable');
+    expect(keyNeedle.statuses.items.map(item => item.jobId)).toEqual(['RQ-T-2']);
+    const statusNeedle = readBusWorkMine('atlas', { ...options, contains: 'failed' });
+    expect(statusNeedle.status).toBe('ok');
+    if (statusNeedle.status !== 'ok' || statusNeedle.statuses.status !== 'ok') throw new Error('unreachable');
+    expect(statusNeedle.statuses.items.map(item => item.jobId)).toEqual(['RQ-T-4']);
+
+    // --since/--before bound the row's recorded updatedAt: the status posts
+    // landed at t=2000/3000/4000/5000 on the frozen clock, so a 2500 cutoff
+    // keeps the two newest rows and a 4000 exclusive bound keeps the two
+    // oldest — newest update first inside each window.
+    const since = readBusWorkMine('atlas', { ...options, since: 2_500 });
+    expect(since.status).toBe('ok');
+    if (since.status !== 'ok' || since.statuses.status !== 'ok') throw new Error('unreachable');
+    expect(since.statuses.items.map(item => item.jobId)).toEqual(['RQ-T-4', 'RQ-T-2']);
+    const before = readBusWorkMine('atlas', { ...options, before: 4_000 });
+    expect(before.status).toBe('ok');
+    if (before.status !== 'ok' || before.statuses.status !== 'ok') throw new Error('unreachable');
+    expect(before.statuses.items.map(item => item.jobId)).toEqual(['RQ-T-2', 'RQ-T-1']);
+
+    // --from/--exclude-from apply the announcer-as-sender owner rule.
+    const fromNova = readBusWorkMine('atlas', { ...options, from: 'nova' });
+    expect(fromNova.status).toBe('ok');
+    if (fromNova.status !== 'ok' || fromNova.statuses.status !== 'ok') throw new Error('unreachable');
+    expect(fromNova.statuses.matched).toBe(0);
+    const excludeAtlas = readBusWorkMine('atlas', { ...options, excludeFrom: 'atlas' });
+    expect(excludeAtlas.status).toBe('ok');
+    if (excludeAtlas.status !== 'ok' || excludeAtlas.statuses.status !== 'ok') throw new Error('unreachable');
+    expect(excludeAtlas.statuses.matched).toBe(0);
+
+    // A filter the row cannot prove — band, room, envelope citation — leaves
+    // the section whole rather than reporting a scoped verdict never proven.
+    const priority = readBusWorkMine('atlas', { ...options, priority: 'P1' });
+    expect(priority.status).toBe('ok');
+    if (priority.status !== 'ok' || priority.statuses.status !== 'ok') throw new Error('unreachable');
+    expect(priority.statuses.matched).toBe(3);
+    const channel = readBusWorkMine('atlas', { ...options, channel: 'general' });
+    expect(channel.status).toBe('ok');
+    if (channel.status !== 'ok' || channel.statuses.status !== 'ok') throw new Error('unreachable');
+    expect(channel.statuses.matched).toBe(3);
+  });
+
+  it('reports the statuses section unavailable when the coordination table cannot be read', async () => {
+    const options = setup();
+    register(options, 'atlas');
+    registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
+    await announce(options, 'atlas', 'RQ-U-1', ['queue:RQ-U-1']);
+    options.clock.now += 1_000;
+    expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-U-1', status: 'running', id: 'ws-u1' }, options))
+      .toMatchObject({ status: 'posted' });
+    options.clock.now += 8 * 24 * 60 * 60 * 1000;
+
+    // Poison the coordination table: the registry rows are unknown, never an
+    // empty list passed off as verified.
+    writeFileSync(join(options.root, 'coordination', 'claims.json'), 'invalid JSON');
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.statuses).toEqual({ status: 'unavailable' });
+    const text = formatBusWorkMine(result);
+    expect(text).toContain('statuses=unknown');
+  });
+
   it('lists addressed mail with claim handles and resumes the page without loss', async () => {
     const options = setup();
     register(options, 'atlas', 'nova');

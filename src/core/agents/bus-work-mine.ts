@@ -7,7 +7,9 @@
  * jobs it
  * could still claim, the work-feed jobs it announced that have not finished —
  * each with the live claim coverage of its declared keys and the shown hold
- * rows naming who holds each blocked key and until when —
+ * rows naming who holds each blocked key and until when — plus the durable
+ * work-status registry rows those announcements left behind once their
+ * retained receipts rolled off —
  * the claimable work envelopes and worker-handoff
  * assignments addressed to it — under any of its labels or to a channel it
  * belongs to — in `bus next` order, the transport dead-letter reports whose
@@ -60,7 +62,7 @@
  * claims, no dispatch — the board section reads an existing board only and
  * never creates its state directory or lock file.
  */
-import { coordinationRowBlocks, listCoordination } from './claim-store.js';
+import { coordinationRowBlocks, listCoordination, type WorkStatusView } from './claim-store.js';
 import { existsSync, lstatSync } from 'node:fs';
 import { hostname, homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -71,7 +73,7 @@ import { busBodyKind, busBodyResultOutcome, busBodyThread, parseClaimKey, WORK_R
 import type { AgentMessageKind } from '../fleet/agent-messages.js';
 import { conversationScope, readAgentConversations, waitingRequest, type AgentConversations, type Conversation, type ConversationScope } from '../fleet/agent-conversations.js';
 import { plainAge } from '../fleet/agent-conversation-model.js';
-import { BUS_FEED_OPEN_STATUSES, busWorkFeedHoldIndex, busWorkFeedJobCitesEnvelope, busWorkFeedJobHold, busWorkFeedJobSearchText, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher,
+import { BUS_FEED_OPEN_STATUSES, busWorkFeedClaimOverlapIndex, busWorkFeedHoldIndex, busWorkFeedJobCitesEnvelope, busWorkFeedJobHold, busWorkFeedJobSearchText, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher,
   busWorkJobDispatch, busWorkJobResultSuffix, readBusWorkFeed, type BusWorkFeedHold, type BusWorkFeedHoldCoverage, type BusWorkFeedJob,
   type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { agentWakeClaimHolderSuffix, agentWakeMessageSuffix, busBodyFallbackSummary, busBodyInReplyToMatch, busBodyJobIds, busBodyJobId, busBodyJobMatch,
@@ -938,6 +940,75 @@ export type BusWorkMineAnnounced =
       skipped: number }
   | { status: 'unavailable' | 'retryable' | 'invalid' };
 
+/**
+ * One durable work-status registry row this agent announced that the live
+ * feed no longer shows — the announced side's answer to "where does my work
+ * stand" after the `work.post`/`work.status` receipts roll off. The registry
+ * keeps the last accepted status per job until store-pressure eviction, so
+ * a job the feed forgot can still read `running`, `blocked` or `failed` —
+ * states only the announcer may move — and an open `queued`/`rescheduled`
+ * row can still be claimed through `claim acquire --key`, which needs no
+ * feed job. Every field is structured store data: the row carries no title,
+ * priority, recipient, deadline or envelope citation, so none is invented.
+ */
+export interface BusWorkMineStatus {
+  /** The job id the registry row records — `agents bus work statuses --job <jobId>` reads it. */
+  jobId: string;
+  /** The last recorded status — a `WORK_STATUSES` member the store proved on read. */
+  status: string;
+  /** Epoch-ms stamp of the last recorded status write. */
+  updatedAt: number;
+  /** Announcer routing label the row records — one of the agent's own matched labels. */
+  owner: string;
+  provider: string;
+  repo: string;
+  /** The job's declared claim keys — at most the schema's 16. */
+  claimKeys: string[];
+  /** True when a declared key has a live coordination hold; false when none does. Hold coverage is always complete here — a statuses row exists only when the coordination read is 'available', which lists every claim row — so the tri-state the feed sections report never applies. */
+  held: boolean;
+  /** Declared keys with at least one live hold, in declaration order. */
+  heldKeys: string[];
+  /** Declared keys with no live hold — provably free for `claim acquire --key`, in declaration order. */
+  freeKeys: string[];
+  /** The live holds on this row's declared keys — who holds each blocked key and until when, capped at `WORK_MINE_STATUS_HOLDERS_MAX` per row; `holdersTruncated` marks a cut. Never carries fencing tokens or lease source ids. */
+  holders: BusWorkMineJobHold[];
+  /** True only when live holds beyond the shown per-row cap exist. */
+  holdersTruncated: boolean;
+}
+
+/**
+ * The `statuses` digest section: this agent's slice of the durable
+ * per-job work-status registry (`agents bus work statuses`, the
+ * coordination `statuses` table `setWorkStatus` upserts on every accepted
+ * `work.status`) restricted to rows the live feed no longer projects —
+ * the complement `announced` cannot see once the announcement's retained
+ * receipts expire or are skipped as damaged while the registry row
+ * survives. `matched` counts every row the agent's labels announced under
+ * the jobs section's owner matcher that has not reached `done` or
+ * `terminated` (the same non-terminal set `announced` keeps — `failed`
+ * stays because only the announcer may move it), newest `updatedAt`
+ * first, before the display cap; `truncated` is definitive. A row whose
+ * job the feed still shows is left to `announced` — the live projection
+ * is authoritative — and a non-ok feed cannot prove coverage, so no job
+ * id is excluded then and every owned non-terminal row lists rather than
+ * none (the feed sections report their own state beside it). `source`
+ * keeps the store honest: `missing` is a verified-empty registry and
+ * `unavailable` means the rows are unknown, not absent — the section
+ * collapses to `{status:'unavailable'}` then. `--job` keeps one exact
+ * job id, `--contains` searches the same fields `work statuses
+ * --contains` does (job id, owner, provider, repo, status, claim keys),
+ * `--since`/`--before` bound `updatedAt` and `--from`/`--exclude-from`
+ * apply the announced section's announcer-as-sender owner rule; every
+ * other filter leaves the section whole — the row carries no priority,
+ * recipient, wire-body citation, body kind, result or thread label the
+ * digest could prove (the same "unknown stays unfiltered" rule
+ * `claimDrift` and `channels` follow).
+ */
+export type BusWorkMineStatuses =
+  | { status: 'ok'; source: 'missing' | 'available'; matched: number;
+      items: BusWorkMineStatus[]; truncated: boolean }
+  | { status: 'unavailable' };
+
 export type BusWorkMineWakes =
   | { status: 'ok'; agent: string;
       /** Same scope `readAgentWakes` reports: 'identity' for a registered ref, 'label' for the literal-`to` fallback. */
@@ -1735,7 +1806,7 @@ export type BusWorkMineResult =
       /** The exchange-peer filter the read applied, echoed for JSON consumers; absent on an unfiltered read. */
       with?: string;
       claims: BusWorkMineClaims; claimDrift: BusWorkMineClaimDrift;
-      jobs: BusWorkMineJobs; announced: BusWorkMineAnnounced;
+      jobs: BusWorkMineJobs; announced: BusWorkMineAnnounced; statuses: BusWorkMineStatuses;
       next: BusWorkMineNext;
       handoffs: BusWorkMineHandoffs; deadLetters: BusWorkMineDeadLetters;
       contextReplies: BusWorkMineContextReplies;
@@ -1806,6 +1877,10 @@ const WORK_MINE_CONTEXT_REPLIES_MAX = 20;
 const WORK_MINE_CLAIM_DRIFT_MAX = 20;
 /** Live announced jobs a digest shows, newest update first; `matched` keeps the true total. */
 const WORK_MINE_ANNOUNCED_MAX = 50;
+/** Feed-forgotten announced registry rows a digest shows, newest update first; `matched` keeps the true total. */
+const WORK_MINE_STATUSES_MAX = 50;
+/** Live hold entries one statuses row shows before `holdersTruncated` marks the cut. */
+const WORK_MINE_STATUS_HOLDERS_MAX = 20;
 /** Waiting conversation threads a digest shows per direction, longest wait first; `matched` keeps the true total. */
 const WORK_MINE_THREADS_MAX = 20;
 /** Blocked conversation threads a digest shows, longest-standing first; `matched` keeps the true total. */
@@ -2030,6 +2105,103 @@ function announcedSection(feed: BusWorkFeedReadResult, agent: string, root: stri
       .map(job => busWorkMineAnnouncedAnnotation(job, heldByJob.get(job.id), coverage,
         holdsByJob.get(job.id))),
     truncated: live.length > WORK_MINE_ANNOUNCED_MAX, skipped: feed.skipped };
+}
+
+/** The status-row fields `--contains` searches — the same set `work statuses
+ * --contains` matches, so a hit is always visible in the row it selects. */
+function busWorkMineStatusContains(row: WorkStatusView, needle: string): boolean {
+  return busReadContainsMatch(row.jobId, needle) ||
+    busReadContainsMatch(row.owner, needle) ||
+    busReadContainsMatch(row.provider, needle) ||
+    busReadContainsMatch(row.repo, needle) ||
+    busReadContainsMatch(row.status, needle) ||
+    row.claimKeys.some(key => busReadContainsMatch(key, needle));
+}
+
+/**
+ * The `statuses` digest section: this agent's slice of the durable
+ * work-status registry — the coordination `statuses` table `setWorkStatus`
+ * upserts on every accepted `work.status` — restricted to non-terminal rows
+ * the live feed no longer projects. `announced` answers "what did I post and
+ * where does it stand" only while the announcement's retained receipts live;
+ * this section keeps answering it after they roll off, because the registry
+ * row survives feed retention and still records the last accepted status —
+ * including the `running`/`idle`/`blocked`/`failed` states only the
+ * announcer may move and the open `queued`/`rescheduled` rows a worker can
+ * still claim through `claim acquire --key` (which needs no feed job). The
+ * read is one `listCoordination` peek at the digest's frozen instant — the
+ * same store `agents bus status` counts and `agents bus work statuses`
+ * lists — so `source` reports 'missing' as verified-empty and 'unavailable'
+ * as unknown, never an empty list. Hold coverage needs no claims join of its
+ * own: statuses exist only when the coordination read is 'available', which
+ * lists every claim row, so the live-claim overlap index over those rows is
+ * complete by construction and `held`/`heldKeys`/`freeKeys` are never the
+ * tri-state the feed sections report. A row whose job the feed still shows
+ * stays under `announced` — the live projection is authoritative — and a
+ * non-ok feed cannot prove coverage, so no job id is excluded then and every
+ * owned non-terminal row lists rather than none. `matched` counts the rows
+ * the applied filters keep before the display cap; `truncated` is
+ * definitive. See the `BusWorkMineStatuses` contract for the filter rules.
+ */
+function statusesSection(agent: string, options: BusWorkMineOptions,
+  feed: BusWorkFeedReadResult, nowMs: number, contains: string | undefined): BusWorkMineStatuses {
+  const listed = listCoordination(options.root, nowMs);
+  if (listed.source === 'unavailable') return { status: 'unavailable' };
+  // The store upserts one row per job id; a damaged duplicate keeps the
+  // newest stamp so the same job can never list twice — the unified inbox's
+  // registry source applies the same dedup.
+  const latest = new Map<string, WorkStatusView>();
+  for (const row of listed.statuses) {
+    const prev = latest.get(row.jobId);
+    if (prev === undefined || row.updatedAt >= prev.updatedAt) latest.set(row.jobId, row);
+  }
+  const ownerMatch = busWorkFeedOwnerMatcher(agent, { root: options.root });
+  // `from`/`excludeFrom` keep the announced section's announcer-as-sender
+  // rule: the registry's owner IS the job's announcer label, matched under
+  // the same identity-label contract, never widened on unknown state.
+  const fromOwner = options.from === undefined ? undefined : busWorkFeedOwnerMatcher(options.from, { root: options.root });
+  const excludeOwner = options.excludeFrom === undefined ? undefined : busWorkFeedOwnerMatcher(options.excludeFrom, { root: options.root });
+  // Job ids the live feed still projects — those rows stay under `announced`.
+  // A non-ok feed cannot prove coverage, so nothing is excluded then.
+  const feedJobIds = feed.status === 'ok' ? new Set(feed.jobs.map(job => job.id)) : undefined;
+  const live = listed.claims.filter(row => row.live);
+  const blockingRows = busWorkFeedClaimOverlapIndex(live);
+  const rows = [...latest.values()]
+    .filter(row => row.status !== 'done' && row.status !== 'terminated' &&
+      ownerMatch(row.owner) &&
+      (feedJobIds === undefined || !feedJobIds.has(row.jobId)) &&
+      (options.job === undefined || row.jobId === options.job) &&
+      (contains === undefined || busWorkMineStatusContains(row, contains)) &&
+      (options.since === undefined || row.updatedAt >= options.since) &&
+      (options.before === undefined || row.updatedAt < options.before) &&
+      (fromOwner === undefined || fromOwner(row.owner)) &&
+      (excludeOwner === undefined || !excludeOwner(row.owner)))
+    .sort((a, b) => b.updatedAt - a.updatedAt || (a.jobId < b.jobId ? -1 : a.jobId > b.jobId ? 1 : 0));
+  return { status: 'ok', source: listed.source, matched: rows.length,
+    items: rows.slice(0, WORK_MINE_STATUSES_MAX).map(row => {
+      const heldKeys: string[] = [];
+      const freeKeys: string[] = [];
+      for (const key of row.claimKeys) {
+        (blockingRows(key).length === 0 ? freeKeys : heldKeys).push(key);
+      }
+      // The per-key verdicts above are exact under complete coverage; only
+      // the holder detail list is capped, and `holdersTruncated` marks the
+      // cut so a shown prefix never passes as the whole hold set.
+      const holders: BusWorkMineJobHold[] = [];
+      let holdersTruncated = false;
+      for (const key of heldKeys) {
+        for (const claim of blockingRows(key)) {
+          if (holders.length >= WORK_MINE_STATUS_HOLDERS_MAX) { holdersTruncated = true; break; }
+          holders.push({ claimKey: key, owner: claim.owner, leaseUntil: claim.leaseUntil, origin: claim.origin });
+        }
+        if (holdersTruncated) break;
+      }
+      return { jobId: row.jobId, status: row.status, updatedAt: row.updatedAt,
+        owner: row.owner, provider: row.provider, repo: row.repo,
+        claimKeys: [...row.claimKeys], held: heldKeys.length > 0,
+        heldKeys, freeKeys, holders, holdersTruncated };
+    }),
+    truncated: rows.length > WORK_MINE_STATUSES_MAX };
 }
 
 /**
@@ -3342,6 +3514,10 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
     options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic, options.with);
   const announced = announcedSection(feed, agent, options.root, options.job, contains, sinceMs, beforeMs, channelPrefix,
     options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic, options.with);
+  // The durable status registry covers the announced side the feed can no
+  // longer project — the same coordination read `agents bus status` counts
+  // and `agents bus work statuses` lists, at the digest's frozen instant.
+  const statuses = statusesSection(agent, options, feed, nowMs, contains);
   // The digest's one tolerant bus scan backs both the pending-work sections
   // and claim-message resolution: damaged retained rows are skipped and
   // counted as `skipped` coverage, never fatal; an unreadable store fails
@@ -3649,7 +3825,7 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
     ...(options.result === undefined ? {} : { result: options.result }),
     ...(options.thread === undefined ? {} : { thread: options.thread }),
     ...(options.with === undefined ? {} : { with: options.with }),
-    claims, claimDrift, jobs, announced, next, handoffs, deadLetters, contextReplies,
+    claims, claimDrift, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies,
     threads, awaiting, blocked, wakes, inbox, mailbox, board,
     workBoard, sessions, coordination, channels, sendGate, orgOutbox };
 }
@@ -4336,6 +4512,23 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
         `held=${held} free=${keyList(job.freeKeys)} heldkeys=${keyList(job.heldKeys)} holders=${mineHolders(job.holders)} ` +
         `updated=${new Date(job.updatedAt).toISOString()} post=${job.postId}` +
         `${job.statusId === null ? '' : ` status=${job.statusId}`}${busWorkJobResultSuffix(job)}`);
+    }
+  }
+
+  const statuses = result.statuses;
+  if (statuses.status !== 'ok') {
+    lines.push('statuses=unknown');
+  } else {
+    lines.push(`statuses=${statuses.matched} shown=${statuses.items.length}` +
+      `${statuses.truncated ? '+truncated' : ''} source=${statuses.source}`);
+    for (const row of statuses.items) {
+      const keys = row.claimKeys.length === 0 ? 'none' : mineField(row.claimKeys.join(','), 400);
+      const keyList = (list: string[]): string => list.length === 0 ? 'none' : mineField(list.join(','), 400);
+      lines.push(`  ${row.jobId} ${row.status} owner=${row.owner} provider=${row.provider} ` +
+        `repo=${row.repo} keys=${keys} held=${row.held ? 'yes' : 'no'} ` +
+        `free=${keyList(row.freeKeys)} heldkeys=${keyList(row.heldKeys)} ` +
+        `holders=${mineHolders(row.holders)}${row.holdersTruncated ? '+truncated' : ''} ` +
+        `updated=${new Date(row.updatedAt).toISOString()}`);
     }
   }
 
