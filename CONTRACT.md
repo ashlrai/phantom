@@ -7783,6 +7783,15 @@ current time and anchors the lookback and both endpoints of the skill-use
 and post-merge observation windows. Direct dispatch and agent-action ledger
 reads use the same cutoff.
 
+`learningEligibilitySourceState(record)` (same module) is exported as the
+single source-of-truth predicate for the learning-eligible population —
+`'complete'` only for records whose dispatch/proposal (or exact
+no-proposal terminal-action) joins are whole and whose decision source is
+not degraded. Evidence folds outside the status report, such as the
+prompt-arm eval dataset (`trajectoryPromptArmDatasetJobs` in
+`src/core/eval/prompt-arm-dataset.ts`), gate on it so every consumer counts
+the same records `summarizeTrajectoryLearning` does.
+
 `ReadSkillRecordsOptions.asOfMs` supplies an optional inclusive upper
 timestamp bound to bounded `readSkillUseEvents` and
 `readSkillUseEventsWithDiagnostics` reads. Later UTC partitions and
