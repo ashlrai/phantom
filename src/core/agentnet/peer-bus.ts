@@ -147,7 +147,12 @@ export async function sendPeerMessage(input: unknown, session: PeerSession, opti
     const slackThread = parseSlackThreadRef(threadId);
     if (threadId.startsWith('slack:') && (!slackThread || slackThread.teamId !== sender.teamId || slackThread.channelId !== mapping.channel)) return { status: 'refused', reason: 'foreign-thread' };
     const message = { fromAgent: sender.callsign, ...(recipient ? { toAgent: recipient.callsign } : { channel: mapping.channel }),
-      kind: request.kind, text: scrubSecrets(request.text), refs: request.refs, threadId, origin, hopCount };
+      kind: request.kind, text: scrubSecrets(request.text), refs: request.refs, threadId, origin, hopCount,
+      // The validated parent citation lands on the wire: `peers read
+      // --reply-to` answers "who answered envelope X" the way every other
+      // bus read's reply-citation filter does, instead of leaving readers
+      // to infer the parent from the shared threadId/origin alone.
+      ...(parent === undefined ? {} : { replyTo: parent.id }) };
     const envelope = { id, from: sender.callsign, to: recipient?.callsign ?? mapping.topic, priority: 'P2' as const,
       ttl: 86_400_000, body: request.work ?? { kind: 'peer.message', peer: message } };
     const digest = createHash('sha256').update(JSON.stringify(envelope)).digest('hex');
