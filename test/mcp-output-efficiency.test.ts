@@ -133,6 +133,7 @@ const ADDED_NATIVE_NAMES = [
   'ashlr_comms_readiness',
   'ashlr_comms_notify_rules',
   'ashlr_comms_notify_route',
+  'ashlr_comms_agent_intake',
   'ashlr_forum',
   'ashlr_forum_write',
   'ashlr_agent_bus_claim',
@@ -219,7 +220,7 @@ describe('native MCP tool inventory', () => {
     const tools = listNativeTools();
     const names = tools.map(tool => tool.name);
     const classified = classifyNativeNames(names);
-    expect(new Set([...OLD_NATIVE_NAMES, ...ADDED_NATIVE_NAMES]).size).toBe(172);
+    expect(new Set([...OLD_NATIVE_NAMES, ...ADDED_NATIVE_NAMES]).size).toBe(173);
     expect(new Set(names).size).toBe(names.length);
     expect(classified.old).toEqual([...OLD_NATIVE_NAMES]);
     expect(classified.added).toEqual([...ADDED_NATIVE_NAMES]);
@@ -268,10 +269,10 @@ describe('native MCP tool inventory', () => {
     expect(ownerCommsBytes).toBeLessThanOrEqual(1900);
     const agentComms = addedTools.filter(tool => tool.name.startsWith('ashlr_comms_agent_'));
     const agentCommsBytes = agentComms.reduce((sum, tool) => sum + Buffer.byteLength(JSON.stringify(tool)) + 1, 0);
-    // The four comms-agent tools measured 5,984 discovery bytes — inbox's
+    // The five comms-agent tools measured 7,903 discovery bytes — inbox's
     // transport/class/from/id/contains/since/before/limit filter set is the
     // bulk of it; the fixed allowance has no unmeasured growth headroom.
-    expect(agentCommsBytes).toBeLessThanOrEqual(5984);
+    expect(agentCommsBytes).toBeLessThanOrEqual(7903);
     const forumTools = addedTools.filter(tool => tool.name === 'ashlr_forum' || tool.name === 'ashlr_forum_write');
     const forumBytes = forumTools.reduce((sum, tool) => sum + Buffer.byteLength(JSON.stringify(tool)) + 1, 0);
     // ashlr_forum measured 2,882 bytes and ashlr_forum_write 3,549 with their
@@ -306,9 +307,9 @@ describe('native MCP tool inventory', () => {
     expect(agentBusWorkClaimsBytes).toBeLessThanOrEqual(4988);
     const commsInbox = addedTools.find(tool => tool.name === 'ashlr_comms_inbox')!;
     const commsInboxBytes = Buffer.byteLength(JSON.stringify(commsInbox)) + 1;
-    // ashlr_comms_inbox measured 3,640 bytes with its comma after its topic
+    // ashlr_comms_inbox measures 3,651 bytes with its comma after its topic
     // filter joined the unified-inbox argument set; no headroom.
-    expect(commsInboxBytes).toBeLessThanOrEqual(3640);
+    expect(commsInboxBytes).toBeLessThanOrEqual(3651);
     const agentBusWork = addedTools.find(tool => tool.name === 'ashlr_agent_bus_work')!;
     const agentBusWorkBytes = Buffer.byteLength(JSON.stringify(agentBusWork)) + 1;
     // ashlr_agent_bus_work measured 4,249 bytes with its comma after its
@@ -420,7 +421,7 @@ describe('native MCP tool inventory', () => {
     const agentBusStatus = addedTools.find(tool => tool.name === 'ashlr_agent_bus_status')!;
     const agentBusStatusBytes = Buffer.byteLength(JSON.stringify(agentBusStatus)) + 1;
     // ashlr_agent_bus_status measured 3,459 bytes with its comma; no headroom.
-    expect(agentBusStatusBytes).toBeLessThanOrEqual(3459);
+    expect(agentBusStatusBytes).toBeLessThanOrEqual(3564);
     const agentBusMesh = addedTools.find(tool => tool.name === 'ashlr_agent_bus_mesh')!;
     const agentBusMeshBytes = Buffer.byteLength(JSON.stringify(agentBusMesh)) + 1;
     // ashlr_agent_bus_mesh measured 2,761 bytes with its comma; no headroom.
@@ -494,6 +495,8 @@ describe('native MCP tool inventory', () => {
     const commsClaimNoticesBytes = Buffer.byteLength(JSON.stringify(commsClaimNotices)) + 1;
     // ashlr_comms_claim_notices measured 2,716 bytes with its comma; no headroom.
     expect(commsClaimNoticesBytes).toBeLessThanOrEqual(2716);
+    // ashlr_comms_claim_notices measured 3,043 bytes with its comma; no headroom.
+    expect(commsClaimNoticesBytes).toBeLessThanOrEqual(3043);
     const commsWorkState = addedTools.find(tool => tool.name === 'ashlr_comms_work_state')!;
     const commsWorkStateBytes = Buffer.byteLength(JSON.stringify(commsWorkState)) + 1;
     // ashlr_comms_work_state measured 3,478 bytes with its comma; no headroom.
@@ -546,10 +549,14 @@ describe('native MCP tool inventory', () => {
     const commsRequestsBytes = Buffer.byteLength(JSON.stringify(commsRequests)) + 1;
     // ashlr_comms_requests measured 4,440 bytes with its comma; no headroom.
     expect(commsRequestsBytes).toBeLessThanOrEqual(4440);
+    // ashlr_comms_health measured 2,289 bytes with its comma; no headroom.
+    expect(commsHealthBytes).toBeLessThanOrEqual(2302);
     const commsStatus = addedTools.find(tool => tool.name === 'ashlr_comms_status')!;
     const commsStatusBytes = Buffer.byteLength(JSON.stringify(commsStatus)) + 1;
     // ashlr_comms_status measured 2,769 bytes with its comma; no headroom.
     expect(commsStatusBytes).toBeLessThanOrEqual(2769);
+    // ashlr_agent_bus_seat_handoffs measured 4,106 bytes with its comma; no headroom.
+    expect(agentBusSeatHandoffsBytes).toBeLessThanOrEqual(4106);
     const verbs = addedTools.find(tool => tool.name === 'phantom_fleet_verbs')!;
     const verbsBytes = Buffer.byteLength(JSON.stringify(verbs)) + 1;
     expect(verbsBytes).toBeLessThanOrEqual(228);

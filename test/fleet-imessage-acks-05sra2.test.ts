@@ -82,6 +82,15 @@ describe('fleet imessage-acks', () => {
     expect(JSON.parse((await run(dir, ['--json'])).out)).toMatchObject({
       sourceState: 'unreadable', matched: null, omitted: null, tailTruncated: null });
   });
+  it('answers --help and -h with usage before reading', async () => {
+    const { dir } = fixture();
+    for (const flag of ['--help', '-h']) {
+      const result = await run(dir, [flag]);
+      expect(result.code).toBe(0);
+      expect(result.out).toContain('Usage: phm fleet imessage-acks [--limit N] [--rowid N] [--json]');
+      expect(result.errors).toBe('');
+    }
+  });
   it('rejects invalid flags before filesystem reads', async () => {
     const { dir } = fixture();
     for (const args of [['--limit', '0'], ['--limit', '101'], ['--limit', '1.5'], ['--limit'], ['--json', '--json'], ['--wat'], ['--limit', '1', '--limit', '2']]) {

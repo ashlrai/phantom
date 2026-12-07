@@ -142,6 +142,18 @@ shared adapter in `src/core/agents/bus-seat-handoffs-mcp.ts` which the
 so MCP-connected agents on either surface read the same handoff posture
 the CLI prints, narrowed the same way, and a native-MCP agent never
 reaches for the isolated fleet server or shells out to `phm`. The roster itself —
+`apply` always false — so MCP-connected
+agents read the same handoff posture the CLI prints, narrowed the same
+way. `ashlr_agent_bus_seat_handoffs` (the native `phm mcp` gateway tool)
+serves the identical projection and argument rule on the gateway's own
+surface — both run the one shared adapter in
+`src/core/agents/bus-seat-handoffs-mcp.ts`, which the
+`src/mcp/fleet-seat-handoffs.ts` shim re-exports for the isolated fleet
+server — so a native-MCP agent reads the same fleet-wide plan, applies
+the same filters and sees the same honest eligibility and pending-record
+rows without reaching for the isolated fleet server; it likewise takes
+no caller root or path, persists no lifecycle transition and never
+releases, applies or sends. The roster itself —
 per-seat quota evidence, projected lifecycle state, `acceptsNewWork` and
 open claims/jobs — reads as `fleet_bot_seats` on the isolated fleet
 server and as `ashlr_agent_bus_bot_seats` on the native `phm mcp`

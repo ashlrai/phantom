@@ -59,9 +59,11 @@ describe('completions offer every dispatched verb', () => {
     inbox: ['submit'],
     authority: ['resident'],
     daemon: ['pause', 'resume', 'doctor'],
-    fleet: ['bus-hops', 'stray-slots', 'stray-stop', 'stranded', 'kept-worktrees', 'pace', 'lane-truth', 'queue-parked', 'guardian-compact', 'guardian-retry', 'main-repair-time', 'intent-sweep', 'guidance'],
+    fleet: ['bus-hops', 'stray-slots', 'stray-stop', 'stranded', 'kept-worktrees', 'pace', 'lane-truth', 'queue-parked', 'guardian-compact', 'guardian-retry', 'main-repair-time', 'intent-sweep', 'guidance', 'merge-recover', 'lane-reward'],
     graph: ['node', 'neighbors', 'export', 'cycles', 'path'],
     nodes: ['offload', '--discover'],
+    agents: ['mesh', 'edges'],
+    queue: ['top', 'lane', 'drop', 'supply', 'autofill', 'yield', 'wait', 'batches', 'visits-sync', 'coalesce', 'supersede', 'dupcheck', 'dedupe'],
     universe: [
       'controller', 'console', 'resources', 'firm', 'preparation-measurement',
       'preparation-measurement-capture', 'preparation-measurement-compare',

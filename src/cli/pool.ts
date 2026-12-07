@@ -54,8 +54,10 @@ export function runwayLine(row: PoolRunway): string {
 export interface PoolDeps extends ReadAdmissionOptions { readRunway?: () => Promise<RunwaySnapshot>; readPace?: () => Promise<import('../core/fleet/pace-verdict.js').FleetPaceV1> }
 
 export async function cmdPool(args: string[], deps: PoolDeps = {}): Promise<number> {
+  // Honor --help/-h before dispatching a verb, so `phm pool why --help` prints
+  // usage and exits 0 the same way `phm pool admission --help` already does.
+  if (args.includes('--help') || args.includes('-h') || args[0] === 'help') { console.log(HELP); return 0; }
   if (args[0] === 'why') return (await import('./pool-why.js')).cmdPoolWhy(args.slice(1), deps.readPace);
-  if (args[0] === '--help' || args[0] === '-h' || args[0] === 'help') { console.log(HELP); return 0; }
   const rest = args.slice(1);
   if (!['admission', 'runway'].includes(args[0] ?? '') || rest.some(a => a !== '--json' && a !== '--help' && a !== '-h') || new Set(rest).size !== rest.length) {
     console.error(HELP); return 2;
