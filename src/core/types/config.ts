@@ -161,6 +161,15 @@ export interface AshlrConfig {
   notify?: NotifyTarget;
   ciRerun?: { enabled?: boolean; intervalMinutes?: number; repos?: string[]; maxPerHour?: number };
   /**
+   * Producer for <runs>/metrics/eval-prs.json — the gh-shaped merged-PR
+   * export dispatchd's eval-report probe feeds `phm fleet eval-report --prs`
+   * and, through it, the fleet controller's post-merge quality weights.
+   * Runs on the off-tick maintenance cadence (default every 10 min, inside
+   * dispatchd's 900 s freshness bound); repos default to the discovered
+   * fleet surface. Optional; absent behaves like enabled with defaults.
+   */
+  evalPrsExport?: { enabled?: boolean; intervalMinutes?: number; days?: number; limit?: number; repos?: string[] };
+  /**
    * M45: multi-backend engine fleet (v4 Foundry). ENTIRELY OPT-IN - when absent,
    * behavior is unchanged (builtin only; external engines run raw as today).
    * When present, external engines run SANDBOXED with diff capture and the fleet

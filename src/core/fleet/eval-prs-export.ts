@@ -27,7 +27,9 @@ const realGh: EvalPrsGhRunner = async (args, signal) => {
   return stdout;
 };
 
-export const evalPrsExportPath = (runsDir: string): string => join(runsDir, 'metrics', 'eval-prs.json');
+/** `<runs>/metrics/eval-prs.json` — the path dispatchd's eval-report probe stats. */
+export const EVAL_PRS_EXPORT_RELATIVE = join('metrics', 'eval-prs.json');
+export const evalPrsExportPath = (runsDir: string): string => join(runsDir, EVAL_PRS_EXPORT_RELATIVE);
 
 type ExportRow = { mergedAt: string };
 type State = 'dry-run' | 'written' | 'missing' | 'error' | 'degraded';
@@ -42,7 +44,9 @@ export interface ExportEvalPrsOptions {
   signal?: AbortSignal;
   gh?: EvalPrsGhRunner;
   now?: () => Date;
-  discoverRepos?: typeof discoverFleetRepos;
+  discoverRepos?: (input: { runsDir: string }) => Promise<
+    Awaited<ReturnType<typeof discoverFleetRepos>> | readonly string[]
+  >;
 }
 
 function readRows(raw: string | null, repo: string): ExportRow[] | null {
@@ -78,8 +82,12 @@ export async function exportEvalPrs(options: ExportEvalPrsOptions) {
   if (repos === undefined) {
     try {
       const discovery = await discoverRepos({ runsDir });
-      repos = [...discovery.repoCwds.keys()];
-      discoveryIncomplete = discovery.degraded || discovery.jobRepo.size < discovery.jobs.length;
+      if (Array.isArray(discovery)) {
+        repos = [...discovery];
+      } else {
+        repos = [...discovery.repoCwds.keys()];
+        discoveryIncomplete = discovery.degraded || discovery.jobRepo.size < discovery.jobs.length;
+      }
     } catch {
       return signal?.aborted ? cancelled() : result('error', 'repo discovery failed');
     }
