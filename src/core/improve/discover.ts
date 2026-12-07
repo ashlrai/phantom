@@ -270,6 +270,15 @@
  *     below), so a backend whose merges keep ending reverted or regressed
  *     becomes work instead of sitting in `phm fleet status`, a report
  *     someone had to run;
+ *   - the attempt join's causal-coverage degradation: causal dimensions
+ *     the fold marks below its usability bars, majority-missing
+ *     evidence joins on dispatch-rooted attempts and recurring
+ *     non-transient gap causes that
+ *     `attemptCoverage.causalWeak`, `.causalGapDiagnostics` and `.gaps`
+ *     publish (attemptCoverageBacklogItems below), so attempts the
+ *     learning loop cannot attribute to a route, policy version, epoch
+ *     and label become work instead of sitting in `phm fleet status`,
+ *     a report someone had to run;
  *   - the precheck-skip ledger's recurring skip evidence: the
  *     `queue/precheck-skips.tsv` rows dispatchd appends for every job
  *     its empty-run precheck or dupcheck gate finishes as DONE-NOOP —
@@ -4216,6 +4225,7 @@ import { skillOutcomeBacklogItems } from './skill-outcome-backlog.js';
 import { trajectoryGapBacklogItems } from './trajectory-gap-backlog.js';
 import { trajectoryBackendBacklogItems } from './trajectory-backend-backlog.js';
 import { trajectoryRouteDiagnosticsBacklogItems } from './trajectory-route-diagnostics-backlog.js';
+import { attemptCoverageBacklogItems } from './attempt-coverage-backlog.js';
 import { skillEvidenceBacklogItems } from './skill-evidence-backlog.js';
 import { learnedRoutingBacklogItems } from './learned-routing-backlog.js';
 import { precheckSkipBacklogItems } from './precheck-skip-backlog.js';
@@ -4995,6 +5005,19 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository.
   await feed('trajectoryBackendBacklogItems', () => trajectoryBackendBacklogItems({ repo }));
   await feed('trajectoryRouteDiagnosticsBacklogItems', () => trajectoryRouteDiagnosticsBacklogItems({ repo }));
+
+  // Attempt causal coverage: the sibling attempt join publishes a
+  // different spine — whether each dispatch-rooted attempt can be
+  // attributed to its trajectory, route, policy version, learning
+  // epoch and authoritative label, plus which evidence ledgers joined.
+  // Its below-bar causal dimensions, majority-missing evidence joins
+  // and recurring non-transient gap causes only ever reached
+  // `phm fleet status`, a report someone had to run and read, even
+  // though the join is what router tuning, skill outcomes and
+  // learning-epoch comparisons stand on. Same bounded read; a cell
+  // emits only at the recurring bars inside the window and only for
+  // the fleet's own repository.
+  await feed('attemptCoverageBacklogItems', () => attemptCoverageBacklogItems({ repo }));
 
   // Learned-skill evidence ledgers: the signed skill-card corpus's own
   // read verdict and current-revision conflicts, plus the skill-use
