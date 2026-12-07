@@ -485,6 +485,8 @@ describe('outcome-quality evidence', () => {
       models: [{ model: 'synthetic-model', jobs: 20 }],
       tiers_known: 20,
       tiers: [{ tier: 'work', jobs: 20 }],
+      sublanes_known: 0,
+      sublanes: null,
       batch_members_known: 0,
       batch_size_known: 0,
       batch_size_mean: null,
@@ -954,6 +956,7 @@ describe('outcome-quality evidence', () => {
       recovery_children_known: 0, recovery_reasons: null, spawned_recovery_known: 0,
       models_known: 20, models: [{ model: 'synthetic-model', jobs: 20 }],
       tiers_known: 20, tiers: [{ tier: 'work', jobs: 20 }],
+      sublanes_known: 0, sublanes: null,
       batch_members_known: 0, batch_size_known: 0, batch_size_mean: null,
     });
     const { out } = await run(['--runs-dir', runs]);
@@ -1167,6 +1170,36 @@ describe('outcome-quality evidence', () => {
     expect(out).toContain('tiers=21(work:11,fast:6,frontier:4)');
   });
 
+  it('tallies recorded sublane labels into group evidence as advisory context', async () => {
+    // dispatchd stamps `sublane` on every row of a broker-share job — the
+    // claude pool's SUBLANE claude:fable planning/orchestration share —
+    // and a broker-share row's model field carries the lane's configured
+    // launch label rather than the model that ran, so the sublane word is
+    // the only recorded marker of which share produced the group's
+    // merges. The tally is advisory context like the model/tier
+    // composition: it never touches the weight, and jobs without a
+    // recorded label stay uncounted — coverage, never a zero-filled cell.
+    const subRow = (job: string, lane: string, workClass: string, phase: string, sublane: string | null): object => ({
+      job, lane, work_class: workClass, phase,
+      ...(sublane === null ? {} : { sublane }),
+    });
+    writeLedger([
+      ...Array.from({ length: 10 }, (_, i) => subRow(`synthetic-sub-a-${i}`, 'claude', 'code', 'MERGED', 'fable')),
+      ...Array.from({ length: 6 }, (_, i) => subRow(`synthetic-sub-b-${i}`, 'claude', 'code', 'MERGED', 'fable')),
+      // Catalog-model work carries no sublane label: known outcomes that
+      // move the group's merge rate but contribute to no sublane cell.
+      ...Array.from({ length: 4 }, (_, i) => subRow(`synthetic-sub-c-${i}`, 'claude', 'code', 'MERGED', null)),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    const p = report.proposals[0];
+    expect(p).toMatchObject({ work_class: 'code', lane: 'claude', known_n: 20, proposed_weight: 0.6 });
+    expect(p.evidence.sublanes_known).toBe(16);
+    expect(p.evidence.sublanes).toEqual([{ sublane: 'fable', jobs: 16 }]);
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('sublanes=16(fable:16)');
+  });
+
   it('keeps executor tallies null when no outcome recorded a model or tier', async () => {
     writeLedger(Array.from({ length: 20 }, (_, i) => ({
       job: `synthetic-exec-none-${i}`, lane: 'alpha', work_class: 'code', phase: 'MERGED',
@@ -1175,10 +1208,12 @@ describe('outcome-quality evidence', () => {
     expect(code).toBe(0);
     expect(report.proposals[0].evidence).toMatchObject({
       models_known: 0, models: null, tiers_known: 0, tiers: null,
+      sublanes_known: 0, sublanes: null,
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).not.toContain('models=');
     expect(out).not.toContain('tiers=');
+    expect(out).not.toContain('sublanes=');
   });
 
   it('reports null usage tallies when the ledger was not read', async () => {

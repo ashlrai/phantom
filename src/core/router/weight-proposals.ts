@@ -422,6 +422,25 @@ export interface RouterWeightEvidence {
   tiers_known: number;
   tiers: { tier: string; jobs: number }[] | null;
   /**
+   * Group outcomes (the known cohort) carrying a recorded `sublane` —
+   * dispatchd's broker-share marker: `metric()` stamps the word on
+   * every jobs.jsonl row for a claude-lane job whose `.base.meta`
+   * declares `SUBLANE claude:fable`, the Fable orchestrator's share of
+   * the claude pool spent on planning and orchestration rather than
+   * catalog-model coding (the sublane-outcomes fold tallies the same
+   * label per recorded word). `sublanes` tallies the recorded sublane
+   * labels over the same cohort, most jobs first: the group's
+   * held-merge rate pools broker-share planning work with
+   * catalog-model coding under one lane key, and a fable row's `model`
+   * field carries the lane's configured launch label rather than the
+   * model that ran, so the sublane label is the only recorded marker
+   * of which share produced the merge — the sublane mix behind the
+   * merge figure shows here as advisory context, never weight input.
+   * Null when no outcome recorded a sublane — never zero-filled.
+   */
+  sublanes_known: number;
+  sublanes: { sublane: string; jobs: number }[] | null;
+  /**
    * Group outcomes (the known cohort) carrying a recorded batch-session
    * receipt — `o.batch`, the shared `RQ-BATCH-*` session id joined from
    * the member's `batch_claim`/`task_outcome` rows or its finish row's
@@ -1136,6 +1155,8 @@ interface WeightEvidenceTally {
   modelLabels: Map<string, number>;
   tiersKnown: number;
   tierLabels: Map<string, number>;
+  sublanesKnown: number;
+  sublaneLabels: Map<string, number>;
   batchMembers: number;
   batchSizeKnown: number;
   batchSizeSum: number;
@@ -1172,6 +1193,7 @@ const freshTally = (): WeightEvidenceTally => ({
   sessionPoolOutcomes: 0, sessionPoolVerdicts: new Map(),
   recoveryChildren: 0, recoveryReasons: new Map(), spawnedRecoveries: 0,
   modelsKnown: 0, modelLabels: new Map(), tiersKnown: 0, tierLabels: new Map(),
+  sublanesKnown: 0, sublaneLabels: new Map(),
   batchMembers: 0, batchSizeKnown: 0, batchSizeSum: 0,
 });
 
@@ -1241,6 +1263,8 @@ const MAX_UNKNOWN_MARKET_LANES = 8;
 const MAX_MODELS = 8;
 /** Top recorded queue tier labels kept per group, most jobs first. */
 const MAX_TIERS = 8;
+/** Top recorded sublane labels kept per group, most jobs first. */
+const MAX_SUBLANES = 8;
 /**
  * Longest recorded executor label (model/tier) kept per group — the
  * same 128-char bound the route-id scalars keep. The outcome fold
@@ -1332,6 +1356,8 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   models: t.modelsKnown === 0 ? null : topJobs(t.modelLabels, 'model', MAX_MODELS),
   tiers_known: t.tiersKnown,
   tiers: t.tiersKnown === 0 ? null : topJobs(t.tierLabels, 'tier', MAX_TIERS),
+  sublanes_known: t.sublanesKnown,
+  sublanes: t.sublanesKnown === 0 ? null : topJobs(t.sublaneLabels, 'sublane', MAX_SUBLANES),
   batch_members_known: t.batchMembers,
   batch_size_known: t.batchSizeKnown,
   batch_size_mean: t.batchSizeKnown === 0 ? null : round6(t.batchSizeSum / t.batchSizeKnown),
@@ -1350,8 +1376,8 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
  * provider-wall lane holds, slot-throttle detections, node-runner
  * and session-pool execution verdicts, claude-recovery spawn links,
  * merge-queue friction, the recorded repo mix, the recorded executor
- * model/tier composition and the recorded batch-session membership
- * and size)
+ * model/tier/sublane composition and the recorded batch-session
+ * membership and size)
  * as advisory evidence over
  * the same known cohort. Recorded lane-hint blocking codes
  * (`lane_hint_blocked_by`) tally per group as
@@ -1960,6 +1986,20 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     if (o.tier !== null && o.tier.length <= MAX_EXECUTOR_LABEL_CHARS) {
       t.tiersKnown++;
       t.tierLabels.set(o.tier, (t.tierLabels.get(o.tier) ?? 0) + 1);
+    }
+    // The recorded sublane label is the same kind of executor
+    // provenance: dispatchd stamps it on every row of a broker-share
+    // job, and a fable row's model field carries the lane's configured
+    // launch label rather than the model that ran, so the sublane
+    // word is the only recorded marker of which claude-pool share —
+    // planning/orchestration vs catalog-model coding — produced the
+    // group's merges. The outcome fold already bounds the label
+    // through the job-tag identifier shape, so it tallies verbatim
+    // like the other bounded labels. Advisory context, never the
+    // weight.
+    if (o.sublane !== null) {
+      t.sublanesKnown++;
+      t.sublaneLabels.set(o.sublane, (t.sublaneLabels.get(o.sublane) ?? 0) + 1);
     }
     // The batch-session join is execution context like the lane-override
     // and market joins: `batch` is the shared RQ-BATCH-* session id the
