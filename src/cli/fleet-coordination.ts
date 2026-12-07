@@ -14,9 +14,11 @@ import { appendClaimThreadBinding, validateClaimThreadKey } from '../core/fleet/
 import { COORDINATION_CLAIM_FLAGS, COORDINATION_CLAIMS_HELP, readFleetCoordinationClaimsCommand } from './fleet-coordination-claims.js';
 
 const USAGE = 'Usage: ashlr fleet coordination <claim|release|return|returns|claims|handoff|board|post|inbox|assign> [options]';
+const USAGE = 'Usage: ashlr fleet coordination <claim|claims|release|return|returns|handoff|board|post|inbox|assign> [options]';
 export const FLEET_COORDINATION_HELP = [
   USAGE,
   '  claim --repo owner/repo --task "work" --agent name [--ttl-seconds 3600] [--thread <slack:T:C:ts | T/C/ts>] [--json] — binds the claim\'s ASSIGNED/RELEASED/BLOCKED/VERIFIED notices to that thread; local state, not authority.',
+  '  claims [--id <claim-id>] [--agent name] [--repo owner/name] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains text] [--json] — live coordination claims, newest first (at most 50, task capped at 200 characters); advisory, never authority. The filters narrow the live-claim set before the newest-50 page, so a filtered read reaches claims the unfiltered cap hides and matched/omitted keep the bounded page honest: --id keeps one exact claim id, --agent one exact coordination agent label (matched exactly, never resolved through the bus registry), --repo one repo (case-insensitive), --since/--before keep claims inside one [since, before) window on their claimedAt stamp, --contains keeps claims whose id, repo, task or agent carries the text (case-insensitive). expiredClaims still reports the board\'s expired total — the filters narrow live claims only.',
   '  release <claim-id> --agent name --lease <lease> [--json]',
   '  return <claim-id> --agent name --lease <lease> (--pr n --head sha | --tests text | --artifact text | --blocked dependency) [--ttl-seconds 86400] [--json] — evidence, not authority; does not merge, verify or close anything; agent labels do not authenticate senders (the lease fences only release).',
   '  handoff <claim-id> --agent name --lease <lease> --to name [--ttl-seconds 3600] [--json]',
@@ -34,7 +36,8 @@ export const FLEET_COORDINATION_HELP = [
   'Keep the lease from claim/handoff private; it fences release and later handoffs.',
 ].join('\n');
 const VALUES: Record<string, string[]> = {
-  claim: ['--repo', '--task', '--agent', '--ttl-seconds', '--thread'], release: ['--agent', '--lease'],
+  claim: ['--repo', '--task', '--agent', '--ttl-seconds', '--thread'], claims: ['--id', '--agent', '--repo', '--since', '--before', '--contains'],
+  release: ['--agent', '--lease'],
   return: ['--agent', '--lease', '--pr', '--head', '--tests', '--artifact', '--blocked', '--ttl-seconds'],
   handoff: ['--agent', '--lease', '--to', '--ttl-seconds'],
   board: ['--id', '--from', '--exclude-from', '--to', '--agent', '--repo', '--since', '--before', '--contains'],
@@ -98,6 +101,10 @@ export async function cmdFleetCoordination(args: string[], deps: { runsRoot?: st
     const parsed = parseCoordinationClaimsFilters({ agent: values['--agent'], excludeAgent: values['--exclude-agent'],
       repo: values['--repo'], id: values['--id'], since: values['--since'],
       before: values['--before'], contains: values['--contains'] }, now);
+    const now = (deps.now ?? Date.now)();
+    const parsed = parseCoordinationClaimsFilters({ id: values['--id'], agent: values['--agent'],
+      repo: values['--repo'], since: values['--since'], before: values['--before'],
+      contains: values['--contains'] }, now);
     if (!parsed.ok) return invalid();
     const result = projectCoordinationClaims(readFleetBoard({ reap: false, now }), now, parsed.filters);
     output(result);

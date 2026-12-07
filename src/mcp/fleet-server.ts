@@ -13,6 +13,7 @@ import { defaultTailnetPeersDeps, readTailnetPeers } from '../core/fleet/tailnet
 import { defaultPoolReachDeps, readPoolReach } from '../core/fleet/pool-reach.js';
 import type { CoordinationClaimsFilters } from '../core/fleet/coordination-claims-view.js';
 import { defaultRuntimeIdentityDeps, readRuntimeIdentity } from '../core/fleet/runtime-identity.js';
+import { readFleetBoard, type FleetBoard } from '../core/fleet/coordination.js';
 import { readClaimNoticeView } from '../core/fleet/claim-notice-view.js';
 import { readChannelHealth } from '../core/fleet/channel-health.js';
 import { sanitizeIdentityText } from '../core/fleet/runtime-identity.js';
@@ -65,6 +66,7 @@ import { parseFleetCoordinationReturnsArgs, readFleetCoordinationReturns, type F
 import { parseFleetCoordinationInboxArgs, readFleetCoordinationInbox, type FleetCoordinationInboxArgs } from './fleet-coordination-inbox.js';
 import { parseFleetCoordinationBoardArgs, readFleetCoordinationBoard, type FleetCoordinationBoardArgs } from './fleet-coordination-board.js';
 import { type FleetCoordinationClaimsArgs } from './fleet-coordination-claims.js';
+
 import { parseFleetBusBoardArgs, readFleetBusBoard, type FleetBusBoardArgs } from './fleet-bus-board.js';
 import {
   FLEET_BUS_DEAD_LETTERS_LIMIT_DEFAULT, FLEET_BUS_DEAD_LETTERS_LIMIT_MAX,
@@ -281,6 +283,20 @@ async function readFleetWorkBoard(input: FleetWorkBoardArgs) {
 /** Same bound as the verse comms-status API uses for the bridge health read. */
 const CHANNEL_HEALTH_TIMEOUT_MS = 5_000;
 const SLACK_REPLIES_TIMEOUT_MS = 5_000;
+
+/** The whole-board read `phm fleet coordination board` serves: every live
+ * claim, message and proposal plus the expired-claims count, stamped with the
+ * invocation clock. `reap: false` keeps the read from appending an expiry row;
+ * a throwing read degrades to the same unknown board `readFleetBoard` itself
+ * reports — unknown stays unknown, never an invented board. */
+function readFleetCoordinationBoard() {
+  const now = Date.now();
+  let board: FleetBoard | null;
+  try { board = readFleetBoard({ now, reap: false }); } catch { board = null; }
+  const safe: FleetBoard = board ?? { schema: 'fleet.coordination.v1', state: 'unknown',
+    claims: [], messages: [], proposals: [], expiredClaims: null };
+  return { v: 1, source: 'coordination-ledger', asOf: new Date(now).toISOString(), ...safe };
+}
 
 /** Runtime identity: host, installed version and fleet-state freshness, sanitized by the reader. */
 async function readFleetRuntimeIdentity() {
