@@ -1336,6 +1336,26 @@ describe('CI baseline evidence', () => {
     expect(mismatch.groups).toEqual([]);
     expect(mismatch.freshness.every(p => p.state === 'unknown')).toBe(true);
   });
+  it.each([
+    { bound: false, extraPrCheckout: `/usr/bin/git log -1 --format=%H\n${merged}\n` },
+    { bound: false, extraPrCheckout: `Bound candidate ${merged} to event tree ${head}\n` },
+    { bound: true, extraPrCheckout: `Bound candidate ${merged} to event tree ${head}\n` },
+    { bound: true, extraPrCheckout: `/usr/bin/git log -1 --format=%H\n${merged}\n` },
+  ])('withholds PR evidence when explicit checkout receipts disagree (%j)', async options => {
+    const report = await analyzeCiBaseline('owner/repo', github({ count: 1, pass: true, ...options }).gh);
+    expect(report.freshness[0]).toMatchObject({
+      state: 'unknown',
+      reason: 'unreadable-log-or-unverified-checkout',
+    });
+    expect(report.groups).toEqual([]);
+  });
+  it('accepts repeated explicit checkout receipts that agree on the head', async () => {
+    const extraPrCheckout = `/usr/bin/git log -1 --format=%H\n${head}\nBound candidate ${head} to event tree ${merged}\n`;
+    const report = await analyzeCiBaseline('owner/repo', github({ count: 1, pass: true, extraPrCheckout }).gh);
+    expect(report.groups[0]?.classification).toBe('probable-flake');
+  });
+
+
   it.each(['git log', 'source binding'] as const)('rejects a later conflicting %s checkout proof', async (kind) => {
     const { gh } = github({ bound: kind === 'source binding' });
     const other = 'f'.repeat(40);
