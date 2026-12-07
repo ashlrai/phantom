@@ -1530,3 +1530,7 @@ This covers jobless failures and failures visible
 only in an aggregator without checkout proof.
 
 Their PR numbers remain visible in the group.
+
+This covers jobs reported
+as `cancelled`, `timed_out`, `action_required`, `startup_failure` or `stale`,
+as well as jobs with a null or unrecognized conclusion.
