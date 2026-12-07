@@ -896,6 +896,24 @@ describe('listBusClaims', () => {
     if (others.status !== 'ok') throw new Error('expected ok');
     expect(others.claims.map(row => row.key).sort()).toEqual(['queue:RQ-OTHER', 'team:ashlrai/other::src']);
 
+    // The haystack covers every text field the row renders, so the holder
+    // label and claim class are searchable exactly as `work claims` and
+    // `work statuses` contains already allow: 'nova' names only the
+    // message claim's owner, 'dot-main' only the repo claim's, and
+    // 'message' only the env-msg claim's origin — none of those needles
+    // appears in any other claim's rendered fields.
+    expect(listBusClaims({ root, now: NOW, contains: 'nova' }))
+      .toMatchObject({ status: 'ok', claims: [{ key: 'queue:env-msg-1', owner: 'nova', origin: 'message' }] });
+    expect(listBusClaims({ root, now: NOW, contains: 'dot-main' }))
+      .toMatchObject({ status: 'ok', claims: [{ key: 'repo:ashlrai/phantom', owner: 'dot-main' }] });
+    expect(listBusClaims({ root, now: NOW, contains: 'message' }))
+      .toMatchObject({ status: 'ok', claims: [{ key: 'queue:env-msg-1', origin: 'message' }] });
+    // An owner needle still composes with the structured filters.
+    expect(listBusClaims({ root, now: NOW, contains: 'other-seat', origin: 'resource' }))
+      .toMatchObject({ status: 'ok', claims: [{ key: 'queue:RQ-OTHER' }] });
+    expect(listBusClaims({ root, now: NOW, contains: 'team-lane', origin: 'resource' }))
+      .toMatchObject({ status: 'ok', claims: [] });
+
     // contains composes with the other filters.
     expect(listBusClaims({ root, now: NOW, contains: 'other', owner: 'team-lane' }))
       .toMatchObject({ status: 'ok', claims: [{ origin: 'team' }] });

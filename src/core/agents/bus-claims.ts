@@ -53,9 +53,14 @@ export interface BusClaimsListOptions {
   /**
    * When set, keep only live claims whose row text carries this needle — the
    * same `busReadContains`/`busReadContainsMatch` rule every bus read's
-   * `--contains` applies, matched over the claim fields the list renders:
-   * `key`, `sourceId` and the `repo`/`branch`/`path` target fields, so a
-   * match is always visible in the row it selects.
+   * `--contains` applies, matched over every text field the claim row
+   * renders: `key`, `owner`, `origin`, `sourceId` and the
+   * `repo`/`branch`/`path` target fields — the same all-text-fields rule
+   * `work claims --contains` (id, owner, state) and `work statuses
+   * --contains` apply, so the holder label and claim class are searchable
+   * here exactly as they are there, and a match is always visible in the
+   * row it selects. The lease's numeric stamps stay out, the same
+   * timestamp exclusion every sibling keeps.
    */
   contains?: string;
   /**
@@ -317,7 +322,10 @@ export interface BusClaimsJobMatch {
  * match. With `excludeOwner`, the list drops one holder under the
  * same identity-label rule `owner` applies, inverted — "what do the other
  * seats hold" is one read. With `contains`, the list keeps claims whose
- * rendered fields carry the needle under the shared bus `--contains` rule.
+ * rendered text fields carry the needle under the shared bus `--contains`
+ * rule — `key`, `owner`, `origin`, `sourceId` and the `repo`/`branch`/`path`
+ * targets, every text field the row reports, the same all-text-fields rule
+ * `work claims --contains` and `work statuses --contains` keep.
  * With `since`/`before`, the list keeps claims whose recorded `started`
  * lands inside the `[since, before)` window — the same inclusive/exclusive
  * bounds every bus read's time filters apply, on the same field
@@ -360,9 +368,15 @@ const OWNER_LABEL = /^[\x21-\x7e]{1,256}$/;
 /** The printable routing-label bound job ids share — the feed `--job` grammar: 1-128 chars. */
 const JOB_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-/** The claim fields `contains` searches: the row's own rendered text, never a field the list hides. */
+/** The claim fields `contains` searches: every text field the row renders —
+ * `key`, `owner`, `origin`, `sourceId` and the `repo`/`branch`/`path`
+ * targets — never a field the list hides, the same all-text-fields rule
+ * `work claims --contains` and `work statuses --contains` keep (the lease's
+ * numeric stamps and the `live` flag carry no searchable text). */
 function busClaimRowContains(row: CoordinationView, needle: string): boolean {
   return busReadContainsMatch(row.key, needle) ||
+    busReadContainsMatch(row.owner, needle) ||
+    busReadContainsMatch(row.origin, needle) ||
     busReadContainsMatch(row.sourceId, needle) ||
     (row.repo !== null && busReadContainsMatch(row.repo, needle)) ||
     (row.branch !== null && busReadContainsMatch(row.branch, needle)) ||

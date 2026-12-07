@@ -4176,9 +4176,13 @@ not resolve or the registry is unreadable (the JSON `owner` field reports the
 `--exclude-owner` to every holder but one under the same identity-label
 rule, inverted (the JSON `excludeOwner` field reports the same resolution,
 so "what do the other seats hold" is one read) — by `--contains` to claims
-whose `key`, `sourceId` or `repo`/`branch`/`path` target fields carry the
-needle as a case-insensitive substring, the same `--contains` rule every
-bus read shares — by `--since`/`--before` to claims whose recorded `started`
+whose `key`, `owner`, `origin`, `sourceId` or `repo`/`branch`/`path` target
+fields carry the needle as a case-insensitive substring — every text field
+the claim row renders, the same all-text-fields rule `work claims
+--contains` and `work statuses --contains` keep, so the holder label and
+claim class are searchable here exactly as they are there — the same
+`--contains` rule every bus read shares — by `--since`/`--before` to claims
+whose recorded `started`
 — the lease's ISO acquisition time, stable across renewals — lands inside
 the `[since, before)` window: `since` keeps starts at or after the cutoff
 and `before` keeps starts strictly before it, the same inclusive/exclusive
