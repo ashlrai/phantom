@@ -1501,3 +1501,7 @@ never group.
 When several PRs
 point to the same failing workflow run, that execution counts once and the
 group stays `unknown` if it lacks another independent failure.
+
+This covers jobless runs,
+runs with only green jobs, and failures reported only by a no-checkout
+aggregator.
