@@ -25,11 +25,9 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { parseDispatchEventLine } from '../fabric/dispatch-events.js';
 import type { FleetEngine } from '../fleet/fleet-types.js';
 import type { LaneHealthV1 } from '../fleet/lane-health.js';
-import { isNodePoolLedgerRow } from '../fleet/jobs-ledger-dialect.js';
-import { STRAY_ID_PATTERN } from '../fleet/stray-slots.js';
+import { DISPATCH_EVENTS_LEDGER, dispatchEventOutcomeRows, isNodePoolLedgerRow, JOB_STOPS_LEDGER, STUCK_JOBS_LEDGER, terminationOutcomeRows } from '../fleet/jobs-ledger-dialect.js';
 import { firstLedgerString, isPlainRecord, LEDGER_EVENT_KEYS, LEDGER_JOB_KEYS, LEDGER_LANE_KEYS, parseLedgerTs } from '../metrics/loop.js';
 import { LOCAL_EVAL_EXERCISABLE, startExperiment, unexercisableReason } from './experiments.js';
 import {
@@ -140,16 +138,6 @@ const REVERT_NAMES: ReadonlySet<string> = new Set(['revert', 'reverted']);
 const REVERT_TS_KEYS = ['reverted_at', 'revertedAt'] as const;
 /** Batch session wrappers carry aggregate telemetry; members keep their own job ids. */
 const BATCH_SESSION_PREFIX = 'RQ-BATCH-';
-/** Job-id / lane shapes the sibling dispatch-events.log folds apply to this journal. */
-const EVENT_JOB_ID = /^[A-Za-z0-9._-]{1,128}$/;
-const EVENT_LANE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$/;
-/** The watchdog's kill verdict body: `TIMEOUT <job> lane=<lane> age=<n>s limit=<n>s` (kind REAP). */
-const REAP_KILL = /^TIMEOUT (\S+) lane=(\S+) age=\d+s limit=\d+s$/;
-/** The stray-stop reaper's audit ledgers under <runsDir>/queue/ — fleet/job-stop.ts's JOB_STOPS_FILE and fleet/running-stuck.ts's STUCK_LEDGER file names. */
-const JOB_STOPS_LEDGER = 'queue/job-stops.jsonl';
-const STUCK_JOBS_LEDGER = 'queue/stuck-jobs.jsonl';
-/** The 'by' value actOnStuckJobs passes to stopJob — reaper kills, never operator stops (improve/stuck-job-backlog.ts's REAPER_STOP_BY twin). */
-const REAPER_STOP_BY = 'stuck-jobs';
 
 /** Ledger lane / pool names → the fleet engine that runs them; null when a lane names none. */
 export function laneEngine(lane: string | null): FleetEngine | null {
@@ -326,166 +314,6 @@ function isPublishReceipt(state: string, event: string): boolean {
 /** The publish station's recorded refusal verdicts — `denied` and `abort_*`. */
 function publishRefused(cls: string): boolean {
   return cls === 'denied' || cls.startsWith('abort_');
-}
-
-/**
- * Job-outcome rows the runs-root dispatch event log carries that jobs.jsonl
- * cannot: dispatchd's job_watchdog kills a job past its lane's runtime limit,
- * and the kill's finish row records only `exit_code:124` — no state field.
- * The finish receipt now reaches the fold as a timeout failure on its own
- * (`finishReceiptFailed`), but a kill whose diff was not empty can still
- * age out of the retained tail — and a killed job cannot merge (no RESULT,
- * no publish). The `REAP TIMEOUT <job> lane=<lane> age=<age>s limit=<limit>s`
- * verdict line is the fleet's own terminal record of that failure; each
- * becomes one synthetic ledger row (`state:'TIMEOUT'`, `reason:'reap_timeout'`
- * → the timeout theme, `lane` → engine, no tier → 'unknown') and flows through
- * the same window, newest-wins, merge-final and revert rules as a jobs.jsonl
- * row.
- *
- * Every other kind stays out on purpose: DONE-NOOP and the SKIP_* verdicts
- * are admission and skip receipts — the launched:false exclusion's text twin
- * — and LAUNCH_GAVE_UP is a dispatch-infrastructure death no harness patch
- * can fix. The kill's SIGTERM/SIGKILL/escalation lines are the same decision's
- * sub-steps, not new jobs, and fail the verdict-body contract. Rows without a
- * parseable stamp or a contract-shaped job/lane are skipped.
- */
-export function dispatchEventOutcomeRows(text: string | null): string | null {
-  if (text === null) return null;
-  const rows: string[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    const parsed = parseDispatchEventLine(line);
-    if (!parsed.ok || parsed.event.kind !== 'REAP') continue;
-    const kill = REAP_KILL.exec(parsed.event.message);
-    if (kill === null) continue;
-    const job = kill[1]!;
-    const lane = kill[2]!;
-    if (!EVENT_JOB_ID.test(job) || (lane !== '?' && !EVENT_LANE.test(lane))) continue;
-    rows.push(JSON.stringify({ ts: parsed.event.at, job, lane, state: 'TIMEOUT', reason: 'reap_timeout' }));
-  }
-  return rows.length === 0 ? null : rows.join('\n');
-}
-
-/**
- * Lane/tier attribution for the termination journals: neither reaper
- * ledger records a lane, so the job's newest stamped jobs.jsonl row
- * supplies both — the same join improve/stuck-job-backlog.ts makes
- * through jobTimelines, kept local so tier survives too. The exclusions
- * foldOutcomes applies (declined launches, node-pool/session-pool
- * dialect rows, RQ-BATCH wrappers, task_outcome bookkeeping) never
- * attribute, a row without a parseable stamp cannot be ordered, and a
- * stamp after `nowMs` is skew the fold itself ignores. A
- * missing or clipped jobs ledger degrades attribution to absent —
- * engine null, tier 'unknown' — and never blocks the termination
- * evidence itself.
- */
-function terminationJobEvidence(text: string | null, nowMs: number): Map<string, { lane: string | null; tier: string | null }> {
-  const evidence = new Map<string, { lane: string | null; tier: string | null; at: number }>();
-  for (const line of (text ?? '').split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    let raw: unknown;
-    try { raw = JSON.parse(line); } catch { continue; }
-    if (!isPlainRecord(raw)) continue;
-    if (raw['launched'] === false) continue;
-    const id = firstLedgerString(raw, LEDGER_JOB_KEYS);
-    if (id === null || id.startsWith(BATCH_SESSION_PREFIX) || isNodePoolLedgerRow(raw)) continue;
-    const event = (firstLedgerString(raw, LEDGER_EVENT_KEYS) ?? '').toLowerCase();
-    if (event === 'task_outcome') continue;
-    const at = tsOf(raw);
-    if (at === null || at > nowMs) continue;
-    const prev = evidence.get(id);
-    if (prev !== undefined && prev.at > at) continue;
-    evidence.set(id, {
-      at,
-      lane: firstLedgerString(raw, LEDGER_LANE_KEYS) ?? prev?.lane ?? null,
-      tier: firstLedgerString(raw, TIER_KEYS) ?? prev?.tier ?? null,
-    });
-  }
-  const out = new Map<string, { lane: string | null; tier: string | null }>();
-  for (const [id, e] of evidence) out.set(id, { lane: e.lane, tier: e.tier });
-  return out;
-}
-
-/**
- * Job-outcome rows the fleet's termination journals carry that jobs.jsonl
- * cannot: a job the stray-stop reaper kills or ghost-closes never reaches
- * a terminal jobs.jsonl row — stopJob audits queue/job-stops.jsonl and
- * closeGhost audits queue/stuck-jobs.jsonl plus a run-marker .fin, and
- * neither writer appends to the jobs ledger. Without this fold a job
- * SIGKILLed past the stuck bar, or a process that died before writing
- * finish evidence, leaves no failure for the clusters to see.
- *
- * Only the reaper's own rows count — the same predicate
- * improve/stuck-job-backlog.ts applies: job-stops rows with
- * by:'stuck-jobs' and outcome:'stopped' (operator, mobile and desktop
- * stops are deliberate acts, not reaper evidence; refused and
- * not-running calls stopped nothing) become TIMEOUT failures — the
- * reaper's stuck bar is a hang diagnosis, so reason 'stuck-kill' themes
- * timeout like the REAP verdict's 'reap_timeout'. stuck-jobs rows with
- * action:'ghost-closed' — the pid was already gone and the run marker
- * lied until the reaper closed it — become FAILED rows reasoned
- * 'ghost-closed' (theme 'other': the journal records that the job died
- * silently, never why).
- *
- * A job appears once: the newest stamp wins inside each journal, and a
- * recorded kill stands over the ghost close that bookkeeping-follows
- * every kill for the same job — the kill is the hang diagnosis, the
- * ghost row only says the marker was cleaned up. Lane and tier join
- * from the job's newest stamped jobs.jsonl row (terminationJobEvidence);
- * unlisted jobs attribute nothing — engine null, tier 'unknown'. Rows
- * without a contract-shaped id or a parseable stamp at or before
- * `nowMs` are skipped; the window, newest-wins, merge-final and
- * revert rules stay foldOutcomes' own.
- */
-export function terminationOutcomeRows(
-  stopsText: string | null,
-  ghostsText: string | null,
-  jobsText: string | null,
-  nowMs: number,
-): string | null {
-  const kills = new Map<string, number>();
-  const ghosts = new Map<string, number>();
-  const note = (map: Map<string, number>, job: unknown, at: unknown): void => {
-    if (typeof job !== 'string' || !STRAY_ID_PATTERN.test(job)) return;
-    const atMs = parseLedgerTs(at);
-    if (atMs === null || atMs > nowMs) return;
-    const prev = map.get(job);
-    if (prev === undefined || atMs >= prev) map.set(job, atMs);
-  };
-  for (const line of (stopsText ?? '').split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    let raw: unknown;
-    try { raw = JSON.parse(line); } catch { continue; }
-    if (!isPlainRecord(raw)) continue;
-    if (raw['by'] !== REAPER_STOP_BY || raw['outcome'] !== 'stopped') continue;
-    note(kills, raw['id'], raw['at']);
-  }
-  for (const line of (ghostsText ?? '').split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    let raw: unknown;
-    try { raw = JSON.parse(line); } catch { continue; }
-    if (!isPlainRecord(raw)) continue;
-    if (raw['action'] !== 'ghost-closed') continue;
-    note(ghosts, raw['job'], raw['at']);
-  }
-  const terms = new Map<string, { atMs: number; state: string; reason: string }>();
-  for (const [job, atMs] of kills) terms.set(job, { atMs, state: 'TIMEOUT', reason: 'stuck-kill' });
-  for (const [job, atMs] of ghosts) {
-    // A kill already standing for this job is the hang diagnosis; the
-    // ghost close that follows it is the same death's marker cleanup.
-    if (!kills.has(job)) terms.set(job, { atMs, state: 'FAILED', reason: 'ghost-closed' });
-  }
-  if (terms.size === 0) return null;
-  const evidence = terminationJobEvidence(jobsText, nowMs);
-  const rows = [...terms.entries()]
-    .sort((a, b) => a[1].atMs - b[1].atMs || a[0].localeCompare(b[0]))
-    .map(([job, term]) => {
-      const ev = evidence.get(job);
-      const row: Record<string, unknown> = { ts: new Date(term.atMs).toISOString(), job, state: term.state, reason: term.reason };
-      if (ev?.lane != null) row['lane'] = ev.lane;
-      if (ev?.tier != null) row['tier'] = ev.tier;
-      return JSON.stringify(row);
-    });
-  return rows.join('\n');
 }
 
 /**
@@ -795,7 +623,7 @@ export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<
     opts.jobsText !== undefined ? opts.jobsText : readTail(join(runsDir, 'metrics', 'jobs.jsonl')),
     // The job-verdict stream is the runs-ROOT log dispatchd/restock ev() appends to —
     // never queue/dispatch-events.log, the planner's separate stream.
-    opts.eventsText !== undefined ? opts.eventsText : readTail(join(runsDir, 'dispatch-events.log')),
+    opts.eventsText !== undefined ? opts.eventsText : readTail(join(runsDir, DISPATCH_EVENTS_LEDGER)),
     // The stray-stop reaper's audit ledgers — the termination records
     // jobs.jsonl never gets for killed and ghost-closed jobs.
     opts.stopsText !== undefined ? opts.stopsText : readTail(join(runsDir, JOB_STOPS_LEDGER)),
