@@ -134,6 +134,37 @@ function makeJudgeMock(scores: { local: number; frontier: number }) {
   });
 }
 
+/**
+ * Mock loadProposal: raceTask now judges and persists the FILED inbox
+ * proposal's diff (not the run's task-result prose). The loader maps the
+ * proposalId's engine segment to the side's diff — frontier engines in
+ * these tests are 'claude'/'codex', everything else is the local side.
+ */
+function makeFiledProposalLoader(diffs: { local: string; frontier: string } = {
+  local: 'local filed diff',
+  frontier: 'frontier filed diff',
+}) {
+  return (id: string) => ({
+    id,
+    repo: MOCK_REPO,
+    origin: 'backlog' as const,
+    kind: 'patch' as const,
+    title: `Filed proposal ${id}`,
+    summary: 'captured by the sandbox run',
+    diff: /claude|codex/.test(id) ? diffs.frontier : diffs.local,
+    status: 'pending' as const,
+    createdAt: new Date().toISOString(),
+  });
+}
+
+/** Register the inbox/store mock with a per-test filed-diff pair. */
+function mockInboxStore(diffs?: { local: string; frontier: string }) {
+  vi.doMock('../src/core/inbox/store.js', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../src/core/inbox/store.js')>();
+    return { ...actual, loadProposal: makeFiledProposalLoader(diffs) };
+  });
+}
+
 // ---------------------------------------------------------------------------
 // 1. EXPORT
 // ---------------------------------------------------------------------------
@@ -167,6 +198,7 @@ describe('M166 — race flow', () => {
 
     vi.doMock('../src/core/run/sandboxed-engine.js', () => ({
       runApiModelSandboxed: sandboxMock,
+      runEngineSandboxed: sandboxMock,
     }));
     vi.doMock('../src/core/fleet/manager.js', () => ({
       judgeProposal: judgeMock,
@@ -174,6 +206,7 @@ describe('M166 — race flow', () => {
     vi.doMock('../src/core/util/scrub.js', () => ({
       scrubSecrets: (t: string) => t,
     }));
+    mockInboxStore();
 
     const { raceTask } = await import('../src/core/fleet/model-racing.js?flow=' + randomUUID());
     const result = await raceTask(makeItem(), makeConfig(), {
@@ -198,6 +231,7 @@ describe('M166 — race flow', () => {
 
     vi.doMock('../src/core/run/sandboxed-engine.js', () => ({
       runApiModelSandboxed: sandboxMock,
+      runEngineSandboxed: sandboxMock,
     }));
     vi.doMock('../src/core/fleet/manager.js', () => ({
       judgeProposal: judgeMock,
@@ -205,6 +239,7 @@ describe('M166 — race flow', () => {
     vi.doMock('../src/core/util/scrub.js', () => ({
       scrubSecrets: (t: string) => t,
     }));
+    mockInboxStore();
 
     const { raceTask } = await import('../src/core/fleet/model-racing.js?local-win=' + randomUUID());
     const result = await raceTask(makeItem(), makeConfig(), {
@@ -223,6 +258,7 @@ describe('M166 — race flow', () => {
 
     vi.doMock('../src/core/run/sandboxed-engine.js', () => ({
       runApiModelSandboxed: sandboxMock,
+      runEngineSandboxed: sandboxMock,
     }));
     vi.doMock('../src/core/fleet/manager.js', () => ({
       judgeProposal: judgeMock,
@@ -230,6 +266,7 @@ describe('M166 — race flow', () => {
     vi.doMock('../src/core/util/scrub.js', () => ({
       scrubSecrets: (t: string) => t,
     }));
+    mockInboxStore();
 
     const { raceTask } = await import('../src/core/fleet/model-racing.js?tie=' + randomUUID());
     const result = await raceTask(makeItem(), makeConfig(), {
@@ -246,6 +283,7 @@ describe('M166 — race flow', () => {
 
     vi.doMock('../src/core/run/sandboxed-engine.js', () => ({
       runApiModelSandboxed: sandboxMock,
+      runEngineSandboxed: sandboxMock,
     }));
     vi.doMock('../src/core/fleet/manager.js', () => ({
       judgeProposal: makeJudgeMock({ local: 3, frontier: 3 }),
@@ -253,6 +291,7 @@ describe('M166 — race flow', () => {
     vi.doMock('../src/core/util/scrub.js', () => ({
       scrubSecrets: (t: string) => t,
     }));
+    mockInboxStore();
 
     const { raceTask } = await import('../src/core/fleet/model-racing.js?engines=' + randomUUID());
     const cfg = makeConfig({ enabled: true, localEngine: 'my-local', frontierEngine: 'claude' });
@@ -294,6 +333,7 @@ describe('M166 — distillation persist', () => {
 
     vi.doMock('../src/core/run/sandboxed-engine.js', () => ({
       runApiModelSandboxed: sandboxMock,
+      runEngineSandboxed: sandboxMock,
     }));
     vi.doMock('../src/core/fleet/manager.js', () => ({
       judgeProposal: makeJudgeMock({ local: 2, frontier: 4 }),
@@ -337,6 +377,7 @@ describe('M166 — distillation persist', () => {
 
     vi.doMock('../src/core/run/sandboxed-engine.js', () => ({
       runApiModelSandboxed: sandboxMock,
+      runEngineSandboxed: sandboxMock,
     }));
     vi.doMock('../src/core/fleet/manager.js', () => ({
       judgeProposal: makeJudgeMock({ local: 3, frontier: 3 }),
@@ -345,6 +386,9 @@ describe('M166 — distillation persist', () => {
     vi.doMock('../src/core/util/scrub.js', () => ({
       scrubSecrets: (t: string) => t.replace(/sk-[A-Za-z0-9\-_]+/g, '[REDACTED]'),
     }));
+    // The persisted diff now comes from the FILED proposal — feed the same
+    // secret-bearing diff through loadProposal so the scrub assertion holds.
+    mockInboxStore({ local: secretDiff, frontier: secretDiff });
 
     const { raceTask } = await import('../src/core/fleet/model-racing.js?scrub=' + randomUUID());
     await raceTask(makeItem(), makeConfig(), {
@@ -368,6 +412,7 @@ describe('M166 — distillation persist', () => {
 
     vi.doMock('../src/core/run/sandboxed-engine.js', () => ({
       runApiModelSandboxed: sandboxMock,
+      runEngineSandboxed: sandboxMock,
     }));
     vi.doMock('../src/core/fleet/manager.js', () => ({
       judgeProposal: makeJudgeMock({ local: 3, frontier: 4 }),
@@ -375,6 +420,7 @@ describe('M166 — distillation persist', () => {
     vi.doMock('../src/core/util/scrub.js', () => ({
       scrubSecrets: (t: string) => t,
     }));
+    mockInboxStore();
 
     const { raceTask } = await import('../src/core/fleet/model-racing.js?append=' + randomUUID());
     await raceTask(makeItem({ id: 'item-a' }), makeConfig(), {
@@ -510,6 +556,7 @@ describe('M166 — flag off → no-op', () => {
 
     vi.doMock('../src/core/run/sandboxed-engine.js', () => ({
       runApiModelSandboxed: sandboxMock,
+      runEngineSandboxed: sandboxMock,
     }));
     vi.doMock('../src/core/fleet/manager.js', () => ({
       judgeProposal: vi.fn(),
@@ -517,6 +564,7 @@ describe('M166 — flag off → no-op', () => {
     vi.doMock('../src/core/util/scrub.js', () => ({
       scrubSecrets: (t: string) => t,
     }));
+    mockInboxStore();
 
     // Config with no modelRacing block
     const cfgNoRacing = {
@@ -544,6 +592,7 @@ describe('M166 — flag off → no-op', () => {
 
     vi.doMock('../src/core/run/sandboxed-engine.js', () => ({
       runApiModelSandboxed: sandboxMock,
+      runEngineSandboxed: sandboxMock,
     }));
     vi.doMock('../src/core/fleet/manager.js', () => ({
       judgeProposal: vi.fn(),
@@ -551,6 +600,7 @@ describe('M166 — flag off → no-op', () => {
     vi.doMock('../src/core/util/scrub.js', () => ({
       scrubSecrets: (t: string) => t,
     }));
+    mockInboxStore();
 
     const { raceTask } = await import('../src/core/fleet/model-racing.js?flag-off=' + randomUUID());
     // enabled: false
@@ -583,6 +633,7 @@ describe('M166 — never throws', () => {
 
     vi.doMock('../src/core/run/sandboxed-engine.js', () => ({
       runApiModelSandboxed: sandboxMock,
+      runEngineSandboxed: sandboxMock,
     }));
     vi.doMock('../src/core/fleet/manager.js', () => ({
       judgeProposal: frontierJudge,
@@ -590,6 +641,7 @@ describe('M166 — never throws', () => {
     vi.doMock('../src/core/util/scrub.js', () => ({
       scrubSecrets: (t: string) => t,
     }));
+    mockInboxStore();
 
     const { raceTask } = await import('../src/core/fleet/model-racing.js?throw-local=' + randomUUID());
     const result = await raceTask(makeItem(), makeConfig(), {
@@ -609,6 +661,7 @@ describe('M166 — never throws', () => {
 
     vi.doMock('../src/core/run/sandboxed-engine.js', () => ({
       runApiModelSandboxed: sandboxMock,
+      runEngineSandboxed: sandboxMock,
     }));
     vi.doMock('../src/core/fleet/manager.js', () => ({
       judgeProposal: makeJudgeMock({ local: 4, frontier: 0 }),
@@ -616,6 +669,7 @@ describe('M166 — never throws', () => {
     vi.doMock('../src/core/util/scrub.js', () => ({
       scrubSecrets: (t: string) => t,
     }));
+    mockInboxStore();
 
     const { raceTask } = await import('../src/core/fleet/model-racing.js?throw-frontier=' + randomUUID());
     const result = await raceTask(makeItem(), makeConfig(), {
@@ -633,6 +687,7 @@ describe('M166 — never throws', () => {
 
     vi.doMock('../src/core/run/sandboxed-engine.js', () => ({
       runApiModelSandboxed: sandboxMock,
+      runEngineSandboxed: sandboxMock,
     }));
     vi.doMock('../src/core/fleet/manager.js', () => ({
       judgeProposal: vi.fn(),
@@ -640,6 +695,7 @@ describe('M166 — never throws', () => {
     vi.doMock('../src/core/util/scrub.js', () => ({
       scrubSecrets: (t: string) => t,
     }));
+    mockInboxStore();
 
     const { raceTask } = await import('../src/core/fleet/model-racing.js?throw-both=' + randomUUID());
     const result = await raceTask(makeItem(), makeConfig(), {
@@ -658,6 +714,7 @@ describe('M166 — never throws', () => {
 
     vi.doMock('../src/core/run/sandboxed-engine.js', () => ({
       runApiModelSandboxed: sandboxMock,
+      runEngineSandboxed: sandboxMock,
     }));
     vi.doMock('../src/core/fleet/manager.js', () => ({
       judgeProposal: failingJudge,
@@ -665,6 +722,7 @@ describe('M166 — never throws', () => {
     vi.doMock('../src/core/util/scrub.js', () => ({
       scrubSecrets: (t: string) => t,
     }));
+    mockInboxStore();
 
     const { raceTask } = await import('../src/core/fleet/model-racing.js?judge-fail=' + randomUUID());
     const result = await raceTask(makeItem(), makeConfig(), {

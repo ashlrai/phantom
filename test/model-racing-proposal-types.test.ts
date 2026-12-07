@@ -10,8 +10,28 @@ vi.mock('node:fs', async (importOriginal) => ({
 vi.mock('../src/core/run/sandboxed-engine.js', () => ({
   runApiModelSandboxed: vi.fn(async (engine: string) => ({
     proposalId: `proposal-${engine}`,
-    state: { tasks: [{ result: engine === 'local-coder' ? 'local diff' : undefined }] },
+    state: { tasks: [{ result: 'run task prose — not a diff' }] },
   })),
+  runEngineSandboxed: vi.fn(async (engine: string) => ({
+    proposalId: `proposal-${engine}`,
+    state: { tasks: [{ result: 'run task prose — not a diff' }] },
+  })),
+}));
+vi.mock('../src/core/inbox/store.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/core/inbox/store.js')>(),
+  // raceTask judges the FILED proposal — the authoritative captured diff —
+  // never the run's task-result prose.
+  loadProposal: (id: string): Proposal => ({
+    id,
+    repo: '/filed/model-racing-repo',
+    origin: 'backlog',
+    kind: 'patch',
+    title: `Filed ${id}`,
+    summary: 'captured by the sandbox run',
+    diff: id.includes('claude') ? 'frontier filed diff' : 'local filed diff',
+    status: 'pending',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  }),
 }));
 vi.mock('../src/core/fleet/manager.js', () => ({
   judgeProposal: vi.fn(async (_proposal: Proposal) => ({
@@ -23,7 +43,7 @@ import { judgeProposal } from '../src/core/fleet/manager.js';
 import { raceTask } from '../src/core/fleet/model-racing.js';
 
 describe('model racing proposal contract', () => {
-  it('passes complete pending proposals to the judge with optional diffs preserved', async () => {
+  it('passes the filed pending proposals to the judge with diffs preserved', async () => {
     const cfg = defaultConfig();
     cfg.foundry = { ...cfg.foundry, modelRacing: { enabled: true } };
     const item: WorkItem = {
@@ -37,10 +57,10 @@ describe('model racing proposal contract', () => {
     expect(judgeProposal).toHaveBeenCalledTimes(2);
     const proposals = vi.mocked(judgeProposal).mock.calls.map(([proposal]) => proposal);
     expect(proposals).toEqual(['local-coder', 'claude'].map((engine) => ({
-      id: `proposal-${engine}`, repo: null, origin: 'backlog', kind: 'patch',
-      title: item.title, summary: `M166 race candidate for task ${item.id}`,
-      diff: engine === 'local-coder' ? 'local diff' : undefined,
-      status: 'pending', createdAt: expect.any(String),
+      id: `proposal-${engine}`, repo: '/filed/model-racing-repo', origin: 'backlog', kind: 'patch',
+      title: `Filed proposal-${engine}`, summary: 'captured by the sandbox run',
+      diff: engine === 'local-coder' ? 'local filed diff' : 'frontier filed diff',
+      status: 'pending', createdAt: '2026-01-01T00:00:00.000Z',
     })));
     for (const proposal of proposals) {
       expect(Number.isNaN(Date.parse(proposal.createdAt))).toBe(false);
