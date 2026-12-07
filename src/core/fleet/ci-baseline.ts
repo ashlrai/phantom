@@ -4347,6 +4347,13 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
   // be flakes even when their file happens to be a test path a green-module
   // line could otherwise match.
   const filePassable = (names: string) => names === SUITE_NAMES || !names.startsWith('(');
+  // Qualification verdicts join titles with spaces; Vitest uses " > ".
+  // Flattening can collide across distinct cases, so use it only to veto
+  // a pass, never to assert an exact failure or combine failure groups.
+  const flattenedCaseId = (f: Failure) => `${f.file} > ${f.names.replaceAll(' > ', ' ')}`;
+  const masterFailedCases = new Set(masterFailures
+    .filter(f => f.names !== SUITE_NAMES && filePassable(f.names))
+    .map(flattenedCaseId));
   // A named case failure blocks the module summary from proving the other
   // cases in that file. A suite-load failure is matched separately below.
   const masterCaseFailureFiles = new Set(masterFailures.filter(f => !f.names.startsWith('(')).map(f => f.file));
@@ -4358,6 +4365,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
   // case coverage unresolved even when a different job ran the file green.
   const passes = (f: Failure) => filePassable(f.names) && masterKnown &&
     !masterFailures.some(m => m.testId === f.testId || (m.file === f.file && m.names === SUITE_NAMES)) &&
+    (f.names === SUITE_NAMES || !masterFailedCases.has(flattenedCaseId(f))) &&
     masterLogs.some(l => l.conclusion === 'success' && lines(l.text).some(line => {
     const m = PASS_LINE.exec(line);
     if (m) return m[1] === f.file && (f.names === SUITE_NAMES || m[2] === f.names);
