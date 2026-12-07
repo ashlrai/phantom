@@ -490,6 +490,8 @@ describe('outcome-quality evidence', () => {
       batch_members_known: 0,
       batch_size_known: 0,
       batch_size_mean: null,
+      market_view_known: 0,
+      market_view: null,
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('evidence ci_first_pass=0.8(10)');
@@ -914,6 +916,61 @@ describe('outcome-quality evidence', () => {
     expect(out).toContain('batch=5(sized:4,size_mean:4)');
   });
 
+  it('folds the market\'s recorded lane view into group evidence with per-signal coverage', async () => {
+    // The newest route_decision's ranking_inputs[lane] is the lane_view()
+    // snapshot choose() sorted the eligible lanes on at decision time —
+    // decision-time market evidence about the executor behind each
+    // outcome's merge verdict. The known cohort's recorded views tally
+    // per signal with their own coverage: a view whose entry parsed
+    // without a figure counts toward market_view_known but no signal
+    // cell, and a job whose decision never named its lane stays
+    // uncounted — coverage, never zero-filled.
+    const fullView = (running: number, target: number, extra: Record<string, unknown>): Record<string, unknown> => ({
+      running, target, empty_rate: 0.2, yield_rate: 0.7, latency_s: 300,
+      cost_class: 'included', posture: 'balanced', ...extra,
+    });
+    const jobs = merged(20);
+    const decisionWithView = (job: string, i: number): object => {
+      // Ten jobs read a half-utilized included lane, eight a saturated
+      // metered one; job 18's entry parsed with only empty_rate; job
+      // 19's decision named beta, never alpha — its market_view stays
+      // null like every other unrecorded signal.
+      const ranking_inputs = i < 10 ? { alpha: fullView(2, 4, {}) }
+        : i < 18 ? { alpha: fullView(4, 4, { empty_rate: 0.4, yield_rate: 0.3, latency_s: 600, cost_class: 'metered', posture: 'preserve' }) }
+        : i === 18 ? { alpha: { empty_rate: 0.5 } }
+        : { beta: fullView(1, 4, {}) };
+      return { ...marketDecision(job, 'code', 1_000 + i), ranking_inputs };
+    };
+    // An unknown-cohort job carrying a recorded view stays out of the
+    // known group's tally like every other evidence signal.
+    writeMarket([
+      ...jobs.map((row, i) => decisionWithView(String((row as { job: string }).job), i)),
+      { ...marketDecision('synthetic-view-unq', 'code', 2_000), ranking_inputs: { alpha: fullView(4, 4, {}) } },
+    ]);
+    writeLedger([...jobs, event('synthetic-view-unq', 'alpha', 'code', 'VERIFIED')]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    const p = report.proposals[0];
+    expect(p).toMatchObject({ work_class: 'code', lane: 'alpha', known_n: 20 });
+    expect(p.evidence.market_view_known).toBe(19);
+    expect(p.evidence.market_view).toEqual({
+      // utilization derives running/max(1,target): 10 jobs at 0.5, 8 at 1.
+      utilization_known: 18, utilization_mean: 0.722222,
+      // empty_rate adds job 18's lone recorded figure: (10*0.2 + 8*0.4 + 0.5)/19.
+      empty_rate_known: 19, empty_rate_mean: 0.3,
+      yield_rate_known: 18, yield_rate_mean: 0.522222,
+      latency_known: 18, latency_s_mean: 433.333333,
+      postures: [{ posture: 'balanced', jobs: 10 }, { posture: 'preserve', jobs: 8 }],
+      cost_classes: [{ cost_class: 'included', jobs: 10 }, { cost_class: 'metered', jobs: 8 }],
+    });
+    // Advisory context only: the held-merge weight math never reads it.
+    expect(p.proposed_weight).toBe(0.6);
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('market_view=19(');
+    expect(out).toContain('postures:balanced:10,preserve:8');
+    expect(out).toContain('cost_classes:included:10,metered:8');
+  });
+
   it('keeps unrecorded signals null with zero coverage, never zero', async () => {
     writeLedger(merged(20));
     const { report } = await runJson();
@@ -958,6 +1015,7 @@ describe('outcome-quality evidence', () => {
       tiers_known: 20, tiers: [{ tier: 'work', jobs: 20 }],
       sublanes_known: 0, sublanes: null,
       batch_members_known: 0, batch_size_known: 0, batch_size_mean: null,
+      market_view_known: 0, market_view: null,
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).not.toContain('ci_first_pass=');

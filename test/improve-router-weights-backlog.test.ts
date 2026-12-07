@@ -265,6 +265,41 @@ describe('routerWeightBacklogItems', () => {
     expect(up!.prompt).toContain('market_reasons=preferred_lane:3,no_runnable_lane:1');
   });
 
+  it('quotes the market\'s recorded lane view inside the group evidence', async () => {
+    // The same newest route_decision's ranking_inputs entry for the
+    // lane that ran is decision-time market evidence about the
+    // executor — the prompt quotes the group's recorded views with
+    // their own coverage counts exactly as the report renders them.
+    const rows = mergedRows(20, 'codex', 'judgment');
+    const dir = await runsDir('runs-market-view', rows);
+    const view = (running: number, target: number, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+      running, target, empty_rate: 0.2, yield_rate: 0.7, latency_s: 300,
+      cost_class: 'included', posture: 'balanced', ...extra,
+    });
+    await writeFile(join(dir, 'metrics', 'work-market.jsonl'), [
+      // Ten jobs read a half-utilized included lane, eight a saturated
+      // metered one, two recorded no view for codex — market_view=18.
+      ...rows.map((row, i) => {
+        const job = JSON.parse(row).job as string;
+        const ranking_inputs = i < 10 ? { codex: view(2, 4) }
+          : i < 18 ? { codex: view(4, 4, { empty_rate: 0.4, yield_rate: 0.3, latency_s: 600, cost_class: 'metered', posture: 'preserve' }) }
+          : { claude: view(1, 4) };
+        return J({
+          schema: 'work-market.v1', event: 'route_decision', job,
+          chosen_lane: 'codex', preferred_lane: 'codex', work_class: 'judgment',
+          override: null, rejected_lanes: [], reason_codes: ['preferred_lane'],
+          ranking_inputs, ts: 3_000 + i,
+        });
+      }),
+    ].join('\n') + '\n');
+    const items = await routerWeightBacklogItems(opts(dir));
+    const up = items.find((i) => i.prompt.includes("'judgment'") && i.prompt.includes("'codex'"))!;
+    expect(up).toBeDefined();
+    expect(up!.prompt).toContain('market_view=18(');
+    expect(up!.prompt).toContain('postures:balanced:10,preserve:8');
+    expect(up!.prompt).toContain('cost_classes:included:10,metered:8');
+  });
+
   it('names each degraded ledger in the coverage clause and clears it when that ledger reads', async () => {
     const dir = await runsDir('runs-coverage', mergedRows(20, 'codex', 'judgment'));
     const items = await routerWeightBacklogItems(opts(dir));
