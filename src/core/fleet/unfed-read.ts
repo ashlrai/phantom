@@ -15,6 +15,7 @@ import { readTail, runsRoot } from '../metrics/loop-collect.js';
 import { readFleetResourcePlan } from '../usage/resource-live/fleet-plan.js';
 import { readRunsDiskGate } from './disk-gate.js';
 import { diskGuardedJobIds } from './lane-starve.js';
+import { LOCAL_LANES } from './unfed-market.js';
 import { readPromptTexts } from './prompt-texts.js';
 import {
   currentUnfed, foldClaimOverrides, foldDecisionOutcomes, foldMarketOverrides,
@@ -163,7 +164,13 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
   return {
     ...current,
     resourcePlan: capacity?.lanes.map(({ lane, running, target_concurrency, additional_slots }) => {
-      const potentialSupply = (advisory?.byLane.get(lane) ?? 0) + readyOpen;
+      // Lane-open rows are potential supply only for lanes that accept them:
+      // local executors require an explicit hint (the same LOCAL_LANES rule
+      // the starvation headline, supply, waste and launchable reads apply),
+      // so crediting open rows here would report a local lane's genuinely
+      // unfilled plan slots as covered.
+      const openSupply = LOCAL_LANES.has(lane) ? 0 : readyOpen;
+      const potentialSupply = (advisory?.byLane.get(lane) ?? 0) + openSupply;
       return { lane, running, target: target_concurrency,
         unfedSlots: advisory === null || additional_slots === null ? null
           : Math.min(Math.max(0, additional_slots - potentialSupply), advisory.waiting - potentialSupply) };
