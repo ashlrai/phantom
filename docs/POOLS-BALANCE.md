@@ -59,18 +59,50 @@ Lane names match `dispatchd.py` `configured_floors` and `router.py` on pull
 request 12542. A non-promo `pool` equals the lane. Promo rows set `kind` to
 `promo` and `lane` to `claude-api` or `codex-api`.
 
-`hard_limit_confirmed` is true only when this read's provider response shows
-either no payment method on file, or an enforced hard spend limit at or below
-the remaining balance in that same response. A cached flag or an owner-stated
-figure never sets it true. If a later read cannot verify that, the flag goes
-back to false.
+`hard_limit_confirmed` is true in two cases. A `provider_api` result from this
+read wins: the provider response itself shows no payment method, or an
+enforced hard spend limit at or below the remaining balance in that response.
+Otherwise an attestation can confirm, and only while every one of these holds:
 
-The published admin calls do not expose payment-method status:
+- `~/.ashlr-runs/state/pools-attest.json` has a well-formed row for the pool (`ASHLR_RUNS_DIR` moves that directory). A missing, malformed, or expired row fails closed.
+- `now` is before the row's `expires_at`, and before `valid_until` when that field is set (it defaults to `expires_at`).
+- `now` is before the pool `expires_at` written on the balance row.
+- This read's admin cost call succeeded and was not a partial page (`has_more` is not true). A missing admin key or a failed call does not fall back to the attestation.
+- Measured spend since `attested_at` is below `promo_usd` minus 5 percent. `promo_usd` defaults to 200 when the row omits it. At the margin, 190.00 USD of spend on a 200.00 USD grant does not confirm. `remaining` is `promo_usd` minus that spend.
+
+The output row copies `basis`, `attested_by`, `attested_at`, and `valid_until`, and sets `hard_limit_basis` to `provider_api`, `attested_no_payment_method`, or `none`.
+
+Core writes `pools-attest.json`. One row per pool:
+
+```json
+{
+  "pools": [
+    {
+      "pool": "openai-org-promo",
+      "hard_limit_confirmed": true,
+      "basis": "no payment method on file (billing page read 2026-12-07T05:42Z)",
+      "attested_by": "core",
+      "expires_at": "2026-12-31T23:59:59-05:00"
+    },
+    {
+      "pool": "anthropic-org-promo",
+      "hard_limit_confirmed": true,
+      "basis": "no payment method on file (billing page read 2026-12-07T05:42Z)",
+      "attested_by": "core",
+      "expires_at": "2026-12-23T19:00:00-05:00"
+    }
+  ]
+}
+```
+
+`attested_at` is the row's `attested_at` when present, otherwise the timestamp inside `basis`. `2026-12-07T05:42Z` is `2026-12-07T00:42:00-05:00`. The file holds no secrets.
+
+The published admin calls still do not expose payment-method status. The attestation is the record of that page read:
 
 - OpenAI `GET /v1/organization/costs` and `GET /v1/organization/spend_limit` return spend and a spend-limit object. They do not say whether a card is on file, and they do not return remaining promo credit. That check needs the billing overview: [OpenAI billing](https://platform.openai.com/settings/organization/billing/overview).
 - Anthropic `GET /v1/organizations/analytics/cost_report` returns spend in fractional cents. It does not return a payment method, remaining credit, or a spend limit. That check needs [Anthropic billing](https://console.anthropic.com/settings/billing).
 
-Until one of those surfaces is a read-only API this process can call, both promo rows stay `hard_limit_confirmed: false`. The owner-stated terms are still written so the router can stop them at `expires_at`: OpenAI free-trial credit 200.00 USD through the end of 2026-12-31 US Eastern (`2026-12-31T23:59:59-05:00`); Anthropic "API credit (Ultra)" 200.00 USD expiring `2026-12-23T19:00:00-05:00`, with an owner-stated 500.00 USD monthly spend limit (above the credit, so it would not confirm even if the API returned it).
+OpenAI free-trial credit is 200.00 USD through the end of 2026-12-31 US Eastern (`2026-12-31T23:59:59-05:00`). Anthropic "API credit (Ultra)" is 200.00 USD expiring `2026-12-23T19:00:00-05:00`. An owner-stated 500.00 USD monthly Anthropic limit is above that credit, so it is not a confirming hard limit.
 
 `source`, `confidence` (`verified`, `stale`, `user_stated`, `not_measurable`)
 and `reason` are extra keys. The router ignores them.

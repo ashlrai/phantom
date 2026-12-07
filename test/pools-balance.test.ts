@@ -7,13 +7,13 @@ import { cmdUsagePools } from '../src/cli/usage-pools.js';
 import {
   ANTHROPIC_COST_SOURCE,
   BALANCE_POOLS,
-  OPENAI_SPEND_LIMIT_SOURCE,
   POOLS_BALANCE_SCHEMA,
   ROUTER_LANES,
   anthropicOrgRow,
   ANTHROPIC_PROMO_EXPIRES_AT,
-  ANTHROPIC_STATED_MONTHLY_LIMIT_USD,
   OPENAI_PROMO_EXPIRES_AT,
+  parsePoolsAttest,
+  spendCeiling,
   READER_OWNS_FILE,
   hardLimitConfirmed,
   openAiOrgRow,
@@ -85,12 +85,11 @@ describe('pools-balance.v1 parsers', () => {
     expect(parseOpenAiCosts({ object: 'page', data: [{ object: 'bucket', results: [{ object: 'nope' }] }] })).toBeNull();
     const row = openAiOrgRow({ spendLimit: spendLimit(), costs, nowMs: NOW });
     expect(row).toMatchObject({
-      pool: 'openai-org-promo', lane: 'codex-api', kind: 'promo', remaining: 200, unit: 'USD',
-      hard_limit: 100, hard_limit_confirmed: false, expires_at: OPENAI_PROMO_EXPIRES_AT,
-      confidence: 'user_stated', source: OPENAI_SPEND_LIMIT_SOURCE,
+      pool: 'openai-org-promo', lane: 'codex-api', kind: 'promo', remaining: null, unit: 'USD',
+      hard_limit: 100, hard_limit_confirmed: false, hard_limit_basis: 'none', expires_at: OPENAI_PROMO_EXPIRES_AT,
+      confidence: 'not_measurable',
     });
     expect(row.reason).toContain('https://platform.openai.com/settings/organization/billing/overview');
-    expect(row.reason).toContain('payment method');
   });
 
   it('confirms a hard spend limit only when the provider API shows it at or below the balance', () => {
@@ -104,6 +103,7 @@ describe('pools-balance.v1 parsers', () => {
     expect(hardLimitConfirmed({ remaining: null, hardLimit: 100, stopsUsage: true, ...live })).toBe(false);
     const confirmed = openAiOrgRow({ spendLimit: spendLimit(), costs, nowMs: NOW, remainingUsd: 112 });
     expect(confirmed.hard_limit_confirmed).toBe(true);
+    expect(confirmed.hard_limit_basis).toBe('provider_api');
     expect(confirmed.confidence).toBe('verified');
     expect(confirmed.reason).toBeUndefined();
     const stated = openAiOrgRow({ spendLimit: spendLimit(20_000), costs, nowMs: NOW, remainingUsd: 200, userStated: true });
@@ -118,12 +118,12 @@ describe('pools-balance.v1 parsers', () => {
     expect(parseAnthropicCostReport({ data: [{ results: [{ amount: 'nope', currency: 'USD' }] }] })).toBeNull();
     const row = anthropicOrgRow(payload, NOW);
     expect(row).toMatchObject({
-      pool: 'anthropic-org-promo', lane: 'claude-api', kind: 'promo', remaining: 200, unit: 'USD',
-      hard_limit: ANTHROPIC_STATED_MONTHLY_LIMIT_USD, hard_limit_confirmed: false,
-      expires_at: ANTHROPIC_PROMO_EXPIRES_AT, source: ANTHROPIC_COST_SOURCE, confidence: 'user_stated',
+      pool: 'anthropic-org-promo', lane: 'claude-api', kind: 'promo', remaining: null, unit: 'USD',
+      hard_limit_confirmed: false, hard_limit_basis: 'none',
+      expires_at: ANTHROPIC_PROMO_EXPIRES_AT, source: ANTHROPIC_COST_SOURCE, confidence: 'not_measurable',
     });
+    expect(row.hard_limit).toBeUndefined();
     expect(row.reason).toContain('https://console.anthropic.com/settings/billing');
-    expect(row.reason).toContain('payment method');
   });
 
   it('parses Claude, Codex, Devin, subscription percent, z.ai and Grok fixtures', () => {
@@ -194,13 +194,13 @@ describe('collect and write', () => {
     expect(document.pools.map(row => row.pool)).toEqual([...BALANCE_POOLS]);
     const promo = document.pools.find(row => row.pool === 'openai-org-promo');
     expect(promo).toMatchObject({
-      lane: ROUTER_LANES['openai-org-promo'], hard_limit_confirmed: false, remaining: 200,
-      expires_at: OPENAI_PROMO_EXPIRES_AT, confidence: 'user_stated',
+      lane: ROUTER_LANES['openai-org-promo'], hard_limit_confirmed: false, remaining: null,
+      expires_at: OPENAI_PROMO_EXPIRES_AT, hard_limit_basis: 'none',
     });
     expect(promo?.reason).toContain('credential OPENAI_ADMIN_KEY not configured');
     const anthropic = document.pools.find(row => row.pool === 'anthropic-org-promo');
     expect(anthropic?.reason).toContain('credential ANTHROPIC_ADMIN_KEY not configured');
-    expect(anthropic).toMatchObject({ expires_at: ANTHROPIC_PROMO_EXPIRES_AT, hard_limit: 500, hard_limit_confirmed: false });
+    expect(anthropic).toMatchObject({ expires_at: ANTHROPIC_PROMO_EXPIRES_AT, hard_limit_confirmed: false, remaining: null });
     expect(document.pools.find(row => row.pool === 'codex-personal')?.reason).toContain('operator Codex directory');
     expect(document.pools.find(row => row.pool === 'claude')).toMatchObject({ remaining: 75, pool: 'claude' });
     expect(document.pools.find(row => row.pool === 'devin')?.reason).toBe('credential DEVIN_API_KEY not configured');
@@ -309,6 +309,91 @@ describe('phm usage pools', () => {
     expect(doc.schema).toBe('pools-balance.v1');
     expect(doc.pools).toHaveLength(9);
     await chmod(join(runs, 'state'), 0o700);
+  });
+});
+
+describe('promo attestation', () => {
+  const live = Date.parse('2026-12-07T12:00:00.000Z');
+  const coreRow = (pool: string, expires: string, extra: Record<string, unknown> = {}) => ({
+    pool,
+    hard_limit_confirmed: true,
+    basis: 'no payment method on file (billing page read 2026-12-07T05:42Z)',
+    attested_by: 'core',
+    expires_at: expires,
+    ...extra,
+  });
+  const usdCosts = (spend: number) => ({
+    object: 'page', has_more: false,
+    data: [{ object: 'bucket', start_time: 1, end_time: 2, results: [{ object: 'organization.costs.result', amount: { value: spend, currency: 'usd' } }] }],
+  });
+  const file = {
+    pools: [coreRow('openai-org-promo', OPENAI_PROMO_EXPIRES_AT), coreRow('anthropic-org-promo', ANTHROPIC_PROMO_EXPIRES_AT)],
+  };
+
+  it('reads Core\'s pools-attest.json shape and defaults promo_usd to 200', () => {
+    const parsed = parsePoolsAttest(file);
+    expect(parsed.get('openai-org-promo')).toMatchObject({
+      attested_by: 'core', promo_usd: 200, expires_at: OPENAI_PROMO_EXPIRES_AT, valid_until: OPENAI_PROMO_EXPIRES_AT,
+    });
+    expect(parsed.get('anthropic-org-promo')?.attested_at).toBe('2026-12-07T05:42:00.000+00:00');
+    expect(parsePoolsAttest({ pools: [{ ...coreRow('openai-org-promo', OPENAI_PROMO_EXPIRES_AT), hard_limit_confirmed: false }] }).size).toBe(0);
+    expect(parsePoolsAttest({ pools: 'nope' }).size).toBe(0);
+    expect(spendCeiling(200)).toBe(190);
+  });
+
+  it('confirms only while the attestation is open and spend is under the margin', () => {
+    const att = parsePoolsAttest(file).get('openai-org-promo') ?? null;
+    const under = openAiOrgRow({ spendLimit: spendLimit(), costs: usdCosts(10), nowMs: live, attestation: att });
+    expect(under).toMatchObject({
+      remaining: 190, hard_limit_confirmed: true, hard_limit_basis: 'attested_no_payment_method',
+      attested_by: 'core', confidence: 'verified',
+    });
+    expect(under.reason).toBeUndefined();
+    const atMargin = openAiOrgRow({ spendLimit: spendLimit(), costs: usdCosts(190), nowMs: live, attestation: att });
+    expect(atMargin.hard_limit_confirmed).toBe(false);
+    expect(atMargin.remaining).toBe(10);
+    expect(atMargin.reason).toContain('5 percent margin');
+    const justUnder = openAiOrgRow({ spendLimit: spendLimit(), costs: usdCosts(189.99), nowMs: live, attestation: att });
+    expect(justUnder.hard_limit_confirmed).toBe(true);
+    expect(justUnder.remaining).toBe(10.01);
+  });
+
+  it('fails closed on expiry, valid_until, a missing key, and an API failure', () => {
+    const att = parsePoolsAttest(file).get('openai-org-promo') ?? null;
+    const expired = openAiOrgRow({
+      spendLimit: spendLimit(), costs: usdCosts(1), nowMs: Date.parse('2027-01-01T06:00:00.000Z'), attestation: att,
+    });
+    expect(expired.hard_limit_confirmed).toBe(false);
+    expect(expired.reason).toContain('expired');
+    const earlyUntil = parsePoolsAttest({
+      pools: [coreRow('openai-org-promo', OPENAI_PROMO_EXPIRES_AT, { valid_until: '2026-12-07T00:00:00-05:00' })],
+    }).get('openai-org-promo') ?? null;
+    const until = openAiOrgRow({ spendLimit: spendLimit(), costs: usdCosts(1), nowMs: live, attestation: earlyUntil });
+    expect(until.hard_limit_confirmed).toBe(false);
+    expect(until.valid_until).toBe('2026-12-07T00:00:00-05:00');
+    const failed = openAiOrgRow({ spendLimit: null, costs: null, nowMs: live, attestation: att, apiFailed: true });
+    expect(failed).toMatchObject({ hard_limit_confirmed: false, remaining: null, attested_by: 'core', hard_limit_basis: 'none' });
+    const anthropic = anthropicOrgRow({ data: [{ results: [{ amount: '100', currency: 'USD' }] }] }, live, parsePoolsAttest(file).get('anthropic-org-promo') ?? null);
+    expect(anthropic).toMatchObject({ remaining: 199, hard_limit_confirmed: true, hard_limit_basis: 'attested_no_payment_method' });
+  });
+
+  it('does not confirm from the attestation file when the admin key is missing', async () => {
+    const runs = await scratch();
+    const rows = await collectPoolBalances({
+      nowMs: live,
+      runsDir: runs,
+      env: {},
+      operatorHome: '/tmp/op',
+      loadCredential: async () => null,
+      getJson: () => { throw new Error('should not be called'); },
+      readClaudeEvent: () => null,
+      readDevin: async () => ({ status: 'unknown', reason: 'missing-key' }),
+      readText: async path => path.endsWith('state/pools-attest.json') ? JSON.stringify(file) : null,
+    });
+    const promo = rows.find(row => row.pool === 'openai-org-promo');
+    expect(promo).toMatchObject({ hard_limit_confirmed: false, remaining: null, attested_by: 'core', hard_limit_basis: 'none' });
+    expect(promo?.reason).toContain('credential OPENAI_ADMIN_KEY not configured');
+    expect(rows.find(row => row.pool === 'anthropic-org-promo')?.hard_limit_confirmed).toBe(false);
   });
 });
 

@@ -85,6 +85,22 @@ export const OPENAI_PROMO_EXPIRES_AT = '2026-12-31T23:59:59-05:00';
 export const ANTHROPIC_PROMO_EXPIRES_AT = '2026-12-23T19:00:00-05:00';
 export const PROMO_GRANT_USD = 200;
 export const ANTHROPIC_STATED_MONTHLY_LIMIT_USD = 500;
+/** Spend must stay below the grant by this share before an attestation can confirm. */
+export const PROMO_SPEND_MARGIN = 0.05;
+export const ATTEST_FILE = 'pools-attest.json';
+export const ATTEST_RELATIVE = `state/${ATTEST_FILE}`;
+
+export type HardLimitBasis = 'provider_api' | 'attested_no_payment_method' | 'none';
+
+export interface PoolAttestation {
+  pool: string;
+  basis: string;
+  attested_by: string;
+  attested_at: string;
+  expires_at: string;
+  valid_until: string;
+  promo_usd: number;
+}
 
 export const PAYMENT_METHOD_SURFACES = {
   'openai-org-promo': 'https://platform.openai.com/settings/organization/billing/overview',
@@ -97,6 +113,12 @@ export interface PoolBalanceRow {
   unit: string;
   reset_at: string | null;
   hard_limit_confirmed: boolean;
+  hard_limit_basis?: HardLimitBasis;
+  /** Core's basis sentence, when an attestation was read. */
+  basis?: string;
+  attested_by?: string | null;
+  attested_at?: string | null;
+  valid_until?: string | null;
   /** When the router must stop the pool. Null when this pool has no known end. ISO-8601 with a numeric offset when set. */
   expires_at: string | null;
   read_at: string;
@@ -197,25 +219,119 @@ function omitReason(row: PoolBalanceRow): PoolBalanceRow {
   return copy;
 }
 
-/** Owner-stated grant and expiry. A live confirmation from this read is kept. */
+/** Lane and a configured expiry. Remaining and confirmation come from this read. */
 function withPromoTerms(row: PoolBalanceRow): PoolBalanceRow {
   if (row.pool !== 'openai-org-promo' && row.pool !== 'anthropic-org-promo') return row;
-  const openai = row.pool === 'openai-org-promo';
-  const expiresAt = openai ? OPENAI_PROMO_EXPIRES_AT : ANTHROPIC_PROMO_EXPIRES_AT;
-  const label = openai ? 'free-trial credit' : 'API credit (Ultra)';
-  const page = PAYMENT_METHOD_SURFACES[row.pool];
-  const next: PoolBalanceRow = { ...row, expires_at: expiresAt, kind: 'promo', lane: ROUTER_LANES[row.pool] };
-  if (next.hard_limit_confirmed) return next;
-  if (next.remaining === null) {
-    next.remaining = PROMO_GRANT_USD;
-    next.confidence = 'user_stated';
+  const expiresAt = row.pool === 'openai-org-promo' ? OPENAI_PROMO_EXPIRES_AT : ANTHROPIC_PROMO_EXPIRES_AT;
+  return { ...row, expires_at: row.expires_at ?? expiresAt, kind: 'promo', lane: ROUTER_LANES[row.pool], hard_limit_basis: row.hard_limit_basis ?? 'none' };
+}
+
+const ISO_STAMP = /(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))/;
+
+function offsetStamp(value: string): string | null {
+  if (!ISO_STAMP.test(value) && !/^\d{4}-\d{2}-\d{2}T/.test(value)) return null;
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return null;
+  if (/[+-]\d{2}:\d{2}$/.test(value)) return value;
+  return isoOffset(ms);
+}
+
+export function spendCeiling(promoUsd: number): number {
+  return promoUsd * (1 - PROMO_SPEND_MARGIN);
+}
+
+function oneAttestation(row: unknown, poolName?: string): PoolAttestation | null {
+  if (!isRecord(row)) return null;
+  const pool = typeof row['pool'] === 'string' ? row['pool'] : poolName;
+  const basis = row['basis'];
+  const by = row['attested_by'];
+  const expires = row['expires_at'];
+  if (typeof pool !== 'string' || pool.length === 0 || pool.length > 64) return null;
+  if (row['hard_limit_confirmed'] !== true) return null;
+  if (typeof basis !== 'string' || basis.length === 0 || basis.length > 240 || /[\r\n]/.test(basis)) return null;
+  if (typeof by !== 'string' || !/^[A-Za-z0-9_.:-]{1,64}$/.test(by)) return null;
+  if (typeof expires !== 'string') return null;
+  const expiresAt = offsetStamp(expires);
+  if (expiresAt === null) return null;
+  const untilRaw = typeof row['valid_until'] === 'string' ? row['valid_until'] : expires;
+  const validUntil = offsetStamp(untilRaw);
+  if (validUntil === null) return null;
+  const stamped = typeof row['attested_at'] === 'string' ? offsetStamp(row['attested_at']) : offsetStamp(basis.match(ISO_STAMP)?.[1] ?? '');
+  if (stamped === null) return null;
+  const promo = row['promo_usd'];
+  const promoUsd = promo === undefined ? PROMO_GRANT_USD : typeof promo === 'number' && Number.isFinite(promo) && promo > 0 ? promo : null;
+  if (promoUsd === null) return null;
+  return { pool, basis, attested_by: by, attested_at: stamped, expires_at: expiresAt, valid_until: validUntil, promo_usd: promoUsd };
+}
+
+/** Core's `state/pools-attest.json`. A bad file or row is dropped, which fails closed. */
+export function parsePoolsAttest(payload: unknown): Map<string, PoolAttestation> {
+  const out = new Map<string, PoolAttestation>();
+  let rows: unknown[] | null = null;
+  if (Array.isArray(payload)) rows = payload;
+  else if (isRecord(payload) && Array.isArray(payload['pools'])) rows = payload['pools'];
+  else if (isRecord(payload)) {
+    rows = Object.entries(payload).filter(([, value]) => isRecord(value)).map(([key, value]) => ({ ...(value as Record<string, unknown>), pool: key }));
   }
-  if (!openai && next.hard_limit === undefined) next.hard_limit = ANTHROPIC_STATED_MONTHLY_LIMIT_USD;
+  if (!rows) return out;
+  for (const row of rows) {
+    const parsed = oneAttestation(row);
+    if (parsed) out.set(parsed.pool, parsed);
+  }
+  return out;
+}
+
+/**
+ * Attestation confirms only with a fresh successful cost read whose spend is
+ * below the grant minus the margin, and only before valid_until and expires_at.
+ * A provider_api confirmation from this same read wins.
+ */
+export function applyAttestedPromo(row: PoolBalanceRow, input: {
+  attestation: PoolAttestation | null;
+  spendUsd: number | null;
+  apiOk: boolean;
+  nowMs: number;
+  providerConfirmed: boolean;
+}): PoolBalanceRow {
+  const att = input.attestation;
+  const next: PoolBalanceRow = { ...row, hard_limit_basis: 'none' };
+  if (att) {
+    next.basis = att.basis;
+    next.attested_by = att.attested_by;
+    next.attested_at = att.attested_at;
+    next.valid_until = att.valid_until;
+    next.expires_at = att.expires_at;
+  }
+  if (input.providerConfirmed) {
+    next.hard_limit_confirmed = true;
+    next.hard_limit_basis = 'provider_api';
+    next.confidence = 'verified';
+    delete next.reason;
+    return next;
+  }
   next.hard_limit_confirmed = false;
-  const stated = openai
-    ? `owner-stated ${label} of 200.00 USD expires ${expiresAt}. GET /v1/organization/costs and GET /v1/organization/spend_limit do not report a payment method or remaining promo credit. Read ${page}`
-    : `owner-stated ${label} of 200.00 USD expires ${expiresAt}. The 500.00 USD monthly spend limit is owner-stated and is above that credit. GET /v1/organizations/analytics/cost_report does not report a payment method, remaining credit, or spend limit. Read ${page}`;
-  next.reason = next.reason ? `${next.reason} ${stated}` : stated;
+  if (!att || !input.apiOk || input.spendUsd === null || !Number.isFinite(input.spendUsd) || input.spendUsd < 0) {
+    next.remaining = null;
+    return next;
+  }
+  next.remaining = Math.round((att.promo_usd - input.spendUsd) * 100) / 100;
+  const expiresMs = Date.parse(att.expires_at);
+  const untilMs = Date.parse(att.valid_until);
+  const open = Number.isFinite(expiresMs) && Number.isFinite(untilMs) && input.nowMs < expiresMs && input.nowMs < untilMs;
+  const noCard = /no payment method/i.test(att.basis);
+  const under = input.spendUsd < spendCeiling(att.promo_usd);
+  if (open && noCard && under) {
+    next.hard_limit_confirmed = true;
+    next.hard_limit_basis = 'attested_no_payment_method';
+    next.confidence = 'verified';
+    delete next.reason;
+    return next;
+  }
+  const why = !open ? 'attestation is expired'
+    : !noCard ? 'attestation does not say that no payment method is on file'
+      : 'measured spend is not below the promo minus the 5 percent margin';
+  next.confidence = 'not_measurable';
+  next.reason = next.reason ? `${next.reason} ${why}` : why;
   return next;
 }
 
@@ -244,7 +360,7 @@ export function parseOpenAiSpendLimit(payload: unknown): { usd: number; stopsUsa
 
 /** Organization costs. `amount.value` is USD spent, never remaining promo credit. */
 export function parseOpenAiCosts(payload: unknown): { spendUsd: number } | null {
-  if (!isRecord(payload) || payload['object'] !== 'page' || !Array.isArray(payload['data'])) return null;
+  if (!isRecord(payload) || payload['object'] !== 'page' || payload['has_more'] === true || !Array.isArray(payload['data'])) return null;
   let spend = 0;
   for (const bucket of payload['data']) {
     if (!isRecord(bucket) || bucket['object'] !== 'bucket' || !Array.isArray(bucket['results'])) return null;
@@ -270,46 +386,55 @@ export function openAiOrgRow(input: {
   nowMs: number;
   remainingUsd?: number | null;
   userStated?: boolean;
+  attestation?: PoolAttestation | null;
+  apiFailed?: boolean;
 }): PoolBalanceRow {
   const limit = parseOpenAiSpendLimit(input.spendLimit);
-  const spent = parseOpenAiCosts(input.costs);
+  const spent = input.apiFailed ? null : parseOpenAiCosts(input.costs);
   const page = POOL_PAGES['openai-org-promo'];
   const remaining = typeof input.remainingUsd === 'number' && Number.isFinite(input.remainingUsd) ? input.remainingUsd : null;
-  if (!limit && !spent && remaining === null) {
-    return notMeasured({
-      pool: 'openai-org-promo', nowMs: input.nowMs, unit: 'USD', promo: true,
-      source: OPENAI_SPEND_LIMIT_SOURCE,
-      reason: `OpenAI organization spend_limit and costs responses were not usable. Read ${page}`,
-    });
-  }
   const userStated = input.userStated === true;
-  const confirmed = hardLimitConfirmed({
+  const providerConfirmed = hardLimitConfirmed({
     remaining, hardLimit: limit?.usd ?? null, stopsUsage: limit?.stopsUsage === true,
     fromThisRead: !userStated && limit !== null && remaining !== null, userStated,
   });
-  const row: PoolBalanceRow = {
-    pool: 'openai-org-promo',
-    remaining,
-    unit: 'USD',
-    reset_at: null,
-    hard_limit_confirmed: confirmed,
-    expires_at: OPENAI_PROMO_EXPIRES_AT,
-    read_at: isoInstant(input.nowMs) ?? new Date(0).toISOString(),
-    lane: 'codex-api',
-    kind: 'promo',
-    source: limit ? OPENAI_SPEND_LIMIT_SOURCE : OPENAI_COSTS_SOURCE,
-    confidence: confirmed ? 'verified' : 'not_measurable',
-    reason: confirmed ? undefined : `OpenAI organization costs and spend_limit do not confirm a remaining promo balance under a hard spend limit. Read ${page}`,
-  };
-  if (limit) row.hard_limit = limit.usd;
-  if (userStated) row.reason = 'user-stated balance does not confirm a hard spend limit';
-  const built = row.reason === undefined ? omitReason(row) : row;
-  return withPromoTerms(built);
+  const base = !limit && !spent && remaining === null
+    ? notMeasured({
+      pool: 'openai-org-promo', nowMs: input.nowMs, unit: 'USD', promo: true,
+      source: OPENAI_COSTS_SOURCE,
+      reason: `OpenAI organization costs response was not usable. Read ${page}`,
+    })
+    : (() => {
+      const row: PoolBalanceRow = {
+        pool: 'openai-org-promo',
+        remaining,
+        unit: 'USD',
+        reset_at: null,
+        hard_limit_confirmed: providerConfirmed,
+        expires_at: OPENAI_PROMO_EXPIRES_AT,
+        read_at: isoInstant(input.nowMs) ?? new Date(0).toISOString(),
+        lane: 'codex-api',
+        kind: 'promo',
+        source: OPENAI_COSTS_SOURCE,
+        confidence: providerConfirmed ? 'verified' : 'not_measurable',
+        reason: providerConfirmed ? undefined : `OpenAI organization costs do not by themselves confirm a promo hard limit. Read ${page}`,
+      };
+      if (limit) row.hard_limit = limit.usd;
+      if (userStated) row.reason = 'user-stated balance does not confirm a hard spend limit';
+      return row.reason === undefined ? omitReason(row) : row;
+    })();
+  return applyAttestedPromo(withPromoTerms(base), {
+    attestation: input.attestation ?? null,
+    spendUsd: spent?.spendUsd ?? null,
+    apiOk: spent !== null,
+    nowMs: input.nowMs,
+    providerConfirmed,
+  });
 }
 
 /** Anthropic cost report. `amount` is spend in fractional cents, not remaining credit. */
 export function parseAnthropicCostReport(payload: unknown): { spendUsd: number } | null {
-  if (!isRecord(payload) || !Array.isArray(payload['data'])) return null;
+  if (!isRecord(payload) || payload['has_more'] === true || !Array.isArray(payload['data'])) return null;
   let cents = 0;
   for (const bucket of payload['data']) {
     if (!isRecord(bucket) || !Array.isArray(bucket['results'])) return null;
@@ -324,14 +449,17 @@ export function parseAnthropicCostReport(payload: unknown): { spendUsd: number }
   return Number.isFinite(cents) ? { spendUsd: cents / 100 } : null;
 }
 
-export function anthropicOrgRow(payload: unknown, nowMs: number): PoolBalanceRow {
+export function anthropicOrgRow(payload: unknown, nowMs: number, attestation: PoolAttestation | null = null, apiFailed = false): PoolBalanceRow {
   const page = POOL_PAGES['anthropic-org-promo'];
-  const spent = parseAnthropicCostReport(payload);
-  return notMeasured({
+  const spent = apiFailed ? null : parseAnthropicCostReport(payload);
+  const base = notMeasured({
     pool: 'anthropic-org-promo', nowMs, unit: 'USD', promo: true, source: ANTHROPIC_COST_SOURCE,
     reason: spent
-      ? `Anthropic analytics cost report does not include remaining promo credits or a hard spend limit. Read ${page}`
+      ? `Anthropic analytics cost report does not include a payment method. Read ${page}`
       : `Anthropic analytics cost report was not usable. Read ${page}`,
+  });
+  return applyAttestedPromo(withPromoTerms(base), {
+    attestation, spendUsd: spent?.spendUsd ?? null, apiOk: spent !== null, nowMs, providerConfirmed: false,
   });
 }
 

@@ -26,8 +26,11 @@ import {
   OPENAI_SPEND_LIMIT_SOURCE,
   POOL_PAGES,
   ZAI_SOURCE,
+  ATTEST_RELATIVE,
   anthropicOrgRow,
+  applyAttestedPromo,
   credentialMissingReason,
+  parsePoolsAttest,
   isoInstant,
   notMeasured,
   openAiOrgRow,
@@ -38,6 +41,7 @@ import {
   parseZaiResources,
   READER_OWNS_FILE,
   poolsBalanceDocument,
+  type PoolAttestation,
   type PoolBalanceRow,
   type PoolsBalanceDocument,
 } from './pools-balance.js';
@@ -133,52 +137,60 @@ function underRuns(runsDir: string, relative: string): string | null {
   return full;
 }
 
-async function readOpenAi(io: Required<Pick<PoolsBalanceIo, 'nowMs' | 'loadCredential' | 'getJson'>>): Promise<PoolBalanceRow> {
+function grantStartMs(attestation: PoolAttestation | null, nowMs: number): number {
+  if (attestation) {
+    const ms = Date.parse(attestation.attested_at);
+    if (Number.isFinite(ms) && ms < nowMs) return ms;
+  }
+  return Date.UTC(new Date(nowMs).getUTCFullYear(), new Date(nowMs).getUTCMonth(), 1);
+}
+
+function unconfirmedPromo(pool: 'openai-org-promo' | 'anthropic-org-promo', nowMs: number, source: string, reason: string, attestation: PoolAttestation | null): PoolBalanceRow {
+  return applyAttestedPromo(notMeasured({ pool, nowMs, unit: 'USD', promo: true, source, reason }), {
+    attestation, spendUsd: null, apiOk: false, nowMs, providerConfirmed: false,
+  });
+}
+
+async function readOpenAi(
+  io: Required<Pick<PoolsBalanceIo, 'nowMs' | 'loadCredential' | 'getJson'>>,
+  attestation: PoolAttestation | null,
+): Promise<PoolBalanceRow> {
   const name = 'OPENAI_ADMIN_KEY';
   let secret: string | null = null;
   try { secret = await io.loadCredential(name); }
   catch { secret = null; }
   if (!secret) {
-    return notMeasured({
-      pool: 'openai-org-promo', nowMs: io.nowMs, unit: 'USD', promo: true,
-      source: OPENAI_SPEND_LIMIT_SOURCE, reason: credentialMissingReason(name),
-    });
+    return unconfirmedPromo('openai-org-promo', io.nowMs, OPENAI_SPEND_LIMIT_SOURCE, credentialMissingReason(name), attestation);
   }
-  const start = Math.floor(Date.UTC(new Date(io.nowMs).getUTCFullYear(), new Date(io.nowMs).getUTCMonth(), 1) / 1000);
+  const start = Math.floor(grantStartMs(attestation, io.nowMs) / 1000);
   try {
     const spend = await io.getJson('https://api.openai.com/v1/organization/spend_limit', name);
-    const costs = await io.getJson(`https://api.openai.com/v1/organization/costs?start_time=${start}&limit=31`, name);
-    return openAiOrgRow({ spendLimit: spend, costs, nowMs: io.nowMs });
+    const costs = await io.getJson(`https://api.openai.com/v1/organization/costs?start_time=${start}&limit=180`, name);
+    return openAiOrgRow({ spendLimit: spend, costs, nowMs: io.nowMs, attestation });
   } catch (error) {
-    return notMeasured({
-      pool: 'openai-org-promo', nowMs: io.nowMs, unit: 'USD', promo: true,
-      source: OPENAI_COSTS_SOURCE, reason: safeReason(error, secret),
-    });
+    return unconfirmedPromo('openai-org-promo', io.nowMs, OPENAI_COSTS_SOURCE, safeReason(error, secret), attestation);
   }
 }
 
-async function readAnthropic(io: Required<Pick<PoolsBalanceIo, 'nowMs' | 'loadCredential' | 'getJson'>>): Promise<PoolBalanceRow> {
+async function readAnthropic(
+  io: Required<Pick<PoolsBalanceIo, 'nowMs' | 'loadCredential' | 'getJson'>>,
+  attestation: PoolAttestation | null,
+): Promise<PoolBalanceRow> {
   const name = 'ANTHROPIC_ADMIN_KEY';
   let secret: string | null = null;
   try { secret = await io.loadCredential(name); }
   catch { secret = null; }
   if (!secret) {
-    return notMeasured({
-      pool: 'anthropic-org-promo', nowMs: io.nowMs, unit: 'USD', promo: true,
-      source: ANTHROPIC_COST_SOURCE, reason: credentialMissingReason(name),
-    });
+    return unconfirmedPromo('anthropic-org-promo', io.nowMs, ANTHROPIC_COST_SOURCE, credentialMissingReason(name), attestation);
   }
-  const ending = new Date(io.nowMs);
-  const starting = new Date(Date.UTC(ending.getUTCFullYear(), ending.getUTCMonth(), 1));
+  const starting = new Date(grantStartMs(attestation, io.nowMs)).toISOString();
+  const ending = new Date(io.nowMs).toISOString();
   const url = 'https://api.anthropic.com/v1/organizations/analytics/cost_report'
-    + `?starting_at=${encodeURIComponent(starting.toISOString())}&ending_at=${encodeURIComponent(ending.toISOString())}`;
+    + `?starting_at=${encodeURIComponent(starting)}&ending_at=${encodeURIComponent(ending)}`;
   try {
-    return anthropicOrgRow(await io.getJson(url, name), io.nowMs);
+    return anthropicOrgRow(await io.getJson(url, name), io.nowMs, attestation);
   } catch (error) {
-    return notMeasured({
-      pool: 'anthropic-org-promo', nowMs: io.nowMs, unit: 'USD', promo: true,
-      source: ANTHROPIC_COST_SOURCE, reason: safeReason(error, secret),
-    });
+    return unconfirmedPromo('anthropic-org-promo', io.nowMs, ANTHROPIC_COST_SOURCE, safeReason(error, secret), attestation);
   }
 }
 
@@ -290,10 +302,12 @@ export async function collectPoolBalances(io: PoolsBalanceIo): Promise<PoolBalan
     if (!secret) throw new Error(credentialMissingReason(name));
     return defaultGetJson(url, secret);
   });
+  const attestFile = await readJsonFile(io, io.runsDir, ATTEST_RELATIVE);
+  const attestations = parsePoolsAttest(attestFile?.json ?? null);
   const bound = { nowMs, loadCredential: load, getJson };
   const [openai, anthropic, claude, codex, devin, gemini, zai, ultra] = await Promise.all([
-    readOpenAi(bound),
-    readAnthropic(bound),
+    readOpenAi(bound, attestations.get('openai-org-promo') ?? null),
+    readAnthropic(bound, attestations.get('anthropic-org-promo') ?? null),
     readClaude(io, nowMs),
     readCodex(io, nowMs, env, operatorHome),
     readDevin(io, nowMs),
