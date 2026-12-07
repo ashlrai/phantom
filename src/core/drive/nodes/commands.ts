@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { NODE_JOB_RESULT_LIMIT, type DriveNodes, type JobClaim, type JobSpec, type NodeProfile } from './index.js';
 import type { QueueJobV1 } from './queue-v1.js';
 import { isVersionCap } from './phm-version.js';
+import { isLocalModelCap } from '../../local-runtime/omlx/models.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
 import { isNodeCapacity, isHostStats, validCap, validId, validSecretName } from './state.js';
 import { actionableClaim, jobBlockers, nodeCanAcceptWork, nodeCapacityView, openJobsForNode, routable, type RouteAssignment } from './router.js';
@@ -211,7 +212,11 @@ function claimOf(flags: Map<string, string>, nodeFix: (() => string | undefined)
  * build marker is the exception: join manages it — a standalone join
  * re-derives it from the running build and discards any version cap passed in
  * `--caps` — so the hint leaves it out rather than teach the operator to
- * carry a cap they never chose. */
+ * carry a cap they never chose. The omlx lane caps are the same kind of
+ * join-managed state: the standalone join merges the lane plan's current set
+ * and a pool worker sends its own planned set, so the hint leaves them out
+ * too — a changed plan is the plan evolving, and `--caps omlx-*` would pin a
+ * tier the plan no longer produces. */
 export function joinHintCommand(nodeId: string, profile: { owners?: string[]; caps?: string[]; slots?: number } | null,
   opts: { watch?: boolean } = {}): string {
   // watch names `join --watch`, the standalone keep-alive: a bare join's
@@ -220,7 +225,7 @@ export function joinHintCommand(nodeId: string, profile: { owners?: string[]; ca
   // a pool join releases its probe session and workers hold their own.
   const watch = opts.watch === true ? ['--watch'] : [];
   if (!validId(nodeId)) return ['phm node join', '--node <id>', '--owner <scope>', ...watch].join(' ');
-  const caps = (profile?.caps ?? []).filter(cap => !isVersionCap(cap));
+  const caps = (profile?.caps ?? []).filter(cap => !isVersionCap(cap) && !isLocalModelCap(cap));
   return ['phm node join', `--node ${nodeId}`,
     profile?.owners?.length ? `--owner ${profile.owners.join(',')}` : '--owner <scope>',
     ...(caps.length ? [`--caps ${caps.join(',')}`] : []),
@@ -255,14 +260,19 @@ function joinHint(nodes: DriveNodes, nodeId: string, watch = false): string {
  * A re-join names only the owners, caps and slot bound it is given, so each
  * omission is a silent opt-out — the same failure org join's droppedLanes
  * reports. Version-report caps never count: join re-derives the build marker
- * every time, the rule joinHintCommand already follows. */
+ * every time, the rule joinHintCommand already follows. The omlx lane caps
+ * never count either: join re-derives them from the lane plan every time —
+ * the standalone join merges the plan's current set and a pool worker sends
+ * its own planned set — so a changed plan drops the old tier by design, not
+ * by operator choice, and the restore must not pin a cap the plan no longer
+ * produces. */
 function joinDrops(prior: NodeProfile | null, next: NodeProfile):
   { owners?: string[]; caps?: string[]; slots?: number } | undefined {
   if (!prior) return undefined;
   const nextOwners = new Set(next.owners);
-  const nextCaps = new Set((next.caps ?? []).filter(cap => !isVersionCap(cap)));
+  const nextCaps = new Set((next.caps ?? []).filter(cap => !isVersionCap(cap) && !isLocalModelCap(cap)));
   const owners = prior.owners.filter(o => !nextOwners.has(o));
-  const caps = (prior.caps ?? []).filter(c => !isVersionCap(c) && !nextCaps.has(c));
+  const caps = (prior.caps ?? []).filter(c => !isVersionCap(c) && !isLocalModelCap(c) && !nextCaps.has(c));
   const slots = prior.slots !== undefined && next.slots === undefined ? prior.slots : undefined;
   if (!owners.length && !caps.length && slots === undefined) return undefined;
   return { ...(owners.length ? { owners } : {}), ...(caps.length ? { caps } : {}),

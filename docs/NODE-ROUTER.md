@@ -293,7 +293,8 @@ narrower than the last one names the owner scopes, caps and `--slots` bound it
 drops — `dropped` in `--json` plus a `restore` rejoin command that keeps this
 join's profile and adds them back, or a plain-words note and the same command
 in text — so a forgotten flag cannot silently shrink what the node advertises
-(the join-managed `phm-<version>` marker never counts); a standalone join also
+(the join-managed `phm-<version>` marker and the plan-owned `omlx` lane caps
+never count — join re-derives both every time); a standalone join also
 names the other owner scopes the store already knows — `knownScopes` in
 `--json` (the scopes this node joined excluded) and a plain-words line — so a
 mistyped `--owner` surfaces at join, while the correction is still cheap,
@@ -323,7 +324,8 @@ reading as an all-clear) — so status answers "is work waiting for this node"
 without a separate plan or a speculative pull, name the `phm node join … --watch`
 command that restores each expired node's last advertised profile and keeps it
 live (the same hint a session-expired error prints; the join-managed
-`phm-<version>` build marker is left out because join re-derives it), mark a
+`phm-<version>` build marker and the plan-owned `omlx` lane caps are left out
+because join re-derives them), mark a
 session-live node whose heartbeat aged past the router's freshness window as
 `live (heartbeat stale)` — claim renewals keep the session live without
 beating, so the router offers it no new work — and name the
