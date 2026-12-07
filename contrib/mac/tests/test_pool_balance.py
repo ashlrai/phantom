@@ -124,6 +124,53 @@ class Gate(unittest.TestCase):
         self.write(doc(*self.good_promo(), row("anthropic-org-promo", 5.0, hard=False)))
         self.assertIn("claude-api", self.blocked())
 
+    def test_resolved_promo_lane_is_promo_whatever_the_pool_name_or_kind(self):
+        # Security reproduction: a non-promo row with lane set to a promo lane must not clear the gate.
+        self.write(doc(row("not-a-promo", 120.0, hard=False, lane="claude-api"), row("openai-org-promo", 80.0, hard=True)))
+        self.assertEqual(self.blocked(), {"claude-api": ("promo hard limit not confirmed", True)})
+        self.write(doc(row("unrelated", 50.0, lane="codex-api"), row("anthropic-org-promo", 120.0, hard=True)))
+        self.assertEqual(self.blocked(), {"codex-api": ("promo hard limit not confirmed", True)})
+        self.write(doc(row("unrelated", 50.0, kind="subscription", lane="codex-api", hard=True),
+                       row("anthropic-org-promo", 120.0, hard=True)))
+        self.assertEqual(self.blocked(), {})
+
+    def test_freshness_from_cadence_and_clock_skew(self):
+        self.assertEqual(pb.freshness(None), (pb.MAX_AGE_S, pb.CLOCK_SKEW_S))
+        self.assertEqual(pb.freshness({}), (900, 60))
+        self.assertEqual(pb.freshness(dict(cadence_s=500)), (1500, 60))
+        self.assertEqual(pb.freshness(dict(cadence_s=50)), (300, 60))          # 3x50=150, clamped up
+        self.assertEqual(pb.freshness(dict(cadence_s=700)), (1800, 60))         # 3x700=2100, clamped down
+        self.assertEqual(pb.freshness(dict(cadence_s=200, clock_skew_s=15)), (600, 15))
+        self.assertEqual(pb.freshness(dict(cadence_s=200, clock_skew_s=0)), (600, 0))
+        for bad in (-1, "15", None, True):
+            self.assertEqual(pb.freshness(dict(clock_skew_s=bad))[1], 60)
+
+    def test_cadence_derived_max_age_decides_staleness(self):
+        # cadence 500 -> max_age 1500; a 1000s-old file is fresh, and a 1600s-old file is stale
+        d = doc(*self.good_promo(), age=1000)
+        d["cadence_s"] = 500
+        self.write(d)
+        self.assertEqual(self.blocked(), {})
+        d = doc(*self.good_promo(), age=1600)
+        d["cadence_s"] = 500
+        self.write(d)
+        self.assertEqual(set(self.blocked()), {"claude-api", "codex-api"})
+        # cadence 60 -> max_age 300; a 400s-old file is stale even though 400 < the 900s default
+        d = doc(*self.good_promo(), age=400)
+        d["cadence_s"] = 60
+        self.write(d)
+        self.assertEqual(set(self.blocked()), {"claude-api", "codex-api"})
+        # explicit max_age still overrides the derived bound
+        self.assertEqual(pb.blocked_lanes(str(self.path), now=NOW, max_age=10_000), {})
+
+    def test_reader_stated_clock_skew(self):
+        d = doc(*self.good_promo(), age=-90)   # reader clock 90s ahead of now
+        self.write(d)
+        self.assertEqual(set(self.blocked()), {"claude-api", "codex-api"})   # default skew 60
+        d["clock_skew_s"] = 120
+        self.write(d)
+        self.assertEqual(self.blocked(), {})
+
 
 class RouterWiring(unittest.TestCase):
     def setUp(self):
@@ -169,6 +216,21 @@ class RouterWiring(unittest.TestCase):
         res, _ = router.load(self.q)
         self.assertEqual(res["claude"], {"used_frac": 0.2})
         self.assertIn(self.pick(res, lane0="claude", tier="work"), ("claude", "codex-personal"))
+
+    def test_router_passes_cadence_derived_max_age(self):
+        # Without cadence, a 1000s-old file is stale (default 900) and promo stays blocked.
+        d = doc(row("anthropic-org-promo", 120.0, hard=True), row("openai-org-promo", 80.0, hard=True), age=1000)
+        self.state.write_text(json.dumps(d))
+        res, _ = router.load(self.q)
+        self.assertEqual(res["claude-api"]["used_frac"], 1.0)
+        self.assertEqual(res["claude-api"]["pool_gate"], "pools-balance stale")
+        # Same age, cadence_s=500 -> max_age 1500. The router must pass that through or the lane stays blocked.
+        d["cadence_s"] = 500
+        self.state.write_text(json.dumps(d))
+        res, _ = router.load(self.q)
+        self.assertEqual(res["claude-api"], {"used_frac": 0.1})
+        self.assertIn("pb.freshness(doc)", Path(router.__file__).read_text())
+        self.assertIn("max_age=max_age, skew=skew", Path(router.__file__).read_text())
 
     def test_router_without_pool_balance_still_blocks_promo_lanes(self):
         lone = Path(self.tmp.name) / "bin"

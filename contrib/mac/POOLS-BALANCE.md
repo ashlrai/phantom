@@ -52,3 +52,18 @@ dispatchd's explicit-lane path skip it. Nothing is written back to `queue/resour
 | fresh, balance above 0, hard limit confirmed | eligible | eligible |
 
 A pinned job is also refused on a blocked promo lane. Pinned jobs on other lanes keep their lane as before.
+
+## Freshness and `cadence_s`
+
+If the file carries `cadence_s` (the reader's interval in seconds), the router computes
+`max_age = 3 * cadence_s`, clamped to 300..1800, and passes that `max_age` and the skew into
+`blocked_lanes`. `clock_skew_s` defaults to 60 unless the reader sets a non-negative number.
+A file without `cadence_s` keeps the 900 second bound. A reading is fresh while
+`-clock_skew_s <= now - generated_at <= max_age` (and the same bound applies to each row's `read_at`).
+
+## Promo lanes
+
+Any row whose resolved lane is `claude-api` or `codex-api` is treated as promo, regardless of
+`pool` name or `kind`. A row that only sets `lane` to a promo lane cannot clear the gate without
+a fresh balance and `hard_limit_confirmed: true`.
+

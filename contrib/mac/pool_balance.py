@@ -6,6 +6,9 @@ router asks this module which lanes may not take new work and treats those lanes
 Rules, all fail closed for promo credit and fail open (current routing) for everything else:
   * A promo pool (builtin map below, or a row with kind "promo") is eligible only with a fresh reading that shows a
     positive balance AND hard_limit_confirmed true. A missing, stale or unparseable file, or a missing row, blocks it.
+    A row whose resolved lane is claude-api or codex-api is also promo, whatever its pool name or kind.
+  * Freshness: if the file carries cadence_s, max_age is 3 x cadence_s clamped to 300..1800; clock_skew_s defaults to 60
+    unless the reader states otherwise. The router reads those bounds and passes them into blocked_lanes.
   * Any other pool is skipped while a fresh reading shows remaining <= 0 and its reset_at is still ahead (or unknown).
     After reset_at it is eligible again. A stale reading or a null balance never blocks it.
   * A missing, oversized, unparseable or stale file never blocks a non-promo lane.
@@ -21,6 +24,9 @@ from datetime import datetime
 SCHEMA = "pools-balance.v1"
 MAX_AGE_S = 900        # same freshness bound as resource-pool.json and resource-live
 CLOCK_SKEW_S = 60      # a reader clock slightly ahead of ours is not stale
+CADENCE_FACTOR = 3      # max_age = 3 x the reader's cadence_s, clamped below
+CADENCE_MIN_AGE_S = 300
+CADENCE_MAX_AGE_S = 1800
 MAX_BYTES = 1 << 20
 # pool name -> router lane for the promo credit pools ($200/mo OpenAI and Anthropic org promo credits).
 PROMO_POOLS = {"anthropic-org-promo": "claude-api", "openai-org-promo": "codex-api"}
@@ -49,9 +55,30 @@ def _num(v):
     return float(v)
 
 
-def _fresh(read_at, now, max_age):
+def _fresh(read_at, now, max_age, skew=CLOCK_SKEW_S):
     t = _ts(read_at)
-    return t is not None and -CLOCK_SKEW_S <= now - t <= max_age
+    if skew is None:
+        skew = CLOCK_SKEW_S
+    return t is not None and -skew <= now - t <= max_age
+
+
+def freshness(doc):
+    """(max_age_s, skew_s) from the reader's cadence_s and optional clock_skew_s.
+
+    If the file carries cadence_s, max_age is 3 x cadence_s clamped to 300..1800.
+    clock_skew_s defaults to 60 unless the reader states a non-negative number.
+    A missing or unparseable document uses the 900s / 60s defaults.
+    """
+    max_age, skew = MAX_AGE_S, CLOCK_SKEW_S
+    if not isinstance(doc, dict):
+        return max_age, skew
+    cadence = _num(doc.get("cadence_s"))
+    if cadence is not None and cadence > 0:
+        max_age = min(CADENCE_MAX_AGE_S, max(CADENCE_MIN_AGE_S, CADENCE_FACTOR * cadence))
+    stated = _num(doc.get("clock_skew_s"))
+    if stated is not None and stated >= 0:
+        skew = stated
+    return max_age, skew
 
 
 def read(path):
@@ -82,10 +109,11 @@ def _lane(row):
     return lane if isinstance(lane, str) and lane else PROMO_POOLS.get(row["pool"], row["pool"])
 
 
-def _verdict(row, now, max_age):
+def _verdict(row, now, max_age, skew=CLOCK_SKEW_S):
     """(blocked_reason or None, hard) for one row. hard marks promo credit, which not even a pinned job may spend unconfirmed."""
     promo = row.get("kind") == "promo" or row["pool"] in PROMO_POOLS
-    rem, fresh = _num(row.get("remaining")), _fresh(row.get("read_at"), now, max_age)
+    promo = promo or _lane(row) in PROMO_LANES
+    rem, fresh = _num(row.get("remaining")), _fresh(row.get("read_at"), now, max_age, skew)
     if promo:
         if not fresh:
             return "promo reading missing or stale", True
@@ -104,11 +132,16 @@ def _verdict(row, now, max_age):
     return "exhausted until reset", False
 
 
-def blocked_lanes(path, now=None, max_age=MAX_AGE_S):
+def blocked_lanes(path, now=None, max_age=None, skew=None):
     """{lane: (reason, hard)} for lanes the router must not use this tick."""
     now = time.time() if now is None else now
     doc, why = read(path)
-    if doc is not None and not _fresh(doc.get("generated_at"), now, max_age):
+    derived_age, derived_skew = freshness(doc)
+    if max_age is None:
+        max_age = derived_age
+    if skew is None:
+        skew = derived_skew
+    if doc is not None and not _fresh(doc.get("generated_at"), now, max_age, skew):
         doc, why = None, "stale"
     if doc is None:
         return {lane: ("pools-balance " + why, True) for lane in PROMO_LANES}
@@ -116,7 +149,7 @@ def blocked_lanes(path, now=None, max_age=MAX_AGE_S):
     seen = set()
     for row in _rows(doc):
         lane = _lane(row)
-        reason, hard = _verdict(row, now, max_age)
+        reason, hard = _verdict(row, now, max_age, skew)
         if reason is None:
             if lane in seen:   # two rows for one lane: the stricter one wins
                 continue

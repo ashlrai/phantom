@@ -28,7 +28,10 @@ def _gated(res, q):
         import importlib.util as iu
         sp = iu.spec_from_file_location("pool_balance", os.path.join(os.path.dirname(os.path.abspath(__file__)), "pool_balance.py"))
         pb = iu.module_from_spec(sp); sp.loader.exec_module(pb)
-        return pb.apply(res, pb.blocked_lanes(pb.default_path(q)))
+        path = pb.default_path(q)
+        doc, _why = pb.read(path)
+        max_age, skew = pb.freshness(doc)
+        return pb.apply(res, pb.blocked_lanes(path, max_age=max_age, skew=skew))
     except Exception:
         return dict(res, **{l: dict(res.get(l) or {}, used_frac=1.0, pool_gate="pool_balance unavailable", pool_gate_hard=True) for l in ("claude-api", "codex-api")})
 
