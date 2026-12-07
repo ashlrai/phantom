@@ -133,6 +133,21 @@ pr-telemetry-sync applies; a newest verdict of 'yes' adds a
 'unknown' emit none. First-write-wins dedup on
 `(kind, session, repo#n)`, the same fail-closed unreadable-journal rule
 and the same bounded best-effort posture apply, and the job writes only
+under `~/.ashlr/metrics`. A `pr-rating-sync`
+off-tick job on the same cadence folds unjudged `pr.merged` telemetry rows
+into sampled `pr.rated` rows (`src/core/metrics/pr-rating-sync.ts` calling
+the `metrics/pr-rating.ts` producer) — the async sampled grading
+`docs/architecture/metrics.md` describes, previously reachable only through
+the caller-driven rating verb. Each run fetches at most five
+candidate title/bodies via `gh pr view`, grades them through
+`localModelRater` over the model router under the same deterministic
+`sampled()` gate the verb uses, and appends `pr.rated` rows; PRs already
+carrying an llm-judge rating are skipped inside the producer, so every
+merge is rated once. gh misses, rater failures and writer refusals are
+counted by the producer, never fabricated. The producer module is resolved
+lazily: until it ships the job settles `skipped` rather than failing, and a
+producer error settles `degraded` — both visible in the off-tick history,
+never a tick outcome. It is best-effort, never throws, and writes only
 under `~/.ashlr/metrics`. A
 `tool-telemetry-sync`
 off-tick job on the same cadence folds the Verse session event logs
@@ -377,6 +392,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `outside-pr-telemetry-sync` | 1 min | `TICK_PHASE_OUTSIDE_PR_TELEMETRY_SYNC_MS`; resident off-tick telemetry outside-PR merge feed |
 | `tool-telemetry-sync` | 1 min   | `TICK_PHASE_TOOL_TELEMETRY_SYNC_MS`; resident off-tick telemetry tool-call feed |
 | `pr-opened-telemetry-sync` | 1 min | `TICK_PHASE_PR_OPENED_TELEMETRY_SYNC_MS`; resident off-tick telemetry PR-open feed (jobs ledger + outside journal) |
+| `pr-rating-sync`  | 3 min            | `TICK_PHASE_PR_RATING_SYNC_MS`; resident off-tick sampled pr.rated feed |
 | `skill-nudge`    | 1 min            | `TICK_PHASE_SKILL_NUDGE_MS`; resident off-tick shadow skill-card feed |
 | `empty-tag-sync` | 1 min            | `TICK_PHASE_EMPTY_TAG_SYNC_MS`; resident off-tick empty-tag/dupcheck evidence feed |
 | `model-cap-sync` | 1 min            | `TICK_PHASE_MODEL_CAP_SYNC_MS`; resident off-tick worker-log/meta → model-caps.json feed |
