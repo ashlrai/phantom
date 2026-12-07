@@ -651,7 +651,7 @@ describe('m187 — persists calibration.json', () => {
     // Smuggle a secret into the work-source string via the proposal engineModel.
     const trace = makeTrace({ proposalId: 'secret-1', outcome: 'rejected' });
     const proposal = makeProposal({ id: 'secret-1',
-      engineModel: 'engine api_key=sk-abcdefghijklmnopqrstuvwx',
+      engineModel: 'engine api_key=sk-FAKEFAKEFAKEFAKEFAKEFAKE',
     });
     await runCounterfactualReplay(CFG, buildOpts({
       traces: [trace],
@@ -659,7 +659,7 @@ describe('m187 — persists calibration.json', () => {
     }));
 
     const raw = fs.readFileSync(calibrationReportPath(), 'utf8');
-    expect(raw).not.toContain('sk-abcdefghijklmnopqrstuvwx');
+    expect(raw).not.toContain('sk-FAKEFAKEFAKEFAKEFAKEFAKE');
     expect(raw).toContain('[REDACTED]');
   });
 });

@@ -81,7 +81,7 @@ const FAKE_NODE = '/opt/fixture/bin/node';
 const launcherFor = (profile: string) => `/opt/fixture/.ashlr/native-profiles/${profile}/launcher.mjs`;
 
 /** A stand-in for the live bearer tokens in console-startup.json. */
-const FAKE_BEARER = 'sk-fixture-live-bearer-token-must-never-leak';
+const FAKE_BEARER = 'sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEF';
 
 const POOL = {
   schemaVersion: 1,
