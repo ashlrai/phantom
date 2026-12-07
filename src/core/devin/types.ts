@@ -205,6 +205,8 @@ export interface DevinTaskV1 {
   playbookId?: string;
   /** Backlog / fleet work item this task came from, if any. */
   backlogItemId: string | null;
+  /** backlogInputsKey of the item at launch (see cloud/backlog-inputs.ts). Absent = predates stamping. */
+  backlogInputs?: string;
   /**
    * 3.15: messages Mason sent to the session from Verse (messageDevinTask).
    * Absent on tasks written before 3.15 (read as 0). A count only — the

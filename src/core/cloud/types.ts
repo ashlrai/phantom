@@ -226,6 +226,8 @@ export interface CloudTaskV1 {
   estimatedCostUsd: number;
   /** Backlog item this task came from (self-improvement), if any. */
   backlogItemId: string | null;
+  /** backlogInputsKey of the item at launch; lets a "no-change" report hold the item until its inputs change. Absent = predates stamping. */
+  backlogInputs?: string;
   /** Needs-you item created for approval (Leader-suggested tasks), if any. */
   needsYouId: string | null;
 }
