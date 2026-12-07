@@ -1605,7 +1605,28 @@ as America/New_York wall time (null when it does not parse — unknown
 stays unknown), `expiresAt` null since an unserved order waits for a
 planner or an operator, never a guessed deadline; each item
 deep-linking `phm fleet orders --uncovered` and `phm fleet
-order-state`) — and each
+order-state`) — and open Leader-office assignments (the RQ work
+`phm leader ask|assign` recorded in `~/.ashlr/vision/leader/office.json`,
+read through `readLeaderOfficePending` — the same `openAssignments` filter
+`phm leader status` applies to its `priorities`, every status but `done`,
+so the surfaces can never disagree about what is still open: until now an
+agent checking the one pending view could not see work the office had
+assigned, proposed, blocked on a claim conflict or escalated to the owner —
+only `phm leader status`, the Leader pane and `phm leader org` showed it;
+an `escalated` row is the office's hard-limit verdict — secrets, money, an
+outside send, owner-data destruction or wording it could not clear — so it
+lists as warn `leader-office-escalated` blocking on the owner, the same
+class the needs-you hard-limit items carry, while `blocked` and `proposed`
+list as warn `leader-office-open` and `assigned`/`in_progress` as info —
+tracked work the router already admitted; `since` is the assignment's
+recorded `updatedAt` — null when it does not parse, never invented —
+`expiresAt` stays null since an assignment carries a `due` target date,
+not a deadline it expires on, and `jobIds` cites the row's own `rq`, the
+work item id `--job` already matches; a verified-absent office file is
+`missing` (no assignment can exist) and an unreadable or invalid one
+`unavailable` — an open assignment it may hide stays unknown, never an
+empty office passed off as fact; deep links `phm leader status`, `phm
+leader assign`) — and each
 item carries `act` deep-link commands (`phm fleet
 needs-resolve`, `phm fleet teammate-texts --answered`, `phm fleet
 imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms thread`,
@@ -1643,7 +1664,8 @@ orchestrate --json`). show`, `phm fleet orders --uncovered`, `phm fleet order-st
 `phm job show`, `phm comms inbox --source fleet-live`, `phm fleet
 orchestrate --json`). It never claims, replies, or mutates; a source
 `phm job show`, `phm fleet orders --uncovered`, `phm fleet
-order-state`). It never claims, replies, or mutates; a source
+order-state`, `phm leader status`, `phm leader
+assign`). It never claims, replies, or mutates; a source
 that cannot be read reports `missing`, `degraded`, or `unavailable` in
 `sources` instead of pretending to be empty, and the list is capped at 200
 items with the remainder counted in `omitted`. The bare view also narrows:

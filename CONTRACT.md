@@ -6588,8 +6588,8 @@ their own job id when the row's first cell is a dispatchd-valid non-status
 id, stuck-fix
 rows by their own FIXUP-MAIN job id, stranded-work rows by their own job
 id, stranded-branches rows by their own job id, dispatch-stuck rows by
-their own job id and job-control requests by
-their own job id) for `comms
+their own job id, job-control requests by
+their own job id and leader-office assignments by their `rq`) for `comms
 inbox --job` to match against,
 absent when no job relation is provable; `busReadContains(value)` and
 `busReadContainsMatch(body, needle)` — bounded by `BUS_READ_CONTAINS_MAX` —
