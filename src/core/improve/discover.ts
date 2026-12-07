@@ -4267,6 +4267,7 @@ import { precheckParkBacklogItems } from './precheck-park-backlog.js';
 import { emptyGateBacklogItems } from './empty-gate-backlog.js';
 import { recheckBacklogItems } from './recheck-backlog.js';
 import { sourceYieldBacklogItems } from './source-yield-backlog.js';
+import { sourceHealBacklogItems } from './source-heal-backlog.js';
 import { gatewayShadowBacklogItems } from './gateway-shadow-backlog.js';
 import { seatShadowBacklogItems } from './seat-shadow-backlog.js';
 import { stuckJobBacklogItems } from './stuck-job-backlog.js';
@@ -5147,6 +5148,7 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // window, 'other'/'unknown' never emit, and only the fleet's own
   // repository inherits the evidence.
   await feed('sourceYieldBacklogItems', () => sourceYieldBacklogItems({ repo }));
+  await feed('sourceHealBacklogItems', () => sourceHealBacklogItems({ repo }));
 
   // InferenceGateway shadow journal: the observe-only gateway-vs-legacy
   // comparison rows the daemon appends to fabric/gateway-shadow-<day>.jsonl
