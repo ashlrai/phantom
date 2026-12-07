@@ -311,7 +311,7 @@ describe('makeCliSink — security: no secret values in output', () => {
       return true;
     });
 
-    const secretValue = 'sk-ant-api03-SUPERSECRET1234567890abcdef';
+    const secretValue = 'sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123';
     const sink = makeCliSink({ json: true });
 
     // Even if a data payload carries a secret (defensive test), the sink

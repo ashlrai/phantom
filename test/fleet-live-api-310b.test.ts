@@ -727,14 +727,14 @@ describe('in-flight dispatches: incremental async ledger tail (review c11)', () 
       dispatchRow('daemon:dispatch', 'a', at(2, 30)),
       dispatchRow('daemon:dispatch-start', 'c', at(3)),
       dispatchRow('daemon:dispatch-skip', 'c', at(3, 1)),
-      dispatchRow('daemon:dispatch-start', 'd', at(4), { model: 'key sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' }),
+      dispatchRow('daemon:dispatch-start', 'd', at(4), { model: 'key sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123' }),
     ]);
     const tail = createDispatchTail({ dir: () => dir });
     const out = await tail.read(T0);
     expect(out?.map((f) => f.runId)).toEqual(['d', 'b']);
     expect(out?.[1]).toEqual({ runId: 'b', itemId: 'item-b', repoPath: '/r/binshield', backend: 'codex', model: 'gpt-5.5', startedAt: at(2) });
     // Strings leaving the ledger are scrubbed like the ledger's own reader does.
-    expect(out?.[0]?.model).not.toContain('AAAAAAAAAAAAAAAAAAAA');
+    expect(out?.[0]?.model).not.toContain('sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123');
     // The window start filters starts, not terminal rows.
     expect((await tail.read(Date.parse(at(3))))?.map((f) => f.runId)).toEqual(['d']);
   });

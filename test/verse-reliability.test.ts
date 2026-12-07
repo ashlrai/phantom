@@ -268,7 +268,7 @@ describe('readiness gate', () => {
   const refusal: SeatReadiness = {
     seatId: 'claude-a',
     ready: false,
-    reason: 'claude-a is signed out (token sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA)',
+    reason: 'claude-a is signed out (token sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123)',
     alternatives: ['grok-a', 'local:qwen3-coder'],
   };
 

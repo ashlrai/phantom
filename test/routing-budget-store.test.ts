@@ -263,8 +263,8 @@ describe('capacity snapshot', () => {
   });
 
   it('scrubs secret-shaped free text on the way in', () => {
-    const s = sanitizeSeatCapacity({ ...claudeSeat(), label: 'key sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' });
-    expect(s!.label).not.toContain('sk-ant-api03-AAAA');
+    const s = sanitizeSeatCapacity({ ...claudeSeat(), label: 'key sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123' });
+    expect(s!.label).not.toContain('sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123');
   });
 });
 
