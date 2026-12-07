@@ -207,6 +207,25 @@ describe('CI baseline evidence', () => {
         : { master: 'fail', classification: 'unknown', action: 'unknown' });
     }
   });
+  it.each([false, true])('uses only master-branch runs at the master SHA (master run present: %s)', async includeMaster => {
+    const { gh, calls } = github({ count: 1, pass: true });
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      const result = await gh(args);
+      if (!args[1]?.includes(`/actions/runs?head_sha=${master}`)) return result;
+      expect(args[1]).toContain('&branch=master&');
+      const { workflow_runs: [masterRun] } = JSON.parse(result.stdout);
+      const otherRun = { ...masterRun, id: includeMaster ? 99 : masterRun.id, head_branch: 'feature' };
+      const workflow_runs = includeMaster ? [otherRun, masterRun] : [otherRun];
+      return { ...result, stdout: JSON.stringify({ total_count: workflow_runs.length, workflow_runs }) };
+    });
+    expect(report.master.known).toBe(includeMaster);
+    expect(report.groups[0]).toMatchObject({
+      classification: includeMaster ? 'probable-flake' : 'unknown',
+      master: includeMaster ? 'pass' : 'unknown',
+    });
+    expect(calls.some(([, endpoint]) => endpoint?.includes('/runs/99/jobs?'))).toBe(false);
+    expect(calls.some(([, endpoint]) => endpoint?.includes('/runs/1/jobs?'))).toBe(includeMaster);
+  });
   it('groups independent failures and keeps analysis read-only', async () => {
     const { gh, calls } = github();
     const report = await analyzeCiBaseline('owner/repo', gh);
