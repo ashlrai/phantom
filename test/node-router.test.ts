@@ -850,26 +850,30 @@ describe('phm node CLI', () => {
     expect(text.err).toContain('--usage must be an integer from 0 to 1000.');
   });
 
-  it('names each self-reported flag\'s own fix on a non-numeric value', async () => {
+  it('names each self-reported flag\'s own code, range and fix on a bad value', async () => {
     dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-cli-')));
     vi.stubEnv('ASHLR_HOME', dir);
     const joined = JSON.parse((await cli('join', '--node', 'laptop', '--owner', 'acme', '--json')).out);
     const s = String(joined.session);
     // --slots and --usage are bounds the operator chooses; join and pull never
-    // print them, so their fix must describe the flag itself. Lease numbers
-    // (--session, --token) do come from join/pull and keep that pointer.
-    const cases: [string[], string][] = [
-      [['join', '--node', 'other', '--owner', 'acme', '--slots', 'lots', '--json'], 'concurrent job slots'],
-      [['beat', '--node', 'laptop', '--session', s, '--slots', 'lots', '--json'], 'concurrent job slots'],
-      [['beat', '--node', 'laptop', '--session', s, '--usage', 'busy', '--json'], 'self-reported load in permille'],
-      [['beat', '--node', 'laptop', '--session', 'many', '--json'], 'printed by phm node join or pull'],
+    // print them, so their fix must describe the flag itself. A bounded flag
+    // reports its own code and full range for a wrong shape just as it does
+    // for an out-of-range integer — "non-negative integer" would let 999 pass
+    // the message yet fail the store. Lease numbers (--session, --token) are
+    // unbounded and do come from join/pull, so they keep bad-number and that
+    // pointer.
+    const cases: [string[], string, string, string][] = [
+      [['join', '--node', 'other', '--owner', 'acme', '--slots', 'lots', '--json'], 'bad-slots', '--slots must be an integer from 0 to 64.', 'concurrent job slots'],
+      [['beat', '--node', 'laptop', '--session', s, '--slots', 'lots', '--json'], 'bad-slots', '--slots must be an integer from 0 to 64.', 'concurrent job slots'],
+      [['beat', '--node', 'laptop', '--session', s, '--usage', 'busy', '--json'], 'bad-usage', '--usage must be an integer from 0 to 1000.', 'self-reported load in permille'],
+      [['beat', '--node', 'laptop', '--session', 'many', '--json'], 'bad-number', '--session must be a non-negative integer.', 'printed by phm node join or pull'],
     ];
-    for (const [args, fixPart] of cases) {
+    for (const [args, code, message, fixPart] of cases) {
       const res = await cli(...args);
       expect(res.code).toBe(2);
       expect(res.err).toBe('');
       expect(JSON.parse(res.out)).toMatchObject({ schemaVersion: 1, command: args[0],
-        error: { code: 'bad-number', fix: expect.stringContaining(fixPart) } });
+        error: { code, message, fix: expect.stringContaining(fixPart) } });
     }
   });
 

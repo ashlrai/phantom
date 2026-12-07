@@ -103,12 +103,18 @@ const num = (flags: Map<string, string>, name: string, fix = 'Pass the number pr
   return Number(raw);
 };
 /** Integer flag under the store's documented ceiling (slots 0-64, usage permille
- * 0-1000). Out-of-range is bad usage — exit 2 naming the flag — never the masked
- * store failure the DriveNodes bound check would surface as. */
+ * 0-1000). Any value outside that bound — a wrong shape or an out-of-range
+ * integer alike — is bad usage: exit 2 with the flag's own code naming the
+ * flag and its full range, never the masked store failure the DriveNodes bound
+ * check would surface as, and never the unbounded "non-negative integer" a
+ * bare num() would report (which would let 999 pass the message yet fail the
+ * store). One message states the whole contract so the first error teaches
+ * the bound instead of forcing a second failure to discover it. */
 const boundedNum = (flags: Map<string, string>, name: string, max: number, fix: string): number => {
-  const value = num(flags, name, fix);
-  if (value > max) throw new UsageError(`bad-${name.slice(2)}`, `${name} must be an integer from 0 to ${max}.`, fix);
-  return value;
+  const raw = need(flags, name);
+  if (!/^\d{1,15}$/.test(raw) || Number(raw) > max)
+    throw new UsageError(`bad-${name.slice(2)}`, `${name} must be an integer from 0 to ${max}.`, fix);
+  return Number(raw);
 };
 const SLOTS_FIX = 'Pass only the concurrent job slots this machine can run at once; 0 holds admission. Run: phm node --help';
 const USAGE_FIX = '--usage is self-reported load in permille: 0 idle, 1000 saturated. Run: phm node --help';
