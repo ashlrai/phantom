@@ -1,5 +1,7 @@
 # Mac queue lane scripts (repo copies)
 
+Balance gate for the shared-pool router (promo credit fails closed): [POOLS-BALANCE.md](POOLS-BALANCE.md).
+
 See the [Security re-pin queue](../../docs/SECURITY-REPIN-QUEUE.md) for
 merged changes awaiting review and live adoption.
 
