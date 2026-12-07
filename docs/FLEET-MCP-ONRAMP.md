@@ -188,6 +188,11 @@ code — `reserved`, `admitted`, `complete` or `failed`, the same
 filter shares; every other body kind, a `work.release` body's own
 `released`/`completed` outcome and a `work.result` carrying no outcome
 never match). Filtered rows still
+one-line summary — secret-shaped values stay unfindable) and `result` (one
+`reserved`/`admitted`/`complete`/`failed` code keeping only `work.result`
+bodies whose own `outcome` strictly equals it — the same
+`busBodyResultOutcome` own-field match `phm comms bus read --result` and
+the other bus reads' `--result` filters share). Filtered rows still
 advance `nextCursor`, so a narrowed page resumes on the same cursor an
 unfiltered one would.
 

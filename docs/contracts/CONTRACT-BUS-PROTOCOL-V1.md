@@ -69,6 +69,14 @@ status.
   the subscription's own `group:<room>:<topic>` address — every retained
   receipt after the cursor addressed there that the page filters also
   keep — so a room poll learns its true backlog without paging it.
+- `--result <reserved|admitted|complete|failed>` keeps only `work.result`
+  bodies whose own `outcome` strictly equals the code — the same
+  `busBodyResultOutcome` own-field match and `WORK_RESULT_OUTCOMES`
+  vocabulary `phm messages --result`, `fleet bus-follow --result`,
+  `fleet_bus_inbox`'s `result` and the work feed's `--result` share. Every
+  other body kind — including a `work.release` body's own
+  `released`/`completed` outcome — and a `work.result` carrying no outcome
+  never matches; a value outside the vocabulary exits 2.
 - Filtered reads keep the cursor, limit and checkpoint semantics documented in
   `phm comms bus --help`. Checkpoints bind the new filters into their identity.
 - The `read`/`watch` page scans the retained store tolerantly
