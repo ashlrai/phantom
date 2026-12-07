@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { diskGateReading, readRunsDiskGate, type RunsDiskGate } from '../core/fleet/disk-gate.js';
 import { DISPATCHER_MAX_AGE_MS, StaleDispatcherTickError, diskGuardedJobIds, findStarvedLanes, type StarvedLane } from '../core/fleet/lane-starve.js';
+import { readPromptTexts } from '../core/fleet/prompt-texts.js';
 import { queueStatusFailureMessage } from '../core/fleet/queue-status-read.js';
 
 export { DISKGUARD_SUFFIX, FILLER_ID, diskGuardedJobIds, findStarvedLanes, type StarvedLane, type StarvedLanes } from '../core/fleet/lane-starve.js';
@@ -165,11 +166,19 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
     // read degrades the same way rather than guessing the gate state.
     io.diskGate ? io.diskGate(root).catch(() => null) : Promise.resolve(null),
   ]);
+  // dispatchd's _size_hint prompt-file leg, the same read `phm fleet unfed`
+  // pays: an envelope-less row's size<= bound lives in its prompt body, and
+  // the local/devin scope gates only fire when the market sees it. Optional
+  // like the other market inputs — an unreadable prompt degrades that row to
+  // unbounded, never fails the report.
+  const promptTexts = await readPromptTexts(root, ready, routerQueue, {
+    read: path => io.read(path).catch(() => null),
+  });
   let report: LaneStarveReport;
   try {
     const { lanes, openRows, diskGuardedRows } = findStarvedLanes(status, ready, routerQueue, Date.now(), {
       slots, models, budget, adaptive, hold: operatorHold,
-      batchSessions, claudeRecoveries, resourceLive,
+      batchSessions, claudeRecoveries, resourceLive, promptTexts,
     }, runEntries === null ? null : diskGuardedJobIds(runEntries));
     report = {
       schema: FLEET_LANE_STARVE_SCHEMA,

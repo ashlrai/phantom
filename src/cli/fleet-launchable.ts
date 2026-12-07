@@ -2,6 +2,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { launchableExitCode, planLaunchable, type LaunchableLane, type LaunchablePlan } from '../core/fleet/launchable.js';
+import { readPromptTexts } from '../core/fleet/prompt-texts.js';
 import { queueStatusFailureMessage } from '../core/fleet/queue-status-read.js';
 
 const SCHEMA = 'fleet.launchable.v1';
@@ -104,12 +105,16 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
     soft(join(queue, 'claude-recoveries.json')),
     soft(join(runsDir, 'state', 'resource-live.json')),
   ]);
+  // dispatchd's _size_hint prompt-file leg, the same read `phm fleet unfed`
+  // pays: an envelope-less row's size<= bound lives in its prompt body, and
+  // the local/devin scope gates only fire when the market sees it.
+  const promptTexts = await readPromptTexts(runsDir, ready || null, routerQueue || null, { read: soft });
   let plan: LaunchablePlan;
   try {
     plan = await planLaunchable(
       {
         statusJson: statusText, readyTsv: ready, routerQueue, skippedEmpty: skipped,
-        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive },
+        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts },
       },
       { fillerHold: hold, promptExists: path => exists(path, true), now: Date.now() },
     );
