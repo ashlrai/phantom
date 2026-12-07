@@ -35,6 +35,7 @@ import { readPrivateJson, readResourceEvidenceFile } from './store.js';
 import type { CapacitySnapshot } from '../../routing/budget-store.js';
 import type { LiveSourcesConfig } from './config.js';
 import { capacitySource } from './capacity-source.js';
+import { statusBudgetSource, ultraReadingSource } from './fleet-sources.js';
 import { anthropicCostSource } from '../../fabric/readers/anthropic-cost.js';
 import { operatorPageSources, type OperatorUsagePageReader } from './operator-page.js';
 import { publishCodexResetBank } from './banked-resets.js';
@@ -83,6 +84,7 @@ function claudeWeekly(o: ResourceLiveSourceOptions): ResourceLiveSource[] {
         source: 'claude-usage', observed_at: weekly.observedAt, ...(weekly.accountId ? { account_id: weekly.accountId } : {}) };
     } },
     capacitySource('claude-weekly', o.codexSeatMap, o.readCapacity),
+    statusBudgetSource(o.runsDir, 'claude'),
     { tier: 'own-call', read: (nowMs) => {
       const row = parseClaudeSensor((o.readClaudeEvent ?? (now => readLatestClaudeRateLimitEvent({ nowMs: now })))(nowMs), nowMs);
       if (!row || row.used === null) return null;
@@ -298,6 +300,7 @@ export function defaultResourceLiveSources(o: ResourceLiveSourceOptions): Resour
       ...(o.accountsRoot ? [registry(o, 'claude-api-gift', 'operator-entry')] : []), evidence('claude-api'),
       ...(!o.anthropicCost?.expiresAt ? anthropic : [])],
     'codex-personal': [personal.weekly, codexBudgetWeekly(o.runsDir), capacitySource('codex-personal', o.codexSeatMap, o.readCapacity),
+      statusBudgetSource(o.runsDir, 'codex-personal'),
       ...visible(o, 'chatgpt-codex'), ...operator('codex-personal')],
     'codex-personal-5h': [personal['5h']],
     'openai-api': [evidence('openai-api')],
@@ -314,7 +317,7 @@ export function defaultResourceLiveSources(o: ResourceLiveSourceOptions): Resour
     local: local(o),
     'lm-studio': loopbackModels(o, 'lm-studio'),
     ollama: loopbackModels(o, 'ollama'),
-    grok: grok(o),
+    grok: [...grok(o), ultraReadingSource(o.runsDir, 'queue/ultra.reading.json'), ultraReadingSource(o.runsDir, 'state/grok-ultra.reading.json'), statusBudgetSource(o.runsDir, 'grok')],
     cursor: [evidence('cursor')],
     'grok-bot': [evidence('grok-bot')],
   };
