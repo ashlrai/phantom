@@ -987,6 +987,12 @@ export function agentDocsText(): string {
   lines.push('Agent bus send: ashlr_agent_bus_send — the `phm agents bus dm`/`post`/');
   lines.push('`channel <name> post`/`channel <name> heartbeat`/`handoff`/`wake` verbs');
   lines.push('over MCP (op per verb); append-class and KILL-gated like every bus write.');
+  lines.push('Agent bus reply: ashlr_agent_bus_reply — the `phm fleet bus-reply`/');
+  lines.push('`bus-reply-stdin`/`work-result` verbs over MCP; append-class and');
+  lines.push('KILL-gated, posts one reply or evidence receipt per requestId.');
+  lines.push('Agent bus join: ashlr_agent_bus_join — the `phm agents bus id');
+  lines.push('register`/`channel create|join|leave` registry writes over MCP;');
+  lines.push('append-class and KILL-gated like every bus write.');
   lines.push('Agent bus work feed: ashlr_agent_bus_work_feed — the fleet-wide `phm agents bus');
   lines.push('work feed`/`phm fleet work-feed` read over MCP; read-only, the same');
   lines.push('parseBusWorkFeedQuery filters and honest matched/omitted page counts.');
@@ -1087,6 +1093,10 @@ export function agentDocsText(): string {
   lines.push('cross-channel owner thread (`phm mason thread`/`fleet_mason_thread`)');
   lines.push('over MCP; read-only, since/before/channel/direction/contains only,');
   lines.push('server-owned roots, named gaps and unknown stays unknown.');
+  lines.push('Comms mason inbox: ashlr_comms_mason_inbox — the owner\'s local');
+  lines.push('inbox file read (`phm comms inbox read --json`/`fleet_mason_inbox`)');
+  lines.push('over MCP; read-only, limit/source/contains/priority/after/before');
+  lines.push('filters, named gaps and unknown stays unknown.');
   lines.push('Comms leader thread: ashlr_comms_leader_thread — the merged');
   lines.push('Leader conversation (`phm leader thread`/`fleet_leader_thread`)');
   lines.push('over MCP; read-only, since/before/limit/from/channel/contains only,');

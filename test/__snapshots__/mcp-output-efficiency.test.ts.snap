@@ -549,6 +549,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "append",
     },
     {
+      "name": "ashlr_agent_bus_reply",
+      "safety": "append",
+    },
+    {
       "name": "ashlr_agent_bus_join",
       "safety": "append",
     },
@@ -4939,6 +4943,51 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_send",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "blocked": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "body": {
+          "description": "<description>",
+          "type": "object",
+        },
+        "head": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "pr": {
+          "description": "<description>",
+          "type": "integer",
+        },
+        "replyId": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "requestId": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "tests": {
+          "description": "<description>",
+          "type": "string",
+        },
+      },
+      "required": [
+        "requestId",
+        "replyId",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_reply",
   },
   {
     "inputSchema": {

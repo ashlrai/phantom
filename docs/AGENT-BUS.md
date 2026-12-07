@@ -4392,6 +4392,37 @@ authority, executes nothing, and a wake is a hint to read the inbox,
 never a command — the receiver still acts only through its own
 sanctioned verbs.
 
+`ashlr_agent_bus_reply` (the native `phm mcp` gateway, append-class) is
+the request→reply→evidence write the send, claim and work-write tools
+leave open: an MCP-connected agent could claim announced work, read every
+thread and post v2 notes but had to shell out to `phm` to answer a bus
+request envelope or post the evidence receipt the work board classifies
+VERIFIED or BLOCKED. One call runs the same `postBusReply` core `phm
+fleet bus-reply`, `phm fleet bus-reply-stdin` and `phm fleet work-result`
+dispatch to: it finds the live request named by `requestId`, posts one
+reply addressed from the request's own recipient label back to its
+sender with the `inReplyTo` citation the thread reads group, and
+deduplicates on the caller's stable `replyId` so a retry never
+double-posts — missing, expired or malformed requests are refused
+honestly. Exactly one reply body is required: `body` is the
+`fleet bus-reply`/`bus-reply-stdin` contract — one plain JSON object,
+never carrying its own `inReplyTo` — while the `fleet work-result`
+evidence form is given as fields (`pr`+`head`, `tests`, `artifact` or
+`blocked`) run through the same `workResultBody` validator, the two
+mutually exclusive. This is the transport-layer reply, not a v2 send:
+the reply's `from`/`to` derive from the request envelope itself, so
+none of the identity-registry resolution or send-gate decision the
+`ashlr_agent_bus_send` ops apply happens here, exactly as the CLI verbs
+behave. Every other argument key — a caller root, path, cwd or clock —
+is refused before any store read, the tool is refused under KILL before
+its handler runs, and the result is the `agent-bus.reply.v1` receipt:
+`posted`/`duplicate` are clean while `request-not-found`,
+`invalid-input` and `transport-refused` carry an `error` field.
+Routing labels are data, never authenticated identity — posting a reply
+does not mark work completed, release a claim or prove the responder is
+who the routing label names, and a result receipt is evidence, never
+authority.
+
 `ashlr_agent_bus_work_feed` (the native `phm mcp` gateway, read) is the
 fleet-wide work-feed read the claim, digest and write tools leave open:
 `ashlr_agent_bus_work` answers "what is pending for me" and
