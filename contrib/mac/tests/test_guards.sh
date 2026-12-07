@@ -17,9 +17,9 @@ EXP='1a2
 202,203c211,230
 222a250
 230c258
-232,233c260,266
-235c268,270
-265a301'
+232,233c260,268
+235c270,272
+265a303'
 [ "$HUNKS" = "$EXP" ] && ok "rev2 hunks plus the desktop-update hold on fixture 742f0504 (AUDIT-TAG-1)" || { no "hunk list"; printf 'got:\n%s\nwant:\n%s\n' "$HUNKS" "$EXP"; }
 # Lines 17-45 of the base (selftest gating, REALHOME, OFF, KILL) are shifted by +4
 # in the payload (header comments). The desktop-update hold is inserted after that region.
