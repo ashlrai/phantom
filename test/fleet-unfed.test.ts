@@ -1826,6 +1826,65 @@ describe('phm fleet unfed', () => {
     rmSync(promptPath);
     expect(localOf((await run(['--json'])).lines[0]!).hintedBlocked?.['local_scope_unavailable']).toBe(1);
   });
+
+  it('resolves the prompt body the way dispatchd _size_hint does: own path, canonical, then the runs-root .prompt', async () => {
+    const promptDir = join(dir, 'queue', 'prompts');
+    mkdirSync(promptDir, { recursive: true });
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(),
+      lanes: {
+        'codex-local': { running: 0, target: 2, held: false },
+        claude: { running: 0, target: 2, held: false },
+      },
+    }));
+    writeFileSync(join(dir, 'queue', 'slots.json'), '{}');
+    interface Resource { lane: string; hintedBlocked?: Record<string, number> | null }
+    const localOf = (json: string) =>
+      (JSON.parse(json) as { resources: Resource[] }).resources.find(r => r.lane === 'codex-local')!;
+    const readyRow = (prompt: string) => {
+      writeFileSync(join(dir, 'queue', 'ready.tsv'),
+        ['RQ-A', 'phantom', 'codex-local', 'mid', prompt].join('\t') + '\n');
+    };
+    const oversize = 'RQ-A (P1, pool=codex-local, size<=100): too big for local\n';
+    const passing = 'RQ-A (P1, pool=codex-local, size<=40): would pass\n';
+    const canonical = join(promptDir, 'RQ-A.md');
+    const outside = join(dir, 'outside-body.md');
+
+    // The row's own prompt path wins when it realpaths inside queue/prompts —
+    // dispatchd reads that file and never the canonical <job>.md beside it.
+    // A canonical file carrying a different (passing) size must not leak in.
+    const ownPath = join(promptDir, 'custom-body.md');
+    writeFileSync(ownPath, oversize);
+    writeFileSync(canonical, passing);
+    readyRow(ownPath);
+    expect(localOf((await run(['--json'])).lines[0]!).hintedBlocked?.['local_scope_unavailable']).toBe(1);
+
+    // A prompt column pointing outside queue/prompts is never read: the
+    // canonical prompts/<job>.md serves instead, so its oversize declaration
+    // fires even though the outside file would have passed.
+    vi.restoreAllMocks();
+    writeFileSync(outside, passing);
+    writeFileSync(canonical, oversize);
+    readyRow(outside);
+    expect(localOf((await run(['--json'])).lines[0]!).hintedBlocked?.['local_scope_unavailable']).toBe(1);
+
+    // With the prompt-dir read empty, the runs-root <job>.prompt is the last
+    // leg — dispatchd's `rd(a) or rd(b)` treats a missing file like an empty
+    // one, so an oversize declaration there still fires the scope gate.
+    vi.restoreAllMocks();
+    rmSync(canonical);
+    writeFileSync(join(dir, 'RQ-A.prompt'), oversize);
+    readyRow(outside);
+    expect(localOf((await run(['--json'])).lines[0]!).hintedBlocked?.['local_scope_unavailable']).toBe(1);
+
+    // The canonical file beats the .prompt fallback: a passing canonical
+    // serves first and the oversize .prompt is never consulted.
+    vi.restoreAllMocks();
+    writeFileSync(canonical, passing);
+    const last = localOf((await run(['--json'])).lines[0]!);
+    expect(last.hintedBlocked?.['local_scope_unavailable']).toBeUndefined();
+    expect(last.hintedBlocked?.['deferred_after_selection']).toBe(1);
+  });
 });
 
 describe('status freshness', () => {
