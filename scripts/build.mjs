@@ -122,6 +122,10 @@ function normalizeOutput(path) {
 }
 
 function normalizeBuildOutputs(root) {
+  // POSIX mode bits do not exist on Windows: stat reports 0o666/0o644 with no
+  // exec bit, so every output would look wrong and hard-linked cargo outputs
+  // (desktop/src-tauri/target) fail the copy-and-rename with EPERM.
+  if (process.platform === 'win32') return;
   const rootPath = resolve(root);
   const rootStat = lstatIfPresent(rootPath);
   if (!rootStat?.isDirectory() || rootStat.isSymbolicLink()) return;

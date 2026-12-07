@@ -23,6 +23,7 @@ import { languageForPath, tokenizeLine, type LangFamily } from '../../inbox/high
 import { intralineSpans } from '../chat/line-diff.js';
 import { formatCount, type ReviewComment } from './git-model.js';
 import styles from './DiffPane.module.css';
+import { keyHint } from '../shell/command-keys.js';
 
 export type PatchLayout = 'unified' | 'split';
 
@@ -409,7 +410,7 @@ function CommentEditor({ anchor, onSave, onCancel }: { anchor: Anchor; onSave: (
         maxLength={4_000}
       />
       <div className={styles.editorActions}>
-        <span className={styles.editorHint}>⌘Enter saves · Esc cancels</span>
+        <span className={styles.editorHint}>{keyHint('⌘Enter')} saves · Esc cancels</span>
         <button type="button" className={styles.linkButton} onClick={onCancel}>
           Cancel
         </button>

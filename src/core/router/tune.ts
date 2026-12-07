@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import {
   readLedgerFile,
+  readLedgerTail,
   readRouterOutcomes,
   type LedgerReadState,
   type RouterOutcome,
@@ -14,7 +15,13 @@ import {
 // cohorts and emits bounded router.weights.v1 proposals relative to the
 // work-class pool merge rate. Everything is advisory: --apply only appends
 // proposal rows to metrics/router-weights.jsonl; nothing reads that journal
-// for routing, and unknown evidence stays null, never 0.
+// for routing, and unknown evidence stays null, never 0. Merge evidence
+// follows the sibling outcome folds: an outcome whose merge was recorded as
+// reverted stays resolved — its merge state is known — but never counts as a
+// held merge, so merge_rate, the pool rate, cost_per_merged_usd and every
+// emitted weight rest on held merges only. The work-market join reads the
+// same bounded newest-bytes tail readRouterOutcomes applies, reporting
+// truncated coverage instead of refusing an oversized ledger whole.
 
 export const ROUTER_TUNE_REPORT_SCHEMA = 'router.tune.report.v1';
 export const ROUTER_WEIGHTS_SCHEMA = 'router.weights.v1';
@@ -43,15 +50,18 @@ export interface RouterTuneCohort {
   work_class: string | null;
   lane: string;
   attempts: number;
-  /** Outcomes whose merge state is recorded (the evidence basis). */
+  /** Outcomes whose merge state is recorded (the evidence basis); includes recorded reverts. */
   resolved: number;
+  /** Resolved outcomes whose merge held — merged with no recorded revert. */
   merged: number;
+  /** Resolved outcomes whose recorded merge was reverted — known evidence, never held. */
+  reverted: number;
   pending: number;
   merge_rate: number | null;
   pool_resolved: number;
   pool_merge_rate: number | null;
   ci_first_pass_rate: number | null;
-  /** Mean recorded cost over merged outcomes with a known cost; null when none. */
+  /** Mean recorded cost over held-merge outcomes with a known cost; null when none. */
   cost_per_merged_usd: number | null;
   mean_wall_s: number | null;
   weight: number | null;
@@ -80,11 +90,15 @@ export interface RouterTuneReport {
       malformed_rows: number;
       unattached_rows: number;
       ambiguous_urls: number;
+      /** True when the jobs ledger exceeded the retained tail: every count covers only the newest bytes. */
+      truncated: boolean;
     };
     work_market: {
-      state: LedgerReadState;
+      state: Exclude<LedgerReadState, 'too-large'>;
       path: string;
       route_decision_rows: number;
+      /** True when the market ledger exceeded the retained tail: joins cover only the newest bytes. */
+      truncated: boolean;
     };
   };
   /** Outcomes dropped because no lane could be attributed after enrichment. */
@@ -141,6 +155,7 @@ interface CohortAcc {
   attempts: number;
   resolved: number;
   merged: number;
+  reverted: number;
   ciKnown: number;
   ciTrue: number;
   mergedCostSum: number;
@@ -158,15 +173,22 @@ const dedupeKey = (workClass: string | null, lane: string, weight: number, evide
 function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane: string, o: RouterOutcome): void {
   const key = cohortKey(workClass, lane);
   const c = acc.get(key) ?? {
-    work_class: workClass, lane, attempts: 0, resolved: 0, merged: 0,
+    work_class: workClass, lane, attempts: 0, resolved: 0, merged: 0, reverted: 0,
     ciKnown: 0, ciTrue: 0, mergedCostSum: 0, mergedCostN: 0, wallSum: 0, wallN: 0,
   };
   c.attempts++;
   if (o.merged !== null) {
     c.resolved++;
     if (o.merged) {
-      c.merged++;
-      if (o.cost_usd !== null) { c.mergedCostSum += o.cost_usd; c.mergedCostN++; }
+      // A recorded revert resolves the merge verdict but never holds it —
+      // the same rule the router.weight-proposals and lane-outcome folds
+      // apply, so merge_rate, the pool rate and cost_per_merged_usd all
+      // rest on held merges only.
+      if (o.reverted === true) c.reverted++;
+      else {
+        c.merged++;
+        if (o.cost_usd !== null) { c.mergedCostSum += o.cost_usd; c.mergedCostN++; }
+      }
     }
   }
   if (o.ci_first_pass !== null) { c.ciKnown++; if (o.ci_first_pass) c.ciTrue++; }
@@ -175,13 +197,17 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
 }
 
 async function readWorkMarket(runsDir: string): Promise<{
-  state: LedgerReadState; path: string; decisions: Map<string, RouteDecision>; rows: number;
+  state: Exclude<LedgerReadState, 'too-large'>; path: string;
+  decisions: Map<string, RouteDecision>; rows: number; truncated: boolean;
 }> {
   const path = join(runsDir, 'metrics', 'work-market.jsonl');
-  const read = await readLedgerFile(path);
-  if (read.state !== 'read') return { state: read.state, path, decisions: new Map(), rows: 0 };
+  // The same bounded newest-bytes tail readRouterOutcomes applies to this
+  // ledger: an oversized journal reads its newest window with truncated
+  // coverage instead of being refused whole and losing every join.
+  const read = await readLedgerTail(path);
+  if (read.state !== 'read') return { state: read.state, path, decisions: new Map(), rows: 0, truncated: false };
   const { decisions, rows } = foldRouteDecisions(read.text);
-  return { state: 'read', path, decisions, rows };
+  return { state: 'read', path, decisions, rows, truncated: read.truncated };
 }
 
 /** Dedupe keys already present in the weights journal; unreadable ledger dedupes nothing. */
@@ -268,6 +294,7 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
       attempts: c.attempts,
       resolved: c.resolved,
       merged: c.merged,
+      reverted: c.reverted,
       pending: c.attempts - c.resolved,
       merge_rate: mergeRate,
       pool_resolved: pool.resolved,
@@ -324,11 +351,13 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
         malformed_rows: outcomeRead.malformed_rows,
         unattached_rows: outcomeRead.unattached_rows,
         ambiguous_urls: outcomeRead.ambiguous_urls,
+        truncated: outcomeRead.truncated,
       },
       work_market: {
         state: market.state,
         path: market.path,
         route_decision_rows: market.rows,
+        truncated: market.truncated,
       },
     },
     unattributed_outcomes: unattributed,

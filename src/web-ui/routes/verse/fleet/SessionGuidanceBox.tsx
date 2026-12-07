@@ -13,6 +13,7 @@ import { strategyForLane, GUIDANCE_TEXT_MAX_BYTES } from '../../../../core/fleet
 import { ackLabel, type GuidanceSessionSummary } from './session-guidance-model.js';
 import { postSessionGuidance } from './session-guidance-queries.js';
 import styles from './session-guidance.module.css';
+import { keyHint } from '../shell/command-keys.js';
 
 export function SessionGuidanceBox({ job, lane, summary }: { job: string; lane: string; summary: GuidanceSessionSummary | null }) {
   const id = useId();
@@ -67,7 +68,7 @@ export function SessionGuidanceBox({ job, lane, summary }: { job: string; lane: 
       />
       <div className={styles.row}>
         <span className={styles.meta}>
-          {token === null ? 'Unlock controls to send guidance.' : '⌘↵ or Ctrl↵ sends · 4 KB per message'}
+          {token === null ? 'Unlock controls to send guidance.' : `${keyHint('⌘↵')} sends · 4 KB per message`}
         </span>
         {summary?.latest ? (
           <span className={styles.ack} data-state={summary.latest.state}>

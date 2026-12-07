@@ -27,7 +27,7 @@ import { useQuery, useRefetch, useRefresh } from '../../../data/hooks.js';
 import { describeContextError, useTokenGate } from '../context/use-token-gate.js';
 import { openPaneInChat } from '../dock/dock-store.js';
 import { usePollWhileVisible, useSectionVisible } from '../shell/section-visibility.js';
-import { commandShortcut } from '../shell/command-keys.js';
+import { commandShortcut, detectKeyPlatform } from '../shell/command-keys.js';
 import { ENGINE_LABEL } from '../verse-model.js';
 import { cancelVerseTurn, verseBootstrapQuery } from '../verse-queries.js';
 import { openVerseSession } from '../verse-ui-store.js';
@@ -488,7 +488,7 @@ export function CardView({ card, now, active, selected, onFocus, onOpen, onDetai
       aria-label={`${card.title}. ${card.reasonText}.${card.unread ? ' Unread.' : ''}`}
       onFocus={onFocus}
       onClick={(e) => {
-        if (e.shiftKey || e.metaKey) onToggleSelect();
+        if (e.shiftKey || e.metaKey || (e.ctrlKey && detectKeyPlatform() !== 'mac')) onToggleSelect();
         else onDetails();
       }}
       onDoubleClick={onOpen}

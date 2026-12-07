@@ -21,6 +21,7 @@ import {
 } from '../src/core/util/private-storage.js';
 
 const darwin = process.platform === 'darwin';
+const windows = process.platform === 'win32';
 let anchor: string;
 let file: string;
 let invocations = 0;
@@ -111,5 +112,82 @@ describe.skipIf(!darwin)('Darwin ACL verdict cache', () => {
     });
     expect(runnerCalls).toBe(1);
     expect(result).toEqual({ ok: false, reason: 'adapter-failed' });
+  });
+});
+
+describe.runIf(windows)('Windows DACL verdict cache', () => {
+  // The real powershell.exe adapter: secure the chain once, then inspect it.
+  function secure(): void {
+    expect(assurePrivateStoragePath(join(anchor, 'priv'), 'directory', 'secure-created', { anchorPath: anchor }).ok).toBe(true);
+    expect(assurePrivateStoragePath(file, 'file', 'secure-created', { anchorPath: anchor }).ok).toBe(true);
+  }
+  function inspect() {
+    return assurePrivateStoragePath(file, 'file', 'inspect-existing', { anchorPath: anchor });
+  }
+  function icacls(target: string, ...args: string[]): void {
+    const result = spawnSync('icacls', [target, ...args], { shell: false, timeout: 15_000, encoding: 'utf8' });
+    expect(result.status).toBe(0);
+  }
+
+  it('reuses a safe verdict while the chain is unchanged', () => {
+    install(true);
+    secure();
+    const afterSecure = invocations;
+    expect(inspect()).toEqual({ ok: true, reason: 'exact-private-dacl' });
+    expect(inspect()).toEqual({ ok: true, reason: 'exact-private-dacl' });
+    expect(inspect()).toEqual({ ok: true, reason: 'exact-private-dacl' });
+    expect(invocations - afterSecure).toBe(1);
+  });
+
+  it('re-inspects after an ACL grant on the item, and never caches the refusal', () => {
+    install(true);
+    secure();
+    expect(inspect().ok).toBe(true);
+    const before = invocations;
+    icacls(file, '/grant', 'Everyone:(R)');
+    expect(inspect().ok).toBe(false);
+    expect(inspect().ok).toBe(false);
+    expect(invocations - before).toBe(2);
+  });
+
+  it('re-inspects after an ACL change on a directory in the chain', () => {
+    install(true);
+    secure();
+    expect(inspect().ok).toBe(true);
+    const before = invocations;
+    icacls(join(anchor, 'priv'), '/grant', 'Everyone:(R)');
+    inspect();
+    expect(invocations - before).toBe(1);
+  });
+
+  it('re-inspects when the file is replaced (new file ID)', () => {
+    install(true);
+    secure();
+    expect(inspect().ok).toBe(true);
+    const before = invocations;
+    rmSync(file);
+    writeFileSync(file, '{}');
+    inspect();
+    expect(invocations - before).toBe(1);
+  });
+
+  it('keys verdicts by mode, is off by default under test control, and never answers a caller-supplied runner', () => {
+    install(true);
+    secure();
+    expect(inspect().ok).toBe(true);
+    const before = invocations;
+    expect(assurePrivateStoragePath(file, 'file', 'inspect-owned', { anchorPath: anchor })).toEqual({ ok: true, reason: 'owned-safe-path' });
+    expect(invocations - before).toBe(1);
+    let runnerCalls = 0;
+    expect(assurePrivateStoragePath(file, 'file', 'inspect-existing', {
+      anchorPath: anchor,
+      runner: () => { runnerCalls += 1; return { status: 1, stdout: '' }; },
+    }).ok).toBe(false);
+    expect(runnerCalls).toBe(1);
+    install(false);
+    const uncached = invocations;
+    inspect();
+    inspect();
+    expect(invocations - uncached).toBe(2);
   });
 });

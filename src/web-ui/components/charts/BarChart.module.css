@@ -23,20 +23,20 @@
 }
 
 .axisLabel {
-  font-size: 10px;
+  font-size: var(--text-2xs-size);
   fill: var(--text-tertiary);
   font-family: var(--font-ui);
 }
 
 .valueLabel {
-  font-size: 10px;
+  font-size: var(--text-2xs-size);
   fill: var(--text-secondary);
   font-family: var(--font-ui);
   font-variant-numeric: tabular-nums;
 }
 
 .categoryLabel {
-  font-size: 10px;
+  font-size: var(--text-2xs-size);
   fill: var(--text-secondary);
   font-family: var(--font-ui);
 }
