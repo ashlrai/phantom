@@ -8,6 +8,7 @@ import { returnFleetClaim } from '../core/fleet/coordination-return.js';
 import { parseCoordinationBoardFilters, projectCoordinationBoard } from '../core/fleet/coordination-board-view.js';
 import { parseCoordinationInboxFilters, projectCoordinationInbox } from '../core/fleet/coordination-inbox.js';
 import { parseCoordinationReturnsFilters, projectCoordinationReturns } from '../core/fleet/coordination-returns-view.js';
+import { parseCoordinationClaimsFilters, projectCoordinationClaims } from '../core/fleet/coordination-claims-view.js';
 import { claimNoticeDir, claimNoticePaths } from '../core/fleet/claim-notice-send.js';
 import { appendClaimThreadBinding, validateClaimThreadKey } from '../core/fleet/claim-thread-binding-write.js';
 import { COORDINATION_CLAIM_FLAGS, COORDINATION_CLAIMS_HELP, readFleetCoordinationClaimsCommand } from './fleet-coordination-claims.js';
@@ -22,6 +23,7 @@ export const FLEET_COORDINATION_HELP = [
   '  board [--id <id>] [--from <label>] [--exclude-from <label>] [--to <label>] [--agent <label>] [--repo owner/name] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains text] [--json] — ids and labels match exactly, repo and text ignore case, and times use a [since, before) window. Positive filters require the field on the row. --agent matches claim owners, --to matches recipients, and --exclude-from removes messages by that sender. expiredClaims remains unfiltered.',
   '  returns [--claim <id>] [--repo owner/name] [--result VERIFIED|BLOCKED] [--from name] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains text] [--json] — RESULT receipts from coordination return, newest first; evidence, not authority. The filters narrow the parsed set before the newest-50 page, so a filtered read reaches receipts the unfiltered cap hides: --claim keeps one claim id\'s receipts, --repo one repo (case-insensitive), --result one verdict, --from one sender label, --since/--before keep receipts inside one [since, before) window on their at stamp, --contains keeps receipts whose repo, verdict, evidence kind or evidence text carries the text (case-insensitive).',
   COORDINATION_CLAIMS_HELP,
+  '  claims [--agent name] [--exclude-agent name] [--repo owner/name] [--id id] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains text] [--json] — live advisory claims, newest first; --agent keeps one owner label\'s holds and --exclude-agent drops them (exact coordination names, never resolved through the bus registry), --repo one repo (case-insensitive), --id one exact claim id, --since/--before keep claims inside one [since, before) window on their claimedAt stamp, --contains keeps claims whose id, repo, task or agent text carries the text (case-insensitive). The filters narrow the live set before the newest-50 page and matched/omitted report the filtered truncation — both stay null under an unknown ledger. Advisory only; grants no execution authority.',
   '  post --from name --to name --message "text" [--id id] [--ttl-seconds 3600] [--json]',
   '  inbox --agent name [--from sender] [--exclude-from sender] [--id <id>] [--kind message|proposal] [--repo owner/name] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains text] [--json] — filters narrow the addressed read: --from keeps posts one sender label wrote (proposals carry no sender and drop out), --exclude-from drops that sender\'s posts while proposals stay listed, --id keeps only the row whose own id strictly equals it, --kind keeps only messages or only proposals, --repo keeps only proposals on that owner/name repo compared case-insensitively (messages record no repo and drop out), --since/--before keep records inside one [since, before) window on their at stamp, --contains keeps messages whose body and proposals whose repo+task carry the text (case-insensitive). Each class returns the oldest 50 matches in ledger order. coverage.messages and coverage.proposals report matched and omitted counts, with nulls for an unknown ledger.',
   '  inbox --agent name [--from sender] [--exclude-from sender] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains text] [--json] — filters narrow the addressed read: --from keeps posts one sender label wrote (proposals carry no sender and drop out), --exclude-from drops posts one sender label wrote under the same exact match (proposals carry no sender, so an exclusion read keeps them; naming one label in both matches no message), --since/--before keep records inside one [since, before) window on their at stamp, --contains keeps messages whose body and proposals whose repo+task carry the text (case-insensitive).',
@@ -38,6 +40,8 @@ const VALUES: Record<string, string[]> = {
   claims: COORDINATION_CLAIM_FLAGS,
   post: ['--from', '--to', '--message', '--id', '--ttl-seconds'], inbox: ['--agent', '--from', '--exclude-from', '--id', '--kind', '--repo', '--since', '--before', '--contains'],
   post: ['--from', '--to', '--message', '--id', '--ttl-seconds'], inbox: ['--agent', '--from', '--exclude-from', '--since', '--before', '--contains'],
+  claims: ['--agent', '--exclude-agent', '--repo', '--id', '--since', '--before', '--contains'],
+  post: ['--from', '--to', '--message', '--id', '--ttl-seconds'], inbox: ['--agent', '--from', '--since', '--before', '--contains'],
   assign: ['--repo', '--task', '--to', '--ttl-seconds'],
 };
 export async function cmdFleetCoordination(args: string[], deps: { runsRoot?: string; now?: () => number } = {}): Promise<number> {
@@ -86,6 +90,17 @@ export async function cmdFleetCoordination(args: string[], deps: { runsRoot?: st
     return result.state === 'known' ? 0 : 1;
   }
   if (sub === 'board') {
+    const now = (deps.now ?? Date.now)();
+    const parsed = parseCoordinationClaimsFilters({ agent: values['--agent'], excludeAgent: values['--exclude-agent'],
+      repo: values['--repo'], id: values['--id'], since: values['--since'],
+      before: values['--before'], contains: values['--contains'] }, now);
+    if (!parsed.ok) return invalid();
+    const result = projectCoordinationClaims(readFleetBoard({ reap: false, now }), now, parsed.filters);
+    output(result);
+    return result.state === 'known' ? 0 : 1;
+  }
+  if (sub === 'board' || sub === 'inbox') {
+    if (sub === 'inbox' && !value('agent')) return invalid();
     const now = (deps.now ?? Date.now)();
     const parsed = parseCoordinationBoardFilters({ id: values['--id'], from: values['--from'],
       excludeFrom: values['--exclude-from'], to: values['--to'], agent: values['--agent'],

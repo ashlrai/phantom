@@ -13,6 +13,9 @@ import { defaultTailnetPeersDeps, readTailnetPeers } from '../core/fleet/tailnet
 import { defaultPoolReachDeps, readPoolReach } from '../core/fleet/pool-reach.js';
 import type { CoordinationClaimsFilters } from '../core/fleet/coordination-claims-view.js';
 import { defaultRuntimeIdentityDeps, readRuntimeIdentity } from '../core/fleet/runtime-identity.js';
+import { readClaimNoticeView } from '../core/fleet/claim-notice-view.js';
+import { readChannelHealth } from '../core/fleet/channel-health.js';
+import { sanitizeIdentityText } from '../core/fleet/runtime-identity.js';
 import { scrubPrivateText } from '../core/util/scrub.js';
 import { MAX_FLEET_TICKS, MAX_FLEET_BUS_HOPS, readFleetLoop, readFleetStatus, readFleetBusHops,
   parseFleetBusHopsArgs, type FleetBusHopsArgs } from './fleet.js';
@@ -61,6 +64,7 @@ import { parseFleetCoordinationClaimsArgs, readFleetCoordinationClaims } from '.
 import { parseFleetCoordinationReturnsArgs, readFleetCoordinationReturns, type FleetCoordinationReturnsArgs } from './fleet-coordination-returns.js';
 import { parseFleetCoordinationInboxArgs, readFleetCoordinationInbox, type FleetCoordinationInboxArgs } from './fleet-coordination-inbox.js';
 import { parseFleetCoordinationBoardArgs, readFleetCoordinationBoard, type FleetCoordinationBoardArgs } from './fleet-coordination-board.js';
+import { type FleetCoordinationClaimsArgs } from './fleet-coordination-claims.js';
 import { parseFleetBusBoardArgs, readFleetBusBoard, type FleetBusBoardArgs } from './fleet-bus-board.js';
 import {
   FLEET_BUS_DEAD_LETTERS_LIMIT_DEFAULT, FLEET_BUS_DEAD_LETTERS_LIMIT_MAX,
@@ -276,6 +280,7 @@ async function readFleetWorkBoard(input: FleetWorkBoardArgs) {
 
 /** Same bound as the verse comms-status API uses for the bridge health read. */
 const CHANNEL_HEALTH_TIMEOUT_MS = 5_000;
+const SLACK_REPLIES_TIMEOUT_MS = 5_000;
 
 /** Runtime identity: host, installed version and fleet-state freshness, sanitized by the reader. */
 async function readFleetRuntimeIdentity() {
@@ -1161,6 +1166,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
           since: { type: 'string', description: 'Inclusive claimedAt cutoff (duration such as 15m, epoch ms, or ISO time).' },
           before: { type: 'string', description: 'Exclusive claimedAt cutoff (same format as since).' },
           contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring across the repo, displayed task and agent label.' },
+          excludeAgent: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Drop claims one owner label holds under the same exact-label rule, inverted, so "what do the other seats hold" is one read; the same `--exclude-agent` match.' }
         },
         additionalProperties: false,
       },
