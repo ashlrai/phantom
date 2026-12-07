@@ -1803,7 +1803,15 @@ can cover the whole table) and reports `matched`/`omitted` honestly, and
 UNTRUSTED AGENT BUS WORK STATUSES markers, the same scrub and 32 KiB clip
 bound every other bus `--frame` read applies. `source` stays honest —
 `missing` is a verified-empty table, `unavailable` means statuses are
-unknown, never an invented empty registry.
+unknown, never an invented empty registry. `fleet_work_statuses` (the
+isolated fleet MCP tool) and `ashlr_agent_bus_work_statuses` (the native
+`phm mcp` gateway, read) serve the same `listBusWorkStatuses` projection
+off one shared parser — `job`/`owner`/`excludeOwner`/`status`/`repo`/
+`since`/`before`/`contains`/`limit` the same filters under the same
+validation — so an MCP-connected agent answers "what status did job X
+last report" on either surface after the feed's retained envelopes roll
+off, without shelling out to `phm`; it accepts no caller root or path and
+passes a degraded source through untouched.
 
 `phm agents bus work claims [--state <live|completed|expired>]
 [--id <envelope-id>] [--owner <agent>] [--exclude-owner <agent>]

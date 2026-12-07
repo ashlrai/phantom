@@ -1,0 +1,241 @@
+/**
+ * ashlr_agent_bus_work_statuses: the durable per-job work-status registry
+ * read over the native MCP surface — the same `listBusWorkStatuses`
+ * projection `phm agents bus work statuses` and the isolated fleet
+ * server's `fleet_work_statuses` serve, so an MCP-connected agent can
+ * answer "what status did job X last report" after the feed's retained
+ * envelopes roll off — the coordination `statuses` table `setWorkStatus`
+ * upserts survives feed retention where the receipts do not — with every
+ * registry filter, without shelling out to `phm` or reaching for the
+ * isolated fleet server.
+ *
+ * Two layers are covered: `callNativeTool` proves the gated pipeline —
+ * schema validation, the strict argument allowlist that refuses caller
+ * roots/paths/clocks and every malformed filter before any store read,
+ * the KILL switch never gating a read, and the shared secret scrub every
+ * native result passes — while the read itself runs against the hermetic
+ * ASHLR_HOME exactly as `phm` resolves it: rows land through
+ * `setWorkStatus`, the same write an accepted `work.status` post runs,
+ * at the server-owned `<ASHLR_HOME>/fleet` root `listBusWorkStatuses`
+ * reads with no override.
+ *
+ * Hermetic: ASHLR_HOME/HOME/PHM_AGENT_ID are stubbed per test into a
+ * mkdtemp root and Date.now is pinned so ordering is deterministic.
+ * No real ~/.ashlr is touched.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { callNativeTool, listNativeTools, nativeToolSafety } from '../src/core/mcp-native.js';
+import { setWorkStatus } from '../src/core/agents/claim-store.js';
+import { registerAgentIdentity, stableAgentId } from '../src/core/agents/bus-identity.js';
+
+const NAME = 'ashlr_agent_bus_work_statuses';
+const NOW = 1_800_000_000_000;
+
+let home: string;
+let fleetRoot: string;
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'bus-work-statuses-mcp-'));
+  vi.stubEnv('ASHLR_HOME', join(home, '.ashlr'));
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('PHM_AGENT_ID', '');
+  fleetRoot = join(home, '.ashlr', 'fleet');
+  vi.spyOn(Date, 'now').mockImplementation(() => NOW);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  rmSync(home, { recursive: true, force: true });
+});
+
+const payload = (result: Awaited<ReturnType<typeof callNativeTool>>) =>
+  JSON.parse(result.content[0]!.text) as Record<string, unknown>;
+
+/** Record one registry row at the pinned clock through the same write a work.status send runs. */
+function record(jobId: string, over: Partial<Parameters<typeof setWorkStatus>[0]> = {}): void {
+  const res = setWorkStatus({ root: fleetRoot, jobId, owner: 'dot-main', provider: 'devin',
+    repo: 'ashlrai/phantom', claimKeys: [`queue:${jobId}`], status: 'running', updatedAt: NOW, ...over });
+  expect(res.status).toBe('acquired');
+}
+
+interface StatusesPage {
+  status?: string;
+  source: string;
+  statuses: { jobId: string; owner: string; provider: string; repo: string;
+    claimKeys: string[]; status: string; updatedAt: number }[];
+  matched?: number;
+  omitted?: number;
+  owner?: { ref: string; identity: string | null; registry: string };
+  excludeOwner?: { ref: string; identity: string | null; registry: string };
+  schemaVersion: number;
+  snapshotKind: string;
+  authority: string;
+  generatedAt: string;
+}
+
+const read = async (args: Record<string, unknown> = {}) => {
+  const result = await callNativeTool(NAME, args);
+  expect(result.isError, JSON.stringify(args)).not.toBe(true);
+  return payload(result) as unknown as StatusesPage;
+};
+
+/** Four rows covering several statuses, owners and repos. */
+function populatedStatuses() {
+  registerAgentIdentity({ handle: 'atlas', aliases: ['lane-atlas'] }, { root: fleetRoot });
+  record('RQ-NEW', { updatedAt: NOW, status: 'running' });
+  record('RQ-MID', { updatedAt: NOW - 30_000, status: 'blocked', owner: 'agent:atlas' });
+  record('RQ-OLD', { updatedAt: NOW - 60_000, status: 'done', owner: 'lane-atlas',
+    provider: 'claude', repo: 'ashlrai/other', claimKeys: ['queue:RQ-OLD', 'path:ashlrai/other:src/**'] });
+  record('RQ-DONE', { updatedAt: NOW - 90_000, status: 'terminated', owner: 'unregistered' });
+}
+
+describe('ashlr_agent_bus_work_statuses registration', () => {
+  it('is a read-class native tool with the shared filter schema', () => {
+    expect(nativeToolSafety(NAME)).toBe('read');
+    const tool = listNativeTools().find(candidate => candidate.name === NAME);
+    expect(tool).toBeDefined();
+    expect(tool!.inputSchema).toMatchObject({
+      type: 'object', required: [], additionalProperties: false,
+      properties: {
+        job: { type: 'string' }, owner: { type: 'string' }, excludeOwner: { type: 'string' },
+        status: { type: 'string' }, repo: { type: 'string' },
+        since: { type: 'string' }, before: { type: 'string' },
+        contains: { type: 'string' }, limit: { type: 'integer' },
+      },
+    });
+  });
+});
+
+describe('ashlr_agent_bus_work_statuses argument gates', () => {
+  it('refuses malformed jobs, labels, statuses, repos, needles, times and pages before any store read', async () => {
+    const bad: Record<string, unknown>[] = [
+      { job: 'has space' }, { job: '' }, { job: 5 }, { job: null },
+      { owner: 'has space' }, { owner: '' }, { owner: 5 }, { owner: null },
+      { excludeOwner: 'has space' }, { excludeOwner: '' }, { excludeOwner: 5 }, { excludeOwner: null },
+      { status: 'bogus' }, { status: 'RUNNING' }, { status: 1 }, { status: null },
+      { repo: 'not a slug' }, { repo: 'has space/x' }, { repo: 5 }, { repo: null },
+      { since: 5 }, { since: 'bogus' }, { since: null }, { since: '' },
+      { before: 5 }, { before: 'bogus' }, { before: null }, { before: '' },
+      { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 5 }, { contains: null },
+      { limit: 0 }, { limit: -1 }, { limit: 1.5 }, { limit: '5' }, { limit: null }, { limit: 513 },
+    ];
+    for (const args of bad) {
+      const result = await callNativeTool(NAME, args);
+      expect(result.isError, JSON.stringify(args)).toBe(true);
+    }
+  });
+
+  it('refuses caller roots, runs dirs, clocks and unknown keys', async () => {
+    for (const key of ['root', 'runsDir', 'cwd', 'now', 'path', 'home', 'fleetRoot', 'agent', 'extra', 'op']) {
+      const result = await callNativeTool(NAME, { [key]: '/tmp/evil' });
+      expect(result.isError, key).toBe(true);
+    }
+  });
+
+  it('keeps reading while the kill switch is engaged — reads are never KILL-gated', async () => {
+    mkdirSync(join(home, '.ashlr'), { recursive: true });
+    writeFileSync(join(home, '.ashlr', 'KILL'), 'killed\n');
+    const page = await read({});
+    expect(page['source']).toBe('missing');
+  });
+});
+
+describe('ashlr_agent_bus_work_statuses read', () => {
+  it('reports a verified-empty registry on missing state — never an invented list', async () => {
+    const page = await read({});
+    expect(page['source']).toBe('missing');
+    expect(page['statuses']).toEqual([]);
+    expect(page['schemaVersion']).toBe(1);
+    expect(page['snapshotKind']).toBe('local-persisted');
+    expect(page['authority']).toBe('none');
+    expect(typeof page['generatedAt']).toBe('string');
+  });
+
+  it('lists recorded statuses newest-updatedAt first — one row per job id', async () => {
+    populatedStatuses();
+    const page = await read({});
+    expect(page['source']).toBe('available');
+    expect(page.statuses.map(row => row.jobId)).toEqual(['RQ-NEW', 'RQ-MID', 'RQ-OLD', 'RQ-DONE']);
+    expect(page.statuses[0]).toMatchObject({ jobId: 'RQ-NEW', owner: 'dot-main', provider: 'devin',
+      repo: 'ashlrai/phantom', status: 'running', updatedAt: NOW, claimKeys: ['queue:RQ-NEW'] });
+    // Every registry field is structured — the free-text status detail never leaves the store.
+    expect(Object.keys(page.statuses[0]!).sort())
+      .toEqual(['claimKeys', 'jobId', 'owner', 'provider', 'repo', 'status', 'updatedAt']);
+  });
+
+  it('keeps one row per job id — a reposted status upserts the recorded row', async () => {
+    record('RQ-1', { status: 'queued', updatedAt: NOW - 10_000 });
+    record('RQ-1', { status: 'running', updatedAt: NOW, owner: 'other-seat' });
+    const page = await read({ job: 'RQ-1' });
+    expect(page.statuses).toEqual([expect.objectContaining({ jobId: 'RQ-1', status: 'running',
+      owner: 'other-seat', updatedAt: NOW })]);
+  });
+
+  it('filters by job, status and repo', async () => {
+    populatedStatuses();
+    expect((await read({ job: 'RQ-MID' })).statuses.map(row => row.jobId)).toEqual(['RQ-MID']);
+    expect((await read({ job: 'RQ-ABSENT' })).statuses).toEqual([]);
+    expect((await read({ status: 'done' })).statuses.map(row => row.jobId)).toEqual(['RQ-OLD']);
+    expect((await read({ status: 'terminated' })).statuses.map(row => row.jobId)).toEqual(['RQ-DONE']);
+    // repo normalizes to the lowercase owner/name slug — RQ-OLD's ashlr/other row only.
+    expect((await read({ repo: 'AshlrAI/Other' })).statuses.map(row => row.jobId)).toEqual(['RQ-OLD']);
+    expect((await read({ repo: 'ashlrai/phantom' })).statuses.map(row => row.jobId))
+      .toEqual(['RQ-NEW', 'RQ-MID', 'RQ-DONE']);
+  });
+
+  it('resolves owner and excludeOwner through the identity registry', async () => {
+    populatedStatuses();
+    const atlasId = stableAgentId('atlas');
+    for (const ref of ['atlas', 'agent:atlas', 'lane-atlas', atlasId]) {
+      const page = await read({ owner: ref });
+      expect(page.owner).toMatchObject({ ref, identity: atlasId, registry: 'available' });
+      expect(page.statuses.map(row => row.jobId).sort()).toEqual(['RQ-MID', 'RQ-OLD']);
+    }
+    const others = await read({ excludeOwner: 'atlas' });
+    expect(others.excludeOwner).toMatchObject({ ref: 'atlas', identity: atlasId, registry: 'available' });
+    expect(others.statuses.map(row => row.jobId).sort()).toEqual(['RQ-DONE', 'RQ-NEW']);
+    // An unresolvable ref keeps exact-label matching and says so.
+    const labelOnly = await read({ owner: 'unregistered' });
+    expect(labelOnly.owner).toMatchObject({ ref: 'unregistered', identity: null, registry: 'available' });
+    expect(labelOnly.statuses.map(row => row.jobId)).toEqual(['RQ-DONE']);
+  });
+
+  it('applies the [since, before) window on updatedAt under the shared time grammar', async () => {
+    populatedStatuses();
+    // updatedAt stamps: NEW NOW, MID -30s, OLD -60s, DONE -90s.
+    const windowed = await read({ since: new Date(NOW - 45_000).toISOString(), before: new Date(NOW).toISOString() });
+    expect(windowed.statuses.map(row => row.jobId)).toEqual(['RQ-MID']);
+    const lower = await read({ since: '45s' });
+    expect(lower.statuses.map(row => row.jobId)).toEqual(['RQ-NEW', 'RQ-MID']);
+    const upper = await read({ before: '45s' });
+    expect(upper.statuses.map(row => row.jobId)).toEqual(['RQ-OLD', 'RQ-DONE']);
+  });
+
+  it('searches the rendered row fields with contains and pages with limit', async () => {
+    populatedStatuses();
+    const byJob = await read({ contains: 'RQ-OLD' });
+    expect(byJob.statuses.map(row => row.jobId)).toEqual(['RQ-OLD']);
+    const byStatus = await read({ contains: 'terminated' });
+    expect(byStatus.statuses.map(row => row.jobId)).toEqual(['RQ-DONE']);
+    const byKey = await read({ contains: 'src/**' });
+    expect(byKey.statuses.map(row => row.jobId)).toEqual(['RQ-OLD']);
+    const paged = await read({ limit: 2 });
+    expect(paged.statuses).toHaveLength(2);
+    expect(paged.matched).toBe(4);
+    expect(paged.omitted).toBe(2);
+  });
+
+  it('keeps unavailable honest — a damaged registry never reads as an empty list', async () => {
+    populatedStatuses();
+    mkdirSync(join(fleetRoot, 'coordination'), { recursive: true });
+    writeFileSync(join(fleetRoot, 'coordination', 'claims.json'), 'invalid JSON');
+    const result = await callNativeTool(NAME, {});
+    expect(result.isError).not.toBe(true);
+    const page = payload(result);
+    expect(page['status']).toBe('unavailable');
+    expect(page).not.toHaveProperty('statuses');
+  });
+});

@@ -119,6 +119,7 @@ describe('native MCP tool surface lock', () => {
       'ashlr_agent_bus_work:read',
       'ashlr_agent_bus_work_claims:read',
       'ashlr_agent_bus_work_feed:read',
+      'ashlr_agent_bus_work_statuses:read',
       'ashlr_agent_bus_work_write:append',
       'ashlr_ask:read',
       'ashlr_backlog:read',

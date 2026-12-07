@@ -529,6 +529,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_agent_bus_work_statuses",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_agent_bus_work",
       "safety": "read",
     },
@@ -1814,7 +1818,15 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
   {
     "inputSchema": {
       "additionalProperties": false,
-      "properties": {},
+      "properties": {
+        "allOwners": {
+          "type": "boolean",
+        },
+        "principal": {
+          "pattern": "^(local|own_[a-f0-9]{32})$",
+          "type": "string",
+        },
+      },
       "type": "object",
     },
     "name": "phm_agent_roster",
@@ -4468,6 +4480,70 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_work_claims",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string",
+        },
+        "excludeOwner": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,256}$",
+          "type": "string",
+        },
+        "job": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "limit": {
+          "description": "<description>",
+          "maximum": 512,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "owner": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,256}$",
+          "type": "string",
+        },
+        "repo": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+$",
+          "type": "string",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "status": {
+          "description": "<description>",
+          "enum": [
+            "queued",
+            "running",
+            "idle",
+            "rescheduled",
+            "blocked",
+            "done",
+            "failed",
+            "terminated",
+          ],
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_work_statuses",
   },
   {
     "inputSchema": {
