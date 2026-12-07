@@ -65,6 +65,36 @@ describe('owner-scoped routing preview', () => {
     expect(f.a.plan('acme')).toEqual([{ jobId: 'acme-next', owner: 'acme', nodeId: 'shared' }]);
     expect(f.a.pull(worker)?.job.id).toBe('acme-next');
   });
+
+  it('inlines each job\'s route verdict on the status JobView', () => {
+    const f = fixture();
+    const worker = f.a.join('box', { owners: ['acme'], caps: ['build'], slots: 2 })!;
+    f.a.enqueue('routed-job', { owner: 'acme' });
+    f.a.enqueue('needs-aider', { owner: 'acme', requires: ['aider'] });
+
+    const view = f.a.view(['acme']);
+    const byId = new Map(view.jobs.map(j => [j.id, j]));
+    // A job the plan assigned carries its node inline; one no live node can
+    // take carries nodeId null plus the same fix routes[] reports.
+    expect(byId.get('routed-job')?.route).toEqual({ nodeId: 'box' });
+    expect(byId.get('needs-aider')?.route?.nodeId).toBeNull();
+    expect(byId.get('needs-aider')?.route?.fix).toEqual(expect.stringContaining('aider'));
+    // routes[] stays the authoritative per-owner list the inline field mirrors.
+    expect(view.routes).toEqual([
+      expect.objectContaining({ jobId: 'routed-job', nodeId: 'box' }),
+      expect.objectContaining({ jobId: 'needs-aider', nodeId: null }),
+    ]);
+
+    // A completed job is no longer routable, so the field stays absent rather
+    // than claiming an "unrouted" verdict the plan never produced.
+    const pulled = f.a.pull(worker)!;
+    expect(pulled.job.id).toBe('routed-job');
+    expect(f.a.complete(pulled.claim, 'done')).toBe(true);
+    const after = f.a.view(['acme']);
+    expect(after.jobs.find(j => j.id === 'routed-job')?.route).toBeUndefined();
+    // pull's job payload never carries the status-only route field.
+    expect(pulled.job).not.toHaveProperty('route');
+  });
 });
 
 describe('drive node leases', () => {

@@ -358,7 +358,11 @@ pack and secret NAMES on its line (`requires=`, `pack=`, `secrets=` — names on
 never values, and only the fields the job carries, so a bare connectivity-ping
 job keeps its one-word state) so a queue survey answers what a job demands
 without claiming it, name each routable job's assignment the way `phm node plan`
-prints it (`-> <node>` when a live node takes it, the fix when none can), name a
+prints it (`-> <node>` when a live node takes it, the fix when none can) — and in
+`--json` carry that same verdict on the job itself as `route` (`{nodeId}` for an
+assigned node, `{nodeId: null, fix}` for one no live node can take, absent on a
+completed or unrouted-this-read job, so a consumer never joins `jobs[]` to
+`routes[]`), name a
 pending job's wait age (`enqueued 5 min ago`, against the read's own `asOf`
 clock — a fresh job, a pre-field job or an unorderable timestamp stays bare),
 annotate a
