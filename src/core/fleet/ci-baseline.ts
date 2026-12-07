@@ -135,7 +135,7 @@ const PASS_LINE = /^[\u2713\u2714\u221a]\s+(?:\|[^|]*\|\s+)?((?:test|src\/web-ui
 // summarizes the whole module instead:
 //   ✓ |unit| test/example.test.ts (4 tests) 4ms
 // A summary with skipped or todo cases cannot identify which tests ran.
-const FILE_PASS_LINE = /^[✓✔√]\s+(?:\|[^|]*\|\s+)?((?:test|src\/web-ui|desktop)\/[^\s>]+\.test\.[cm]?[jt]sx?)\s+\([1-9]\d* tests?(\s*\|[^)]*)?\)(?:\s+\d+(?:\.\d+)?m?s)?$/;
+const FILE_PASS_LINE = /^[✓✔√]\s+(?:\|[^|]*\|\s+)?((?:test|src\/web-ui|desktop)\/[^\s>]+\.test\.[cm]?[jt]sx?)\s+\(([1-9]\d*) tests?((?:\s*\|\s*[1-9]\d* (?:skipped|todo)){0,2})\)(?:\s+\d+(?:\.\d+)?m?s)?$/;
 
 // .github/scripts/ci-source-binding.mjs verifies `git rev-parse HEAD` equals
 // the candidate revision and prints this receipt in every bound CI job:
@@ -4362,8 +4362,13 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     if (m) return m[1] === f.file && (f.names === SUITE_NAMES || m[2] === f.names);
     const modulePass = FILE_PASS_LINE.exec(line);
     if (modulePass?.[1] !== f.file) return false;
+    const total = Number(modulePass[2]);
+    const qualifiers = [...modulePass[3]!.matchAll(/([1-9]\d*) (skipped|todo)/g)];
+    if (!Number.isSafeInteger(total) || new Set(qualifiers.map(q => q[2])).size !== qualifiers.length) return false;
+    const omitted = qualifiers.reduce((sum, q) => sum + Number(q[1]), 0);
+    if (!Number.isSafeInteger(omitted) || omitted >= total) return false;
     if (f.names === SUITE_NAMES) return true;
-    return modulePass[2] === undefined && !masterCaseFailureFiles.has(f.file);
+    return omitted === 0 && !masterCaseFailureFiles.has(f.file);
   }));
   // Bundler-resolution candidates for one normalized repo-relative spec base.
   // Explicit extensions keep TypeScript precedence (.js -> .ts before .tsx,
