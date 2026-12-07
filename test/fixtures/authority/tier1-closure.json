@@ -2281,6 +2281,7 @@
     "src/core/usage/pace.ts",
     "src/core/usage/plan-pace.ts",
     "src/core/usage/reserve-pace.ts",
+    "src/core/usage/resource-live/antigravity-account.ts",
     "src/core/usage/resource-live/antigravity-quota.ts",
     "src/core/usage/resource-live/banked-resets.ts",
     "src/core/usage/resource-live/burn-down.ts",
