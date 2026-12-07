@@ -1,9 +1,11 @@
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdFleetCoordination } from '../src/cli/fleet-coordination.js';
 import { claimFleetWork, type FleetBoard, type FleetClaim } from '../src/core/fleet/coordination.js';
+
 import { parseCoordinationClaimsFilters, projectCoordinationClaims } from '../src/core/fleet/coordination-claims-view.js';
 
 const T0 = 1_760_000_000_000;
@@ -36,6 +38,7 @@ async function cli(args: string[]) {
   const callsAfter = vi.mocked(console.log).mock.calls.length;
   const text = callsAfter === calls ? '' : lastText();
   return { code, text };
+  return { code, json: (text ? JSON.parse(text) : null) as any, text };
 }
 
 async function claimsRead(extra: string[] = []) {
@@ -43,6 +46,7 @@ async function claimsRead(extra: string[] = []) {
   const json: ReturnType<typeof projectCoordinationClaims> = JSON.parse(text);
   return { code, json };
 }
+const claimsRead = (extra: string[] = []) => cli(['claims', ...extra, '--json']);
 
 async function claim(repo: string, task: string, agent: string, offsetMs: number): Promise<FleetClaim> {
   at(offsetMs);
@@ -64,31 +68,43 @@ describe('fleet coordination claims filters', () => {
     expect(all.json.state).toBe('known');
     expect(all.json.claims.map(c => c.id)).toEqual([c3.id, c2.id, c1.id]);
     expect(all.json.coverage).toMatchObject({ parsedTotal: 3, matched: 3, omitted: 0 });
+    expect(all.json.claims.map((c: any) => c.id)).toEqual([c3.id, c2.id, c1.id]);
+    expect(all.json.coverage).toMatchObject({ matched: 3, omitted: 0 });
 
     const byId = await claimsRead(['--id', c1.id]);
     expect(byId.json.claims.map(c => c.id)).toEqual([c1.id]);
+    expect(byId.json.claims.map((c: any) => c.id)).toEqual([c1.id]);
     expect(byId.json.coverage.matched).toBe(1);
 
     const byClaim = await claimsRead(['--claim', c1.id]);
     expect(byClaim).toEqual(byId);
 
+    // Repo compares case-insensitively against the stored owner/name.
     const repo = await claimsRead(['--repo', 'ASHLRAI/Phantom']);
     expect(repo.json.claims.map(c => c.id).sort()).toEqual([c1.id, c3.id].sort());
+    expect(repo.json.claims.map((c: any) => c.id).sort()).toEqual([c1.id, c3.id].sort());
 
     const agent = await claimsRead(['--agent', 'agent-b']);
     expect(agent.json.claims.map(c => c.id)).toEqual([c2.id]);
+    expect(agent.json.claims.map((c: any) => c.id)).toEqual([c2.id]);
 
+    // [since, before) on the claim's claimedAt stamp: c2 sits exactly on
+    // since, c3 exactly on before and stays out.
     const window = await claimsRead(['--since', String(T0 + 1_000), '--before', String(T0 + 2_000)]);
     expect(window.json.claims.map(c => c.id)).toEqual([c2.id]);
+    expect(window.json.claims.map((c: any) => c.id)).toEqual([c2.id]);
 
     const contains = await claimsRead(['--contains', 'LEDGER']);
     expect(contains.json.claims.map(c => c.id)).toEqual([c3.id]);
 
     const containsAgent = await claimsRead(['--contains', 'AGENT-B']);
     expect(containsAgent.json.claims.map(c => c.id)).toEqual([c2.id]);
+    expect(contains.json.claims.map((c: any) => c.id)).toEqual([c3.id]);
 
+    // Dimensions AND together.
     const both = await claimsRead(['--agent', 'agent-a', '--repo', 'ashlrai/phantom', '--contains', 'audit']);
     expect(both.json.claims.map(c => c.id)).toEqual([c3.id]);
+    expect(both.json.claims.map((c: any) => c.id)).toEqual([c3.id]);
   });
 
   it('reaches a claim beyond the unfiltered newest-50 page', async () => {
@@ -103,27 +119,39 @@ describe('fleet coordination claims filters', () => {
       } };
     });
     appendFileSync(ledgerPath, newer.map(event => JSON.stringify(event) + '\n').join(''));
+    for (let i = 1; i <= 55; i++) {
+      await claim('ashlrai/phantom', `newer claim ${i}`, 'agent-b', i * 1_000);
+    }
     at(60_000);
 
     const unfiltered = await claimsRead();
     expect(unfiltered.json.claims).toHaveLength(50);
     expect(unfiltered.json.coverage).toMatchObject({ parsedTotal: 56, matched: 56, omitted: 6 });
+    expect(unfiltered.json.coverage).toMatchObject({ matched: 56, omitted: 6 });
+    // The oldest six claims are beyond the page; --id still reaches them.
     const reached = await claimsRead(['--id', oldest.id]);
     expect(reached.code).toBe(0);
     expect(reached.json.claims).toHaveLength(1);
     expect(reached.json.claims[0]?.id).toBe(oldest.id);
     expect(reached.json.coverage).toMatchObject({ parsedTotal: 56, matched: 1, omitted: 0 });
     expect(await claimsRead(['--claim', oldest.id])).toEqual(reached);
+    expect(reached.json.claims[0].id).toBe(oldest.id);
+    expect(reached.json.coverage).toMatchObject({ matched: 1, omitted: 0 });
 
+    // A filtered-empty read is an honest known empty, never an error or a pad.
     const miss = await claimsRead(['--id', 'never-claimed']);
     expect(miss.code).toBe(0);
     expect(miss.json.state).toBe('known');
     expect(miss.json.claims).toEqual([]);
     expect(miss.json.coverage).toMatchObject({ parsedTotal: 56, matched: 0, omitted: 0 });
+    expect(miss.json.coverage.matched).toBe(0);
   });
 
   it('matches contains against the displayed capped task text', async () => {
     // Scrubbing redacts long single-character runs, so use varied filler.
+    // A needle that only appears past the 200-char display cap must not
+    // match: the row cannot show the text it would select on. (Varied
+    // filler — scrubSecrets redacts long single-character runs.)
     const filler = 'alpha beta gamma delta epsilon zeta '.repeat(9);
     await claim('ashlrai/phantom', `${filler}secret-tail`, 'agent-a', 0);
     await claim('ashlrai/other', 'visible needle here', 'agent-b', 1_000);
@@ -133,15 +161,18 @@ describe('fleet coordination claims filters', () => {
     expect(hidden.json.claims).toEqual([]);
     expect(hidden.json.coverage.matched).toBe(0);
 
+    // The same row still matches on text the display cap keeps.
     const shown = await claimsRead(['--contains', 'ALPHA']);
     expect(shown.json.claims).toHaveLength(1);
     expect(shown.json.claims[0]?.task).toBe(filler.slice(0, 200));
+    expect(shown.json.claims[0].task).toBe(filler.slice(0, 200));
   });
 
   it('rejects malformed filter values before reading the ledger', async () => {
     for (const args of [
       ['--id', 'has space'], ['--claim', 'has space'], ['--id', 'c1', '--claim', 'c2'],
       ['--repo', 'no-slash'], ['--agent', 'bad agent'],
+      ['--id', 'has space'], ['--repo', 'no-slash'], ['--agent', 'bad agent'],
       ['--since', 'not-a-time'], ['--before', 'yesterday-ish'],
       ['--contains', '   '], ['--contains', 'x'.repeat(513)], ['--unknown-flag', 'x'],
     ]) {
@@ -153,10 +184,12 @@ describe('fleet coordination claims filters', () => {
 
   it('reports an unreadable ledger as unknown under filters, never a fabricated empty', async () => {
     writeFileSync(ledgerPath, 'not-json\n', { mode: 0o600 });
+    vi.stubEnv('PHANTOM_FLEET_LEDGER_PATH', join(dir, 'missing', 'coordination.jsonl'));
     const result = await claimsRead(['--id', 'c1']);
     expect(result.code).toBe(1);
     expect(result.json).toMatchObject({ state: 'unknown', claims: [] });
     expect(result.json.coverage).toMatchObject({ parsedTotal: null, matched: null, omitted: null });
+    expect(result.json.coverage).toMatchObject({ matched: null, omitted: null });
   });
 });
 
@@ -193,6 +226,7 @@ describe('projectCoordinationClaims filters', () => {
     expect(wide.claims).toHaveLength(11);
     expect(wide.claims[0]!.id).toBe('claim-k59');
     expect(wide.coverage).toMatchObject({ parsedTotal: 60, matched: 11, omitted: 0 });
+    expect(wide.coverage).toMatchObject({ matched: 11, omitted: 0 });
 
     const single = projectCoordinationClaims(board, 2000, { id: 'claim-k42' });
     expect(single.claims.map(c => c.id)).toEqual(['claim-k42']);
