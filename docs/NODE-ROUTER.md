@@ -1017,8 +1017,11 @@ directories, so the documented path works on a fresh install.
 The document (`phantom.node-capacity.v1`) carries `node`, `measured_at`, `cpu`,
 `mem_free`, `swap`, `per_harness_footprint`, `agents_runnable_now` and `basis`.
 `node` defaults to this host's sanitized hostname — the same id a bare
-`phm node join` assigns and the beat sample's `hostId` carries, so a route plan
-names the node the registry knows; pass `--node <id>` to name another.
+`phm node join` assigns and the beat sample's `hostId` carries, `.local`
+suffix included, so a route plan names the node the registry knows; pass
+`--node <id>` to name another. A hostname that cannot form a node id is
+refused with that `--node` fix rather than writing a document `phm node route`
+would reject.
 `--out` writes that bare document; `--json` prints it inside the standard
 command envelope (`schemaVersion` and `command` ahead of the document's own
 fields), so stdout saved to a file still parses as a capacity document —

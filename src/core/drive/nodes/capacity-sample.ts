@@ -11,7 +11,11 @@ const REPORTABLE_HELD: ReadonlySet<string> = new Set([
   'memory-unmeasured', 'memory-pressure', 'disk-unmeasured', 'disk-pressure',
 ]);
 
-/** The physical-host id a capacity sample carries; one transform for worker and manual beats. */
+/** Hostname folded into the node-id alphabet: characters outside
+ * `[A-Za-z0-9_.-]` become `-`, capped at 100, `.local` kept. Join, pool
+ * join, capacity documents and beat samples share this one transform. The
+ * result can still fail a node-id check (leading non-alphanumeric or empty);
+ * callers refuse it rather than inventing an id. */
 export function nodeSampleHostId(host: () => string = hostname): string {
   return host().replace(/[^a-zA-Z0-9_.-]/g, '-').slice(0, 100);
 }

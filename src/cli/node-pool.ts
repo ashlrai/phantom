@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { hostname } from 'node:os';
+import { nodeSampleHostId } from '../core/drive/nodes/capacity-sample.js';
 import { validCap, validId } from '../core/drive/nodes/state.js';
 import { readNodeCapacity } from '../core/drive/nodes/capacity.js';
 import { ashlrHome } from '../core/cloud/store.js';
@@ -84,7 +85,7 @@ async function readRequest(): Promise<NodeRpcRequest | { kind: 'replica'; report
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-export async function cmdNodePool(verb: string, args: string[], deps: { installedClis?: () => string[] } = {}): Promise<number> {
+export async function cmdNodePool(verb: string, args: string[], deps: { installedClis?: () => string[]; hostname?: () => string } = {}): Promise<number> {
   const json = args.includes('--json');
   const emit = (value: unknown) => console.log(json ? JSON.stringify(value) : JSON.stringify(value, null, 2));
   try {
@@ -106,7 +107,9 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
       const role = verb === 'join' ? 'worker' : f.get('--role') as PoolConfig['role'];
       const existing = verb === 'join' ? readPoolConfig() : null;
       const config = existing ?? configFrom(f, role);
-      if (!existing && verb === 'join' && !f.has('--node')) config.node = hostname().replace(/[^a-zA-Z0-9_.-]/g, '-').slice(0, 100);
+      // Same hostname fold `phm node join` and `phm node capacity` use, so a
+      // pool join advertises the id those documents name (`.local` included).
+      if (!existing && verb === 'join' && !f.has('--node')) config.node = nodeSampleHostId(deps.hostname ?? hostname);
       // Each identity refusal names its flag: a first enrollment that forgets
       // --owner, --node or a pool alias, reuses one SSH alias for both pool
       // hosts, or repeats a join with a changed flag must not dead-end on one
