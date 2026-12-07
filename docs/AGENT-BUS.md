@@ -1105,6 +1105,9 @@ mail without a poll loop or a stdio stream.
 [--from <agent>] [--exclude-from <agent>] [--to <ref>] [--with <agent>] [--priority P0..P3]
 [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>]
 [--result <reserved|admitted|complete|failed>] [--referent <resolved|unresolved>]` lists wake
+[--from <agent>] [--exclude-from <agent>] [--to <ref>] [--priority P0..P3]
+[--channel <name>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>]
+[--result <reserved|admitted|complete|failed>]` lists wake
 hints for the agent — addressed under any spelling that resolves to its
 identity, exact first then lowercase, the same fold the inbox read
 applies — and its
@@ -1160,6 +1163,7 @@ the agent side of the pair can never be proven and every hint fails
 the match: an honest empty page (`matched: 0`), never a widened one —
 the same rule `agents conversations --with` without `--agent` reports.
 `--to` keeps only hints whose own `to`
+whole filter set accepts. `--to` keeps only hints whose own `to`
 recipient label the ref resolves to — a handle, `agent:<handle>`, stable
 id, alias or bare label matching every registered spelling of one
 identity through the same `agentRefAddressMatcher` rule `--from` and
@@ -1169,6 +1173,8 @@ per-identity pass: `wakes --all --to leaders` answers "which hints are
 pending for leaders" and `--to group:<room>:<topic>` isolates the hints
 addressed to one room topic, while on a per-agent read it narrows the
 already addressee-scoped page to the matching address form. `--channel` keeps only hints addressed to
+already addressee-scoped page to the matching address form. `--channel`
+keeps only hints addressed to
 `group:<name>:*` of one channel — the same room prefix `inbox --channel`,
 `channel read` and `phm messages --channel` match, grammar-validated by
 the shared channel-name rule — decided on the hint's own `to` label, so
