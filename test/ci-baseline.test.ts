@@ -2467,6 +2467,91 @@ describe('CI baseline evidence', () => {
     const caused = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'unrelated-recover-shared', touched: '.github/workflows/unrelated-pr-recover.yml' }).gh);
     expect(caused.groups.find(g => g.testId === '.github/scripts/ci-unrelated-recover.mjs > (unrelated-recover)')).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix' });
   });
+  it('parses docs Markdown-selector step failures', () => {
+    const failures = parseBaselineFailures(fixture('docs-md-shared'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual(['.github/scripts/select-docs-markdown-tests.mjs > (docs-markdown-tests)']);
+    expect(failures[0]).toMatchObject({ file: '.github/scripts/select-docs-markdown-tests.mjs', names: '(docs-markdown-tests)' });
+    expect(failures[0]?.excerpt).toContain('no Markdown-reading tests found');
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('docs-md-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+  });
+  it('keeps non-selector and suppressed docs-lane step failures unparsed', () => {
+    const step = (script: string[], output: string[], error = '##[error]Process completed with exit code 1.') =>
+      ['##[group]Run ' + script[0], ...script.slice(1), 'shell: /usr/bin/bash -e {0}', '##[endgroup]', ...output, error].join('\n');
+    const pipeline = [
+      'mapfile -t files < <(node .github/scripts/select-docs-markdown-tests.mjs)',
+      'if [ "${#files[@]}" -eq 0 ]; then echo "no Markdown-reading tests found" >&2; exit 1; fi',
+      'npm run test:ci -- "${files[@]}"',
+    ];
+    for (const bad of [
+      // A step that is not exactly the selector pipeline stays unattributed.
+      step(['node .github/scripts/select-docs-markdown-tests.mjs'], ['no Markdown-reading tests found']),
+      step(['mapfile -t files < <(node .github/scripts/select-docs-markdown-tests.mjs)', 'npm run test:ci -- "${files[@]}"'], ['no Markdown-reading tests found']),
+      step([...pipeline, 'rm -rf /tmp/stale'], ['no Markdown-reading tests found']),
+      step([...pipeline, 'node .github/scripts/ci-fetch-range.mjs'], ['no Markdown-reading tests found']),
+      step(['set -euo pipefail', ...pipeline], ['no Markdown-reading tests found']),
+      // The step failing without the selector's own marker -- a test:ci
+      // infrastructure exit -- stays unknown.
+      step(pipeline, ['Killed', 'Out of memory']),
+      step(pipeline, ['vitest v3.2.4', 'No test files found']),
+      // A cancelled or passing step emits nothing.
+      step(pipeline, ['no Markdown-reading tests found'], '##[error]The operation was canceled.'),
+      step(pipeline, ['test/docs.test.ts > reads the guide'], ''),
+      // A vitest FAIL or TAP `not ok` in the step's output means the
+      // selected tests own the failure: the group is suppressed.
+      step(pipeline, ['no Markdown-reading tests found', 'not ok 1 - reads the guide']),
+    ]) {
+      expect(parseBaselineFailures(bad), bad.slice(0, 60)).toEqual([]);
+    }
+    // The suppressed vitest failure itself still parses under its own
+    // identity when the FAIL line is present, and a test-runner verdict
+    // keeps its own (test-ci) group with the selector group suppressed.
+    const vitest = step(pipeline, ['FAIL  |unit| test/docs.test.ts > reads the guide']);
+    expect(parseBaselineFailures(vitest).map(f => f.testId)).toEqual(['test/docs.test.ts > reads the guide']);
+    const runner = step(pipeline, ['no Markdown-reading tests found', '[test-ci] hard-runtime-cap reached after 600000ms (last output 1200ms ago)']);
+    expect(parseBaselineFailures(runner).map(f => f.testId)).toEqual(['scripts/test-ci.mjs > (test-ci)']);
+    // A blank line inside the script block does not disqualify the step.
+    const blank = [
+      '##[group]Run ' + pipeline[0],
+      ...pipeline,
+      '',
+      'shell: /usr/bin/bash -e {0}',
+      '##[endgroup]',
+      'no Markdown-reading tests found',
+      '##[error]Process completed with exit code 1.',
+    ].join('\n');
+    expect(parseBaselineFailures(blank).map(f => f.testId)).toEqual(['.github/scripts/select-docs-markdown-tests.mjs > (docs-markdown-tests)']);
+  });
+  it('groups docs Markdown-selector failures and attributes script and workflow inputs', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({ docsMd: true }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.groups).toHaveLength(1);
+    expect(report.groups[0]).toMatchObject({
+      testId: '.github/scripts/select-docs-markdown-tests.mjs > (docs-markdown-tests)',
+      classification: 'shared-baseline',
+      action: 'queue-master-fix',
+      master: 'fail',
+      prs: [1, 2],
+    });
+    expect(report.groups[0]?.brief).toContain('.github/scripts/select-docs-markdown-tests.mjs > (docs-markdown-tests)');
+    // The selector script and the workflow step that pipes it are the
+    // closed inputs: touching either is pr-caused.
+    for (const touched of ['.github/scripts/select-docs-markdown-tests.mjs', '.github/workflows/ci.yml']) {
+      const caused = await analyzeCiBaseline('owner/repo', github({ docsMd: true, touched }).gh);
+      expect(caused.groups[0]?.action, touched).toBe('pr-caused');
+    }
+    // The script scans the test tree as data, so no import closure or
+    // ambient set reaches it: unrelated changes -- including test files
+    // the selector reads but cannot enumerate -- share the baseline.
+    for (const touched of ['tsconfig.json', 'vitest.config.ts', 'src/core/status.ts', 'docs/README.md', 'test/docs.test.ts', 'test/helpers/mktemp.ts']) {
+      const shared = await analyzeCiBaseline('owner/repo', github({ docsMd: true, touched }).gh);
+      expect(shared.groups[0]?.classification, `${touched} -> docs-md`).toBe('shared-baseline');
+    }
+    // A singleton unaffected failure can never prove a master pass.
+    const singleton = await analyzeCiBaseline('owner/repo', github({ docsMd: true, count: 1, pass: true }).gh);
+    expect(singleton.groups[0]).toMatchObject({ classification: 'unknown', action: 'unknown' });
+  });
   it('parses memory benchmark floor violations as gate failures', () => {
     const failures = parseBaselineFailures(fixture('membench-shared'));
     expect(failures.map(f => f.testId)).toEqual(['scripts/benchmark-memory.ts > (memory-benchmark)']);
