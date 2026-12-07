@@ -57,6 +57,27 @@ export interface RouterTuneCohort {
   /** Resolved outcomes whose recorded merge was reverted — known evidence, never held. */
   reverted: number;
   pending: number;
+  /**
+   * Member outcomes whose standing work-market route_decision recorded a
+   * declared lane hint (`market_preferred` non-null). Coverage count over
+   * the cohort's attempts, not a rate — a hint is the job's own request,
+   * so a high count marks evidence the market did not freely choose.
+   */
+  hinted: number;
+  /**
+   * Member outcomes whose standing route_decision recorded an override
+   * reason (`market_override` non-null — the market moved off the recorded
+   * hint or preference). Same coverage-count rule as `hinted`.
+   */
+  overridden: number;
+  /**
+   * Member outcomes whose running lane (`o.lane`) differs from the
+   * decision's recorded chosen lane (`market_lane`), both recorded. The
+   * market picked a different executor than the one that produced the
+   * outcome — hysteresis, batch moves and lane changes legitimately
+   * diverge, so this counts decision-vs-launch fidelity, never a defect.
+   */
+  diverged: number;
   merge_rate: number | null;
   pool_resolved: number;
   pool_merge_rate: number | null;
@@ -156,6 +177,9 @@ interface CohortAcc {
   resolved: number;
   merged: number;
   reverted: number;
+  hinted: number;
+  overridden: number;
+  diverged: number;
   ciKnown: number;
   ciTrue: number;
   mergedCostSum: number;
@@ -174,9 +198,18 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
   const key = cohortKey(workClass, lane);
   const c = acc.get(key) ?? {
     work_class: workClass, lane, attempts: 0, resolved: 0, merged: 0, reverted: 0,
+    hinted: 0, overridden: 0, diverged: 0,
     ciKnown: 0, ciTrue: 0, mergedCostSum: 0, mergedCostN: 0, wallSum: 0, wallN: 0,
   };
   c.attempts++;
+  // Decision-fidelity coverage counts ride the same member set: the
+  // standing route_decision's recorded hint/override verdicts and whether
+  // the lane that ran diverged from the market's recorded pick. All three
+  // stay honest zero when no member carried the evidence — the outcome
+  // fold already ran, so an absent signal is a recorded absence.
+  if (o.market_preferred !== null) c.hinted++;
+  if (o.market_override !== null) c.overridden++;
+  if (o.lane !== null && o.market_lane !== null && o.lane !== o.market_lane) c.diverged++;
   if (o.merged !== null) {
     c.resolved++;
     if (o.merged) {
@@ -296,6 +329,9 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
       merged: c.merged,
       reverted: c.reverted,
       pending: c.attempts - c.resolved,
+      hinted: c.hinted,
+      overridden: c.overridden,
+      diverged: c.diverged,
       merge_rate: mergeRate,
       pool_resolved: pool.resolved,
       pool_merge_rate: poolRate,
