@@ -24,7 +24,9 @@ it('claims exactly once across two real bridge processes sharing ASHLR_HOME', as
   const exits: Promise<void>[] = [];
   try {
     for (const dir of ['queue/run', 'queue/batches', 'queue/prompts', 'bin']) mkdirSync(join(host.runsRoot, dir), { recursive: true });
-    copyFileSync(resolve('contrib/mac/dispatchd.py'), join(host.runsRoot, 'bin', 'dispatchd.py'));
+    for (const file of ['dispatchd.py', 'desktop_update_interlock.py']) {
+      copyFileSync(resolve('contrib/mac', file), join(host.runsRoot, 'bin', file));
+    }
     const prompt = join(host.runsRoot, 'queue', 'prompts', `${JOB}.md`);
     writeFileSync(prompt, '# Fixture\nBounded fake task.\n');
     writeFileSync(join(host.runsRoot, 'queue', 'ready.tsv'), [JOB, 'phantom', 'codex-cmp', 'work', prompt].join('\t') + '\n');

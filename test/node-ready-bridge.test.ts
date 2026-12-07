@@ -31,7 +31,9 @@ function fixture(rows: string[], nodes: { id: string; caps: string[]; slots?: nu
   roots.push(root);
   const host: NodeBridgeHost = { runsRoot: join(root, 'runs'), wtRoot: join(root, 'wt') };
   for (const d of ['queue/run', 'queue/batches', 'queue/prompts', 'bin']) mkdirSync(join(host.runsRoot, d), { recursive: true });
-  copyFileSync(resolve('contrib/mac/dispatchd.py'), join(host.runsRoot, 'bin', 'dispatchd.py'));
+  for (const file of ['dispatchd.py', 'desktop_update_interlock.py']) {
+    copyFileSync(resolve('contrib/mac', file), join(host.runsRoot, 'bin', file));
+  }
   // codex-file offload embeds the prompt: materialize each row's absolute
   // /prompts/<job>.md cell as a real file inside queue/prompts, as live rows do.
   const byJob = new Map<string, string>();
@@ -718,6 +720,16 @@ describe('ready.tsv -> node router bridge', () => {
     rmSync(join(f.host.runsRoot, 'bin', 'dispatchd.py'));
     expect(nodeBridgeReadiness(f.host)).toBe('dispatcher-absent');
     expect((await f.pass(true, { owner: null })).inert).toBe('bridge-owner-unset');
+  });
+
+  it('requires the installed interlock to prove delegated tick locking', () => {
+    const f = fixture([row('RQ-REVIEW-A')]);
+    const helper = join(f.host.runsRoot, 'bin', 'desktop_update_interlock.py');
+    expect(nodeBridgeReadiness(f.host)).toBeNull();
+    rmSync(helper);
+    expect(nodeBridgeReadiness(f.host)).toBe('dispatcher-lease-unsupported');
+    writeFileSync(helper, 'def tick_claim(queue): return 0\n');
+    expect(nodeBridgeReadiness(f.host)).toBe('dispatcher-lease-unsupported');
   });
 
   it('names a remediation for every inert reason the bridge can report', () => {

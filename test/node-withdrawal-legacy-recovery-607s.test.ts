@@ -89,7 +89,9 @@ describe('legacy producer withdrawal recovery', () => {
     const root = directory();
     const host = { runsRoot: join(root, 'runs'), wtRoot: join(root, 'wt') };
     for (const d of ['queue/run', 'queue/batches', 'queue/prompts', 'bin']) mkdirSync(join(host.runsRoot, d), { recursive: true });
-    copyFileSync(resolve('contrib/mac/dispatchd.py'), join(host.runsRoot, 'bin', 'dispatchd.py'));
+    for (const file of ['dispatchd.py', 'desktop_update_interlock.py']) {
+      copyFileSync(resolve('contrib/mac', file), join(host.runsRoot, 'bin', file));
+    }
     // codex-file offload embeds the prompt, so the row's prompt cell must name a real file.
     const promptPath = join(host.runsRoot, 'queue', 'prompts', 'review.md');
     writeFileSync(promptPath, '# RQ-REVIEW-LEGACY\nBounded fixture task.\n', { mode: 0o600 });

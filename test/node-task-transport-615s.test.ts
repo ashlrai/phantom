@@ -34,7 +34,9 @@ function fixture(prompt: string | Buffer | null, opts: { link?: 'file' | 'outsid
   const host: NodeBridgeHost = { runsRoot: join(root, 'runs'), wtRoot: join(root, 'wt') };
   const prompts = join(host.runsRoot, 'queue', 'prompts');
   for (const d of ['queue/run', 'queue/batches', 'queue/prompts', 'bin']) mkdirSync(join(host.runsRoot, d), { recursive: true });
-  copyFileSync(resolve('contrib/mac/dispatchd.py'), join(host.runsRoot, 'bin', 'dispatchd.py'));
+  for (const file of ['dispatchd.py', 'desktop_update_interlock.py']) {
+    copyFileSync(resolve('contrib/mac', file), join(host.runsRoot, 'bin', file));
+  }
   const job = 'RQ-REVIEW-TASK';
   let path = join(prompts, `${job}.md`);
   if (opts.link) {
