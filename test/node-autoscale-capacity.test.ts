@@ -244,6 +244,21 @@ describe('measurement parsers (recorded host output)', () => {
     expect(doc.per_harness_footprint.claude).toBeUndefined();
     expect(doc.agents_runnable_now.claude).toBeNull();
   });
+
+  it('folds a spaced hostname into a node id the router accepts, keeping .local', async () => {
+    // 'My MacBook Pro.local' used to reach the document with spaces, which
+    // parseNodeCapacityDoc rejects. The shared hostname fold makes it the
+    // same id a bare join advertises.
+    const host: MeasureHost = {
+      platform: 'linux', now: () => T0, hostname: () => 'My MacBook Pro.local', loadavg: () => [0, 0, 0],
+      totalmem: () => 16 * GIB, freemem: () => 8 * GIB, sleep: async () => {},
+      run: async () => null,
+      cpus: () => Array.from({ length: 8 }, () => ({ model: '', speed: 0, times: { user: 0, nice: 0, sys: 0, irq: 0, idle: 0 } })),
+    };
+    const s = await measureNode({ host });
+    expect(s.node).toBe('My-MacBook-Pro.local');
+    expect(parseNodeCapacityDoc(computeNodeCapacity(s))).not.toBeNull();
+  });
 });
 
 describe('Linux /proc measurement', () => {
@@ -972,6 +987,33 @@ describe('phm node capacity / route CLI', () => {
       lines.length = 0;
       expect(await cmdNodeCapacity(['--node=', '--json'])).toBe(2);
       expect(JSON.parse(lines.at(-1)!).error.message).toContain('invalid --node id');
+    } finally { console.log = log; }
+  });
+
+  it('refuses a hostname that cannot form a node id and does not write --out', async () => {
+    const { mkdtempSync, existsSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { cmdNodeCapacity } = await import('../src/cli/node-capacity.js');
+    const dir = mkdtempSync(join(tmpdir(), 'node-cap-refuse-'));
+    const out = join(dir, 'cap.json');
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (line: string) => { lines.push(line); };
+    try {
+      // '_hidden' survives the hostname fold but fails the document's leading
+      // alphanumeric rule — the same cause a bare join refuses by name.
+      const code = await cmdNodeCapacity(['--out', out, '--json'], { measure: async () => snap({ node: '_hidden' }) });
+      expect(code).toBe(2);
+      expect(JSON.parse(lines.at(-1)!).error.message).toContain('hostname cannot form a node id');
+      expect(existsSync(out)).toBe(false);
+      // A hostname that does form an id still writes. The refusal is the id
+      // shape, not measurement itself.
+      lines.length = 0;
+      const ok = join(dir, 'ok.json');
+      expect(await cmdNodeCapacity(['--out', ok, '--json'], { measure: async () => snap({ node: 'My-MacBook-Pro.local' }) })).toBe(0);
+      expect(existsSync(ok)).toBe(true);
+      expect(JSON.parse(lines.at(-1)!).node).toBe('My-MacBook-Pro.local');
     } finally { console.log = log; }
   });
 

@@ -191,6 +191,23 @@ describe('repeatable Mac enrollment', () => {
     expect(await cmdNodePool('join', ['--primary', 'primary-mac', '--backup', 'backup-mac', '--owner', 'mason', '--json'])).toBe(0);
     expect(deps.configure).toHaveBeenCalledWith(expect.objectContaining({ role: 'worker', node: expect.stringMatching(/^[a-zA-Z0-9_.-]+$/) }));
   });
+  it('folds a spaced hostname the same way a bare join does, keeping .local', async () => {
+    deps.read.mockReturnValue(null);
+    expect(await cmdNodePool('join', ['--primary', 'primary-mac', '--backup', 'backup-mac', '--owner', 'mason', '--json'],
+      { hostname: () => 'My MacBook Pro.local' })).toBe(0);
+    expect(deps.configure).toHaveBeenCalledWith(expect.objectContaining({ node: 'My-MacBook-Pro.local' }));
+    expect(deps.call).toHaveBeenCalledWith(expect.objectContaining({ node: 'My-MacBook-Pro.local' }), 'join',
+      ['--node', 'My-MacBook-Pro.local', '--caps', 'codex', '--slots', '2']);
+  });
+  it('refuses a hostname that cannot form a node id before dialing the pool', async () => {
+    deps.read.mockReturnValue(null);
+    expect(await cmdNodePool('join', ['--primary', 'primary-mac', '--backup', 'backup-mac', '--owner', 'mason', '--json'],
+      { hostname: () => '_hidden' })).toBe(2);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]) as { error: { message: string } };
+    expect(out.error.message).toContain('hostname cannot form a node id');
+    expect(deps.call).not.toHaveBeenCalled();
+    expect(deps.configure).not.toHaveBeenCalled();
+  });
   it('rejects incomplete identity and ignored role flags before contacting SSH', async () => {
     deps.read.mockReturnValue(null);
     expect(await cmdNodePool('join', ['--primary', 'primary-mac', '--backup', 'backup-mac', '--json'])).toBe(2);
