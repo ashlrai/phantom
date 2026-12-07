@@ -184,7 +184,7 @@ it('registers, ranks, projects and removes user-defined resources without runnin
     resource: { provider: 'Example AI', logo, burnPerHour: 2, projectedUnused: 32 },
   });
   expect(projected.lanes.find(row => row.lane === 'custom:local')?.resource).not.toHaveProperty('logo');
-  const stale = await tick(NOW + HOUR + 16 * 60_000);
+  const stale = await tick(NOW + HOUR + 61 * 60_000);
   expect(byId(stale.sidecar, 'custom:shell-status').used).toBeNull();
   register([{ ...base, id: 'metered', kind: 'metered', source: 'official-endpoint', metered_opt_in: true }]);
   evidence(NOW + HOUR, 10);

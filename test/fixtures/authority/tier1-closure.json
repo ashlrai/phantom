@@ -1122,6 +1122,7 @@
     "src/core/fleet/dispatch-production-ledger/yield.ts",
     "src/core/fleet/dispatch-router.ts",
     "src/core/fleet/dispatch-stuck.ts",
+    "src/core/fleet/drop-job-contract.ts",
     "src/core/fleet/drop-job-fate.ts",
     "src/core/fleet/drop-job-writer.ts",
     "src/core/fleet/dynconfig.ts",
