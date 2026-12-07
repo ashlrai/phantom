@@ -356,7 +356,13 @@ ended `failed` lists as `leader-reply-failed` and is retried by the next live
 pass; one stuck `pending` past the one-hour in-flight bound lists as
 `leader-reply-orphaned` — `readClaimed` counts it as sent forever, so the
 inbox is the only place it surfaces, alongside `phm comms send-owner` as the
-manual resend act. A ledger row the read cannot use — torn JSON or a row
+manual resend act; and an outbox reply no ledger row has ever claimed lists
+as `leader-reply-unclaimed` — the set the sender's `fresh` filter would
+attempt on its next live pass, invisible until now because dry-run and
+disabled passes write nothing — though never under a missing ledger, where
+the first live pass baselines every fresh reply, and only under a complete
+ledger fold, since a skipped or truncated-away row could be the claim that
+resolves one. A ledger row the read cannot use — torn JSON or a row
 outside the `{at, hash, status}` contract — is skipped and counted, and any
 skipped row reports the source `degraded` rather than `healthy`: the listed
 pending set is then a stated lower bound, never a fabricated total.

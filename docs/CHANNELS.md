@@ -888,8 +888,18 @@ sender uses — the ledger claims by text hash, so identical texts share
 one pending unit — showing a scrubbed snippet with its outbox stamp
 when the read still holds it and saying "reply text not in the current
 outbox read" when it does not, `since` the first recorded attempt and
-`expiresAt` null; source state is the read's own — `missing` a
-verified-absent ledger, `degraded` a tail-truncated read or one that
+`expiresAt` null; the same outbox read also enumerates the replies no
+ledger row has ever claimed — the set the sender's `fresh` filter
+would attempt on its next live pass — which list as info
+`leader-reply-unclaimed` items carrying the newest posting's stamp,
+since a reply recorded for Mason but not yet attempted leaves no trace
+anywhere while dry-run and disabled passes write nothing; unclaimed
+items list only under a complete ledger fold — a skipped or
+truncated-away row could be the claim that resolves one — and never
+under a missing ledger, where the first live pass baselines every
+fresh reply, and a partial outbox read degrades the source leaving
+`unclaimed` a proven floor; source state is the read's own — `missing`
+a verified-absent ledger, `degraded` a tail-truncated read or one that
 skipped damaged ledger rows (both leave pending a stated lower bound),
 `unavailable` an unreadable store — never an empty backlog passed off
 as fact; deep links `phm imessage replies`,
