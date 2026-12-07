@@ -620,8 +620,10 @@ even after a heartbeat without a new sample. A
 and pull again. A flag value outside its documented range — `--usage` above
 1000 permille or `--slots` above 64 on `join` or `beat` — is refused as usage
 (exit 2, `bad-usage` or `bad-slots`) naming the flag and its range, before the
-beat or join is recorded. A flag value of the wrong shape is refused the same
-way, naming the flag: ids that cannot name a node, owner, job or pack are
+beat or join is recorded; a `--slots` or `--usage` value of the wrong shape
+gets the same code and range message, since the stated bound is the whole
+contract a first error must teach. A flag value of the wrong shape is refused
+the same way, naming the flag: ids that cannot name a node, owner, job or pack are
 `bad-node`, `bad-owner`, `bad-job` or `bad-pack`; cap lists with an invalid cap
 are `bad-caps` or `bad-requires`; a comma list carrying an empty entry — a
 stray, leading, trailing or doubled comma — is refused the same way on every
