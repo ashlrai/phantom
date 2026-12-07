@@ -1472,3 +1472,22 @@ receipt.
 When a log contains explicit checkout proofs, every source-binding receipt
 and every echoed `git log -1 --format=%H` command must confirm the analyzed
 head.
+
+Runs of workflows that automate releases and operations rather than check the
+ref's code (`release-please`, `release-prep`, `auto-tag`, `release-train`,
+`full-suite-fixforward`, `ecosystem-stats`, `attest-ci-build`,
+`publish-canonical-npm`, `preflight-fixer` and `finalize-github-release`,
+matched by workflow file basename) are not master check evidence.
+
+`publish-canonical-npm` and `attest-ci-build` pin
+`ref: github.sha`, but their verdict is the pipeline's (admission,
+attestation), not a check of the ref's code.
+
+`finalize-github-release` is the
+dispatch-only member: both jobs gate on `refs/heads/master`, so its runs
+reach the head-SHA-plus-branch query only when someone dispatches it on the
+current tip, but its steps print release-finalization evidence no parser
+owns — the release-train KILL stop, the pinned npm-cli integrity check,
+canonical-npm admission resolution, signed draft-asset provenance and the
+protected PATCH — so a failed dispatch could only mark masterKnown false,
+never group.

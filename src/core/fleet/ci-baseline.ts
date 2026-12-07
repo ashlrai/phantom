@@ -44,6 +44,7 @@ const INCOMPLETE_CONCLUSIONS = new Set(['cancelled', 'timed_out', 'action_requir
 // still counts, so an unrecognized automation workflow fails toward
 // unknown, the safe direction.
 const NON_CHECK_MASTER_WORKFLOWS = new Set([
+  'finalize-github-release.yml',
   'release-please.yml',
   'release-prep.yml',
   'auto-tag.yml',
