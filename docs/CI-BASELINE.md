@@ -1538,3 +1538,25 @@ Their PR numbers remain visible in the group.
 This covers jobs reported
 as `cancelled`, `timed_out`, `action_required`, `startup_failure` or `stale`,
 as well as jobs with a null or unrecognized conclusion.
+
+Mixed bash, `uses:` actions,
+non-whitelisted scripts and ambiguous multi-script steps stay
+unattributed, and a `not ok`, vitest `FAIL` or tsc diagnostic line in
+the step's own output means the companion runner owns the failure --
+the gate group is suppressed (ci-os-typecheck shells out to the
+no-emit check, whose diagnostics already group per file under
+`(typecheck)`).
+
+Each gate's inputs are the script, its import
+closure and `.github/workflows/ci.yml` (the step definition) --
+ci-os-typecheck adds `package.json` and the `PROJECTS` producers
+(`ci-fast-inputs` delegating to `ci-dep-graph`'s `affectedProjects`) --
+with no vitest harness ambient set; like the other non-test
+identities these groups classify `shared-baseline`, `pr-caused` or
+`unknown` -- never `probable-flake`.
+
+Scripts whose pure steps only
+appear in jobs the analyzer's evidence never sees (schedule- and
+dispatch-only macOS/Windows lanes, release pipelines,
+merge-group-only attribution, and the `ci-os-gate` aggregators whose
+unpinned checkouts leave their logs unverifiable) are not listed.

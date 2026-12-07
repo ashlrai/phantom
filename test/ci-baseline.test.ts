@@ -2843,6 +2843,38 @@ describe('CI baseline evidence', () => {
     ].join('\n');
     expect(parseBaselineFailures(leaky)[0]?.excerpt).not.toContain(secret);
   });
+  it('parses OS-lane classifier step failures', () => {
+    const failures = parseBaselineFailures(fixture('script-os'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual([
+      '.github/scripts/ci-os-paths.mjs > (os-paths)',
+      '.github/scripts/ci-os-typecheck.mjs > (os-typecheck)',
+    ]);
+    expect(failures[0]).toMatchObject({ file: '.github/scripts/ci-os-paths.mjs', names: '(os-paths)' });
+    expect(failures[0]?.excerpt).toContain('checkout does not match head');
+    expect(failures[1]).toMatchObject({ file: '.github/scripts/ci-os-typecheck.mjs', names: '(os-typecheck)' });
+    expect(failures[1]?.excerpt).toContain('unknown typecheck project set');
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('script-os').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+  });
+  it('suppresses the os-typecheck gate group when the step owns tsc diagnostics', () => {
+    // ci-os-typecheck shells out to the no-emit check: a real typecheck
+    // failure prints tsc diagnostics that already group per file under
+    // (typecheck), so the step marker must not also emit (os-typecheck).
+    const step = [
+      '##[group]Run node .github/scripts/ci-os-typecheck.mjs',
+      'node .github/scripts/ci-os-typecheck.mjs',
+      'shell: /usr/bin/bash -e {0}',
+      'env:',
+      '  PROJECTS: both',
+      '##[endgroup]',
+      'src/core/foo.ts(41,9): error TS2322: Type \'string\' is not assignable to type \'number\'.',
+      '##[error]Process completed with exit code 1.',
+    ].join('\n');
+    expect(parseBaselineFailures(step, 'owner/repo').map(f => f.testId)).toEqual(['src/core/foo.ts > (typecheck)']);
+  });
+
+
   it('attributes ci-fast-select script crashes its companion test does not own', () => {
     // The fast-gate "Select affected tests" step pairs the script with its
     // node --test companion: a passing companion leaves the script's own
@@ -2948,6 +2980,59 @@ describe('CI baseline evidence', () => {
     const singleton = await analyzeCiBaseline('owner/repo', github({ script: true, count: 1, pass: true, contents }).gh);
     for (const group of singleton.groups.slice(0, 3)) expect(group).toMatchObject({ classification: 'unknown', action: 'unknown' });
   });
+  it('groups OS-lane classifier failures and attributes workflow and producer inputs', async () => {
+    const contents = {
+      '.github/scripts/ci-os-paths.mjs': "import { changedPaths } from './ci-changed-paths.mjs';",
+      '.github/scripts/ci-changed-paths.mjs': "import { execFileSync } from 'node:child_process';",
+      '.github/scripts/ci-os-typecheck.mjs': "import { spawnSync } from 'node:child_process';\nimport { fileURLToPath } from 'node:url';",
+    };
+    const report = await analyzeCiBaseline('owner/repo', github({ osLane: true, contents }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.groups.map(g => g.testId)).toEqual([
+      '.github/scripts/ci-os-paths.mjs > (os-paths)',
+      '.github/scripts/ci-os-typecheck.mjs > (os-typecheck)',
+    ]);
+    for (const group of report.groups) {
+      expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [1, 2] });
+      expect(group.brief).toContain(group.testId);
+    }
+    // The workflow step/env wiring, each script itself, the os-paths import
+    // closure and the os-typecheck PROJECTS producers are inputs.
+    for (const [touched, id] of [
+      ['.github/workflows/ci.yml', '.github/scripts/ci-os-paths.mjs > (os-paths)'],
+      ['.github/scripts/ci-os-paths.mjs', '.github/scripts/ci-os-paths.mjs > (os-paths)'],
+      ['.github/scripts/ci-changed-paths.mjs', '.github/scripts/ci-os-paths.mjs > (os-paths)'],
+      ['.github/workflows/ci.yml', '.github/scripts/ci-os-typecheck.mjs > (os-typecheck)'],
+      ['package.json', '.github/scripts/ci-os-typecheck.mjs > (os-typecheck)'],
+      ['.github/scripts/ci-fast-inputs.mjs', '.github/scripts/ci-os-typecheck.mjs > (os-typecheck)'],
+      ['.github/scripts/ci-dep-graph.mjs', '.github/scripts/ci-os-typecheck.mjs > (os-typecheck)'],
+    ] as const) {
+      const caused = await analyzeCiBaseline('owner/repo', github({ osLane: true, touched, contents }).gh);
+      const byId = new Map(caused.groups.map(g => [g.testId, g.action]));
+      expect(byId.get(id), touched).toBe('pr-caused');
+    }
+    // Each gate's inputs stay scoped to its own group.
+    const cross = await analyzeCiBaseline('owner/repo', github({ osLane: true, touched: '.github/scripts/ci-changed-paths.mjs', contents }).gh);
+    const crossById = new Map(cross.groups.map(g => [g.testId, g.action]));
+    expect(crossById.get('.github/scripts/ci-os-typecheck.mjs > (os-typecheck)')).toBe('queue-master-fix');
+    const reverse = await analyzeCiBaseline('owner/repo', github({ osLane: true, touched: '.github/scripts/ci-dep-graph.mjs', contents }).gh);
+    const reverseById = new Map(reverse.groups.map(g => [g.testId, g.action]));
+    expect(reverseById.get('.github/scripts/ci-os-paths.mjs > (os-paths)')).toBe('queue-master-fix');
+    // The vitest harness ambient set cannot reach these gates, and unrelated
+    // changes share the baseline.
+    for (const touched of ['tsconfig.json', 'vitest.config.ts', 'src/core/status.ts', 'docs/README.md']) {
+      const shared = await analyzeCiBaseline('owner/repo', github({ osLane: true, touched, contents }).gh);
+      for (const group of shared.groups) expect(group.classification, `${touched} -> ${group.testId}`).toBe('shared-baseline');
+    }
+    // Without the gate scripts' contents their dependency closures cannot be
+    // proved, so both groups stay unknown rather than guessing at inputs.
+    const partial = await analyzeCiBaseline('owner/repo', github({ osLane: true, contents: {} }).gh);
+    for (const group of partial.groups) expect(group.classification, group.testId).toBe('unknown');
+    // A singleton unaffected failure can never prove a master pass.
+    const singleton = await analyzeCiBaseline('owner/repo', github({ osLane: true, count: 1, pass: true, contents }).gh);
+    for (const group of singleton.groups) expect(group).toMatchObject({ classification: 'unknown', action: 'unknown' });
+  });
+
   it('groups ci-fast-select crashes and attributes workflow, script and import inputs', async () => {
     const contents = {
       '.github/scripts/ci-fast-select.mjs': "import { execFileSync } from 'node:child_process';\nimport { appendFileSync, readFileSync, writeFileSync } from 'node:fs';\nimport { changedPaths } from './ci-changed-paths.mjs';\nimport { DOCS_ONLY_PATH_PATTERNS } from './ci-site-lane.mjs';\nimport { REAL_IO_TEST_FILES } from '../../test/config/realio-lane-membership.mjs';\nimport { SERIAL_CPU_TEST_FILES } from '../../test/config/serial-cpu-lane-membership.mjs';",
