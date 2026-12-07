@@ -172,7 +172,7 @@ describe('AUTHORITY-TRAIN-1', () => {
     const deferred = recordDeployDeferral({ grantId: null, candidateDigest: 'd'.repeat(64), grantDigest: digest });
     expect(deferred.ok).toBe(true);
     expect((await readLedger({ kinds: ['grant:paused'] })).entries).toHaveLength(0);
-    expect((await readLedger({ kinds: ['note'] })).entries.some((entry) => entry.data.topic === 'authority-deploy-deferred')).toBe(true);
+    expect((await readLedger({ kinds: ['note'] })).entries.some((entry) => 'topic' in entry.data && entry.data.topic === 'authority-deploy-deferred')).toBe(true);
     expect(readFileSync(killSwitchPath()).equals(before)).toBe(true);
   });
 

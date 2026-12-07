@@ -774,6 +774,9 @@ export const REAL_IO_TEST_FILES = [
   'test/engines-judges-310b.test.ts', // execs the grok-cli launcher (fake pinned binary in a seat fixture) exactly as the fleet would, to inspect env scrubbing
   'test/fleet-live-api-310b.test.ts', // real web server bind for /api/verse/fleet/live
   'test/fleet-live-api-drop-jobs.test.ts', // real web server bind for /api/verse/fleet/live/drop-jobs
+  'test/drop-job-contract-original-7572-842s.test.ts', // real drop writes plus an isolated node process
+  'test/install-release-posix.test.ts', // real shell installer against a temp prefix
+  'test/install-release-windows.test.ts', // real PowerShell installer against a temp prefix
   'test/overnight-api-310b.test.ts', // real web server bind for /api/verse/overnight
   'test/w1.post-merge-halt.test.ts', // real git in h1 fixture repos for the post-merge halt
   // Added at the 3.10 protected-infra pass (R3e): two the guard flagged, one it cannot see.

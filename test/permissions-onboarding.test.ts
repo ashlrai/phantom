@@ -69,7 +69,7 @@ describe('full permissions guide', () => {
     expect(deps.authority).not.toHaveBeenCalled();
     if (flag === '--json') {
       expect(deps.out).toHaveBeenCalledTimes(1);
-      expect(JSON.parse(deps.out.mock.calls[0]![0])).toMatchObject({ schema: 'phantom.permissions-onboarding.v1', scope: 'cli-probe', agents: { status: 'unknown' } });
+      expect(JSON.parse(String(vi.mocked(deps.out).mock.calls[0]![0]))).toMatchObject({ schema: 'phantom.permissions-onboarding.v1', scope: 'cli-probe', agents: { status: 'unknown' } });
     }
   });
   it('rejects bulk approval and unrecognized flags before even probing', async () => {
@@ -81,7 +81,7 @@ describe('full permissions guide', () => {
   it('offers only unresolved grants and opens nothing when declined', async () => {
     const { deps } = harness();
     await runPermissionsOnboarding(['--full-permissions'], deps);
-    expect(deps.confirm.mock.calls.flat().join('\n')).not.toContain('Open Accessibility');
+    expect(vi.mocked(deps.confirm).mock.calls.flat().join('\n')).not.toContain('Open Accessibility');
     expect(deps.openSettings).not.toHaveBeenCalled();
     expect(deps.authority).not.toHaveBeenCalled();
     expect(deps.request).not.toHaveBeenCalled();
@@ -151,7 +151,7 @@ describe('full permissions guide', () => {
   it('preserves unknown evidence after failed probes instead of attempting recovery actions', async () => {
     const { deps } = harness({ probe: vi.fn(async () => { throw new Error('unavailable'); }), plan: vi.fn(async () => { throw new Error('unavailable'); }) });
     await runPermissionsOnboarding(['--full-permissions', '--json'], deps);
-    const report = JSON.parse(deps.out.mock.calls[0]![0]);
+    const report = JSON.parse(String(vi.mocked(deps.out).mock.calls[0]![0]));
     expect(report.authority).toBeNull();
     expect(report.permissions.every((row: { status: string }) => row.status === 'unknown')).toBe(true);
     expect(deps.authority).not.toHaveBeenCalled();

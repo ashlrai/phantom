@@ -104,7 +104,7 @@ describe('personal Codex resets', () => {
       readCodex: async () => ({ fetchedAt: iso(NOW), pctUsed: null, resetAt: null, resetBank: null, resetBankUnknownReason: reason }) });
     const { sidecar } = await runResourceLiveTick({ runsDir, sources: {
       'codex-personal-5h': sources['codex-personal-5h'],
-    }, nowMs: NOW });
+    } as ResourceLiveSources, nowMs: NOW });
     expect(sidecar.burn_down.banked_resets).toMatchObject({ count: null, grants: null, unknown_reason: reason });
   });
 
