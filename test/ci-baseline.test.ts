@@ -213,6 +213,22 @@ describe('CI baseline evidence', () => {
     const cancelled = await analyzeCiBaseline('owner/repo', github({ count: 1, masterJobConclusion: 'cancelled' }).gh);
     expect(cancelled.groups[0]?.action).toBe('unknown');
   });
+  it('queues a master fix when a failing master job corroborates one unaffected PR', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({ count: 1 }).gh);
+    expect(report.groups[0]).toMatchObject({
+      classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', unaffectedPrs: [1],
+    });
+    expect(report.updates).toEqual([expect.objectContaining({ pr: 1, ready: false })]);
+
+    const touched = await analyzeCiBaseline('owner/repo', github({ count: 1, touched: 'test/example.test.ts' }).gh);
+    expect(touched.groups[0]).toMatchObject({ classification: 'pr-caused', action: 'pr-caused' });
+
+    for (const masterJobConclusion of ['success', 'cancelled', 'neutral']) {
+      const unconfirmed = await analyzeCiBaseline('owner/repo', github({ count: 1, masterJobConclusion }).gh);
+      expect(unconfirmed.groups[0]).toMatchObject({ classification: 'unknown', action: 'unknown' });
+    }
+  });
+
   it('corroborates an unaffected singleton with a failed job on current master', async () => {
     const report = await analyzeCiBaseline('owner/repo', github({
       count: 1, runConclusion: 'failure', masterRunConclusion: 'timed_out',

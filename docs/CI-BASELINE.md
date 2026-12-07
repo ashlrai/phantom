@@ -1426,3 +1426,6 @@ or todo cases.
 Successful and neutral jobs may print failure
 text from expected failures or recovered attempts, so their text cannot
 establish a master failure or override a recorded master pass.
+
+The branch
+update still requires evidence that the master fix landed.
