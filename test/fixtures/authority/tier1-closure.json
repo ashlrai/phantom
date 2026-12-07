@@ -821,6 +821,7 @@
     "src/core/comms/owner-channel.ts",
     "src/core/comms/owner-live-transport.ts",
     "src/core/comms/owner-pair-pending.ts",
+    "src/core/comms/owner-reply-ledger.ts",
     "src/core/comms/owner-thread-archive.ts",
     "src/core/comms/owner-thread-history-mcp.ts",
     "src/core/comms/owner-thread-view.ts",

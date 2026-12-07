@@ -341,6 +341,24 @@ replies whose channel fanout is not fully delivered — the delivery side of the
 same mark, which counts a reply answered even when every channel refused it
 (each `owner-delivery` item names the unconfirmed destinations as failed,
 pending or unknown and deep-links the resend that retries only them),
+PLAN-LOG reply sends the owner-reply ledger still records `pending` —
+`<runsDir>/leader/owner-reply.json`, the per-entry send state `phm owner
+reply` and the owner-live tick's plan-reply leg write under the
+`plan-<16 hex>` reply ids derived from each PLAN-LOG heading. The send
+marks `pending` before `transport.deliver` and only a `refused` verdict
+deletes the key, so a crash or thrown deliver between the writes leaves
+`pending` forever — every later pass answers "Previous send is
+unconfirmed; not sending twice." and the iMessage may or may not have
+reached Mason. Each pending key lists once as a warn
+`owner-reply-unconfirmed` naming the reply through the same bounded
+plan-log read the sender uses — a scrubbed snippet and entry time when
+the read still holds it, an honest unresolved note when it does not; the
+ledger keeps no timestamps, so `since` stays null and `expiresAt` is
+always null. Deep links `phm owner reply --dry-run --json` (the current
+entry and the blocked verdict) and `phm fleet owner-live --json` (the
+hourly leg's report); a verified-absent ledger is `missing` and a file
+that cannot be read, parsed or validated `unavailable` — never an empty
+ledger passed off as fact,
 a live iMessage owner-pairing wait — the one pairing text `phm owner pair
 imessage` or the owner-live self-tick sent to the owner's own handles still
 inside its YES window (`readOwnerPairPending`, the same

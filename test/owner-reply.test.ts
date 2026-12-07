@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cmdOwnerReply } from '../src/cli/owner-reply.js';
 import { cmdFleetOwnerLive } from '../src/cli/fleet-owner-live.js';
+import { readOwnerReplyLedger } from '../src/core/comms/owner-reply-ledger.js';
 import type { OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
 import { loadOwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 const roots: string[] = [];
@@ -49,4 +50,16 @@ it('uses the entry heading rather than the text and holds an uncertain send', as
 it('refuses ambiguous owner bindings', () => {
   const f = fixture(); writeFileSync(join(f.options.runsDir, 'agent-network.toml'), '[mason]\nidentities = [{ channel = "imessage", id = "owner-one" }, { channel = "imessage", id = "owner-two" }]\n');
   expect(loadOwnerThreadSettings(f.options.runsDir).owners.imessage).toBeUndefined();
+});
+it('reads the ledger pending-work states the unified inbox projects', () => {
+  const f = fixture(); const dir = join(f.options.runsDir, 'leader');
+  expect(readOwnerReplyLedger(f.options.runsDir)).toEqual({ status: 'missing' });
+  writeFileSync(join(dir, 'owner-reply.json'), JSON.stringify({ 'plan-0123456789abcdef': 'sent', 'plan-ffffffffffffffff': 'pending' }));
+  expect(readOwnerReplyLedger(f.options.runsDir)).toEqual({ status: 'ok', pending: ['plan-ffffffffffffffff'] });
+  writeFileSync(join(dir, 'owner-reply.json'), '{}');
+  expect(readOwnerReplyLedger(f.options.runsDir)).toEqual({ status: 'ok', pending: [] });
+  for (const text of ['not json', JSON.stringify({ 'plan-0123456789abcdef': 'maybe' }), JSON.stringify(['plan-0123456789abcdef'])]) {
+    writeFileSync(join(dir, 'owner-reply.json'), text);
+    expect(readOwnerReplyLedger(f.options.runsDir)).toEqual({ status: 'unavailable' });
+  }
 });
