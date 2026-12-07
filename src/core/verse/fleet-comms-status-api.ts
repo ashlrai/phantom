@@ -222,6 +222,7 @@ export function createFleetCommsStatusApi(deps: FleetCommsStatusApiDeps = {}): A
       sample: { channelId: string; threadTs: string; at: string }[];
       journalProjectionOmitted?: true;
       journalSkipped?: number;
+      /** Damaged send-store rows skipped by the replies read (`SlackBridgeStatus.replies.sendsSkipped`), nonzero only. */
       sendsSkipped?: number;
     } | null = null;
     let slackRepliesSource: 'healthy' | 'degraded' = 'healthy';

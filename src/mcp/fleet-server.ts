@@ -335,6 +335,56 @@ const readFleetTailnetPeers = (read: () => Promise<unknown> = async () => readTa
 const readFleetPoolReach = (read: () => Promise<unknown> = async () => readPoolReach(defaultPoolReachDeps()), timeoutMs?: number) =>
   readBounded(read, 'pool-reach', timeoutMs);
 
+/** Slack reply binding: the `replies` section of the offline bridge status plus its `at`. */
+async function readSlackRepliesEvidence() {
+  const status = buildSlackBridgeStatus();
+  const { state, answered, unanswered, oldestUnansweredAt, uncertainSends, unverified, uncertainRequests, rejected, futureDated, unansweredSample, busFailed, busFailedSample, sendsSkipped } = status.replies;
+  return { asOf: status.at, state, answered, unanswered, oldestUnansweredAt, uncertainSends, unverified, uncertainRequests, rejected, futureDated, unansweredSample, busFailed, busFailedSample,
+    ...(status.journal.projectionOmitted === true ? { journalProjectionOmitted: true } : {}),
+    ...(sendsSkipped !== undefined ? { sendsSkipped } : {}) };
+}
+
+/** Bounded Slack-replies read. A throw or timeout is reported as status
+ * 'unknown' with a short code — never an invented answered/unanswered count. */
+async function readFleetSlackReplies(
+  read: () => Promise<unknown> = readSlackRepliesEvidence,
+  timeoutMs = SLACK_REPLIES_TIMEOUT_MS,
+): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      read(),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
+      }),
+    ]);
+  } catch (error) {
+    return { status: 'unknown', reason: error instanceof Error && error.message === 'timeout' ? 'slack-replies-timeout' : 'slack-replies-unavailable' };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/** Read the desktop claim-notice evidence without exposing reader failures. */
+async function readFleetClaimNotices(
+  read: () => Promise<unknown> = () => readClaimNoticeView(),
+): Promise<unknown> {
+  const timeout = Symbol('claim-notices-timeout');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      read(),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(timeout), 5_000);
+      }),
+    ]);
+  } catch (error) {
+    return { status: 'unknown', reason: error === timeout ? 'claim-notices-timeout' : 'claim-notices-unavailable' };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 export interface FleetReaders {
   stagingScanner?: StagingScanner;
   stagingInventory?: (input: FleetStagingInventoryArgs) => Promise<unknown>;
