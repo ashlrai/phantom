@@ -93,6 +93,15 @@ describe('fleet coordination returns filters', () => {
     const bothSenders = await returnsRead(['--from', 'agent-a', '--exclude-from', 'agent-a']);
     expect(bothSenders.json.returns).toEqual([]);
     expect(bothSenders.json.coverage.matched).toBe(0);
+    // --exclude-from is the inverted twin: agent-a's receipts drop.
+    const notA = await returnsRead(['--exclude-from', 'agent-a']);
+    expect(notA.json.returns.map((r: any) => r.claimId)).toEqual(['c2']);
+    expect(notA.json.coverage.matched).toBe(1);
+
+    // Include-then-exclude: a sender both named and excluded matches nothing.
+    const excluded = await returnsRead(['--from', 'agent-a', '--exclude-from', 'agent-a']);
+    expect(excluded.json.returns).toEqual([]);
+    expect(excluded.json.coverage.matched).toBe(0);
 
     // [since, before) on the receipt's at stamp: c2 sits exactly on since,
     // c3 exactly on before and stays out.

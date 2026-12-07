@@ -73,6 +73,9 @@ export interface CoordinationReturnsFilters {
   /** Exact sender label; the ledger's agent labels are coordination names, never resolved through the bus registry. */
   from?: string;
   /** Exact sender label whose receipts drop out — the same exact-label exclusion every sibling ledger read's sender filter applies; every receipt carries a sender, so the exclusion can always prove its match. */
+  /** Exact sender label dropped — the inverted twin of `from`, composing
+   * after it under the same include-then-exclude order every bus read's
+   * sender filter pair applies. */
   excludeFrom?: string;
   /** Inclusive lower bound on the receipt's `at` stamp, epoch ms. */
   since?: number;
@@ -156,6 +159,8 @@ const fold = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ');
  * inbox projection applies: the [since, before) window on `at`, exact
  * structured matches on claim/repo/result/from, the sender exclusion on the
  * same `from` label, and the needle as a
+ * structured matches on claim/repo/result/from plus the inverted
+ * `excludeFrom` sender drop, and the needle as a
  * case-insensitive substring over the row's repo, verdict, evidence kind and
  * evidence text (the same fields the row displays; ids stay structured).
  */
