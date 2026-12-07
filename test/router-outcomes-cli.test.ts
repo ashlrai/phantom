@@ -40,6 +40,7 @@ function outcome(job_id: string, over: Partial<RouterOutcome> = {}): RouterOutco
     usage_source: null, usage_missing: null,
     ttm_s: null, queue_wait_s: null, ci_wall_s: null, publish_wait_s: null, empty: null, diff_files: null, diff_lines: null,
     exit_code: null, failure_class: null, empty_class: null, empty_tag: null,
+    dupcheck_action: null, dupcheck_confidence: null, dupcheck_tag: null,
     task_outcome: null, lane_hint_blocked_by: null,
     skipped: null, skip_reason: null, skip_code: null,
     deferred: null, defer_reason: null, defer_repeat_of: null,
@@ -71,6 +72,7 @@ function read(over: Partial<RouterOutcomeRead> = {}): RouterOutcomeRead {
     spend_state: 'missing', spend_truncated: false,
     market_state: 'missing', market_truncated: false,
     empty_tag_state: 'missing', empty_tag_truncated: false,
+    dupcheck_state: 'missing', dupcheck_truncated: false,
     merge_events_state: 'missing', merge_events_truncated: false,
     revert_ledger_state: 'missing',
     authority_state: 'missing',
@@ -188,7 +190,7 @@ describe('phm router outcomes', () => {
       malformed_rows: 3, unattached_rows: 1, ambiguous_urls: 2, session_rows: 4,
     }), 100);
     const lines = routerOutcomeLines(report);
-    expect(lines[0]).toBe('router outcomes state=read eval=missing spend=missing market=missing empty_tags=missing merge_events=missing revert_ledger=missing authority=missing reward=missing launch_cost=missing cross_review=missing review_signal=missing job_cost=missing jobs=2 shown=2 truncated=false malformed=3 unattached=1 ambiguous_urls=2 session_rows=4');
+    expect(lines[0]).toBe('router outcomes state=read eval=missing spend=missing market=missing empty_tags=missing dupcheck=missing merge_events=missing revert_ledger=missing authority=missing reward=missing launch_cost=missing cross_review=missing review_signal=missing job_cost=missing jobs=2 shown=2 truncated=false malformed=3 unattached=1 ambiguous_urls=2 session_rows=4');
     expect(lines[1]).toBe(`ledger ${report.path}`);
     // One lane cell (A's recorded 'alpha') renders between the model and tier rows.
     expect(lines[3]).toBe('lane=alpha jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=unknown wall_s_mean=unknown empty=unknown');
@@ -222,7 +224,7 @@ describe('phm router outcomes', () => {
     // One handoff cell (A's recorded rate-limit advisory) renders after the covers cells and before the outcome rows.
     expect(lines[19]).toBe('handoff_trigger=rate-limit handoff_lane=codex-personal handoff_target=unknown jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=unknown wall_s_mean=unknown empty=unknown landed=0 diverged=0');
     expect(lines[20]).toContain('B lane=unknown model=unknown tier=unknown work_class=docs repo=unknown lane_hint=unknown lane_override=unknown claimed=false sublane=unknown ab=unknown arm=unknown merged=true reverted=unknown');
-    expect(lines[20]).toContain('task_outcome=unknown skipped=unknown skip_reason=unknown skip_code=unknown deferred=unknown defer_reason=unknown defer_repeat_of=unknown noop=unknown noop_reason=unknown noop_repeat_of=unknown lane_hint_blocked_by=unknown market_lane=unknown market_preferred=unknown market_override=unknown market_reasons=unknown market_rejected=unknown market_view=unknown handoff_trigger=unknown handoff_lane=unknown handoff_target=unknown provider_wall_trigger=unknown provider_wall_pattern=unknown provider_wall_lane=unknown pool_kind=unknown pool_mem_free_pct=unknown pool_swap_gb=unknown node_outcome=unknown node_id=unknown node_pack=unknown session_pool_outcome=unknown session_pool_id=unknown recovery_parent=unknown recovery_reason=unknown spawned_recovery=unknown spawned_recovery_child=unknown launch_cost_status=unknown launch_peak_processes=unknown launch_mean_cpu_pct=unknown launch_peak_cpu_pct=unknown merge_queue=unknown');
+    expect(lines[20]).toContain('task_outcome=unknown skipped=unknown skip_reason=unknown skip_code=unknown deferred=unknown defer_reason=unknown defer_repeat_of=unknown noop=unknown noop_reason=unknown noop_repeat_of=unknown lane_hint_blocked_by=unknown market_lane=unknown market_preferred=unknown market_override=unknown market_reasons=unknown market_rejected=unknown market_view=unknown handoff_trigger=unknown handoff_lane=unknown handoff_target=unknown provider_wall_trigger=unknown provider_wall_pattern=unknown provider_wall_lane=unknown pool_kind=unknown pool_mem_free_pct=unknown pool_swap_gb=unknown node_outcome=unknown node_id=unknown node_pack=unknown session_pool_outcome=unknown session_pool_id=unknown recovery_parent=unknown recovery_reason=unknown spawned_recovery=unknown spawned_recovery_child=unknown launch_cost_status=unknown launch_peak_processes=unknown launch_mean_cpu_pct=unknown launch_peak_cpu_pct=unknown dupcheck_action=unknown dupcheck_confidence=unknown dupcheck_tag=unknown merge_queue=unknown');
     expect(lines[21]).toContain('work_class=unknown repo=ashlrai/phantom lane_hint=unknown');
     expect(lines[21]).toContain('lane_hint_blocked_by=[quota_exhausted,saturated] market_lane=beta market_preferred=alpha market_override=resource_fit market_reasons=[no_runnable_lane,global_admission] market_rejected=[alpha:quota_exhausted+held;beta]');
     expect(lines[21]).toContain('handoff_trigger=rate-limit handoff_lane=codex-personal handoff_target=unknown');

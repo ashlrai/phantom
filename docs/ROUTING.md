@@ -3148,6 +3148,43 @@ recorded `unknown` tag stays distinct from missing evidence.
 The daemon waits for a finish on or after the job's latest recorded launch
 or batch claim before reading its log or recording a duplicate-check outcome.
 When timestamps match, ledger order decides which receipt came first.
+`dupcheck_action`/`dupcheck_confidence`/`dupcheck_tag` join the same
+bound of `metrics/dupcheck.jsonl` — the `queue.dupcheck-event.v1`
+rows the pre-launch duplicate screen records before the dispatcher
+claims a row (`phm queue dupcheck --gate`,
+src/core/queue/dupcheck-gate.ts): the standing skip/warn/launch
+decision with its recorded confidence, and the post-hoc
+`action:"outcome"` confirmations (`already_done` today) the daemon
+appends when a warned or launched job finishes empty. The newest
+recognized decision row stands — a skip later superseded by a warn
+or launch reads as that later verdict, matching the gate's own
+relaunch accounting — and the outcome tag folds independently, so a
+warn decision and an already_done confirmation stand together.
+Decision actions are the gate's closed skip/warn/launch vocabulary;
+confidence joins only in its closed high/medium/low/none vocabulary
+(an unrecognized or absent value leaves `dupcheck_confidence` null
+while the action still stands); outcome tags join as bounded
+lowercase identifiers. Rows stamped after the report's start time
+are excluded; rows without a parseable timestamp keep ledger order
+behind dated evidence, ties resolving to the later append. Only
+rows with the exact schema and a bounded job id count — malformed
+rows, other schemas and unrecognized actions are skipped, never
+guessed — and rows naming jobs outside the jobs window never create
+outcomes. The jobs-ledger `dupcheck_skip` receipt deliberately
+never joins: its paired `skipped_empty` row already carries the
+decline through `skipped`/`skip_reason`/`skip_code`. The read
+degrades independently like the tags and market joins: the report's
+`dupcheck_state` mirrors the jobs `state` vocabulary and
+`dupcheck_truncated` marks a cut dupcheck tail, in which case joined
+evidence covers only the newest bytes; anything but `read` leaves
+every `dupcheck_*` field `null` — unknown, never a guessed gate
+verdict. The weight fold tallies the standing decision words and
+outcome tags per (work_class, lane) evidence group as
+`dupcheck_known`/`dupcheck_actions`/`dupcheck_tags` — advisory
+context, never the weight — and the unknown cohort's
+`unknown_dupcheck_actions`/`unknown_dupcheck_tags` diagnostics name
+which unresolved jobs carry a recorded gate verdict, null under the
+same coverage rule.
 `merge_queue` is the merge queue's recorded per-PR history for the
 job's standing pull request — the `metrics/merge-events.jsonl`
 observations the host merge observer and `phm fleet merge-retry`

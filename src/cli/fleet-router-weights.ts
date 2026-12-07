@@ -162,6 +162,13 @@ function evidenceSuffix(e: RouterWeightEvidence): string {
     host.push(`pressured:${e.pool_pressured}`);
     parts.push(`pool_host=${host.join(',')}`);
   }
+  if (e.dupcheck_known > 0) {
+    parts.push(`dupcheck=${e.dupcheck_known}` +
+      (e.dupcheck_actions !== null && e.dupcheck_actions.length > 0
+        ? `(${e.dupcheck_actions.map(r => `${r.action}:${r.jobs}`).join(',')})` : '') +
+      (e.dupcheck_tags !== null && e.dupcheck_tags.length > 0
+        ? `[${e.dupcheck_tags.map(r => `${r.tag}:${r.jobs}`).join(',')}]` : ''));
+  }
   if (e.node_outcomes_known > 0) {
     parts.push(`node=${e.node_outcomes_known}` +
       (e.node_verdicts !== null && e.node_verdicts.length > 0
@@ -352,7 +359,7 @@ function replayCoverageLines(read: WeightReplayJournalRead): string[] {
 }
 
 function proposalLines(report: RouterWeightProposalReport): string[] {
-  const header = `router weight proposals status=${report.status} ledger=${report.ledger.state} eval=${report.eval_state} spend=${report.spend_state} market=${report.market_state} empty_tags=${report.empty_tag_state} merge_events=${report.merge_events_state} reward=${report.reward_state} launch_cost=${report.launch_cost_state} cross_review=${report.cross_review_state} review_signal=${report.review_signal_state} job_cost=${report.job_cost_state} controller_quality=${report.controller_quality_state} community_seats=${report.community_seats_state} truncated=${report.truncated} as_of=${report.as_of} ` +
+  const header = `router weight proposals status=${report.status} ledger=${report.ledger.state} eval=${report.eval_state} spend=${report.spend_state} market=${report.market_state} empty_tags=${report.empty_tag_state} dupcheck=${report.dupcheck_state} merge_events=${report.merge_events_state} reward=${report.reward_state} launch_cost=${report.launch_cost_state} cross_review=${report.cross_review_state} review_signal=${report.review_signal_state} job_cost=${report.job_cost_state} controller_quality=${report.controller_quality_state} community_seats=${report.community_seats_state} truncated=${report.truncated} as_of=${report.as_of} ` +
     'advisory-only: not applied to routing or weights.json';
   if (report.status === 'unavailable') {
     return [header, `unavailable: ledger state=${report.ledger.state}; no proposals were computed`, `ledger ${report.ledger.path}`, ...communitySeatLines(report)];
@@ -381,6 +388,12 @@ function proposalLines(report: RouterWeightProposalReport): string[] {
         : '') +
       (report.unknown_empty_tags !== null && report.unknown_empty_tags.length > 0
         ? ` empty_tags=${report.unknown_empty_tags.map(c => `${c.tag}:${c.jobs}`).join(',')}`
+        : '') +
+      (report.unknown_dupcheck_actions !== null && report.unknown_dupcheck_actions.length > 0
+        ? ` dupcheck=${report.unknown_dupcheck_actions.map(c => `${c.action}:${c.jobs}`).join(',')}`
+        : '') +
+      (report.unknown_dupcheck_tags !== null && report.unknown_dupcheck_tags.length > 0
+        ? ` dupcheck_tags=${report.unknown_dupcheck_tags.map(c => `${c.tag}:${c.jobs}`).join(',')}`
         : '') +
       (report.unknown_market_reasons !== null && report.unknown_market_reasons.length > 0
         ? ` market_reasons=${report.unknown_market_reasons.map(c => `${c.reason}:${c.jobs}`).join(',')}`
@@ -522,6 +535,11 @@ function proposalLines(report: RouterWeightProposalReport): string[] {
       ? [`empty-tag coverage: empty-tags.jsonl ${report.empty_tag_state}; no empty finish causes joined`]
       : report.empty_tag_truncated
         ? ['empty-tag coverage: retained tail only; empty_tag joins cover the newest bytes']
+        : []),
+    ...(report.dupcheck_state !== 'read'
+      ? [`dupcheck coverage: dupcheck.jsonl ${report.dupcheck_state}; no gate evidence joined`]
+      : report.dupcheck_truncated
+        ? ['dupcheck coverage: retained tail only; dupcheck_* joins cover the newest bytes']
         : []),
     ...(report.merge_events_state !== 'read'
       ? [`merge-event coverage: merge-events.jsonl ${report.merge_events_state}; no merge-queue evidence joined`]
