@@ -6530,7 +6530,7 @@ describe('readUnifiedInbox leader replies', () => {
     ...over,
   });
   const repliesLedger = (over: Partial<LeaderRepliesLedgerRead> = {}): LeaderRepliesLedgerRead => ({
-    state: 'healthy', items: [], skipped: 0, ...over,
+    state: 'healthy', items: [], unclaimed: [], unclaimedCoverage: 'none', skipped: 0, ...over,
   });
   const readReplies = (r: LeaderRepliesLedgerRead, extra: Partial<UnifiedInboxOptions> = {}) =>
     read({ readLeaderReplies: async () => r, ...extra });
@@ -6709,6 +6709,117 @@ describe('readUnifiedInbox leader replies', () => {
     // A send-ledger row provably names no job — --job never matches it.
     const byJob = await readReplies(pending, { filter: { job: 'job-1' } });
     expect(byJob.items.filter(i => i.source === 'leader-replies')).toHaveLength(0);
+  });
+
+  it('lists unclaimed replies as info items with their posting stamp and acts', async () => {
+    const inbox = await readReplies(repliesLedger({
+      unclaimed: [
+        { hash: HASH_A, at: '2026-11-07 09:30', text: 'the deploy is green' },
+        { hash: HASH_B, at: '', text: 'standup moved to 9' },
+      ],
+      unclaimedCoverage: 'complete',
+    }));
+    expect(inbox.sources['leader-replies']).toEqual({ state: 'healthy', pending: 2 });
+    const items = inbox.items.filter(i => i.source === 'leader-replies');
+    expect(items).toHaveLength(2);
+
+    const first = items.find(i => i.id === `leader-replies:unclaimed:${HASH_A}`)!;
+    expect(first).toMatchObject({
+      kind: 'leader-reply-unclaimed', severity: 'info', blocking: false,
+      title: 'iMessage leader reply awaiting first send',
+      expiresAt: null,
+    });
+    expect(first.detail).toContain('"the deploy is green"');
+    expect(first.detail).toContain('outbox 2026-11-07 09:30');
+    expect(first.detail).toContain('no send attempt recorded');
+    // The ET wall-time stamp resolves through the same reader every
+    // outbox projection uses — 09:30 EST is 14:30 UTC.
+    expect(first.since).toBe('2026-11-07T14:30:00.000Z');
+    expect(first.act).toEqual(['phm imessage replies --json', 'phm leader replies --json']);
+    expect(first.jobIds).toBeUndefined();
+
+    const second = items.find(i => i.id === `leader-replies:unclaimed:${HASH_B}`)!;
+    expect(second.detail).toContain('outbox time unknown');
+    expect(second.since).toBeNull();
+  });
+
+  it('degrades the source on partial unclaimed coverage and never lists items under none', async () => {
+    const unclaimed = [{ hash: HASH_A, at: '2026-11-07T09:00:00.000Z', text: 'waited reply' }];
+    const partial = await readReplies(repliesLedger({ unclaimed, unclaimedCoverage: 'partial' }));
+    expect(partial.sources['leader-replies']).toEqual({ state: 'degraded', pending: 1 });
+    expect(partial.items.filter(i => i.source === 'leader-replies')).toHaveLength(1);
+
+    // 'none' means no unclaimed projection ran — rows a seam still carries
+    // under it are contradictions, never listed.
+    const none = await readReplies(repliesLedger({ unclaimed, unclaimedCoverage: 'none' }));
+    expect(none.sources['leader-replies']).toEqual({ state: 'healthy', pending: 0 });
+    expect(none.items.filter(i => i.source === 'leader-replies')).toHaveLength(0);
+  });
+
+  it('reads the real ledger and lists outbox replies no send attempt has claimed', async () => {
+    const imessageDir = join(runsDir, 'imessage');
+    mkdirSync(imessageDir, { recursive: true, mode: 0o700 });
+    const hSent = replyTextHash('already sent');
+    const hFailed = replyTextHash('the deploy is green');
+    const hUnclaimed = replyTextHash('fresh reply never attempted');
+    const rows = [
+      { at: '2026-11-07T10:00:00.000Z', hash: 'start', status: 'baseline' },
+      { at: '2026-11-07T10:00:00.000Z', hash: hSent, status: 'pending' },
+      { at: '2026-11-07T10:01:00.000Z', hash: hSent, status: 'sent' },
+      { at: '2026-11-07T10:02:00.000Z', hash: hFailed, status: 'pending' },
+      { at: '2026-11-07T10:03:00.000Z', hash: hFailed, status: 'failed' },
+    ];
+    writeFileSync(join(imessageDir, 'leader-sent.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n', { mode: 0o600 });
+    mkdirSync(join(runsDir, 'leader'), { recursive: true, mode: 0o700 });
+    // The unclaimed text posts twice on different dates — one hash, one
+    // item, identified by the newest posting.
+    writeFileSync(join(runsDir, 'leader', 'MASON-OUTBOX.md'),
+      '## 2026-11-07T09:00:00Z\nalready sent\n\n## 2026-11-07T09:30:00Z\nthe deploy is green\n\n## 2026-11-07T11:00:00Z\nfresh reply never attempted\n\n## 2026-11-08T09:00:00Z\nfresh reply never attempted\n',
+      { mode: 0o600 });
+
+    const inbox = await read();
+    expect(inbox.sources['leader-replies']).toEqual({ state: 'healthy', pending: 2 });
+    const items = inbox.items.filter(i => i.source === 'leader-replies');
+    expect(items).toHaveLength(2);
+
+    const failed = items.find(i => i.id === `leader-replies:${hFailed}`)!;
+    expect(failed).toMatchObject({ kind: 'leader-reply-failed', severity: 'warn' });
+
+    const unclaimed = items.find(i => i.id === `leader-replies:unclaimed:${hUnclaimed}`)!;
+    expect(unclaimed).toMatchObject({
+      kind: 'leader-reply-unclaimed', severity: 'info', blocking: false,
+      title: 'iMessage leader reply awaiting first send',
+      since: '2026-11-08T09:00:00.000Z', expiresAt: null,
+    });
+    expect(unclaimed.detail).toContain('"fresh reply never attempted"');
+    expect(unclaimed.detail).toContain('outbox 2026-11-08T09:00:00Z');
+    expect(unclaimed.detail).toContain('no send attempt recorded');
+
+    // The sent hash is a resolved claim — it never lists under any kind.
+    expect(items.some(i => i.id.includes(hSent))).toBe(false);
+  });
+
+  it('never lists unclaimed replies under a missing ledger — the first live pass baselines them', async () => {
+    mkdirSync(join(runsDir, 'leader'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(runsDir, 'leader', 'MASON-OUTBOX.md'), '## 2026-11-07T09:30:00Z\nnever attempted reply\n', { mode: 0o600 });
+    const inbox = await read();
+    expect(inbox.sources['leader-replies']).toEqual({ state: 'missing', pending: 0 });
+    expect(inbox.items.filter(i => i.source === 'leader-replies')).toHaveLength(0);
+  });
+
+  it('suppresses unclaimed replies when the ledger fold is incomplete', async () => {
+    const imessageDir = join(runsDir, 'imessage');
+    mkdirSync(imessageDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(imessageDir, 'leader-sent.jsonl'),
+      JSON.stringify({ at: '2026-11-07T10:00:00.000Z', hash: 'start', status: 'baseline' }) + '\n' +
+      'this line is not json\n', { mode: 0o600 });
+    mkdirSync(join(runsDir, 'leader'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(runsDir, 'leader', 'MASON-OUTBOX.md'), '## 2026-11-07T09:30:00Z\nmaybe already sent\n', { mode: 0o600 });
+    const inbox = await read();
+    // The torn row is counted and degrades the read; with the fold
+    // incomplete "no ledger row" proves nothing, so nothing lists.
+    expect(inbox.sources['leader-replies']).toEqual({ state: 'degraded', pending: 0 });
+    expect(inbox.items.filter(i => i.source === 'leader-replies')).toHaveLength(0);
   });
 });
 

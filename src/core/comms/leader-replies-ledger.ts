@@ -10,11 +10,14 @@
  * Until now the ledger's only readers were the writer's own `readClaimed`
  * dedupe scan and the recurrence-gated improve backlog — so the CURRENT
  * pending surface had no listing: a reply whose last recorded outcome is
- * `failed` waits for the next live pass's retry, and a hash whose last row
+ * `failed` waits for the next live pass's retry, a hash whose last row
  * is `pending` past the in-flight bound is an orphaned dead letter
  * (`readClaimed` counts anything but `failed` as claimed, so no pass ever
- * retries it and the reply is never texted). This module projects exactly
- * those two classes for the unified comms inbox.
+ * retries it and the reply is never texted), and an outbox reply no
+ * ledger row has ever claimed waits for its first send attempt — the
+ * set the sender's `fresh` filter would claim on its next live pass,
+ * invisible until then because no journal records the wait. This module
+ * projects all three classes for the unified comms inbox.
  *
  * Honesty rules:
  *  - Read-only. The ledger is read once through a bounded no-follow tail at
@@ -43,6 +46,11 @@
  *    outbox journals the leader already writes for Mason; when the bounded
  *    read no longer holds a matching entry the item says so instead of
  *    inventing one.
+ *  - "No ledger row" proves a first attempt is owed only under a complete
+ *    fold: a skipped or truncated-away row could be the very claim that
+ *    resolves the reply, so `unclaimed` lists only when the ledger read is
+ *    whole — and never under 'missing', where the first live pass
+ *    baselines every fresh reply and nothing is owed yet.
  *  - Never throws: an absent ledger is 'missing' (verified empty — no live
  *    pass ever recorded), an existing but unreadable or non-regular file
  *    is 'unavailable', and any internal failure degrades to 'unavailable'
@@ -52,8 +60,9 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { imessageStateDir } from '../integrations/imessage.js';
-import { readOutboxEntries, replyTextHash, type OutboxEntry } from '../fleet/mason-outbox.js';
+import { readOutboxEntries, replyTextHash, replyTime, type OutboxEntry } from '../fleet/mason-outbox.js';
 import { readPrivateFileTailCapped } from '../verse/preferences.js';
+import { scrubSecrets } from '../util/scrub.js';
 
 /** The ledger filename inside imessageStateDir — the writer's LEDGER_FILE. */
 export const LEADER_REPLIES_LEDGER_FILE = 'leader-sent.jsonl';
@@ -100,10 +109,34 @@ export interface LeaderReplyPending {
   readonly reply: { readonly at: string; readonly text: string } | null;
 }
 
+/** One outbox reply no ledger row has ever claimed — owed its first send attempt. */
+export interface LeaderReplyUnclaimed {
+  /** The reply-content fingerprint — item identity, never displayed as text. */
+  readonly hash: string;
+  /** The newest outbox entry's recorded time (`''` when its heading carried none) — the same stamp the sender claims under. */
+  readonly at: string;
+  /** The entry's stored reply text — already scrubbed and bounded by the outbox parser's own cap. */
+  readonly text: string;
+}
+
 /** The resolved leader-reply ledger read: a unified source state plus every reply hash still owed a proven delivery. */
 export interface LeaderRepliesLedgerRead {
   state: 'healthy' | 'missing' | 'degraded' | 'unavailable';
   items: readonly LeaderReplyPending[];
+  /** Outbox replies no ledger row has ever claimed — exactly the set the
+   * sender's `fresh` filter would attempt on its next live pass, minus the
+   * `failed` hashes `items` already carries. Empty unless the ledger fold
+   * is complete: under 'missing' the first live pass baselines every fresh
+   * reply so nothing is owed yet, and under partial coverage a skipped or
+   * truncated-away row could be the claim that resolves one — listing
+   * either would fabricate pending work. */
+  unclaimed: readonly LeaderReplyUnclaimed[];
+  /** How completely `unclaimed` covers the bounded outbox read: 'complete'
+   * when both journals read whole, 'partial' when a journal degraded, the
+   * tail truncated or the read failed — `unclaimed` is then a proven floor,
+   * never the whole set — and 'none' when no unclaimed projection ran
+   * (missing/unavailable ledger or an incomplete fold). */
+  unclaimedCoverage: 'complete' | 'partial' | 'none';
   /** Non-blank ledger lines the tolerant fold could not use — unparseable
    * JSON, a non-object row, or a row failing the writer's `{at, hash,
    * status}` contract. Any skipped row degrades `state` to 'degraded', so
@@ -131,9 +164,9 @@ export async function readLeaderRepliesLedger(
 ): Promise<LeaderRepliesLedgerRead> {
   try {
     const file = join(imessageStateDir(options.runsDir), LEADER_REPLIES_LEDGER_FILE);
-    if (!existsSync(file)) return { state: 'missing', items: [], skipped: 0 };
+    if (!existsSync(file)) return { state: 'missing', items: [], unclaimed: [], unclaimedCoverage: 'none', skipped: 0 };
     const read = readPrivateFileTailCapped(file, LEDGER_MAX_BYTES);
-    if (read === null) return { state: 'unavailable', items: [], skipped: 0 };
+    if (read === null) return { state: 'unavailable', items: [], unclaimed: [], unclaimedCoverage: 'none', skipped: 0 };
 
     // Last-status-per-hash over every on-contract row, the same fold
     // readClaimed applies — file order is append order, so the last row
@@ -177,23 +210,39 @@ export async function readLeaderRepliesLedger(
       if (fold.lastStatus === 'failed') pending.set(hash, fold);
       else if (fold.lastStatus === 'pending' && nowMs - fold.lastAtMs > LEADER_REPLIES_ORPHAN_STALE_MS) pending.set(hash, fold);
     }
-    if (pending.size === 0) {
-      return { state: read.truncated || skipped > 0 ? 'degraded' : 'healthy', items: [], skipped };
+    const state: LeaderRepliesLedgerRead['state'] = read.truncated || skipped > 0 ? 'degraded' : 'healthy';
+    // "No ledger row" proves a first attempt is owed only under a complete
+    // fold: a skipped or truncated-away row could be the very claim that
+    // resolves the reply. With an incomplete fold and nothing owed, the
+    // outbox read buys nothing — return before paying for it.
+    const foldComplete = !read.truncated && skipped === 0;
+    if (pending.size === 0 && !foldComplete) {
+      return { state, items: [], unclaimed: [], unclaimedCoverage: 'none', skipped };
     }
+
+    // One bounded outbox read serves both projections: it names the owed
+    // hashes' reply text and enumerates the replies no ledger row has ever
+    // claimed — the set the sender's `fresh` filter would claim on its next
+    // live pass, read through the same entry bound the sender uses. An
+    // outbox read failure never fails the source: the ledger stays the
+    // authority for what is owed, the owed items stay unnamed rather than
+    // invented, and `unclaimed` degrades to a proven floor under 'partial'.
+    let entries: OutboxEntry[] = [];
+    let outboxCoverage: 'complete' | 'partial' = 'complete';
+    try {
+      const outbox = await readOutboxEntries({ runsDir: options.runsDir, limit: OUTBOX_RESOLVE_LIMIT });
+      entries = outbox.entries;
+      if (outbox.sourceState === 'degraded' || outbox.windowed === true) outboxCoverage = 'partial';
+    } catch { outboxCoverage = 'partial'; }
 
     // Resolve each owed hash to the newest outbox entry carrying the same
     // reply text — the sender claims by text hash, so identical texts share
-    // one pending unit and the newest posting is the best identifier. An
-    // outbox read failure never fails the source: the ledger is the
-    // authority for what is owed, the journals only name it.
+    // one pending unit and the newest posting is the best identifier.
     const replies = new Map<string, OutboxEntry>();
-    try {
-      const { entries } = await readOutboxEntries({ runsDir: options.runsDir, limit: OUTBOX_RESOLVE_LIMIT });
-      for (const entry of entries) {
-        const hash = replyTextHash(entry.text);
-        if (pending.has(hash)) replies.set(hash, entry);
-      }
-    } catch { /* unresolved replies stay unnamed, never invented */ }
+    for (const entry of entries) {
+      const hash = replyTextHash(entry.text);
+      if (pending.has(hash)) replies.set(hash, entry);
+    }
 
     const items: LeaderReplyPending[] = [...pending.entries()].map(([hash, fold]) => {
       const orphaned = fold.lastStatus === 'pending';
@@ -214,8 +263,34 @@ export async function readLeaderRepliesLedger(
       const bm = b.since === null ? 0 : Date.parse(b.since);
       return bm - am || a.hash.localeCompare(b.hash);
     });
-    return { state: read.truncated || skipped > 0 ? 'degraded' : 'healthy', items, skipped };
+
+    // Replies the sender's `fresh` filter would claim on its next live
+    // pass: an outbox entry whose text hash no ledger row has ever
+    // recorded. `folds` holds every hash with at least one on-contract
+    // row, so membership here is exactly "never attempted" — `failed`
+    // hashes already list above, `sent`/`baseline` are resolved, and a
+    // fresh `pending` is the sender's own in-flight claim. The sender
+    // filters empty-after-scrub texts before hashing; mirror it so a reply
+    // it could never claim never lists. Entries arrive oldest-first, so
+    // the last write per hash keeps the newest posting — the same
+    // identifier choice the owed-hash resolution makes.
+    const unclaimed = new Map<string, OutboxEntry>();
+    if (foldComplete) {
+      for (const entry of entries) {
+        if (scrubSecrets(entry.text).trim() === '') continue;
+        const hash = replyTextHash(entry.text);
+        if (!folds.has(hash)) unclaimed.set(hash, entry);
+      }
+    }
+    const unclaimedItems: LeaderReplyUnclaimed[] = [...unclaimed.entries()].map(([hash, entry]) => ({
+      hash, at: entry.at, text: entry.text,
+    }));
+    unclaimedItems.sort((a, b) => (replyTime(b.at) || 0) - (replyTime(a.at) || 0) || a.hash.localeCompare(b.hash));
+    return {
+      state, items, unclaimed: unclaimedItems,
+      unclaimedCoverage: foldComplete ? outboxCoverage : 'none', skipped,
+    };
   } catch {
-    return { state: 'unavailable', items: [], skipped: 0 };
+    return { state: 'unavailable', items: [], unclaimed: [], unclaimedCoverage: 'none', skipped: 0 };
   }
 }

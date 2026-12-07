@@ -768,7 +768,20 @@
  *               else first failed row, else the last row — a truncated
  *               tail can only raise it, never invent it) and `expiresAt`
  *               stays null: a failed or orphaned send waits for a pass or
- *               a decision, never a guessed deadline. `missing` is a
+ *               a decision, never a guessed deadline. The same bounded
+ *               outbox read also enumerates the replies no ledger row has
+ *               ever claimed — the set the sender's `fresh` filter would
+ *               attempt on its next live pass — which list as info
+ *               `leader-reply-unclaimed` items carrying the newest
+ *               posting's stamp: until now a reply recorded for Mason but
+ *               not yet attempted left no trace anywhere, since dry-run
+ *               and disabled passes write nothing and no journal records
+ *               the wait. Unclaimed items list only under a complete
+ *               ledger fold — a skipped or truncated-away row could be
+ *               the claim that resolves one — and never under a missing
+ *               ledger, where the first live pass baselines every fresh
+ *               reply; a partial outbox read degrades the source and
+ *               leaves `unclaimed` a proven floor. `missing` is a
  *               verified-absent ledger, `degraded` a tail-truncated read
  *               or one that skipped damaged rows (older or torn rows
  *               unseen — pending is a stated lower bound), `unavailable`
@@ -1677,6 +1690,7 @@ import { imessageStateDir } from '../integrations/imessage.js';
 import { readLeaderThreadUndelivered, type LeaderThreadUndeliveredRead } from '../vision/leader-thread.js';
 import { readLeaderNetworkState, type LeaderNetworkStateRead } from '../agents/leader-network-read.js';
 import { readLeaderRepliesLedger, type LeaderRepliesLedgerRead } from './leader-replies-ledger.js';
+import { replyTime } from '../fleet/mason-outbox.js';
 import { readFleetCoordinationPending, readFleetBoard, type FleetCoordinationPending } from '../fleet/coordination.js';
 import { CLAIM_NOTICE_VIEW_ROWS, readClaimNoticeView, type ClaimNoticeView } from '../fleet/claim-notice-view.js';
 import { readClaimStoreDrift, type ClaimDriftRow, type ClaimStoreDrift } from '../fleet/claim-store-drift.js';
@@ -1801,7 +1815,7 @@ export const UNIFIED_INBOX_KINDS = [
   'linkedin-message', 'comms-request', 'comms-request-undelivered', 'email-inbound', 'email-stuck', 'team-approval',
   'inbox-proposal', 'slack-request', 'slack-send-unconfirmed', 'leader-message-undelivered',
   'leader-request', 'leader-request-incomplete', 'leader-reply-unconfirmed', 'leader-digest-unconfirmed',
-  'leader-reply-failed', 'leader-reply-orphaned',
+  'leader-reply-failed', 'leader-reply-orphaned', 'leader-reply-unclaimed',
   'coordination-message', 'coordination-assignment', 'coordination-return-unposted',
   'claim-drift-bus', 'claim-drift-coordination', 'claim-drift-owner',
   'claim-unbound', 'claim-notice-pending',
@@ -6203,11 +6217,22 @@ function leaderNetworkItems(read: NonNullable<UnifiedInboxOptions['readLeaderNet
  * are resolved. Each item names the reply through the bounded outbox read
  * the sender uses — a scrubbed snippet and outbox stamp when the read still
  * holds the text, an honest "not in the current outbox read" when it does
- * not — `since` the first recorded attempt, `expiresAt` null. Agent work —
- * a pass retry or a deliberate re-post — never Mason-blocking. `missing` is
- * a verified-absent ledger, `degraded` a truncated read or one with skipped
- * damaged rows whose pending is a stated lower bound, `unavailable`/a
- * throwing seam — never an empty list passed off as fact.
+ * not — `since` the first recorded attempt, `expiresAt` null. The same
+ * outbox read enumerates the replies no ledger row has ever claimed — the
+ * set the sender's `fresh` filter would attempt on its next live pass —
+ * which list as info `leader-reply-unclaimed` items: until now a reply
+ * recorded for Mason but not yet attempted left no trace anywhere, since
+ * dry-run and disabled passes write nothing and no journal records the
+ * wait. The reader emits `unclaimed` only under a complete ledger fold —
+ * a skipped or truncated-away row could be the claim that resolves one —
+ * and never under a missing ledger, where the first live pass baselines
+ * every fresh reply; `unclaimedCoverage` 'partial' (a degraded journal, a
+ * windowed tail or a failed read) degrades the source and leaves the set a
+ * proven floor. Agent work — a pass retry or a deliberate re-post — never
+ * Mason-blocking. `missing` is a verified-absent ledger, `degraded` a
+ * truncated read or one with skipped damaged rows whose pending is a
+ * stated lower bound, `unavailable`/a throwing seam — never an empty list
+ * passed off as fact.
  */
 async function leaderReplyItems(
   read: NonNullable<UnifiedInboxOptions['readLeaderReplies']>,
@@ -6247,11 +6272,41 @@ async function leaderReplyItems(
         : ['phm imessage replies --json', 'phm leader replies --json'],
     };
   });
-  // A seam or ledger read that counted skipped damaged rows degrades the
-  // source even when it still labels itself 'healthy' — partial coverage
-  // never passes as a complete read.
-  const state = result.state === 'healthy' && result.skipped > 0 ? 'degraded' : result.state;
-  return { report: { state, pending: pendingCount(state, items.length) }, items };
+  // Replies recorded for Mason that no live send pass has claimed yet —
+  // info, never warn: the wait is the pipeline's own cadence, not a
+  // failure, and the next pass delivers them. `since` is the newest
+  // posting's own stamp through the same wall-time reader every outbox
+  // projection uses; an entry whose heading recorded no time stays null —
+  // unknown, never guessed.
+  // `unclaimedCoverage` 'none' means no unclaimed projection ran — items a
+  // seam still carries under it are contradictions, never listed.
+  const unclaimedItems = (result.unclaimedCoverage === 'none' ? [] : result.unclaimed).map((entry): Omit<UnifiedInboxItem, 'priority'> => {
+    const snippet = oneLine(entry.text, 120);
+    return {
+      id: `leader-replies:unclaimed:${entry.hash}`,
+      source: 'leader-replies',
+      kind: 'leader-reply-unclaimed',
+      severity: 'info',
+      blocking: false,
+      title: 'iMessage leader reply awaiting first send',
+      detail: oneLine(
+        (snippet !== '' ? `"${snippet}"` : 'reply text unresolved') +
+        (entry.at !== '' ? ` · outbox ${entry.at}` : ' · outbox time unknown') +
+        ' · no send attempt recorded — the next live replies pass texts it',
+        DETAIL_MAX) || null,
+      since: isoOrNull(replyTime(entry.at)),
+      expiresAt: null,
+      act: ['phm imessage replies --json', 'phm leader replies --json'],
+    };
+  });
+  // A seam or ledger read that counted skipped damaged rows, or an outbox
+  // read whose coverage came back partial, degrades the source even when
+  // it still labels itself 'healthy' — partial coverage never passes as a
+  // complete read, and `unclaimed` is then a proven floor.
+  const state: UnifiedInboxSourceState = result.state === 'healthy' && result.skipped === 0 && result.unclaimedCoverage !== 'partial'
+    ? 'healthy' : 'degraded';
+  const all = [...items, ...unclaimedItems];
+  return { report: { state, pending: pendingCount(state, all.length) }, items: all };
 }
 
 /**
