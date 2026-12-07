@@ -5102,4 +5102,32 @@ describe('phm node contributor status --json verdict coverage in the contributor
       expect(unnamed, `${doc} does not name every status --json verdict`).toEqual([]);
     }
   });
+
+  it('keeps the contributor-fleet prose free of merge-spliced leftovers', () => {
+    // Both onboarding guides grew through merges that spliced hunks at stale
+    // anchors: add-a-computer.md stranded the "local-registry nodes" sentence
+    // at the end of "Run one job" and left an old field fragment plus a
+    // superseded beat/laptop recap inside the contributor section;
+    // CONTRIBUTE-WITH-AN-AGENT.md spliced a duplicate older enumeration tail
+    // mid-paragraph. Naming every verdict (the test above) cannot see prose
+    // damage, so this pins the repaired structure: the sentence lives in the
+    // enrollment paragraph, each section ends on its own pointer, and the
+    // duplicate tail is gone.
+    const flat = (s: string) => s.replace(/\s+/g, ' ');
+    const guide = readFileSync(new URL('../docs/add-a-computer.md', import.meta.url), 'utf8');
+    const contribute = readFileSync(new URL('../docs/CONTRIBUTE-WITH-AN-AGENT.md', import.meta.url), 'utf8');
+    const section = (doc: string, heading: string) =>
+      doc.split(heading)[1]!.split('\n## ')[0]!;
+    const fleet = section(guide, '## The open contributor fleet (planned)');
+    expect(flat(fleet)).toContain('the contributor fleet and this local enrollment are separate');
+    // The section closes on the node-router pointer — nothing stale after it.
+    expect(fleet.trimEnd().endsWith('The [node router guide](NODE-ROUTER.md) has the contract.')).toBe(true);
+    const runOneJob = section(guide, '## Run one job');
+    expect(runOneJob).not.toContain('live enrollment');
+    expect(runOneJob.trimEnd().endsWith('for routing, leases and fencing.')).toBe(true);
+    // One readiness-check sentence per guide; the older duplicated tail —
+    // recognizable by its mid-sentence 'advertise),' splice — stays gone.
+    expect(contribute).not.toContain('advertise), `ghAuth`');
+    expect(flat(contribute).match(/lands on the work, the readiness check and the walkthrough/g)).toHaveLength(1);
+  });
 });
