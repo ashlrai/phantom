@@ -100,6 +100,23 @@ describe('learn propose: ledger fold and clustering', () => {
     expect(clusterFailures(jobs, null).reduce((n, c) => n + c.failures, 0)).toBe(3);
   });
 
+  it('ignores machinery-ledger rows the sibling jobs-ledger folds exclude', () => {
+    const machinery = [
+      // Node-runner finish receipts land in jobs.jsonl with outcome:'failed' — a different subsystem, never a fleet job.
+      JSON.stringify({ schema: 'phm-node-runner.v1', event: 'finish', job: 'node-job-1:tok', jobId: 'node-job-1', ts: at(1), outcome: 'failed' }),
+      // Session-pool rows are session infrastructure; the logical job's own dispatch rows carry its outcome.
+      JSON.stringify({ schema: 'fleet.session-pool.v1', event: 'finish', sessionId: 'pool-1', job: 'pool-1:3', jobId: 'RQ-REAL-9', ts: at(1), outcome: 'lease-expiry' }),
+      // A declined launch receipt never ran.
+      JSON.stringify({ job: 'declined-1', lane: 'claude', outcome: 'FAILED', launched: false, ts: at(1) }),
+      // The RQ-BATCH session wrapper is infrastructure; its members keep their own job ids.
+      JSON.stringify({ job: 'RQ-BATCH-ABC', lane: 'claude', outcome: 'FAILED', ts: at(1) }),
+    ].join('\n');
+    const member = JSON.stringify({ job: 'RQ-MEMBER-1', batch: 'RQ-BATCH-ABC', lane: 'claude', outcome: 'MERGED', ts: at(1) });
+    const jobs = foldOutcomes([machinery, member], NOW.getTime(), 7 * DAY);
+    expect(jobs.size).toBe(1);
+    expect(jobs.get('RQ-MEMBER-1')).toMatchObject({ merged: true });
+  });
+
   it('clusters by engine / tier / theme, worst first, weighting by lane error rate', () => {
     const jobs = foldOutcomes([LEDGER], NOW.getTime(), 7 * DAY);
     const health = { lanes: [{ lane: 'grok-cli', errorRate: 1 }] } as never;

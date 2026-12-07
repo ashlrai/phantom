@@ -303,7 +303,10 @@ harness experiments. It never adopts a harness, never spends, and touches no
 authority surface (`src/core/learn/propose.ts`).
 
 1. **Read.** The last 7 days of `metrics/jobs.jsonl` and the dispatch event
-   log under the runs dir, plus `phm lanes health` (error rate per lane). One
+   log under the runs dir, plus `phm lanes health` (error rate per lane). Rows
+   that are not job outcomes — declined launches (`launched:false`),
+   node-pool/session-pool producer rows and `RQ-BATCH-*` session wrappers —
+   never count; the same exclusions the sibling jobs-ledger folds apply. One
    fact per job: the newest terminal row wins and a merge is final — unless
    revert evidence (`reverted:true`, a `reverted_at`/`revertedAt` stamp, or a
    `revert`/`reverted` event or phase name, the vocabulary the sibling
