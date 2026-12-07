@@ -6,7 +6,9 @@ import { applyQualifiedDesktopUpdate, createDesktopUpdateDependencies, inspectQu
 const USAGE = `usage: phm desktop-update inspect|prepare|apply --stage <32 lowercase hex> --json
 
 Inspect a publisher-signed app/CLI stage, verify both downloads before Stop
-with prepare, or apply after verified native exit and prior Stop/drain.
+with prepare, or apply after verified native exit, prior Stop/drain and the
+deploy gate. An equal authority-surface digest installs with no pause. A
+different digest waits for the authority window, which carries one re-approve.
 No URL, path, shell, credential operation, Stop release or resident restart
 is accepted. Authority approval remains separate.
 `;

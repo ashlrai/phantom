@@ -797,9 +797,15 @@ async function cmdGrant(parsed: Parsed, deps: AuthorityCliDeps, kind: 'new' | 'r
     });
     payload = draft.payload;
     owner = ownerDisplayName(draft.ownerDisplayName);
+    deps.out(kind === 'new' ? 'You are about to sign this standing grant:' : 'You are about to re-approve (continue) this standing grant:');
+    for (const line of describeGrantScope(payload, owner)) deps.out(`  ${line}`);
+    deps.out(`  Daemon release digest: ${draft.daemonDigest ?? 'unavailable'}`);
+    deps.out(`  Drafting CLI digest: ${draft.cliDigest ?? 'unavailable'}`);
   }
-  deps.out(kind === 'new' ? 'You are about to sign this standing grant:' : 'You are about to re-approve (continue) this standing grant:');
-  for (const line of describeGrantScope(payload, owner)) deps.out(`  ${line}`);
+  if (file) {
+    deps.out(kind === 'new' ? 'You are about to sign this standing grant:' : 'You are about to re-approve (continue) this standing grant:');
+    for (const line of describeGrantScope(payload, owner)) deps.out(`  ${line}`);
+  }
   if (!parsed.flags.has('--yes') && !(await deps.confirm('Sign it with Touch ID?'))) {
     deps.out('Not signed.');
     return 1;
