@@ -1673,7 +1673,40 @@ work item id `--job` already matches; a verified-absent office file is
 `missing` (no assignment can exist) and an unreadable or invalid one
 `unavailable` — an open assignment it may hide stays unknown, never an
 empty office passed off as fact; deep links `phm leader status`, `phm
-leader assign`) — and each
+leader assign`) — and the bounded comms stores' capacity walls (seven
+durable stores refuse or throw once they fill, and until now an agent
+polling this inbox saw a healthy feed right up until `agents bus
+send`/`post` answered 'full', every claim acquire failed, channel
+receives could not commit a dedupe receipt, peer sends refused
+'peer-store-full', context replies had nowhere to spool and the forum
+stopped accepting posts; each leg reads through the same seam its
+sibling source uses — the bus inbox snapshot's post-prune live set
+reconstructs the next append's serialized size byte-exactly (expired
+rows are excluded, never counted as free space, and a skipped row
+means the strict writer fails 'unavailable' before capacity, so the
+'full' bound only proves on a clean store), the coordination claims
+table's live count is the exact row count `persist` writes since dead
+claims drop first, the bus work-claim journal's retained rows join
+each claim to its still-live inbox receipt — the claim's stored ttl
+equals the envelope's, so the mutation sweep lands on the same scan —
+and an unreadable scan leaves only the stored count, which warns
+without proving; the context-reply spool's record files, the peer
+admission ledger's `liveRows` against its own capacity, the channel
+dedupe receipts that never prune and the forum's never-pruned posts
+and threads each warn at 80% of their bound and go high once the
+store's own verdict proves writes refuse now — warn approaching, high
+at the wall, `since`/`expiresAt` null since a capacity snapshot has
+no recorded start and lifts only when the store drains or a bound
+changes, and no item is Mason-blocking — capacity relief is agent or
+operator work; a leg whose store is verified absent counts absent,
+one whose read fails degrades the source with the proven items as a
+floor — never an empty capacity report passed off as fact — every leg
+failed is `unavailable`, and the forum's thread bound refuses only
+new threads while replies to existing ones still land, so it stays
+warn even at the cap; deep links `phm agents bus status`, `phm agents
+bus work claims`, `phm agents bus claim list`, `phm fleet
+context-drain`, `phm agentnet peers read`, `phm channels`, `phm forum
+read`, `phm comms inbox --source store-capacity --json`) — and each
 item carries `act` deep-link commands (`phm fleet
 needs-resolve`, `phm fleet teammate-texts --answered`, `phm fleet
 imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms thread`,

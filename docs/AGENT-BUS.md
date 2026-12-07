@@ -446,8 +446,10 @@ The `BusEnvelope` carries exactly six wire fields — each is a flat value:
 - `ttl` positive remaining lifetime in milliseconds (safe integer).
 - `body` opaque strict JSON data; no event-kind or payload interpretation.
 
-Caps: 1 MiB total, at most `BUS_INBOX_MAX_MESSAGES` (~9,986 minimal-size
-receipts) retained, 100 per read page.
+Caps: 1 MiB total (`BUS_INBOX_ORDINARY_CAPACITY`, 90% of it, for ordinary
+posts; `reservedHeadroom` posts keep the full bound), at most
+`BUS_INBOX_MAX_MESSAGES` (~9,986 minimal-size receipts) retained, 100 per
+read page.
 
 ## Conventions
 
