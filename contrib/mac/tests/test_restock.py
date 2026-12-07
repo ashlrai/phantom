@@ -1293,6 +1293,15 @@ class MergedRequestTests(unittest.TestCase):
         tmp = build('\n'.join([*history, candidate]) + '\n', repos=('phantom', 'locus'))
         self.addCleanup(tmp.cleanup)
         home = Path(tmp.name)
+        # Master's restock admits only the signed authority scope. The fixture
+        # checks out locus, so sign it too; an unsigned checkout is not coverage.
+        (home / '.fixture-restock-authority.json').write_text(json.dumps({
+            'v': 1, 'kill': False, 'effectiveSwitch': 'propose',
+            'policy': {'repos': [
+                {'nameWithOwner': 'ashlrai/phantom', 'stage': 'propose'},
+                {'nameWithOwner': 'ashlrai/locus', 'stage': 'propose'},
+            ]},
+        }))
         rows = [dict(event='outcome', state='MERGED', job='RQ-SHIPPED', repo='phantom')] if outcomes is None else outcomes
         (home / '.ashlr-runs/metrics/jobs.jsonl').write_text('{torn\n' + '\n'.join(map(json.dumps, rows)) + '\n')
         return home
