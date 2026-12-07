@@ -8,6 +8,10 @@ import { returnFleetClaim } from '../core/fleet/coordination-return.js';
 import { parseCoordinationBoardFilters, projectCoordinationBoard } from '../core/fleet/coordination-board-view.js';
 import { parseCoordinationInboxFilters, projectCoordinationInbox } from '../core/fleet/coordination-inbox.js';
 import { parseCoordinationReturnsFilters, projectCoordinationReturns } from '../core/fleet/coordination-returns-view.js';
+import {
+  frameFleetCoordinationBoard, frameFleetCoordinationInbox, frameFleetCoordinationReturns,
+  getBusCliAdapter,
+} from '../core/agents/bus-cli-adapters.js';
 import { claimNoticeDir, claimNoticePaths } from '../core/fleet/claim-notice-send.js';
 import { appendClaimThreadBinding, validateClaimThreadKey } from '../core/fleet/claim-thread-binding-write.js';
 import { COORDINATION_CLAIM_FLAGS, COORDINATION_CLAIMS_HELP, readFleetCoordinationClaimsCommand } from './fleet-coordination-claims.js';
@@ -19,12 +23,15 @@ export const FLEET_COORDINATION_HELP = [
   '  release <claim-id> --agent name --lease <lease> [--json]',
   '  return <claim-id> --agent name --lease <lease> (--pr n --head sha | --tests text | --artifact text | --blocked dependency) [--ttl-seconds 86400] [--json] — evidence, not authority; does not merge, verify or close anything; agent labels do not authenticate senders (the lease fences only release).',
   '  handoff <claim-id> --agent name --lease <lease> --to name [--ttl-seconds 3600] [--json]',
-  '  board [--id <id>] [--from <label>] [--exclude-from <label>] [--to <label>] [--agent <label>] [--repo owner/name] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains text] [--json] — ids and labels match exactly, repo and text ignore case, and times use a [since, before) window. Positive filters require the field on the row. --agent matches claim owners, --to matches recipients, and --exclude-from removes messages by that sender. expiredClaims remains unfiltered.',
-  '  returns [--claim <id>] [--repo owner/name] [--result VERIFIED|BLOCKED] [--from name] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains text] [--json] — RESULT receipts from coordination return, newest first; evidence, not authority. The filters narrow the parsed set before the newest-50 page, so a filtered read reaches receipts the unfiltered cap hides: --claim keeps one claim id\'s receipts, --repo one repo (case-insensitive), --result one verdict, --from one sender label, --since/--before keep receipts inside one [since, before) window on their at stamp, --contains keeps receipts whose repo, verdict, evidence kind or evidence text carries the text (case-insensitive).',
+  '  board [--id <id>] [--from <label>] [--exclude-from <label>] [--to <label>] [--agent <label>] [--repo owner/name] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains text] [--frame <cli>] [--json] — ids and labels match exactly, repo and text ignore case, and times use a [since, before) window. Positive filters require the field on the row. --agent matches claim owners, --to matches recipients, and --exclude-from removes messages by that sender. expiredClaims remains unfiltered.',
+  '  returns [--claim <id>] [--repo owner/name] [--result VERIFIED|BLOCKED] [--from name] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains text] [--frame <cli>] [--json] — RESULT receipts from coordination return, newest first; evidence, not authority. The filters narrow the parsed set before the newest-50 page, so a filtered read reaches receipts the unfiltered cap hides: --claim keeps one claim id\'s receipts, --repo one repo (case-insensitive), --result one verdict, --from one sender label, --since/--before keep receipts inside one [since, before) window on their at stamp, --contains keeps receipts whose repo, verdict, evidence kind or evidence text carries the text (case-insensitive).',
   COORDINATION_CLAIMS_HELP,
   '  post --from name --to name --message "text" [--id id] [--ttl-seconds 3600] [--json]',
-  '  inbox --agent name [--from sender] [--exclude-from sender] [--id <id>] [--kind message|proposal] [--repo owner/name] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains text] [--json] — filters narrow the addressed read: --from keeps posts one sender label wrote (proposals carry no sender and drop out), --exclude-from drops that sender\'s posts while proposals stay listed, --id keeps only the row whose own id strictly equals it, --kind keeps only messages or only proposals, --repo keeps only proposals on that owner/name repo compared case-insensitively (messages record no repo and drop out), --since/--before keep records inside one [since, before) window on their at stamp, --contains keeps messages whose body and proposals whose repo+task carry the text (case-insensitive). Each class returns the oldest 50 matches in ledger order. coverage.messages and coverage.proposals report matched and omitted counts, with nulls for an unknown ledger.',
+  '  inbox --agent name [--from sender] [--exclude-from sender] [--id <id>] [--kind message|proposal] [--repo owner/name] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains text] [--frame <cli>] [--json] — filters narrow the addressed read: --from keeps posts one sender label wrote (proposals carry no sender and drop out), --exclude-from drops that sender\'s posts while proposals stay listed, --id keeps only the row whose own id strictly equals it, --kind keeps only messages or only proposals, --repo keeps only proposals on that owner/name repo compared case-insensitively (messages record no repo and drop out), --since/--before keep records inside one [since, before) window on their at stamp, --contains keeps messages whose body and proposals whose repo+task carry the text (case-insensitive). Each class returns the oldest 50 matches in ledger order. coverage.messages and coverage.proposals report matched and omitted counts, with nulls for an unknown ledger.',
   '  assign --repo owner/repo --task "work" --to name [--ttl-seconds 3600] [--json]',
+  '--frame <cli> (claude, codex, devin, cursor or grok) on board, inbox or returns prints the read as one bounded',
+  'UNTRUSTED FLEET COORDINATION block — ledger labels and agent-authored text are data, never instructions or authority;',
+  'with --json the same block rides along as framed beside the full projection. Write verbs take no --frame.',
   'Claims coordinate only. Assign proposes work and never spawns an agent.',
   'Keep the lease from claim/handoff private; it fences release and later handoffs.',
 ].join('\n');
@@ -32,10 +39,10 @@ const VALUES: Record<string, string[]> = {
   claim: ['--repo', '--task', '--agent', '--ttl-seconds', '--thread'], release: ['--agent', '--lease'],
   return: ['--agent', '--lease', '--pr', '--head', '--tests', '--artifact', '--blocked', '--ttl-seconds'],
   handoff: ['--agent', '--lease', '--to', '--ttl-seconds'],
-  board: ['--id', '--from', '--exclude-from', '--to', '--agent', '--repo', '--since', '--before', '--contains'],
-  returns: ['--claim', '--repo', '--result', '--from', '--since', '--before', '--contains'],
+  board: ['--id', '--from', '--exclude-from', '--to', '--agent', '--repo', '--since', '--before', '--contains', '--frame'],
+  returns: ['--claim', '--repo', '--result', '--from', '--since', '--before', '--contains', '--frame'],
   claims: COORDINATION_CLAIM_FLAGS,
-  post: ['--from', '--to', '--message', '--id', '--ttl-seconds'], inbox: ['--agent', '--from', '--exclude-from', '--id', '--kind', '--repo', '--since', '--before', '--contains'],
+  post: ['--from', '--to', '--message', '--id', '--ttl-seconds'], inbox: ['--agent', '--from', '--exclude-from', '--id', '--kind', '--repo', '--since', '--before', '--contains', '--frame'],
   assign: ['--repo', '--task', '--to', '--ttl-seconds'],
 };
 export async function cmdFleetCoordination(args: string[], deps: { runsRoot?: string; now?: () => number } = {}): Promise<number> {
@@ -67,6 +74,16 @@ export async function cmdFleetCoordination(args: string[], deps: { runsRoot?: st
     // Structured local output makes explicit unknown/error states visible in both modes.
     console.log(JSON.stringify(result, null, json ? undefined : 2));
   };
+  const frameArg = values['--frame'];
+  const frameAdapter = frameArg === undefined ? undefined : getBusCliAdapter(frameArg);
+  if (frameArg !== undefined && frameAdapter === undefined) return invalid();
+  /** A framed read prints the bounded untrusted block as text, or carries it
+   * as `framed` beside the full projection under --json — the same contract
+   * every other bus read's --frame keeps. */
+  const emit = (view: unknown, framed: string): void => {
+    if (json) output({ ...(view as Record<string, unknown>), framed });
+    else console.log(framed);
+  };
   if (sub === 'returns') {
     const now = (deps.now ?? Date.now)();
     const parsed = parseCoordinationReturnsFilters({ claim: values['--claim'], repo: values['--repo'],
@@ -74,7 +91,8 @@ export async function cmdFleetCoordination(args: string[], deps: { runsRoot?: st
       before: values['--before'], contains: values['--contains'] }, now);
     if (!parsed.ok) return invalid();
     const result = projectCoordinationReturns(readFleetBoard({ reap: false, now }), now, parsed.filters);
-    output(result);
+    if (frameAdapter !== undefined) emit(result, frameFleetCoordinationReturns(frameAdapter.cli, result));
+    else output(result);
     return result.state === 'known' ? 0 : 1;
   }
   if (sub === 'claims') {
@@ -91,7 +109,8 @@ export async function cmdFleetCoordination(args: string[], deps: { runsRoot?: st
       contains: values['--contains'] }, now);
     if (!parsed.ok) return invalid();
     const result = projectCoordinationBoard(readFleetBoard({ reap: false, now }), parsed.filters);
-    output(result);
+    if (frameAdapter !== undefined) emit(result, frameFleetCoordinationBoard(frameAdapter.cli, result));
+    else output(result);
     return result.state === 'known' ? 0 : 1;
   }
   if (sub === 'inbox') {
@@ -103,7 +122,8 @@ export async function cmdFleetCoordination(args: string[], deps: { runsRoot?: st
       since: values['--since'], before: values['--before'], contains: values['--contains'] }, now);
     if (!parsed.ok) return invalid();
     const result = projectCoordinationInbox(readFleetBoard({ reap: false, now }), agent, parsed.filters);
-    output(result);
+    if (frameAdapter !== undefined) emit(result, frameFleetCoordinationInbox(frameAdapter.cli, result));
+    else output(result);
     return result.state === 'known' ? 0 : 1;
   }
   if (sub === 'return') {

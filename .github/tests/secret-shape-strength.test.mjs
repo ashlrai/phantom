@@ -101,6 +101,10 @@ test('every pattern fixture fails, including outside the fixture allowlist', () 
   assert.equal(scan(diff('test/app.test.ts', sample)).status, 1);
   const removed = `diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +0,0 @@\n-${token('slack')}\n`;
   assert.equal(scan(removed).status, 0);
+  // A removed private-key header is already on the base. It must not count, and
+  // must not open a block that consumes the lines that replace it.
+  const removedPem = `diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1 @@\n-    -----BEGIN ${'RSA'} PRIVATE KEY-----\n+const keep = 'ok';\n`;
+  assert.equal(scan(removedPem).status, 0, scan(removedPem).stdout);
 });
 
 test('the strength fixture source does not itself match the diff scan', () => {

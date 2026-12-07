@@ -513,10 +513,10 @@ describe('errors carry the real cause and a code', () => {
 
   it('secrets in vendor error text are scrubbed before they are persisted', () => {
     const events = replay(createAnthropicStreamParser('t'), [
-      { type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['auth failed for key sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAA'] },
+      { type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['auth failed for key sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123'] },
     ]);
     const [error] = ofType(events, 'error');
-    expect(error!.message).not.toContain('sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAA');
+    expect(error!.message).not.toContain('sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123');
     expect(error!.message).toContain('[REDACTED]');
   });
 

@@ -406,7 +406,7 @@ describe('runStreamFilePath', () => {
 
 describe('fileSink — scrubs secrets before they touch disk', () => {
   it('never persists a raw sk- style secret', () => {
-    const secret = 'sk-ant-api03-SUPERSECRETVALUE1234567890abcdef';
+    const secret = 'sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE';
     const sink = fileSink('run-secret-1');
     sink(makeEvent({ text: `leaked key ${secret}` }));
     endStreamSink(sink);
@@ -472,8 +472,8 @@ describe('fileSink — scrubs secrets before they touch disk', () => {
 
   it('redacts representative secrets split at every chunk boundary', () => {
     const secrets = [
-      'sk-ant-api03-SUPERSECRETVALUE1234567890abcdef',
-      'github_pat_ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890',
+      'sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE',
+      'github_pat_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE',
       'Authorization Bearer abcdefghijklmnopqrstuvwxyz012345',
       'password=correct-horse-battery-staple',
       ['xox', 'b-1234567890-abcdefghijklmnop'].join(''),

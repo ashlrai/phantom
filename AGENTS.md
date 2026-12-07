@@ -209,6 +209,28 @@ weight proposals' `unknown_empty_tags` tally and dupcheck skip precision
 stay fed without anyone running the CLI. Best-effort, bounded per pass,
 writes only under the runs dir. See `src/core/fleet/empty-tag-sync.ts`.
 
+Model usage caps: on the same self-improvement ticks the resident daemon's
+`model-cap-sync` off-tick job folds the jobs-ledger tail's current-attempt
+finishes into `<runs>/metrics/model-caps.json` (`model-caps.v1` marks
+`phm pools` lists as `cappedModels`): each job's worker log tail feeds
+`capFromLog` for model-specific limit marks stamped with the finish row's
+own time, and an explicit non-empty finish clears marks for the model its
+`.base.meta` `SUBLANE`/`MODEL` lines (or the launch row's `sublane`/`model`
+when meta is gone) prove ran — in finish order, so a later success ends only
+older marks. Best-effort, bounded per pass, writes only under the runs dir,
+and skips the pass when the caps ledger is unreadable. See
+`src/core/fleet/model-cap-sync.ts`.
+Harness proposals: on the same self-improvement ticks the resident daemon's
+`learn-propose` off-tick job runs the `phm learn propose` dry-run fold —
+the last 7 days of `metrics/jobs.jsonl` plus the dispatch event log
+clustered by engine / tier / failure theme — and records the surviving
+bounded harness patch hypotheses as OPEN in the harness registry
+(`src/core/learn/propose-sync.ts`), the same DATA-only write the
+reflection cycle's tuning derivation uses. Content-stable `loop-<digest>`
+ids dedupe repeat passes ('already recorded', never daily duplicates); no
+experiment is started, nothing is adopted, and cluster scoring runs
+without lane health. Best-effort, never throws.
+
 Research loop (RQ-SWE5-RESEARCH-LOOP): `phm fleet research-digest --file
 <digest.md> --json` scores a digest's `## Proposals` bullets (impact x
 confidence - effort), dedups them against the queue and shipped work, and

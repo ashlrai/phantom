@@ -739,6 +739,7 @@
 /test/improve-idea-verdict-backlog.test.ts @masonwyatt23
 /test/improve-ideation-outcome-backlog.test.ts @masonwyatt23
 /test/improve-ideation-tick-backlog.test.ts @masonwyatt23
+/test/improve-imessage-ack-sends-backlog.test.ts @masonwyatt23
 /test/improve-inbox-ack-backlog.test.ts @masonwyatt23
 /test/improve-inbox-acks-backlog.test.ts @masonwyatt23
 /test/improve-incident-gate-backlog.test.ts @masonwyatt23
@@ -762,6 +763,7 @@
 /test/improve-launch-cost-backlog.test.ts @masonwyatt23
 /test/improve-launch-pressure-backlog.test.ts @masonwyatt23
 /test/improve-launch-retry-backlog.test.ts @masonwyatt23
+/test/improve-launch-verdict-backlog.test.ts @masonwyatt23
 /test/improve-launchd-runs-backlog.test.ts @masonwyatt23
 /test/improve-leader-replies-backlog.test.ts @masonwyatt23
 /test/improve-leader-thread-backlog.test.ts @masonwyatt23
@@ -1416,6 +1418,7 @@
 /test/mirror-repo-deadline.test.ts @masonwyatt23
 /test/mirror-sibling-deps-314.test.ts @masonwyatt23
 /test/mirrors-310b.test.ts @masonwyatt23
+/test/model-cap-route-fallback.test.ts @masonwyatt23
 /test/model-cap-route-preservation-782s.test.ts @masonwyatt23
 /test/model-racing-proposal-types.test.ts @masonwyatt23
 /test/native-locus-metadata-scope.test.ts @masonwyatt23
@@ -1598,6 +1601,7 @@
 /test/router-empty-tag-outcomes.test.ts @masonwyatt23
 /test/router-eval-dataset.test.ts @masonwyatt23
 /test/router-eval-harness.test.ts @masonwyatt23
+/test/router-exit-code-outcomes.test.ts @masonwyatt23
 /test/router-experiment-arms.test.ts @masonwyatt23
 /test/router-failure-class-outcomes.test.ts @masonwyatt23
 /test/router-gateway.test.ts @masonwyatt23

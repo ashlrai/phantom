@@ -37,8 +37,9 @@
  *    rather than throwing into discovery.
  *  - Missing is a clean empty source: a journal that does not exist
  *    may simply mean snapshotScorecardIfDue never ran on this install
- *    (the Verse service never served a trend view, or ASHLR_HOME
- *    moved) — absence proves nothing, so it emits nothing. The same
+ *    (the daemon's self-improvement cadence never fired and the Verse
+ *    service never served a trend view, or ASHLR_HOME moved) —
+ *    absence proves nothing, so it emits nothing. The same
  *    applies when the platform withholds persistence entirely
  *    (win32 reports sourcePresent:false with an 'unsupported-platform'
  *    stop reason) or the read itself failed ('io-error'): those states

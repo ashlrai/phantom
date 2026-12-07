@@ -44,7 +44,7 @@ jobs:
       - name: File or close P0 fix-forward
         env:
           GH_TOKEN: ${{ github.token }}
-          SCRUB_SHA256: 5aa902abedbb3bf7fa8d893b93969e247c82ff62ac26cd082215caabfb740265
+          SCRUB_SHA256: 5c865256e6809b7452ec6b9fbec1abf39bf01c351ed5a5d7b32d506f3d29d11a
           CI_RUN_ID: ${{ github.event.workflow_run.id }}
           CI_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |

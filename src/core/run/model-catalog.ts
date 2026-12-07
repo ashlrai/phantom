@@ -776,6 +776,75 @@ export function claude5ExcludeIds(cfg?: Claude5Cfg, cappedModels: readonly strin
   return EMPTY_EXCLUDES;
 }
 
+// ---------------------------------------------------------------------------
+// Observed model-cap families (fleet/model-caps.ts ledger → dispatch enrichment)
+// ---------------------------------------------------------------------------
+
+/**
+ * Claude families strongest→lightest for cap fallback. 'fable' is deliberately
+ * absent: it is judge/strategist tier (minEffort 5) and a cap never upgrades a
+ * work pick into it — Fable exclusion is claude5ExcludeIds' job.
+ */
+const CLAUDE_CAP_FAMILY_ORDER = ['opus', 'sonnet', 'haiku'] as const;
+
+/** The current automatic model per family — the same ids MODEL_DEFAULTS_BY_TIER uses. */
+const CLAUDE_CAP_FAMILY_MODEL: Readonly<Record<string, string>> = {
+  opus: DEFAULT_CLAUDE_MODEL_ID,
+  sonnet: CLAUDE_SONNET_MODEL_ID,
+  haiku: CLAUDE_HAIKU_MODEL_ID,
+};
+
+/** Family word for a claude catalog tag: 'claude-opus-5-5'→'opus', 'sonnet-5'→'sonnet', 'claude-fable-5-1'→'fable'. */
+function claudeFamilyOfTag(tag: string): string | null {
+  const norm = tag.startsWith('claude-') ? tag.slice('claude-'.length) : tag;
+  return /^[a-z]+/.exec(norm)?.[0] ?? null;
+}
+
+/**
+ * The cap family a resolved claude model belongs to ('claude-opus-5-5'→'opus',
+ * 'claude-sonnet-5'→'sonnet'), or null for empty/non-claude spellings. Family
+ * words match the names worker logs record in model-caps.json.
+ */
+export function claudeModelFamily(model: string | null | undefined): string | null {
+  if (!model) return null;
+  return claudeFamilyOfTag(canonicalModelTag('claude', model));
+}
+
+/** Catalog ids of claude entries inside capped families — candidate exclusion for learned routing. */
+export function claudeCappedEntryIds(cappedModels: ReadonlySet<string>): ReadonlySet<string> {
+  if (cappedModels.size === 0) return EMPTY_EXCLUDES;
+  const ids = new Set<string>();
+  for (const entry of KNOWN_MODELS) {
+    if (entry.engine !== 'claude') continue;
+    const family = claudeModelFamily(entry.id);
+    if (family !== null && cappedModels.has(family)) ids.add(entry.id);
+  }
+  return ids;
+}
+
+export interface ClaudeCapFallback { model: string; skippedFamilies: string[] }
+
+/**
+ * Pure: step a resolved claude model to the next lighter uncapped family.
+ * Only descends — a cap never upgrades spend. When every lighter family is
+ * capped too, the resolved model is kept (the cap may have reset and nothing
+ * better exists) and `skippedFamilies` still reports what was observed.
+ * Models outside the three automatic families (fable, custom pins' spec
+ * defaults) are returned untouched.
+ */
+export function claudeCapFallback(model: string, cappedModels: ReadonlySet<string>): ClaudeCapFallback {
+  const family = claudeModelFamily(model);
+  const rank = family === null ? -1 : (CLAUDE_CAP_FAMILY_ORDER as readonly string[]).indexOf(family);
+  if (rank === -1 || family === null || !cappedModels.has(family)) return { model, skippedFamilies: [] };
+  const skippedFamilies = [family];
+  for (let i = rank + 1; i < CLAUDE_CAP_FAMILY_ORDER.length; i++) {
+    const next = CLAUDE_CAP_FAMILY_ORDER[i]!;
+    if (cappedModels.has(next)) { skippedFamilies.push(next); continue; }
+    return { model: CLAUDE_CAP_FAMILY_MODEL[next]!, skippedFamilies };
+  }
+  return { model, skippedFamilies };
+}
+
 /**
  * M320: single source of truth for the strategist default model
  * (comms/director.ts, vision/strategist.ts, comms/elon-dialogue.ts — this

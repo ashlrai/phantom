@@ -91,7 +91,7 @@ jobs:
         run: node --test .github/tests/secret-shape-strength.test.mjs
       - name: Scan candidate diff (fail closed)
         env:
-          SCRUB_SHA256: 5aa902abedbb3bf7fa8d893b93969e247c82ff62ac26cd082215caabfb740265
+          SCRUB_SHA256: 5c865256e6809b7452ec6b9fbec1abf39bf01c351ed5a5d7b32d506f3d29d11a
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
@@ -2219,7 +2219,7 @@ jobs:
       - name: Build fixup-queue.txt
         env:
           NEEDS: ${{ toJSON(needs) }}
-          SCRUB_SHA256: 5aa902abedbb3bf7fa8d893b93969e247c82ff62ac26cd082215caabfb740265
+          SCRUB_SHA256: 5c865256e6809b7452ec6b9fbec1abf39bf01c351ed5a5d7b32d506f3d29d11a
           MAC_SLICE: ${{ needs.classify.outputs.mac_slice }}
         run: |
           set -euo pipefail

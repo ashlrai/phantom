@@ -3196,7 +3196,11 @@ the approval-gated broker and bounded chief-of-staff delegation.
 `--id`, `--kind`, `--body-kind`, `--priority`, `--peer-kind`, `--thread`,
 `--job`, `--result`) owned by
 `agentnet/peer-inbox.ts`; they narrow the admitted page only and never affect
-admission or cursor semantics.
+admission or cursor semantics. `--matched` adds the session's true filtered
+total — `countPeerInboxMatches` walks every live retained receipt after the
+page's cursor under the identical admission proofs and filters, reporting
+`null` when the count cannot be proven (an unreadable dispatch journal leaves
+the work.result admission half unprovable) and never an invented 0.
 ## Persistent specialist identities (RQ-GROK-SPECIALISTS-1)
 
 `src/core/fleet/roster.ts` owns `fleet-specialist-roster.v1`: named identities,
@@ -6623,6 +6627,8 @@ and `fleet_bus_inbox`'s `before` apply — it also takes `id`/`inReplyTo` — th
 envelope-id and own-property reply-correlation matches — `kind`/`topic` —
 the protocol-v1 `protocolOf(body)?.kind` and `topicMatches` rules —
 `bodyKind`, the `busBodyKind` own-field discriminator match the addressed
+inbox/channel/wakes/conversations reads, `phm messages` and `comms bus
+read|watch` share (the v2
 inbox/channel/wakes/conversations reads, `phm messages` and the raw bus
 page reads — `comms bus read|watch --body-kind`, `fleet bus-follow
 --body-kind`, `phm bus inbox --body-kind` and `fleet_bus_inbox`'s
@@ -6632,6 +6638,8 @@ keys on; exact and case-sensitive, a kindless body never matching) —
 `result`, the `busBodyResultOutcome` own-field outcome match the
 `WORK_RESULT_OUTCOMES` vocabulary `phm messages --result`, `agents
 messages --result`, `fleet messages`, `bus recent`,
+`fleet_agent_messages`'s `result`, `comms bus read|watch --result` and the
+work feed's `--result` share
 `fleet_agent_messages`'s `result`, `comms bus read|watch --result`,
 `fleet_bus_inbox`'s `result` and the work feed's `--result` share
 messages --result`, `fleet messages`, `bus recent`, `phm bus inbox

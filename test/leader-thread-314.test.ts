@@ -320,10 +320,10 @@ describe('replies', () => {
   });
 
   it('prose instead of JSON is still used as the reply (scrubbed and capped)', async () => {
-    world({ replies: ['Plain words, token sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123456789.'] });
+    world({ replies: ['Plain words, token sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123.'] });
     const { reply: r } = await appendMasonMessage('hello', { channel: 'cli' });
     expect(r!.text).toMatch(/^Plain words/);
-    expect(r!.text).not.toContain('sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123456789');
+    expect(r!.text).not.toContain('sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123');
   });
 
   /** Seed today's model-call count. Freezes Date at the real current instant
