@@ -989,7 +989,27 @@ for its release, never a guessed deadline; both gates clear is a
 verified-open source with a real zero, and either probe's own unknown
 verdict degrades the source — unknown stays unknown, never an open gate
 passed off as fact; deep links `phm agents bus status --json`, `phm
-fleet status`, `phm fleet resume`) — and READY jobs in the dispatch
+fleet status`, `phm fleet resume`) — and the Devin lane's
+consumption-connection settlement marker (the same
+`devinConsumptionConnectionUnconfirmed` inspection the consumption cache
+and `launchDevinTask`'s refusal apply, so the inbox and the lane can
+never disagree: every `devin connect`/`disconnect` transition writes
+'pending' before touching the Keychain and 'settled' after, and a crash
+between them leaves the durable marker pending — or unreadable or
+unsafe — while the lane fails closed, refusing every new Devin session
+and reporting organization consumption reads 'unavailable' until a
+later connect re-settles it; until now that fence was invisible here —
+Devin work kept listing while the lane refused every launch, and an
+agent had to already know the Devin panel to learn why; an unconfirmed
+marker lists once as high `devin-consumption-unconfirmed` — the lane is
+provably down for launches, the same class `channel-blocked` ranks —
+`since`/`expiresAt` stay null since the marker keeps no provable time
+and the fence waits for its re-settlement, never a guessed deadline; a
+confirmed or absent marker is a verified-open source with a real zero,
+and a throwing seam reports `unavailable` with a null pending — unknown
+stays unknown, never an open lane passed off as fact; deep links
+`phm devin status --json`, `phm devin connect`) — and READY jobs in
+the dispatch
 router queue that no recorded launch proves ever started (the same
 `readStuckQueue` read `phm queue stuck` and the desktop Queue view
 serve, so the surfaces can never disagree: work sitting READY in
