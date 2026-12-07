@@ -32,7 +32,7 @@ import { collectPoolBalances, poolsBalancePath, readAndWritePoolsBalance } from 
 
 const NOW = Date.parse('2026-12-07T05:30:00.000Z');
 const RESET = Math.floor(NOW / 1000) + 86_400;
-const SECRET = 'sk-admin-SUPERSECRETVALUE';
+const SECRET = 'sk-admin-EXAMPLESECRETVALUE';
 const dirs: string[] = [];
 
 afterEach(async () => {
