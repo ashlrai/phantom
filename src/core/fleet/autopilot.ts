@@ -32,6 +32,7 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { explainFleetAdmission, type FleetAdmissionReport } from '../../cli/fleet-admission.js';
+import { readPromptTexts } from './prompt-texts.js';
 import { readyHints } from './unfed-capacity.js';
 import { readFleetQueue, readSource, type FleetQueueV1, type Source } from './runs-parked-queue.js';
 import { clampLocalTarget, LOCAL_LANE } from './local-capacity.js';
@@ -220,6 +221,18 @@ export async function readFleetAutopilotState(
   const [readyMarket, routerQueueMd, slotsMarket, modelsMarket, budgetMarket, adaptiveMarket, batchSessions, claudeRecoveries, resourceLive] = marketFiles;
   const age = generatedAt.getTime() - (status.tick ?? NaN);
   const fresh = age >= 0 && age <= DISPATCHER_MAX_AGE_MS;
+  // dispatchd's _size_hint prompt-file leg, the same read `phm fleet unfed`
+  // pays: an envelope-less row's size<= bound lives in its prompt body, and
+  // the local/devin scope gates only fire when the market sees it. Runs only
+  // on a verified-complete ready.tsv read, like the replay itself.
+  const promptTexts = readyMarket.state === 'healthy'
+    ? await readPromptTexts(runsDir, readyMarket.text, routerQueueMd.text || null, {
+        read: async path => {
+          const source = await readSource(path, MARKET_FILE_MAX_BYTES, false);
+          return source.state === 'healthy' ? source.text : null;
+        },
+      })
+    : null;
   // The replay runs only on a verified-complete ready.tsv read: a degraded or
   // missing read would parse as zero supply and could silence real starvation.
   const market: FleetAutopilotMarket | null = readyMarket.state === 'healthy'
@@ -236,7 +249,7 @@ export async function readFleetAutopilotState(
           resourceLive: resourceLive.text || null,
           nowMs: generatedAt.getTime(),
         },
-        rows: readyHints(readyMarket.text, routerQueueMd.text || null).rows,
+        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts).rows,
         ...(status.healthy !== undefined && status.healthy.size > 0 ? { healthy: status.healthy } : {}),
       }
     : null;
