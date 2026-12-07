@@ -519,6 +519,8 @@ describe('outcome-quality evidence', () => {
       batch_members_known: 0,
       batch_size_known: 0,
       batch_size_mean: null,
+      areas_known: 0,
+      areas: null,
       market_view_known: 0,
       market_view: null,
       experiment_arms_known: 0,
@@ -947,6 +949,58 @@ describe('outcome-quality evidence', () => {
     expect(out).toContain('batch=5(sized:4,size_mean:4)');
   });
 
+  it('tallies the batch claim source-area label into group evidence', async () => {
+    // The member's batch_claim receipt carries the shared batch's
+    // area_of label — the code surface the batch targeted — beside the
+    // session id. The known cohort's area mix is advisory evidence: a
+    // merge rate built on src/core/router batches reads differently
+    // than one spread across the tree. A later solo claim clears the
+    // label like every other claim-scoped receipt, the outcome fold
+    // drops malformed labels before they reach the tally, and an
+    // unknown-cohort member stays out of the known group's count.
+    const BATCH = 'RQ-BATCH-syn0004';
+    const members: Array<[string, string]> = [
+      ['synthetic-area-a', 'src/core/router'],
+      ['synthetic-area-b', 'src/core/router'],
+      ['synthetic-area-c', 'family:FLEET'],
+      ['synthetic-area-d', 'test/core'],
+    ];
+    writeLedger([
+      ...merged(18),
+      ...members.map(([job, area]) => ({ job, event: 'batch_claim', batch: BATCH, area, lane: 'alpha', tier: 'work' })),
+      ...members.map(([job]) => event(job, 'alpha', 'code', 'MERGED')),
+      // A malformed label never survives the outcome fold's area shape:
+      // the claim still counts as batched, the area tally not.
+      { job: 'synthetic-area-bad', event: 'batch_claim', batch: BATCH, area: 'not a label!!', lane: 'alpha', tier: 'work' },
+      event('synthetic-area-bad', 'alpha', 'code', 'MERGED'),
+      // Claimed into a batch then re-dispatched solo: the later claim
+      // clears the label, so the job reads as unlabeled work.
+      { job: 'synthetic-area-cleared', event: 'batch_claim', batch: BATCH, area: 'src/cli', lane: 'alpha', tier: 'work' },
+      { job: 'synthetic-area-cleared', event: 'claim', lane: 'alpha', tier: 'work', work_class: 'code' },
+      event('synthetic-area-cleared', 'alpha', 'code', 'MERGED'),
+      // An unknown-cohort member stays out of the known group's tally.
+      { job: 'synthetic-area-unq', event: 'batch_claim', batch: BATCH, area: 'src/core/improve', lane: 'alpha', tier: 'work' },
+      event('synthetic-area-unq', 'alpha', 'code', 'VERIFIED'),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    const p = report.proposals[0];
+    expect(p).toMatchObject({ work_class: 'code', lane: 'alpha', known_n: 24 });
+    expect(p.evidence).toMatchObject({
+      batch_members_known: 5,
+      areas_known: 4,
+      areas: [
+        { area: 'src/core/router', jobs: 2 },
+        { area: 'family:FLEET', jobs: 1 },
+        { area: 'test/core', jobs: 1 },
+      ],
+    });
+    // Advisory context only: the held-merge weight math never reads it.
+    expect(p.proposed_weight).toBe(0.6);
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('areas=4(src/core/router:2,family:FLEET:1,test/core:1)');
+  });
+
   it('folds the market\'s recorded lane view into group evidence with per-signal coverage', async () => {
     // The newest route_decision's ranking_inputs[lane] is the lane_view()
     // snapshot choose() sorted the eligible lanes on at decision time —
@@ -1169,6 +1223,7 @@ describe('outcome-quality evidence', () => {
       tiers_known: 20, tiers: [{ tier: 'work', jobs: 20 }],
       sublanes_known: 0, sublanes: null,
       batch_members_known: 0, batch_size_known: 0, batch_size_mean: null,
+      areas_known: 0, areas: null,
       market_view_known: 0, market_view: null,
       experiment_arms_known: 0, experiment_arms: null,
     });

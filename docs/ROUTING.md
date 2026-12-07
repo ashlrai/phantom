@@ -4279,7 +4279,15 @@ cell). Batch members share one session and end through the member
 group's held-merge rate built partly on batched work reads
 differently than one built on solo dispatches — the batched share
 and session-size dose behind the merge figure, advisory context
-like every other evidence field, never the weight. The same evidence
+like every other evidence field, never the weight. The same
+receipt's source-area label tallies beside it — `areas_known`
+counts the known-cohort outcomes whose standing `batch_claim`
+carried a usable `area` (the batch's `area_of` word: `src/<a>/<b>`,
+`<top>/<a>`, `test/<a>` or `family:<PFX>`, validated through the
+telemetry channel's area-label shape) and `areas` breaks the count
+down by recorded label, most jobs first — the code surface the
+group's batched merges touched, advisory context like every other
+evidence field, never the weight. The same evidence
 block also tallies the market's recorded lane view —
 `market_view_known` counts the known-cohort outcomes whose newest
 `route_decision` recorded a `ranking_inputs` entry for the lane that

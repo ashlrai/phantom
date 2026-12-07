@@ -623,6 +623,21 @@ export interface RouterWeightEvidence {
   batch_size_known: number;
   batch_size_mean: number | null;
   /**
+   * Group outcomes (the known cohort) carrying the batch claim's
+   * recorded source-area label — `o.area`, the `area_of` word the
+   * member's standing `batch_claim` row wrote for the shared batch
+   * (`src/<a>/<b>`, `<top>/<a>`, `test/<a>` or `family:<PFX>`),
+   * joined newest-claim-stands like the batch session id itself: a
+   * later solo claim clears it and solo claims record no label, so
+   * the count never exceeds the batched share. `areas` tallies the
+   * recorded labels over the same cohort, most jobs first — the
+   * code surface the group's batched merges touched shows here as
+   * advisory context beside the repo mix, never the weight. Null
+   * when no outcome recorded an area — never zero-filled.
+   */
+  areas_known: number;
+  areas: { area: string; jobs: number }[] | null;
+  /**
    * Group outcomes (the known cohort) carrying the work market's
    * recorded lane view — the newest route_decision row's
    * `ranking_inputs` entry for the lane that ran the job, joined as
@@ -1405,6 +1420,8 @@ interface WeightEvidenceTally {
   batchMembers: number;
   batchSizeKnown: number;
   batchSizeSum: number;
+  areasKnown: number;
+  areaLabels: Map<string, number>;
   marketViewKnown: number;
   marketViewUtilKnown: number; marketViewUtilSum: number;
   marketViewEmptyKnown: number; marketViewEmptySum: number;
@@ -1460,6 +1477,7 @@ const freshTally = (): WeightEvidenceTally => ({
   modelsKnown: 0, modelLabels: new Map(), tiersKnown: 0, tierLabels: new Map(),
   sublanesKnown: 0, sublaneLabels: new Map(),
   batchMembers: 0, batchSizeKnown: 0, batchSizeSum: 0,
+  areasKnown: 0, areaLabels: new Map(),
   marketViewKnown: 0,
   marketViewUtilKnown: 0, marketViewUtilSum: 0,
   marketViewEmptyKnown: 0, marketViewEmptySum: 0,
@@ -1547,6 +1565,8 @@ const MAX_MODELS = 8;
 const MAX_TIERS = 8;
 /** Top recorded sublane labels kept per group, most jobs first. */
 const MAX_SUBLANES = 8;
+/** Top recorded batch source-area labels kept per group, most jobs first. */
+const MAX_AREAS = 8;
 /** Top recorded market-view posture/cost_class labels kept per group, most jobs first. */
 const MAX_MARKET_VIEW_LABELS = 8;
 /** Top recorded (ab, arm) experiment cells kept per group, most jobs first. */
@@ -1689,6 +1709,8 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   batch_members_known: t.batchMembers,
   batch_size_known: t.batchSizeKnown,
   batch_size_mean: t.batchSizeKnown === 0 ? null : round6(t.batchSizeSum / t.batchSizeKnown),
+  areas_known: t.areasKnown,
+  areas: t.areasKnown === 0 ? null : topJobs(t.areaLabels, 'area', MAX_AREAS),
   market_view_known: t.marketViewKnown,
   market_view: t.marketViewKnown === 0 ? null : {
     utilization_known: t.marketViewUtilKnown,
@@ -2477,6 +2499,18 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     // advisory context, never the weight.
     if (o.batch !== null) t.batchMembers++;
     if (o.batch_size !== null) { t.batchSizeKnown++; t.batchSizeSum += o.batch_size; }
+    // The batch claim's source-area label is the same receipt's
+    // recorded code surface: `area_of` names the `src/<a>/<b>`,
+    // `<top>/<a>`, `test/<a>` or `family:<PFX>` slice the shared
+    // batch targeted, and the outcome fold already bounds it through
+    // the telemetry channel's area-label shape, so it tallies
+    // verbatim like the other bounded labels. Solo claims record no
+    // area, so the count never exceeds the batched share — advisory
+    // context, never the weight.
+    if (o.area !== null) {
+      t.areasKnown++;
+      t.areaLabels.set(o.area, (t.areaLabels.get(o.area) ?? 0) + 1);
+    }
     // The dispatch-stamped experiment labels are attempt provenance like
     // the executor composition: `ab`/`arm` are the router-queue line's
     // A/B experiment tag and arm name (the TERRA-AB-1 vocabulary
