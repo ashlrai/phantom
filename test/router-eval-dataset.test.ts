@@ -132,6 +132,39 @@ describe('routerOutcomeToDatasetJob', () => {
     expect(line.chosen).toBe('alpha');
   });
 
+  it('treats a recorded launch_failed receipt as dispatch evidence', () => {
+    // dispatchd writes launch_failed only for a job whose .dispatched
+    // marker exists, so the receipt proves the claim even when the claim
+    // row itself aged out of the retained window. A retry action is
+    // transient backoff — the job is still in flight, so pending.
+    const line = routerOutcomeToDatasetJob(outcome({
+      claimed: false,
+      launch_fail_reason: 'launch_timeout', launch_fail_class: 'retryable',
+      launch_fail_action: 'retry', launch_fail_attempt: 2,
+    }))!;
+    expect(line.outcome).toBe('pending');
+    expect(line.chosen).toBe('alpha');
+  });
+
+  it('maps a give_up launch_failed receipt to failed through failure_class', () => {
+    // The same row mints failure_class when its action is give_up, so the
+    // job reads failed — the bounded retry budget is spent.
+    const line = routerOutcomeToDatasetJob(outcome({
+      launch_fail_reason: 'authentication', launch_fail_class: 'permanent',
+      launch_fail_action: 'give_up', launch_fail_attempt: 3,
+      failure_class: 'authentication',
+    }))!;
+    expect(line.outcome).toBe('failed');
+  });
+
+  it('keeps a job held when no launch_failed receipt recorded a reason', () => {
+    // The fold only records the launch_fail quad on a bounded `reason`;
+    // a job whose retained rows carry none of it stays held.
+    const line = routerOutcomeToDatasetJob(outcome({ lane: 'alpha' }))!;
+    expect(line.outcome).toBe('held');
+    expect(line.chosen).toBeNull();
+  });
+
   it('keeps a job with no claim receipt held even when lane evidence names an arm', () => {
     const line = routerOutcomeToDatasetJob(outcome({ lane: 'alpha', market_lane: 'beta' }))!;
     expect(line.outcome).toBe('held');
@@ -332,6 +365,13 @@ describe('end-to-end ledger fold', () => {
       // RQ-SKIP: skip-gate decline, never launched.
       JSON.stringify({ event: 'enqueue', job: 'RQ-SKIP', repo: 'site', lane: 'alpha', tier: 'work', ts: '2026-11-01T00:06:30Z' }),
       JSON.stringify({ event: 'skipped_empty', job: 'RQ-SKIP', repo: 'site', lane: 'alpha', reason: 'no_diff_expected', ts: '2026-11-01T00:06:45Z' }),
+      // RQ-LAUNCHFAIL: claimed and dispatched, then the launch attempt
+      // died retryable — no claim row survives in the window, so the
+      // launch_failed receipt is the only dispatch evidence.
+      JSON.stringify({ event: 'launch_failed', job: 'RQ-LAUNCHFAIL', repo: 'phantom', lane: 'alpha', tier: 'work', reason: 'launch_timeout', class: 'retryable', action: 'retry', attempt: 1, ts: '2026-11-01T00:07:00Z' }),
+      // RQ-LAUNCHGAVEUP: launch budget spent — the give_up row mints
+      // failure_class, so the job reads failed, not pending.
+      JSON.stringify({ event: 'launch_failed', job: 'RQ-LAUNCHGAVEUP', repo: 'site', lane: 'beta', tier: 'mid', reason: 'authentication', class: 'permanent', action: 'give_up', attempt: 3, ts: '2026-11-01T00:07:30Z' }),
       '',
     ].join('\n'));
     writeFileSync(join(root, 'metrics', 'work-market.jsonl'), [
@@ -364,6 +404,8 @@ describe('end-to-end ledger fold', () => {
     expect(byId.get('RQ-CLAIMED')).toMatchObject({ outcome: 'pending', chosen: 'alpha' });
     expect(byId.get('RQ-BATCHED')).toMatchObject({ outcome: 'pending', chosen: 'claude' });
     expect(byId.get('RQ-SKIP')).toMatchObject({ outcome: 'held', chosen: null });
+    expect(byId.get('RQ-LAUNCHFAIL')).toMatchObject({ outcome: 'pending', chosen: 'alpha' });
+    expect(byId.get('RQ-LAUNCHGAVEUP')).toMatchObject({ outcome: 'failed', chosen: 'beta' });
     // Every emitted line is a dataset job the harness accepts — already proven
     // by the parse above; spot-check the honesty fields stayed absent.
     expect(byId.get('RQ-PENDING')!.costUsd).toBeUndefined();
