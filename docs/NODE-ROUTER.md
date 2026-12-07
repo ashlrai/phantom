@@ -506,9 +506,12 @@ an agent polling beats can tell a fed node from an alive-but-held one without a
 separate `status`. On the standalone registry the reply can also carry `open`,
 the count of routable jobs in the node's owner scopes that fit its caps, auth
 and decline fences — the same `open` an empty `phm node pull` reports, so a
-keep-alive pass learns work is waiting without a separate `plan`; it is absent
-while zero and never appears on a pool witness, whose jobs claim through the
-pool worker rather than `phm node pull`.
+keep-alive pass learns work is waiting without a separate `plan` — and `fenced`,
+open's complement in the same `{ jobs, caps, auth, declined, capsNeeded }`
+shape an empty `pull` reports (`capsNeeded` omitted while empty), so a fenced
+queue reads apart from an empty one; both stay absent while zero and never
+appear on a pool witness, whose jobs claim through the pool worker rather than
+`phm node pull`.
 
 `phm node join --watch [--every <seconds>]` is the one-command first run on
 the standalone registry: it performs the ordinary join — same flags, same

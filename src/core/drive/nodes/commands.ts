@@ -4,7 +4,7 @@ import type { QueueJobV1 } from './queue-v1.js';
 import { isVersionCap } from './phm-version.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
 import { isNodeCapacity, isHostStats, validCap, validId, validSecretName } from './state.js';
-import { actionableClaim, jobBlockers, nodeCanAcceptWork, nodeCapacityView, openJobsForNode, routable, type RouteAssignment } from './router.js';
+import { actionableClaim, fencedJobsForNode, jobBlockers, nodeCanAcceptWork, nodeCapacityView, openJobsForNode, routable, type RouteAssignment } from './router.js';
 import { NODE_TASK_LIMIT, NODE_TASK_PART_LIMIT, validNodeTask, type EmbeddedNodeTask } from './task.js';
 
 export class UsageError extends Error {
@@ -654,14 +654,20 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // reports — routable jobs in this node's owner scopes with no cap, auth
       // or decline fence — so a `beat --watch` pass tells a waiting node there
       // is work to pull without a separate plan or a speculative pull. It is
-      // read-only and claims nothing. Standalone registries only: a pool
-      // witness's jobs claim through the pool worker, not `phm node pull`, so
-      // a pooled beat carries no count. Best-effort like leave's fenced read —
-      // a failed snapshot keeps the bare beat answer rather than fail a
-      // heartbeat that already landed, and the field stays off the reply
-      // while zero, the same only-when-it-says-something rule the admission
-      // fields follow.
+      // read-only and claims nothing. `fenced` is its complement: the scoped
+      // routable jobs this session's caps, auth or decline fences exclude, in
+      // the same `{ jobs, caps, auth, declined, capsNeeded }` shape an empty
+      // pull reports (capsNeeded omitted while empty, matching pull) — so a
+      // keep-alive pass reads a fenced queue apart from an empty one instead
+      // of waiting on work a --caps rejoin or a gh login would unblock.
+      // Standalone registries only: a pool witness's jobs claim through the
+      // pool worker, not `phm node pull`, so a pooled beat carries neither
+      // count. Best-effort like leave's fenced read — a failed snapshot keeps
+      // the bare beat answer rather than fail a heartbeat that already landed,
+      // and each field stays off the reply while zero, the same
+      // only-when-it-says-something rule the admission fields follow.
       let open: number | undefined;
+      let fenced: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[] } | undefined;
       try {
         const state = nodes.snapshot();
         if (state.pool === undefined) {
@@ -669,6 +675,9 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
           if (rec !== undefined) {
             const count = openJobsForNode(state, rec);
             if (count > 0) open = count;
+            const f = fencedJobsForNode(state, rec);
+            if (f.jobs > 0) fenced = { jobs: f.jobs, caps: f.caps, auth: f.auth, declined: f.declined,
+              ...(f.capsNeeded.length ? { capsNeeded: f.capsNeeded } : {}) };
           }
         }
       } catch { /* the beat already landed; the work count is an annotation */ }
@@ -676,6 +685,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         ...(beat.slots === undefined ? {} : { slots: beat.slots }),
         ...(beat.held === undefined ? {} : { held: beat.held }),
         ...(open === undefined ? {} : { open }),
+        ...(fenced === undefined ? {} : { fenced }),
         ...(auth === undefined ? {} : { auth }) };
     }
     case 'enqueue': {
