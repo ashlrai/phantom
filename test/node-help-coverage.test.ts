@@ -114,12 +114,15 @@ describe('fleet usage synopsis covers the accepted flag set', () => {
     ...(NODE_FLEET_FLAGS[verb]!.boolean ?? []),
   ];
   // Flags a synopsis may name that the verb parser never sees: --json is
-  // universal, and --watch/--every are stripped by the keep-alive wrappers on
-  // exactly the three verbs whose synopses nest them.
+  // universal, --watch/--every are stripped by the keep-alive wrappers on
+  // exactly the three verbs whose synopses nest them, and --task-file is
+  // resolved into --task-part args by the enqueue wrapper before parsing —
+  // runNodeFleet and the SSH endpoint never see it.
   const acceptedFlags = (verb: string): Set<string> => new Set([
     ...parserFlags(verb),
     '--json',
     ...(verb === 'join' || verb === 'beat' || verb === 'renew' ? ['--watch', '--every'] : []),
+    ...(verb === 'enqueue' ? ['--task-file'] : []),
   ]);
 
   it('names every flag the fleet parser accepts', () => {

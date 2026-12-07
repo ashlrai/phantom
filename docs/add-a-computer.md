@@ -94,7 +94,15 @@ locations (file presence only; nothing is executed and no sign-in is
 checked). The reply names any cap it cannot find under `unverifiedCaps` in
 `--json` and in a plain-words line in text
 mode: jobs requiring those caps will route here and cannot run until the CLI
-is installed, so install it or rejoin without the cap. `phm node status` and
+is installed, so install it or rejoin without the cap. A `--caps` name that
+near-misses a known lane spelling — `gkemini` for `gemini`, `claud` for
+`claude` — is reported under `capSuggestions` in `--json` as a map from the
+typed name to the likely one, and named in text with the leave+rejoin that
+advertises the corrected caps: a job requiring the corrected name will not
+route to a node still advertising the misspelling. Capability names are
+open, so the join stands as typed — the suggestion is advice for a likely
+typo, never a refusal, and exact known spellings, `phm-<version>` stamps,
+short prefixes and custom names never appear. `phm node status` and
 `phm node list` re-run the same file-presence check on every read and tag the
 node's line `unverified-caps=<cap>` for any advertised agent CLI still missing
 a binary — a cap installed (or removed) after the join reads correctly, and

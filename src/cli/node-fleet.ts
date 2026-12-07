@@ -750,6 +750,19 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     if (unverified !== undefined && unverified.length > 0) {
       lines.push(`Advertised caps with no agent CLI found on this machine: ${unverified.join(', ')} — jobs that require them will route here and cannot run until the CLI is installed (or rejoin without the cap).`);
     }
+    // A --caps name that near-misses a known lane advertises a capability no
+    // job requires — the join stands (names are open) but the intended lane
+    // silently takes no work. capSpellSuggestions names each suspect's likely
+    // spelling; the fix is the same leave+rejoin every profile change takes,
+    // with the corrected caps already swapped in.
+    const suggestions = out['capSuggestions'] as Record<string, string> | undefined;
+    if (suggestions !== undefined && Object.keys(suggestions).length > 0) {
+      const pairs = Object.entries(suggestions).map(([typed, fix]) => `'${typed}' looks like '${fix}'`).join(', ');
+      lines.push(`Advertised caps that look like misspellings of known lanes: ${pairs} — a job requiring the corrected name will not route here; if one was meant, leave and re-join with --caps naming it (capability names are open, so the join stands as typed).`);
+      const corrected = caps.map(cap => suggestions[cap] ?? cap);
+      lines.push(`  phm node leave --node ${String(out['nodeId'])} --session ${String(out['session'])}`,
+        `  ${joinHintCommand(String(out['nodeId']), { owners, caps: corrected }, { watch: true })}`);
+    }
     // The join names the other owner scopes this store already knows, minus
     // the ones this node joined: a mistyped --owner is otherwise silent until
     // a later status on the empty scope corrects it, and jobs under the other
@@ -1922,6 +1935,16 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       if (autoCaps === undefined && Array.isArray(caps)) {
         const unverified = unverifiedCliCaps(caps as string[], deps.cliBinaryDeps ?? {});
         if (unverified.length > 0) out['unverifiedCaps'] = unverified;
+        // A --caps name that near-misses a known lane advertises a capability
+        // no job requires: cap names are an open namespace so the join stands,
+        // but the node takes no work for the lane the operator meant — the
+        // same first-run dead end unverifiedCaps names for a missing binary,
+        // one step earlier. capSpellSuggestions names each suspect's likely
+        // spelling; explicit --caps only, where a human typed the names (a
+        // bare join's are machine-detected and cannot be mistyped).
+        const { capSpellSuggestions } = await import('../core/drive/nodes/cap-suggest.js');
+        const capSuggestions = capSpellSuggestions(caps as string[]);
+        if (Object.keys(capSuggestions).length > 0) out['capSuggestions'] = capSuggestions;
       }
       // A join into a scope already holding routable work names it: the
       // keep-alive line says how to stay live, but a first-run node also needs
