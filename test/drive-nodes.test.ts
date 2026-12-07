@@ -1774,11 +1774,12 @@ describe('result: read-only owner-scoped outcome', () => {
       .toEqual({ jobId: 'waiting', state: 'running', claimedBy: 'worker', asOf: 1000, enqueuedAt: 1000 });
     // A lapsed claim is fenced: still running, but no live claimant is named.
     // The claim's expiry also makes the job routable again — and with every
-    // node expired too, the read names the join that restores a taker.
+    // node expired too, the read names the rejoin that restores the dead
+    // record's profile as a taker, not a first join that would drop it.
     f.advance(100);
     expect(executeNodeFleet('result', resultArgs('waiting', 'o'), f.a))
       .toEqual({ jobId: 'waiting', state: 'running', asOf: 1100, enqueuedAt: 1000,
-        fix: "No live node belongs to owner 'o'. Run: phm node join --owner o" });
+        fix: "No live node belongs to owner 'o'. On worker, rejoin with: phm node join --node worker --owner o" });
   });
   it('names the routing fix only while the job has no taker', () => {
     const f = fixture();
@@ -2075,9 +2076,10 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).toContain('job j4 running (no live claim)');
       // A lapsed claim reads the same on result: still running, but no live
       // claimant is named — and with the node's session expired too, the read
-      // names the rejoin that restores a taker, --watch included.
+      // names the rejoin that restores the dead record's profile, --watch
+      // included, rather than a first join that would silently narrow it.
       expect(await cmdNodeFleet('result', ['--job', 'j4', '--owner', 'acme'], deps)).toBe(0);
-      expect(last(lines)).toBe("job j4: running (no live claim) — No live node belongs to owner 'acme'. Run: phm node join --owner acme --watch");
+      expect(last(lines)).toBe("job j4: running (no live claim) — No live node belongs to owner 'acme'. On box, rejoin with: phm node join --node box --owner acme --watch");
       // leave names the live session on a refusal, then succeeds.
       const live = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
       expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', session], deps)).toBe(0);
