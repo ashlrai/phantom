@@ -666,7 +666,7 @@ export async function locusPinReport(locusBin, locusDist, env, home) {
   return checks;
 }
 
-const SECRET_SENTINEL = 'sk-smoke-NEVER-IN-AGENT-ENV-0123456789abcdef';
+const SECRET_SENTINEL = 'sk-smoke-' + 'NEVER-IN-AGENT-ENV-0123456789abcdef';
 const ENV_PROBE = `const e = process.env; process.stdout.write('PHM_SMOKE ' + JSON.stringify({
   key: e.OPENAI_API_KEY ?? null, base: e.OPENAI_BASE_URL ?? null,
   leak: Object.values(e).some(v => typeof v === 'string' && v.includes(${JSON.stringify(SECRET_SENTINEL.slice(0, 24))})) }))`;

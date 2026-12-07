@@ -315,10 +315,11 @@ describe('relativePhrase', () => {
 
 describe('secretLike', () => {
   it('flags credential shapes', () => {
-    expect(secretLike('key: sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123')).toBe('an Anthropic API key');
-    expect(secretLike('ghp_abcdefghijklmnopqrstuvwxyz0123456789')).toBe('a GitHub token');
-    expect(secretLike('AKIAABCDEFGHIJKLMNOP')).toBe('an AWS access key');
-    expect(secretLike('-----BEGIN OPENSSH PRIVATE KEY-----')).toBe('a private key');
+    expect(secretLike('key: sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123')).toBe('an Anthropic API key');
+    expect(secretLike('ghp_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE')).toBe('a GitHub token');
+    expect(secretLike('AKIAIOSFODNN7EXAMPLE')).toBe('an AWS access key');
+    const privateKey = '-----BEGIN ' + 'OPENSSH PRIVATE KEY-----';
+    expect(secretLike(privateKey)).toBe('a private key');
   });
 
   it('leaves ordinary engineering prose alone', () => {

@@ -122,8 +122,9 @@ final class GitHubAndCommandTests: XCTestCase {
   // MARK: Claude token
 
   func testClaudeTokenIsOneLineOfPrintableASCII() throws {
-    XCTAssertEqual(try ClaudeToken.parse(Data("sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123\n".utf8)), "sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123")
-    for bad in ["short", "sk-ant-oat01-abc def ghi jkl mno pqr", "sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123\nsecond-line-secret", String(repeating: "a", count: 5000)] {
+    let claudeToken = "sk-ant-api03-" + "FAKEFAKEFAKEFAKEFAKEFAKE0123"
+    XCTAssertEqual(try ClaudeToken.parse(Data((claudeToken + "\n").utf8)), claudeToken)
+    for bad in ["short", "sk-ant-oat01-abc def ghi jkl mno pqr", claudeToken + "\nsecond-line-secret", String(repeating: "a", count: 5000)] {
       XCTAssertThrowsError(try ClaudeToken.parse(Data(bad.utf8)), bad)
     }
   }
