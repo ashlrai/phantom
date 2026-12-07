@@ -54,6 +54,7 @@ import type { AgentConversations } from '../src/core/fleet/agent-conversations.j
 import type { SlackJournalRead, SlackObservation } from '../src/core/agents/slack-journal.js';
 import type { SlackSendReceiptRead } from '../src/core/agents/slack-send-receipts.js';
 import type { SentReceipt } from '../src/core/agents/slack-reply-binding.js';
+import type { SlackRequestTraceRead, SlackTraceRow } from '../src/core/agents/slack-request-trace.js';
 import type { LeaderThreadUndeliveredItem, LeaderThreadUndeliveredRead } from '../src/core/vision/leader-thread.js';
 import type { LeaderNetworkDigestFact, LeaderNetworkRequestFact, LeaderNetworkStateRead } from '../src/core/agents/leader-network-read.js';
 import type { LeaderReplyPending, LeaderRepliesLedgerRead } from '../src/core/comms/leader-replies-ledger.js';
@@ -3677,6 +3678,146 @@ describe('readUnifiedInbox slack sends', () => {
     });
     expect(byKind.items.map(i => i.id)).toEqual([`slack-sends:${KEY_A}`]);
     expect(inbox.items.filter(i => i.kind === 'slack-send-unconfirmed')).toHaveLength(1);
+  });
+});
+
+describe('readUnifiedInbox slack replies', () => {
+  const AT = '2026-11-07T06:00:00.000Z';
+  const CH = 'C0123ABCD';
+  const THREAD = '1762000000.000100';
+  const MSG = '1762000001.000200';
+  const row = (over: Partial<SlackTraceRow> = {}): SlackTraceRow => ({
+    at: AT, channelId: CH, threadTs: THREAD, messageTs: MSG,
+    ingress: 'posted', outcome: 'unanswered', ...over,
+  });
+  const trace = (rows: SlackTraceRow[], over: Partial<SlackRequestTraceRead> = {}): SlackRequestTraceRead => {
+    const counts = { total: rows.length, answered: 0, uncertain: 0, busFailed: 0, unanswered: 0 };
+    for (const r of rows) {
+      if (r.outcome === 'answered') counts.answered += 1;
+      else if (r.outcome === 'uncertain') counts.uncertain += 1;
+      else if (r.outcome === 'bus-failed') counts.busFailed += 1;
+      else counts.unanswered += 1;
+    }
+    return { asOf: AT, rows, counts, sources: { journal: 'ok', sends: 'ok' }, ...over };
+  };
+  const pinned = {
+    readRequests: () => ({ status: 'missing' as const, requests: [] }),
+  };
+  const readWith = (readSlackReplies: () => SlackRequestTraceRead) =>
+    readUnifiedInbox({ runsDir, busRoot, now: () => now, ...pinned, readSlackReplies });
+
+  it('lists unanswered and proven-uncertain rows as warn items and keeps the rest out', async () => {
+    const inbox = await readWith(() => trace([
+      row(),
+      // An attempted reply receipt is unproven delivery — still pending work.
+      row({ messageTs: '1762000002.000300', outcome: 'uncertain' }),
+      // Proved deliveries, bus-ingress failures and unverifiable rows are
+      // not this source's work: answered stays out, bus-failed stays with
+      // the slack source, unverified cannot be certified unanswered.
+      row({ messageTs: '1762000003.000400', outcome: 'answered' }),
+      row({ messageTs: '1762000004.000500', outcome: 'bus-failed' }),
+      row({ messageTs: '1762000005.000600', outcome: 'uncertain', evidence: 'unverified' }),
+    ]));
+    expect(inbox.sources['slack-replies']).toEqual({ state: 'healthy', pending: 2 });
+    const items = inbox.items.filter(i => i.source === 'slack-replies');
+    expect(items).toHaveLength(2);
+    expect(items.map(i => i.id).sort()).toEqual([
+      `slack-replies:${CH}:${MSG}`,
+      `slack-replies:${CH}:1762000002.000300`,
+    ]);
+    const unanswered = items.find(i => i.kind === 'slack-reply-unanswered')!;
+    expect(unanswered).toMatchObject({
+      severity: 'warn', blocking: false,
+      title: 'Slack request unanswered',
+      since: AT, expiresAt: null,
+      act: [
+        `phm fleet slack-trace --channel ${CH} --thread ${THREAD} --message ${MSG} --json`,
+        'phm leader inbox --json',
+        'phm channels slack status --json',
+      ],
+    });
+    expect(unanswered.detail).toContain(`channel ${CH}`);
+    expect(unanswered.detail).toContain(`thread ${THREAD}`);
+    expect(unanswered.detail).toContain(`message ${MSG}`);
+    const uncertain = items.find(i => i.kind === 'slack-reply-uncertain')!;
+    expect(uncertain.title).toBe('Slack reply uncertain');
+    // Rows carry channel/thread/message evidence only — never request or
+    // reply text.
+    for (const item of items) {
+      expect(JSON.stringify(item)).not.toContain('text');
+      expect(item.expiresAt).toBeNull();
+    }
+  });
+
+  it('collapses repeated journal rows of one message to the newest verdict', async () => {
+    const inbox = await readWith(() => trace([
+      row({ at: '2026-11-07T05:00:00.000Z' }),
+      row({ at: '2026-11-07T07:00:00.000Z', outcome: 'answered' }),
+    ]));
+    // The newest row for the message is answered — nothing lists.
+    expect(inbox.items.filter(i => i.source === 'slack-replies')).toHaveLength(0);
+    const stillOpen = await readWith(() => trace([
+      row({ at: '2026-11-07T05:00:00.000Z', outcome: 'answered' }),
+      row({ at: '2026-11-07T07:00:00.000Z' }),
+    ]));
+    const items = stillOpen.items.filter(i => i.source === 'slack-replies');
+    expect(items).toHaveLength(1);
+    expect(items[0]!.since).toBe('2026-11-07T07:00:00.000Z');
+  });
+
+  it('keeps only the bare trace read when row ids fail the shape guard', async () => {
+    const inbox = await readWith(() => trace([row({ channelId: 'bad id; touch /tmp/x', threadTs: 'nope', messageTs: 'alsono' })]));
+    const item = inbox.items.find(i => i.source === 'slack-replies')!;
+    expect(item.act).toEqual([
+      'phm fleet slack-trace --json',
+      'phm leader inbox --json',
+      'phm channels slack status --json',
+    ]);
+  });
+
+  it('reports degraded when either store read degraded or the journal projection omitted rows', async () => {
+    const degradedSends = await readWith(() => trace([row()], { sources: { journal: 'ok', sends: 'degraded' } }));
+    expect(degradedSends.sources['slack-replies']).toEqual({ state: 'degraded', pending: 1 });
+    const omitted = await readWith(() => trace([row()], { journalProjectionOmitted: true }));
+    expect(omitted.sources['slack-replies']).toEqual({ state: 'degraded', pending: 1 });
+    expect(omitted.items.filter(i => i.source === 'slack-replies')).toHaveLength(1);
+  });
+
+  it('reports missing only when both stores are verified absent', async () => {
+    const missing = await readWith(() => trace([], { sources: { journal: 'missing', sends: 'missing' } }));
+    expect(missing.sources['slack-replies']).toEqual({ state: 'missing', pending: 0 });
+    // One store present is still a real read — never a fabricated missing.
+    const half = await readWith(() => trace([], { sources: { journal: 'missing', sends: 'ok' } }));
+    expect(half.sources['slack-replies']).toEqual({ state: 'healthy', pending: 0 });
+  });
+
+  it('reports unavailable on a throwing seam while other sources still list', async () => {
+    writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- fake needs-you line\n');
+    const inbox = await readUnifiedInbox({
+      runsDir, busRoot, now: () => now, ...pinned,
+      readSlackReplies: () => { throw new Error('boom'); },
+    });
+    expect(inbox.sources['slack-replies']).toEqual({ state: 'unavailable', pending: null });
+    expect(inbox.items.filter(i => i.source === 'slack-replies')).toHaveLength(0);
+    expect(inbox.items.filter(i => i.source === 'needs-you')).toHaveLength(1);
+  });
+
+  it('filters by its own source and kinds like every other source', async () => {
+    const seam = () => trace([row(), row({ messageTs: '1762000002.000300', outcome: 'uncertain' })]);
+    const bySource = await readUnifiedInbox({
+      runsDir, busRoot, now: () => now, ...pinned,
+      readSlackReplies: seam, filter: { source: 'slack-replies' },
+    });
+    expect(bySource.items.map(i => i.id).sort()).toEqual([
+      `slack-replies:${CH}:${MSG}`,
+      `slack-replies:${CH}:1762000002.000300`,
+    ]);
+    expect(bySource.filter).toEqual({ source: 'slack-replies' });
+    const byKind = await readUnifiedInbox({
+      runsDir, busRoot, now: () => now, ...pinned,
+      readSlackReplies: seam, filter: { kind: 'slack-reply-uncertain' },
+    });
+    expect(byKind.items.map(i => i.id)).toEqual([`slack-replies:${CH}:1762000002.000300`]);
   });
 });
 

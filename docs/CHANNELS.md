@@ -862,7 +862,35 @@ repeated keys collapsing to one item, deep links `phm channels slack
 status`, `phm fleet slack-trace --channel … [--thread …]` and `phm
 channels slack run --seconds 60` — the bounded pass that re-drives the
 delivery and marks the receipt `sent` without reposting — with source
-state the send-store read's own, never fabricated) — and Leader-thread
+state the send-store read's own, never fabricated) — and Slack requests
+whose Leader reply the send-store binding cannot prove (the same
+`readSlackRequestTrace` the `phm fleet slack-trace` verb serves, joining
+the bounded journal and send-store reads through `bindSlackReplies`, so
+the inbox and the verb can never disagree: a journaled request carrying a
+reply identity — the `requestId` the journal writes only for a positive
+Leader route — whose exact reply key has no `sent` receipt lists as a warn
+`slack-reply-unanswered`; one whose reply key is only `attempted` or
+whose stored evidence is inconsistent lists as a warn
+`slack-reply-uncertain` — the per-request verdicts until now only the
+trace verb exposed, invisible whenever `network-state.json` is missing or
+unreadable while the journal-plus-receipts binding still proves them;
+rows without a reply identity — peer-path messages, legacy rows, requests
+never routed to the Leader — stay `unverified` and never list, `bus-failed`
+rows stay with the `slack` source and `answered` rows are proved
+deliveries; the route journal and this binding are independent evidence,
+so a reply the send store later reconciles to `sent` reads answered even
+while the route journal's `attempted` flag still stands; items name
+channel, thread and message ts only, never text, `since` the journal
+receive time and `expiresAt` null — the request waits for a proven reply
+or a reconcile, never a guessed deadline; repeated journal rows of one
+message collapse to the newest, deep links `phm fleet slack-trace
+--channel … --thread … --message …`, `phm leader inbox` and `phm channels
+slack status`, and source state mirrors the trace's own reads — either
+store `degraded`, or an `ok` journal read whose bounded projection omitted
+valid stored rows, reports `degraded` since pending is then a floor over
+the retained window; both stores `missing` reports `missing`; a throwing
+read reports `unavailable` — never an empty list passed off as fact) —
+and Leader-thread
 messages whose Telegram delivery the drain can no longer finish (the same
 `readLeaderThreadUndelivered` read-only scan of the thread log and delivery
 index `drainLeaderThread` drains — every listing path syncs memos first, a
