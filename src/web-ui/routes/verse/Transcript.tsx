@@ -774,8 +774,21 @@ const TurnPlaceholder = memo(function TurnPlaceholder({ turnKey, index, height, 
  * `match` only changes for turns a search touches. So a streamed token
  * re-renders exactly one TurnView.
  */
+let turnViewRenderProbe: Map<string, number> | null = null;
+
+/** Counts TurnView commits for the streaming test. Production leaves the probe unset. */
+export function installTurnViewRenderProbe(): { counts: Map<string, number>; stop: () => void } {
+  const counts = new Map<string, number>();
+  turnViewRenderProbe = counts;
+  return {
+    counts,
+    stop: () => { if (turnViewRenderProbe === counts) turnViewRenderProbe = null; },
+  };
+}
+
 const TurnView = memo(function TurnView({ turn, index, facts, explained, engine, match, reasoning, onJumpTool, onJumpAnchor, registerNode,
   openFile, silentNote }: TurnViewProps) {
+  if (turnViewRenderProbe) turnViewRenderProbe.set(turn.key, (turnViewRenderProbe.get(turn.key) ?? 0) + 1);
   const running = turn.status === 'running';
   // Stable, so a streamed token's re-render does not detach and re-observe the node.
   const nodeRef = useCallback((node: HTMLElement | null) => registerNode(turn.key, node), [registerNode, turn.key]);
