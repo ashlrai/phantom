@@ -630,6 +630,7 @@
     "src/core/agents/bus-identity-mcp.ts",
     "src/core/agents/bus-identity.ts",
     "src/core/agents/bus-inbox-mcp.ts",
+    "src/core/agents/bus-join-mcp.ts",
     "src/core/agents/bus-mesh-mcp.ts",
     "src/core/agents/bus-messages-mcp.ts",
     "src/core/agents/bus-page-mcp.ts",

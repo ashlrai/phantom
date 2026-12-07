@@ -541,6 +541,14 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "append",
     },
     {
+      "name": "ashlr_agent_bus_send",
+      "safety": "append",
+    },
+    {
+      "name": "ashlr_agent_bus_join",
+      "safety": "append",
+    },
+    {
       "name": "ashlr_agent_bus_work_feed",
       "safety": "read",
     },
@@ -4769,6 +4777,206 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_work_write",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "from": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "job": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "kind": {
+          "description": "<description>",
+          "enum": [
+            "note",
+            "context",
+          ],
+          "type": "string",
+        },
+        "op": {
+          "description": "<description>",
+          "enum": [
+            "dm",
+            "post",
+            "channel-post",
+            "channel-heartbeat",
+            "handoff",
+            "wake",
+          ],
+          "type": "string",
+        },
+        "priority": {
+          "description": "<description>",
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3",
+          ],
+          "type": "string",
+        },
+        "prompt": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "reason": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "refs": {
+          "description": "<description>",
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "replyTo": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "state": {
+          "description": "<description>",
+          "enum": [
+            "online",
+            "offline",
+          ],
+          "type": "string",
+        },
+        "task": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "text": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "to": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "topic": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "ttlMs": {
+          "description": "<description>",
+          "type": "number",
+        },
+        "wake": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+      },
+      "required": [
+        "op",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_send",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "aliases": {
+          "description": "<description>",
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "channel": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "cli": {
+          "description": "<description>",
+          "enum": [
+            "claude",
+            "codex",
+            "devin",
+            "cursor",
+            "grok",
+          ],
+          "type": "string",
+        },
+        "displayName": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "from": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "handle": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "members": {
+          "description": "<description>",
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "model": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "op": {
+          "description": "<description>",
+          "enum": [
+            "register",
+            "channel-create",
+            "channel-join",
+            "channel-leave",
+          ],
+          "type": "string",
+        },
+        "provider": {
+          "description": "<description>",
+          "enum": [
+            "grokbot",
+            "openai-dot",
+            "codex-cmp",
+            "codex-personal",
+            "devin",
+            "cursor-cloud",
+            "claude",
+            "glm",
+            "stacksync",
+            "local",
+          ],
+          "type": "string",
+        },
+      },
+      "required": [
+        "op",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_join",
   },
   {
     "inputSchema": {
