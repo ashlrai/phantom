@@ -8125,6 +8125,23 @@ after the cutoff are excluded from the fold and from PR claim attribution.
 Receipts at the cutoff are included. Exact replays of dated terminal
 receipts preserve the first occurrence's position and evidence snapshot.
 Undated receipts retain ledger order.
+
+A job's terminal outcome resolves from the phase fields first, then the
+verdict event names (`merged`/`closed`/`revert`/`reverted`), then the
+dispatchd terminal receipts the sibling outcome folds count: a `finish`
+row resolves `failed` on failure evidence (a nonzero `exit_code`/`exitCode`
+or a recorded `failure_reason`/`failure_class`/`pool_error` label, snake or
+camel spelling); an `empty: true` finish resolves `failed` the same way
+unless its `empty_class` — the recorded `no_diff`/`error`/`unknown` label
+or the class derived from the same exit/pool evidence — is the proven
+`no_diff` no-op, which resolves `empty`; a `launch_failed`
+row resolves `failed` only on `action: 'give_up'` (`retry` receipts are
+transient); a `publish`/`published` row resolves `failed` only on the
+station's bounded refusal classes (`denied`, `abort_*`). A publish refusal
+class also feeds `failureClass`; non-refusal publish classes
+(`pr`/`archived`/`empty`/`unknown`) and unbounded spellings never do.
+`launch_terminal`, `task_outcome` and other bookkeeping rows still resolve
+nothing.
 ## Launch vitals reader
 
 `readLaunchVitals(runs?, now?)` accepts optional report time in epoch
