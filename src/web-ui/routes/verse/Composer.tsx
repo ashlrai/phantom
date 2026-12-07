@@ -119,6 +119,7 @@ import type { VerseFileMatch } from '../../../core/verse/workbench-types.js';
 import type { SendInterceptor } from './multimodel/MultiModelBar.js';
 import styles from './Composer.module.css';
 import cstyles from './composer/composer.module.css';
+import { keyHint } from './shell/command-keys.js';
 
 /**
  * 3.16 multi-model line (Auto seat, Compare, cheap-first, meter) — its own
@@ -1211,7 +1212,7 @@ export function Composer({ sessionId = null, seats, seat, engine, running, disab
               </button>
             ) : null}
             {running ? (
-              <Tooltip label="Stop the running turn — or Esc from an empty box" shortcut="⌘.">
+              <Tooltip label="Stop the running turn — or Esc from an empty box" shortcut={keyHint('⌘.')}>
                 <button key="stop" type="button" className={`${cstyles.iconButton} ${styles.stop}`} onClick={onStop} aria-label="Stop the running turn">
                   <span className={styles.stopIcon} aria-hidden="true" />
                 </button>
@@ -1255,7 +1256,7 @@ export function Composer({ sessionId = null, seats, seat, engine, running, disab
                   : disabled && disabledReason ? disabledReason
                     : running && managerMode ? <><kbd>Enter</kbd> sends to the manager · the native turn continues separately</> : running ? (queueAvailable
                       ? <><kbd>Enter</kbd> queues (sends when this turn ends) · <kbd>{shortcutLabel('composer.stop-and-send')}</kbd> stops and sends · <kbd>Esc</kbd> stops</>
-                      : <>Reply in progress — your draft stays here · <kbd>⌘.</kbd> or Stop interrupts the turn</>)
+                      : <>Reply in progress — your draft stays here · <kbd>{keyHint('⌘.')}</kbd> or Stop interrupts the turn</>)
                       : showHandoffHelp
                         ? <>Handoff note drafted from the previous chat — review or edit it; nothing is spent until you press Send.</>
                         : historyAt !== -1 ? <>Recalled message {historyAt + 1} of {history.current.length} · <kbd>↓</kbd> returns to your draft</>

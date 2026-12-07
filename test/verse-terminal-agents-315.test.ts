@@ -114,9 +114,9 @@ describe('terminal-agent-hooks — per-launch hooks, never a global config', () 
     expect(agentKindForApp(null)).toBeNull();
   });
 
-  it('Claude Code: a private dir, the token only in the script, and --settings with our four hooks', async () => {
+  it.runIf(process.platform !== 'win32')('Claude Code: a private dir, the token only in the script, and --settings with our four hooks', async () => {
     const token = 'f'.repeat(48);
-    const install = await installAgentHooks({ kind: 'claude-code', tabId: 't-abc', token, baseUrl: 'http://127.0.0.1:4321', root: dir });
+    const install = await installAgentHooks({ kind: 'claude-code', tabId: 't-abc', token, baseUrl: 'http://127.0.0.1:4321', root: dir, platform: 'linux' });
     expect(install).not.toBeNull();
     expect(install!.dir).toBe(path.join(dir, 't-abc'));
     expect(fs.statSync(install!.dir).mode & 0o777).toBe(0o700);
@@ -135,7 +135,7 @@ describe('terminal-agent-hooks — per-launch hooks, never a global config', () 
   });
 
   it('Codex: -c notify for this one process; Devin and Grok get no hooks; a remote base URL is refused', async () => {
-    const codex = await installAgentHooks({ kind: 'codex', tabId: 't-cdx', token: 'a'.repeat(48), baseUrl: 'http://127.0.0.1:1', root: dir });
+    const codex = await installAgentHooks({ kind: 'codex', tabId: 't-cdx', token: 'a'.repeat(48), baseUrl: 'http://127.0.0.1:1', root: dir, platform: 'linux' });
     expect(codex!.args[0]).toBe('-c');
     expect(JSON.parse(codex!.args[1]!.slice('notify='.length))).toEqual(['/bin/sh', path.join(dir, 't-cdx', 'hook.sh'), 'idle']);
     expect(shellJoinArgs(codex!.args)).toMatch(/^-c 'notify=\["\/bin\/sh",/);
@@ -144,7 +144,7 @@ describe('terminal-agent-hooks — per-launch hooks, never a global config', () 
     await expect(installAgentHooks({ kind: 'codex', tabId: 't-x', token: 'a', baseUrl: 'http://evil.example:1', root: dir })).rejects.toThrow();
   });
 
-  it('refuses a hooks root another user (or anyone) could read', async () => {
+  it.runIf(process.platform !== 'win32')('refuses a hooks root another user (or anyone) could read', async () => {
     fs.chmodSync(dir, 0o755);
     await expect(installAgentHooks({ kind: 'claude-code', tabId: 't-abc', token: 'f'.repeat(48), baseUrl: 'http://127.0.0.1:1', root: dir })).rejects.toThrow(/readable by others/);
   });
@@ -155,6 +155,20 @@ describe('terminal-agent-hooks — per-launch hooks, never a global config', () 
     expect(script.trim().endsWith('exit 0')).toBe(true);
     expect(script).toContain('-m 3');
     expect(claudeHookSettings('/x/hook.sh')).toMatchObject({ hooks: { Notification: [{ hooks: [{ timeout: 5 }] }] } });
+  });
+
+  it('Windows: a Node hook run by this node binary, never /bin/sh', async () => {
+    const token = 'e'.repeat(48);
+    const claude = await installAgentHooks({ kind: 'claude-code', tabId: 't-win', token, baseUrl: 'http://127.0.0.1:4321', root: dir, platform: 'win32' });
+    const settings = JSON.parse(fs.readFileSync(claude!.args[1]!, 'utf8')) as { hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>> };
+    const stop = settings.hooks['Stop']![0]!.hooks[0]!.command;
+    expect(stop).toBe(`"${process.execPath}" "${path.join(dir, 't-win', 'hook.mjs')}" idle`);
+    expect(stop).not.toContain('/bin/sh');
+    expect(fs.existsSync(path.join(dir, 't-win', 'hook.sh'))).toBe(false);
+    expect(fs.readFileSync(path.join(dir, 't-win', 'hook.mjs'), 'utf8')).toContain(token);
+    expect(fs.readFileSync(claude!.args[1]!, 'utf8')).not.toContain(token);
+    const codex = await installAgentHooks({ kind: 'codex', tabId: 't-wcx', token, baseUrl: 'http://127.0.0.1:1', root: dir, platform: 'win32' });
+    expect(JSON.parse(codex!.args[1]!.slice('notify='.length))).toEqual([process.execPath, path.join(dir, 't-wcx', 'hook.mjs'), 'idle']);
   });
 
   it('reads a Notification body: a question is needs-you with its message, "waiting for your input" is idle', () => {
