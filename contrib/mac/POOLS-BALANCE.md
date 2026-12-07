@@ -57,8 +57,10 @@ A pinned job is also refused on a blocked promo lane. Pinned jobs on other lanes
 
 If the file carries `cadence_s` (the reader's interval in seconds), the router computes
 `max_age = 3 * cadence_s`, clamped to 300..1800, and passes that `max_age` and the skew into
-`blocked_lanes`. `clock_skew_s` defaults to 60 unless the reader sets a non-negative number.
-A file without `cadence_s` keeps the 900 second bound. A reading is fresh while
+`blocked_lanes`. `clock_skew_s` is clamped to 0..60. Missing, negative, NaN, inf, bool or
+non-numeric values fall back to 60. `blocked_lanes` and `_fresh` apply the same clamps to
+caller overrides, so a huge `max_age` or `clock_skew_s` cannot widen the window. A file
+without `cadence_s` keeps the 900 second bound. A reading is fresh while
 `-clock_skew_s <= now - generated_at <= max_age` (and the same bound applies to each row's `read_at`).
 
 ## Promo lanes

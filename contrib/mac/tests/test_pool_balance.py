@@ -142,7 +142,10 @@ class Gate(unittest.TestCase):
         self.assertEqual(pb.freshness(dict(cadence_s=700)), (1800, 60))         # 3x700=2100, clamped down
         self.assertEqual(pb.freshness(dict(cadence_s=200, clock_skew_s=15)), (600, 15))
         self.assertEqual(pb.freshness(dict(cadence_s=200, clock_skew_s=0)), (600, 0))
-        for bad in (-1, "15", None, True):
+        self.assertEqual(pb.freshness(dict(clock_skew_s=60))[1], 60)
+        self.assertEqual(pb.freshness(dict(clock_skew_s=120))[1], 60)           # cap
+        self.assertEqual(pb.freshness(dict(clock_skew_s=1e12))[1], 60)
+        for bad in (-1, "15", None, True, float("nan"), float("inf"), float("-inf")):
             self.assertEqual(pb.freshness(dict(clock_skew_s=bad))[1], 60)
 
     def test_cadence_derived_max_age_decides_staleness(self):
@@ -160,16 +163,44 @@ class Gate(unittest.TestCase):
         d["cadence_s"] = 60
         self.write(d)
         self.assertEqual(set(self.blocked()), {"claude-api", "codex-api"})
-        # explicit max_age still overrides the derived bound
-        self.assertEqual(pb.blocked_lanes(str(self.path), now=NOW, max_age=10_000), {})
+        # explicit max_age is clamped to 1800, so a 2000s-old file stays stale even with max_age=10000
+        d = doc(*self.good_promo(), age=2000)
+        d["cadence_s"] = 500
+        self.write(d)
+        self.assertEqual(set(pb.blocked_lanes(str(self.path), now=NOW, max_age=10_000)), {"claude-api", "codex-api"})
+        # an in-range override still wins: 400s-old file is stale at derived 300, fresh at max_age=900
+        d = doc(*self.good_promo(), age=400)
+        d["cadence_s"] = 60
+        self.write(d)
+        self.assertEqual(set(self.blocked()), {"claude-api", "codex-api"})
+        self.assertEqual(pb.blocked_lanes(str(self.path), now=NOW, max_age=900), {})
 
     def test_reader_stated_clock_skew(self):
-        d = doc(*self.good_promo(), age=-90)   # reader clock 90s ahead of now
-        self.write(d)
-        self.assertEqual(set(self.blocked()), {"claude-api", "codex-api"})   # default skew 60
-        d["clock_skew_s"] = 120
+        d = doc(*self.good_promo(), age=-30)   # reader clock 30s ahead, within the 60s cap
         self.write(d)
         self.assertEqual(self.blocked(), {})
+        d = doc(*self.good_promo(), age=-90)   # 90s ahead is stale at the default and at the 60s cap
+        self.write(d)
+        self.assertEqual(set(self.blocked()), {"claude-api", "codex-api"})
+        d["clock_skew_s"] = 120                # stated 120 is clamped to 60, still stale
+        self.write(d)
+        self.assertEqual(set(self.blocked()), {"claude-api", "codex-api"})
+        d = doc(*self.good_promo(), age=-30)
+        d["clock_skew_s"] = 45
+        self.write(d)
+        self.assertEqual(self.blocked(), {})
+
+    def test_huge_clock_skew_cannot_fresh_a_future_generated_at(self):
+        # Security reproduction: clock_skew_s=1e12 must not make generated_at 1 hour in the future count as fresh.
+        self.assertEqual(pb.freshness(dict(clock_skew_s=1e12))[1], 60)
+        self.assertEqual(pb.freshness(dict(clock_skew_s=float("inf")))[1], 60)
+        d = doc(*self.good_promo(), age=-3600)
+        d["clock_skew_s"] = 1e12
+        self.write(d)
+        self.assertEqual(set(pb.blocked_lanes(str(self.path), now=NOW)), {"claude-api", "codex-api"})
+        self.assertTrue(all(reason == "pools-balance stale" for reason, _ in pb.blocked_lanes(str(self.path), now=NOW).values()))
+        # a caller override is clamped the same way
+        self.assertEqual(set(pb.blocked_lanes(str(self.path), now=NOW, skew=1e12)), {"claude-api", "codex-api"})
 
 
 class RouterWiring(unittest.TestCase):
@@ -231,6 +262,15 @@ class RouterWiring(unittest.TestCase):
         self.assertEqual(res["claude-api"], {"used_frac": 0.1})
         self.assertIn("pb.freshness(doc)", Path(router.__file__).read_text())
         self.assertIn("max_age=max_age, skew=skew", Path(router.__file__).read_text())
+
+    def test_huge_clock_skew_cannot_open_promo_lanes_on_a_future_file(self):
+        d = doc(row("anthropic-org-promo", 120.0, hard=True), row("openai-org-promo", 80.0, hard=True), age=-3600)
+        d["clock_skew_s"] = 1e12
+        self.state.write_text(json.dumps(d))
+        res, _ = router.load(self.q)
+        self.assertEqual(res["claude-api"]["used_frac"], 1.0)
+        self.assertEqual(res["claude-api"]["pool_gate"], "pools-balance stale")
+        self.assertEqual(res["codex-api"]["used_frac"], 1.0)
 
     def test_router_without_pool_balance_still_blocks_promo_lanes(self):
         lone = Path(self.tmp.name) / "bin"

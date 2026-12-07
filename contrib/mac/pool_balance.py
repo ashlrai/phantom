@@ -7,8 +7,9 @@ Rules, all fail closed for promo credit and fail open (current routing) for ever
   * A promo pool (builtin map below, or a row with kind "promo") is eligible only with a fresh reading that shows a
     positive balance AND hard_limit_confirmed true. A missing, stale or unparseable file, or a missing row, blocks it.
     A row whose resolved lane is claude-api or codex-api is also promo, whatever its pool name or kind.
-  * Freshness: if the file carries cadence_s, max_age is 3 x cadence_s clamped to 300..1800; clock_skew_s defaults to 60
-    unless the reader states otherwise. The router reads those bounds and passes them into blocked_lanes.
+  * Freshness: if the file carries cadence_s, max_age is 3 x cadence_s clamped to 300..1800; clock_skew_s is clamped to
+    0..60 and falls back to 60 when missing, negative, NaN, inf, bool or non-numeric. blocked_lanes and _fresh apply the
+    same clamps to caller overrides. The router reads those bounds and passes them into blocked_lanes.
   * Any other pool is skipped while a fresh reading shows remaining <= 0 and its reset_at is still ahead (or unknown).
     After reset_at it is eligible again. A stale reading or a null balance never blocks it.
   * A missing, oversized, unparseable or stale file never blocks a non-promo lane.
@@ -23,7 +24,8 @@ from datetime import datetime
 
 SCHEMA = "pools-balance.v1"
 MAX_AGE_S = 900        # same freshness bound as resource-pool.json and resource-live
-CLOCK_SKEW_S = 60      # a reader clock slightly ahead of ours is not stale
+CLOCK_SKEW_S = 60      # default and upper cap; a reader clock slightly ahead of ours is not stale
+CLOCK_SKEW_MAX_S = 60  # clock_skew_s is clamped to 0..CLOCK_SKEW_MAX_S
 CADENCE_FACTOR = 3      # max_age = 3 x the reader's cadence_s, clamped below
 CADENCE_MIN_AGE_S = 300
 CADENCE_MAX_AGE_S = 1800
@@ -55,10 +57,31 @@ def _num(v):
     return float(v)
 
 
+def _clamp_max_age(v):
+    """Effective max_age in 300..1800; fall back to 900 when missing or unparseable."""
+    n = _num(v)
+    if n is None:
+        return MAX_AGE_S
+    return min(CADENCE_MAX_AGE_S, max(CADENCE_MIN_AGE_S, n))
+
+
+def _clamp_skew(v):
+    """Effective clock skew in 0..CLOCK_SKEW_MAX_S.
+
+    Missing, negative, NaN, inf, bool or non-numeric values fall back to 60.
+    A stated non-negative number is clamped to 0..60, so a huge clock_skew_s cannot
+    make a future generated_at count as fresh.
+    """
+    n = _num(v)
+    if n is None or n < 0:
+        return CLOCK_SKEW_S
+    return min(CLOCK_SKEW_MAX_S, n)
+
+
 def _fresh(read_at, now, max_age, skew=CLOCK_SKEW_S):
     t = _ts(read_at)
-    if skew is None:
-        skew = CLOCK_SKEW_S
+    max_age = _clamp_max_age(max_age)
+    skew = _clamp_skew(skew)
     return t is not None and -skew <= now - t <= max_age
 
 
@@ -66,18 +89,17 @@ def freshness(doc):
     """(max_age_s, skew_s) from the reader's cadence_s and optional clock_skew_s.
 
     If the file carries cadence_s, max_age is 3 x cadence_s clamped to 300..1800.
-    clock_skew_s defaults to 60 unless the reader states a non-negative number.
-    A missing or unparseable document uses the 900s / 60s defaults.
+    clock_skew_s is clamped to 0..60. Missing, negative, NaN, inf, bool or
+    non-numeric values fall back to 60. A missing or unparseable document uses
+    the 900s / 60s defaults. blocked_lanes applies the same clamps to caller overrides.
     """
     max_age, skew = MAX_AGE_S, CLOCK_SKEW_S
     if not isinstance(doc, dict):
         return max_age, skew
     cadence = _num(doc.get("cadence_s"))
     if cadence is not None and cadence > 0:
-        max_age = min(CADENCE_MAX_AGE_S, max(CADENCE_MIN_AGE_S, CADENCE_FACTOR * cadence))
-    stated = _num(doc.get("clock_skew_s"))
-    if stated is not None and stated >= 0:
-        skew = stated
+        max_age = _clamp_max_age(CADENCE_FACTOR * cadence)
+    skew = _clamp_skew(doc.get("clock_skew_s"))
     return max_age, skew
 
 
@@ -141,6 +163,8 @@ def blocked_lanes(path, now=None, max_age=None, skew=None):
         max_age = derived_age
     if skew is None:
         skew = derived_skew
+    max_age = _clamp_max_age(max_age)
+    skew = _clamp_skew(skew)
     if doc is not None and not _fresh(doc.get("generated_at"), now, max_age, skew):
         doc, why = None, "stale"
     if doc is None:
