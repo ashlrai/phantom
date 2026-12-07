@@ -72,6 +72,7 @@ function read(over: Partial<RouterOutcomeRead> = {}): RouterOutcomeRead {
     market_state: 'missing', market_truncated: false,
     empty_tag_state: 'missing', empty_tag_truncated: false,
     merge_events_state: 'missing', merge_events_truncated: false,
+    red_master_state: 'missing', red_master_truncated: false,
     revert_ledger_state: 'missing',
     authority_state: 'missing',
     reward_state: 'missing', reward_truncated: false,
@@ -295,6 +296,8 @@ describe('cmdEvalDataset', () => {
   it('--json prints the fold summary with source states', async () => {
     const { run, stdout } = harness(read({
       truncated: true,
+      red_master_state: 'unreadable',
+      job_cost_state: 'read', job_cost_truncated: true,
       outcomes: [outcome({ job_id: 'RQ-1', merged: true, wall_s: 5 })],
     }));
     expect(await run(['--json'])).toBe(0);
@@ -303,10 +306,23 @@ describe('cmdEvalDataset', () => {
       schema: 'phm.eval-dataset.v1', jobs: 1, unattributed: 0,
       counts: { merged: 1, closed: 0, failed: 0, held: 0, pending: 0 },
     });
-    const sources = summary['sources'] as Record<string, { state: string; truncated: boolean }>;
+    const sources = summary['sources'] as Record<string, unknown>;
     expect(sources['jobs']).toMatchObject({ state: 'read', truncated: true });
     expect(sources['launchCost']).toMatchObject({ state: 'missing', truncated: false });
     expect(sources['reward']).toMatchObject({ state: 'missing', truncated: false });
+    // Every side ledger the fold joins reports its read state; tail reads
+    // also carry the truncated flag, whole-file sources report bare state.
+    for (const key of ['spend', 'market', 'emptyTags', 'mergeEvents',
+      'crossReview', 'reviewSignal'] as const) {
+      expect(sources[key]).toMatchObject({ state: 'missing', truncated: false });
+    }
+    // Degraded joins surface verbatim — a cut or unreadable ledger is
+    // visible in the summary, never silently folded.
+    expect(sources['redMaster']).toMatchObject({ state: 'unreadable', truncated: false });
+    expect(sources['jobCost']).toMatchObject({ state: 'read', truncated: true });
+    for (const key of ['eval', 'revertLedger', 'authority'] as const) {
+      expect(sources[key]).toBe('missing');
+    }
   });
 
   it('refuses when the jobs ledger was not read', async () => {
