@@ -1997,8 +1997,8 @@ import { readNodesRegistry, type NodesRegistry } from '../fleet/nodes-view.js';
 import { jobBlockers, liveNodes, planRoutes, routable } from '../drive/nodes/router.js';
 import { readChannelHealth } from '../fleet/channel-health.js';
 import { readTelegramHealth, telegramEnabled } from '../integrations/telegram.js';
-import { readAppsRecoveryInvocations } from '../fleet/apps-recovery-invocations.js';
-import { appsRecoveryVerdict } from '../fleet/apps-recovery-verdict.js';
+import type { readAppsRecoveryInvocations } from '../fleet/apps-recovery-invocations.js';
+import type { appsRecoveryVerdict } from '../fleet/apps-recovery-verdict.js';
 import {
   incidentDir, incidentOutcomeClosed, incidentsLedgerPath, parseIncidentFilename,
   readIncidentStatusesDetailed, terminalIncident,
@@ -2433,6 +2433,18 @@ export interface DispatchStuckSourceRead {
  * damaged-row count a partial scan ('degraded', the proven verdicts a
  * floor), 'available' with neither the full read. */
 export type AppsRecoverySourceRead = ReturnType<typeof readAppsRecoveryInvocations>;
+
+/** The apps-recovery implementation, installed by `unified-inbox-apps-recovery.ts`
+ * from the CLI, web and MCP entry points. This module stays free of a static
+ * `fleet/apps-*` import so the Tier-1 authority closure never reaches the apps
+ * code (test/tier1-apps-boundary.test.ts); a process that never installs it
+ * reports the source 'unavailable', never an invented empty incident list. */
+export interface AppsRecoverySource {
+  read: (runsDir: string) => AppsRecoverySourceRead;
+  verdict: typeof appsRecoveryVerdict;
+}
+let installedAppsRecovery: AppsRecoverySource | undefined;
+export function installAppsRecoverySource(source: AppsRecoverySource): void { installedAppsRecovery = source; }
 
 /** The resolved job-control read: `readJobControlLedger`'s folded request
  * rows mapped onto the unified source states — 'missing' a verified-absent
@@ -2900,7 +2912,7 @@ export interface UnifiedInboxOptions {
    * and the `fleet.stuck.v1` row of `phm fleet vitals` serve. */
   readDispatchStuck?: (options: { runsDir?: string; now?: () => number }) => Promise<DispatchStuckSourceRead>;
   /** Apps-recovery seam; default reads `<runsDir>/bus-inbox` through
-   * `readAppsRecoveryInvocations` — the same retained apps-watch projection
+   * the installed `readAppsRecoveryInvocations` — the same retained apps-watch projection
    * `phm fleet apps-recovery-state`, `apps-recovery-check`,
    * `apps-recovery-wait`, `apps-recovery-batch` and `phm fleet glance`
    * serve. */
@@ -8507,6 +8519,8 @@ function appsRecoveryItems(read: NonNullable<UnifiedInboxOptions['readAppsRecove
   options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
   const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
   const nowMs = (options.now ?? Date.now)();
+  const verdictOf = installedAppsRecovery?.verdict;
+  if (verdictOf === undefined) return { report: { state: 'unavailable', pending: null }, items: [] };
   let projection: AppsRecoverySourceRead;
   try { projection = read({ runsDir: dir, now: options.now }); }
   catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
@@ -8515,7 +8529,7 @@ function appsRecoveryItems(read: NonNullable<UnifiedInboxOptions['readAppsRecove
   if (state === 'unavailable') return { report: { state, pending: null }, items: [] };
   const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
   for (const row of projection.invocations) {
-    const verdict = appsRecoveryVerdict(projection, row.invocationId, APPS_RECOVERY_MAX_AGE_MS, nowMs);
+    const verdict = verdictOf(projection, row.invocationId, APPS_RECOVERY_MAX_AGE_MS, nowMs);
     const since = Number.isFinite(row.latestTime) ? iso(row.latestTime) : null;
     const acts = [
       `phm fleet apps-recovery-check --invocation ${row.invocationId} --max-age-ms ${APPS_RECOVERY_MAX_AGE_MS} --json`,
@@ -8573,8 +8587,9 @@ function appsRecoveryItems(read: NonNullable<UnifiedInboxOptions['readAppsRecove
  * store (an absent bus-inbox reads 'available' with no events); a throwing
  * seam is 'unavailable', never an empty incident list passed off as fact. */
 function readAppsRecoverySource(options: { runsDir?: string; now?: () => number }): AppsRecoverySourceRead {
+  if (installedAppsRecovery === undefined) throw new Error('apps-recovery source not installed');
   const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
-  return readAppsRecoveryInvocations(dir);
+  return installedAppsRecovery.read(dir);
 }
 /** Incident-file scan bound — `bus/core` holds a handful of live
  * `INCIDENT-*` files (Eng Ops files one per open detector condition), so

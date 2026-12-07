@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { readUnifiedInbox, isUnifiedInboxItemId, isUnifiedInboxKind, isUnifiedInboxPriority, isUnifiedInboxSeverity, isUnifiedInboxSource, UNIFIED_INBOX_CONTAINS_MAX, UNIFIED_INBOX_MAX_ITEMS,
   type UnifiedInbox, type UnifiedInboxFilter, type UnifiedInboxKind, type UnifiedInboxSeverity, type UnifiedInboxSource } from '../core/comms/unified-inbox.js';
 import type { NeedsYouPriority } from '../core/decide/needs-you.js';
+import '../core/comms/unified-inbox-apps-recovery.js';
 import { agentChannelNameSchema, BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameMasonInboxRead, frameUnifiedInbox } from '../core/agents/bus-cli-adapters.js';
 import { createChannelReceiver } from '../core/fleet/channel-envelope.js';
