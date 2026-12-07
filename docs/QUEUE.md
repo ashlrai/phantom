@@ -1664,13 +1664,19 @@ count. Each job counts once, and its first valid READY row determines whether
 it also counts toward a lane. Per-lane ready counts include only jobs with a
 lane hint. `oldestWaitSeconds` covers ready and parked jobs and
 measures each job's current queue dwell in `~/.ashlr-runs/metrics/jobs.jsonl`:
-`enqueue`/`queued` rows, `launch_failed` retries and retried `task_outcome`
-rows are arrivals, while `claim`, `batch_claim` and `launch` end a dwell, so a
-re-queued job's wait restarts at its re-arrival rather than its first-ever
-enqueue. The lane report replays dated queue events in timestamp order, using
-ledger order for equal timestamps. It is `null` when there are no waiting jobs,
-the queue or metrics are unavailable, or any waiting job's arrival is unevidenced — including silent
-requeues (deferred launches, released batches) that leave no ledger row.
+`enqueue`/`queued` rows, `launch_failed` retries, retried `task_outcome`
+rows and `launch_terminal` rows are arrivals, while `claim`, `batch_claim`,
+`launch` and `launch_failed` give-ups end a dwell, so a re-queued job's wait
+restarts at its re-arrival rather than its first-ever enqueue. dispatchd
+writes `launch_terminal` for every solo launch that ends without launching —
+deferred, spawn-failed, retried and interrupted attempts — and requeues the
+line on all but the give-up and skip endings, so the stamp evidences those
+requeues; a give-up ending suppresses the terminal that follows it because
+that attempt dropped the line. The lane report replays dated queue events in
+timestamp order, using ledger order for equal timestamps. It is `null` when
+there are no waiting jobs, the queue or metrics are unavailable, or any
+waiting job's arrival is unevidenced — including silent requeues (released
+batches, row-less re-adds) that leave no ledger row naming the job.
 A departure or retry with a missing or unreadable timestamp clears the
 previous wait. A later dated arrival establishes a new wait. These waits
 also appear on the Leader board. The

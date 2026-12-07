@@ -71,6 +71,7 @@ export const REAL_IO_TEST_FILES = [
   'test/m30.ci.test.ts', // Runs real Bash workflow checks and native tsgo compiler children.
   'test/mcp/fleet-job-current-snapshot-04-sqc1.test.ts', // Creates real Git history for MCP snapshot replay reads.
   'test/no-stray-source-artifacts-373.test.ts', // Runs git ls-files to inspect tracked source artifacts.
+  'test/source-control-bytes.test.ts', // Runs git ls-files and reads every tracked script source for literal control bytes.
   'test/recut-scripts-c497.test.ts', // Runs the desktop performance script in a real Node child.
   'test/release-notes.test.ts', // Creates real Git merge history and invokes the release CLI through tsx.
   'test/release-status.test.ts', // Creates real Git tags and remote refs for release status reads.
@@ -101,7 +102,7 @@ export const REAL_IO_TEST_FILES = [
   'test/coordination-return-durable-retry-378s.test.ts', // Spawns a tsx child racing a concurrent owner return on the coordination lock.
   'test/coordination-writer-lock.test.ts', // Holds the coordination writer.lock across a real bounded wait and a spawned tsx child acquire.
   'test/release-articles.test.ts', // Real temporary Git repositories driven through git children.
-  'test/release-status.test.ts', // Local publication fixtures use real Git repositories and child processes.
+
   'test/real-home-child.test.ts', // Spawns a Node child to prove the test preload keeps KILL and enrollment inside HOME.
   'test/release-train.test.ts', // Spawns node --experimental-strip-types against the release-train guard.
   'test/main-blame.test.ts', // Spawns git bisect children against a real temporary repository.
@@ -157,22 +158,7 @@ export const REAL_IO_TEST_FILES = [
   'test/remote-reassign-e2e.test.ts', // Binds a real loopback HTTP server for remote reassignment.
   'test/connector-profile.test.ts', // Runs the pinned Perl secret-shape gate against generated profile TOML.
   'test/connector-exec.test.ts', // Spawns connector children, a fake phantom and the CLI entry; runs the Perl secret-shape gate.
-  'test/channel-health-ingress-failure-322s.test.ts', // Spawns real child processes.
-  'test/comms-confirm-http-original-264s.test.ts', // Spawns real child processes.
-  'test/email-outbox-crash-batch-103.test.ts', // Spawns real child processes.
-  'test/fleet-channel-health-proof-320s.test.ts', // Spawns real child processes.
-  'test/gmail-archive-plan-concurrent-104.test.ts', // Spawns real child processes.
-  'test/handoff-api-response-contract-10ssl2.test.ts', // Binds a real local network server.
-  'test/imessage-teammate-dispatch.test.ts', // Spawns real child processes.
-  'test/recut-desk-s0-c205.test.ts', // Binds a real local network server.
-  'test/recut-n1r4200s92.test.ts', // Spawns real child processes.
-  'test/recut-top-a59.test.ts', // Binds a real local network server.
-  'test/repo-tracked-artifacts.test.ts', // Spawns real child processes.
-  'test/ui-settings-recut-c196.test.ts', // Binds a real local network server.
-  'test/ui-settings-recut-c206.test.ts', // Binds a real local network server.
-  'test/ui-settings.test.ts', // Binds a real local network server.
-  'test/web-ui-redfix-5262.test.ts', // Binds a real local network server.
-  'test/work-trace-restart-proof-319s.test.ts', // Spawns real child processes.
+
   'test/docs-fleet-health.test.ts', // Executes documented health commands through the real CLI.
   'test/changelog-current-version-01.test.ts', // Runs the changelog extractor in a real child process.
   'test/docs-agent-parity.test.ts', // Runs docs build and link checks in real child processes.
@@ -889,4 +875,34 @@ export const REAL_IO_TEST_FILES = [
   'test/recut-n4r2000s79.test.ts', // execFileSync builds a real temp git repo for the recovered guardian-head module
   'test/leader-relay-process-preservation-10srt1.test.ts', // spawnSync runs the real `leader replies sync` CLI child
   'test/node-ready-bridge.test.ts', // spawns python3 flock holders and contrib/mac/batch_sessions.py against real temp queue dirs
+  'test/build-fetch-original-7954-864s.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/build-live-fetch-recovery-743s.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/build-live.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/coordination-return-http-race-553s.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/fleet-asks-owner-recovery-611s.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/fleet-install-original-6435-826s.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/imessage-pair-self-chat-sql-1053s.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/jobs-dupcheck-git.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/kept-patch-recovery-783s.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/node-bridge-process-original-851s.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/node-runner-preservation-605s.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/pr-recut-check-recovery-809s.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/queue-overlap-preservation-606s.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/queue-overlap.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/recut-redtestfix-c544.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/release-cards-titles.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/release-notes-plain.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/self-drift.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/self-surface-agent.test.ts', // binds a real local network server
+  'test/self-update-check.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/shipped-hour-api-original-7769-858s.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/shipped-hour-green-767s.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/shipped-hour-preservation-753s.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/shipped-hour.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/shipped.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/typecheck-fast-desktop-recovery-895.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/worktree-bridge-evidence.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/worktree-doctor.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/worktree-reap-real-git.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/worktrees-unpushed-real-git.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
 ];

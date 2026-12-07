@@ -65,22 +65,23 @@ export async function cmdIMessage(args: string[]): Promise<number> {
         const mirror = f === null || (f.posted === 0 && f.pending === 0 && f.announced === 0) ? '' : `, findings +${f.posted}${f.announced > 0 ? `, patches +${f.announced}` : ''}${f.pending > 0 ? ` (${f.pending} pending)` : ''}`;
         const p = r.patches;
         const transfers = p === null || (p.frames === 0 && p.expired === 0) ? '' : `, patch frames ${p.frames}${p.completed > 0 ? `, artifacts +${p.completed}` : ''}${p.rejected > 0 ? `, rejected ${p.rejected}` : ''}${p.expired > 0 ? `, expired ${p.expired}` : ''}`;
-        out({ dryRun: false, ...r }, `iMessage poll: ${r.state}; scanned ${r.scanned}, accepted ${r.accepted}, duplicate ${r.duplicate}, refused ${r.refused}${r.deferred ? ', deferred' : ''}${r.notMason > 0 ? `, not Mason ${r.notMason}` : ''}${r.teammate > 0 ? `, teammate ${r.teammate}` : ''}${mirror}${transfers}`);
+        out({ dryRun: false, ...r }, `iMessage poll: ${r.state}; scanned ${r.scanned}, accepted ${r.accepted}, duplicate ${r.duplicate}, refused ${r.refused}${r.deferred ? ', deferred' : ''}${r.hasMore === true ? ', more waiting' : ''}${r.notMason > 0 ? `, not Mason ${r.notMason}` : ''}${r.teammate > 0 ? `, teammate ${r.teammate}` : ''}${mirror}${transfers}`);
         return r.ok ? 0 : 1;
       }
       // Dry run: read only, cursor untouched, counts only.
       const health = await imessageInboxHealth();
       const cursor = readCursor();
       if (cursor === null) {
-        out({ ...health, dryRun: true, state: 'no-cursor', waiting: 0, cursor: null }, 'iMessage poll (dry run): no cursor yet; --apply baselines to the newest message without ingesting history');
+        out({ ...health, dryRun: true, state: 'no-cursor', waiting: null, hasMore: null, cursor: null }, 'iMessage poll (dry run): no cursor yet; --apply baselines to the newest message without ingesting history');
         return 0;
       }
       const polled = await pollInboundSince(cursor, cfg);
       if (!polled.ok) {
-        out({ ...health, dryRun: true, state: polled.state, waiting: 0, cursor }, `iMessage poll (dry run): ${polled.state}`);
+        out({ ...health, dryRun: true, state: polled.state, waiting: null, hasMore: null, cursor }, `iMessage poll (dry run): ${polled.state}`);
         return 1;
       }
-      out({ ...health, dryRun: true, state: 'ok', waiting: polled.messages.length, cursor }, `iMessage poll (dry run): ${polled.messages.length} allowlisted message(s) waiting`);
+      out({ ...health, dryRun: true, state: 'ok', waiting: polled.messages.length, hasMore: polled.hasMore ?? null, cursor },
+        `iMessage poll (dry run): ${polled.messages.length} allowlisted message(s) waiting${polled.hasMore ? ' (more beyond the batch limit)' : ''}`);
       return 0;
     }
     throw new Error('unknown command');

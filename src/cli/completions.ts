@@ -160,8 +160,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
   node: ['bootstrap', 'join', 'beat', 'enqueue', 'plan', 'pull', 'renew', 'complete', 'release', 'withdraw', 'result', 'bridge', 'list', 'status', 'leave', 'pool', 'watch', 'worker', 'run-once', 'rpc', 'lanes', 'capacity', 'route', 'measure', 'task-digest', 'self-update', 'light', 'replica', '--leader', 'contributor'],
   pool: ['runway', 'admission', 'why', 'help', '--json', '--help'],
   worktrees: ['report', 'prune', '--json', '--reap', '--dry-run', '--apply', '--plan', '--status', '--stale-hours', '--dir', '--help'],
-  
-  
+  route: ['explain', 'seats', 'decide', 'failover', 'fit', 'shadow', '--json', '--input', '--root', '--failed-lane', '--failure', '--attempted', '--record', '--worktree', '--help'],
   sandbox: ['list', 'diff', 'cleanup', 'gc'],
   enroll: ['add', 'remove', 'list', 'kill'],
   backlog: ['refresh', 'plan', 'lint'],

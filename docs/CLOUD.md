@@ -1674,12 +1674,11 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   report someone had to run and read, so recurring Git contention
   never became work). A cell emits only at the recurring bars of three
   adverse rows across two distinct UTC days inside the 7-day window —
-  identical receipt lines (ignoring surrounding whitespace) count once
-  toward both recurrence and recorded retry totals. Distinct lines can
-  contribute even when they share a timestamp. The job latency report
-  counts timestamped Git-operation receipts with identical JSON content
-  once in its timing, failure, retry, and cross-lane overlap tallies,
-  even if the key order or whitespace changes. Undated observations
+  replays of the same JSON receipt count once toward both recurrence and
+  recorded retry totals, regardless of field order or whitespace. Distinct
+  receipts can contribute even when they share a timestamp. The job latency
+  report uses the same rule for timestamped Git-operation receipts in its timing,
+  failure, retry, and cross-lane overlap tallies. Undated observations
   retain their per-row counts and supply no overlap evidence. For recurrence,
   index.lock cells count rows recorded `failed`, fetch/push cells
   count rows whose `retries` is a recorded positive integer, timed

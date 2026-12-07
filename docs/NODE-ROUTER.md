@@ -197,6 +197,16 @@ registry the node works the printed task by hand, so `--requires` can name
 just the lane caps the job needs — `pack:codex-file` remains the job's pack
 label either way.
 
+When the task text already lives in a file, `--task-file <path>` (or `-` to
+read stdin) is the whole-text spelling of the same pair — the digest and part
+split are computed for you, and it cannot be combined with
+`--task-part`/`--task-sha256`:
+
+```sh
+phm node enqueue --job review-1 --owner acme --requires codex,pack:codex-file \
+  --pack codex-file --task-file task.md --json
+```
+
 `phm node result --job <id> --owner <scope>` is the read-only way back to a
 job's outcome: `pending`, `running` (naming the node whose live claim can act,
 or `no live claim` once the claim lapsed or was fenced — the same words
@@ -1000,6 +1010,9 @@ how many more agent sessions of each harness it can start now:
 ```bash
 phm node capacity --out ~/.ashlr-runs/metrics/node-capacity.json --json
 ```
+
+The `--out` write is atomic (mode 0600) and creates missing parent
+directories, so the documented path works on a fresh install.
 
 The document (`phantom.node-capacity.v1`) carries `node`, `measured_at`, `cpu`,
 `mem_free`, `swap`, `per_harness_footprint`, `agents_runnable_now` and `basis`.

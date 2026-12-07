@@ -3698,6 +3698,11 @@ the router may re-dispatch, never as held.
 
 ## Fleet job latency Git observations (`fleet.job-latency.v1`)
 
+Git contention reporting and improvement discovery count timestamped
+Git-operation receipts with identical JSON fields and values once, regardless
+of field order or whitespace. `gitOperationReceiptKey(row, line)` uses the
+trimmed input line when the parsed row cannot be canonically encoded.
+
 `phm fleet job-latency --json` and `phm pulse merge-latency --json` read
 only the local jobs ledger. Both default to `metrics/jobs.jsonl` under
 an absolute `ASHLR_RUNS_DIR`, or `~/.ashlr-runs` otherwise.
@@ -5006,10 +5011,12 @@ the time filters, which bound `preparedAt` where those sections bound
 section with real zeros; an unsafe or unreadable one reports
 `unavailable`, never an invented empty backlog, and `corrupt` counts
 the record-pattern files that failed the strict parse or name binding.
-`threads` lists the conversation threads whose latest message still wants
-the agent's answer — the same `state:'waiting'` threads
+`threads` lists the conversation threads whose unanswered ask or handoff
+still wants the agent's answer — the same `state:'waiting'` threads
 `agents conversations --waiting-only` computes from the one shared
-conversations projection, narrowed to waits the agent owes: `waiting.on`
+conversations projection, where a request stays open until a message from
+a different sender answers it (the requester's own later posts never do),
+narrowed to waits the agent owes: `waiting.on`
 names the agent under any of its identity labels or a
 `group:<channel>:<topic>` address of a registry channel it belongs to (the
 same membership rule the other sections apply, minus threads whose waiting
@@ -5025,8 +5032,8 @@ the true total and `truncated` definitive. The section reports
 keeps the damaged-row count — or `{status:'unavailable'}` when the bus
 store cannot be read; a missing store is a verified-empty `ok`.
 `awaiting` is the outbound mirror of `threads` over the same shared
-conversations read: every `state:'waiting'` thread whose latest message
-the agent itself sent (`isSelf` on the last message's `from`) and whose
+conversations read: every `state:'waiting'` thread whose unanswered
+request the agent itself sent and whose
 `waiting.on` does not resolve back to the agent — the agent's own asks
 and handoffs nobody has answered yet, so "is my question still
 outstanding?" needs no second `agents conversations` read. The two
@@ -6593,8 +6600,8 @@ their own job id when the row's first cell is a dispatchd-valid non-status
 id, stuck-fix
 rows by their own FIXUP-MAIN job id, stranded-work rows by their own job
 id, stranded-branches rows by their own job id, dispatch-stuck rows by
-their own job id and job-control requests by
-their own job id) for `comms
+their own job id, job-control requests by
+their own job id and leader-office assignments by their `rq`) for `comms
 inbox --job` to match against,
 absent when no job relation is provable; `busReadContains(value)` and
 `busReadContainsMatch(body, needle)` — bounded by `BUS_READ_CONTAINS_MAX` —

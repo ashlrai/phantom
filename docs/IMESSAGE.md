@@ -185,6 +185,11 @@ updates produce no reply (see the next section). Requests for approval, decision
 pending for leader review; they do not prevent later replyable messages in the
 same pass from being examined. Pending and uncertain records are preserved when
 storage is full. A native transport return alone does not prove delivery.
+The unified comms inbox's `teammate-responder` source lists every receipt
+still owed an outcome — reply rows still claimed, drafted or sending, and
+work receipts still prepared or appending — so a stuck send attempt or an
+unconfirmed queue append shows as pending work beside the unanswered texts
+without reading the journal by hand.
 
 A healthy pass with an empty inbox establishes that the worker ran. Qualify a
 live route with a fresh teammate task question, then inspect the private reply
@@ -381,7 +386,13 @@ phm imessage poll --json            # dry run: counts only, no message text, cur
 phm imessage poll --apply --json    # receipt waiting messages and advance the cursor
 ```
 
-Dry-run output: `{"dryRun":true,"state":"ok","waiting":2,"cursor":4812}`.
+Dry-run output: `{"dryRun":true,"state":"ok","waiting":2,"hasMore":false,"cursor":4812}`.
+`waiting` counts only the first batch of up to 200 intake rows; `hasMore:true`
+proves at least one more allowlisted row waits beyond it, so the count is a
+floor, never a total — keep scheduling `--apply` until `hasMore` is false.
+When no cursor exists yet or chat.db is unreadable, `waiting` and `hasMore`
+are `null`: unmeasured stays unknown, never an invented `0`. `--apply` reports
+the same `hasMore` flag on its result (`null` when no message poll ran).
 
 The cursor is the highest `message.ROWID` handled, kept in
 `~/.ashlr-runs/imessage/cursor.json` (mode 0600). The first `--apply` only
@@ -395,4 +406,5 @@ with your usual cron or launchd job; nothing here listens on a network port.
 - Messages whose body exists only as an attributed blob (some newer macOS
   messages, attachments only) have no plain text and are skipped.
 - Tapbacks are ignored.
-- Up to 200 messages are read per poll.
+- Up to 200 messages are read per poll; the read probes one row further and
+  reports `hasMore` when the backlog continues.
