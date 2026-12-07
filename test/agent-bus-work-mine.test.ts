@@ -1615,8 +1615,8 @@ describe('readBusWorkMine', () => {
     register(options, 'atlas', 'nova', 'ghost');
     registerAgentIdentity({ handle: 'atlas', aliases: ['atlas-alias'],
       runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
-    // Two reports for atlas (one alias-addressed), one for someone else, one
-    // unparseable, one the agent sent itself to its own channel.
+    // Two reports addressed to atlas (one by alias), one undelivered send from
+    // atlas, one for someone else, and one unparseable.
     postLetter(options, 'dl-p0', deadLetterBody({ to: 'agent:atlas', reason: 'no-route', priority: 'P0', attempts: 0 }), { priority: 'P0' });
     postLetter(options, 'dl-alias', deadLetterBody({ id: 'orig-2', to: 'atlas-alias', kind: 'review' }));
     postLetter(options, 'dl-other', deadLetterBody({ id: 'orig-3', to: 'agent:ghost' }));
@@ -1627,9 +1627,9 @@ describe('readBusWorkMine', () => {
     const result = readBusWorkMine('atlas', options);
     expect(result.status).toBe('ok');
     if (result.status !== 'ok' || result.deadLetters.status !== 'ok') throw new Error('unreachable');
-    expect(result.deadLetters).toMatchObject({ matched: 2, truncated: false });
+    expect(result.deadLetters).toMatchObject({ matched: 3, truncated: false });
     // Claim order: the P0 letter first, then cursor order.
-    expect(result.deadLetters.items.map(item => item.id)).toEqual(['dl-p0', 'dl-alias']);
+    expect(result.deadLetters.items.map(item => item.id)).toEqual(['dl-p0', 'dl-alias', 'dl-self']);
     expect(result.deadLetters.items[0]).toMatchObject({
       originalId: 'orig-env-1', to: 'agent:atlas', from: 'agent:nova', fromAgent: 'nova',
       kind: 'task', reason: 'no-route', attempts: 0, priority: 'P0', payloadDropped: false });
@@ -1637,19 +1637,21 @@ describe('readBusWorkMine', () => {
     expect(result.deadLetters.items[0]!.summary).toContain('agent:nova → agent:atlas');
     expect(result.deadLetters.items[0]!.summary).toContain('original orig-env-1');
     expect(result.deadLetters.items[1]).toMatchObject({ id: 'dl-alias', originalId: 'orig-2',
-      to: 'atlas-alias', kind: 'review', attempts: 2 });
+      to: 'atlas-alias', kind: 'review', attempts: 2, direction: 'addressed' });
+    expect(result.deadLetters.items[2]).toMatchObject({ id: 'dl-self', originalId: 'orig-5',
+      from: 'agent:atlas', to: 'group:eng:general', direction: 'sent' });
     for (const item of result.deadLetters.items) {
       expect(Date.parse(item.expiresAt)).toBeGreaterThan(Date.parse(item.ts));
     }
     const rendered = formatBusWorkMine(result);
-    expect(rendered.some(line => line.startsWith('dead-letters=2 shown=2'))).toBe(true);
-    expect(rendered.some(line => line.includes('[P0 dead-letter id=dl-p0 from agent:nova to agent:atlas]')
+    expect(rendered.some(line => line.startsWith('dead-letters=3 shown=3'))).toBe(true);
+    expect(rendered.some(line => line.includes('[P0 dead-letter id=dl-p0 dir=addressed from agent:nova to agent:atlas]')
       && line.includes('dead letter no-route') && line.includes('expires='))).toBe(true);
     // The alias ref sees the same reports under its own labels.
     const aliased = readBusWorkMine('atlas-alias', options);
     expect(aliased.status).toBe('ok');
     if (aliased.status !== 'ok' || aliased.deadLetters.status !== 'ok') throw new Error('unreachable');
-    expect(aliased.deadLetters.matched).toBe(2);
+    expect(aliased.deadLetters.matched).toBe(3);
     // ghost's own digest never sees atlas's lost mail.
     const other = readBusWorkMine('ghost', options);
     expect(other.status).toBe('ok');
