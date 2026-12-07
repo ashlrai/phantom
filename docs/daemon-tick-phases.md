@@ -229,6 +229,18 @@ makes it independent. The snapshot self-throttles to one append per 24h
 against the persisted journal, so most launches are a bounded history
 read; it is best-effort, never throws, and writes only under
 `~/.ashlr`.
+A `learn-propose` off-tick job on the same `selfImprove` cadence runs the
+`phm learn propose` dry-run fold — the last 7 days of `metrics/jobs.jsonl`
+plus the dispatch event log clustered by engine / tier / failure theme —
+and records the surviving bounded harness patch hypotheses as OPEN in the
+harness registry (`src/core/learn/propose-sync.ts`), the same DATA-only
+write the reflection cycle's tuning derivation uses. Hypothesis ids are
+content-stable (`loop-<digest>` over cluster key and patch), so a cadence
+re-deriving the same evidence is refused 'already recorded' rather than
+accumulating daily duplicates; no experiment is started, nothing is
+adopted, and cluster scoring runs without lane health (raw failure
+counts, `laneHealthKnown: false`). It is best-effort, never throws, and
+writes only the harness store when the state actually changed.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;
@@ -316,6 +328,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `ci-boundary-sync` | 2 min          | `TICK_PHASE_CI_BOUNDARY_SYNC_MS`; resident off-tick gh → jobs.jsonl CI-boundary feed |
 | `judge-playbook-sync` | 1 min       | `TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS`; resident off-tick judge-trace → playbook lesson feed, acePlaybook-gated |
 | `scorecard-snapshot` | 2 min          | `TICK_PHASE_SCORECARD_SNAPSHOT_MS`; resident off-tick fleet scorecard → scorecard-history journal feed |
+| `learn-propose`   | 1 min            | `TICK_PHASE_LEARN_PROPOSE_MS`; resident off-tick jobs-ledger → harness-hypothesis feed |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |
 | `capacity`       | 30 s             | `TICK_PHASE_CAPACITY_MS`; internally probed             |
