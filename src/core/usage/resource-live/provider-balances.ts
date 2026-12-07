@@ -10,7 +10,7 @@ import { resourceLiveStateDir } from './store.js';
 import { RESOURCE_LIVE_STALE_MS } from './types.js';
 
 const MAX_BYTES = 16 * 1024;
-const providerSchema = z.enum(['openai-api', 'claude-api', 'devin']);
+const providerSchema = z.enum(['openai-api', 'claude-api', 'devin', 'antigravity']);
 type BalanceProvider = z.infer<typeof providerSchema>;
 const scopeHash = z.string().length(64).regex(/^[a-f0-9]{64}$/);
 const instant = z.string().refine(isCanonicalIsoTimestamp);
@@ -49,6 +49,11 @@ const receiptSchema = z.discriminatedUnion('provider', [
     scope: z.literal('personal-account'), section: z.literal('usage-limits'),
     included_daily: quota.optional(), included_weekly: quota.optional(), on_demand: extraUsage.optional(),
   }).strict(),
+  receiptBase.extend({
+    provider: z.literal('antigravity'), origin: z.literal('https://antigravity.google'),
+    scope: z.literal('personal-account'), plan: z.literal('google-ai-ultra'), section: z.literal('usage-limits'),
+    included_5h: quota.optional(), included_weekly: quota.optional(),
+  }).strict(),
 ]);
 
 // An array lets us refuse ambiguous duplicate receipts rather than silently
@@ -68,7 +73,7 @@ export function parseProviderBalanceScope(arg: string): ProviderBalanceScope | n
     ? { provider: provider.data, scope_sha256: scope.data } : null;
 }
 
-type BalanceKind = 'promotional' | 'purchased' | 'included_daily' | 'included_weekly' | 'on_demand';
+type BalanceKind = 'promotional' | 'purchased' | 'included_daily' | 'included_5h' | 'included_weekly' | 'on_demand';
 type BalanceReason = 'missing' | 'invalid' | 'duplicate' | 'scope-mismatch' | 'future'
   | 'not-observed' | 'stale-observation' | 'window-ended' | 'expiry-date-boundary';
 interface BalanceBucket {
@@ -88,6 +93,7 @@ export interface ProviderBalanceView {
 }
 
 function providerBuckets(provider: BalanceProvider): BalanceKind[] {
+  if (provider === 'antigravity') return ['included_5h', 'included_weekly'];
   return provider === 'devin'
     ? ['included_daily', 'included_weekly', 'on_demand'] : ['promotional', 'purchased'];
 }
@@ -97,7 +103,7 @@ type Deadline = { ends_at: string; ends_on?: never } | { ends_at?: never; ends_o
 function bucket(kind: BalanceKind, reason: BalanceReason | null, remaining: number | null = null, deadline?: Deadline): BalanceBucket {
   const stale = reason === 'stale-observation' || reason === 'window-ended' || reason === 'expiry-date-boundary';
   return {
-    kind, unit: kind === 'included_daily' || kind === 'included_weekly' ? 'basis-points' : 'usd-micros',
+    kind, unit: kind === 'included_daily' || kind === 'included_5h' || kind === 'included_weekly' ? 'basis-points' : 'usd-micros',
     state: reason === null ? 'current' : stale ? 'stale' : 'unknown',
     remaining: reason === null ? remaining : null,
     ends_at: deadline?.ends_at ?? null, ends_on: deadline?.ends_on ?? null, reason,
@@ -146,7 +152,10 @@ export function projectProviderBalances(raw: unknown, scopes: readonly ProviderB
       if (nowMs - observed >= RESOURCE_LIVE_STALE_MS) return bucket(kind, 'stale-observation', null, deadline);
       return bucket(kind, null, remaining, deadline);
     };
-    const balances = receipt.provider === 'devin' ? [
+    const balances = receipt.provider === 'antigravity' ? [
+      toBucket('included_5h', receipt.included_5h?.remaining_bps, exactDeadline(receipt.included_5h?.reset_at)),
+      toBucket('included_weekly', receipt.included_weekly?.remaining_bps, exactDeadline(receipt.included_weekly?.reset_at)),
+    ] : receipt.provider === 'devin' ? [
       toBucket('included_daily', receipt.included_daily?.remaining_bps, exactDeadline(receipt.included_daily?.reset_at)),
       toBucket('included_weekly', receipt.included_weekly?.remaining_bps, exactDeadline(receipt.included_weekly?.reset_at)),
       toBucket('on_demand', receipt.on_demand?.remaining_usd_micros),

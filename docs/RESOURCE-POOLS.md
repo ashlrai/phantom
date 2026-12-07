@@ -175,7 +175,14 @@ Claude Code subscription limits.
    still be displayed while the observation is fresh. Record optional
    `on_demand` as `{ "remaining_usd_micros": -1250000 }` if the balance is
    negative. Negative values are valid only for Devin extra usage. Do not enter
-   shared Teams credits as a personal allowance. Omit any bucket not directly observed.
+   shared Teams credits as a personal allowance. For Antigravity, use
+   `provider: "antigravity"`, `origin: "https://antigravity.google"`,
+   `section: "usage-limits"`, `scope: "personal-account"` and
+   `plan: "google-ai-ultra"` only after independently verifying the signed-in
+   personal account and plan. Record `included_5h` and `included_weekly`
+   separately using the same basis-points format. Do not record a Workspace
+   starter quota or use a GUI-resident read with unverified account and plan.
+   Omit any bucket not directly observed.
 3. Read the file with your independently established digest:
    `phm usage resource-live --show --provider-balance "openai-api=$EXPECTED_SCOPE_SHA256" --json`.
    Repeat the flag for other providers. No balance requires a legacy resource-live
@@ -218,12 +225,18 @@ grant, not a general billing summary. The collector uses the same read path as
 `phm desktop read`, including its bounded in-memory OCR fallback, with no
 separate screenshot file. It does not click, type, navigate, launch, contact a
 model or send the text to an agent. Only numeric and UTC timestamp fields are
-stored for these targets; no window text, screenshots or credentials are saved.
+stored for most targets. Antigravity also stores a private account-binding
+digest, not the account identifier. No window text, screenshots or credentials
+are saved.
 
 The parser accepts unambiguous visible labels such as `Used: 42%` or
 `58% remaining`, and `Resets at: 2026-12-01T17:00:00Z`. Antigravity requires
 a `5-hour` heading and a visible absolute reset; it does not estimate one from
-a countdown. A credit reading needs a promotional heading, one `Grant total`
+a countdown. Configure `PHM_ANTIGRAVITY_ULTRA_ACCOUNT` privately for both the
+collector and the fallback reader. That same quota section must visibly show
+one matching `Account: …` and one `Plan: Google AI Ultra` label. A configurable
+heading alone proves neither. Unbound legacy readings, mismatched scope, and
+readings at least ten minutes old or at/past reset are not usable. A credit reading needs a promotional heading, one `Grant total`
 and a `Used` or `Remaining` USD amount, plus a visible UTC `Expires at`
 timestamp for the same grant. Localized dates, aggregates, ambiguous labels
 and missing data remain unknown. The collector does not establish that a given

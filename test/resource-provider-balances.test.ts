@@ -13,6 +13,7 @@ const digest = 'a'.repeat(64);
 const expires = iso(NOW + 60_000);
 const openaiScope = { provider: 'openai-api', scope_sha256: digest } as const;
 const claudeScope = { provider: 'claude-api', scope_sha256: digest } as const;
+const antigravityScope = { provider: 'antigravity', scope_sha256: digest } as const;
 const devinScope = { provider: 'devin', scope_sha256: digest } as const;
 const api = {
   ...openaiScope, observed_at: iso(NOW), origin: 'https://platform.openai.com',
@@ -28,6 +29,12 @@ const devin = {
   scope: 'personal-account', section: 'usage-limits',
   included_weekly: { remaining_bps: 2_500, reset_at: expires },
   on_demand: { remaining_usd_micros: 50_000_000 },
+};
+const antigravity = {
+  ...antigravityScope, observed_at: iso(NOW), origin: 'https://antigravity.google',
+  scope: 'personal-account', plan: 'google-ai-ultra', section: 'usage-limits',
+  included_5h: { remaining_bps: 0, reset_at: expires },
+  included_weekly: { remaining_bps: 10_000 },
 };
 const receipts = (...rows: unknown[]) => ({ schema: 'resource-provider-balances.v1', receipts: rows });
 
@@ -138,6 +145,25 @@ describe('account-scoped readback display', () => {
       .toMatchObject({ state: 'stale', remaining: null, ends_at: null, reason: 'stale-observation' });
   });
 
+  it('requires a matching personal Ultra scope and never mixes window values', () => {
+    const project = (row: unknown, at = NOW) => projectProviderBalances(receipts(row), [antigravityScope], at)[0];
+    expect(project(antigravity)?.balances).toMatchObject([
+      { kind: 'included_5h', unit: 'basis-points', state: 'current', remaining: 0, ends_at: expires },
+      { kind: 'included_weekly', unit: 'basis-points', state: 'current', remaining: 10_000, ends_at: null },
+    ]);
+    expect(project(antigravity, Date.parse(expires))?.balances).toMatchObject([
+      { state: 'stale', reason: 'window-ended', remaining: null }, { state: 'current', remaining: 10_000 },
+    ]);
+    expect(project(antigravity, NOW + RESOURCE_LIVE_STALE_MS)?.balances[1])
+      .toMatchObject({ state: 'stale', reason: 'stale-observation', remaining: null });
+    for (const row of [{ ...antigravity, scope: 'workspace' }, { ...antigravity, plan: 'google-ai-pro' },
+      { ...antigravity, origin: 'https://antigravity.google.invalid' }, { ...antigravity, plan: undefined }]) {
+      expect(project(row)?.balances[0]).toMatchObject({ reason: 'invalid', remaining: null });
+    }
+    expect(project({ ...antigravity, scope_sha256: 'b'.repeat(64) })?.balances[0])
+      .toMatchObject({ reason: 'scope-mismatch', remaining: null });
+  });
+
   it('does not route imported receipts into legacy usage sensor or pace rows', () => {
     const sidecar = { schema: 'resource-live.v1', readings: [], provider_balances: receipts(api, claude, devin) };
     expect(projectResourceLiveFeed(sidecar, NOW)).toEqual({ readings: [], pace: [] });
@@ -150,14 +176,14 @@ describe('resource-live --show --provider-balance', () => {
     const runsDir = tempState();
     const stateDir = join(runsDir, 'state');
     const file = join(stateDir, 'resource-provider-balances.json');
-    writeFileSync(file, JSON.stringify(receipts(api)), { mode: 0o600 });
+    writeFileSync(file, JSON.stringify(receipts(api, antigravity)), { mode: 0o600 });
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const launch = vi.fn(() => { throw new Error('must not launch browser'); });
     const sources = new Proxy({}, { get() { throw new Error('must not read a provider'); } });
-    expect(await cmdUsageResourceLive(['--show', '--provider-balance', opt, '--json', '--runs-dir', runsDir],
+    expect(await cmdUsageResourceLive(['--show', '--provider-balance', opt, '--provider-balance', `antigravity=${digest}`, '--json', '--runs-dir', runsDir],
       { now: () => NOW, launch, sources })).toBe(0);
     expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toEqual({
-      provider_balances: projectProviderBalances(receipts(api), [openaiScope], NOW),
+      provider_balances: projectProviderBalances(receipts(api, antigravity), [openaiScope, antigravityScope], NOW),
     });
     expect(launch).not.toHaveBeenCalled();
     expect(existsSync(join(stateDir, 'resource-live.json'))).toBe(false);

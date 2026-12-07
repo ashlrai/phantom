@@ -8,6 +8,10 @@ import { antigravityAgentCheck, defaultResourceLiveSources } from '../src/core/u
 import { readResourceEvidenceFile } from '../src/core/usage/resource-live/store.js';
 import { cmdResourcesEvidence } from '../src/cli/resources-evidence.js';
 
+const accountEnv = 'PHM_ANTIGRAVITY_ULTRA_ACCOUNT';
+const account = 'personal@example.test';
+const identity = 'AXStaticText Account: ' + account + '\nAXStaticText Plan: Google AI Ultra\n';
+
 describe('scheduled desktop resource evidence', () => {
   const at = Date.parse('2026-12-01T12:03:00Z');
   let now: number;
@@ -35,8 +39,9 @@ describe('scheduled desktop resource evidence', () => {
     now = at;
     text = {};
     operator.mockClear();
+    vi.stubEnv(accountEnv, account);
   });
-  afterEach(async () => { await rm(runsDir, { force: true, recursive: true }); });
+  afterEach(async () => { vi.unstubAllEnvs(); await rm(runsDir, { force: true, recursive: true }); });
 
   it('records an owner observation then replaces it with a complete visible reset bank', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -71,7 +76,7 @@ describe('scheduled desktop resource evidence', () => {
       'grok-bot': 'Grok Bot quota', 'claude-api': 'Claude promotional credit', 'openai-api': 'OpenAI promotional credit',
     });
     text = {
-      antigravity: 'AXWindow antigravity\nAXHeading Google AI Ultra Gemini 5-hour usage\nAXStaticText 80% remaining\nAXStaticText Resets at: 2026-12-01T17:00:00Z',
+      antigravity: 'AXWindow antigravity\nAXHeading Google AI Ultra Gemini 5-hour usage\n' + identity + 'AXStaticText 80% remaining\nAXStaticText Resets at: 2026-12-01T17:00:00Z',
       dot: 'Dot quota\nUsed: 24%',
       cursor: 'Cursor included usage\nUsed: 30%',
       'grok-bot': 'Grok Bot quota\nUsed: 0%',
@@ -84,6 +89,7 @@ describe('scheduled desktop resource evidence', () => {
     const file = join(runsDir, 'state', 'resource-evidence.json');
     expect((await stat(file)).mode & 0o777).toBe(0o600);
     expect(await readFile(file, 'utf8')).not.toContain('raw screen text');
+    expect(await readFile(file, 'utf8')).not.toContain(account);
     expect(await readResourceEvidenceFile(runsDir)).toMatchObject({
       schema: 'resource-evidence.v1', readings: {
         antigravity: { window_start: '2026-12-01T12:00:00.000Z', observed_at: '2026-12-01T12:03:00.000Z', used: 20, limit: 100 },
@@ -99,7 +105,7 @@ describe('scheduled desktop resource evidence', () => {
   it('checks before and at each observed boundary, retries unknowns, and keeps other rows', async () => {
     await configure({ 'openai-api': 'OpenAI promotional credit', antigravity: 'Google AI Ultra 5-hour usage' });
     text = {
-      antigravity: 'Google AI Ultra 5-hour usage\nUsed: 50%\nResets at: 2026-12-01T12:07:00Z',
+      antigravity: 'Google AI Ultra 5-hour usage\n' + identity + 'Used: 50%\nResets at: 2026-12-01T12:07:00Z',
       'openai-api': 'OpenAI promotional credit\nGrant total: $200\nUsed: $20\nExpires at: 2026-12-01T12:08:00Z',
     };
     const pass = await collect();
@@ -111,7 +117,7 @@ describe('scheduled desktop resource evidence', () => {
     now = at + 180_000;
     expect((await collect()).checked).toEqual(['openai-api']);
     now = at + 240_000;
-    text.antigravity = 'Google AI Ultra 5-hour usage\nUsed: 3%\nResets at: 2026-12-01T17:07:00Z';
+    text.antigravity = 'Google AI Ultra 5-hour usage\n' + identity + 'Used: 3%\nResets at: 2026-12-01T17:07:00Z';
     expect((await collect()).checked).toEqual(['antigravity']);
     now = at + 300_000;
     expect(await collect()).toEqual({ checked: ['openai-api'], nextAt: at + 600_000 });
@@ -123,6 +129,32 @@ describe('scheduled desktop resource evidence', () => {
     expect((await collect()).checked).toEqual(['dot']);
     expect(operator.mock.calls.filter(([req]) => req.verb === 'read' && req.window === 'dot')).toHaveLength(0);
     expect(await readResourceEvidenceFile(runsDir)).toMatchObject({ readings: { antigravity: { used: 3 }, dot: { used: null, limit: null } } });
+  });
+
+  it('rejects wrong account, missing or ambiguous identity, and wrong or stale windows', async () => {
+    const heading = 'Google AI Ultra 5-hour usage';
+    await configure({ antigravity: heading });
+    const quota = 'Used: 20%\nResets at: 2026-12-01T17:00:00Z';
+    const source = antigravityAgentCheck(runsDir);
+    for (const sample of ['', identity.replace(account, 'workspace@example.test'),
+      identity.replace('Google AI Ultra', 'Google Workspace'), identity + 'Account: ' + account + '\n',
+      identity.replace('Plan: Google AI Ultra\n', '')]) {
+      text.antigravity = heading + '\n' + sample + quota;
+      await collect();
+      expect(await source.read(now)).toBeNull();
+      now += 5 * 60_000;
+    }
+    text.antigravity = heading + '\n' + identity + quota;
+    await collect();
+    expect(await source.read(now)).toMatchObject({ used: 20 });
+    expect(await source.read(now + 10 * 60_000)).toBeNull();
+    expect(await source.read(Date.parse('2026-12-01T17:00:00Z'))).toBeNull();
+    vi.stubEnv(accountEnv, 'workspace@example.test');
+    expect(await source.read(now)).toBeNull();
+    await collect(); // Recheck immediately on a changed binding, despite normal cadence.
+    expect((await readResourceEvidenceFile(runsDir))?.readings.antigravity).toMatchObject({ used: null });
+    vi.stubEnv(accountEnv, undefined);
+    expect(await source.read(now)).toBeNull();
   });
 
   it('rejects ambiguous usage, a weekly reset and an aggregate credit balance', async () => {
