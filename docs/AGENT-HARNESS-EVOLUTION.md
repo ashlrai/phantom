@@ -312,6 +312,13 @@ authority surface (`src/core/learn/propose.ts`).
    matching its `launch_timeout` label), a pool error or a classified cause
    (`failure_reason`/`failure_class`) — the solo job's only terminal record
    when no PR publishes; a clean exit-0 finish with a diff stays in flight.
+   The publish station's recorded verdict joins the same way the outcome
+   fold's `publish_class` does: the newest recognized `class` per job wins,
+   and a `denied`/`abort_*` refusal — produced work that never became a PR —
+   counts the job failed when no merge or earlier failure already stands;
+   `pr`/`archived`/`empty`/`unknown` verdicts stay non-failure, and the
+   refusal's class label feeds the reason theme (`abort_timeout` themes
+   `timeout`, `abort_quota` `capacity`).
    The event log contributes its `REAP TIMEOUT <job> lane=… age=… limit=…`
    kill verdicts as timeout failures — the fleet's terminal record for jobs
    the watchdog killed past their lane's runtime limit whose finish rows
