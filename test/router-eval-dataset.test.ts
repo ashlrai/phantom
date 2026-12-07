@@ -109,6 +109,8 @@ describe('routerOutcomeToDatasetJob', () => {
     ['failed task_outcome', { task_outcome: 'failed' }],
     ['empty finish', { empty: true, wall_s: 10 }],
     ['failed node verdict', { node_outcome: 'failed' }],
+    ['denied publish verdict', { publish_class: 'denied', wall_s: 5 }],
+    ['abort publish verdict', { publish_class: 'abort_secret_shape', wall_s: 5 }],
   ] as const)('maps dispatched failure evidence (%s) to failed', (_name, over) => {
     const line = routerOutcomeToDatasetJob(outcome({ ...over, wall_s: 'wall_s' in over ? over.wall_s : 5 }))!;
     expect(line.outcome).toBe('failed');
@@ -164,6 +166,27 @@ describe('routerOutcomeToDatasetJob', () => {
     const line = routerOutcomeToDatasetJob(outcome({ lane: 'alpha' }))!;
     expect(line.outcome).toBe('held');
     expect(line.chosen).toBeNull();
+  });
+
+  it('treats a publish verdict alone as dispatch evidence', () => {
+    // Reaching publish proves the job was dispatched and finished even
+    // when every other stamp aged out — a `pr` verdict with no merge
+    // evidence stays pending, not held.
+    const line = routerOutcomeToDatasetJob(outcome({ publish_class: 'pr' }))!;
+    expect(line.outcome).toBe('pending');
+    expect(line.chosen).toBe('alpha');
+  });
+
+  it.each([
+    ['pr', { publish_class: 'pr' }],
+    ['archived', { publish_class: 'archived' }],
+    ['empty', { publish_class: 'empty' }],
+    ['unknown', { publish_class: 'unknown' }],
+  ] as const)('does not count a %s publish verdict as failure', (_name, over) => {
+    // Non-refusal publish verdicts are success or non-failure outcomes —
+    // never a terminal failed classification.
+    const line = routerOutcomeToDatasetJob(outcome({ ...over, wall_s: 5 }))!;
+    expect(line.outcome).toBe('pending');
   });
 
   it('keeps a job with no claim receipt held even when lane evidence names an arm', () => {
