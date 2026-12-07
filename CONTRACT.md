@@ -4305,7 +4305,14 @@ segments and empty segments dropped so `a/./b` and `a//b` scope like `a/b`,
 `..` kept verbatim for callers' own guards — and the exported
 `repoSlugSchema` — the `owner/name` slug `work.post` and
 `workJob` enforce and `busWorkFeedRepoKey` validates `--repo` feed filters
-against. `note`/`context` bodies may also carry `inReplyTo`, the printable
+against. `BUS_OPERATION_BODY_KINDS`, `busOperationBodyKind(body)` and
+`busOperationBodyRefusal(kind)` name the five v2 body kinds that are bus
+operations rather than mail — `work.post`, `work.status`, `work.result`,
+`work.claim`, `work.release` — so the raw mail-append surfaces
+(`POST /api/verse/agent-bus`, `phantom_agent_bus_post`, `comms bus post
+--file`, `comms bus post-batch`) can refuse them in favour of the guarded
+verbs while `appendBusInbox` itself stays unguarded for internal
+producers. `note`/`context` bodies may also carry `inReplyTo`, the printable
 envelope-id citation naming the message they answer — the same field
 `postBusReply` and `comms bus post --reply-to` stamp and `busReplyCitations`,
 the conversation projection and the pending-work sections already credit.
