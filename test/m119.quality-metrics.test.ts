@@ -781,7 +781,7 @@ describe('m119 decisions-ledger', () => {
       recordDecision,
       readDecisions,
     } = await import('../src/core/fleet/decisions-ledger.js');
-    const rawCanary = 'RAW_JUDGE_RATIONALE_token=sk-abcdefghijklmnopqrstuvwxyz1234567890';
+    const rawCanary = 'RAW_JUDGE_RATIONALE_token=sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE';
     freezeDate();
 
     recordDecision({
@@ -805,7 +805,7 @@ describe('m119 decisions-ledger', () => {
     const file = path.join(decisionsDir(), `${new Date().toISOString().slice(0, 10)}.jsonl`);
     const physical = fs.readFileSync(file, 'utf8');
     expect(physical).not.toContain(rawCanary);
-    expect(physical).not.toContain('sk-abcdefghijklmnopqrstuvwxyz');
+    expect(physical).not.toContain('sk-FAKEFAKEFAKEFAKEFAKEFAKEFA');
   });
 
   it('redacts legacy judged rationale while retaining finite outcome metadata', async () => {
@@ -1075,8 +1075,8 @@ describe('m119 decisions-ledger', () => {
         action: 'judged',
         engine: judgeEngine,
         verdict: 'ship',
-        reason: 'token=sk-abcdefghijklmnopqrstuvwxyz1234567890 should be hidden',
-        detail: 'raw detail with sk-abcdefghijklmnopqrstuvwxyz1234567890',
+        reason: 'token=sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE should be hidden',
+        detail: 'raw detail with sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE',
         judgeAttestation: attestation,
         costUsd: 0.42,
         tokensIn: 12,
@@ -1109,7 +1109,7 @@ describe('m119 decisions-ledger', () => {
     expect(entry?.judgeAttestation).toBe(attestation);
     expect(entry?.reason).toBeUndefined();
     expect(entry?.detail).toBeUndefined();
-    expect(JSON.stringify(entry)).not.toContain('sk-abcdefghijklmnopqrstuvwxyz');
+    expect(JSON.stringify(entry)).not.toContain('sk-FAKEFAKEFAKEFAKEFAKEFAKEFA');
     expect(JSON.stringify(entry)).not.toContain('RAW_PROMPT_SENTINEL');
     expectProvenanceKeyCreationRequests();
   });

@@ -496,8 +496,8 @@ describe('scrubSecrets (shared util) — comprehensive redaction', () => {
 
   it('scrubs sk- API keys', async () => {
     const { scrubSecrets } = await import('../src/core/util/scrub.js');
-    expect(scrubSecrets('key=sk-abcdefghijklmnopqrstuvwxyz123456')).toContain('[REDACTED]');
-    expect(scrubSecrets('key=sk-abcdefghijklmnopqrstuvwxyz123456')).not.toContain('sk-abc');
+    expect(scrubSecrets('key=sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE')).toContain('[REDACTED]');
+    expect(scrubSecrets('key=sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE')).not.toContain('sk-abc');
   });
 
   it('scrubs ghp_ GitHub tokens', async () => {
@@ -586,7 +586,7 @@ describe('m141 judge-trace — free-form privacy boundary', () => {
       judgeEngine: 'test',
       verdict: 'review',
       scores: { value: 3, correctness: 3, scope: 3, alignment: 3 },
-      fullReasoning: 'The change uses api_key=sk-abcdefghijklmnopqrstuvwx to call the API.',
+      fullReasoning: 'The change uses api_key=sk-FAKEFAKEFAKEFAKEFAKEFAKE to call the API.',
       promptContext: 'normal context',
     });
 

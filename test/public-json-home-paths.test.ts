@@ -61,7 +61,7 @@ describe('sanitizePublicJson — home paths', () => {
   });
 
   it('still scrubs secrets next to a home path', () => {
-    const secret = 'sk-abcdefghijklmnop1234567890';
+    const secret = 'sk-FAKEFAKEFAKEFAKEFAKEFAKEFA';
     expect(s(`${home}/${secret}`)).toBe('~/[REDACTED]');
   });
 });

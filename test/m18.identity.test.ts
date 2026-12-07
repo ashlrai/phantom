@@ -266,14 +266,14 @@ describe('getIdentity — NEVER returns secret values', () => {
       tier: 'pro',
       team: 'acme-eng',
       loggedIn: true,
-      secretToken: 'sk-abc123supersecretvalue',
+      secretToken: 'sk-FAKEFAKEFAKEFAKEFAKEFA',
       apiKey: 'ghp_supersecrettoken12345678',
     });
     setSpawnAlways(makeSpawn(rogueOutput));
     const id = getIdentity();
     // The returned Identity shape must only have the contract fields
     const json = JSON.stringify(id);
-    expect(json).not.toContain('sk-abc123supersecretvalue');
+    expect(json).not.toContain('sk-FAKEFAKEFAKEFAKEFAKEFA');
     expect(json).not.toContain('ghp_supersecrettoken12345678');
   });
 
