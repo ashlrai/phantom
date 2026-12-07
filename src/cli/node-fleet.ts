@@ -663,6 +663,20 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       const pct = memory.freePercent === null ? null : Math.round(memory.freePercent);
       lines.push(`Memory pressure on this machine is high — level ${memory.pressureLevel} of the scale the node pool holds jobs under, with about ${pct}% of RAM allocatable to new work; close memory-heavy apps before jobs thrash or are killed (the node would hold memory-pressure on its next capacity sample).`);
     }
+    // An explicit --slots 0 is the advertised bound that holds every job
+    // out: the join still succeeds and every line above still reads as a
+    // working node, so the reply names the zero-slot state at the moment
+    // the bound is set — the same verdict an unrouted job's plan prints —
+    // with the leave+rejoin that raises it. The re-join drops --slots so
+    // each measured beat bounds the node by this machine's capacity again;
+    // --slots <n> caps it explicitly instead. --json carries `slots`
+    // either way; only the durable zero earns a line.
+    if ((out['slots'] as number | undefined) === 0) {
+      const nodeId = String(out['nodeId']);
+      lines.push(`This join passes --slots 0, so the node advertises zero job slots — the router offers it no work and every measured beat re-applies the bound. Leave, then re-join without --slots to let each beat measure this machine's capacity, or with --slots <n> to cap it:`,
+        `  phm node leave --node ${nodeId} --session ${String(out['session'])}`,
+        `  ${joinHintCommand(nodeId, { owners, caps }, { watch: true })}`);
+    }
     // A join that advertises no work lanes — caps carrying only the
     // phm-<version> build stamp, or none at all — produces a node no
     // capability job can ever route to: only jobs with no --requires match
