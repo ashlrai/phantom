@@ -621,7 +621,9 @@ group is suppressed. Each gate's inputs are the script, its import
 closure and the workflow file that defines its step (`.github/workflows/ci.yml`
 for the ci.yml gates, `.github/workflows/release-flow-metrics.yml` for
 the metrics recorder), with no
-vitest harness ambient set; `ci-qualification-lane`'s import closure is node
+vitest harness ambient set; `ci-os-typecheck` adds `package.json` and
+its `PROJECTS` producers (`ci-fast-inputs` and `ci-dep-graph`), and
+`ci-qualification-lane`'s import closure is node
 builtins only, so its inputs are seeded with the report-shaping surface
 instead (package/TypeScript manifests, vitest configs, `test-ci`/`test-ci-sharded`
 wrappers and shard plan, progress reporter, tool-path module, lane-membership

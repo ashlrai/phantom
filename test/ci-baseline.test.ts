@@ -2815,6 +2815,72 @@ describe('CI baseline evidence', () => {
     expect(singleton.groups[0]).toMatchObject({ classification: 'unknown', action: 'unknown' });
   });
 
+  it('groups ci-os-typecheck crashes, suppresses on tsc diagnostics and attributes producer inputs', async () => {
+    const typecheckLog = [
+      '##[group]Run node .github/scripts/ci-os-typecheck.mjs',
+      'node .github/scripts/ci-os-typecheck.mjs',
+      'shell: /usr/bin/bash -e {0}',
+      'env:',
+      '  PROJECTS: bogus',
+      '##[endgroup]',
+      'Error: unknown typecheck project set: bogus',
+      '##[error]Process completed with exit code 1.',
+    ].join('\n');
+    const failures = parseBaselineFailures(typecheckLog, 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual(['.github/scripts/ci-os-typecheck.mjs > (os-typecheck)']);
+    expect(failures[0]).toMatchObject({ file: '.github/scripts/ci-os-typecheck.mjs', names: '(os-typecheck)' });
+    expect(failures[0]?.excerpt).toContain('unknown typecheck project set: bogus');
+    // Real tsc diagnostics inside the step own the failure and suppress (os-typecheck).
+    const tscStep = [
+      '##[group]Run node .github/scripts/ci-os-typecheck.mjs',
+      'node .github/scripts/ci-os-typecheck.mjs',
+      'shell: /usr/bin/bash -e {0}',
+      '##[endgroup]',
+      "src/core/foo.ts(41,9): error TS2322: Type 'string' is not assignable to type 'number'.",
+      '##[error]Process completed with exit code 1.',
+    ].join('\n');
+    expect(parseBaselineFailures(tscStep, 'owner/repo').map(f => f.testId)).toEqual(['src/core/foo.ts > (typecheck)']);
+    const masterSha = 'a'.repeat(40), headSha = 'b'.repeat(40), secondHeadSha = 'd'.repeat(40);
+    const logFor = (sha: string) => `/usr/bin/git log -1 --format=%H\n${sha}\n${typecheckLog}`;
+    const ghFor = (touched: string): CloudGh => async args => {
+      const endpoint = args[1] ?? '';
+      const secondPr = endpoint.includes('branch=second-feature') || endpoint.includes('/runs/3/');
+      const prHeadSha = secondPr ? secondHeadSha : headSha;
+      const json = (value: unknown) => ({ ok: true, stdout: JSON.stringify(value), stderr: '' });
+      const text = (stdout: string) => ({ ok: true, stdout, stderr: '' });
+      if (args[0] === 'pr') return json([{ number: 1, headRefOid: headSha, headRefName: 'feature', files: [{ path: touched }] }, { number: 2, headRefOid: secondHeadSha, headRefName: 'second-feature', files: [{ path: touched }] }]);
+      if (endpoint.includes('/branches/')) return json({ commit: { sha: masterSha } });
+      if (endpoint.includes('/actions/runs?head_sha=')) return json({ total_count: 1, workflow_runs: [{ id: 1, workflow_id: 1, status: 'completed', head_sha: masterSha, conclusion: 'failure' }] });
+      if (endpoint.includes('/actions/runs?branch=')) return json({ total_count: 1, workflow_runs: [{ id: secondPr ? 3 : 2, workflow_id: 1, status: 'completed', head_sha: prHeadSha, conclusion: 'failure' }] });
+      if (endpoint.includes('/jobs?')) return json({ total_count: 1, jobs: [{ id: endpoint.includes('/runs/1/') ? 10 : secondPr ? 30 : 20, conclusion: 'failure', head_sha: endpoint.includes('/runs/1/') ? masterSha : prHeadSha }] });
+      if (endpoint.includes('/jobs/10/logs')) return text(logFor(masterSha));
+      if (endpoint.includes('/jobs/20/logs')) return text(logFor(headSha));
+      if (endpoint.includes('/jobs/30/logs')) return text(logFor(secondHeadSha));
+      if (endpoint.includes('/contents/.github/scripts/ci-os-typecheck.mjs')) {
+        return json({ encoding: 'base64', content: Buffer.from("import { spawnSync } from 'node:child_process';\n").toString('base64') });
+      }
+      if (endpoint.includes('/contents/')) return { ok: false, stdout: '', stderr: 'HTTP 404: Not Found' };
+      throw new Error(`unexpected call ${args.join(' ')}`);
+    };
+    const shared = await analyzeCiBaseline('owner/repo', ghFor('docs/README.md'));
+    expect(shared.groups).toHaveLength(1);
+    expect(shared.groups[0]).toMatchObject({
+      testId: '.github/scripts/ci-os-typecheck.mjs > (os-typecheck)',
+      classification: 'shared-baseline',
+      action: 'queue-master-fix',
+    });
+    for (const touched of [
+      '.github/workflows/ci.yml',
+      '.github/scripts/ci-os-typecheck.mjs',
+      'package.json',
+      '.github/scripts/ci-fast-inputs.mjs',
+      '.github/scripts/ci-dep-graph.mjs',
+    ]) {
+      const caused = await analyzeCiBaseline('owner/repo', ghFor(touched));
+      expect(caused.groups[0]?.action, touched).toBe('pr-caused');
+    }
+  });
+
   it('parses site job node --check failures per checked file', () => {
     const failures = parseBaselineFailures(fixture('site-js-shared'), 'owner/repo');
     expect(failures.map(f => f.testId)).toEqual(['site/assets/ecosystem.js > (site-js)']);

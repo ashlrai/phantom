@@ -701,7 +701,7 @@ const STATIC_FAILURE_INPUTS: Record<string, readonly string[]> = {
   '.github/scripts/ci-green-reuse.mjs': ['.github/workflows/ci.yml'],
   '.github/scripts/ci-mcp-selection.mjs': ['.github/workflows/ci.yml'],
   '.github/scripts/ci-os-paths.mjs': ['.github/workflows/ci.yml'],
-  '.github/scripts/ci-os-typecheck.mjs': ['.github/workflows/ci.yml'],
+  '.github/scripts/ci-os-typecheck.mjs': ['.github/workflows/ci.yml', 'package.json', '.github/scripts/ci-fast-inputs.mjs', '.github/scripts/ci-dep-graph.mjs'],
   // release-flow-metrics.yml's weekly "Record the window" step runs the
   // metrics script outside ci.yml; its step definition is likewise a
   // direct input alongside the script's import closure.
