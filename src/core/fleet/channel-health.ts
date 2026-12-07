@@ -17,6 +17,7 @@ import { loadConfigReadOnlyStrict } from '../config.js';
 import { readImessageAckEvidence } from '../comms/imessage-ack-evidence.js';
 import { commsEnabled } from '../integrations/imessage.js';
 import { readImessageLastSendEvidence } from '../comms/imessage-last-send-evidence.js';
+import { readLastSend } from '../integrations/imessage.js';
 
 export type ChannelName = 'slack' | 'imessage';
 export type ChannelState = 'LIVE' | 'DEGRADED' | 'BLOCKED' | 'UNKNOWN';

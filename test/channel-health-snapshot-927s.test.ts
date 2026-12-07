@@ -11,6 +11,7 @@ vi.mock('../src/core/agents/slack-network.js', async (importOriginal) => ({
     slack: { botTokenRef: 'ref', appTokenRef: 'ref', map: [{}] },
     teamIdentities: [{ channel: 'slack', id: 'U0FAKETEAM' }],
   }),
+  loadAgentNetworkConfig: () => ({ state: 'ok', slack: { botTokenRef: 'ref', appTokenRef: 'ref', map: [{}] } }),
 }));
 vi.mock('node:child_process', async (importOriginal) => ({
   ...await importOriginal<typeof import('node:child_process')>(),

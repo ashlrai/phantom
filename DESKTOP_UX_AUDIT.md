@@ -54,3 +54,6 @@ Component tests exercise real UI and fetch handling with synthetic responses,
 including delayed reads, StrictMode, retries and agent/chat switches. Exact
 commands and results were recorded in the worker's `BRIDGE_NOTES.md`. Hosted
 checks and rendered acceptance of a newly packaged desktop build remain downstream gates.
+including delayed reads, StrictMode, retries and agent/chat switches. Hosted
+checks and rendered acceptance of a newly packaged desktop build remain
+downstream gates.
