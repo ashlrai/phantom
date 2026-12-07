@@ -1438,3 +1438,6 @@ unknown even when the job emits no recognizable check results.
 
 Branch updates still require verified
 master pass evidence and merge provenance.
+
+PRs sharing a head SHA are
+listed individually but count as one head for this threshold.

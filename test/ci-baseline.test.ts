@@ -200,6 +200,16 @@ describe('CI baseline evidence', () => {
     expect(calls.some(c => c.includes('PUT'))).toBe(false);
     expect(report.updates.every(u => !u.ready)).toBe(true);
   });
+  it('keeps same-head PR failures from establishing a shared baseline', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({ sameHead: true, pass: true }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.groups).toMatchObject([{
+      classification: 'unknown', action: 'unknown', prs: [1, 2], unaffectedPrs: [1, 2],
+      master: 'pass',
+    }]);
+    expect(report.updates).toEqual([]);
+  });
+
   it('does not corroborate a baseline with two PRs at the same head when master passes', async () => {
     const report = await analyzeCiBaseline('owner/repo', github({ sameHead: true, pass: true }).gh);
     expect(report.freshness.map(pr => pr.state)).toEqual(['fresh', 'fresh']);
