@@ -6811,6 +6811,45 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string",
+        },
+        "job": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "pending": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+        "seat": {
+          "description": "<description>",
+          "pattern": "^[a-z][a-z0-9-]{1,23}$",
+          "type": "string",
+        },
+        "state": {
+          "description": "<description>",
+          "enum": [
+            "active",
+            "draining",
+            "idle",
+          ],
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_seat_handoffs",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
         "after": {
           "default": 0,
           "maximum": 9007199254740991,

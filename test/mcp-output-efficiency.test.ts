@@ -172,6 +172,7 @@ const ADDED_NATIVE_NAMES = [
   'ashlr_fleet_coordination_claims',
   'ashlr_fleet_coordination_returns',
   'ashlr_fleet_claim_execution',
+  'ashlr_agent_bus_seat_handoffs',
   'phantom_fleet_apps_history',
   'phantom_fleet_apps_follow',
   'phantom_fleet_apps_recovery_wait',
@@ -222,6 +223,7 @@ describe('native MCP tool inventory', () => {
     const classified = classifyNativeNames(names);
     expect(new Set([...OLD_NATIVE_NAMES, ...ADDED_NATIVE_NAMES]).size).toBe(172);
     expect(new Set([...OLD_NATIVE_NAMES, ...ADDED_NATIVE_NAMES]).size).toBe(107);
+    expect(new Set([...OLD_NATIVE_NAMES, ...ADDED_NATIVE_NAMES]).size).toBe(117);
     expect(new Set(names).size).toBe(names.length);
     expect(classified.old).toEqual([...OLD_NATIVE_NAMES]);
     expect(classified.added).toEqual([...ADDED_NATIVE_NAMES]);
@@ -552,6 +554,10 @@ describe('native MCP tool inventory', () => {
     const commsStatusBytes = Buffer.byteLength(JSON.stringify(commsStatus)) + 1;
     // ashlr_comms_status measured 2,769 bytes with its comma; no headroom.
     expect(commsStatusBytes).toBeLessThanOrEqual(2769);
+    const agentBusSeatHandoffs = addedTools.find(tool => tool.name === 'ashlr_agent_bus_seat_handoffs')!;
+    const agentBusSeatHandoffsBytes = Buffer.byteLength(JSON.stringify(agentBusSeatHandoffs)) + 1;
+    // ashlr_agent_bus_seat_handoffs measured 4,106 bytes with its comma; no headroom.
+    expect(agentBusSeatHandoffsBytes).toBeLessThanOrEqual(4106);
     const verbs = addedTools.find(tool => tool.name === 'phantom_fleet_verbs')!;
     const verbsBytes = Buffer.byteLength(JSON.stringify(verbs)) + 1;
     expect(verbsBytes).toBeLessThanOrEqual(228);
@@ -585,12 +591,14 @@ describe('native MCP tool inventory', () => {
     const ecosystemBytes = Buffer.byteLength(JSON.stringify(ecosystem)) + 1;
     expect(ecosystemBytes).toBeLessThanOrEqual(192);
     const addedBytes = addedTools.filter(tool => tool !== brain && tool !== wiki && tool !== ecosystem && tool !== verbs && tool !== doctor && tool !== roster && tool !== spend && tool !== needs && tool !== needsWait && tool !== accessRequest && tool !== watch && tool !== agentBusClaim && tool !== agentBusClaims && tool !== agentBusWorkClaims && tool !== commsInbox && tool !== agentBusWork && tool !== agentBusWorkWrite && tool !== agentBusWorkFeed && tool !== agentBusInbox && tool !== agentBusFollow && tool !== agentBusPage && tool !== agentBusShow && tool !== agentBusWakes && tool !== agentBusGroup && tool !== agentBusPresence && tool !== agentBusDeadLetters && tool !== agentBusConversations && tool !== agentBusMessages && tool !== agentBusBoard && tool !== agentBusIdentity && tool !== agentBusIdentities && tool !== agentBusChannels && tool !== agentBusChannel && tool !== agentBusChat && tool !== agentBusBotSeats && tool !== agentBusSeatHandoffs && tool !== agentBusThread && tool !== agentBusSessionHandoff && tool !== agentBusSessionHandoffs && tool !== agentBusHops && tool !== agentBusEdges && tool !== agentBusStatus && tool !== agentBusMesh && tool !== commsOwnerHistory && tool !== commsMasonThread && tool !== commsLeaderThread && tool !== commsDiagnose && tool !== commsChannels && tool !== commsChannelHealth && tool !== commsHealth && tool !== commsImessagePath && tool !== commsImessageAcks && tool !== commsImessageTasks && tool !== commsTeammateLatency && tool !== commsSlackEvidence && tool !== commsSlackReplies && tool !== commsSlackStatus && tool !== commsClaimNotices && tool !== commsWorkState && tool !== commsWorkBoard && tool !== commsWorkTrace && tool !== commsEmailOutbox && tool !== commsEmailOutboxAwait && tool !== commsEmailOutboxBatchAwait && tool !== commsDrafts && tool !== commsGmailTriage && tool !== commsGmailArchivePlan && tool !== commsReadiness && tool !== commsNotifyRules && tool !== commsNotifyRoute && tool !== commsRequests && tool !== commsStatus && tool !== fleetClaimExecution && !coordinationTools.includes(tool) && !intentTools.includes(tool) && !visibility.includes(tool) && !leaderTools.includes(tool) && !desktop.includes(tool) && !observeTools.includes(tool) && !ownerComms.includes(tool) && !agentComms.includes(tool) && !forumTools.includes(tool)).reduce((sum, tool) => sum + Buffer.byteLength(JSON.stringify(tool)) + 1, 0);
+    const addedBytes = addedTools.filter(tool => tool !== brain && tool !== wiki && tool !== ecosystem && tool !== verbs && tool !== doctor && tool !== roster && tool !== spend && tool !== needs && tool !== needsWait && tool !== accessRequest && tool !== watch && tool !== agentBusClaim && tool !== commsInbox && tool !== agentBusWork && tool !== agentBusWorkWrite && tool !== agentBusWorkFeed && tool !== agentBusInbox && tool !== agentBusShow && tool !== agentBusWakes && tool !== agentBusDeadLetters && tool !== agentBusConversations && tool !== agentBusSeatHandoffs && !intentTools.includes(tool) && !visibility.includes(tool) && !leaderTools.includes(tool) && !desktop.includes(tool) && !observeTools.includes(tool) && !ownerComms.includes(tool) && !agentComms.includes(tool) && !forumTools.includes(tool)).reduce((sum, tool) => sum + Buffer.byteLength(JSON.stringify(tool)) + 1, 0);
     // The uncapped remainder — bus, fleet, apps and self tools — measured
     // 11,981 bytes; named groups keep their own caps above.
     expect(addedBytes).toBeLessThanOrEqual(11981);
     // 24,205 + 9,927 preserves the historical headroom. Later tool groups are
     // measured on their own caps above.
     expect(responseBytes(tools)).toBeLessThan(33400 + 689 + doctorBytes + rosterBytes + visibilityBytes + spendBytes + leaderBytes + desktopBytes + observeBytes + ownerCommsBytes + agentCommsBytes + forumBytes + needsBytes + needsWaitBytes + accessRequestBytes + watchBytes + agentBusClaimBytes + agentBusClaimsBytes + agentBusWorkClaimsBytes + commsInboxBytes + agentBusWorkBytes + agentBusWorkWriteBytes + agentBusWorkFeedBytes + agentBusInboxBytes + agentBusFollowBytes + agentBusPageBytes + agentBusShowBytes + agentBusWakesBytes + agentBusGroupBytes + agentBusPresenceBytes + agentBusDeadLettersBytes + agentBusConversationsBytes + agentBusMessagesBytes + agentBusBoardBytes + agentBusIdentityBytes + agentBusIdentitiesBytes + agentBusChannelsBytes + agentBusChannelBytes + agentBusChatBytes + agentBusBotSeatsBytes + agentBusSeatHandoffsBytes + agentBusThreadBytes + agentBusSessionHandoffBytes + agentBusSessionHandoffsBytes + agentBusHopsBytes + agentBusEdgesBytes + agentBusStatusBytes + agentBusMeshBytes + coordinationBytes + fleetClaimExecutionBytes + commsOwnerHistoryBytes + commsMasonThreadBytes + commsLeaderThreadBytes + commsDiagnoseBytes + commsChannelsBytes + commsChannelHealthBytes + commsHealthBytes + commsImessagePathBytes + commsImessageAcksBytes + commsImessageTasksBytes + commsTeammateLatencyBytes + commsSlackEvidenceBytes + commsSlackRepliesBytes + commsSlackStatusBytes + commsClaimNoticesBytes + commsWorkStateBytes + commsWorkBoardBytes + commsWorkTraceBytes + commsEmailOutboxBytes + commsEmailOutboxAwaitBytes + commsEmailOutboxBatchAwaitBytes + commsDraftsBytes + commsGmailTriageBytes + commsGmailArchivePlanBytes + commsReadinessBytes + commsNotifyRulesBytes + commsNotifyRouteBytes + commsRequestsBytes + commsStatusBytes + verbsBytes + intentBytes + wikiBytes + brainBytes + ecosystemBytes + selfBytes);
+    expect(responseBytes(tools)).toBeLessThan(33400 + 689 + doctorBytes + rosterBytes + visibilityBytes + spendBytes + leaderBytes + desktopBytes + observeBytes + ownerCommsBytes + agentCommsBytes + forumBytes + needsBytes + needsWaitBytes + accessRequestBytes + watchBytes + agentBusClaimBytes + commsInboxBytes + agentBusWorkBytes + agentBusWorkWriteBytes + agentBusWorkFeedBytes + agentBusInboxBytes + agentBusShowBytes + agentBusWakesBytes + agentBusDeadLettersBytes + agentBusConversationsBytes + agentBusSeatHandoffsBytes + verbsBytes + intentBytes + wikiBytes + brainBytes + ecosystemBytes + selfBytes);
   });
 });
 
