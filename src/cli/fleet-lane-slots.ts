@@ -18,7 +18,7 @@ export async function cmdFleetLaneSlots(args: string[]): Promise<number> {
   const replica = readFleetLiveReplica();
   const local = replica ? null : await buildFleetLiveSnapshot();
   const snapshot = replica ?? stampLocalFleetSnapshot(local!.snapshot);
-  const laneSlotsObserved = local ? local.laneSlotsObserved : undefined;
+  const laneSlotsObserved = local ? local.laneSlotsObserved : snapshot.laneSlotsObserved;
   const lanes = snapshot.lanes.map(lane => ({ ...lane,
     slots: laneSlotsObserved === false || lane.capReason === STALE_STANDING_TICK_REASON ? null : lane.slots,
   }));

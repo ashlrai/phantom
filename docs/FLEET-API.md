@@ -495,7 +495,9 @@ was requested on the worker.
 
 `phm fleet lane-slots --json` and the live API use the same replica. A
 worker's `capReason` names the leader's grant sequence and machine when a
-grant is in force there; no grant is imported. After two minutes without a
+grant is in force there; no grant is imported. When the leader has no fresh
+standing lane observation its slot counts are placeholders, and the worker
+exposes them as null — never as an observed zero. After two minutes without a
 fresh observation, the worker exposes null slot and busy counts (not zero),
 and reports when the leader was last reached. Queue and resource requests
 return 503 with the observation source and reason when data is unavailable.

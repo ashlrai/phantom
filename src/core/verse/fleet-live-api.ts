@@ -1487,6 +1487,7 @@ export async function buildFleetLiveSnapshot(d: FleetLiveDeps = deps): Promise<B
     summary,
     commit: safely(readRunningCommit, null),
     lanes,
+    laneSlotsObserved: standingTickFresh,
     runs: runList,
     funnel,
     repos,
