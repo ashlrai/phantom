@@ -453,6 +453,12 @@ describe('outcome-quality evidence', () => {
       launch_swap_known: 0,
       launch_swap_gb_mean: null,
       launch_pressured: 0,
+      launch_failures_known: 0,
+      launch_fail_reasons: null,
+      launch_fail_classes: null,
+      launch_fail_actions: null,
+      launch_fail_attempt_known: 0,
+      launch_fail_attempt_mean: null,
       diff_files_known: 0,
       diff_files_mean: null,
       diff_lines_known: 0,
@@ -1037,6 +1043,77 @@ describe('outcome-quality evidence', () => {
     expect(out).toContain('experiment_arms=23(TERRA-AB-1/treatment:12,TERRA-AB-1/control:8,-/treatment:2,TERRA-AB-1/-:1)');
   });
 
+  it('folds recorded launch-failure receipts into resolved-cohort group evidence', async () => {
+    // dispatchd's launch_failed rows are attempt evidence the outcome
+    // fold keeps newest-wins without a later successful launch
+    // superseding them, so a job that merged after burning launch
+    // attempts still carries the recorded death — the launch churn the
+    // group's held-merge tally otherwise hides. The unknown cohort
+    // already tallies the same receipt family; the resolved cohort now
+    // shows which of its merges rest on churned launches, with the
+    // receipt's recorded attempt depth as the retry figure.
+    const launchRow = (job: string, extra: Record<string, unknown>): object =>
+      ({ job, lane: 'alpha', work_class: 'code', event: 'launch_failed', ...extra });
+    writeLedger([
+      // Four merged jobs carrying launch_failed receipts; lf-0's newer
+      // receipt supersedes its earlier one wholesale (attempt 2 stands).
+      ...Array.from({ length: 4 }, (_, i) => event(`synthetic-lf-${i}`, 'alpha', 'code', 'MERGED')),
+      launchRow('synthetic-lf-0', { reason: 'provider_unavailable', class: 'retryable', action: 'retry', attempt: 1 }),
+      launchRow('synthetic-lf-0', { reason: 'provider_unavailable', class: 'retryable', action: 'retry', attempt: 2 }),
+      launchRow('synthetic-lf-1', { reason: 'provider_unavailable', class: 'retryable', action: 'retry', attempt: 1 }),
+      launchRow('synthetic-lf-2', { reason: 'authentication', class: 'permanent', action: 'give_up', attempt: 3 }),
+      // A receipt missing its class word still tallies the job, its
+      // reason and its action — never a guessed class.
+      launchRow('synthetic-lf-3', { reason: 'launch_timeout', action: 'retry', attempt: 1 }),
+      // Clean first-try merges carry no receipt and no churn evidence.
+      ...merged(16),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report.proposals).toHaveLength(1);
+    // Advisory context only: the held-merge weight math never reads it.
+    expect(report.proposals[0]).toMatchObject({ status: 'proposed', proposed_weight: 0.6 });
+    expect(report.proposals[0].evidence).toMatchObject({
+      launch_failures_known: 4,
+      launch_fail_reasons: [
+        { reason: 'provider_unavailable', jobs: 2 },
+        { reason: 'authentication', jobs: 1 },
+        { reason: 'launch_timeout', jobs: 1 },
+      ],
+      launch_fail_classes: [
+        { class: 'retryable', jobs: 2 },
+        { class: 'permanent', jobs: 1 },
+      ],
+      launch_fail_actions: [
+        { action: 'retry', jobs: 3 },
+        { action: 'give_up', jobs: 1 },
+      ],
+      launch_fail_attempt_known: 4,
+      launch_fail_attempt_mean: 1.75,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('launch_fail=4(');
+    expect(out).toContain('reasons:provider_unavailable:2,authentication:1,launch_timeout:1');
+    expect(out).toContain('classes:retryable:2,permanent:1');
+    expect(out).toContain('actions:retry:3,give_up:1');
+    expect(out).toContain('attempt_mean:1.75(4)');
+  });
+
+  it('keeps launch-failure evidence null with zero coverage on a clean cohort', async () => {
+    writeLedger(merged(20));
+    const { report } = await runJson();
+    expect(report.proposals[0].evidence).toMatchObject({
+      launch_failures_known: 0,
+      launch_fail_reasons: null,
+      launch_fail_classes: null,
+      launch_fail_actions: null,
+      launch_fail_attempt_known: 0,
+      launch_fail_attempt_mean: null,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).not.toContain('launch_fail=');
+  });
+
   it('keeps unrecorded signals null with zero coverage, never zero', async () => {
     writeLedger(merged(20));
     const { report } = await runJson();
@@ -1063,6 +1140,8 @@ describe('outcome-quality evidence', () => {
       launch_peak_processes_mean: null, launch_cpu_pct_mean: null, launch_cpu_pct_peak_mean: null,
       launch_mem_free_known: 0, launch_mem_free_pct_mean: null,
       launch_swap_known: 0, launch_swap_gb_mean: null, launch_pressured: 0,
+      launch_failures_known: 0, launch_fail_reasons: null, launch_fail_classes: null,
+      launch_fail_actions: null, launch_fail_attempt_known: 0, launch_fail_attempt_mean: null,
       diff_files_known: 0, diff_files_mean: null,
       diff_lines_known: 0, diff_lines_mean: null,
       usage_missing_known: 0,

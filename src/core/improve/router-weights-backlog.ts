@@ -175,6 +175,20 @@ function evidenceText(e: RouterWeightEvidence): string {
     host.push(`pressured:${e.launch_pressured}`);
     parts.push(`launch_host=${host.join(',')}`);
   }
+  if (e.launch_failures_known > 0) {
+    const bits: string[] = [];
+    if (e.launch_fail_reasons !== null && e.launch_fail_reasons.length > 0) {
+      bits.push(`reasons:${e.launch_fail_reasons.map((r) => `${r.reason}:${r.jobs}`).join(',')}`);
+    }
+    if (e.launch_fail_classes !== null && e.launch_fail_classes.length > 0) {
+      bits.push(`classes:${e.launch_fail_classes.map((r) => `${r.class}:${r.jobs}`).join(',')}`);
+    }
+    if (e.launch_fail_actions !== null && e.launch_fail_actions.length > 0) {
+      bits.push(`actions:${e.launch_fail_actions.map((r) => `${r.action}:${r.jobs}`).join(',')}`);
+    }
+    if (e.launch_fail_attempt_mean !== null) bits.push(`attempt_mean:${round(e.launch_fail_attempt_mean)}(${e.launch_fail_attempt_known})`);
+    parts.push(`launch_fail=${e.launch_failures_known}` + (bits.length > 0 ? `(${bits.join(',')})` : ''));
+  }
   if (e.wall_s_mean !== null) parts.push(`wall_s=${round(e.wall_s_mean)}(${e.wall_known})`);
   if (e.ttm_s_mean !== null) parts.push(`ttm_s=${round(e.ttm_s_mean)}(${e.ttm_known})`);
   if (e.queue_wait_s_mean !== null) parts.push(`queue_wait_s=${round(e.queue_wait_s_mean)}(${e.queue_wait_known})`);
