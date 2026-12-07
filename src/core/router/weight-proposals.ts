@@ -444,6 +444,28 @@ export interface RouterWeightEvidence {
   batch_members_known: number;
   batch_size_known: number;
   batch_size_mean: number | null;
+  /**
+   * Group outcomes (the known cohort) carrying a recorded experiment
+   * label — `o.ab`/`o.arm`, the router-queue line's `ab=`/`arm=`
+   * attributes the TERRA-AB-1 experiment vocabulary carries,
+   * dispatchd's metric() stamping them on every jobs.jsonl row it
+   * writes for the job and the outcome fold joining them
+   * newest-recognized-wins in the bounded job-tag shape (an `arm`
+   * recorded on a row without an explicit `lane`/`pool` stays
+   * untouched upstream — it may have served as the lane alias — so a
+   * recorded `arm` here always came from a row that named its lane).
+   * `experiment_arms` tallies the recorded `(ab, arm)` pairs over the
+   * same cohort, most jobs first — the same honest key
+   * foldExperimentArms uses, an arm recorded without its experiment
+   * tag (or vice versa) keeping its own cell with the missing half
+   * null — so a group's held-merge rate pooling an experiment's
+   * control and treatment arms reads differently than a single-arm
+   * cohort: the arm composition behind the merge figure shows here as
+   * advisory context, never the weight. Null when no outcome
+   * recorded a label — never zero-filled.
+   */
+  experiment_arms_known: number;
+  experiment_arms: { ab: string | null; arm: string | null; jobs: number }[] | null;
 }
 
 export interface RouterWeightProposalOptions {
@@ -1139,6 +1161,8 @@ interface WeightEvidenceTally {
   batchMembers: number;
   batchSizeKnown: number;
   batchSizeSum: number;
+  experimentArmsKnown: number;
+  experimentArmCells: Map<string, ExperimentArmCell>;
 }
 
 const freshTally = (): WeightEvidenceTally => ({
@@ -1173,6 +1197,7 @@ const freshTally = (): WeightEvidenceTally => ({
   recoveryChildren: 0, recoveryReasons: new Map(), spawnedRecoveries: 0,
   modelsKnown: 0, modelLabels: new Map(), tiersKnown: 0, tierLabels: new Map(),
   batchMembers: 0, batchSizeKnown: 0, batchSizeSum: 0,
+  experimentArmsKnown: 0, experimentArmCells: new Map(),
 });
 
 /** Top recorded lane-hint blocking codes kept per group, most jobs first. */
@@ -1241,6 +1266,23 @@ const MAX_UNKNOWN_MARKET_LANES = 8;
 const MAX_MODELS = 8;
 /** Top recorded queue tier labels kept per group, most jobs first. */
 const MAX_TIERS = 8;
+/** Top recorded (ab, arm) experiment cells kept per group, most jobs first. */
+const MAX_EXPERIMENT_ARMS = 8;
+
+/** One recorded experiment-label cell: the (ab, arm) pair with its job count; a missing half stays null. */
+interface ExperimentArmCell { ab: string | null; arm: string | null; jobs: number }
+
+/**
+ * Deterministic (ab, arm) cell order — jobs descending, then ab, then
+ * arm, the same ordering foldExperimentArms applies (a missing half
+ * sorts as the empty string). The result is capped at
+ * MAX_EXPERIMENT_ARMS with the largest cells kept.
+ */
+const rankExperimentArmCells = (cells: ReadonlyMap<string, ExperimentArmCell>): ExperimentArmCell[] =>
+  [...cells.values()]
+    .sort((a, b) => b.jobs - a.jobs || (a.ab ?? '').localeCompare(b.ab ?? '') || (a.arm ?? '').localeCompare(b.arm ?? ''))
+    .slice(0, MAX_EXPERIMENT_ARMS)
+    .map(({ ab, arm, jobs }) => ({ ab, arm, jobs }));
 /**
  * Longest recorded executor label (model/tier) kept per group — the
  * same 128-char bound the route-id scalars keep. The outcome fold
@@ -1335,6 +1377,8 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   batch_members_known: t.batchMembers,
   batch_size_known: t.batchSizeKnown,
   batch_size_mean: t.batchSizeKnown === 0 ? null : round6(t.batchSizeSum / t.batchSizeKnown),
+  experiment_arms_known: t.experimentArmsKnown,
+  experiment_arms: t.experimentArmsKnown === 0 ? null : rankExperimentArmCells(t.experimentArmCells),
 });
 
 /**
@@ -1975,6 +2019,24 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     // advisory context, never the weight.
     if (o.batch !== null) t.batchMembers++;
     if (o.batch_size !== null) { t.batchSizeKnown++; t.batchSizeSum += o.batch_size; }
+    // The dispatch-stamped experiment labels are attempt provenance like
+    // the executor composition: `ab`/`arm` are the router-queue line's
+    // A/B experiment tag and arm name (the TERRA-AB-1 vocabulary
+    // dispatchd's metric() stamps on every jobs.jsonl row), joined by
+    // the outcome fold newest-recognized-wins in the bounded job-tag
+    // shape. An experiment's arms are the comparison the fleet
+    // actually runs, so a group's held-merge rate pooling control and
+    // treatment reads differently than a single-arm cohort — the
+    // (ab, arm) pair tallies per cell with the missing half null, the
+    // same honest key foldExperimentArms uses. Advisory context like
+    // every other evidence field, never the weight.
+    if (o.ab !== null || o.arm !== null) {
+      t.experimentArmsKnown++;
+      const cellKey = JSON.stringify([o.ab, o.arm]);
+      const cell = t.experimentArmCells.get(cellKey) ?? { ab: o.ab, arm: o.arm, jobs: 0 };
+      cell.jobs++;
+      t.experimentArmCells.set(cellKey, cell);
+    }
     groups.set(key, g);
     known++;
   }

@@ -93,6 +93,9 @@ describe('routerWeightBacklogItems', () => {
       tokens_total: 40000 + i * 100, diff_files: 3, diff_lines: 90, cost_usd: 0.4,
       acus: 1.2, ci_first_pass: i % 5 !== 0, usage_missing: 'devin-sessions-missing',
       repo: 'ashlrai/phantom',
+      // The dispatch-stamped experiment labels ride every row: the
+      // group's arm composition joins the same cohort evidence.
+      ab: 'TERRA-AB-1', arm: i % 2 === 0 ? 'treatment' : 'control',
     });
     const richClosed = (i: number): string => J({
       job: `ev-c-claude-bulk-${i}`, lane: 'claude', model: 'synthetic-model', tier: 'work',
@@ -153,6 +156,7 @@ describe('routerWeightBacklogItems', () => {
       'models=20(synthetic-model:20)', 'tiers=20(work:20)',
       'batch=1(sized:1,size_mean:4)',
       'session_pool=1(lease-expiry:1)',
+      'experiment_arms=20(TERRA-AB-1/control:10,TERRA-AB-1/treatment:10)',
     ]) {
       expect(up!.prompt).toContain(signal);
     }
