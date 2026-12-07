@@ -83,6 +83,30 @@ test('the manager includes the effective stage for repos beyond the ecosystem se
   expect(catalog.get('ashlrai/local-only')).toMatchObject({ grantStage: null });
 });
 
+test('repo queue depth resolves spec-less ready rows through router-queue envelopes', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'repos-depth-'));
+  try {
+    mkdirSync(join(dir, 'queue'), { recursive: true });
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), [
+      'RQ-LIVE\tphantom\tdevin\twork\t/p/l',
+      'RQ-OPEN\tphantom\tdevin\twork\t/p/o',
+      'RQ-DEAD\tphantom\tdevin\twork\t/p/d',
+    ].join('\n'));
+    writeFileSync(join(dir, 'queue', 'router-queue.md'), [
+      '- READY phantom RQ-LIVE (preferred_lane=codex): hinted work',
+      '- READY phantom RQ-OPEN (P2): open supply',
+      '- READY phantom RQ-DEAD (exclusive=maybe): malformed envelope',
+    ].join('\n'));
+    const result = await listManagedRepos({
+      runsDir: dir, now: now.getTime(),
+      run: async () => ({ code: 0, stdout: '{"data":{}}', stderr: '', timedOut: false, truncated: false, missing: false }),
+    });
+    // RQ-LIVE and lane-open RQ-OPEN count toward phantom's depth; RQ-DEAD's
+    // malformed envelope makes it dead work the market never launches.
+    expect(result.repos.find(row => row.repo === 'ashlrai/phantom')?.queueDepth).toBe(2);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('only current or previous weekly findings add to the estimate before the owner multiplier', () => {
   const period = Math.floor(+now / (7 * 86400000));
   const report = { schema: 'repo-freshness.v1', repos: {
