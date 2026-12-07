@@ -267,6 +267,19 @@ and share bars; unqualified or in-flight outcomes never fold, a missing
 or degraded trace source withholds every lesson, and stable lesson text
 lets addDelta's dedupe reinforce a recurring pattern through hits. It is
 best-effort, never throws, and writes only the playbook journal.
+A `scorecard-snapshot` off-tick job on the same `selfImprove` cadence
+calls `snapshotScorecardIfDue` (`src/core/fleet/scorecard.ts`), which
+computes the '7d' and '30d' `computeFleetScorecard` windows and appends
+them to `~/.ashlr/scorecard-history/<YYYY-MM>.jsonl` — the journal the
+Growth charts, the fleet-history API, `readScorecardTrend` and the
+scorecard trend/history backlog feeds read. The sync self-throttles to
+one pass per 24h against the persisted journal (not in-process state),
+so it is safe beside the Verse fleet-history service's own hourly
+demand-driven calls, and it never throws; the job is best-effort and
+launchOffTickJob keeps it single-flight. Before this job the ONLY
+writer was that Verse service, so journal freshness depended on someone
+viewing the console — now the resident daemon's self-improvement
+cadence keeps it fed whether or not the console is open.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;
@@ -357,6 +370,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `scorecard-snapshot` | 2 min          | `TICK_PHASE_SCORECARD_SNAPSHOT_MS`; resident off-tick fleet scorecard → scorecard-history journal feed |
 | `learn-propose`   | 1 min            | `TICK_PHASE_LEARN_PROPOSE_MS`; resident off-tick jobs-ledger → harness-hypothesis feed |
 | `judge-lessons`  | 1 min            | `TICK_PHASE_JUDGE_LESSONS_MS`; resident off-tick judge-trace → ACE judge-playbook lesson feed (acePlaybook only) |
+| `scorecard-snapshot` | 2 min        | `TICK_PHASE_SCORECARD_SNAPSHOT_MS`; resident off-tick fleet scorecard → scorecard-history journal feed |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |
 | `capacity`       | 30 s             | `TICK_PHASE_CAPACITY_MS`; internally probed             |
