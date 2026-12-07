@@ -125,14 +125,17 @@ export async function routeSeats(args: string[], out: (text: string) => void = c
   return 0;
 }
 
+const ROUTE_USAGE = 'Usage: phm route explain [--json] | phm route seats [--root <directory>] --json | phm route decide --input <file|-> [--root <directory>] --json | phm route failover --input <file|-> --failed-lane <lane> --failure <quota|5xx|timeout|near_reset> [--attempted a,b] [--root <directory>] [--record] --json | phm route fit --input <file|-> [--worktree <directory>] --json | phm route shadow eval --input <file|-> [--policy <name>] [--root <directory>] [--record] --json | phm route shadow report [--policy <name>] [--root <directory>] --json';
+
 export async function cmdRoute(args: string[]): Promise<number> {
+  if (args.includes('--help') || args.includes('-h')) { console.log(ROUTE_USAGE); return 0; }
   if (args[0] === 'seats') return routeSeats(args.slice(1));
   if (args[0] === 'failover') return routeFailover(args.slice(1));
   if (args[0] === 'decide') return routeDecide(args.slice(1));
   if (args[0] === 'fit') return routeFit(args.slice(1));
   if (args[0] === 'shadow') return routeShadow(args.slice(1));
   if (args[0] !== 'explain' || args.slice(1).some(a => a !== '--json') || args.length > 2) {
-    console.error('Usage: phm route explain [--json] | phm route seats [--root <directory>] --json | phm route decide --input <file|-> [--root <directory>] --json | phm route failover --input <file|-> --failed-lane <lane> --failure <quota|5xx|timeout|near_reset> [--attempted a,b] [--root <directory>] [--record] --json | phm route fit --input <file|-> [--worktree <directory>] --json | phm route shadow eval --input <file|-> [--policy <name>] [--root <directory>] [--record] --json | phm route shadow report [--policy <name>] [--root <directory>] --json');
+    console.error(ROUTE_USAGE);
     return 2;
   }
   const report = await explainRoutes();
