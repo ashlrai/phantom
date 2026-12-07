@@ -35,7 +35,11 @@ it('reports incomplete coverage and fails only when eligible PRs exceed the limi
   seed('first task', { pr: 1, head: 'abc1234' });
   seed('second task', { pr: 2, head: 'abc1234' });
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-  const gh = vi.fn(async () => JSON.stringify({ merged: true, head: { sha: 'abc1234abcdef' } }));
+  // A merged pull is accepted only with a 40-character head and a merged_at timestamp.
+  const gh = vi.fn(async () => JSON.stringify({
+    merged: true, state: 'closed', merged_at: '2024-01-01T00:00:00Z',
+    head: { sha: 'abc1234abcdef0123456789abcdef0123456789a' },
+  }));
   const deps = { gh, now: () => 2_000 };
 
   expect(await cmdFleetReturnsCheck(['--json', '--limit', '1'], deps)).toBe(1);
