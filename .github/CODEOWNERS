@@ -714,6 +714,7 @@
 /test/improve-experiment-activation.test.ts @masonwyatt23
 /test/improve-experiment-backlog.test.ts @masonwyatt23
 /test/improve-experiment-cli.test.ts @masonwyatt23
+/test/improve-experiment-stamp.test.ts @masonwyatt23
 /test/improve-experiments.test.ts @masonwyatt23
 /test/improve-feedback-submissions-backlog.test.ts @masonwyatt23
 /test/improve-flash-refused-backlog.test.ts @masonwyatt23
