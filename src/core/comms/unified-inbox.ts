@@ -738,6 +738,50 @@
  *               missing store is verified empty, a degraded one still lists
  *               the receipts it could read. Act: `phm channels slack
  *               status`, `phm fleet slack-trace`, `phm channels slack run`.
+ *   slack-replies  Slack requests whose Leader reply the send-store
+ *               binding cannot prove — the per-request verdicts `phm fleet
+ *               slack-trace` reports, which until now no pending-work
+ *               surface itemized: `slack` lists only bus-append failures,
+ *               `slack-sends` only attempted outbound receipts,
+ *               `leader-network` only the route journal's own intent
+ *               flags and `channel-health` only an aggregate unanswered
+ *               count, so an agent had to already know to run the trace
+ *               verb and filter its rows to learn WHICH requests lack
+ *               reply proof — and when `network-state.json` is missing or
+ *               unreadable the leader-network source goes dark while the
+ *               journal-plus-receipts binding still proves the verdicts.
+ *               The same `readSlackRequestTrace` the trace verb serves
+ *               joins the bounded journal and send-store reads through
+ *               `bindSlackReplies`, so this source and that verb can
+ *               never disagree: a journaled request carrying a reply
+ *               identity (the `requestId` the journal writes only for a
+ *               positive Leader route) whose exact reply key has no
+ *               `sent` receipt lists as warn `slack-reply-unanswered`;
+ *               one whose reply key is only `attempted` or whose stored
+ *               evidence is inconsistent lists as warn
+ *               `slack-reply-uncertain`. Rows without a reply identity —
+ *               peer-path messages, legacy rows, requests never routed
+ *               to the Leader — stay `unverified` in the trace and never
+ *               list: they cannot be certified unanswered and the peer
+ *               path owes no leader reply; `bus-failed` rows stay with
+ *               the `slack` source and `answered` rows are proved
+ *               deliveries. The route journal and this binding are
+ *               independent evidence — a reply the send store later
+ *               reconciles to `sent` reads answered here even while the
+ *               route journal's `attempted` flag still stands. Items
+ *               carry channel, thread and message ts only — never text —
+ *               `since` the journal receive time and `expiresAt` null:
+ *               the request waits for a proven reply or a reconcile,
+ *               never a guessed deadline; repeated journal rows of one
+ *               message collapse to the newest. Source state mirrors the
+ *               trace's own reads — either store `degraded`, or an `ok`
+ *               journal read whose bounded projection omitted valid
+ *               stored rows, reports 'degraded' since pending is then a
+ *               floor over the retained window; both stores `missing`
+ *               reports 'missing'; a throwing seam reports 'unavailable'
+ *               — never an empty list passed off as fact. Act: `phm fleet
+ *               slack-trace`, `phm leader inbox`, `phm channels slack
+ *               status`.
  *   leader-delivery  Leader-thread messages whose Telegram delivery the
  *               drain can no longer finish — `failed` after its retries or
  *               `pending` past the 72 h offer window — from
@@ -1947,6 +1991,7 @@ import { readAgentConversations, plainAge, waitingRequest, type AgentConversatio
 import { readSlackJournal, type SlackJournalRead, type SlackObservation } from '../agents/slack-journal.js';
 import { readSlackSendReceipts, type SlackSendReceiptRead } from '../agents/slack-send-receipts.js';
 import type { SentReceipt } from '../agents/slack-reply-binding.js';
+import { readSlackRequestTrace, type SlackRequestTraceRead, type SlackTraceRow } from '../agents/slack-request-trace.js';
 import { isSlackChannelId, isSlackTs } from '../agents/slack-network.js';
 import { JOB_THREAD_PREFIX, parseSince } from '../fleet/agent-messages.js';
 import { classifyNeedsYou } from '../needs-you/classify.js';
@@ -2064,7 +2109,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'teammate-responder', 'imessage-patches', 'owner-thread',
   'owner-delivery', 'owner-reply', 'owner-mirror', 'owner-pair', 'owner-chat', 'channel-mirror', 'inbox-acks', 'drafts', 'comms-mail', 'comms-agent', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
-  'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
+  'slack-sends', 'slack-replies', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'devin-consumption', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'queue-defects',
   'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
   'job-control', 'orders', 'fleet-live', 'fleet-held', 'main-health', 'autofix-incidents', 'cos-delivery', 'node-pool', 'pins', 'holds', 'work-claims',
@@ -2101,7 +2146,7 @@ export const UNIFIED_INBOX_KINDS = [
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
   'agent-thread', 'wake-hint', 'seat-handoff', 'seat-notice', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'org-membership', 'subagent-plan', 'gmail-over-target',
   'linkedin-message', 'comms-request', 'comms-request-undelivered', 'email-inbound', 'email-stuck', 'team-approval',
-  'inbox-proposal', 'slack-request', 'slack-send-unconfirmed', 'leader-message-undelivered',
+  'inbox-proposal', 'slack-request', 'slack-send-unconfirmed', 'slack-reply-unanswered', 'slack-reply-uncertain', 'leader-message-undelivered',
   'leader-request', 'leader-request-incomplete', 'leader-reply-unconfirmed', 'leader-digest-unconfirmed',
   'leader-reply-failed', 'leader-reply-orphaned', 'leader-reply-unclaimed',
   'coordination-message', 'coordination-assignment', 'coordination-return-unposted',
@@ -2855,6 +2900,8 @@ export interface UnifiedInboxOptions {
   readSlackJournal?: typeof readSlackJournal;
   /** Slack send-store seam; default reads the same receipts `phm channels slack status` counts as `uncertainSends` and `phm fleet slack-trace` binds replies from. */
   readSlackSends?: typeof readSlackSendReceipts;
+  /** Slack request-trace seam; default reads the same per-request reply binding `phm fleet slack-trace` serves — the bounded journal joined against the send store. */
+  readSlackReplies?: typeof readSlackRequestTrace;
   /** Leader-thread delivery seam; default reads the same thread log and delivery index `drainLeaderThread` drains — the read-only scan, never the memo-syncing list paths. */
   readLeaderUndelivered?: typeof readLeaderThreadUndelivered;
   /** Leader-network seam; default reads `<runsDir>/leader/network-state.json` through the same bounded anchored read `readRouteReplyFacts` applies — never the locking `pending()` recovery pass. */
@@ -6690,6 +6737,109 @@ function slackSendItems(read: NonNullable<UnifiedInboxOptions['readSlackSends']>
 }
 
 /**
+ * Slack requests whose Leader reply the send-store binding cannot prove —
+ * the per-request verdicts `phm fleet slack-trace` reports, which until now
+ * no pending-work surface itemized. `slack` lists only bus-append failures,
+ * `slack-sends` only attempted outbound receipts, `leader-network` only the
+ * route journal's own intent flags and `channel-health` only an aggregate
+ * unanswered count, so an agent had to already know to run the trace verb
+ * and filter its rows to learn WHICH requests lack reply proof — and when
+ * `network-state.json` is missing or unreadable the leader-network source
+ * goes dark while the journal-plus-receipts binding still proves the
+ * verdicts. The same `readSlackRequestTrace` the trace verb serves joins
+ * the bounded journal and send-store reads through `bindSlackReplies`, so
+ * this source and that verb can never disagree: a journaled request that
+ * carries a reply identity (the `requestId` the journal writes only for a
+ * positive Leader route) whose exact reply key has no `sent` receipt lists
+ * as warn `slack-reply-unanswered`; one whose reply key is only
+ * `attempted` or whose stored evidence is inconsistent lists as warn
+ * `slack-reply-uncertain`. Rows without a reply identity — peer-path
+ * messages, legacy rows, requests never routed to the Leader — stay
+ * `unverified` in the trace and never list: they cannot be certified
+ * unanswered and the peer path owes no leader reply; `bus-failed` rows
+ * stay with the `slack` source and `answered` rows are proved deliveries.
+ * The route journal and this binding are independent evidence — a reply
+ * the send store later reconciles to `sent` reads answered here even
+ * while the route journal's `attempted` flag still stands. Items carry
+ * channel, thread and message ts only — never text — `since` the journal
+ * receive time and `expiresAt` null: the request waits for a proven reply
+ * or a reconcile, never a guessed deadline; repeated journal rows of one
+ * message collapse to the newest. Source state mirrors the trace's own
+ * reads — either store `degraded`, or an `ok` journal read whose bounded
+ * projection omitted valid stored rows, reports 'degraded' since pending
+ * is then a floor over the retained window; both stores `missing` reports
+ * 'missing'; a throwing seam reports 'unavailable' — never an empty list
+ * passed off as fact. Act: `phm fleet slack-trace`, `phm leader inbox`,
+ * `phm channels slack status`.
+ */
+function slackReplyItems(read: NonNullable<UnifiedInboxOptions['readSlackReplies']>,
+  options: UnifiedInboxOptions, now: () => number): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  const nowMs = now();
+  let trace: SlackRequestTraceRead;
+  try {
+    trace = read({
+      ...(options.runsDir !== undefined ? { runsDir: options.runsDir } : {}),
+      now: () => new Date(nowMs),
+    });
+  } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  const state: UnifiedInboxSourceState =
+    trace.sources.journal === 'degraded' || trace.sources.sends === 'degraded' || trace.journalProjectionOmitted === true ? 'degraded'
+    : trace.sources.journal === 'missing' && trace.sources.sends === 'missing' ? 'missing'
+    : 'healthy';
+  // Collapse every row of one message to its newest verdict first — the
+  // trace can emit repeated rows for a re-observed message, and only the
+  // latest binding state is current — then keep the verdicts this source
+  // owns: 'unanswered' — no stored send for the reply key — and
+  // 'uncertain' carrying a proven reply identity — an attempted send or
+  // inconsistent stored evidence. 'bus-failed' stays with the slack
+  // source, 'answered' is proved, and 'uncertain' rows marked 'unverified'
+  // have no reply identity to certify against.
+  const latest = new Map<string, SlackTraceRow>();
+  for (const row of trace.rows) {
+    const key = `${row.channelId}:${row.messageTs}`;
+    const prev = latest.get(key);
+    if (prev === undefined || row.at > prev.at) latest.set(key, row);
+  }
+  const open = [...latest.values()].filter((row) =>
+    row.outcome === 'unanswered' || (row.outcome === 'uncertain' && row.evidence !== 'unverified'));
+  const items = open.map((row): Omit<UnifiedInboxItem, 'priority'> => {
+    const unanswered = row.outcome === 'unanswered';
+    const atMs = Date.parse(row.at);
+    const timed = Number.isFinite(atMs);
+    // The reader shape-checks these ids on the way in; re-check before
+    // embedding them in a command so a seam or future row shape can never
+    // widen the act into something unsafe — fall back to the bare reads.
+    const scoped = isSlackChannelId(row.channelId) && isSlackTs(row.threadTs) && isSlackTs(row.messageTs);
+    return {
+      id: `slack-replies:${row.channelId}:${row.messageTs}`,
+      source: 'slack-replies',
+      kind: unanswered ? 'slack-reply-unanswered' : 'slack-reply-uncertain',
+      // A leader-routed request with no proven reply — or reply evidence
+      // that cannot prove one — is agent work to answer or reconcile,
+      // never Mason-blocking.
+      severity: 'warn',
+      blocking: false,
+      title: unanswered ? 'Slack request unanswered' : 'Slack reply uncertain',
+      detail: oneLine(
+        `leader-routed · channel ${row.channelId} · thread ${row.threadTs} · message ${row.messageTs}` +
+        (unanswered ? ' · no sent reply receipt' : ' · reply delivery unproven — attempted send or inconsistent evidence') +
+        (timed ? ` · waiting ${plainAge(nowMs - atMs)}` : ''),
+        DETAIL_MAX) || null,
+      since: timed ? new Date(atMs).toISOString() : null,
+      expiresAt: null,
+      act: [
+        ...(scoped
+          ? [`phm fleet slack-trace --channel ${row.channelId} --thread ${row.threadTs} --message ${row.messageTs} --json`]
+          : ['phm fleet slack-trace --json']),
+        'phm leader inbox --json',
+        'phm channels slack status --json',
+      ],
+    };
+  });
+  return { report: { state, pending: pendingCount(state, items.length) }, items };
+}
+
+/**
  * Leader-thread messages whose Telegram delivery the drain can no longer
  * finish — `failed` after its retries, or `pending` past the 72 h offer
  * window — from `readLeaderThreadUndelivered`, the read-only scan of the
@@ -10204,6 +10354,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const proposals = proposalItems(options.readInboxProposals ?? readPendingProposals);
   const slack = slackItems(options.readSlackJournal ?? readSlackJournal, options, now);
   const slackSends = slackSendItems(options.readSlackSends ?? readSlackSendReceipts);
+  const slackReplies = slackReplyItems(options.readSlackReplies ?? readSlackRequestTrace, options, now);
   const leaderDelivery = leaderDeliveryItems(options.readLeaderUndelivered ?? readLeaderThreadUndelivered, now);
   const leaderNetwork = leaderNetworkItems(options.readLeaderNetwork ?? readLeaderNetworkState, options.runsDir);
   const leaderReplies = await leaderReplyItems(options.readLeaderReplies ?? readLeaderRepliesLedger, options, now);
@@ -10279,6 +10430,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     proposals: proposals.report,
     slack: slack.report,
     'slack-sends': slackSends.report,
+    'slack-replies': slackReplies.report,
     'leader-delivery': leaderDelivery.report,
     'leader-network': leaderNetwork.report,
     'leader-replies': leaderReplies.report,
@@ -10314,7 +10466,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     orchestration: orchestration.report,
     'leader-office': leaderOffice.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...slackReplies.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };
