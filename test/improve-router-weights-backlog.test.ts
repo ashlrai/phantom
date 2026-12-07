@@ -131,9 +131,17 @@ describe('routerWeightBacklogItems', () => {
       ...unknownRows(3, 'cursor', 'judgment', 'ev-u'),
       // A batch member inside the known cohort: its batch_claim receipt
       // plus the session wrapper's batch_size rows ride the group
-      // evidence as batched share and session-size dose.
+      // evidence as batched share and session-size dose. A merged job
+      // that was also attempted through the session pool carries the
+      // pool's lease-expiry verdict into the same group evidence.
       J({ job: 'RQ-BATCH-ev0001', event: 'launch', lane: 'codex', batch_size: 4 }),
       J({ event: 'batch_claim', job: 'ev-m-codex-judgment-0', batch: 'RQ-BATCH-ev0001' }),
+      J({ schema: 'fleet.session-pool.v1', event: 'finish', job: 'sess-1:3', jobId: 'ev-m-codex-judgment-1', sessionId: 'sess-1', outcome: 'lease-expiry' }),
+      // A pooled job inside the unknown cohort whose standing verdict
+      // is the pool's recorded `completed` — its terminal success
+      // explains the missing merge verdict like a node `succeeded`.
+      J({ job: 'ev-u-spool', lane: 'cursor', model: 'synthetic-model', tier: 'work', work_class: 'judgment', phase: 'VERIFIED' }),
+      J({ schema: 'fleet.session-pool.v1', event: 'finish', job: 'sess-1:4', jobId: 'ev-u-spool', sessionId: 'sess-1', outcome: 'completed' }),
     ]);
     const items = await routerWeightBacklogItems(opts(dir));
     const up = items.find((i) => i.prompt.includes("'judgment'") && i.prompt.includes("'codex'"))!;
@@ -144,6 +152,7 @@ describe('routerWeightBacklogItems', () => {
       'cost_usd=', 'acus=', 'ci_first_pass=', 'usage_missing=20', 'repos=',
       'models=20(synthetic-model:20)', 'tiers=20(work:20)',
       'batch=1(sized:1,size_mean:4)',
+      'session_pool=1(lease-expiry:1)',
     ]) {
       expect(up!.prompt).toContain(signal);
     }
@@ -176,6 +185,10 @@ describe('routerWeightBacklogItems', () => {
     expect(up!.prompt).toContain('provider_wall_triggers=usage-limit:1');
     expect(up!.prompt).toContain('provider_wall_lanes=cursor:1');
     expect(up!.prompt).toContain('provider_wall_patterns=claude_usage_limit:1');
+    // The pool's completed verdict explains its job the same way a
+    // node succeeded does; the verdict mix rides the resolution line.
+    expect(up!.prompt).toContain('session_pool_completed=1');
+    expect(up!.prompt).toContain('session_pool_verdicts=completed:1');
     expect(up!.prompt).toContain('unresolved=5');
     // Every side ledger is absent in this hermetic run: their tallies
     // are withheld and the coverage clause names each unread ledger, so

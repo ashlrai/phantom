@@ -3185,7 +3185,26 @@ verdict is the job's own answer to "did the work run" — a
 `succeeded` attempt is the terminal success the node path exists to
 produce, so all three explain the missing merge verdict) and
 `unknown_node_verdicts` tallies the recorded verdict words over the
-same cohort (most jobs first) — and
+same cohort (most jobs first) —
+`unknown_session_pool_outcomes` counts the unknown-cohort jobs
+carrying the session pool's recorded execution verdict
+(`fleet.session-pool.v1` finish rows joined as `session_pool_outcome`
+— the session-pooled node-queue job's verdict in the producer's
+closed `completed`/`lease-expiry` vocabulary; pooled tasks produce
+queue result references, not pull requests, so `merged` stays null
+however the attempt ended) with
+`unknown_session_pool_verdicts` tallying the recorded verdict words
+over the same cohort (most jobs first) and
+`unknown_session_pool_completed` counting the subset whose standing
+verdict is `completed` — the pool's recorded terminal success, the
+same kind of offloaded-path answer a node `succeeded` gives, so it
+explains the missing merge verdict and leaves `unknown_unresolved`.
+A `lease-expiry` verdict is transient by the producer's own contract
+— the pool stopped or failed with the task still in flight and the
+work becomes routable again uncompleted, so the job's next attempt's
+outcome is still unrecorded and it stays unresolved however the
+verdict tallies, the same rule a `retry` launch_failed receipt
+follows — and
 `unknown_handoff_triggers` tallies every
 recorded advisory trigger in the cohort (`rate-limit` attempt kills
 and `quota-exhausted` pending-lane verdicts — the producer's other
@@ -3557,6 +3576,15 @@ verdict word (`succeeded`/`fenced`/`failed` — the
 reached its merge verdict through another path after a node attempt,
 so the tally shows how much of the group's held-merge evidence
 survived node-pool execution). The same evidence
+block also tallies the session pool's recorded execution verdicts —
+`session_pool_outcomes_known` counts the known-cohort outcomes
+carrying a `session_pool_outcome` and `session_pool_verdicts` breaks
+the count down by recorded verdict word (`completed`/`lease-expiry` —
+the `fleet.session-pool.v1` finish rows; a verdict here means the job
+reached its merge verdict through another path after a pool attempt,
+so the tally shows how much of the group's held-merge evidence
+survived session-pool execution, the sibling of `node_verdicts`).
+The same evidence
 block also tallies the fleet's recorded claude-recovery spawn links —
 `recovery_children_known` counts the known-cohort outcomes that are
 recorded `-CR1` recovery children and `recovery_reasons` breaks the

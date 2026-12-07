@@ -476,6 +476,8 @@ describe('outcome-quality evidence', () => {
       repos: null,
       node_outcomes_known: 0,
       node_verdicts: null,
+      session_pool_outcomes_known: 0,
+      session_pool_verdicts: null,
       recovery_children_known: 0,
       recovery_reasons: null,
       spawned_recovery_known: 0,
@@ -948,6 +950,7 @@ describe('outcome-quality evidence', () => {
       merge_queue_retries_known: 0, merge_queue_recuts_known: 0,
       repos_known: 0, repos: null,
       node_outcomes_known: 0, node_verdicts: null,
+      session_pool_outcomes_known: 0, session_pool_verdicts: null,
       recovery_children_known: 0, recovery_reasons: null, spawned_recovery_known: 0,
       models_known: 20, models: [{ model: 'synthetic-model', jobs: 20 }],
       tiers_known: 20, tiers: [{ tier: 'work', jobs: 20 }],
@@ -1215,7 +1218,7 @@ describe('unknown-outcome resolution', () => {
       ],
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('unknown resolution: empty=3 diff=0 nonzero_exit=5 skipped=0 deferred=0 noop=0 handoffs=0 provider_walls=0 node_outcomes=0 publish_verdicts=0 launch_failures=0 unresolved=4');
+    expect(out).toContain('unknown resolution: empty=3 diff=0 nonzero_exit=5 skipped=0 deferred=0 noop=0 handoffs=0 provider_walls=0 node_outcomes=0 session_pool_completed=0 publish_verdicts=0 launch_failures=0 unresolved=4');
     expect(out).toContain('failure_classes=quota:3,authentication:1');
   });
 
@@ -1527,7 +1530,7 @@ describe('unknown-outcome resolution', () => {
       unknown_unresolved: 4,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('skipped=3 deferred=0 noop=0 handoffs=0 provider_walls=0 node_outcomes=0 publish_verdicts=0 launch_failures=0 unresolved=4');
+    expect(out).toContain('skipped=3 deferred=0 noop=0 handoffs=0 provider_walls=0 node_outcomes=0 session_pool_completed=0 publish_verdicts=0 launch_failures=0 unresolved=4');
     expect(out).toContain('skip_reasons=prompt_empty_same_base_24h:2,code:13:1');
   });
 
@@ -1633,7 +1636,7 @@ describe('unknown-outcome resolution', () => {
       unknown_unresolved: 3,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('deferred=4 noop=0 handoffs=0 provider_walls=0 node_outcomes=0 publish_verdicts=0 launch_failures=0 unresolved=3');
+    expect(out).toContain('deferred=4 noop=0 handoffs=0 provider_walls=0 node_outcomes=0 session_pool_completed=0 publish_verdicts=0 launch_failures=0 unresolved=3');
     expect(out).toContain('defer_reasons=duplicate-request:2,files_and_tests_exist:1,recut-in-flight:1');
   });
 
@@ -1700,7 +1703,7 @@ describe('unknown-outcome resolution', () => {
       unknown_unresolved: 3,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('skipped=1 deferred=1 noop=6 handoffs=0 provider_walls=0 node_outcomes=0 publish_verdicts=0 launch_failures=0 unresolved=3');
+    expect(out).toContain('skipped=1 deferred=1 noop=6 handoffs=0 provider_walls=0 node_outcomes=0 session_pool_completed=0 publish_verdicts=0 launch_failures=0 unresolved=3');
     expect(out).toContain('noop_reasons=already-merged:1,recut-already-merged:1,target_pr_closed:1,target_pr_conflicts_resolved:1,target_pr_merged:1,unlabeled:1');
   });
 
@@ -2149,7 +2152,7 @@ describe('session-handoff advisory evidence', () => {
       unknown_unresolved: 2,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('handoffs=2 provider_walls=0 node_outcomes=0 publish_verdicts=0 launch_failures=0 unresolved=2 handoff_triggers=rate-limit:2,quota-exhausted:1');
+    expect(out).toContain('handoffs=2 provider_walls=0 node_outcomes=0 session_pool_completed=0 publish_verdicts=0 launch_failures=0 unresolved=2 handoff_triggers=rate-limit:2,quota-exhausted:1');
   });
 
   it('tallies the advisory lane and reroute target inside the unknown cohort', async () => {
@@ -2289,7 +2292,7 @@ describe('provider-wall hold evidence', () => {
       unknown_unresolved: 1,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('provider_walls=3 node_outcomes=0 publish_verdicts=0 launch_failures=0 unresolved=1');
+    expect(out).toContain('provider_walls=3 node_outcomes=0 session_pool_completed=0 publish_verdicts=0 launch_failures=0 unresolved=1');
     expect(out).toContain('provider_wall_triggers=auth-failure:1,usage-limit:1');
   });
 
@@ -2495,7 +2498,7 @@ describe('node-runner verdict evidence', () => {
       unknown_unresolved: 1,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('node_outcomes=3 publish_verdicts=0 launch_failures=0 unresolved=1');
+    expect(out).toContain('node_outcomes=3 session_pool_completed=0 publish_verdicts=0 launch_failures=0 unresolved=1');
     expect(out).toContain('node_verdicts=failed:1,fenced:1,succeeded:1');
   });
 
@@ -2567,6 +2570,136 @@ describe('node-runner verdict evidence', () => {
       // The orphan runner row folds as its own unclassified outcome.
       unclassified_outcomes: 1,
       unknown_node_outcomes: 0, unknown_node_verdicts: [],
+      unknown_unresolved: 4,
+    });
+  });
+});
+
+describe('session-pool verdict evidence', () => {
+  /** A fleet.session-pool.v1 finish row in the producer's own shape
+   *  (src/core/fleet/session-pool.ts): `job` is the per-attempt id
+   *  (<sessionId>:<n>) and `jobId` the logical queue id the fold keys —
+   *  the attempt id must never mint an outcome of its own. */
+  const poolRow = (jobId: string, outcome: string, extra: Record<string, unknown> = {}): object => ({
+    schema: 'fleet.session-pool.v1', event: 'finish',
+    job: 'sess-1:7', jobId, sessionId: 'sess-1',
+    outcome, ...extra,
+  });
+
+  it('explains the missing merge verdict only for the recorded completed verdict', async () => {
+    // Pooled tasks produce queue result references, not pull requests,
+    // so merged stays null however the attempt ended — but the pool's
+    // finish row is the fleet's recorded answer to "did the work run".
+    // `completed` is the pool's terminal success — the same kind of
+    // offloaded-path answer a node `succeeded` gives — so it explains
+    // the missing merge verdict and leaves unknown_unresolved.
+    // `lease-expiry` is transient by the producer's contract: the work
+    // becomes routable again uncompleted, so the job's next attempt is
+    // still unrecorded and it stays unresolved however the verdict
+    // tallies, the same rule a `retry` launch_failed receipt follows.
+    writeLedger([
+      ...merged(20),
+      event('synthetic-pool-ok', 'alpha', 'code', 'VERIFIED'),
+      poolRow('synthetic-pool-ok', 'completed'),
+      event('synthetic-pool-exp', 'alpha', 'code', 'VERIFIED'),
+      poolRow('synthetic-pool-exp', 'lease-expiry'),
+      // A plain in-flight job with no verdict stays unresolved.
+      event('synthetic-pool-open', 'alpha', 'code', 'VERIFIED'),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report).toMatchObject({
+      known_outcomes: 20, unknown_outcomes: 3, unclassified_outcomes: 0,
+      unknown_session_pool_outcomes: 2,
+      unknown_session_pool_completed: 1,
+      unknown_session_pool_verdicts: [
+        { verdict: 'completed', jobs: 1 },
+        { verdict: 'lease-expiry', jobs: 1 },
+      ],
+      // The completed verdict explains its job; the lease-expiry job
+      // and the plain in-flight job stay unresolved.
+      unknown_unresolved: 2,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('session_pool_completed=1 publish_verdicts=0 launch_failures=0 unresolved=2');
+    expect(out).toContain('session_pool_verdicts=completed:1,lease-expiry:1');
+  });
+
+  it('tallies session-pool verdicts per known group as advisory evidence without touching weight math', async () => {
+    // A merged job can still carry a pool verdict — the job was
+    // attempted through the session pool, then reached its merge
+    // verdict through another path. The evidence shows how much of
+    // the group's held-merge cohort survived pool execution; the
+    // weight math still moves on held-merge rate alone.
+    const jobs = Array.from({ length: 20 }, (_, i) => `synthetic-spool-k-${i}`);
+    writeLedger(jobs.flatMap((job, i) => [
+      event(job, 'alpha', 'code', 'MERGED'),
+      ...(i < 2 ? [poolRow(job, 'lease-expiry')] : []),
+      ...(i === 2 ? [poolRow(job, 'completed')] : []),
+    ]));
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    const p = report.proposals[0];
+    expect(p).toMatchObject({ work_class: 'code', lane: 'alpha', known_n: 20, proposed_weight: 0.6 });
+    expect(p.evidence).toMatchObject({
+      session_pool_outcomes_known: 3,
+      session_pool_verdicts: [
+        { verdict: 'lease-expiry', jobs: 2 },
+        { verdict: 'completed', jobs: 1 },
+      ],
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('session_pool=3(lease-expiry:2,completed:1)');
+  });
+
+  it('keeps session-pool tallies real whenever the jobs read succeeded and null when it did not', async () => {
+    // Jobs-ledger rows need no side-ledger join: a readable jobs ledger
+    // with no pool rows reports zero tallies, while an unreadable one
+    // reports null — never an empty list claiming no verdicts recorded.
+    writeLedger(merged(20));
+    const { report } = await runJson();
+    expect(report).toMatchObject({
+      unknown_session_pool_outcomes: 0, unknown_session_pool_verdicts: [],
+      unknown_session_pool_completed: 0, unknown_unresolved: 0,
+    });
+    expect(report.proposals[0].evidence).toMatchObject({
+      session_pool_outcomes_known: 0, session_pool_verdicts: null,
+    });
+
+    rmSync(ledgerPath());
+    const missing = await runJson();
+    expect(missing.code).toBe(1);
+    expect(missing.report).toMatchObject({
+      unknown_session_pool_outcomes: null, unknown_session_pool_verdicts: null,
+      unknown_session_pool_completed: null, unknown_unresolved: null,
+    });
+  });
+
+  it('never mints a session-pool tally from wrong-schema rows, out-of-vocabulary verdicts or orphan jobIds', async () => {
+    writeLedger([
+      ...merged(20),
+      event('synthetic-spool-bad-1', 'alpha', 'code', 'VERIFIED'),
+      // A plain finish row's outcome word is a merge-phase spelling,
+      // never a pool verdict — only the fleet.session-pool.v1 schema
+      // joins, and only on its `finish` event.
+      { job: 'synthetic-spool-bad-1', lane: 'alpha', work_class: 'code', event: 'finish', outcome: 'completed' },
+      event('synthetic-spool-bad-2', 'alpha', 'code', 'VERIFIED'),
+      poolRow('synthetic-spool-bad-2', 'done'),
+      { schema: 'fleet.session-pool.v1', event: 'launch', job: 'synthetic-spool-bad-2:x', jobId: 'synthetic-spool-bad-2', outcome: 'completed' },
+      event('synthetic-spool-bad-3', 'alpha', 'code', 'VERIFIED'),
+      // A pool row naming a jobId no outcome claims joins nothing —
+      // the per-attempt `job` id never keys an outcome either.
+      poolRow('synthetic-spool-ghost', 'completed'),
+      event('synthetic-spool-open', 'alpha', 'code', 'VERIFIED'),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report).toMatchObject({
+      known_outcomes: 20, unknown_outcomes: 4,
+      // The orphan pool row folds as its own unclassified outcome.
+      unclassified_outcomes: 1,
+      unknown_session_pool_outcomes: 0, unknown_session_pool_verdicts: [],
+      unknown_session_pool_completed: 0,
       unknown_unresolved: 4,
     });
   });
