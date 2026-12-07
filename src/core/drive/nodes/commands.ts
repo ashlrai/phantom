@@ -539,7 +539,9 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
    * same condition; the claim verbs name it too. Unlike stale()'s fix — which
    * has beat/pull reuse the new session — the claim's tokens died with the
    * old one, so this fix ends at re-pull: rejoin (or name the session already
-   * live) and pull the job again. */
+   * live) and pull the job again. A node id with no record never had a live
+   * session to fence the claim, so it gets stale()'s unrecorded wording and a
+   * plain join — and no "tokens died" tail, since none ever lived. */
   const claimRefusal = (claim: JobClaim, leaseLost: UsageError): UsageError => {
     if (nodes.sessionLive(claim)) return leaseLost;
     const live = liveSession(nodes, claim.nodeId);
