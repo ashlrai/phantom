@@ -391,6 +391,35 @@ export interface RouterWeightEvidence {
   pool_known: number;
   pool_kinds: { kind: string; jobs: number }[] | null;
   /**
+   * The same pool receipts' recorded host vitals — dispatchd's `pool`
+   * rows carry the scanning tick's `mem()` reading beside the
+   * provider-limit class: `pool_mem_free_pct` the host free-memory
+   * percentage and `pool_swap_gb` the host swap figure at detection
+   * time, each joined independently as a bounded number (a malformed
+   * value drops to null without discarding the recorded class, and a
+   * row that recorded no readings leaves both null). The vitals are
+   * detection-time environment, not a launch or terminal verdict —
+   * they say how memory-pressured the host was when the group's
+   * provider-limit detections fired, the same per-signal coverage and
+   * means the launch-vitals fold keeps for dispatch-time posture.
+   * `pool_mem_free_known`/`pool_mem_free_pct_mean` and
+   * `pool_swap_known`/`pool_swap_gb_mean` are the coverage denominators
+   * and means over the known cohort's pool-carrying outcomes — null
+   * means, never zero-filled, when nothing recorded. `pool_pressured`
+   * counts the same cohort's pool-carrying outcomes whose recorded
+   * readings breached the fleet's own MEMORY_GUARD severe legs —
+   * free percentage under `lowFreePct` or swap over `swapBackstopGb`,
+   * the same lines `launch_pressured` applies — so a group's
+   * rate_limit detections resting on a memory-pressured host read
+   * differently than ones detected into headroom. Advisory context
+   * like every other evidence field, never the weight.
+   */
+  pool_mem_free_known: number;
+  pool_mem_free_pct_mean: number | null;
+  pool_swap_known: number;
+  pool_swap_gb_mean: number | null;
+  pool_pressured: number;
+  /**
    * Group outcomes (the known cohort) carrying recorded merge-queue
    * evidence — the merge-events.jsonl observations joined as
    * `merge_queue` for the job's standing PR. `merge_queue_blocked_known`
@@ -1285,6 +1314,9 @@ interface WeightEvidenceTally {
   providerWallTriggers: Map<string, number>;
   pool: number;
   poolKinds: Map<string, number>;
+  poolMemFreeSum: number; poolMemFreeKnown: number;
+  poolSwapSum: number; poolSwapKnown: number;
+  poolPressured: number;
   mergeQueue: number;
   mergeQueueBlocked: number;
   mergeQueueBlockedReasons: Map<string, number>;
@@ -1351,6 +1383,8 @@ const freshTally = (): WeightEvidenceTally => ({
   handoff: 0, handoffTriggers: new Map(),
   providerWall: 0, providerWallTriggers: new Map(),
   pool: 0, poolKinds: new Map(),
+  poolMemFreeSum: 0, poolMemFreeKnown: 0,
+  poolSwapSum: 0, poolSwapKnown: 0, poolPressured: 0,
   mergeQueue: 0, mergeQueueBlocked: 0, mergeQueueBlockedReasons: new Map(),
   mergeQueueCheckFailures: 0, mergeQueueConflicts: 0, mergeQueueRetries: 0,
   mergeQueueRecuts: 0, repos: 0, repoLabels: new Map(),
@@ -1544,6 +1578,11 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   provider_wall_triggers: t.providerWall === 0 ? null : topJobs(t.providerWallTriggers, 'trigger', MAX_PROVIDER_WALL_TRIGGERS),
   pool_known: t.pool,
   pool_kinds: t.pool === 0 ? null : topJobs(t.poolKinds, 'kind', MAX_POOL_KINDS),
+  pool_mem_free_known: t.poolMemFreeKnown,
+  pool_mem_free_pct_mean: t.poolMemFreeKnown === 0 ? null : round6(t.poolMemFreeSum / t.poolMemFreeKnown),
+  pool_swap_known: t.poolSwapKnown,
+  pool_swap_gb_mean: t.poolSwapKnown === 0 ? null : round6(t.poolSwapSum / t.poolSwapKnown),
+  pool_pressured: t.poolPressured,
   merge_queue_known: t.mergeQueue,
   merge_queue_blocked_known: t.mergeQueueBlocked,
   merge_queue_blocked_reasons: t.mergeQueueBlocked === 0 ? null : topJobs(t.mergeQueueBlockedReasons, 'reason', MAX_MERGE_QUEUE_REASONS),
@@ -2215,6 +2254,19 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
       t.pool++;
       t.poolKinds.set(o.pool_kind, (t.poolKinds.get(o.pool_kind) ?? 0) + 1);
     }
+    // The pool receipt's host vitals are the detection-time environment
+    // behind the group's throttle tally — the same newest-receipt-stands
+    // pair the launch-vitals fold keeps for dispatch posture, kept as
+    // per-signal coverage and means. The readings join independently of
+    // the class (a row that recorded no vitals leaves both null), and
+    // the pressured count applies the same MEMORY_GUARD severe legs
+    // launch_pressured uses — a group's provider-limit detections
+    // resting on a memory-pressured host read differently than ones
+    // detected into headroom. Advisory context, never the weight.
+    if (o.pool_mem_free_pct !== null) { t.poolMemFreeKnown++; t.poolMemFreeSum += o.pool_mem_free_pct; }
+    if (o.pool_swap_gb !== null) { t.poolSwapKnown++; t.poolSwapSum += o.pool_swap_gb; }
+    if ((o.pool_mem_free_pct !== null && o.pool_mem_free_pct < MEMORY_GUARD.lowFreePct)
+        || (o.pool_swap_gb !== null && o.pool_swap_gb > MEMORY_GUARD.swapBackstopGb)) t.poolPressured++;
     if (o.node_outcome !== null) {
       t.nodeOutcomes++;
       t.nodeVerdicts.set(o.node_outcome, (t.nodeVerdicts.get(o.node_outcome) ?? 0) + 1);
