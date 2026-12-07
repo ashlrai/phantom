@@ -61,7 +61,11 @@ phm nodes --can-take claude --json
 ```
 
 `phm nodes` prints one row per known computer: reachable or not, whether Phantom
-is running there, free memory, CPU headroom, lanes, free slots, running jobs and
+is running there, free memory, CPU headroom, lanes, free slots, running jobs,
+the open work its live sessions could claim and the fenced work waiting behind
+cap, auth or decline fences (`fenced N (kinds) needs caps` — the same
+vocabulary `phm node status` and an empty `phm node pull` report, so `open 0`
+beside a fenced count names a fenced queue, not an empty one) and
 a plain-words state such as `ready for work` or `offline since 10:42`. A node
 that advertised a `phm-<version>` build differing from this machine's running
 build also earns a `phm <version> <behind|ahead>` tag — the same drift verdict
