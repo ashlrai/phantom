@@ -1435,3 +1435,6 @@ the current master commit record the same failure identity.
 
 A checkout step with an unverifiable ref leaves the run
 unknown even when the job emits no recognizable check results.
+
+Branch updates still require verified
+master pass evidence and merge provenance.
