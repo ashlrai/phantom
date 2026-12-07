@@ -6014,6 +6014,169 @@ describe('sessions section', () => {
   });
 });
 
+describe('orgOutbox section', () => {
+  const STORE_ID = '123e4567-e89b-42d3-a456-426614174000';
+  const role = (id: string, over: Record<string, unknown> = {}) => ({
+    id, title: `fake role ${id}`, charter: 'fake charter',
+    tier: 'WORKER_SESSION', reportsTo: 'orch', status: 'active', scope: 'engineering',
+    needs: [], laneAffinities: [],
+    budget: { tokens: 100, sessions: 2, maxCostClass: 'local' },
+    sizing: { batchDepth: 10, fanOut: 2 },
+    sessionId: null, ...over,
+  });
+  // A chart `validateChart` accepts: one active leader, one orchestrator under it.
+  const agents = [
+    role('leader', { tier: 'LEADER', reportsTo: null, budget: { tokens: 1000, sessions: 10, maxCostClass: 'local' }, sizing: { batchDepth: 10, fanOut: 8 } }),
+    role('orch', { tier: 'ORCHESTRATOR', reportsTo: 'leader', budget: { tokens: 500, sessions: 5, maxCostClass: 'local' }, sizing: { batchDepth: 10, fanOut: 4 } }),
+  ];
+  const entry = (revision: number, edits: unknown[], over: Record<string, unknown> = {}) => ({
+    revision, at: `2026-11-07T10:0${revision}:00.000Z`,
+    proposal: { actor: 'leader', reason: 'fake reason', expectedRevision: revision - 1,
+      change: { kind: 'upsert', role: role(`worker-${revision}`) } },
+    applied: true, edits, busDelivered: false, ...over,
+  });
+  const plane = (ledger: unknown[], over: Record<string, unknown> = {}) => ({
+    schema: 'org.agents.v1', storeId: STORE_ID, revision: ledger.length,
+    agents, ledger, ...over,
+  });
+  /** The store `readAgentPlane` reads — `<runsRoot>/org/agents.json`, private-file gated. */
+  const writePlane = (options: BusWorkMineOptions, value: unknown) => {
+    const dir = join(options.runsRoot!, 'org');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, 'agents.json'), typeof value === 'string' ? value : JSON.stringify(value), { mode: 0o600 });
+  };
+  const outboxOf = (options: BusWorkMineOptions, over: BusWorkMineOptions = {}) => {
+    const result = readBusWorkMine('atlas', { ...options, ...over });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    return result.orgOutbox;
+  };
+
+  it('lists undelivered org.membership events in ledger replay order and keeps delivered ones out', () => {
+    const options = setup();
+    register(options, 'atlas');
+    writePlane(options, plane([
+      // Delivered — history, not pending.
+      entry(1, [{ before: null, after: role('worker-1') }], { busDelivered: true }),
+      // Undelivered upsert — one pending org.membership event.
+      entry(2, [{ before: null, after: role('worker-2') }]),
+      // Undelivered retire edit — after null means status retired, role is the before row.
+      entry(3, [{ before: role('worker-3'), after: null }], {
+        proposal: { actor: 'leader', reason: 'fake reason', expectedRevision: 2, change: { kind: 'retire', id: 'worker-3' } },
+      }),
+    ]));
+    const outbox = outboxOf(options);
+    expect(outbox).toMatchObject({ status: 'ok', source: 'available', matched: 2, truncated: false });
+    if (outbox.status !== 'ok') throw new Error('unreachable');
+    expect(outbox.events).toEqual([
+      { id: `org-${STORE_ID}-2-worker-2`, revision: 2, roleId: 'worker-2',
+        tier: 'WORKER_SESSION', status: 'active', actor: 'leader', at: '2026-11-07T10:02:00.000Z' },
+      { id: `org-${STORE_ID}-3-worker-3`, revision: 3, roleId: 'worker-3',
+        tier: 'WORKER_SESSION', status: 'retired', actor: 'leader', at: '2026-11-07T10:03:00.000Z' },
+    ]);
+  });
+
+  it('reports the store state honestly: missing, unreadable, invalid chart, non-contiguous ledger, role-less edit', () => {
+    const options = setup();
+    register(options, 'atlas');
+    // No org store was ever written — verified-absent, never unavailable.
+    expect(outboxOf(options)).toEqual({ status: 'ok', source: 'missing', matched: 0, events: [], truncated: false });
+
+    writePlane(options, '{not json');
+    expect(outboxOf(options)).toEqual({ status: 'unavailable', reason: 'org-store-unreadable' });
+
+    // A chart validateChart refuses — a second leader — is unavailable, never a partial backlog.
+    writePlane(options, plane([entry(1, [{ before: null, after: role('worker-1') }])], {
+      agents: [...agents, role('leader2', { tier: 'LEADER', reportsTo: null })],
+    }));
+    expect(outboxOf(options)).toEqual({ status: 'unavailable', reason: 'org-store-unreadable' });
+
+    // A non-contiguous ledger is refused exactly like readAgentPlane refuses it.
+    writePlane(options, plane([entry(2, [{ before: null, after: role('worker-2') }])]));
+    expect(outboxOf(options)).toEqual({ status: 'unavailable', reason: 'org-store-unreadable' });
+
+    // An undelivered edit with neither before nor after is one envelopes() cannot
+    // form — the apply pass would crash on it, so the read reports unavailable.
+    writePlane(options, plane([entry(1, [{ before: null, after: null }])]));
+    expect(outboxOf(options)).toEqual({ status: 'unavailable', reason: 'org-store-unreadable' });
+  });
+
+  it('keeps one event per (revision, role) id even if edits repeat a role', () => {
+    const options = setup();
+    register(options, 'atlas');
+    writePlane(options, plane([
+      entry(1, [
+        { before: null, after: role('worker-1') },
+        { before: role('worker-1'), after: role('worker-1', { status: 'retired' }) },
+      ]),
+      // Same role in a later revision is a different stable event id — still pending.
+      entry(2, [{ before: role('worker-1', { status: 'retired' }), after: null }], {
+        proposal: { actor: 'leader', reason: 'fake reason', expectedRevision: 1, change: { kind: 'retire', id: 'worker-1' } },
+      }),
+    ]));
+    const outbox = outboxOf(options);
+    expect(outbox).toMatchObject({ status: 'ok', source: 'available', matched: 2 });
+    if (outbox.status !== 'ok') throw new Error('unreachable');
+    expect(outbox.events.map(event => event.id).sort())
+      .toEqual([`org-${STORE_ID}-1-worker-1`, `org-${STORE_ID}-2-worker-1`]);
+  });
+
+  it('applies job/id/contains/since/before and leaves the section whole under sender filters', () => {
+    const options = setup();
+    register(options, 'atlas');
+    writePlane(options, plane([
+      entry(1, [{ before: null, after: role('worker-1') }]),
+      entry(2, [{ before: null, after: role('worker-2') }]),
+    ]));
+    const matched = (over: BusWorkMineOptions) => {
+      const outbox = outboxOf(options, over);
+      if (outbox.status !== 'ok') throw new Error('unreachable');
+      return outbox.matched;
+    };
+    expect(matched({})).toBe(2);
+    // job: an org event carries no job citation, so --job empties the section.
+    expect(matched({ job: 'RQ-ANYTHING' })).toBe(0);
+    // id: the stable envelope id the apply pass dedupes on.
+    expect(matched({ id: `org-${STORE_ID}-2-worker-2` })).toBe(1);
+    expect(matched({ id: 'org-other' })).toBe(0);
+    // contains: the scrubbed role/tier/status/actor/id text — never the revision or charter.
+    expect(matched({ contains: 'worker-2' })).toBe(1);
+    expect(matched({ contains: 'worker_session' })).toBe(2);
+    expect(matched({ contains: 'fake charter' })).toBe(0);
+    // since/before: the [since, before) window on the ledger entry's at —
+    // rev1 sits at 10:01, rev2 at 10:02.
+    const t2 = Date.parse('2026-11-07T10:02:00.000Z');
+    const t3 = Date.parse('2026-11-07T10:03:00.000Z');
+    expect(matched({ since: t2 })).toBe(1);   // only rev2 — since is inclusive
+    expect(matched({ before: t2 })).toBe(1);  // only rev1 — before is exclusive
+    expect(matched({ before: t3 })).toBe(2);
+    // Every other filter leaves the section whole: an org event is not yet a
+    // posted bus envelope, so it carries no band, room or sender the digest could prove.
+    expect(matched({ priority: 'P0' })).toBe(2);
+    expect(matched({ channel: 'eng' })).toBe(2);
+    expect(matched({ from: 'agent:nova' })).toBe(2);
+    expect(matched({ excludeFrom: 'agent:nova' })).toBe(2);
+    expect(matched({ inReplyTo: 'env-1' })).toBe(2);
+    expect(matched({ bodyKind: 'work' })).toBe(2);
+    expect(matched({ result: 'failed' })).toBe(2);
+    expect(matched({ thread: 'job:x' })).toBe(2);
+  });
+
+  it('renders the orgOutbox section in the human digest', () => {
+    const options = setup();
+    register(options, 'atlas');
+    writePlane(options, plane([
+      entry(1, [{ before: null, after: role('worker-1') }]),
+      entry(2, [{ before: null, after: role('worker-2') }]),
+    ]));
+    const lines = formatBusWorkMine(readBusWorkMine('atlas', options));
+    expect(lines).toContain(`org-outbox=2 shown=2 source=available`);
+    const row = lines.find(line => line.includes(`org-${STORE_ID}-2-worker-2`));
+    expect(row).toContain('rev=2 role=worker-2 WORKER_SESSION active actor=leader');
+    expect(row).toContain('at=2026-11-07T10:02:00.000Z');
+  });
+});
+
 describe('coordination section', () => {
   const ledgerPath = (options: BusWorkMineOptions) => join(dirname(options.root!), 'coordination.jsonl');
   const ledger = (options: BusWorkMineOptions, now?: number) =>

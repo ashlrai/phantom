@@ -2239,6 +2239,38 @@ the recorded `since` and fail-closed reason) — each gate keeping its
 own inspection verdict rather than collapsing into the other's, and a
 throwing probe reporting unknown, never open. Fleet-wide context like
 `channels`, not pending work: every filter leaves the section whole.
+The `orgOutbox` section is the digest's window into the org-plane
+outbox's pending `org.membership` bus deliveries — the ledger entries
+`readAgentPlane` still marks `busDelivered:false`, the same set
+`previewOrgOutbox` would replay and `phm fleet org-sync --apply`,
+`phm fleet org-board` and the unified inbox's `org-outbox` source
+itemize, so an agent polling `work mine` sees org staffing changes owed
+to the bus beside its other pending work instead of behind a second
+command. It reads `<runsRoot>/org/agents.json` — the same runs root the
+wakes and sessions sections resolve (`runsRoot`, else
+`ASHLR_RUNS_DIR`, else `~/.ashlr-runs`) — through `readAgentPlane`'s
+whole acceptance, so the digest, the apply pass and the inbox can never
+disagree about whether the store is trustworthy: `source` is `missing`
+on a verified-absent store, `available` on a validated read, and an
+unsafe, oversized, secret-shaped, schema-invalid, chart-invalid or
+non-contiguous-ledger store — or an undelivered edit naming no role the
+apply pass could form an event from — reports `unavailable`, never an
+empty backlog passed off as fact. `events` lists one row per distinct
+`(revision, role)` edit pair in ledger replay order — the order
+`org-sync --apply` posts them — capped at 20 with `matched` the true
+filtered total and `truncated` definitive; each row carries the stable
+envelope `id` (`org-<storeId>-<revision>-<roleId>`, the id the apply
+pass dedupes on), `revision`, `roleId`, `tier`, `status`
+(`edit.after?.status ?? 'retired'`), the proposing `actor` and the
+ledger `at`. The events are planning metadata that grant no execution
+authority, so the section takes only the filters that provably apply:
+`job` empties it (an org event carries no job citation), `id` keeps the
+one event whose stable envelope id matches, `contains` matches the
+scrubbed role/tier/status/actor/id text, and `since`/`before` bound the
+ledger `at` on the `[since, before)` window; every other filter leaves
+it whole — an org event is not yet a posted bus envelope, so it carries
+no band, room, sender label, body kind, result or thread the digest
+could prove.
 The `seats` section is the digest's window into bot-seat handoff work —
 the same `planSeatHandoffs` read `phm bots handoffs` and `phm comms
 inbox --source seats` serve, so the digest, that verb and the unified

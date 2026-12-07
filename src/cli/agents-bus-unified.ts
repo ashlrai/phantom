@@ -611,7 +611,11 @@ coordination inbox and the unified inbox's coordination source serve) —
 the outbound send-gate verdict every bus write verb passes through (the
 same probeLocalWriteGate read agents bus status's sendGate section
 serves — open, blocked or unknown, each gate keeping its own inspection
-verdict, never collapsed to a boolean) —
+verdict, never collapsed to a boolean) — the org-plane outbox's pending
+org.membership bus deliveries (the same readAgentPlane undelivered-ledger
+read phm fleet org-sync/org-board, agents bus status's orgOutbox probe
+and the unified inbox's org-outbox source serve, in ledger replay order)
+—
 plus
 the bot-seat handoff work the agent's seats
 still hold — the same planSeatHandoffs read phm bots handoffs serves,
@@ -674,7 +678,9 @@ sessions section by journal job id, the coordination section reporting
 honest empties — a ledger record carries no job citation the digest
 could prove — the work-board section reporting honest empties — a board
 item is a request envelope carrying no job citation the projection
-exposes — the seats section by node-job handoff refs and bus-claim refs
+exposes — the orgOutbox section reporting honest empties — an
+org.membership event carries no job citation the projection exposes —
+the seats section by node-job handoff refs and bus-claim refs
 whose key
 provably overlaps an announced job's declared claim keys, the forum
 section by a pending post's jobId/reassignedJobId citation equalling the
@@ -708,7 +714,9 @@ checkpoint's lane, model, repo,
 signal kind, tier and needs, coordination matches the scrubbed
 ledger message bodies, proposal repo and task text and return receipt
 bodies, work-board items match the classifier's state, channel,
-missing-evidence and blocked-dependency text, peers match the
+missing-evidence and blocked-dependency text, orgOutbox matches the
+event's scrubbed role, tier, status, actor and envelope-id text, peers
+match the
 admitted mail's scrubbed summary and peer-dispatch receipts match the
 journaled id fields — peer, consumer, job, queue and receipt ids,
 outcome, last-confirmed-sent outcome and reason — while ids, claim keys as
@@ -729,7 +737,8 @@ reads' since rules on latest activity, board deliveries match createdAt
 while board tasks — which keep no timestamp — never match, sessions
 match the journal's latest revision at, coordination bounds each
 ledger record's own at, work-board requests match the envelope's
-recorded receivedAt, forum posts match their createdAt, and peer mail
+recorded receivedAt, forum posts match their createdAt, orgOutbox bounds
+the ledger entry's recorded at, and peer mail
 matches the envelope receipt; seats and peer-dispatch receipts stay
 unfiltered — a pending handoff record's createdAt stamps the plan
 read instant, not the held work's age, and a dispatch receipt's at
@@ -754,7 +763,8 @@ board tasks — which keep no timestamp — never match, sessions bound
 the journal's latest revision at on the same [since, before) window,
 and coordination bounds each ledger record's own at the same way,
 work-board requests bounding receivedAt on the same window, forum posts
-bounding their createdAt the same way, and peer mail bounding the
+bounding their createdAt the same way, orgOutbox bounding the ledger
+entry's recorded at the same way, and peer mail bounding the
 envelope receipt the same way; peer-dispatch receipts stay unfiltered
 on the same unjournaled-outcome-move rule --since keeps;
 an item
@@ -775,7 +785,7 @@ envelope reports that band — a claim naming no provable band never lists;
 work-board requests keep those whose envelope reports that band — the
 same envelope.priority equality the board read's own --priority applies
 inside its bounded scan — while feed jobs, announced jobs, the thread
-sections, board rows, channels, sendGate,
+sections, board rows, channels, sendGate, orgOutbox,
 sessions, coordination, seats, forum and peer-dispatch receipts carry
 no per-item band and stay
 unfiltered, and every count stays
@@ -793,7 +803,7 @@ whose latest
 message is addressed to the room, wakes and inbox pass the name to
 their own reads' channel filters, and work-board requests keep those
 whose to carries the prefix — a board item naming no provable to never
-lists; board, channels, sendGate, sessions,
+lists; board, channels, sendGate, orgOutbox, sessions,
 coordination, seats, forum, peers and peer-dispatch receipts
 carry no
 per-item room and stay unfiltered, and every count stays the filtered
@@ -815,7 +825,7 @@ counting the topic-matched hints inside the bounded queue-tail match
 (matched exact on a complete tail read, a proven lower bound under
 truncated) while inbox's matched:true read reports the true
 topic-filtered total across the retained store; board, channels,
-sendGate, sessions,
+sendGate, orgOutbox, sessions,
 coordination, seats, forum, peers and peer-dispatch receipts carry no
 per-item topic and stay
 unfiltered,
@@ -840,7 +850,7 @@ proposals carrying no sender never matching — the same exact-label rule
 phm fleet coordination inbox --from applies, never resolved through the
 bus registry — work-board requests keep those whose from label the
 identity-label matcher accepts, a board item naming no provable from
-never listing under either sender filter — and sessions, sendGate, seats,
+never listing under either sender filter — and sessions, sendGate, orgOutbox, seats,
 forum, peers and peer-dispatch receipts — whose endpoint fields are
 peer callsigns, never registry agent
 identities —
@@ -876,7 +886,9 @@ the value to their own reads' id filters (inbox and wakes the item
 envelope, conversations the thread envelope a member message belongs to),
 work-board requests keep the item whose envelope id equals it, peers
 keep admitted envelopes whose own wire id equals it, peer-dispatch
-receipts keep those whose pw- receipt id equals it, and board,
+receipts keep those whose pw- receipt id equals it, orgOutbox keeps the
+event whose stable org-<storeId>-<revision>-<roleId> envelope id equals
+it, and board,
 channels, sendGate, sessions, coordination, seats and forum carry no
 per-item
 envelope
@@ -897,7 +909,7 @@ filters; deadLetters report honestly empty — a transport envelope's
 protocol-v1 bus body declares no inReplyTo field — feed jobs, announced
 jobs, board rows, work-board items — every listed envelope is a request,
 which by the board's own request rule cites no in-reply-to — channels,
-sendGate, sessions,
+sendGate, orgOutbox, sessions,
 coordination, seats, forum and peer-dispatch receipts
 carry
 no retained body citation in their projections and stay unfiltered, and
@@ -920,7 +932,8 @@ cites, and any other kind is an honest empty match — work-board requests
 keep those whose body reports that kind, the same busBodyKind own-field
 match the board read's own --body-kind applies inside its bounded scan —
 peers keep admitted envelopes whose body reports that kind —
-while board, channels, sendGate, sessions, coordination, seats, forum
+while board, channels, sendGate, orgOutbox, sessions, coordination, seats,
+forum
 and peer-dispatch receipts
 carry no
 per-item retained body and stay
@@ -949,7 +962,7 @@ stays the classifier's verified-proof or blocked-dependency evidence,
 never a wire outcome citation) — peers keep admitted envelopes whose
 body is a work.result reporting it, peer-dispatch receipts keep those
 whose journaled outcome reports it — while board, channels, sendGate,
-sessions,
+orgOutbox, sessions,
 coordination, seats and
 forum carry no
 per-item result evidence the digest can prove and stay unfiltered; an
@@ -970,7 +983,8 @@ bucket equals the label, the same whole-thread member match agents
 conversations --thread applies — deadLetters report honestly empty, a
 transport envelope's protocol-v1 bus body declaring no thread label —
 while jobs, announced, board, channels, work-board items — the board
-projection exposes no thread label — sendGate, sessions, coordination,
+projection exposes no thread label — sendGate, orgOutbox, sessions,
+coordination,
 seats, forum and peers — whose peer.message bodies carry no v2 thread
 label the digest could prove — and peer-dispatch receipts, which carry
 no thread label at all, carry no per-item thread label the digest
@@ -994,7 +1008,7 @@ an agent label) while the section's tasks and thread rollups record no
 endpoints and drop like they do under --from, and coordination pairs
 recorded ledger labels verbatim — messages and return intents either
 direction, proposals honestly empty — while sessions, channels, sendGate,
-forum, peers and peer-dispatch receipts — whose endpoint fields are
+orgOutbox, forum, peers and peer-dispatch receipts — whose endpoint fields are
 peer callsigns, never registry agent
 identities —
 and

@@ -24,7 +24,11 @@
  * `readFleetCoordinationPending` read `phm fleet coordination inbox`
  * serves — its registry channels, the outbound send-gate verdict every
  * bus write verb passes through (`probeLocalWriteGate`, the same read
- * `agents bus status`'s `sendGate` section serves) and its bot-seat
+ * `agents bus status`'s `sendGate` section serves), the org-plane
+ * outbox's pending `org.membership` bus deliveries (`readAgentPlane`'s
+ * undelivered ledger, the same read `phm fleet org-sync`/`org-board`,
+ * `agents bus status`'s `orgOutbox` probe and the unified inbox's
+ * `org-outbox` source serve) and its bot-seat
  * handoff records. Every
  * section
  * reports its own read state, so one unreadable store degrades only its
