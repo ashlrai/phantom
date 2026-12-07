@@ -1,4 +1,5 @@
-//! The macOS menu bar.
+//! The menu bar: the macOS layout, and a File · Edit · View · Window · Help
+//! layout with Windows names elsewhere (see [`build`]).
 //!
 //! Without a real menu bar a Tauri window gets no Edit menu, which means no
 //! ⌘C / ⌘V / ⌘Z inside the Verse composer — WKWebView routes those through the
@@ -31,6 +32,9 @@ pub const ID_TOGGLE_THEME: &str = "view.toggle-theme";
 pub const ID_ZOOM_IN: &str = "view.zoom-in";
 pub const ID_ZOOM_OUT: &str = "view.zoom-out";
 pub const ID_ZOOM_RESET: &str = "view.zoom-reset";
+/// File ▸ Exit on Windows/Linux. A custom item rather than the predefined quit,
+/// which takes no accelerator there; main.rs routes it to the tray's Quit path.
+pub const ID_QUIT: &str = "app.quit";
 
 const ZOOM_MIN: f64 = 0.5;
 const ZOOM_MAX: f64 = 2.0;
@@ -68,9 +72,17 @@ pub fn next_zoom(current: f64, id: &str) -> Option<f64> {
     }
 }
 
-/// Build the full application menu.
+/// Build the full application menu: the macOS layout, or the Windows/Linux one.
 pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    let about = PredefinedMenuItem::about(
+    if cfg!(target_os = "macos") {
+        build_macos(app)
+    } else {
+        build_windows(app)
+    }
+}
+
+fn about_item<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<PredefinedMenuItem<R>> {
+    PredefinedMenuItem::about(
         app,
         Some("About Phantom"),
         Some(
@@ -80,7 +92,91 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                 .copyright(Some("Copyright © 2024 Mason Wyatt / Evero Consulting"))
                 .build(),
         ),
+    )
+}
+
+/// View ▸ the same on every platform.
+fn view_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Submenu<R>> {
+    Submenu::with_items(
+        app,
+        "View",
+        true,
+        &[
+            // Leave CmdOrCtrl+2 with the web catalog, like the other surface keys.
+            &MenuItemBuilder::with_id(ID_FLEET, "Fleet").build(app)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItemBuilder::with_id(ID_RELOAD, "Reload")
+                .accelerator("CmdOrCtrl+R")
+                .build(app)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItemBuilder::with_id(ID_TOGGLE_THEME, "Toggle Light / Dark")
+                .accelerator("Shift+CmdOrCtrl+L")
+                .build(app)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItemBuilder::with_id(ID_ZOOM_IN, "Zoom In")
+                .accelerator("CmdOrCtrl+=")
+                .build(app)?,
+            &MenuItemBuilder::with_id(ID_ZOOM_OUT, "Zoom Out")
+                .accelerator("CmdOrCtrl+-")
+                .build(app)?,
+            &MenuItemBuilder::with_id(ID_ZOOM_RESET, "Actual Size")
+                .accelerator("CmdOrCtrl+0")
+                .build(app)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::fullscreen(app, None)?,
+        ],
+    )
+}
+
+/// Windows/Linux: File · Edit · View · Window · Help, with the conventional
+/// names. No Services / Hide / Show All (macOS-only), Settings and Exit under
+/// File, About under Help, and a real Ctrl+Q for Exit.
+fn build_windows<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+    let file_menu = Submenu::with_items(
+        app,
+        "File",
+        true,
+        &[
+            &MenuItemBuilder::with_id(ID_SETTINGS, "Settings…")
+                .accelerator("CmdOrCtrl+,")
+                .build(app)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItemBuilder::with_id(ID_QUIT, "Exit")
+                .accelerator("CmdOrCtrl+Q")
+                .build(app)?,
+        ],
     )?;
+    let edit_menu = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+        ],
+    )?;
+    let window_menu = Submenu::with_items(
+        app,
+        "Window",
+        true,
+        &[
+            &PredefinedMenuItem::minimize(app, None)?,
+            &PredefinedMenuItem::maximize(app, Some("Maximize"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::close_window(app, None)?,
+        ],
+    )?;
+    let help_menu = Submenu::with_items(app, "Help", true, &[&about_item(app)?])?;
+    Menu::with_items(app, &[&file_menu, &edit_menu, &view_menu(app)?, &window_menu, &help_menu])
+}
+
+fn build_macos<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+    let about = about_item(app)?;
     let settings = MenuItemBuilder::with_id(ID_SETTINGS, "Settings…")
         .accelerator("CmdOrCtrl+,")
         .build(app)?;
@@ -120,35 +216,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         ],
     )?;
 
-    let view_menu = Submenu::with_items(
-        app,
-        "View",
-        true,
-        &[
-            // Leave CmdOrCtrl+2 with the web catalog, like the other surface keys.
-            &MenuItemBuilder::with_id(ID_FLEET, "Fleet").build(app)?,
-            &PredefinedMenuItem::separator(app)?,
-            &MenuItemBuilder::with_id(ID_RELOAD, "Reload")
-                .accelerator("CmdOrCtrl+R")
-                .build(app)?,
-            &PredefinedMenuItem::separator(app)?,
-            &MenuItemBuilder::with_id(ID_TOGGLE_THEME, "Toggle Light / Dark")
-                .accelerator("Shift+CmdOrCtrl+L")
-                .build(app)?,
-            &PredefinedMenuItem::separator(app)?,
-            &MenuItemBuilder::with_id(ID_ZOOM_IN, "Zoom In")
-                .accelerator("CmdOrCtrl+=")
-                .build(app)?,
-            &MenuItemBuilder::with_id(ID_ZOOM_OUT, "Zoom Out")
-                .accelerator("CmdOrCtrl+-")
-                .build(app)?,
-            &MenuItemBuilder::with_id(ID_ZOOM_RESET, "Actual Size")
-                .accelerator("CmdOrCtrl+0")
-                .build(app)?,
-            &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::fullscreen(app, None)?,
-        ],
-    )?;
+    let view = view_menu(app)?;
 
     let window_menu = Submenu::with_items(
         app,
@@ -162,7 +230,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         ],
     )?;
 
-    Menu::with_items(app, &[&app_menu, &edit_menu, &view_menu, &window_menu])
+    Menu::with_items(app, &[&app_menu, &edit_menu, &view, &window_menu])
 }
 
 /// Route a menu activation. Unknown ids (every predefined item) are ignored —

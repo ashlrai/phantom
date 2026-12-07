@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { readStableRegularFile } from '../core/util/stable-file-read.js';
 
 import { acquireLocalStoreLockWithOutcome, ownsLocalStoreLock, releaseLocalStoreLock } from '../core/fleet/local-store-lock.js';
-import { assurePrivateStoragePath } from '../core/util/private-storage.js';
+import { assurePrivateStoragePath, trustAnchorFor } from '../core/util/private-storage.js';
 import { fsyncDirectory } from '../core/util/durability.js';
 
 const MAX_BYTES = 8192;
@@ -19,7 +19,7 @@ export function openBusCheckpoint(path: string, filters: Record<string, string |
     (process.platform !== 'win32' && ((stat.mode & 0o077) !== 0 || stat.uid !== process.getuid?.()))) {
     throw new Error('checkpoint requires an existing private owned directory');
   }
-  if (!assurePrivateStoragePath(parent, 'directory', 'inspect-existing', { anchorPath: parent }).ok) throw new Error('unsafe checkpoint directory');
+  if (!assurePrivateStoragePath(parent, 'directory', 'inspect-existing', { anchorPath: trustAnchorFor(parent) }).ok) throw new Error('unsafe checkpoint directory');
   const canonicalParent = realpathSync(parent);
   const identity = JSON.stringify(Object.fromEntries(Object.entries(filters).filter(([, v]) => v !== undefined).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)));
   const acquired = acquireLocalStoreLockWithOutcome(`${path}.lock`, 0, { anchorPath: parent, exactPrivateStorage: true });
