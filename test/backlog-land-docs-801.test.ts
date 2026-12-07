@@ -49,10 +49,13 @@ describe('PR #9699 contributor setup preservation', () => {
           expect(read(sourcePath)).toContain(`verb === '${verb}'`);
         }
         if (command === 'node') {
-          expect(registry, `${path}: node ${verb}`).toContain(`phm node ${verb}`);
+          expect(registry, `${path}: node ${verb}`).toMatch(new RegExp(`phm node (?:[a-z-]+\\|)*${verb}\\b`));
           if (verb === 'contributor') {
             expect(read(sourcePath)).toContain("if (args[0] === 'contributor')");
             expect(read(sourcePath)).toContain("import('./node-contributor.js')");
+          } else if (verb === 'lanes' || verb === 'capacity') {
+            expect(read(sourcePath)).toContain(`args[0] === '${verb}'`);
+            expect(read(sourcePath)).toContain(`phm node ${verb} `);
           } else {
             expect(read('src/cli/node-fleet-usage.ts')).toContain(`phm node ${verb} --owner <scope>`);
           }
