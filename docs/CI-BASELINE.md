@@ -1410,3 +1410,12 @@ contains no failed job to account for the workflow verdict.
 
 The analyzer ignores failure-shaped output from successful
 and neutral jobs when determining whether a test failed on master.
+
+Pass evidence comes in two shapes: a
+verbose per-test line (`✓ file > suite > test`) resolves only the named
+test, while the default reporter's green-module line (`✓ file (N tests)`)
+proves the module loaded.
+
+It also proves named tests passed when the
+module has a positive test count and no result qualifiers such as skipped
+or todo cases.

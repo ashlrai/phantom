@@ -358,6 +358,21 @@ describe('CI baseline evidence', () => {
     const suite = await analyzeCiBaseline('owner/repo', github({ suite: true, pass: true, filePass: true, count: 1 }).gh);
     expect(suite.groups[0]).toMatchObject({ classification: 'probable-flake', action: 'rerun-failed', master: 'pass' });
   });
+  it.each(['4 tests | 1 skipped', '4 tests | 1 todo', '0 tests'])(
+    'withholds named test pass evidence from a module summary with %s',
+    async summary => {
+      const { gh } = github({ count: 1, pass: true, filePass: true });
+      const report = await analyzeCiBaseline('owner/repo', async args => {
+        const result = await gh(args);
+        if (args[1]?.endsWith('/jobs/10/logs')) {
+          return { ...result, stdout: result.stdout.replace('(4 tests)', `(${summary})`) };
+        }
+        return result;
+      });
+      expect(report.groups[0]).toMatchObject({ classification: 'unknown', action: 'unknown', master: 'unknown' });
+    },
+  );
+
   it.each([
     ['test/example.test.ts', 'unknown', 'unknown'],
     ['test/other.test.ts', 'pass', 'rerun-failed'],
