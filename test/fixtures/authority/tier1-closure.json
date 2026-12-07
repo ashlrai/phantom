@@ -570,7 +570,6 @@
     "src/cli/fleet-heartbeat.ts",
     "src/cli/fleet-kept.ts",
     "src/cli/fleet-leader-health.ts",
-    "src/cli/fleet-orders.ts",
     "src/cli/fleet-resources.ts",
     "src/cli/fleet-slow-prs.ts",
     "src/cli/fleet-stuck-prs.ts",
