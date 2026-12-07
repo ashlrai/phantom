@@ -625,6 +625,15 @@ pub fn gesture_body(op: &str, created_ms: u128) -> String {
     format!("{{\"v\":1,\"op\":\"{op}\",\"createdAt\":{created_ms}}}")
 }
 
+/// One allow ACE, full control, for the owner only. The DACL is protected so
+/// the profile's inherited entries do not apply.
+pub const OWNER_ONLY_DACL_ACE_COUNT: u32 = 1;
+pub const OWNER_ONLY_DACL_MASK: u32 = 0x001F_01FF;
+
+pub fn owner_only_dacl(ace_count: u32, mask: u32, protected: bool) -> bool {
+    ace_count == OWNER_ONLY_DACL_ACE_COUNT && mask == OWNER_ONLY_DACL_MASK && protected
+}
+
 /// Write a one-time gesture token after the operator clicked the native
 /// dialog; returns its name (32 hex) for `ASHLR_NATIVE_GESTURE`.
 fn mint_gesture(home: &Path, op: &str) -> Result<String, String> {
@@ -635,10 +644,11 @@ fn mint_gesture(home: &Path, op: &str) -> Result<String, String> {
     builder.recursive(true);
     #[cfg(unix)]
     builder.mode(0o700);
-    // Windows: the directory inherits the user profile's private ACL.
     builder
         .create(&dir)
         .map_err(|e| format!("could not prepare the gesture directory: {e}"))?;
+    #[cfg(windows)]
+    apply_owner_only_dacl(&dir)?;
     let name = random_hex(16)?;
     let created_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -649,13 +659,103 @@ fn mint_gesture(home: &Path, op: &str) -> Result<String, String> {
     #[cfg(unix)]
     options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     // Windows: create_new already refuses an existing file or link at this name.
+    let file_path = dir.join(format!("{name}.json"));
     let mut file = options
-        .open(dir.join(format!("{name}.json")))
+        .open(&file_path)
         .map_err(|e| format!("could not write the gesture token: {e}"))?;
     file.write_all(gesture_body(op, created_ms).as_bytes())
         .and_then(|_| file.sync_all())
         .map_err(|e| format!("could not write the gesture token: {e}"))?;
+    #[cfg(windows)]
+    apply_owner_only_dacl(&file_path)?;
     Ok(name)
+}
+
+/// Replace the inherited DACL with one allow ACE for the current user, protected
+/// so nothing else inherits in. The directory and the token file are both set;
+/// parents created along the way are left alone.
+#[cfg(windows)]
+fn apply_owner_only_dacl(path: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    unsafe { set_owner_only_dacl(wide.as_ptr()) }
+}
+
+#[cfg(windows)]
+unsafe fn set_owner_only_dacl(path: *const u16) -> Result<(), String> {
+    const TOKEN_QUERY: u32 = 0x0008;
+    const TOKEN_USER: u32 = 1;
+    const ACL_REVISION: u32 = 2;
+    const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
+    const OWNER_SECURITY_INFORMATION: u32 = 0x1;
+    const DACL_SECURITY_INFORMATION: u32 = 0x4;
+    const PROTECTED_DACL_SECURITY_INFORMATION: u32 = 0x8000_0000;
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn OpenProcessToken(process: *mut std::ffi::c_void, access: u32, token: *mut *mut std::ffi::c_void) -> i32;
+        fn GetTokenInformation(token: *mut std::ffi::c_void, class: u32, info: *mut u8, len: u32, returned: *mut u32) -> i32;
+        fn GetLengthSid(sid: *mut std::ffi::c_void) -> u32;
+        fn InitializeAcl(acl: *mut u8, len: u32, revision: u32) -> i32;
+        fn AddAccessAllowedAce(acl: *mut u8, revision: u32, mask: u32, sid: *mut std::ffi::c_void) -> i32;
+        fn InitializeSecurityDescriptor(sd: *mut u8, revision: u32) -> i32;
+        fn SetSecurityDescriptorOwner(sd: *mut u8, owner: *mut std::ffi::c_void, defaulted: i32) -> i32;
+        fn SetSecurityDescriptorDacl(sd: *mut u8, present: i32, dacl: *mut u8, defaulted: i32) -> i32;
+        fn SetFileSecurityW(name: *const u16, info: u32, sd: *mut u8) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+        fn GetLastError() -> u32;
+    }
+
+    let mut token = std::ptr::null_mut();
+    if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+        return Err(format!("gesture dacl: OpenProcessToken {}", GetLastError()));
+    }
+    let mut needed = 0u32;
+    GetTokenInformation(token, TOKEN_USER, std::ptr::null_mut(), 0, &mut needed);
+    if needed < 16 || needed > 1024 {
+        CloseHandle(token);
+        return Err("gesture dacl: token user size".into());
+    }
+    let mut info = vec![0u8; needed as usize];
+    if GetTokenInformation(token, TOKEN_USER, info.as_mut_ptr(), needed, &mut needed) == 0 {
+        CloseHandle(token);
+        return Err(format!("gesture dacl: GetTokenInformation {}", GetLastError()));
+    }
+    let sid = std::ptr::read_unaligned(info.as_ptr() as *const *mut std::ffi::c_void);
+    let sid_len = GetLengthSid(sid);
+    if sid.is_null() || sid_len == 0 || sid_len > 256 {
+        CloseHandle(token);
+        return Err("gesture dacl: sid".into());
+    }
+    // ACL (8) + ACCESS_ALLOWED_ACE header and mask (8) + the SID bytes.
+    let acl_len = 8u32 + 8 + sid_len;
+    let mut acl = vec![0u8; acl_len as usize];
+    if InitializeAcl(acl.as_mut_ptr(), acl_len, ACL_REVISION) == 0
+        || AddAccessAllowedAce(acl.as_mut_ptr(), ACL_REVISION, OWNER_ONLY_DACL_MASK, sid) == 0
+    {
+        CloseHandle(token);
+        return Err(format!("gesture dacl: acl {}", GetLastError()));
+    }
+    let mut descriptor = vec![0u8; 64];
+    if InitializeSecurityDescriptor(descriptor.as_mut_ptr(), SECURITY_DESCRIPTOR_REVISION) == 0
+        || SetSecurityDescriptorOwner(descriptor.as_mut_ptr(), sid, 0) == 0
+        || SetSecurityDescriptorDacl(descriptor.as_mut_ptr(), 1, acl.as_mut_ptr(), 0) == 0
+    {
+        CloseHandle(token);
+        return Err(format!("gesture dacl: descriptor {}", GetLastError()));
+    }
+    let flags = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
+    let ok = SetFileSecurityW(path, flags, descriptor.as_mut_ptr());
+    let error = GetLastError();
+    CloseHandle(token);
+    if ok == 0 {
+        return Err(format!("gesture dacl: SetFileSecurity {error}"));
+    }
+    Ok(())
 }
 
 /// Remove a gesture the CLI did not consume (it refused before reading it).
@@ -1422,6 +1522,14 @@ mod tests {
             gesture_body("resident-start", 5),
             r#"{"v":1,"op":"resident-start","createdAt":5}"#
         );
+    }
+
+    #[test]
+    fn the_gesture_dacl_is_one_owner_allow_and_protected() {
+        assert!(owner_only_dacl(OWNER_ONLY_DACL_ACE_COUNT, OWNER_ONLY_DACL_MASK, true));
+        assert!(!owner_only_dacl(2, OWNER_ONLY_DACL_MASK, true), "a second ACE is not owner-only");
+        assert!(!owner_only_dacl(1, OWNER_ONLY_DACL_MASK, false), "an inherited DACL is not explicit");
+        assert_eq!(OWNER_ONLY_DACL_MASK, 0x001F_01FF);
     }
 
     #[test]

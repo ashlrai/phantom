@@ -28,10 +28,15 @@
 //!   * the recorded sidecar pid is **alive**, and
 //!   * that pid's argv still starts with **our own** sidecar path.
 //!
-//! The last check is what makes recycling harmless: a recycled pid belongs to
-//! some other program, whose argv will not be the sidecar binary inside this
-//! app bundle. The decision itself is the pure [`should_reclaim`], so all of it
-//! is testable without spawning anything.
+//! On Windows the last check is stronger: the record stores the process start
+//! time and image path read through an open process handle, and the kill
+//! re-opens a handle and repeats that comparison before `TerminateJobObject`
+//! or `TerminateProcess`. A pid whose start time or image path does not match,
+//! or whose handle cannot be opened, is not killed. `tasklist`, `taskkill` and
+//! `powershell` are taken from `SystemRoot\\System32`, never from `PATH`.
+//!
+//! The decision itself is the pure [`should_reclaim`], so all of it is
+//! testable without spawning anything.
 //!
 //! The warm path acts on the child handle and snapshots its descendant
 //! identities before the parent can exit.
@@ -72,6 +77,11 @@ pub struct SidecarRecord {
     /// Absolute path of the sidecar binary, used to rule out pid recycling.
     #[serde(rename = "sidecarPath")]
     pub sidecar_path: String,
+    /// Process creation time (Windows FILETIME) read through a process handle.
+    /// Absent on unix, where argv is the recycling check. Missing on an old
+    /// Windows record means the record is not bound and must not be killed.
+    #[serde(default, rename = "startedAt", skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<u64>,
 }
 
 /// Facts about the world that [`should_reclaim`] needs, gathered separately so
@@ -132,6 +142,24 @@ pub fn binary_path_from_argv(argv: &str, args: &[&str]) -> Option<String> {
     }
 }
 
+/// Unix reads the binary path from argv. Windows reads the image path and the
+/// creation time through a process handle, so a recycled pid cannot match.
+#[cfg(not(windows))]
+fn read_sidecar_identity(pid: i32, args: &[&str]) -> (Option<String>, Option<u64>) {
+    let path = process_argv(pid)
+        .as_deref()
+        .and_then(|argv| binary_path_from_argv(argv, args));
+    (path, None)
+}
+
+#[cfg(windows)]
+fn read_sidecar_identity(pid: i32, _args: &[&str]) -> (Option<String>, Option<u64>) {
+    match winproc::query(pid) {
+        Some(bound) => (Some(bound.image), Some(bound.started)),
+        None => (None, None),
+    }
+}
+
 /// Persist the ownership record.
 ///
 /// `args` is the argument list the sidecar was spawned with; it is used to
@@ -139,10 +167,8 @@ pub fn binary_path_from_argv(argv: &str, args: &[&str]) -> Option<String> {
 /// read, no record is written — the app then behaves exactly as it did before
 /// this module existed, rather than recording something it cannot verify later.
 pub fn record(sidecar_pid: u32, port: u16, args: &[&str]) {
-    let Some(sidecar_path) = process_argv(sidecar_pid as i32)
-        .as_deref()
-        .and_then(|argv| binary_path_from_argv(argv, args))
-    else {
+    let (sidecar_path, started_at) = read_sidecar_identity(sidecar_pid as i32, args);
+    let Some(sidecar_path) = sidecar_path else {
         eprintln!(
             "[ashlr-desktop] could not read the sidecar's own path — no crash-recovery record written"
         );
@@ -154,6 +180,7 @@ pub fn record(sidecar_pid: u32, port: u16, args: &[&str]) {
         sidecar_pid: sidecar_pid as i32,
         port,
         sidecar_path,
+        started_at,
     };
     let path = record_path();
     if let Some(parent) = path.parent() {
@@ -222,8 +249,36 @@ fn process_is_zombie(pid: i32) -> bool {
         .starts_with('Z')
 }
 
-/// A console helper (tasklist, taskkill, PowerShell) run without flashing a
-/// console window over the app.
+/// Absolute `SystemRoot\\System32\\<name>` for tasklist, taskkill and powershell.
+/// A relative root, a `..` segment, or any other tool name is refused so the
+/// lookup cannot fall through to `PATH`.
+pub fn system32_executable(system_root: &str, name: &str) -> Option<String> {
+    if !matches!(name, "tasklist.exe" | "taskkill.exe" | "powershell.exe") {
+        return None;
+    }
+    let root = system_root.trim().trim_end_matches(['\\', '/']);
+    if root.is_empty() || root.contains("..") || !windows_root_is_absolute(root) {
+        return None;
+    }
+    Some(format!("{root}\\System32\\{name}"))
+}
+
+fn windows_root_is_absolute(root: &str) -> bool {
+    let bytes = root.as_bytes();
+    let drive = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/');
+    drive || root.starts_with("\\\\")
+}
+
+#[cfg(windows)]
+fn windows_system_tool(name: &str) -> Option<String> {
+    system32_executable(&std::env::var("SystemRoot").unwrap_or_default(), name)
+}
+
+/// A console helper run without flashing a console window over the app.
+/// `program` is an absolute System32 path.
 #[cfg(windows)]
 fn hidden_command(program: &str) -> std::process::Command {
     use std::os::windows::process::CommandExt;
@@ -234,13 +289,17 @@ fn hidden_command(program: &str) -> std::process::Command {
 }
 
 /// Windows: `tasklist` filtered to the pid. Windows has no zombies, and an
-/// unreadable answer is reported as *alive* so nothing is killed on a guess.
+/// unreadable or unparseable answer is reported as *alive* so nothing is
+/// killed on a guess.
 #[cfg(windows)]
 pub fn process_is_alive(pid: i32) -> bool {
     if pid <= 1 {
         return false;
     }
-    let Ok(out) = hidden_command("tasklist")
+    let Some(program) = windows_system_tool("tasklist.exe") else {
+        return true;
+    };
+    let Ok(out) = hidden_command(&program)
         .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
         .output()
     else {
@@ -249,17 +308,112 @@ pub fn process_is_alive(pid: i32) -> bool {
     if !out.status.success() {
         return true;
     }
-    tasklist_has_pid(&String::from_utf8_lossy(&out.stdout), pid)
+    match tasklist_pid_state(&String::from_utf8_lossy(&out.stdout), pid) {
+        TasklistPidState::Present => true,
+        TasklistPidState::Absent => false,
+        TasklistPidState::Unknown => true,
+    }
 }
 
-/// PURE: does `tasklist /NH /FO CSV` output list `pid`? Rows look like
-/// `"ashlr.exe","35632","Console","7","258,872 K"`; with no match tasklist
-/// prints an INFO line instead.
+/// What a `tasklist /NH /FO CSV` body says about one pid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TasklistPidState {
+    Present,
+    Absent,
+    /// The body could not be parsed, or was empty. Callers must not kill.
+    Unknown,
+}
+
+/// PURE: does `tasklist /NH /FO CSV` output list `pid`?
 pub fn tasklist_has_pid(output: &str, pid: i32) -> bool {
-    let needle = format!("\"{pid}\"");
-    output
-        .lines()
-        .any(|line| line.split(',').nth(1).map(str::trim) == Some(needle.as_str()))
+    tasklist_pid_state(output, pid) == TasklistPidState::Present
+}
+
+/// PURE: parse tasklist CSV. A quoted field may contain commas (`"258,872 K"`,
+/// `"Phantom, Inc.exe"`). An unbalanced quote is [`TasklistPidState::Unknown`].
+pub fn tasklist_pid_state(output: &str, pid: i32) -> TasklistPidState {
+    if pid <= 1 {
+        return TasklistPidState::Absent;
+    }
+    let mut saw_row = false;
+    let mut saw_info = false;
+    for raw in output.lines() {
+        let line = raw.trim_end_matches('\r').trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with("INFO:") {
+            saw_info = true;
+            continue;
+        }
+        let Some(fields) = parse_csv_record(line) else {
+            return TasklistPidState::Unknown;
+        };
+        if fields.len() < 2 {
+            return TasklistPidState::Unknown;
+        }
+        saw_row = true;
+        if fields[1].trim() == pid.to_string() {
+            return TasklistPidState::Present;
+        }
+    }
+    if saw_row || saw_info {
+        TasklistPidState::Absent
+    } else {
+        TasklistPidState::Unknown
+    }
+}
+
+/// One CSV record. Quotes escape as `""`. `None` when a quote is never closed.
+pub fn parse_csv_record(line: &str) -> Option<Vec<String>> {
+    let mut fields = Vec::new();
+    let mut current = String::new();
+    let mut chars = line.chars().peekable();
+    let mut in_quotes = false;
+    while let Some(ch) = chars.next() {
+        if in_quotes {
+            if ch == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    current.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                current.push(ch);
+            }
+        } else if ch == '"' {
+            in_quotes = true;
+        } else if ch == ',' {
+            fields.push(std::mem::take(&mut current));
+        } else {
+            current.push(ch);
+        }
+    }
+    if in_quotes {
+        return None;
+    }
+    fields.push(current);
+    Some(fields)
+}
+
+/// Case-insensitive image-path compare. Empty paths never match.
+pub fn windows_images_equal(recorded: &str, observed: &str) -> bool {
+    let recorded = recorded.trim();
+    let observed = observed.trim();
+    !recorded.is_empty() && recorded.eq_ignore_ascii_case(observed)
+}
+
+/// The handle read matches the record. A missing start time does not match:
+/// an unbound record must not authorize a kill.
+pub fn bound_identity_matches(
+    recorded_started: Option<u64>,
+    recorded_image: &str,
+    observed_started: u64,
+    observed_image: &str,
+) -> bool {
+    recorded_started == Some(observed_started)
+        && windows_images_equal(recorded_image, observed_image)
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -296,7 +450,8 @@ fn process_argv(pid: i32) -> Option<String> {
         return None;
     }
     let script = format!("(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CommandLine");
-    let out = hidden_command("powershell.exe")
+    let program = windows_system_tool("powershell.exe")?;
+    let out = hidden_command(&program)
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .output()
         .ok()?;
@@ -428,14 +583,14 @@ pub fn kill_tree(pid: i32) {
     taskkill_tree(pid);
 }
 
-/// Windows: end `pid` and every process it started (`/T`), forcibly (`/F`).
-/// A windowless console child cannot receive a close request, so there is no
-/// graceful stage to offer; taskkill walks the tree while the parent lives.
+/// Windows: end the process through a handle. A job object takes the tree when
+/// the process can be assigned; otherwise `TerminateProcess` kills that handle
+/// and no other pid. `taskkill` is not used: it addresses a pid, which can be
+/// recycled between the lookup and the kill. The System32 path for taskkill
+/// stays in [`system32_executable`] so a later caller cannot reach it via PATH.
 #[cfg(windows)]
 fn taskkill_tree(pid: i32) {
-    let _ = hidden_command("taskkill")
-        .args(["/PID", &pid.to_string(), "/T", "/F"])
-        .output();
+    winproc::kill_by_handle(pid);
 }
 
 #[cfg(unix)]
@@ -541,6 +696,33 @@ pub enum Reclaim {
     Killed(i32),
 }
 
+#[cfg(not(windows))]
+fn sidecar_identity_matches(record: &SidecarRecord, sidecar_alive: bool) -> bool {
+    sidecar_alive && argv_starts_with(record.sidecar_pid, &record.sidecar_path)
+}
+
+#[cfg(windows)]
+fn sidecar_identity_matches(record: &SidecarRecord, _sidecar_alive: bool) -> bool {
+    let Some(bound) = winproc::query(record.sidecar_pid) else {
+        return false;
+    };
+    bound_identity_matches(record.started_at, &record.sidecar_path, bound.started, &bound.image)
+}
+
+#[cfg(not(windows))]
+fn kill_recorded_sidecar(record: &SidecarRecord) -> bool {
+    kill_tree(record.sidecar_pid);
+    true
+}
+
+#[cfg(windows)]
+fn kill_recorded_sidecar(record: &SidecarRecord) -> bool {
+    let Some(started) = record.started_at else {
+        return false;
+    };
+    winproc::kill_if_bound(record.sidecar_pid, started, &record.sidecar_path)
+}
+
 /// Kill a sidecar left behind by a previous crash of this app, if there is one.
 ///
 /// Called before the port probe on every launch. See the module docs for why
@@ -555,7 +737,7 @@ pub fn reclaim_orphan(port: u16) -> Reclaim {
 
     let desktop_alive = process_is_alive(record.desktop_pid);
     let sidecar_alive = process_is_alive(record.sidecar_pid);
-    let path_matches = sidecar_alive && argv_starts_with(record.sidecar_pid, &record.sidecar_path);
+    let path_matches = sidecar_identity_matches(record, sidecar_alive);
 
     let facts = LivenessFacts {
         desktop_alive,
@@ -564,7 +746,10 @@ pub fn reclaim_orphan(port: u16) -> Reclaim {
     };
 
     if should_reclaim(&record, port, facts) {
-        kill_tree(record.sidecar_pid);
+        if !kill_recorded_sidecar(record) {
+            clear();
+            return Reclaim::StaleRecordCleared;
+        }
         clear();
         return Reclaim::Killed(record.sidecar_pid);
     }
@@ -618,6 +803,142 @@ pub fn install_signal_handlers(_request_exit: impl FnOnce(i32) + Send + 'static)
     Ok(())
 }
 
+/// Windows process handles. Identity (creation time, image path) and the kill
+/// both go through the handle, never through a pid looked up again by name.
+#[cfg(windows)]
+mod winproc {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct FileTime {
+        lo: u32,
+        hi: u32,
+    }
+
+    impl FileTime {
+        fn as_u64(self) -> u64 {
+            (u64::from(self.hi) << 32) | u64::from(self.lo)
+        }
+    }
+
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const PROCESS_TERMINATE: u32 = 0x0001;
+    const PROCESS_SET_QUOTA: u32 = 0x0100;
+    const STILL_ACTIVE: u32 = 259;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+        fn GetProcessTimes(
+            handle: *mut c_void,
+            created: *mut FileTime,
+            exited: *mut FileTime,
+            kernel: *mut FileTime,
+            user: *mut FileTime,
+        ) -> i32;
+        fn QueryFullProcessImageNameW(handle: *mut c_void, flags: u32, buf: *mut u16, size: *mut u32) -> i32;
+        fn TerminateProcess(handle: *mut c_void, code: u32) -> i32;
+        fn GetExitCodeProcess(handle: *mut c_void, code: *mut u32) -> i32;
+        fn CreateJobObjectW(attrs: *mut c_void, name: *const u16) -> *mut c_void;
+        fn AssignProcessToJobObject(job: *mut c_void, process: *mut c_void) -> i32;
+        fn TerminateJobObject(job: *mut c_void, code: u32) -> i32;
+    }
+
+    pub struct Binding {
+        pub started: u64,
+        pub image: String,
+    }
+
+    pub fn query(pid: i32) -> Option<Binding> {
+        if pid <= 1 {
+            return None;
+        }
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid as u32) };
+        if handle.is_null() {
+            return None;
+        }
+        let binding = unsafe { read_binding(handle) };
+        unsafe { CloseHandle(handle); }
+        binding
+    }
+
+    /// Kill the live child we just spawned. The handle, not the pid, is what
+    /// `TerminateProcess` and the job object address.
+    pub fn kill_by_handle(pid: i32) {
+        if pid <= 1 {
+            return;
+        }
+        let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_SET_QUOTA;
+        let handle = unsafe { OpenProcess(access, 0, pid as u32) };
+        if handle.is_null() {
+            return;
+        }
+        unsafe {
+            terminate(handle);
+            CloseHandle(handle);
+        }
+    }
+
+    /// Re-read the handle and kill only when the start time and image still match.
+    pub fn kill_if_bound(pid: i32, started: u64, image: &str) -> bool {
+        if pid <= 1 {
+            return false;
+        }
+        let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_SET_QUOTA;
+        let handle = unsafe { OpenProcess(access, 0, pid as u32) };
+        if handle.is_null() {
+            return false;
+        }
+        let killed = unsafe {
+            let matches = read_binding(handle)
+                .map(|bound| super::bound_identity_matches(Some(started), image, bound.started, &bound.image))
+                .unwrap_or(false);
+            let killed = matches && terminate(handle);
+            CloseHandle(handle);
+            killed
+        };
+        killed
+    }
+
+    unsafe fn read_binding(handle: *mut c_void) -> Option<Binding> {
+        let mut created = FileTime { lo: 0, hi: 0 };
+        let mut exited = FileTime { lo: 0, hi: 0 };
+        let mut kernel = FileTime { lo: 0, hi: 0 };
+        let mut user = FileTime { lo: 0, hi: 0 };
+        if GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) == 0 {
+            return None;
+        }
+        let mut buf = vec![0u16; 32_768];
+        let mut len = buf.len() as u32;
+        if QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len) == 0 {
+            return None;
+        }
+        let image = String::from_utf16_lossy(&buf[..len as usize]);
+        if image.is_empty() {
+            return None;
+        }
+        Some(Binding { started: created.as_u64(), image })
+    }
+
+    unsafe fn terminate(handle: *mut c_void) -> bool {
+        let mut code = 0u32;
+        if GetExitCodeProcess(handle, &mut code) == 0 || code != STILL_ACTIVE {
+            return false;
+        }
+        let job = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+        if !job.is_null() {
+            if AssignProcessToJobObject(job, handle) != 0 {
+                let ok = TerminateJobObject(job, 1) != 0;
+                CloseHandle(job);
+                return ok;
+            }
+            CloseHandle(job);
+        }
+        TerminateProcess(handle, 1) != 0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -640,6 +961,48 @@ mod tests {
         assert!(tasklist_has_pid(row, 35632));
         assert!(!tasklist_has_pid(row, 3563));
         assert!(!tasklist_has_pid("INFO: No tasks are running which match the specified criteria.\r\n", 35632));
+        assert_eq!(
+            tasklist_pid_state("INFO: No tasks are running which match the specified criteria.\r\n", 35632),
+            TasklistPidState::Absent
+        );
+        // A comma inside a quoted image name or the memory field must not shift the pid column.
+        let quoted = "\"Phantom, Inc.exe\",\"35632\",\"Console\",\"1\",\"258,872 K\"\r\n";
+        assert_eq!(tasklist_pid_state(quoted, 35632), TasklistPidState::Present);
+        assert!(!tasklist_has_pid(quoted, 3563));
+        assert_eq!(tasklist_pid_state("", 35632), TasklistPidState::Unknown);
+        assert_eq!(tasklist_pid_state("\"unterminated", 35632), TasklistPidState::Unknown);
+        assert!(parse_csv_record("\"a,b\",\"35632\"").unwrap() == vec!["a,b".to_string(), "35632".to_string()]);
+    }
+
+    #[test]
+    fn system_tools_resolve_only_from_an_absolute_system32() {
+        assert_eq!(
+            system32_executable(r"C:\Windows", "tasklist.exe").as_deref(),
+            Some(r"C:\Windows\System32\tasklist.exe")
+        );
+        assert_eq!(
+            system32_executable(r"C:\Windows\\", "taskkill.exe").as_deref(),
+            Some(r"C:\Windows\System32\taskkill.exe")
+        );
+        assert_eq!(
+            system32_executable(r"C:\Windows", "powershell.exe").as_deref(),
+            Some(r"C:\Windows\System32\powershell.exe")
+        );
+        assert!(system32_executable("Windows", "tasklist.exe").is_none());
+        assert!(system32_executable(r"C:\Windows\..\Windows", "taskkill.exe").is_none());
+        assert!(system32_executable(r"C:\Windows", "tasklist").is_none());
+        assert!(system32_executable(r"C:\Windows", r"..\taskkill.exe").is_none());
+    }
+
+    #[test]
+    fn a_kill_requires_the_recorded_start_time_and_image() {
+        let image = r"C:\Program Files\Phantom\ashlr.exe";
+        assert!(bound_identity_matches(Some(100), image, 100, image));
+        assert!(bound_identity_matches(Some(100), image, 100, r"c:\program files\phantom\ashlr.exe"));
+        assert!(!bound_identity_matches(None, image, 100, image), "an unbound record is not a kill");
+        assert!(!bound_identity_matches(Some(100), image, 101, image), "a recycled pid has a new start time");
+        assert!(!bound_identity_matches(Some(100), image, 100, r"C:\Windows\System32\notepad.exe"));
+        assert!(!bound_identity_matches(Some(100), "", 100, ""));
     }
 
     fn sample() -> SidecarRecord {
@@ -648,6 +1011,7 @@ mod tests {
             sidecar_pid: 4243,
             port: 7777,
             sidecar_path: "/Applications/Ashlr.app/Contents/MacOS/ashlr".to_string(),
+            started_at: None,
         }
     }
 

@@ -1,8 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { lstatSync } from 'node:fs';
-import { userInfo } from 'node:os';
-import { posix, win32 } from 'node:path';
+import { homedir, userInfo } from 'node:os';
+import { isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:path';
 
 const OPERATION = 'assure-private-path';
 const MAX_OUTPUT_BYTES = 4 * 1024;
@@ -867,4 +867,42 @@ export function assurePrivateStoragePaths(
   } catch {
     return { ok: false, reason: 'adapter-failed' };
   }
+}
+
+function isStrictDescendant(root: string, target: string): boolean {
+  const nested = relative(root, target);
+  return nested.length > 0 && nested !== '..' && !nested.startsWith(`..${sep}`) && !isAbsolute(nested);
+}
+
+/**
+ * Profile and Ashlr home used as trust anchors. `ASHLR_HOME` wins when it is
+ * absolute; otherwise the anchor is `<profile>/.ashlr`. Re-read on each call
+ * so a relocated HOME (tests) is honoured.
+ */
+export function defaultPrivateStorageHomes(): { profile: string; ashlrHome: string } {
+  const profile = homedir();
+  const configured = process.env['ASHLR_HOME'];
+  const ashlrHome = configured && isAbsolute(configured) ? configured : join(profile, '.ashlr');
+  return { profile, ashlrHome };
+}
+
+/**
+ * Anchor for a private path so the Windows ancestor walk still runs.
+ *
+ * The adapter treats an anchor that IS the item as already trusted and does
+ * not inspect parents. A path strictly inside the Ashlr home is anchored
+ * there. Every other path, including the Ashlr home itself, is anchored at
+ * the profile so the walk includes that directory.
+ */
+export function privateStorageTrustAnchor(path: string, homes: { profile: string; ashlrHome: string }): string {
+  const profile = resolve(homes.profile);
+  const ashlrHome = resolve(homes.ashlrHome);
+  const target = resolve(path);
+  if (isStrictDescendant(ashlrHome, target)) return ashlrHome;
+  return profile;
+}
+
+/** {@link privateStorageTrustAnchor} against the process profile and Ashlr home. */
+export function trustAnchorFor(path: string): string {
+  return privateStorageTrustAnchor(path, defaultPrivateStorageHomes());
 }

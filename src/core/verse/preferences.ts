@@ -50,7 +50,7 @@ import { randomBytes } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve as resolvePath } from 'node:path';
 
-import { assurePrivateStoragePath } from '../util/private-storage.js';
+import { assurePrivateStoragePath, trustAnchorFor } from '../util/private-storage.js';
 import { physicalPath } from './path-guard.js';
 import {
   VERSE_CONTEXT_MODES,
@@ -169,7 +169,7 @@ function securePrivateDirectoryOnWindows(path: string, created: boolean): void {
     securedWindowsDirectories.add(path);
     return;
   }
-  const options = { anchorPath: path };
+  const options = { anchorPath: trustAnchorFor(path) };
   const seen = assurePrivateStoragePath(path, 'directory', 'inspect-existing', options);
   const secured = seen.ok || (REPAIRABLE_WINDOWS_DACL.has(seen.reason)
     && assurePrivateStoragePath(path, 'directory', 'secure-created', options).ok);
@@ -198,6 +198,40 @@ export function parseWhoamiUserSid(output: string): string | null {
   return sid ?? null;
 }
 
+/** Identity of one directory, from lstat. A symlink or a missing path is not one. */
+export interface DirectoryIdentity {
+  dev: bigint;
+  ino: bigint;
+}
+
+export function readDirectoryIdentity(path: string): DirectoryIdentity | null {
+  try {
+    const stat = lstatSync(path, { bigint: true });
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return null;
+    return { dev: stat.dev, ino: stat.ino };
+  } catch {
+    return null;
+  }
+}
+
+/** True when both stats name the same directory and neither side was replaced. */
+export function sameDirectoryIdentity(before: DirectoryIdentity | null, after: DirectoryIdentity | null): boolean {
+  return before !== null && after !== null && before.dev === after.dev && before.ino === after.ino;
+}
+
+/**
+ * icacls arguments for a freshly created directory. `/L` makes icacls act on
+ * the path itself, so a symlink swapped in after the lstat is not followed.
+ */
+export function freshWindowsDirectoryIcaclsArgs(path: string, userSid: string): string[] {
+  return [path, '/L', '/inheritance:r', '/grant:r', `*${userSid}:(OI)(CI)F`, '*S-1-5-18:(OI)(CI)F', '/q'];
+}
+
+/** icacls `/save` of the same path. `/L` again, so the readback cannot follow a swapped link. */
+export function saveWindowsDirectoryIcaclsArgs(path: string, saved: string): string[] {
+  return [path, '/L', '/save', saved, '/q'];
+}
+
 /**
  * The private ACL `secure-created` writes, applied with icacls: inheritance
  * removed, then full control (inherited by children) for this user and SYSTEM.
@@ -206,18 +240,24 @@ export function parseWhoamiUserSid(output: string): string | null {
  * for one) would survive. The result is read back and accepted only when it is
  * exactly the private DACL; anything else falls through to the PowerShell
  * repair, which rebuilds the list from nothing.
+ *
+ * Each icacls call is preceded by a fresh lstat. If the directory was replaced
+ * by a symlink, the call is skipped. `/L` closes the remaining window: icacls
+ * would otherwise follow that link into whatever it points at.
  */
 function lockDownFreshWindowsDirectory(path: string): boolean {
   const sid = currentWindowsUserSid();
   const icacls = windowsSystemTool('icacls.exe');
-  if (!sid || !icacls) return false;
-  const run = spawnSync(icacls, [path, '/inheritance:r', '/grant:r', `*${sid}:(OI)(CI)F`, '*S-1-5-18:(OI)(CI)F', '/q'],
+  const identity = readDirectoryIdentity(path);
+  if (!sid || !icacls || !sameDirectoryIdentity(identity, readDirectoryIdentity(path))) return false;
+  const run = spawnSync(icacls, freshWindowsDirectoryIcaclsArgs(path, sid),
     { encoding: 'utf8', windowsHide: true, timeout: 10_000 });
-  if (run.status !== 0) return false;
+  if (run.status !== 0 || !sameDirectoryIdentity(identity, readDirectoryIdentity(path))) return false;
   const scratch = mkdtempSync(join(tmpdir(), 'ashlr-acl-'));
   try {
     const saved = join(scratch, 'acl');
-    const save = spawnSync(icacls, [path, '/save', saved, '/q'], { encoding: 'utf8', windowsHide: true, timeout: 10_000 });
+    if (!sameDirectoryIdentity(identity, readDirectoryIdentity(path))) return false;
+    const save = spawnSync(icacls, saveWindowsDirectoryIcaclsArgs(path, saved), { encoding: 'utf8', windowsHide: true, timeout: 10_000 });
     return save.status === 0 && isExactPrivateDirectorySddl(readFileSync(saved, 'utf16le'), sid);
   } catch {
     return false;

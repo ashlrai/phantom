@@ -14,7 +14,7 @@ import { frameCommsBusRead } from '../core/agents/bus-cli-adapters.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { fsyncDirectory } from '../core/util/durability.js';
 import { writePrivateFileAtomically } from '../core/util/private-file-write.js';
-import { assurePrivateStoragePath } from '../core/util/private-storage.js';
+import { assurePrivateStoragePath, trustAnchorFor } from '../core/util/private-storage.js';
 import { readStableRegularFile } from '../core/util/stable-file-read.js';
 
 interface Dependencies extends ScatterDependencies { output?: (text: string) => void; input?: Readable & { isTTY?: boolean } }
@@ -72,7 +72,7 @@ function safeParent(path: string): BigIntStats {
   if (!stat.isDirectory() || stat.isSymbolicLink() || realpathSync(path) !== path ||
       typeof process.getuid === 'function' && stat.uid !== BigInt(process.getuid()) ||
       process.platform !== 'win32' && (stat.mode & 0o077n) !== 0n ||
-      !assurePrivateStoragePath(path, 'directory', 'inspect-existing', { anchorPath: path }).ok) throw new Error('unsafe parent');
+      !assurePrivateStoragePath(path, 'directory', 'inspect-existing', { anchorPath: trustAnchorFor(path) }).ok) throw new Error('unsafe parent');
   if (process.platform !== 'win32') {
     for (let current = dirname(path); ; current = dirname(current)) {
       const ancestor = lstatSync(current, { bigint: true });

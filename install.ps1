@@ -102,9 +102,45 @@ foreach ($shim in $shims) {
     Stop-Install "$($shim.Path) belongs to another file or link. Move it manually and retry."
   }
 }
-$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+# Write shim bytes with FileMode.CreateNew. CreateNew fails if the name already
+# exists, including when that name is a symlink or junction, so the write cannot
+# follow a link planted between the preflight and the open. An update of a shim
+# this installer already owns is published by replacing the destination with a
+# CreateNew temp file after a fresh check that the destination is still our
+# regular file.
+function Write-ShimFile([string]$Path, [string]$Text) {
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  $bytes = $utf8NoBom.GetBytes($Text)
+  $temp = Join-Path (Split-Path -Parent $Path) ('.' + [IO.Path]::GetFileName($Path) + '.' + [guid]::NewGuid().ToString('n') + '.new')
+  $stream = $null
+  try {
+    $stream = [System.IO.File]::Open($temp, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+    $stream.Write($bytes, 0, $bytes.Length)
+    $stream.Flush()
+    $stream.Dispose()
+    $stream = $null
+    $existing = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if ($null -eq $existing) {
+      [System.IO.File]::Move($temp, $Path)
+      $temp = $null
+      return
+    }
+    $ours = (-not $existing.PSIsContainer) -and (-not ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) -and
+      ([IO.File]::ReadAllText($Path).Contains($Marker))
+    if (-not $ours) {
+      Stop-Install "$Path changed before it could be updated. Move it manually and retry."
+    }
+    [System.IO.File]::Replace($temp, $Path, $null)
+    $temp = $null
+  } finally {
+    if ($null -ne $stream) { $stream.Dispose() }
+    if ($null -ne $temp -and (Test-Path -LiteralPath $temp)) {
+      Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+    }
+  }
+}
 foreach ($shim in $shims) {
-  [IO.File]::WriteAllText($shim.Path, $shim.Text, $utf8NoBom)
+  Write-ShimFile $shim.Path $shim.Text
   Write-Ok "shim written ($($shim.Path) -> $BinSrc)"
 }
 
