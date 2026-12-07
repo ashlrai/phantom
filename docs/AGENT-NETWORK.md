@@ -378,6 +378,13 @@ claimed over it either. The send-store reader reports `replies.sendsSkipped`
 when it skips damaged receipt rows. The trace calls this field `sendsSkipped`.
 Skipped rows leave reply coverage partial. Structural damage leaves the
 per-row count unknown and reports the store as degraded. `map` prints the
+step is not claimed over a partial window. The send-store read behind
+`replies` skips damaged rows and reports their verified count as
+`replies.sendsSkipped` (the trace read names it `sendsSkipped`): a dropped
+`sent` receipt could have answered a request the counts call unanswered,
+so partial coverage is never passed off as complete — a structurally
+damaged store reports `degraded` with no count because per-row coverage is
+unknown. `map` prints the
 topic/channel table, resolves one `--topic` to its channel, and evaluates a
 saved `{conversation, members}` snapshot through the audience gates plus the
 shared send policy. Both are read-only: no socket, no Slack API call, no

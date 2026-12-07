@@ -114,16 +114,23 @@ default reporter's green-module pass lines are expected from checkout jobs
 that never bound a receipt, so they neither verify nor poison a run; any
 other consumable evidence in an unverifiable log keeps the run unknown.
 Unreadable, incomplete, capped, or unverified logs are unknown, never clean.
+Workflow-run and job lists must include a total count matching the number of
+returned entries before the analyzer uses them. A partial list can hide a
+failed check even when the reported total is inside the 100-entry cap.
 A job whose conclusion is not a verdict — `cancelled`, `timed_out`,
 `action_required`, `startup_failure` or `stale` — is incomplete evidence
 even when its log is absent or empty: the run cannot prove the ref's
 checks, so the PR reads `unknown` rather than `fresh` — freshness reason
 `incomplete-check`, distinct from `unreadable-log-or-unverified-checkout` —
-and master's known state drops while the run's verified job logs still
-feed failure parsing. If an incomplete job's log is unavailable, the
+and master's known state drops. Failure parsing uses verified master job
+logs from failed and incomplete jobs. Output from successful or neutral jobs
+does not establish a master failure, while the run's verified job logs still
+feed failure parsing. Job conclusions that are missing, null or unrecognized
+also mark the run incomplete. If an incomplete job's log is unavailable, the
 analyzer retains verified sibling logs. These same conclusions on the
 workflow run itself mark it incomplete even when every listed job reached
-a verdict. Verified master failures still contribute evidence. Master jobs
+a verdict; a run record with a missing, null, empty or unrecognized
+conclusion is likewise incomplete. Verified master failures still contribute evidence. Master jobs
 that conclude `success` can supply pass evidence and are excluded from
 failure parsing because their logs can include failed attempts before the
 final pass. A missing log for a job that reached a verdict still makes the
@@ -168,12 +175,16 @@ on stderr. `<file>` is the report's repo-relative module path under
 ancestor titles plus the case title, not the default reporter's ` > `
 chain, so the group keys on the identity the evidence itself printed.
 Because it names a real test, the usual dependency closure and pass
-evidence apply: a green master module resolves a one-off flake on an
+evidence apply: a green master module without case failures in any verified
+master log for that file resolves a one-off flake on an
 unaffected singleton to `probable-flake`/`rerun-failed`, while a flake
 repeated across distinct unaffected PR heads -- or printed by master itself -- groups
 `shared-baseline` for a stabilization fix. Verdicts naming paths outside
 the suite roots, missing case names and near-miss wording stay unparsed,
 so an unrecognized lane failure still reads unknown rather than guessed.
+When verified master logs include a case failure in the same file, a
+green module summary alone cannot establish a named test pass. Different
+jobs may run different subsets or render the same case title differently.
 TypeScript diagnostics from `tsc`/`tsgo` non-pretty output
 (`src/core/foo.ts(41,9): error TS2322: ...`) group per file under a
 `<file> > (typecheck)` identity: a typecheck or build break prints no vitest
@@ -1394,3 +1405,92 @@ maintenance time, per-repository counts (including `recurringFlakes` detected,
 and queue-blocked reason;
 `phm daemon status --json` exposes it as `ciReruns` (null before the first run).
 Cancellation stops further GitHub calls and records status `aborted`.
+
+Master pass evidence is also withheld when a
+checkout-verified master job fails without a parseable failure identity.
+
+Parsed failures from other master jobs remain available.
+
+A failed workflow also counts as incomplete when its job list
+contains no failed job to account for the workflow verdict.
+
+The analyzer ignores failure-shaped output from successful
+and neutral jobs when determining whether a test failed on master.
+
+Pass evidence comes in two shapes: a
+verbose per-test line (`✓ file > suite > test`) resolves only the named
+test, while the default reporter's green-module line (`✓ file (N tests)`)
+proves the module loaded.
+
+It also proves named tests passed when the
+module has a positive test count and no result qualifiers such as skipped
+or todo cases.
+
+Successful and neutral jobs may print failure
+text from expected failures or recovered attempts, so their text cannot
+establish a master failure or override a recorded master pass.
+
+The branch
+update still requires evidence that the master fix landed.
+
+One unaffected fresh PR is sufficient when verified logs for
+the current master commit record the same failure identity.
+
+A checkout step with an unverifiable ref leaves the run
+unknown even when the job emits no recognizable check results.
+
+Branch updates still require verified
+master pass evidence and merge provenance.
+
+PRs sharing a head SHA are
+listed individually but count as one head for this threshold.
+
+Every explicit checkout receipt in a job log must match the analyzed head,
+including logs with repeated receipts or both explicit formats.
+
+A checkout
+command without its SHA also leaves the job unverifiable.
+
+Every explicit
+checkout SHA and source-binding receipt in a job log must match the
+analyzed head, including when both formats appear.
+
+The PR still
+needs dependency evidence that its changes leave the failing check unaffected.
+
+A partial summary alone leaves the named test
+unknown on master, so it cannot justify a singleton rerun or mark a shared
+failure ready for a branch update.
+
+Because it names a real test, the usual dependency closure and pass
+evidence apply: a qualifying master pass resolves a one-off flake on an
+unaffected singleton to `probable-flake`/`rerun-failed`, while a flake
+repeated across unaffected PRs -- or printed by master itself -- groups
+`shared-baseline` for a stabilization fix.
+
+Every explicit checkout receipt in a job log must identify the analyzed
+head, including logs that contain both a `git log` echo and a source-binding
+receipt.
+
+When a log contains explicit checkout proofs, every source-binding receipt
+and every echoed `git log -1 --format=%H` command must confirm the analyzed
+head.
+
+Runs of workflows that automate releases and operations rather than check the
+ref's code (`release-please`, `release-prep`, `auto-tag`, `release-train`,
+`full-suite-fixforward`, `ecosystem-stats`, `attest-ci-build`,
+`publish-canonical-npm`, `preflight-fixer` and `finalize-github-release`,
+matched by workflow file basename) are not master check evidence.
+
+`publish-canonical-npm` and `attest-ci-build` pin
+`ref: github.sha`, but their verdict is the pipeline's (admission,
+attestation), not a check of the ref's code.
+
+`finalize-github-release` is the
+dispatch-only member: both jobs gate on `refs/heads/master`, so its runs
+reach the head-SHA-plus-branch query only when someone dispatches it on the
+current tip, but its steps print release-finalization evidence no parser
+owns — the release-train KILL stop, the pinned npm-cli integrity check,
+canonical-npm admission resolution, signed draft-asset provenance and the
+protected PATCH — so a failed dispatch could only mark masterKnown false,
+never group.

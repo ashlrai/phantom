@@ -179,9 +179,9 @@ describe('prepareProjectMemory', () => {
   });
 
   it('scrubs secrets from the snapshot', () => {
-    writeProjectMemory(project, 'deploy key: sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ012345\npassword=hunter2hunter2', root);
+    writeProjectMemory(project, 'deploy key: sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123\npassword=hunter2hunter2', root);
     const { block } = prepareProjectMemory(project, { writable: true, root });
-    expect(block).not.toContain('sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ012345');
+    expect(block).not.toContain('sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123');
     expect(block).not.toContain('hunter2hunter2');
     expect(block).toContain('[REDACTED]');
   });

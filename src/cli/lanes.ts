@@ -145,6 +145,12 @@ export interface LanesDeps extends PausePaths {
 }
 
 export async function cmdLanes(args: string[], deps: LanesDeps = {}): Promise<number> {
+  // Honor --help/-h in any position before a verb runs, so `phm lanes pool --help`
+  // prints usage and exits 0 instead of being treated as an unknown flag (exit 2).
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log(USAGE);
+    return 0;
+  }
   const runsDir = deps.runsDir ?? defaultPauseDir();
   if (args.length === 1 && args[0] === '--json') {
     const state = await readFleetRunsDirState({ runsDir });
@@ -164,9 +170,9 @@ export async function cmdLanes(args: string[], deps: LanesDeps = {}): Promise<nu
     else for (const l of lanes) console.log(`${l.lane}: ${l.words}`);
     return 0;
   }
-  if (args.length === 0 || ['--help', '-h'].includes(args[0]!)) {
+  if (args.length === 0) {
     console.log(USAGE);
-    return args.length === 0 ? 2 : 0;
+    return 2;
   }
   if (args[0] === 'held') {
     const flags = args.slice(1);

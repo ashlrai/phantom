@@ -3625,6 +3625,7 @@ describe('wake hint recipient filter', () => {
       .toMatchObject({ status: 'invalid' });
   });
 });
+
 describe('wake hint priority filter', () => {
   it('keeps only hints whose resolved referent carries the band', async () => {
     const options = setup();
