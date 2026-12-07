@@ -34,7 +34,13 @@
  * on-hint solo claim leaves otherwise invisible: it writes no model,
  * no batch/area label and no override pair), a
  * node-runner verdict, merge-queue friction,
- * CI/review verdicts, revert evidence, or a launch row's model. Market
+ * CI/review verdicts, revert evidence, a launch row's model, or a
+ * recorded launch-failure receipt (`launch_fail_reason` — dispatchd's
+ * `launch_failed` rows are written only for a job whose `.dispatched`
+ * marker exists, so the receipt itself proves the claim happened even
+ * when the claim row aged out of the retained window; a `retry`
+ * receipt is transient backoff the job survives, while a `give_up`
+ * one already mints `failure_class`). Market
  * decisions, lane hints, provider-wall/pool receipts and skip/defer/noop
  * verdicts are decision- or detection-time evidence and never count as
  * dispatch on their own. Anything ambiguous lands in 'pending' or
@@ -91,7 +97,15 @@ function hasDispatchEvidence(o: RouterOutcome): boolean {
     // dispatch-side evidence an enqueue or market decision never carries,
     // so a recorded model means the job reached dispatch even when every
     // other stamp is absent.
-    || o.model !== null;
+    || o.model !== null
+    // A launch_failed receipt is post-claim execution evidence: dispatchd
+    // writes it only for a job whose .dispatched marker exists, so it
+    // proves the claim even when the claim row itself aged out. The fold
+    // records the quad only on a bounded `reason`, so the reason field is
+    // the receipt's presence check. Retryable failures stay pending —
+    // the job is still in flight; give_up rows already map to failed
+    // through the failure_class the same row mints.
+    || o.launch_fail_reason !== null;
 }
 
 /** Recorded evidence the dispatched attempt failed to produce mergeable work. */
