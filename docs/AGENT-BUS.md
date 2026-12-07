@@ -111,8 +111,9 @@ on the raw body before projection so a body carrying no discriminator
 never matches and an unrecognized but printable value is an honest empty
 page — `--result <reserved|admitted|complete|failed>` for only the
 `work.result` receipts reporting that outcome — the same
-`WORK_RESULT_OUTCOMES` vocabulary the work feed's `--result` filter
-validates, read through the kind-scoped `busBodyResultOutcome` own-field
+`WORK_RESULT_OUTCOMES` vocabulary the work feed's `--result` filter and
+`comms bus read|watch --result` validate, read through the kind-scoped
+`busBodyResultOutcome` own-field
 match so a `work.release` body's own `released`/`completed` outcome, every
 other body kind and a result carrying no outcome never match — the
 envelope-level audit trail the feed's per-job newest-result `--result`
