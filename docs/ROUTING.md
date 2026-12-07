@@ -4270,6 +4270,24 @@ keeps its own cell with the missing half null. A group's
 held-merge rate pooling an experiment's control and treatment arms
 reads differently than a single-arm cohort — the arm composition
 behind the merge figure, advisory context like every other evidence
+field, never the weight. The same
+evidence block also tallies the fleet's recorded launch-failure
+receipts — `launch_failures_known` counts the known-cohort outcomes
+carrying a `launch_failed` row (the outcome fold keeps the newest
+recognized receipt and a later successful launch does not supersede
+it, so a resolved job still carries the recorded death of an earlier
+attempt — launch churn the held-merge tally otherwise hides),
+`launch_fail_reasons`/`launch_fail_classes`/`launch_fail_actions`
+break the count down by recorded reason, retryability class
+(`retryable`/`permanent`) and retry/give_up action (most jobs first,
+each joining only inside its closed vocabulary — the same tallies
+the unknown cohort's `unknown_launch_fail_*` fields carry), and
+`launch_fail_attempt_known`/`launch_fail_attempt_mean` keep the
+receipt's recorded cumulative failure count under the job+prompt key
+as coverage and mean — the retry-depth figure (null when no receipt
+recorded one, never a zeroed depth) — so a group's merges that each
+burned recorded launch deaths read differently than ones built on
+first-try launches, advisory context like every other evidence
 field, never the weight. The weight
 math
 still moves on

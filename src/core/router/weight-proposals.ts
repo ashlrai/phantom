@@ -224,6 +224,34 @@ export interface RouterWeightEvidence {
   launch_swap_known: number;
   launch_swap_gb_mean: number | null;
   launch_pressured: number;
+  /**
+   * Group outcomes (the known cohort) carrying the fleet's recorded
+   * classified launch-death receipt — dispatchd's `launch_failed`
+   * rows joined as `launch_fail_reason`/`launch_fail_class`/
+   * `launch_fail_action`/`launch_fail_attempt`. The outcome fold keeps
+   * the newest recognized row and a later successful launch does not
+   * supersede it, so a resolved job still carries the recorded death
+   * of an earlier attempt — launch churn the group's held-merge tally
+   * otherwise hides: a cohort whose merges each burned recorded
+   * launch failures reads differently than one built on first-try
+   * launches. `launch_fail_reasons`/`launch_fail_classes`/
+   * `launch_fail_actions` tally the recorded reason, retryability
+   * class and retry/give_up action over the same cohort, most jobs
+   * first — class and action join only inside their closed
+   * vocabularies, matching the unknown cohort's
+   * `unknown_launch_fail_*` tallies. `launch_fail_attempt_known`/
+   * `launch_fail_attempt_mean` keep the receipt's recorded cumulative
+   * failure count under the job+prompt key as coverage and mean —
+   * the retry-depth figure — null when no receipt recorded one,
+   * never a zeroed depth. Advisory context like every other evidence
+   * field, never the weight.
+   */
+  launch_failures_known: number;
+  launch_fail_reasons: { reason: string; jobs: number }[] | null;
+  launch_fail_classes: { class: string; jobs: number }[] | null;
+  launch_fail_actions: { action: string; jobs: number }[] | null;
+  launch_fail_attempt_known: number;
+  launch_fail_attempt_mean: number | null;
   /** Group outcomes with a recorded finish-row `diff_files` count. */
   diff_files_known: number;
   /** Mean recorded diff_files over diff_files_known; null when none recorded. */
@@ -1316,6 +1344,11 @@ interface WeightEvidenceTally {
   launchMemFreeSum: number; launchMemFreeKnown: number;
   launchSwapSum: number; launchSwapKnown: number;
   launchPressured: number;
+  launchFailures: number;
+  launchFailReasons: Map<string, number>;
+  launchFailClasses: Map<string, number>;
+  launchFailActions: Map<string, number>;
+  launchFailAttemptSum: number; launchFailAttemptKnown: number;
   diffFilesSum: number; diffFilesKnown: number;
   diffLinesSum: number; diffLinesKnown: number;
   usageMissingKnown: number;
@@ -1402,6 +1435,8 @@ const freshTally = (): WeightEvidenceTally => ({
   launchCpuPeakSum: 0, launchCpuPeakKnown: 0,
   launchMemFreeSum: 0, launchMemFreeKnown: 0,
   launchSwapSum: 0, launchSwapKnown: 0, launchPressured: 0,
+  launchFailures: 0, launchFailReasons: new Map(), launchFailClasses: new Map(),
+  launchFailActions: new Map(), launchFailAttemptSum: 0, launchFailAttemptKnown: 0,
   diffFilesSum: 0, diffFilesKnown: 0, diffLinesSum: 0, diffLinesKnown: 0, usageMissingKnown: 0,
   laneOverrides: 0, overrideReasons: new Map(),
   marketRejected: 0, rejectedReasons: new Map(),
@@ -1498,6 +1533,12 @@ const MAX_CROSS_REVIEW_VERDICTS = 8;
 const MAX_REVIEW_LOAD_STATES = 8;
 /** Top recorded publish_class words kept in the unknown cohort, most jobs first. */
 const MAX_PUBLISH_CLASSES = 8;
+/** Top recorded launch_failed `reason` labels kept per group, most jobs first. */
+const MAX_LAUNCH_FAIL_REASONS = 8;
+/** Top recorded launch_failed `class` words kept per group, most jobs first. */
+const MAX_LAUNCH_FAIL_CLASSES = 8;
+/** Top recorded launch_failed `action` words kept per group, most jobs first. */
+const MAX_LAUNCH_FAIL_ACTIONS = 8;
 /** Top recorded market chosen/preferred lane labels kept in the unknown cohort, most jobs first. */
 const MAX_UNKNOWN_MARKET_LANES = 8;
 /** Top recorded executor model labels kept per group, most jobs first. */
@@ -1582,6 +1623,12 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   launch_swap_known: t.launchSwapKnown,
   launch_swap_gb_mean: t.launchSwapKnown === 0 ? null : round6(t.launchSwapSum / t.launchSwapKnown),
   launch_pressured: t.launchPressured,
+  launch_failures_known: t.launchFailures,
+  launch_fail_reasons: t.launchFailures === 0 ? null : topJobs(t.launchFailReasons, 'reason', MAX_LAUNCH_FAIL_REASONS),
+  launch_fail_classes: t.launchFailures === 0 ? null : topJobs(t.launchFailClasses, 'class', MAX_LAUNCH_FAIL_CLASSES),
+  launch_fail_actions: t.launchFailures === 0 ? null : topJobs(t.launchFailActions, 'action', MAX_LAUNCH_FAIL_ACTIONS),
+  launch_fail_attempt_known: t.launchFailAttemptKnown,
+  launch_fail_attempt_mean: t.launchFailAttemptKnown === 0 ? null : round6(t.launchFailAttemptSum / t.launchFailAttemptKnown),
   diff_files_known: t.diffFilesKnown,
   diff_files_mean: t.diffFilesKnown === 0 ? null : round6(t.diffFilesSum / t.diffFilesKnown),
   diff_lines_known: t.diffLinesKnown,
@@ -1668,7 +1715,7 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
  * time, merge latency, queue-admission wait, CI wall, publish-station
  * wait, token usage and its recorded breakdown composition, pass^k, dispatch lane
  * overrides, lane-hint blocking codes, market decision fidelity,
- * session-handoff advisories,
+ * session-handoff advisories, classified launch-failure receipts,
  * provider-wall lane holds, slot-throttle detections, node-runner
  * and session-pool execution verdicts, claude-recovery spawn links,
  * merge-queue friction, the recorded repo mix, the recorded executor
@@ -2195,6 +2242,28 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     if (o.launch_swap_gb !== null) { t.launchSwapKnown++; t.launchSwapSum += o.launch_swap_gb; }
     if ((o.launch_mem_free_pct !== null && o.launch_mem_free_pct < MEMORY_GUARD.lowFreePct)
         || (o.launch_swap_gb !== null && o.launch_swap_gb > MEMORY_GUARD.swapBackstopGb)) t.launchPressured++;
+    // The launch_failed receipt is attempt evidence like the pool and
+    // provider-wall joins: the outcome fold keeps the newest recognized
+    // row and a later successful launch does not supersede it, so a
+    // resolved job still carries the recorded death of an earlier
+    // attempt — the launch churn the group's held-merge tally
+    // otherwise hides. Each recorded word tallies once per job;
+    // class, action and attempt join only inside their closed
+    // vocabularies, matching the unknown cohort's tallies, and the
+    // attempt mean reports the receipt's recorded cumulative failure
+    // depth under the job+prompt key. Advisory context, never the
+    // weight.
+    if (o.launch_fail_reason !== null) {
+      t.launchFailures++;
+      t.launchFailReasons.set(o.launch_fail_reason, (t.launchFailReasons.get(o.launch_fail_reason) ?? 0) + 1);
+      if (o.launch_fail_class !== null) {
+        t.launchFailClasses.set(o.launch_fail_class, (t.launchFailClasses.get(o.launch_fail_class) ?? 0) + 1);
+      }
+      if (o.launch_fail_action !== null) {
+        t.launchFailActions.set(o.launch_fail_action, (t.launchFailActions.get(o.launch_fail_action) ?? 0) + 1);
+      }
+      if (o.launch_fail_attempt !== null) { t.launchFailAttemptKnown++; t.launchFailAttemptSum += o.launch_fail_attempt; }
+    }
     if (o.diff_files !== null) { t.diffFilesKnown++; t.diffFilesSum += o.diff_files; }
     if (o.diff_lines !== null) { t.diffLinesKnown++; t.diffLinesSum += o.diff_lines; }
     if (o.usage_missing !== null) t.usageMissingKnown++;
