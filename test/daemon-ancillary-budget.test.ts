@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AshlrConfig } from '../src/core/types.js';
 import { makeFixture, makeCfg, type H1Fixture } from './helpers/h1-fixture.js';
 
-const mocks = vi.hoisted(() => ({ replay: vi.fn(), outcomes: vi.fn(), learning: vi.fn(), credit: vi.fn(), regression: vi.fn(), scorecardSnapshot: vi.fn(() => ({ wrote: false })) }));
+const mocks = vi.hoisted(() => ({ replay: vi.fn(), outcomes: vi.fn(), learning: vi.fn(), credit: vi.fn(), regression: vi.fn(), scorecardSnapshot: vi.fn(() => ({ wrote: false })), proposeSync: vi.fn(async () => ({ state: 'ok', jobs: 0, failed: 0, merged: 0, clusters: 0, proposed: 0, recorded: 0, refused: 0 })) }));
 vi.mock('../src/core/daemon/activation-permit.js', () => ({ consumeDaemonActivationPermit: () => ({ authorized: true, required: false, reason: 'test-authorized' }), isDaemonActivationCapability: () => true }));
 vi.mock('../src/core/fleet/self-heal.js', () => ({ runSelfHealCycle: async () => ({ checked: 0, checkedRepos: [], broken: [], healItems: [] }), queueSelfHealItem: () => true, pruneQueuedSelfHealItems: () => ({ scanned: 0, removed: 0, failed: false }) }));
 vi.mock('../src/core/fleet/counterfactual.js', () => ({ runCounterfactualReplay: mocks.replay }));
@@ -12,6 +12,10 @@ vi.mock('../src/core/fleet/post-merge-credit.js', () => ({ sweepPostMergeCreditR
 // Wholesale mock: the real scorecard module imports hasReleasedPostMergeCredit
 // from the post-merge-credit mock above, which does not provide it.
 vi.mock('../src/core/fleet/scorecard.js', () => ({ snapshotScorecardIfDue: mocks.scorecardSnapshot }));
+// Wholesale mock: the learn-propose off-tick job's real propose ->
+// experiments -> harness-registry import graph and ledger reads are out of
+// scope for this budget suite.
+vi.mock('../src/core/learn/propose-sync.js', () => ({ syncHarnessProposals: mocks.proposeSync }));
 vi.mock('../src/core/fleet/regression-sentinel.js', () => ({ detectRegression: mocks.regression, bisectAndRevert: vi.fn() }));
 vi.mock('../src/core/learn/reflect.js', () => ({ runReflectionCycle: async () => undefined }));
 vi.mock('../src/core/portfolio/backlog.js', () => ({ buildBacklog: async () => ({ generatedAt: new Date().toISOString(), repos: [], items: [] }) }));
