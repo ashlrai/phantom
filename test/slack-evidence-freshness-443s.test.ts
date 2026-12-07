@@ -43,8 +43,15 @@ it.each([
   expect(bundle.freshness).toMatchObject({ maxAgeSeconds: 60, verdict });
   expect(bundle.asOf).toBe(now().toISOString());
   expect(bundle.rows.map((row: { at: string }) => row.at)).toEqual([...times].sort());
-  expect(bundle.rows.map((row: { outcome: string }) => row.outcome)).toEqual([...times].sort().map((at) =>
-    Date.parse(at) <= now().getTime() ? 'answered' : 'unanswered'));
+  // A receive time after asOf cannot be bound. It stays unverified, never unanswered.
+  expect(bundle.rows.map((row: { outcome: string; evidence?: string }) => ({
+    outcome: row.outcome,
+    ...(row.evidence !== undefined ? { evidence: row.evidence } : {}),
+  }))).toEqual([...times].sort().map((at) => (
+    Date.parse(at) <= now().getTime()
+      ? { outcome: 'answered' }
+      : { outcome: 'uncertain', evidence: 'unverified' }
+  )));
   for (const forbidden of ['UFAKE', 'private text', 'fake-digest', 'fake-client', deps.root, ...times.map((_, i) => rid(i))]) {
     expect(output).not.toContain(forbidden);
   }
