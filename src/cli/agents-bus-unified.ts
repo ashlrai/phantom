@@ -13,7 +13,7 @@ import { PROVIDERS, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TI
 import { busWorkFeedExchangeMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch, BUS_WORK_FEED_CONTAINS_MAX, BUS_WORK_FEED_LIMIT_MAX, formatBusWorkFeed, formatBusWorkFeedJob, projectBusWorkFeedView, readBusWorkFeed, sliceBusWorkFeedView } from '../core/agents/bus-work-feed-read.js';
 import { attachBusCliSession, busAgentView, detectBusCli, frameBusChannelList, frameBusChannelRead, frameBusClaims, frameBusDeadLetters, frameBusHops, frameBusIdentities, frameBusInbox, frameBusShow, frameBusStatus, frameBusThread, frameBusWakes, frameBusWorkClaims, frameBusWorkFeed, frameBusWorkJobClaim, frameBusWorkMine, frameBusWorkStatuses, frameCommsBusRead, listBusCliAdapters } from '../core/agents/bus-cli-adapters.js';
 import { BUS_WORK_STATUSES_LIMIT_MAX, listBusWorkStatuses } from '../core/agents/bus-statuses.js';
-import { BUS_WORK_CLAIM_STATES, BUS_WORK_CLAIMS_LIMIT_MAX, listBusWorkClaims } from '../core/agents/bus-work-claims-list.js';
+import { BUS_WORK_CLAIM_STATES, BUS_WORK_CLAIMS_LIMIT_MAX, listBusWorkClaims, type BusWorkClaimMessage } from '../core/agents/bus-work-claims-list.js';
 import { BUS_CLAIMS_LIST_LIMIT_MAX, busClaimExitCode, claimBusWorkJob, claimNextBusWorkJob, executeBusClaimBody, listBusClaims, newBusClaimOpId,
   waitClaimNextBusWorkJob,
   type BusClaimResult, type BusClaimJobRef, type BusWorkJobClaimResult, type BusWorkJobClaimScope,
@@ -77,7 +77,7 @@ ashlr agents bus work status --job <id> --status <${WORK_STATUSES.join('|')}> [-
     [--from <agent>] [--priority P0..P3] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
 ashlr agents bus work feed [--status <${WORK_STATUSES.join('|')}>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--tier <${WORK_TIERS.join('|')}>] [--to <label>] [--with <peer>] [--owner <agent>] [--exclude-owner <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--id <envelope-id>] [--claims] [--open] [--claimable] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_FEED_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus work statuses [--job <id>] [--owner <agent>] [--exclude-owner <agent>] [--status <${WORK_STATUSES.join('|')}>] [--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_STATUSES_LIMIT_MAX}>] [--frame <cli>]
-ashlr agents bus work claims [--state <${BUS_WORK_CLAIM_STATES.join('|')}>] [--id <envelope-id>] [--owner <agent>] [--exclude-owner <agent>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_CLAIMS_LIMIT_MAX}>] [--frame <cli>]
+ashlr agents bus work claims [--state <${BUS_WORK_CLAIM_STATES.join('|')}>] [--id <envelope-id>] [--owner <agent>] [--exclude-owner <agent>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_CLAIMS_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus work claim --job <id> --lease-ms <1..3600000> [--key <claimKey>] [--owner <label>] [--id <opId>] [--frame <cli>]
 ashlr agents bus work claim-next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--tier <fast|mid|work|frontier>] [--announcer <agent>] [--exclude-announcer <agent>] [--with <peer>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--wait-ms <1..300000>] [--frame <cli>]
 ashlr agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--thread <t>] [--no-seats] [--frame <cli>]
@@ -550,14 +550,25 @@ completedAt completion tombstones until the receipt TTL sweeps them, so
 after the coordination mirror is gone. Each row reports a computed
 state — live while the lease holds, completed once settled, expired
 once it lapses unsettled — and absent --state every retained row lists.
+Every row also resolves the live envelope its claim leased — the same
+(id, cursor, receivedAt) receipt triple bus next pinned, over the read's
+one bus scan — so the list answers "what did each claim cover" in the
+same read: a resolved row carries the scrubbed summary, raw to/from
+labels, body kind, any cited job ids and the live feed state of the
+primary citation (msg=<id> <kind> "<summary>" from=<f> to=<t> on the
+human line), a row whose pinned generation expired or was reclaimed
+reports message not-found, and an unreadable store degrades every
+annotation to unavailable rather than failing the journal read.
 --id keeps one envelope id, --owner and --exclude-owner the same
-identity-label resolution claim list applies, --since/--before bound
-receivedAt as the [since, before) window, --contains searches the
-rendered id/owner/state fields under the shared bus rule, and rows sort
-newest receivedAt first. --limit <1..1024> pages the filtered list and
-reports matched/omitted honestly, and --frame prints the same rows as
-one bounded block under BEGIN/END UNTRUSTED AGENT BUS WORK CLAIMS
-markers.
+identity-label resolution claim list applies, --job keeps only rows
+whose leased body cites that job under the shared busBodyJobMatch rule
+(an unresolved message names no provable citation and never matches),
+--since/--before bound receivedAt as the [since, before) window,
+--contains searches the rendered id/owner/state fields plus the resolved
+summary under the shared bus rule, and rows sort newest receivedAt
+first. --limit <1..1024> pages the filtered list and reports
+matched/omitted honestly, and --frame prints the same rows as one
+bounded block under BEGIN/END UNTRUSTED AGENT BUS WORK CLAIMS markers.
 work mine is a read-only per-agent digest — the live
 claims it holds under any of its labels, where a message-id claim also
 names the retained envelope it leases (id, cursor, kind, sender,
@@ -1323,6 +1334,21 @@ function showJobLine(job: BusEnvelopeLookupJob): string {
       `${job.receipt === undefined ? '' : ` receipt=${job.receipt.id}`}`;
   }
   return `  job ${job.jobId} feed=${job.feed}`;
+}
+
+/**
+ * Human suffix naming the live envelope a `work claims` journal row
+ * leased — the same `msg=<id> <kind> "<summary>" from=<f> to=<t>` shape
+ * `work mine`'s claims section prints, plus the live feed marker when the
+ * body cites a job; `not-found`/`unavailable` name the honest miss.
+ */
+function workClaimMessageSuffix(message: BusWorkClaimMessage): string {
+  if (message.status === 'resolved') {
+    const kind = message.bodyKind === null ? '' : ` ${message.bodyKind}`;
+    const job = message.job === undefined ? '' : ` ${busInboxJobMarker(message.job)}`;
+    return ` msg=${message.id}${kind} "${message.summary}" from=${message.from} to=${message.to}${job}`;
+  }
+  return ` msg=${message.id} ${message.status}`;
 }
 
 /**
@@ -2331,10 +2357,10 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       const frame = one('--frame');
       if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
       const result = listBusWorkClaims({ root: options.root, state, id: one('--id'), owner: one('--owner'),
-        excludeOwner: one('--exclude-owner'), since: sinceArg(), before: beforeArg(),
+        excludeOwner: one('--exclude-owner'), job: one('--job'), since: sinceArg(), before: beforeArg(),
         contains: one('--contains'), ...(limit === undefined ? {} : { limit }) });
       if (result.status === 'invalid') {
-        out(json ? JSON.stringify(result) : `invalid: --id must be a printable routing label of 1-128 characters; --owner and --exclude-owner must be printable labels; --state must be a claim state; --contains must be non-empty text of at most 512 characters; --since and --before must resolve to non-negative epoch-ms cutoffs; --limit must be an integer from 1 to ${BUS_WORK_CLAIMS_LIMIT_MAX}`);
+        out(json ? JSON.stringify(result) : `invalid: --id and --job must be printable routing labels of 1-128 characters; --owner and --exclude-owner must be printable labels; --state must be a claim state; --contains must be non-empty text of at most 512 characters; --since and --before must resolve to non-negative epoch-ms cutoffs; --limit must be an integer from 1 to ${BUS_WORK_CLAIMS_LIMIT_MAX}`);
         return 2;
       }
       if (result.status !== 'ok') {
@@ -2346,12 +2372,14 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       const excludeNote = result.excludeOwner === undefined ? '' :
         ` excludeOwner=${result.excludeOwner.ref} identity=${result.excludeOwner.identity ?? 'label'} registry=${result.excludeOwner.registry}`;
       const pageNote = result.matched === undefined ? '' : ` matched=${result.matched} omitted=${result.omitted ?? 0}`;
+      const skippedNote = result.messageSkipped === undefined ? '' : ` msg-skipped=${result.messageSkipped}`;
       const lines = [
         ...result.claims.map(row =>
           `${row.id} owner=${row.owner} state=${row.state} cursor=${row.cursor}` +
           ` received=${new Date(row.receivedAt).toISOString()} leaseUntil=${new Date(row.leaseUntil).toISOString()}` +
-          `${row.completedAt === null ? '' : ` completed=${new Date(row.completedAt).toISOString()}`}`),
-        `claims=${result.claims.length} source=${result.source}${ownerNote}${excludeNote}${pageNote} as-of=${result.asOf}`,
+          `${row.completedAt === null ? '' : ` completed=${new Date(row.completedAt).toISOString()}`}` +
+          workClaimMessageSuffix(row.message)),
+        `claims=${result.claims.length} source=${result.source}${ownerNote}${excludeNote}${pageNote}${skippedNote} as-of=${result.asOf}`,
       ];
       const framed = frame === undefined ? undefined : frameBusWorkClaims(frame as BusCli, lines);
       out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed }) : framed ?? lines.join('\n'));

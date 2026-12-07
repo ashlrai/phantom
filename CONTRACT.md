@@ -4620,7 +4620,7 @@ summary — exit 0 ok, 2 invalid, 1 unavailable; `--frame` renders the same
 lines as one bounded block under BEGIN/END UNTRUSTED AGENT BUS WORK
 STATUSES markers, carried as `framed` beside the JSON result.
 `listBusWorkClaims(BusWorkClaimsListOptions)` (`root?`, `now?`, `state?`,
-`id?`, `owner?`, `excludeOwner?`, `since?`, `before?`, `contains?`,
+`id?`, `owner?`, `excludeOwner?`, `job?`, `since?`, `before?`, `contains?`,
 `limit?`) is the read-side companion over the `bus-work-claims` journal —
 the durable per-envelope table `mutateBusWorkClaim` writes one row per
 claimed bus receipt into (`BusWorkClaimView` `{id, cursor, receivedAt,
@@ -4632,13 +4632,35 @@ the moment release or complete runs, so "did I finish what I claimed"
 answers only here. Each row also reports a computed `state`
 (`BusWorkClaimState`) against the read clock: `live` while its lease
 holds, `completed` once a `completedAt` tombstone settles it whatever the
-lease clock says, `expired` when the lease lapsed unsettled. It returns
+lease clock says, `expired` when the lease lapsed unsettled. Every row
+also carries `message` (`BusWorkClaimMessage`): the live envelope its
+claim leased, resolved over the read's one tolerant bus scan by the
+row's own `(cursor, receivedAt)` receipt pin — the same resolution
+`agents bus show` performs per id — so the list answers what each claim
+covered in the same read. A `resolved` message carries the receipt
+cursor and times, priority, raw `to`/`from` labels (`fromAgent` the
+resolved handle or null), the body's own kind discriminator, the
+scrubbed one-line summary, every job id the body cites under the shared
+`busBodyJobMatch` rule (`jobIds`), and `job` — the live work-feed state
+of the primary citation, reporting the feed's own refusal/unavailable
+state when the projection cannot answer. A row whose pinned generation
+expired or was reclaimed by a newer same-id receipt reports
+`not-found` — the claim does not cover the replacement — and an
+unreadable bus store degrades every annotation to `unavailable` rather
+than failing the journal read; the result's `messageSkipped` then
+reports the damaged-row count a readable scan skipped while resolving
+(absent when the store was unreadable or no rows needed resolution —
+coverage unknown, never a verified zero). It returns
 the rows sorted newest `receivedAt` first — the claimed envelope's
 arrival, id then cursor breaking ties — with `source` of `missing`
 (verified empty), `available` or `unavailable` (claims unknown, not
-absent), plus `asOf`. A malformed `id`, `owner`, `excludeOwner`, `state`,
+absent), plus `asOf`. A malformed `id`, `owner`, `excludeOwner`, `job`,
+`state`,
 `contains`, `since`, `before` or `limit` answers `invalid`; a set `id`
-keeps one exact bus envelope id, `state` one `BUS_WORK_CLAIM_STATES`
+keeps one exact bus envelope id, `job` one printable routing label
+matched against the leased body's job citations — a row whose message
+cannot be resolved names no provable citation and never matches —
+`state` one `BUS_WORK_CLAIM_STATES`
 member, `since`/`before` bound `receivedAt` as the same `[since, before)`
 window every bus read's time filters share. A set `owner`/`excludeOwner`
 resolves through the identity registry under the same label rule
@@ -4647,7 +4669,8 @@ of one identity, an unresolvable ref or unreadable registry falling back
 to the exact owner label — and the result's `owner`/`excludeOwner` fields
 (`ref`, resolved `identity` or null, `registry` state) report which mode
 applied. A set `contains` keeps rows whose rendered fields — `id`,
-`owner` and `state` — carry the needle under the shared
+`owner`, `state` and the resolved message's scrubbed `summary` — carry
+the needle under the shared
 `busReadContains`/`busReadContainsMatch` rule, so a match is always
 visible in the row it selects; the fencing token never leaves the module,
 so every searchable field is structured. A set `limit` keeps the first
@@ -4660,9 +4683,13 @@ pair `claim list --limit` and `work statuses --limit` report;
 `BUS_WORK_CLAIM_STATES` exports the state vocabulary and
 `BUS_WORK_CLAIMS_LIMIT_MAX` that bound.
 `phm agents bus work claims [--state] [--id] [--owner] [--exclude-owner]
-[--since] [--before] [--contains] [--limit] [--frame <cli>]` prints it —
+[--job] [--since] [--before] [--contains] [--limit] [--frame <cli>]`
+prints it —
 one line per row (`id owner=… state=… cursor=… received=<iso>
-leaseUntil=<iso> [completed=<iso>]`) plus the `claims=… source=… as-of=…`
+leaseUntil=<iso> [completed=<iso>]` plus the `msg=<id> <kind> "<summary>"
+from=<f> to=<t> [job-marker]` suffix naming the leased envelope, or
+`msg=<id> not-found|unavailable` on an honest miss) plus the
+`claims=… source=… as-of=…`
 summary — exit 0 ok, 2 invalid, 1 unavailable; `--frame` renders the same
 lines as one bounded block under BEGIN/END UNTRUSTED AGENT BUS WORK
 CLAIMS markers, carried as `framed` beside the JSON result.

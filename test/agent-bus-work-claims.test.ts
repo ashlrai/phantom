@@ -200,6 +200,79 @@ describe('listBusWorkClaims', () => {
     expect(listBusWorkClaims({ root, now: NOW, id: 'msg-1' })).toMatchObject({ status: 'unavailable' });
     expect(listBusWorkClaims({ root, now: NOW, owner: 'worker' })).toMatchObject({ status: 'unavailable' });
   });
+
+  it('resolves each row\'s leased envelope into a message annotation', () => {
+    const root = tempDir('bus-claims-');
+    const body = { kind: 'work.post', jobId: 'job-7', title: 'Ship the fix', repo: 'ashlrai/phantom' };
+    const res = appendBusInbox({ id: 'msg-job', from: 'planner', to: 'worker', priority: 'P1', ttl: 3_600_000, body },
+      { root, now: () => NOW - 5_000 });
+    expect(res.status).toBe('posted');
+    now = NOW;
+    acquire(root, 'msg-job', 'worker-a');
+    now = NOW;
+    const listed = listBusWorkClaims({ root, now: NOW });
+    if (listed.status !== 'ok') throw new Error('expected ok');
+    expect(listed.claims).toHaveLength(1);
+    const message = listed.claims[0]!.message;
+    expect(message).toMatchObject({ status: 'resolved', id: 'msg-job',
+      to: 'worker', from: 'planner', bodyKind: 'work.post', jobIds: ['job-7'] });
+    if (message.status !== 'resolved') throw new Error('expected resolved');
+    expect(message.ts).toBe(new Date(NOW - 5_000).toISOString());
+    expect(message.expiresAt).toBe(new Date(NOW - 5_000 + 3_600_000).toISOString());
+    expect(message.summary.length).toBeGreaterThan(0);
+    // The primary citation resolves the live feed state — no work.post feed
+    // row exists here, so the feed reports the job absent under feed:'ok'.
+    expect(message.job).toMatchObject({ jobId: 'job-7' });
+  });
+
+  it('reports not-found when the pinned envelope is no longer live', () => {
+    const root = tempDir('bus-claims-');
+    // A 1s-TTL envelope claimed while live; read after it expired.
+    post(root, 'msg-ttl', NOW - 5_000, 1_000);
+    now = NOW - 4_500;
+    acquire(root, 'msg-ttl', 'worker');
+    now = NOW;
+    const listed = listBusWorkClaims({ root, now: NOW });
+    if (listed.status !== 'ok') throw new Error('expected ok');
+    // The lease clamps to the receipt TTL, so the claim row itself reads expired too.
+    expect(listed.claims[0]).toMatchObject({ id: 'msg-ttl', state: 'expired',
+      message: { status: 'not-found', id: 'msg-ttl' } });
+  });
+
+  it('filters by --job on the leased body\'s citations and --contains on the summary', () => {
+    const root = tempDir('bus-claims-');
+    const jobBody = { kind: 'work.post', jobId: 'job-9', title: 'Deploy the lane' };
+    appendBusInbox({ id: 'msg-job9', from: 'planner', to: 'worker', priority: 'P1', ttl: 3_600_000, body: jobBody },
+      { root, now: () => NOW - 6_000 });
+    post(root, 'msg-plain', NOW - 5_000);
+    now = NOW;
+    acquire(root, 'msg-job9', 'worker-a');
+    acquire(root, 'msg-plain', 'worker-b');
+    now = NOW;
+    const byJob = listBusWorkClaims({ root, now: NOW, job: 'job-9' });
+    if (byJob.status !== 'ok') throw new Error('expected ok');
+    expect(byJob.claims.map(row => row.id)).toEqual(['msg-job9']);
+    expect(listBusWorkClaims({ root, now: NOW, job: 'job-absent' }))
+      .toMatchObject({ status: 'ok', claims: [] });
+    // A summary needle matches the resolved message text, not just row fields.
+    const byText = listBusWorkClaims({ root, now: NOW, contains: 'deploy' });
+    if (byText.status !== 'ok') throw new Error('expected ok');
+    expect(byText.claims.map(row => row.id)).toEqual(['msg-job9']);
+    expect(listBusWorkClaims({ root, now: NOW, job: 'bad job' })).toMatchObject({ status: 'invalid' });
+  });
+
+  it('degrades message annotations to unavailable when the bus store cannot be read', () => {
+    const root = tempDir('bus-claims-');
+    seedClaim(root, 'msg-1', 'worker', { receivedAt: NOW - 5_000 });
+    writeFileSync(join(root, 'bus-inbox', 'messages.json'), 'corrupt', { mode: 0o600 });
+    const listed = listBusWorkClaims({ root, now: NOW });
+    if (listed.status !== 'ok') throw new Error('expected ok');
+    expect(listed.claims[0]).toMatchObject({ id: 'msg-1',
+      message: { status: 'unavailable', id: 'msg-1' } });
+    expect(listed.messageSkipped).toBeUndefined();
+    // The journal rows themselves still list — only the annotation degraded.
+    expect(listed.claims[0]!.state).toBe('live');
+  });
 });
 
 describe('agents bus work claims', () => {

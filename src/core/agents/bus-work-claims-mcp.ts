@@ -16,10 +16,17 @@
  * leases under the exact `<id>:<cursor>:<receivedAt>` receipt coordinates
  * until the receipt TTL sweeps them, narrowed by the same `state`
  * lifecycle filter, `owner`/`excludeOwner` identity-label match, `id`
- * exact-envelope match, `since`/`before` receivedAt window, `contains`
- * row-text search and `limit` honest page the CLI flags apply, with
- * `source` keeping a missing table verified-empty and an unreadable one
- * `unavailable` — never an invented empty list.
+ * exact-envelope match, `job` leased-body citation match,
+ * `since`/`before` receivedAt window, `contains` row-text search and
+ * `limit` honest page the CLI flags apply, with `source` keeping a
+ * missing table verified-empty and an unreadable one `unavailable` —
+ * never an invented empty list. Every row also carries `message`: the
+ * live envelope its claim leased, resolved over the read's one bus scan
+ * — resolved with the scrubbed summary, routing labels, body kind, job
+ * citations and live feed state, `not-found` when the pinned generation
+ * is gone, `unavailable` when the store cannot be read — so "which
+ * envelopes did I claim, and did I finish them" answers what each claim
+ * covered in the same read.
  *
  * Served twice off this one implementation: `fleet_work_claims` on the
  * isolated phantom-fleet server (through the `src/mcp/fleet-work-claims.ts`
@@ -37,11 +44,13 @@
  * against the read clock, `owner`/`excludeOwner` take the claim store's
  * own printable-label bound resolved through the server-side identity
  * registry with exact-label fallback, `id` the printable routing-label
- * bound bus envelope ids share, `since`/`before` the shared bus time
- * grammar (15m, 2h, 1d, epoch ms or ISO) resolved to the epoch-ms
- * `receivedAt` window the CLI applies — `since` inclusive, `before`
- * exclusive — `contains` the shared `BUS_READ_CONTAINS_MAX` needle over
- * the row's rendered id/owner/state text and `limit` an integer page
+ * bound bus envelope ids share, `job` the same printable bound matched
+ * against the leased body's job citations, `since`/`before` the shared
+ * bus time grammar (15m, 2h, 1d, epoch ms or ISO) resolved to the
+ * epoch-ms `receivedAt` window the CLI applies — `since` inclusive,
+ * `before` exclusive — `contains` the shared `BUS_READ_CONTAINS_MAX`
+ * needle over the row's rendered id/owner/state text and resolved
+ * summary and `limit` an integer page
  * bound of 1..BUS_WORK_CLAIMS_LIMIT_MAX — every value is checked before
  * the store is touched, so an MCP client can never disagree with the CLI
  * about what a filter means. Read-only: no caller root, path or cwd is
@@ -65,7 +74,7 @@ const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
 /** The printable routing-label bound bus envelope ids share — 1–128 chars. */
 const ENVELOPE_ID = /^[\x21-\x7e]{1,128}$/;
 
-const WORK_CLAIMS_KEYS = new Set(['state', 'owner', 'excludeOwner', 'id', 'since', 'before', 'contains', 'limit']);
+const WORK_CLAIMS_KEYS = new Set(['state', 'owner', 'excludeOwner', 'id', 'job', 'since', 'before', 'contains', 'limit']);
 
 export interface AgentBusWorkClaimsArgs {
   /** Keep only journal rows in this lifecycle state — live (lease still held), completed (settled with completedAt) or expired (lease lapsed unsettled); absent lists every retained row. */
@@ -76,11 +85,13 @@ export interface AgentBusWorkClaimsArgs {
   excludeOwner?: string;
   /** Keep only the row journaled for this exact bus envelope id. */
   id?: string;
+  /** Keep only rows whose leased envelope cites this job under the shared busBodyJobMatch citation rule — the feed jobId/taskId citation or the job:<id> thread bucket; a row whose message cannot be resolved names no provable citation and never matches. */
+  job?: string;
   /** Keep only rows whose `receivedAt` — the claimed envelope's arrival stamp — is at or after this cutoff: 15m, 2h, 1d, epoch ms or an ISO time, the same grammar `work claims --since` takes. */
   since?: number;
   /** Keep only rows whose `receivedAt` is strictly before this cutoff on the same grammar — the exclusive upper bound composing with `since` into one [since, before) window, the same rule `work claims --before` applies. */
   before?: number;
-  /** Keep only rows whose rendered id, owner or state carries this text — the same case-insensitive substring rule every bus read's `--contains` applies. */
+  /** Keep only rows whose rendered id, owner, state or resolved message summary carries this text — the same case-insensitive substring rule every bus read's `--contains` applies. */
   contains?: string;
   /** Keep only the first rows of the filtered order — newest `receivedAt` first — and report `matched`/`omitted`; the same page bound `work claims --limit` applies. */
   limit?: number;
@@ -121,6 +132,11 @@ export function parseAgentBusWorkClaimsArgs(args: Record<string, unknown>): Agen
   if (id !== undefined) {
     if (typeof id !== 'string' || !ENVELOPE_ID.test(id)) return null;
     parsed.id = id;
+  }
+  const job = args.job;
+  if (job !== undefined) {
+    if (typeof job !== 'string' || !ENVELOPE_ID.test(job)) return null;
+    parsed.job = job;
   }
   const since = args.since;
   if (since !== undefined) {
@@ -186,6 +202,7 @@ export async function readAgentBusWorkClaims(
     ...(args.owner === undefined ? {} : { owner: args.owner }),
     ...(args.excludeOwner === undefined ? {} : { excludeOwner: args.excludeOwner }),
     ...(args.id === undefined ? {} : { id: args.id }),
+    ...(args.job === undefined ? {} : { job: args.job }),
     ...(args.since === undefined ? {} : { since: args.since }),
     ...(args.before === undefined ? {} : { before: args.before }),
     ...(args.contains === undefined ? {} : { contains: args.contains }),

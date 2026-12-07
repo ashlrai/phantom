@@ -541,6 +541,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "append",
     },
     {
+      "name": "ashlr_agent_bus_send",
+      "safety": "append",
+    },
+    {
       "name": "ashlr_agent_bus_work_feed",
       "safety": "read",
     },
@@ -4451,6 +4455,11 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
         },
+        "job": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
         "limit": {
           "description": "<description>",
           "maximum": 1024,
@@ -4769,6 +4778,110 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_work_write",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "from": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "job": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "kind": {
+          "description": "<description>",
+          "enum": [
+            "note",
+            "context",
+          ],
+          "type": "string",
+        },
+        "op": {
+          "description": "<description>",
+          "enum": [
+            "dm",
+            "post",
+            "channel-post",
+            "handoff",
+            "wake",
+          ],
+          "type": "string",
+        },
+        "priority": {
+          "description": "<description>",
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3",
+          ],
+          "type": "string",
+        },
+        "prompt": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "reason": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "refs": {
+          "description": "<description>",
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "replyTo": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "task": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "text": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "to": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "topic": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "ttlMs": {
+          "description": "<description>",
+          "type": "number",
+        },
+        "wake": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+      },
+      "required": [
+        "op",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_send",
   },
   {
     "inputSchema": {

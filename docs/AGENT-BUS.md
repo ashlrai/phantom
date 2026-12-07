@@ -1815,8 +1815,9 @@ passes a degraded source through untouched.
 
 `phm agents bus work claims [--state <live|completed|expired>]
 [--id <envelope-id>] [--owner <agent>] [--exclude-owner <agent>]
-[--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>]
-[--limit <1-1024>] [--frame <cli>]` reads the durable per-envelope
+[--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
+[--contains <text>] [--limit <1-1024>] [--frame <cli>]` reads the durable
+per-envelope
 work-claim journal back — the `bus-work-claims` table `mutateBusWorkClaim`
 writes one row per claimed bus receipt into, holding the receipt's cursor,
 arrival stamp, claim owner, lease deadline and completion stamp. Unlike
@@ -1828,17 +1829,35 @@ TTL sweeps them, so "which envelopes did I claim, and did I finish them"
 stays answerable after the coordination row is gone. Each row reports a
 computed `state` against the read clock — `live` while its lease holds,
 `completed` once a `completedAt` tombstone settles it whatever the lease
-clock says, `expired` when the lease lapsed unsettled. Rows sort newest
-`receivedAt` first — the claimed envelope's arrival — with id then cursor
-breaking ties. `--id` keeps one exact bus envelope id, `--state` one
-lifecycle state, `--since`/`--before` bound `receivedAt` as the same
+clock says, `expired` when the lease lapsed unsettled. Every row also
+resolves the live envelope its claim leased — the same
+`(id, cursor, receivedAt)` receipt triple `bus next` pinned, over the
+read's one tolerant bus scan — so the list answers what each claim
+covered in the same read instead of one `agents bus show` per row: a
+`resolved` message carries the receipt cursor and times, priority, raw
+`to`/`from` labels (`fromAgent` the resolved handle), the body's own kind
+discriminator, the scrubbed one-line summary, every job id the body cites
+under the shared `busBodyJobMatch` rule, and `job` — the live feed state
+of the primary citation. A row whose pinned generation expired or was
+reclaimed reports `message` `not-found` — a same-id receipt that replaced
+it is a different generation the claim does not cover — and an
+unreadable store degrades every annotation to `unavailable` rather than
+failing the journal read, with `messageSkipped` reporting the
+damaged-row count a readable scan skipped while resolving. Rows sort
+newest `receivedAt` first — the claimed envelope's arrival — with id then
+cursor breaking ties. `--id` keeps one exact bus envelope id, `--state`
+one lifecycle state, `--job` keeps only rows whose leased body cites that
+job under the same citation rule every bus read's `--job` applies (a row
+whose message cannot be resolved names no provable citation and never
+matches), `--since`/`--before` bound `receivedAt` as the same
 `[since, before)` window every bus read applies, and
 `--owner`/`--exclude-owner` resolve through the identity registry under
 the same label rule `claim list` and `work statuses` apply — a ref
 matching every label of one identity, an unresolvable ref or unreadable
 registry falling back to the exact owner label, with the resolution
 reported on the summary line. `--contains` searches the rendered row
-fields — envelope id, owner and state — under the shared bus rule, so a
+fields — envelope id, owner, state and the resolved message's summary —
+under the shared bus rule, so a
 match is always visible in the row it selects; the fencing token never
 leaves the module, so every searchable field is structured. `--limit`
 pages the filtered list (1–1024, the journal's own row bound so a page can
@@ -1850,7 +1869,7 @@ bound every other bus `--frame` read applies. `source` stays honest —
 unknown, never an invented empty journal. `fleet_work_claims` (the
 isolated fleet MCP tool) and `ashlr_agent_bus_work_claims` (the native
 `phm mcp` gateway, read) serve the same `listBusWorkClaims` projection
-off one shared parser — `state`/`owner`/`excludeOwner`/`id`/`since`/
+off one shared parser — `state`/`owner`/`excludeOwner`/`id`/`job`/`since`/
 `before`/`contains`/`limit` the same filters under the same validation —
 so an MCP-connected agent audits its own claim history on either surface
 without shelling out to `phm`; it accepts no caller root or path and
