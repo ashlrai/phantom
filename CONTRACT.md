@@ -4787,7 +4787,7 @@ no execution authority; the token returns only to its acquirer.
 `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--no-seats]`. `readBusWorkMine(agent, options?)`
 (`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `includeSeats?`, `coordination?`, `forum?`, `trail?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `now?: () => number` frozen once
 across all reads) returns `BusWorkMineResult`: `{status:'ok', agent,
-asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, claimDrift, jobs, announced, next, handoffs, deadLetters, contextReplies, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, sendGate, seats?, forum?, peers?, peerDispatch?, trail?}` or `{status:'invalid',
+asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, claimDrift, jobs, announced, next, handoffs, deadLetters, contextReplies, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, sendGate, orgOutbox, seats?, forum?, peers?, peerDispatch?, trail?}` or `{status:'invalid',
 reason}` for a
 ref outside the printable-label rule, a `job` outside the same rule
 (`invalid-job`), a `contains` outside the shared bounded free-text
@@ -5439,6 +5439,38 @@ gate's inspection verdict stays distinct rather than collapsing into
 the other's, and a throwing probe reports unknown, never open.
 Fleet-wide context like `channels`, not pending work: every filter
 leaves the section whole.
+`orgOutbox` is the digest's window into the org-plane outbox's pending
+`org.membership` bus deliveries — the ledger entries `readAgentPlane`
+still marks `busDelivered:false`, the same set `previewOrgOutbox` would
+replay and `phm fleet org-sync --apply`, `phm fleet org-board`,
+`agents bus status`'s `orgOutbox` probe and the unified inbox's
+`org-outbox` source itemize, so an agent polling `work mine` sees org
+staffing changes owed to the bus beside its other pending work instead
+of behind a second command. It reads `<runsRoot>/org/agents.json` — the
+same runs root the wakes and sessions sections resolve — through
+`readAgentPlane`'s whole acceptance as `{status:'ok', source, matched,
+events, truncated}` or `{status:'unavailable', reason}`: `source` is
+`missing` on a verified-absent store, `available` on a validated read,
+and an unsafe, oversized, secret-shaped, schema-invalid,
+chart-invalid or non-contiguous-ledger store — or an undelivered edit
+naming no role the apply pass could form an event from — reports
+`unavailable`, never an empty backlog passed off as fact. `events`
+lists one `BusWorkMineOrgOutboxEvent` per distinct `(revision, role)`
+edit pair in ledger replay order — the order `org-sync --apply` posts
+them — capped at `WORK_MINE_ORG_OUTBOX_MAX` with `matched` the true
+filtered total and `truncated` definitive; each row carries the stable
+envelope `id` (`org-<storeId>-<revision>-<roleId>`, the id the apply
+pass dedupes on), `revision`, `roleId`, `tier`, `status`
+(`edit.after?.status ?? 'retired'`), the proposing `actor` and the
+ledger `at`. The events are planning metadata that grant no execution
+authority, so the section takes only the filters that provably apply:
+`job` empties it (an org event carries no job citation), `id` keeps the
+one event whose stable envelope id matches, `contains` matches the
+scrubbed role/tier/status/actor/id text, and `since`/`before` bound the
+ledger `at` on the `[since, before)` window; every other filter leaves
+it whole — an org event is not yet a posted bus envelope, so it carries
+no band, room, sender label, body kind, result or thread the digest
+could prove.
 `seats` is the digest's window into bot-seat handoff work, present only on
 the async `readBusWorkMineWithSeats(agent, options?)` read the CLI serves
 (`src/core/agents/bus-work-mine-seats.ts`) — the synchronous
@@ -5747,8 +5779,10 @@ of `matched`.
 `sessions` keeps only the open checkpoint whose journal job id equals
 it, delegating to the shared list filter, `coordination` reports
 honest empties — a ledger record carries no job citation the digest
-could prove — and `workBoard` reports the same honest empty: a board
-item's projected fields expose no job citation either.
+could prove — `workBoard` reports the same honest empty: a board
+item's projected fields expose no job citation either, and `orgOutbox`
+reports it too — an `org.membership` event carries no job citation the
+projection exposes.
 Every count stays the filtered total — `matched`/`open`/`truncated` all
 measure the filtered sets — and a row whose job relation cannot be
 proven (a scope-key claim, an unreadable feed, an unresolvable message)
@@ -5788,8 +5822,10 @@ missing-evidence and blocked-dependency text — never the envelope id,
 routing labels, owner or receipt citation, which keep their own fields —
 and `coordination` matches the scrubbed ledger message
 bodies, proposal `repo`+`task` text and return receipt bodies — never
-record ids or agent labels.
-`channels` is registry context and `sendGate` the outbound gate
+record ids or agent labels, and `orgOutbox` matches the event's
+scrubbed role, tier, status, actor and envelope-id text — never the
+revision or the ledger `at`. `channels` is registry context and
+`sendGate` the outbound gate
 verdict — neither is pending work — and both stay unfiltered like
 `channels` does under `job`. Every count stays the filtered total, and a
 row whose text cannot be proven never matches.
@@ -5819,7 +5855,8 @@ tasks never match for want of a recorded time, and a thread rollup lists
 only while a surviving delivery remains), `sessions` match the
 journal's latest revision `at`, `coordination` bounds each ledger
 record's own `at`, `workBoard` bounds each request's `receivedAt` on
-the same inclusive `>=` rule, and `seats` stays unfiltered —
+the same inclusive `>=` rule, `orgOutbox` bounds the ledger entry's
+recorded `at` the same way, and `seats` stays unfiltered —
 a pending handoff record's `createdAt` stamps the plan read instant, not
 the held work's age, so no per-record recency exists to filter on.
 `channels` is registry
@@ -5858,7 +5895,8 @@ reaches them like every other section; `sessions` bound the journal's
 latest revision `at` on the same `[since, before)` window,
 `coordination` bounds each ledger record's own `at` the same way,
 `workBoard` bounds each request's `receivedAt` on the same exclusive
-window, while
+window, `orgOutbox` bounds the ledger entry's recorded `at` the same
+way, while
 `channels`, `sendGate` and `seats` carry no
 per-item historical timestamp at all and stay unfiltered. Every count
 stays the filtered total, and an item whose store keeps no timestamp or
@@ -5887,7 +5925,7 @@ the same "unknown stays out" rule the `job` filter applies, and
 inside its bounded scan.
 `jobs`/`announced` (feed jobs carry no wire band in the projection),
 `threads`/`awaiting`/`blocked` (a thread mixes bands), `board` (board
-rows carry no per-item band), `channels`, `sendGate`, `sessions`,
+rows carry no per-item band), `channels`, `sendGate`, `orgOutbox`, `sessions`,
 `coordination`
 and `seats` stay
 unfiltered —
@@ -5922,7 +5960,8 @@ room the agent does not belong to simply has no mail to show), and
 `mailbox` ANDs the `to` prefix into `BusMailbox.pendingFor`'s `match`
 predicate, and `workBoard` keeps requests whose `to` carries the
 `group:<name>:` prefix — a request naming no provable `to` never
-listing. `board`, `channels`, `sendGate`, `sessions`, `coordination`
+listing. `board`, `channels`, `sendGate`, `orgOutbox`, `sessions`,
+`coordination`
 and `seats`
 carry no per-item
 room in
@@ -5965,7 +6004,7 @@ exact-label rule `phm fleet coordination inbox --from` applies, never
 resolved through the bus registry, `workBoard` keeps requests whose
 `from` label the matcher accepts — a request naming no provable `from`
 never listing — while `sessions` checkpoints, `seats`
-handoff records, `channels` and `sendGate`
+handoff records, `orgOutbox` events, `channels` and `sendGate`
 carry no per-record
 sender in their projections and stay unfiltered, like they do under
 `priority`. Every count stays the filtered total, the result echoes
@@ -6030,7 +6069,7 @@ never match under a positive `with` the same way they drop under
 endpoints pair the agent's own labels with the peer's in either
 direction — a request the agent meets only through a third party or
 a room names no agent↔peer pair and never lists. `sessions`, `channels`,
-`sendGate` and `seats` carry no exchange endpoint
+`sendGate`, `orgOutbox` and `seats` carry no exchange endpoint
 pair in their projections and stay unfiltered, like they do under
 `from`; every count stays the filtered total, the result echoes `with`,
 and an invalid peer ref is refused before any store read.
@@ -6066,12 +6105,13 @@ and any other kind is an honest empty match. `workBoard` keeps requests
 whose body the `busBodyKind` rule accepts — the same own-field match
 the board read's own `--body-kind` applies inside its bounded scan —
 while `board`, `channels`, `sendGate`,
-`sessions`, `coordination` and `seats` carry no per-item retained body
+`sessions`, `coordination`, `orgOutbox` and `seats` carry no per-item retained body
 in their
 projections — board
 post bodies are `{threadId, text}` records, session checkpoints keep no
 retained envelope body, coordination ledger records keep no bus-envelope
-body and seat handoff records keep
+body, org.outbox events are not yet posted envelopes and seat handoff
+records keep
 no per-record body — and stay unfiltered, like they do under `priority`.
 Every count stays the filtered total, the result echoes `bodyKind`, and
 a kind nothing on the bus carries is an honest empty match, never an
@@ -6110,12 +6150,13 @@ applies inside its bounded scan (the item's own `result` field stays
 the classifier's verified-proof or blocked-dependency evidence, never
 a wire outcome citation), and `board`, `channels`, `sendGate`,
 `sessions`,
-`coordination` and
+`coordination`, `orgOutbox` and
 `seats`
 carry no per-item result evidence the digest can prove — board post
 bodies are `{threadId, text}` records, session checkpoints keep no
 retained envelope body, coordination ledger records keep no
-`work.result` citation and seat handoff records keep no
+`work.result` citation, org.outbox events are not yet posted envelopes
+and seat handoff records keep no
 per-record body — and stay unfiltered, like they do under `priority`.
 Every count stays the filtered total, the result echoes `result`, and an
 outcome nothing on the bus reports is an honest empty match, never an
@@ -6151,7 +6192,7 @@ receipts are strict `work.post`/`work.status`/`work.result` bodies that
 carry no `thread` field — `board` post bodies are `{threadId, text}`
 records whose `threadId` is the shared board's own thread namespace,
 never a bus thread label — `workBoard` items expose no thread label in
-the board projection — and `channels`/`sendGate`/`sessions`/`coordination`/`seats`
+the board projection — and `channels`/`sendGate`/`sessions`/`coordination`/`seats`/`orgOutbox`
 carry no per-item
 thread either, so those sections stay unfiltered, like they do under
 `priority`. Every count stays the filtered total, the result echoes

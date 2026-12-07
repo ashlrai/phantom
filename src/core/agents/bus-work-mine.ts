@@ -61,7 +61,7 @@
  * never creates its state directory or lock file.
  */
 import { coordinationRowBlocks, listCoordination } from './claim-store.js';
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync } from 'node:fs';
 import { hostname, homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { busClaimJobRef, listBusClaims, type BusClaimsListClaim, type BusClaimsOwnerMatch } from './bus-claims.js';
@@ -104,6 +104,8 @@ import { listWorkBoard, WORK_BOARD_MAX_LIMIT, type WorkBoardItem, type WorkBoard
 import type { WorkItemState } from '../comms/work-item-state.js';
 import type { SeatOptions, SeatState } from '../bots/seats.js';
 import { probeLocalWriteGate, type LocalWriteGateProbe } from './send-gate.js';
+import { orgPlanePaths, orgRunsRoot, readAgentPlane, undeliveredLedgerEntries } from '../org/agent-plane-reader.js';
+import type { OrgPlane } from '../org/agent-plane-schema.js';
 
 /** Overrides for the shared task board (`phm bus board pending`) the board
  * section reads; production derives the same paths the board CLI uses. */
@@ -1415,6 +1417,56 @@ export type BusWorkMineChannels =
  */
 export type BusWorkMineSendGate = LocalWriteGateProbe;
 
+/** One org.membership bus event the org-plane ledger recorded but `phm fleet org-sync --apply` has not yet confirmed posted — the same stable envelope id the apply pass would post and dedupe on. */
+export interface BusWorkMineOrgOutboxEvent {
+  /** Stable bus envelope id (`org-<storeId>-<revision>-<roleId>`) the apply pass dedupes on. */
+  id: string;
+  /** Ledger revision the event belongs to (contiguous, 1-based). */
+  revision: number;
+  /** Org role id the membership event covers. */
+  roleId: string;
+  /** The role's bus-facing tier (`LEADER`/`ORCHESTRATOR`/`WORKER_SESSION`). */
+  tier: string;
+  /** The role status the event would post — `edit.after?.status ?? 'retired'`, the same rule the apply pass's `envelopes` applies. */
+  status: string;
+  /** The proposing actor recorded on the ledger entry. */
+  actor: string;
+  /** ISO time the ledger entry was applied — the timestamp `since`/`before` bound. */
+  at: string;
+}
+
+/**
+ * The org-plane outbox's pending deliveries — the `org.membership` bus
+ * events `readAgentPlane`'s ledger still marks `busDelivered:false`, the
+ * same set `previewOrgOutbox` would replay and the unified inbox's
+ * `org-outbox` source itemizes, folded into the digest so an agent
+ * polling `work mine` sees org staffing changes owed to the bus beside
+ * its other pending work instead of behind `phm fleet org-board` or the
+ * inbox. `source` follows the store read: `missing` is a verified-absent
+ * `org/agents.json`, `available` lists real undelivered events in ledger
+ * replay order (the order `org-sync --apply` posts them); an absent-
+ * looking but unsafe, oversized, secret-shaped, schema-invalid,
+ * chart-invalid, non-contiguous-ledger or otherwise refused store — and
+ * an undelivered edit that names no role the apply pass could form an
+ * event from — reports `unavailable`, never an empty backlog passed off
+ * as fact. `matched` is the filtered total of pending events; `events`
+ * shows the first `WORK_MINE_ORG_OUTBOX_MAX` in replay order and
+ * `truncated` is definitive. `options.job` empties the section — an
+ * org.membership event carries no job citation the digest could prove;
+ * `id` keeps only the event whose stable envelope id matches, `contains`
+ * matches the event's scrubbed role/tier/status/actor/id text, and
+ * `since`/`before` bound the ledger entry's `at` on the same
+ * `[since, before)` window every bus read applies; every other filter
+ * leaves the section whole, the same "unknown stays unfiltered" rule
+ * `channels`/`sendGate` follow — an org event is not yet a posted bus
+ * envelope, so it carries no band, room, sender label, body kind,
+ * result or thread the digest could prove.
+ */
+export type BusWorkMineOrgOutbox =
+  | { status: 'ok'; source: 'missing' | 'available';
+      matched: number; events: BusWorkMineOrgOutboxEvent[]; truncated: boolean }
+  | { status: 'unavailable'; reason: string };
+
 /** One open session-handoff checkpoint — a job whose latest checkpoint still awaits resume or failover. */
 export interface BusWorkMineSession {
   /** Job id the journal belongs to — the `phm checkpoint handoff show|resume --job` argument. */
@@ -1698,6 +1750,11 @@ export type BusWorkMineResult =
        * present on every read (sync or async) since both gate probes are
        * synchronous; every filter leaves it whole. */
       sendGate: BusWorkMineSendGate;
+      /** Org-plane outbox pending deliveries — fleet-wide context like
+       * `channels`, present on every read (sync or async) since the
+       * `readAgentPlane` replay is synchronous; `job`/`id`/`contains`/
+       * `since`/`before` narrow it, every other filter leaves it whole. */
+      orgOutbox: BusWorkMineOrgOutbox;
       /** Seat handoff digest — present only on the async
        * `readBusWorkMineWithSeats` read the CLI serves; the synchronous
        * `readBusWorkMine` leaves it absent rather than reporting a section
@@ -1735,6 +1792,8 @@ const WORK_MINE_MAILBOX_MAX = 20;
 const WORK_MINE_SESSIONS_MAX = 20;
 /** Pending coordination-ledger records a digest shows per class, newest first; each class's `matched` keeps the true total. */
 const WORK_MINE_COORDINATION_MAX = 20;
+/** Undelivered org.membership bus events a digest shows, ledger replay order; `matched` keeps the true total. */
+const WORK_MINE_ORG_OUTBOX_MAX = 20;
 /** Involving work-board requests a digest shows, newest received first; `matched` keeps the true total inside the bounded board read. */
 const WORK_MINE_WORK_BOARD_MAX = 20;
 /** Claimable envelopes, handoffs and dead-letter reports a digest shows in claim order; `matched` keeps the true total. */
@@ -3565,6 +3624,14 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
   // the digest's `root` override). Not pending work, so every filter
   // leaves it whole, the same rule `channels` follows.
   const sendGate = sendGateSection();
+  // The org-plane outbox is fleet-wide pending context like the sessions
+  // section — org.membership deliveries any agent's `org-sync --apply`
+  // pass could post — read under the same `runsRoot` the wakes and
+  // sessions sections resolve (`options.runsRoot`, else `orgRunsRoot()`'s
+  // ASHLR_RUNS_DIR/~/.ashlr-runs), so the digest, `agents bus status`'s
+  // orgOutbox probe and the unified inbox's org-outbox source read the
+  // same store.
+  const orgOutbox = orgOutboxSection(options, contains, sinceMs, beforeMs);
 
   return { status: 'ok', agent: who, asOf,
     ...(options.job === undefined ? {} : { job: options.job }),
@@ -3584,7 +3651,7 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
     ...(options.with === undefined ? {} : { with: options.with }),
     claims, claimDrift, jobs, announced, next, handoffs, deadLetters, contextReplies,
     threads, awaiting, blocked, wakes, inbox, mailbox, board,
-    workBoard, sessions, coordination, channels, sendGate };
+    workBoard, sessions, coordination, channels, sendGate, orgOutbox };
 }
 
 /**
@@ -3616,6 +3683,86 @@ function sendGateSection(): BusWorkMineSendGate {
       kill: { state: 'unknown', reason: 'uninspectable' },
       pause: { state: 'unknown', since: null, reason: 'could not be checked' } };
   }
+}
+
+/** The `--contains` haystack for one org-outbox event: its scrubbed
+ * descriptive fields — role id, tier, status, actor and the stable event
+ * id — joined and normalized like every other bus `--contains` haystack.
+ * The revision and `at` are identifiers/timestamps, never search text. */
+function orgOutboxSearchText(event: BusWorkMineOrgOutboxEvent): string {
+  return scrubSecrets([event.roleId, event.tier, event.status, event.actor, event.id].join(' '))
+    .toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * The `orgOutbox` digest section: the org-plane outbox's pending
+ * `org.membership` bus deliveries through the same `readAgentPlane` +
+ * `undeliveredLedgerEntries` replay `previewOrgOutbox`, `phm fleet
+ * org-sync`/`org-board` and the unified inbox's `org-outbox` source run —
+ * the ledger entries still marked `busDelivered:false`, one event per
+ * distinct `(revision, role)` edit pair in ledger replay order, the order
+ * the apply pass posts them. Existence is probed first, the same
+ * convention `agents bus status`'s `orgOutbox` probe applies, so a
+ * never-written `org/agents.json` reports `missing` rather than
+ * `unavailable`; `readAgentPlane`'s whole acceptance — safe file, stable
+ * bounded read, secret-shape gate, schema, chart and ledger-contiguity
+ * validation — then decides `available` vs `unavailable`, so the digest
+ * and the apply pass can never disagree about whether the store is
+ * trustworthy. An undelivered edit naming no role is one the apply
+ * pass's `envelopes` cannot form — it would crash the replay — so the
+ * section reports `unavailable` rather than listing a partial backlog
+ * the real pass refuses, the same honesty the unified inbox's
+ * `org-outbox` source keeps. Fleet-wide context like `channels`: the
+ * events are planning metadata that grant no execution authority, so the
+ * section takes only the filters that provably apply — `job` empties it
+ * (an org event carries no job citation), `id` keeps the one event whose
+ * stable envelope id matches, `contains` matches the scrubbed
+ * role/tier/status/actor/id text, and `since`/`before` bound the ledger
+ * entry's `at` on the `[since, before)` window; every other filter
+ * leaves it whole.
+ */
+function orgOutboxSection(options: BusWorkMineOptions, contains: string | undefined,
+  sinceMs: number | undefined, beforeMs: number | undefined): BusWorkMineOrgOutbox {
+  const unavailable: BusWorkMineOrgOutbox = { status: 'unavailable', reason: 'org-store-unreadable' };
+  const orgRoot = options.runsRoot ?? orgRunsRoot();
+  try { lstatSync(orgPlanePaths(orgRoot).file); }
+  catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+      ? { status: 'ok', source: 'missing', matched: 0, events: [], truncated: false }
+      : unavailable;
+  }
+  let plane: OrgPlane;
+  try { plane = readAgentPlane(orgRoot); }
+  catch { return unavailable; }
+  const events: BusWorkMineOrgOutboxEvent[] = [];
+  const seen = new Set<string>();
+  for (const entry of undeliveredLedgerEntries(plane)) {
+    for (const edit of entry.edits) {
+      const role = edit.after ?? edit.before;
+      if (role === null) return unavailable;
+      const id = `org-${plane.storeId}-${entry.revision}-${role.id}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      events.push({ id, revision: entry.revision, roleId: role.id, tier: role.tier,
+        status: edit.after?.status ?? 'retired', actor: entry.proposal.actor, at: entry.at });
+    }
+  }
+  const filtered = events.filter(event => {
+    // An org.membership event carries no job citation the digest could
+    // prove, so a `--job` read empties the section rather than listing
+    // deliveries unrelated to the named job — the same rule the
+    // coordination section's job-less records follow.
+    if (options.job !== undefined) return false;
+    if (options.id !== undefined && event.id !== options.id) return false;
+    const at = Date.parse(event.at);
+    if (sinceMs !== undefined && at < sinceMs) return false;
+    if (beforeMs !== undefined && at >= beforeMs) return false;
+    if (contains !== undefined && !orgOutboxSearchText(event).includes(contains)) return false;
+    return true;
+  });
+  return { status: 'ok', source: 'available', matched: filtered.length,
+    events: filtered.slice(0, WORK_MINE_ORG_OUTBOX_MAX),
+    truncated: filtered.length > WORK_MINE_ORG_OUTBOX_MAX };
 }
 
 /** The resume bound `planSessionResume` enforces — a checkpoint older than 24h refuses resume. */
@@ -4430,6 +4577,18 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     `pause=${sendGate.pause.state}` +
     `${sendGate.pause.reason === null ? '' : `:${sendGate.pause.reason}`}` +
     `${sendGate.pause.since === null ? '' : ` since=${sendGate.pause.since}`}`);
+
+  const orgOutbox = result.orgOutbox;
+  if (orgOutbox.status !== 'ok') {
+    lines.push(`org-outbox=unknown ${orgOutbox.status}`);
+  } else {
+    lines.push(`org-outbox=${orgOutbox.matched} shown=${orgOutbox.events.length}` +
+      `${orgOutbox.truncated ? '+truncated' : ''} source=${orgOutbox.source}`);
+    for (const event of orgOutbox.events) {
+      lines.push(`  [org-membership id=${event.id} rev=${event.revision} role=${event.roleId} ` +
+        `${event.tier} ${event.status} actor=${event.actor}] at=${event.at}`);
+    }
+  }
 
   const seats = result.seats;
   if (seats !== undefined) {
