@@ -2757,6 +2757,39 @@ whole retained window, not just the `--limit` page, renders one
 `kind=`/`label=` text line per cell before the outcome rows, and
 stays empty when no retained outcome carried a recorded usage
 provenance label.
+The report's `empty_verdicts` block is the same rollup for the
+fleet's recorded finish productivity verdict:
+`foldEmptyVerdicts`
+(`src/core/router/empty-verdict-outcomes.ts`) tallies every
+retained-window outcome per recorded `empty` — the finish row's
+boolean (`true` when the finished worktree held no publishable
+diff, `false` when it held one; dispatchd's job_diff_metrics
+writes it on finish metric rows and the outcome fold keeps the
+newest explicit boolean) — reporting jobs, resolved, held and
+reverted merges, the held-merge rate, CI first-pass rate, mean
+`cost_usd`, mean `wall_s` and the recorded diff-size means
+(`diff_files`/`diff_lines`, each over its own known subset),
+each figure over its own stated denominator. Until now the
+verdict reached only the per-job `empty=` label, every
+per-group tally's `empty_known`/`empty_rate` figure — each
+cell answers "of THIS group's jobs, how many finished empty"
+inside its own cohort — the `empty_classes`/`empty_tags` cause
+folds, which split only the empty side by recorded cause, and
+`phm fleet empties`, which groups the same empty side for a
+bounded window: the cohort-level question the verdict exists
+for — of the jobs whose finish recorded a diff versus those
+whose finish recorded none, what did each cohort realize — had
+no aggregate answer. Merge and outcome evidence lands
+independently of the finish verdict, so a cell's `merge_rate`
+is the recorded cohort's realized yield, correlation never a
+causal claim; an outcome whose finish rows never recorded
+`empty` joins no cell — missing evidence is not a third
+verdict. Cells sort by jobs descending then verdict and cap at
+`EMPTY_VERDICT_OUTCOMES_MAX_CELLS` (8); the block covers the
+whole retained window, not just the `--limit` page, renders
+one `empty_verdict=` text line per cell before the outcome
+rows, and stays empty when no retained outcome recorded the
+finish verdict.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
