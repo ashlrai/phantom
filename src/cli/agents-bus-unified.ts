@@ -21,7 +21,7 @@ import { BUS_CLAIMS_LIST_LIMIT_MAX, busClaimExitCode, claimBusWorkJob, claimNext
 import { COORDINATION_ORIGINS, type CoordinationOrigin } from '../core/agents/claim-store.js';
 import { formatBusWorkMine } from '../core/agents/bus-work-mine.js';
 import { readBusWorkMineWithSeats } from '../core/agents/bus-work-mine-seats.js';
-import { readUnifiedBusStatus } from '../core/agents/bus-status.js';
+import { readUnifiedBusStatusWithChannelHealth } from '../core/agents/bus-status-channels.js';
 import { BUS_DEAD_LETTER_REASONS, type BusDeadLetterReason } from '../core/agents/bus-dead-letter.js';
 import { readBusDeadLetters } from '../core/agents/bus-dead-letters.js';
 import { readAgentBusThread } from '../core/agents/bus-thread.js';
@@ -1083,8 +1083,11 @@ dead-letter sink's retained delivery-failure reports, the context-reply
 spool's pending republish backlog, the
 legacy mailbox, the shared task board with its fleet queue, the claim-drift
 verdict comparing the claim journal with the coordination table, the
-advisory fleet coordination ledger's pending surface, and the
-outbound send gate every write verb passes through — its sendGate section
+advisory fleet coordination ledger's pending surface, the owner-channel
+bridge health verdicts (channelHealth — the same slack/iMessage
+LIVE/DEGRADED/BLOCKED/UNKNOWN read phm fleet channel-health serves, so a
+permanently unregistered bus adapter never reads as a dead transport),
+and the outbound send gate every write verb passes through — its sendGate section
 reports open, blocked or unknown plus the kill-switch and comms-pause
 verdicts separately, so an agent learns sends are gated before a write
 refuses; a section that cannot be read reports unavailable or unknown,
@@ -1481,7 +1484,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       noExtra(1);
       const frame = one('--frame');
       if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
-      const result = readUnifiedBusStatus(options);
+      const result = await readUnifiedBusStatusWithChannelHealth(options);
       const unknown = 'unknown';
       const statusLines = [
         `store ${result.store.source} retained=${result.store.retainedCount ?? unknown}/${result.store.maxMessages} ` +
@@ -1561,6 +1564,12 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           `${result.busMirror.windowed === null ? '' : ` windowed=${result.busMirror.windowed}`}`,
         `channels ${result.channels.adapters === null ? 'unavailable' : result.channels.adapters.map(a =>
           `${a.id}=${a.adapterRegistered ? (a.healthy === 'unknown' ? 'unknown' : a.healthy ? 'ok' : 'down') : 'no-adapter'}`).join(' ')}`,
+        // The async read always sets channelHealth; the guard keeps a
+        // hand-built probe result from printing an invented verdict.
+        ...(result.channelHealth === undefined ? [] : [
+          `channelHealth ${result.channelHealth.channels === null ? 'unavailable' :
+            result.channelHealth.channels.map(c => `${c.channel}=${c.state}`).join(' ')}`,
+        ]),
         `sendGate ${result.sendGate.state} kill=${result.sendGate.kill.state}:${result.sendGate.kill.reason} ` +
           `pause=${result.sendGate.pause.state}` +
           `${result.sendGate.pause.reason === null ? '' : `:${result.sendGate.pause.reason}`}` +
