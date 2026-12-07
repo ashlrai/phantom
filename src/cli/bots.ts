@@ -8,7 +8,7 @@ const VALUE_FLAGS = ['--seat', '--id', '--outcome', '--profile', '--needs', '--m
 // value flag, the rest join it only for this verb so no other verb accepts them.
 const HANDOFFS_VALUE_FLAGS = [...VALUE_FLAGS, '--state', '--contains', '--job'];
 const BASE_FLAGS = ['--json', '--dry-run', '--apply'];
-const HANDOFFS_FLAGS = [...BASE_FLAGS, '--pending'];
+const HANDOFFS_FLAGS = [...BASE_FLAGS, '--pending', '--eligible', '--ineligible'];
 // `message` alone takes the shared v2 note fields; the wider set keeps -h
 // detection honest for them without letting the other verbs accept them.
 const MESSAGE_VALUE_FLAGS = [...VALUE_FLAGS, '--kind', '--thread', '--ref', '--reply-to'];
@@ -46,7 +46,7 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
   try {
     const [verb, ...args] = argv;
     if (!verb || ['help', '--help', '-h'].includes(verb) || wantsHelp(args)) {
-      out('phm bots list|seats|handoffs [--seat <id>] [--state <active|draining|idle>] [--pending] [--job <id>] [--contains <text>] [--apply]|handoff --seat <id> [--apply]|show <id>|explain <id>|create --dry-run --id <id> --outcome <text> --profile <id>|message --from <seat> --to <seat|owner> --text <text> [--kind note|context] [--thread <t>] [--ref <r>]... [--reply-to <id>] [--json] [--frame <cli>]'); return 0;
+      out('phm bots list|seats|handoffs [--seat <id>] [--state <active|draining|idle>] [--eligible|--ineligible] [--pending] [--job <id>] [--contains <text>] [--apply]|handoff --seat <id> [--apply]|show <id>|explain <id>|create --dry-run --id <id> --outcome <text> --profile <id>|message --from <seat> --to <seat|owner> --text <text> [--kind note|context] [--thread <t>] [--ref <r>]... [--reply-to <id>] [--json] [--frame <cli>]'); return 0;
     }
     const name = ['show', 'explain'].includes(verb) ? args.shift()! : '';
     // --ref is the one repeatable message flag: collect every occurrence
@@ -82,7 +82,7 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
       framed = cli === undefined ? undefined : frameBotSeats(cli, view);
     } else if (verb === 'handoffs') {
       const filtered = opts['--seat'] !== undefined || opts['--state'] !== undefined ||
-        opts['--pending'] !== undefined || opts['--job'] !== undefined || opts['--contains'] !== undefined;
+        opts['--pending'] !== undefined || opts['--eligible'] !== undefined || opts['--ineligible'] !== undefined || opts['--job'] !== undefined || opts['--contains'] !== undefined;
       if (opts['--apply']) {
         // A filtered apply would silently skip seats the filter hid — refuse
         // instead of draining a subset the caller may not have meant.
@@ -91,12 +91,20 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
         result = applied;
         framed = cli === undefined ? undefined : frameSeatHandoffsApply(cli, applied);
       } else {
+        if (opts['--eligible'] !== undefined && opts['--ineligible'] !== undefined) {
+          throw new Error('--eligible and --ineligible are contradictory.');
+        }
+        if (opts['--contains'] !== undefined && opts['--contains'].length > 512) {
+          throw new Error('Invalid --contains (expected 1 to 512 characters).');
+        }
         if (opts['--state'] !== undefined && !['active', 'draining', 'idle'].includes(opts['--state'])) {
           throw new Error('Invalid --state (expected active, draining or idle).');
         }
         const plan = await readSeatHandoffsPlan({
           ...(opts['--seat'] === undefined ? {} : { seat: opts['--seat'] }),
           ...(opts['--state'] === undefined ? {} : { state: opts['--state'] as SeatState['state'] }),
+          ...(opts['--eligible'] === undefined ? {} : { eligible: true }),
+          ...(opts['--ineligible'] === undefined ? {} : { eligible: false }),
           ...(opts['--pending'] === undefined ? {} : { pending: true }),
           ...(opts['--job'] === undefined ? {} : { job: opts['--job'] }),
           ...(opts['--contains'] === undefined ? {} : { contains: opts['--contains'] }),
