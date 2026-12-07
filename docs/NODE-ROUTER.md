@@ -324,7 +324,13 @@ report (routable jobs in the intersection of the node's owner scopes and the
 read's `--owner` scope carrying no cap, auth or decline fence, whether the
 router sent them elsewhere or they wait on a free slot; a pool witness's jobs
 claim through the pool worker, so the field stays absent there rather than
-reading as an all-clear) — so status answers "is work waiting for this node"
+reading as an all-clear), and its fenced complement as `fenced=N` with the
+fence kinds and the caps a `--caps` rejoin could advertise (`fenced=N (caps)
+needs beta`) — the scoped routable jobs this node cannot take because of a
+cap, auth or decline fence, the same breakdown an empty `pull`'s `fenced`
+block reports and the reason `open=0` can mean a fenced queue rather than an
+empty one (absent on a pool witness, matching `open`) — so status answers
+"is work waiting for this node"
 without a separate plan or a speculative pull, name the `phm node join … --watch`
 command that restores each expired node's last advertised profile and keeps it
 live (the same hint a session-expired error prints; the join-managed
