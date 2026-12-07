@@ -24,6 +24,7 @@ export const FLEET_COORDINATION_HELP = [
   COORDINATION_CLAIMS_HELP,
   '  post --from name --to name --message "text" [--id id] [--ttl-seconds 3600] [--json]',
   '  inbox --agent name [--from sender] [--exclude-from sender] [--id <id>] [--kind message|proposal] [--repo owner/name] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains text] [--json] — filters narrow the addressed read: --from keeps posts one sender label wrote (proposals carry no sender and drop out), --exclude-from drops that sender\'s posts while proposals stay listed, --id keeps only the row whose own id strictly equals it, --kind keeps only messages or only proposals, --repo keeps only proposals on that owner/name repo compared case-insensitively (messages record no repo and drop out), --since/--before keep records inside one [since, before) window on their at stamp, --contains keeps messages whose body and proposals whose repo+task carry the text (case-insensitive). Each class returns the oldest 50 matches in ledger order. coverage.messages and coverage.proposals report matched and omitted counts, with nulls for an unknown ledger.',
+  '  inbox --agent name [--from sender] [--exclude-from sender] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains text] [--json] — filters narrow the addressed read: --from keeps posts one sender label wrote (proposals carry no sender and drop out), --exclude-from drops posts one sender label wrote under the same exact match (proposals carry no sender, so an exclusion read keeps them; naming one label in both matches no message), --since/--before keep records inside one [since, before) window on their at stamp, --contains keeps messages whose body and proposals whose repo+task carry the text (case-insensitive).',
   '  assign --repo owner/repo --task "work" --to name [--ttl-seconds 3600] [--json]',
   'Claims coordinate only. Assign proposes work and never spawns an agent.',
   'Keep the lease from claim/handoff private; it fences release and later handoffs.',
@@ -36,6 +37,7 @@ const VALUES: Record<string, string[]> = {
   returns: ['--claim', '--repo', '--result', '--from', '--since', '--before', '--contains'],
   claims: COORDINATION_CLAIM_FLAGS,
   post: ['--from', '--to', '--message', '--id', '--ttl-seconds'], inbox: ['--agent', '--from', '--exclude-from', '--id', '--kind', '--repo', '--since', '--before', '--contains'],
+  post: ['--from', '--to', '--message', '--id', '--ttl-seconds'], inbox: ['--agent', '--from', '--exclude-from', '--since', '--before', '--contains'],
   assign: ['--repo', '--task', '--to', '--ttl-seconds'],
 };
 export async function cmdFleetCoordination(args: string[], deps: { runsRoot?: string; now?: () => number } = {}): Promise<number> {
@@ -105,6 +107,16 @@ export async function cmdFleetCoordination(args: string[], deps: { runsRoot?: st
     const result = projectCoordinationInbox(readFleetBoard({ reap: false, now }), agent, parsed.filters);
     output(result);
     return result.state === 'known' ? 0 : 1;
+    let filters: CoordinationInboxFilters | undefined;
+    if (sub === 'inbox') {
+      const parsed = parseCoordinationInboxFilters({ from: values['--from'], excludeFrom: values['--exclude-from'],
+        since: values['--since'], before: values['--before'], contains: values['--contains'] }, now);
+      if (!parsed.ok) return invalid();
+      filters = parsed.filters;
+    }
+    const board = readFleetBoard({ reap: false, now });
+    output(sub === 'board' ? board : projectCoordinationInbox(board, value('agent'), filters));
+    return board.state === 'known' ? 0 : 1;
   }
   if (sub === 'return') {
     const result = returnFleetClaim({ id: positional[0]!, agent: value('agent'), lease: value('lease'),
