@@ -7775,6 +7775,19 @@ marketText, 'missing' when the ledger read came back null, else 'healthy'),
 `truncated` for a bounded tail and `classifiedJobs` for the folded class-map
 size. Ranked entries gain kind 'work-class'.
 
+The author dimension groups every merged PR by the gh export's recorded
+author login, lowercased. `EvalPullRequest.authorLogin` and
+`GhPullRequest.authorLogin` keep the recorded login, or null when the
+export carried no usable author. gh's `author` is a `{ login }` object or
+a bare login string; the login must match a bounded GitHub login grammar
+(optional literal `[bot]` suffix), and anything else is dropped rather
+than stored raw. `byAuthor` covers the whole cohort, like `byRepo`: the
+jobs ledger records no author, so launch/finish/publish counters stay
+zero, and merges with no usable author group under `unknown`. The login
+is never inferred from job ids, branch names or commit text. Ranked
+entries gain kind `author`. `phm fleet eval-prs-export` requests `author`
+on its scalar field set so the live export carries the login.
+
 Each `ci` bucket (`clean`, `failedChecks`, `jobFinishFailed`) retains its total
 `merged` count and exposes `resolved`, the number of stable or adverse
 post-merge outcomes. `adverseRate` is `adverse / resolved`. Rates with zero

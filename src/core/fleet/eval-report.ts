@@ -6,8 +6,8 @@
  * decisions against frozen job lines. This module extends the same honesty
  * stance to fleet outcomes: every merged PR is scored for what happened
  * after the merge — reverts, regressions and follow-up fixes — then rolled
- * up by lane, tier, lane+tier, repo, model and work_class so the weekly
- * report can say which parts of the fleet produce durable work.
+ * up by lane, tier, lane+tier, repo, model, work_class and author so the
+ * weekly report can say which parts of the fleet produce durable work.
  *
  * Inputs (all read-only):
  *   - the metrics jobs ledger (`~/.ashlr-runs/metrics/jobs.jsonl`):
@@ -19,8 +19,9 @@
  *   - optional gh-shaped merged-PR exports (`gh pr list --state merged
  *     --json ...` / `gh search prs --json ...`, a JSON array or JSONL):
  *     mergeCommit sha (the join key to the observation ledger),
- *     statusCheckRollup conclusions, file lists and titles for revert and
- *     overlapping-fix evidence.
+ *     statusCheckRollup conclusions, file lists, titles and the recorded
+ *     PR author login for revert and overlapping-fix evidence and the
+ *     by-author durability rollup.
  *   - the signed post-merge observation ledger rows (already resolved by the
  *     caller): adverse outcomes keyed by mergeCommit.
  *   - the work-market decision journal (`<runs>/metrics/work-market.jsonl`,
@@ -138,6 +139,16 @@ export interface EvalPullRequest {
    * was not read; never guessed from the job's other fields.
    */
   workClass: string | null;
+  /**
+   * The PR's recorded GitHub author login from the gh export — the
+   * agent/contributor identity (`<app>[bot]` for bot accounts, a user
+   * login otherwise). Fleet-attributed merges carry the producing
+   * app's login here too, so `byAuthor` compares fleet and community
+   * producers on the same durability evidence. Null when the export
+   * recorded no usable author — unknown, never guessed from the job
+   * id, branch name or commit text.
+   */
+  authorLogin: string | null;
   mergedAt: string | null;
   /** Ledger ttm_s, or mergedAt minus the job's first dispatch timestamp. */
   ttm_s: number | null;
@@ -266,8 +277,18 @@ export interface FleetEvalReport {
    * durability. Requires the marketText input; 'unreported' otherwise.
    */
   byWorkClass: EvalGroupRow[];
+  /**
+   * Merged-cohort durability grouped by the PR's recorded GitHub author
+   * login (lowercased — GitHub logins are case-insensitive). Every merged
+   * PR lands in exactly one group: fleet-attributed and community merges
+   * alike, with merges whose export recorded no usable author under
+   * 'unknown'. Like byRepo this dimension covers the whole cohort —
+   * the jobs ledger records no author, so launch/finish/publish activity
+   * counters stay zero and only the merged-cohort fields populate.
+   */
+  byAuthor: EvalGroupRow[];
   /** Groups with resolved merges, ranked by Wilson lower bound (most durable first). */
-  ranked: { kind: 'lane' | 'tier' | 'lane+tier' | 'repo' | 'model' | 'work-class'; name: string; resolved: number; durabilityRate: number; lowerBound: number }[];
+  ranked: { kind: 'lane' | 'tier' | 'lane+tier' | 'repo' | 'model' | 'work-class' | 'author'; name: string; resolved: number; durabilityRate: number; lowerBound: number }[];
   pullRequests: EvalPullRequest[];
   /**
    * Community-seat outcome tallies from the outside-PR outcome journal —
@@ -538,10 +559,62 @@ export interface GhPullRequest {
   checks: { total: number; failed: number; pending: number; failedNames: string[] } | null;
   commitSubjects: string[];
   body: string | null;
+  /**
+   * The PR's recorded GitHub author login — the agent/contributor identity
+   * gh's `author` field carries (`{ login }` object or a bare login string on
+   * some export shapes; a ghost or absent author stays null). Bot accounts
+   * keep their `[bot]` suffix, so `devin-ai-integration[bot]` and
+   * `ashlr-fleet[bot]` name the producing agent while a human login names the
+   * contributor. Bounded to GitHub's login grammar; anything else is skipped,
+   * never recorded raw.
+   */
+  authorLogin: string | null;
 }
 
 const FAILED_CHECK = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
 const PASSED_CHECK = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
+
+/**
+ * GitHub login grammar, bounded: alphanumerics plus `-`, `_` and `.` inside,
+ * a leading alphanumeric, at most 128 characters, with an optional literal
+ * `[bot]` suffix for app/bot accounts. gh's `author` is already
+ * GitHub-constrained; the bound only refuses shapes that are not a login.
+ */
+const GITHUB_LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}(?:\[bot\])?$/;
+
+/**
+ * The PR author's recorded login. gh nests author as `{ login }` on
+ * `pr list`/`pr view --json author` and some search shapes emit a bare
+ * string; a ghost (`null`), missing or off-grammar value stays null —
+ * unknown, never a guess.
+ */
+function parseAuthorLogin(value: unknown): string | null {
+  const raw = typeof value === 'string' ? value : asRow(value)?.['login'];
+  if (typeof raw !== 'string') return null;
+  const login = raw.trim();
+  return GITHUB_LOGIN_RE.test(login) ? login : null;
+}
+
+type GroupDim = 'lane' | 'tier' | 'laneTier' | 'repo' | 'model' | 'workClass' | 'author';
+
+function rankKind(dim: GroupDim): FleetEvalReport['ranked'][number]['kind'] {
+  switch (dim) {
+    case 'laneTier':
+      return 'lane+tier';
+    case 'workClass':
+      return 'work-class';
+    case 'lane':
+    case 'tier':
+    case 'repo':
+    case 'model':
+    case 'author':
+      return dim;
+    default: {
+      const unexpected: never = dim;
+      return unexpected;
+    }
+  }
+}
 
 function parseChecks(value: unknown, requiredValue: unknown, head: string | null, mergedAtMs: number | null): GhPullRequest['checks'] {
   // A rollup alone does not identify the required contexts or the commit it
@@ -627,6 +700,7 @@ function parsePrRow(raw: unknown): GhPullRequest | null {
     checks: state === 'MERGED' && mergedAtMs === null ? null : parseChecks(row['statusCheckRollup'] ?? row['statusCheckRollupState'] ?? row['checkSuites'], row['requiredChecks'], str(row, 'headRefOid'), mergedAtMs),
     commitSubjects,
     body: str(row, 'body'),
+    authorLogin: parseAuthorLogin(row['author']),
   };
 }
 
@@ -696,6 +770,8 @@ interface CohortEntry {
   repo: string;
   model: string;
   workClass: string;
+  /** Lowercased recorded author login, or 'unknown' when the export carried none. */
+  author: string;
 }
 
 const percentile = (sorted: readonly number[], p: number): number =>
@@ -910,6 +986,7 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
       jobRepo: route?.repo ?? merged.outcomeRepo,
       model: route?.model ?? null,
       workClass: merged.jobId !== null ? workClassByJob.get(merged.jobId) ?? null : null,
+      authorLogin: merged.gh?.authorLogin ?? null,
       mergedAt: merged.mergedAtMs !== null ? new Date(merged.mergedAtMs).toISOString() : null,
       ttm_s: ttmLedger ?? derivedLead,
       ttmSource: ttmLedger !== null ? 'ledger' : derivedLead !== null ? 'derived' : null,
@@ -929,13 +1006,14 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
       repo: merged.repo,
       model: route?.model ?? 'unattributed',
       workClass: pr.workClass ?? 'unattributed',
+      author: merged.gh?.authorLogin?.toLowerCase() ?? 'unknown',
     });
   }
 
   // --- groups ---------------------------------------------------------------------
   const adverseOf = (d: MergeDurability): boolean => d === 'reverted' || d === 'regressed' || d === 'followed-up';
-  const groups: Record<'lane' | 'tier' | 'laneTier' | 'repo' | 'model' | 'workClass', Map<string, GroupAcc>> = {
-    lane: new Map(), tier: new Map(), laneTier: new Map(), repo: new Map(), model: new Map(), workClass: new Map(),
+  const groups: Record<GroupDim, Map<string, GroupAcc>> = {
+    lane: new Map(), tier: new Map(), laneTier: new Map(), repo: new Map(), model: new Map(), workClass: new Map(), author: new Map(),
   };
   const bump = (dim: keyof typeof groups, name: string): GroupAcc => {
     const map = groups[dim];
@@ -979,9 +1057,21 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
   for (const entry of entries) {
     const { pr } = entry;
     const attributed = pr.jobId !== null;
-    for (const dim of ['lane', 'tier', 'laneTier', 'repo', 'model', 'workClass'] as const) {
-      if (dim !== 'repo' && !attributed) continue;
-      const name = dim === 'lane' ? entry.lane : dim === 'tier' ? entry.tier : dim === 'laneTier' ? entry.laneTier : dim === 'model' ? entry.model : dim === 'workClass' ? entry.workClass : entry.repo;
+    for (const dim of ['lane', 'tier', 'laneTier', 'repo', 'model', 'workClass', 'author'] as const) {
+      // Lane, tier, model and work class describe fleet executor machinery
+      // and skip merges with no jobs-ledger job. Repo and author cover the
+      // whole cohort — community PRs carry author evidence the ledger never
+      // records.
+      if (dim !== 'repo' && dim !== 'author' && !attributed) continue;
+      const name = {
+        lane: entry.lane,
+        tier: entry.tier,
+        laneTier: entry.laneTier,
+        repo: entry.repo,
+        model: entry.model,
+        workClass: entry.workClass,
+        author: entry.author,
+      }[dim];
       const g = bump(dim, name);
       g.merged++;
       if (pr.durability === 'stable') g.stable++;
@@ -1055,11 +1145,11 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
     : failedRate < cleanRate ? 'clean-more-adverse'
     : 'even';
 
-  const ranked = (['lane', 'tier', 'laneTier', 'repo', 'model', 'workClass'] as const).flatMap((dim) =>
+  const ranked = (['lane', 'tier', 'laneTier', 'repo', 'model', 'workClass', 'author'] as const).flatMap((dim) =>
     sortedGroups(dim)
       .filter((g) => g.durability.resolved > 0)
       .map((g) => ({
-        kind: (dim === 'laneTier' ? 'lane+tier' : dim === 'workClass' ? 'work-class' : dim) as 'lane' | 'tier' | 'lane+tier' | 'repo' | 'model' | 'work-class',
+        kind: rankKind(dim),
         name: g.name,
         resolved: g.durability.resolved,
         durabilityRate: g.durability.rate!,
@@ -1125,6 +1215,7 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
     byRepo: sortedGroups('repo'),
     byModel: sortedGroups('model'),
     byWorkClass: sortedGroups('workClass'),
+    byAuthor: sortedGroups('author'),
     ranked,
     pullRequests: entries.map((e) => e.pr).sort((a, b) => a.url.localeCompare(b.url)),
     // The section reports only a 'read' journal: 'missing'/'unreadable'/
@@ -1160,7 +1251,7 @@ export function formatFleetEvalReport(report: FleetEvalReport): string {
   const ci = report.ci;
   lines.push(`CI correlation: ${ci.measured ? `clean ${pct(ci.clean.adverseRate)} adverse (${ci.clean.resolved}/${ci.clean.merged} resolved), failed-checks ${pct(ci.failedChecks.adverseRate)} adverse (${ci.failedChecks.resolved}/${ci.failedChecks.merged} resolved) — ${ci.direction}` : 'no check data'}; unknown ${ci.unknown}; ` +
     `job-finish-failed ${pct(ci.jobFinishFailed.adverseRate)} adverse (${ci.jobFinishFailed.resolved}/${ci.jobFinishFailed.merged} resolved)`);
-  for (const [label, rows] of [['By lane', report.byLane], ['By tier', report.byTier], ['By model', report.byModel], ['By work class', report.byWorkClass]] as const) {
+  for (const [label, rows] of [['By lane', report.byLane], ['By tier', report.byTier], ['By model', report.byModel], ['By work class', report.byWorkClass], ['By author', report.byAuthor]] as const) {
     if (rows.length === 0) continue;
     lines.push(label + ':');
     for (const g of rows) {

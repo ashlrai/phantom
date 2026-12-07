@@ -66,7 +66,7 @@ deadline. The controller waits at most 250 ms for an unfinished probe. A host-su
 `<runs>/metrics/eval-prs.json` export is included with `--prs` only when its modification
 time is at most 15 minutes old. `phm fleet eval-prs-export` produces that export —
 one bounded `gh pr list --state merged` read per fleet repo with the scalar field set
-`url,number,title,state,mergedAt,mergeCommit,body,headRefOid`, written atomically on a
+`url,number,title,state,mergedAt,mergeCommit,body,headRefOid,author`, written atomically on a
 10-minute daemon off-tick cadence (`evalPrsExport` config) or on demand with `--apply`.
 A failed, incomplete, or cancelled refresh never replaces the prior export.
 The heavy `files`/`statusCheckRollup`/`commits` fields exceed GitHub's GraphQL node

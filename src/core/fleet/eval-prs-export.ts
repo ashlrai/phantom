@@ -8,7 +8,7 @@ import { writePrivateFileAtomicallyAsync } from '../util/private-file-write.js';
 import { parseGhPullRequests } from './eval-report.js';
 import { discoverFleetRepos } from './outside-prs.js';
 
-export const EVAL_PRS_FIELDS = 'url,number,title,state,mergedAt,mergeCommit,body,headRefOid';
+export const EVAL_PRS_FIELDS = 'url,number,title,state,mergedAt,mergeCommit,body,headRefOid,author';
 export const MAX_EXPORT_BYTES = 12 * 1024 * 1024;
 export const MAX_EVAL_PRS_REPOS = 8;
 export const DEFAULT_EVAL_PRS_LIMIT = 1000;
