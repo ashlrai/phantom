@@ -3636,6 +3636,20 @@
  *     stated as lower bounds, and items emitted only for the
  *     fleet's own repository since the journal describes this
  *     install's release pipeline for ashlrai/phantom;
+ *   - the release announcement pass journal: one bounded row per
+ *     runReleaseAnnouncement invocation under
+ *     ~/.ashlr/vision/leader/release-announce.jsonl — outcome, dying
+ *     stage, the release observation or an explicit null, installed
+ *     version and post count, never message text
+ *     (releaseAnnounceBacklogItems below). The milestone journal
+ *     cannot see a pass that threw, a state lock that kept refusing
+ *     the pass, or a read that returned no release (it writes nothing
+ *     for a null release). Error cells emit per dying stage and the
+ *     lock-refusal and release-unobserved cells at three rows across
+ *     two distinct UTC days inside the 7-day window. A release that
+ *     stays not-live stays with releaseLiveBacklogItems, which already
+ *     carries the milestone reason, so this fold does not queue that
+ *     stall a second time;
  *   - the leader orchestration cycle's assignment journal:
  *     orchestrateFleet appends one receipt per advisory assignment
  *     to queue/specialists/orchestration.json under the specialists
@@ -4427,7 +4441,7 @@ import { sessionHandoffBacklogItems } from './session-handoff-backlog.js';
 import { scorecardTrendBacklogItems } from './scorecard-trend-backlog.js';
 import { scorecardHistoryBacklogItems } from './scorecard-history-backlog.js';
 import { scorecardSourceBacklogItems } from './scorecard-source-backlog.js';
-import { releaseLiveBacklogItems } from './release-live-backlog.js';
+import { releaseAnnounceBacklogItems, releaseLiveBacklogItems } from './release-live-backlog.js';
 import { diskMaintBacklogItems } from './disk-maint-backlog.js';
 import { retroSweepBacklogItems } from './retro-sweep-backlog.js';
 import { nightlyRetroBacklogItems } from './nightly-retro-backlog.js';
@@ -8934,6 +8948,10 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // inside a seven-day window and a fresh (<=24h) newest row
   // (releaseLiveBacklogItems below).
   await feed('releaseLiveBacklogItems', () => releaseLiveBacklogItems({ repo }));
+  // Pass journal (<leaderRoot>/release-announce.jsonl): one row per
+  // runReleaseAnnouncement for throws, lock refusals and null release
+  // reads. Not-live milestones stay with the feed above.
+  await feed('releaseAnnounceBacklogItems', () => releaseAnnounceBacklogItems({ repo }));
 
   // Scheduled disk-maintenance journals (~/.ashlr/logs/
   // disk-maint.jsonl and disk-maint-worktrees.jsonl under the user's

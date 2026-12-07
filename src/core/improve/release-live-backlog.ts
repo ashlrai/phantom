@@ -52,11 +52,20 @@
  *  - Fleet machinery only: the journal describes this install's release
  *    pipeline for ashlrai/phantom — items emit only for the fleet's own
  *    repository, the same last-segment rule the sibling feeds apply.
+ *
+ * The pass journal (release-announce.jsonl) is a second fold in this file.
+ * runReleaseAnnouncement appends one row per invocation — outcome
+ * ok|locked|error, the stage it reached, and the release observation or
+ * an explicit null — because the milestone journal cannot see a throw, a
+ * lock refusal, or a read that returned no release. Stuck not-live
+ * milestones stay with releaseLiveBacklogItems: that journal already
+ * carries the milestone reason, and a second not-live item would queue
+ * the same stall twice.
  */
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { leaderRoot } from '../vision/leader-memo.js';
-import { releaseLiveObservationsPath } from '../fleet/release-live-announce.js';
+import { releaseAnnounceJournalPath, releaseLiveObservationsPath } from '../fleet/release-live-announce.js';
 import { readLedgerTail, type LedgerTailRead } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
@@ -394,6 +403,400 @@ export async function releaseLiveBacklogItems(
     if (cells.length === 0) return [];
     const limit = Math.max(1, Math.min(opts.limit ?? RELEASE_LIVE_MAX_ITEMS, RELEASE_LIVE_ITEM_HARD_MAX));
     return cells.slice(0, limit).map((cell) => releaseLiveItem(cell, tail, repo, journalPath));
+  } catch {
+    return [];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Pass journal — throws, lock refusals, and reads that returned no release
+// ---------------------------------------------------------------------------
+
+/** Items one call may emit. Four error stages plus locked and unobserved. */
+export const RELEASE_ANNOUNCE_BACKLOG_MAX_ITEMS = 8;
+const RELEASE_ANNOUNCE_ITEM_HARD_MAX = 8;
+/** Evidence window: the sibling fleet-evidence convention. */
+export const RELEASE_ANNOUNCE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+/** Future-skew allowance on record timestamps. */
+const RELEASE_ANNOUNCE_FUTURE_SKEW_MS = 60_000;
+/** Adverse rows a cell needs inside the window before the count means recurring. */
+export const RELEASE_ANNOUNCE_MIN_ROWS = 3;
+/** Distinct UTC days the adverse evidence must span. */
+export const RELEASE_ANNOUNCE_MIN_DAYS = 2;
+/** Bounded tail. The writer caps the file at 1 MiB, so 2 MiB covers it. */
+const RELEASE_ANNOUNCE_TAIL_BYTES = 2 * 1024 * 1024;
+const ANNOUNCE_MAX_TITLE_CHARS = 200;
+const ANNOUNCE_FIELD_MAX = 160;
+
+const ANNOUNCE_OUTCOMES = new Set(['ok', 'locked', 'error']);
+const ANNOUNCE_STAGES = ['read', 'lock', 'post', 'write'] as const;
+type AnnounceStage = typeof ANNOUNCE_STAGES[number];
+const ANNOUNCE_STAGE_SET = new Set<string>(ANNOUNCE_STAGES);
+
+export interface ReleaseAnnounceItemsOptions {
+  /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
+  repo: string;
+  /** Journal override (default: <leaderRoot>/release-announce.jsonl). */
+  journalPath?: string;
+  /** Most items one call emits (default RELEASE_ANNOUNCE_BACKLOG_MAX_ITEMS, hard-capped). */
+  limit?: number;
+  /** Evidence window in ms (default RELEASE_ANNOUNCE_WINDOW_MS). */
+  windowMs?: number;
+  /** Clock anchoring the window, ms epoch (default: now). */
+  now?: number;
+}
+
+/** One validated pass-journal row. */
+export interface ReleaseAnnounceRow {
+  atMs: number;
+  utcDay: string;
+  outcome: 'ok' | 'locked' | 'error';
+  stage: AnnounceStage;
+  /**
+   * 'unobserved' when the row carries release:null, 'observed' for a
+   * well-formed release object, 'absent' when the key is missing (the
+   * read never returned — unknown, never counted as unobserved).
+   */
+  release: 'absent' | 'unobserved' | 'observed';
+  version: string | null;
+  live: boolean | null;
+  detail: string | null;
+  posted: number | null;
+}
+
+const announceIsObj = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function announceFieldText(value: unknown, max = ANNOUNCE_FIELD_MAX): string {
+  if (typeof value !== 'string') return '';
+  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
+}
+
+/**
+ * Pure: validate one parsed journal line. Returns null on contract drift.
+ * `release` presence is significant: an absent key means the read never
+ * returned, an explicit null means it returned nothing usable.
+ */
+function parseAnnounceRow(value: unknown): ReleaseAnnounceRow | null {
+  if (!announceIsObj(value) || value['v'] !== 1) return null;
+  const at = value['at'];
+  if (typeof at !== 'string') return null;
+  const atMs = Date.parse(at);
+  if (!Number.isFinite(atMs)) return null;
+  const outcome = value['outcome'];
+  if (typeof outcome !== 'string' || !ANNOUNCE_OUTCOMES.has(outcome)) return null;
+  const stage = value['stage'];
+  if (typeof stage !== 'string' || !ANNOUNCE_STAGE_SET.has(stage)) return null;
+
+  let release: ReleaseAnnounceRow['release'] = 'absent';
+  let version: string | null = null;
+  let live: boolean | null = null;
+  let detail: string | null = null;
+  if ('release' in value) {
+    const recorded = value['release'];
+    if (recorded === null) {
+      release = 'unobserved';
+    } else if (announceIsObj(recorded)) {
+      const recordedVersion = recorded['version'];
+      const recordedLive = recorded['live'];
+      const recordedDetail = recorded['detail'];
+      if (typeof recordedVersion !== 'string' || recordedVersion.length > 64 || typeof recordedLive !== 'boolean'
+        || (recordedDetail !== null && recordedDetail !== undefined && typeof recordedDetail !== 'string')) return null;
+      release = 'observed';
+      version = recordedVersion;
+      live = recordedLive;
+      detail = typeof recordedDetail === 'string' ? announceFieldText(recordedDetail, 300) || null : null;
+    } else {
+      return null;
+    }
+  }
+
+  let posted: number | null = null;
+  if ('posted' in value) {
+    const count = value['posted'];
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) return null;
+    posted = count;
+  }
+  for (const key of ['installed', 'announced', 'installedAnnounced'] as const) {
+    if (key in value && value[key] !== null && typeof value[key] !== 'string') return null;
+  }
+  return {
+    atMs, utcDay: new Date(atMs).toISOString().slice(0, 10),
+    outcome: outcome as ReleaseAnnounceRow['outcome'],
+    stage: stage as AnnounceStage,
+    release, version, live, detail, posted,
+  };
+}
+
+/**
+ * Pure: parse journal text into validated rows plus the count of
+ * timestamped JSON objects that failed the writer's contract. Non-JSON
+ * lines are ignored, never evidence.
+ */
+export function parseReleaseAnnounceJournal(text: string): { rows: ReleaseAnnounceRow[]; invalidRows: number } {
+  const rows: ReleaseAnnounceRow[] = [];
+  let invalidRows = 0;
+  for (const raw of text.split('\n')) {
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+    if (line.trim() === '') continue;
+    let value: unknown;
+    try { value = JSON.parse(line); } catch { continue; }
+    const row = parseAnnounceRow(value);
+    if (row === null) {
+      if (announceIsObj(value)) invalidRows += 1;
+      continue;
+    }
+    rows.push(row);
+  }
+  return { rows, invalidRows };
+}
+
+export interface AnnounceCellStat {
+  kind: 'error' | 'locked' | 'unobserved';
+  stage: AnnounceStage | null;
+  count: number;
+  days: Set<string>;
+  firstMs: number | null;
+  lastMs: number | null;
+}
+
+export interface ReleaseAnnounceFold {
+  records: number;
+  outsideWindow: number;
+  cells: Map<string, AnnounceCellStat>;
+}
+
+const announceCellKey = (kind: AnnounceCellStat['kind'], stage: AnnounceStage | null): string =>
+  `${kind}:${stage ?? '-'}`;
+
+function bumpAnnounceCell(stat: AnnounceCellStat, row: ReleaseAnnounceRow): void {
+  stat.count += 1;
+  stat.days.add(row.utcDay);
+  stat.firstMs = stat.firstMs === null ? row.atMs : Math.min(stat.firstMs, row.atMs);
+  stat.lastMs = stat.lastMs === null ? row.atMs : Math.max(stat.lastMs, row.atMs);
+}
+
+/**
+ * Pure: fold validated rows into adverse cells. Not-live observations are
+ * context only — releaseLiveCells already turns a dark milestone into work.
+ */
+export function foldReleaseAnnounceEvidence(
+  rows: readonly ReleaseAnnounceRow[],
+  opts: { nowMs: number; windowMs?: number },
+): ReleaseAnnounceFold {
+  const windowMs = opts.windowMs ?? RELEASE_ANNOUNCE_WINDOW_MS;
+  const windowStart = opts.nowMs - windowMs;
+  const until = opts.nowMs + RELEASE_ANNOUNCE_FUTURE_SKEW_MS;
+  const cells = new Map<string, AnnounceCellStat>();
+  let records = 0;
+  let outsideWindow = 0;
+  const add = (kind: AnnounceCellStat['kind'], stage: AnnounceStage | null, row: ReleaseAnnounceRow): void => {
+    const key = announceCellKey(kind, stage);
+    let cell = cells.get(key);
+    if (cell === undefined) {
+      cell = { kind, stage, count: 0, days: new Set(), firstMs: null, lastMs: null };
+      cells.set(key, cell);
+    }
+    bumpAnnounceCell(cell, row);
+  };
+  for (const row of rows) {
+    if (row.atMs < windowStart || row.atMs > until) {
+      outsideWindow += 1;
+      continue;
+    }
+    records += 1;
+    if (row.outcome === 'error') add('error', row.stage, row);
+    else if (row.outcome === 'locked') add('locked', null, row);
+    if (row.release === 'unobserved') add('unobserved', null, row);
+  }
+  return { records, outsideWindow, cells };
+}
+
+export interface AnnounceContext {
+  postedPasses: number;
+  observedRows: number;
+  unobservedRows: number;
+  absentRows: number;
+}
+
+/** Pure: context tallies the prompts quote. Nothing here emits an item. */
+export function announceContext(
+  rows: readonly ReleaseAnnounceRow[],
+  window: { startMs: number; untilMs: number },
+): AnnounceContext {
+  const ctx: AnnounceContext = { postedPasses: 0, observedRows: 0, unobservedRows: 0, absentRows: 0 };
+  for (const row of rows) {
+    if (row.atMs < window.startMs || row.atMs > window.untilMs) continue;
+    if (row.outcome === 'ok' && row.posted !== null && row.posted > 0) ctx.postedPasses += 1;
+    if (row.release === 'observed') ctx.observedRows += 1;
+    else if (row.release === 'unobserved') ctx.unobservedRows += 1;
+    else ctx.absentRows += 1;
+  }
+  return ctx;
+}
+
+interface AnnounceSignal {
+  id: string;
+  title: string;
+  prompt: string;
+}
+
+const ANNOUNCE_EVIDENCE = 'The evidence is <home>/.ashlr/vision/leader/release-announce.jsonl — recordAnnounceJournal in src/core/fleet/release-live-announce.ts appends one bounded row per runReleaseAnnouncement invocation ({v:1, at, outcome: ok|locked|error, stage: read|lock|post|write, release: {version, live, detail}|null, installed, announced, installedAnnounced, posted}; versions, booleans, counts and timestamps only, never message text; the file keeps a whole-row tail under 1 MiB). Stuck not-live milestones are a different journal: release-live-observations.jsonl, folded by releaseLiveBacklogItems.';
+
+const ANNOUNCE_NO_CHANGE = 'If the journal has since recorded healthy passes (ok rows with this signal\'s rows absent or below the recurring bars inside the window), the failing stage traces to a since-fixed dependency, or the only missing piece is owner-side — report no-change and name the evidence.';
+
+function announceContextLine(ctx: AnnounceContext, records: number, truncated: boolean): string {
+  const bound = truncated ? 'at least ' : '';
+  return `Inside the 7-day window the journal holds ${bound}${records} valid pass row(s): ${ctx.postedPasses} ok pass(es) posted a message, ${ctx.observedRows} row(s) carried a release observation, ${ctx.unobservedRows} recorded release:null and ${ctx.absentRows} carried no release key (the read never returned).`;
+}
+
+const STAGE_NAME: Record<AnnounceStage, string> = {
+  read: 'the release/installed reads',
+  lock: 'the state-lock acquisition',
+  post: 'the owner-thread post',
+  write: 'the state-file write',
+};
+
+function stageFailure(stage: AnnounceStage): string {
+  switch (stage) {
+    case 'read':
+      return 'fetchLatestRelease, the feed read, readInstalled or ensurePrivateDirectory threw — the GitHub API or local bundle read is failing every pass.';
+    case 'lock':
+      return 'acquireLocalStoreLockWithOutcome threw rather than returning a refusal — the lock machinery itself is broken, distinct from ordinary \'locked\' contention.';
+    case 'post':
+      return 'deps.post threw — the owner thread (postLeaderMessage) is refusing or erroring, so no announcement can land; the state file correctly stays unadvanced and every pass retries.';
+    case 'write':
+      return 'writePrivateFileAtomic on release-announce.json threw after the posts — messages may have gone out while the state did not advance, so the next pass can post them again.';
+    default: {
+      const _never: never = stage;
+      return _never;
+    }
+  }
+}
+
+function passErrorSignal(cell: AnnounceCellStat, ctx: AnnounceContext, records: number, truncated: boolean): AnnounceSignal {
+  const stage = cell.stage ?? 'read';
+  const stageText = STAGE_NAME[stage];
+  return {
+    id: `release-announce-pass-error-${stage}`,
+    title: `Release announcement pass keeps failing at ${stageText}`,
+    prompt: [
+      `Phantom's release-live announcement pass recorded ${cell.count} 'error' row(s) inside the 7-day window across ${cell.days.size} distinct UTC day(s), all dying at ${stageText}.`,
+      '',
+      announceContextLine(ctx, records, truncated),
+      '',
+      `A '${stage}'-stage error means ${stageFailure(stage)}`,
+      '',
+      'What is in scope: reproduce the failing stage against a scratch leader state dir, and fix the throwing dependency in this repository — the leader-thread post path (src/core/vision/leader-thread.ts), the lock helper (src/core/fleet/local-store-lock.ts), the private-file helpers (src/core/verse/preferences.ts) or the release readers (src/core/fleet/release-live-notice.ts, src/core/app-update-status.ts). Do not weaken the live verdict: a release is live only when both the published milestone and the updater feed are observed.',
+      '',
+      ANNOUNCE_EVIDENCE,
+      '',
+      ANNOUNCE_NO_CHANGE,
+    ].join('\n'),
+  };
+}
+
+function passLockedSignal(cell: AnnounceCellStat, ctx: AnnounceContext, records: number, truncated: boolean): AnnounceSignal {
+  return {
+    id: 'release-announce-pass-locked',
+    title: 'Release announcement pass keeps losing the state lock',
+    prompt: [
+      `Phantom's release-live announcement pass recorded ${cell.count} 'locked' row(s) inside the 7-day window across ${cell.days.size} distinct UTC day(s) — each one read the release and then found release-announce.json.lock held.`,
+      '',
+      announceContextLine(ctx, records, truncated),
+      '',
+      'The lock is acquireLocalStoreLockWithOutcome on release-announce.json.lock. \'locked\' is the pass\'s deliberate skip when another runReleaseAnnouncement holds it. Occasional contention is expected; this many refusals across days means passes are overlapping or a stuck lock is being refused. The lock only guards the sync section, and releaseLocalStoreLock runs in a finally.',
+      '',
+      'What is in scope: reproduce by holding release-announce.json.lock in a scratch stateDir and calling runReleaseAnnouncement; check src/core/fleet/local-store-lock.ts and every caller of runReleaseAnnouncement (src/core/vision/leader.ts announceRelease).',
+      '',
+      ANNOUNCE_EVIDENCE,
+      '',
+      ANNOUNCE_NO_CHANGE,
+    ].join('\n'),
+  };
+}
+
+function releaseUnobservedSignal(cell: AnnounceCellStat, ctx: AnnounceContext, records: number, truncated: boolean): AnnounceSignal {
+  return {
+    id: 'release-announce-release-unobserved',
+    title: 'Release announcement keeps observing no usable release',
+    prompt: [
+      `Phantom's release-live announcement pass recorded ${cell.count} row(s) inside the 7-day window across ${cell.days.size} distinct UTC day(s) carrying release:null — readLiveRelease returned no announceable release.`,
+      '',
+      announceContextLine(ctx, records, truncated),
+      '',
+      'readLiveRelease returns null when fetchLatestRelease finds no release, the newest is a draft or prerelease, its tag is not semver, or the version check fails — and fetchLatestRelease returns null on a gh api failure or a release row that fails validation. The milestone journal does not record this case: appendReleaseLiveObservation writes nothing when the release is null. Rows whose read threw carry no release key and are the pass-error cells, not this one.',
+      '',
+      'What is in scope: run `gh api repos/ashlrai/phantom/releases/latest` and check whether a draft or prerelease is newest, and whether fetchLatestRelease in src/core/fleet/release-live-notice.ts drifted from the API payload. Do not treat a missing release as live.',
+      '',
+      ANNOUNCE_EVIDENCE,
+      '',
+      ANNOUNCE_NO_CHANGE,
+    ].join('\n'),
+  };
+}
+
+function announceSignalFor(cell: AnnounceCellStat, ctx: AnnounceContext, records: number, truncated: boolean): AnnounceSignal {
+  switch (cell.kind) {
+    case 'error':
+      return passErrorSignal(cell, ctx, records, truncated);
+    case 'locked':
+      return passLockedSignal(cell, ctx, records, truncated);
+    case 'unobserved':
+      return releaseUnobservedSignal(cell, ctx, records, truncated);
+    default: {
+      const _never: never = cell.kind;
+      return _never;
+    }
+  }
+}
+
+/**
+ * Backlog items for the release-announcement pass journal on `repo`.
+ * A missing journal, an unreadable read or any fold failure yields no
+ * items rather than throwing into discovery. Not-live releases are not
+ * items here; releaseLiveBacklogItems owns that stall.
+ */
+export async function releaseAnnounceBacklogItems(
+  opts: ReleaseAnnounceItemsOptions,
+): Promise<CloudBacklogItem[]> {
+  try {
+    const repo = opts.repo.trim();
+    const repoKey = repo.toLowerCase();
+    if (repoKey !== FLEET_REPO && repoKey !== 'phantom') return [];
+    const nowMs = opts.now ?? Date.now();
+    const windowMs = opts.windowMs ?? RELEASE_ANNOUNCE_WINDOW_MS;
+    const journalPath = opts.journalPath ?? releaseAnnounceJournalPath(leaderRoot());
+    const ledger = await readLedgerTail(journalPath, RELEASE_ANNOUNCE_TAIL_BYTES);
+    if (ledger.state !== 'read') return [];
+
+    const { rows } = parseReleaseAnnounceJournal(ledger.text);
+    const windowStart = nowMs - windowMs;
+    const until = nowMs + RELEASE_ANNOUNCE_FUTURE_SKEW_MS;
+    const fold = foldReleaseAnnounceEvidence(rows, { nowMs, windowMs });
+    const ctx = announceContext(rows, { startMs: windowStart, untilMs: until });
+
+    const ready = [...fold.cells.values()].filter(
+      (cell) => cell.count >= RELEASE_ANNOUNCE_MIN_ROWS && cell.days.size >= RELEASE_ANNOUNCE_MIN_DAYS,
+    );
+    const order = (cell: AnnounceCellStat): number => {
+      if (cell.kind === 'error') return ANNOUNCE_STAGES.indexOf(cell.stage ?? 'read');
+      if (cell.kind === 'locked') return ANNOUNCE_STAGES.length;
+      return ANNOUNCE_STAGES.length + 1;
+    };
+    ready.sort((a, b) => order(a) - order(b));
+    const limit = Math.max(1, Math.min(opts.limit ?? RELEASE_ANNOUNCE_BACKLOG_MAX_ITEMS, RELEASE_ANNOUNCE_ITEM_HARD_MAX));
+    return ready.slice(0, limit).map((cell) => {
+      const signal = announceSignalFor(cell, ctx, fold.records, ledger.truncated);
+      return {
+        id: signal.id,
+        title: signal.title.slice(0, ANNOUNCE_MAX_TITLE_CHARS),
+        prompt: scrubSecrets(signal.prompt),
+        area: 'release-announce',
+        priority: 3 as const,
+        ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+      };
+    });
   } catch {
     return [];
   }
