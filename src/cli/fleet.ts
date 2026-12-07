@@ -833,6 +833,17 @@ export function formatFleetStatus(s: FleetStatus): string {
       }).join(', ');
       lines.push(`  producers:    ${producerText}${producerRows.length > 4 ? ` +${producerRows.length - 4} more` : ''}`);
     }
+    const promptArmRows = trajectoryLearning.promptArmOutcomes?.arms ?? [];
+    if (promptArmRows.length > 0) {
+      const armText = promptArmRows.slice(0, 4).map((row) => {
+        const merged = row.terminalOutcomes.merged ?? 0;
+        const adverse = (row.realizedOutcomes?.reverted ?? 0)
+          + (row.realizedOutcomes?.regressed ?? 0)
+          + (row.realizedOutcomes?.['followed-up'] ?? 0);
+        return `${row.arm}(${row.classId}/${row.mode}) ${row.trajectories} (merged ${merged}${adverse > 0 ? `, adverse ${adverse}` : ''})`;
+      }).join(', ');
+      lines.push(`  prompt arms:  ${armText}${promptArmRows.length > 4 ? ` +${promptArmRows.length - 4} more` : ''}`);
+    }
     lines.push(
       `  spine:        dispatch->decision ${formatCoverageMetric(trajectoryLearning.routeSpine.dispatchToDecision)}, ` +
         `dispatch->evidence ${formatCoverageMetric(trajectoryLearning.routeSpine.dispatchToEvidence)}, ` +

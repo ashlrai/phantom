@@ -67,6 +67,7 @@ import type {
   EngineTier,
   EvidenceOutcomeSummary,
   Proposal,
+  RoutePromptVariant,
   RunEventSummary,
   RunProposalOutcome,
   SkillCard,
@@ -3540,6 +3541,7 @@ function dispatchTrace(
     trajectoryId?: string;
     skipReason?: string;
     production?: DaemonDispatchProduction;
+    promptVariant?: RoutePromptVariant;
   },
 ): DaemonDispatchTrace {
   const rs = routeSnapshot({
@@ -3548,6 +3550,7 @@ function dispatchTrace(
     model: fields.model,
     assignedBy: fields.assignedBy,
     reason: 'route-selected',
+    ...(fields.promptVariant ? { promptVariant: fields.promptVariant } : {}),
   });
   const runId = fields.production?.runId ?? fields.runId;
   const trajectoryId = fields.production?.trajectoryId ?? fields.trajectoryId;
@@ -3616,6 +3619,7 @@ function recordDispatchStartAgentAction(
     assignedBy: string;
     reason: string;
     mode: 'swarm' | 'single' | 'best-of-n';
+    promptVariant?: RoutePromptVariant;
   },
 ): void {
   beginLocalWorkObservation(fields.runId, fields.backend);
@@ -3625,6 +3629,7 @@ function recordDispatchStartAgentAction(
     model: fields.model,
     assignedBy: fields.assignedBy,
     reason: fields.reason,
+    ...(fields.promptVariant ? { promptVariant: fields.promptVariant } : {}),
   });
   const summary = runEventSummary({
     runId: fields.runId,
@@ -8151,12 +8156,19 @@ export async function tick(
         repo: item.repo.split(/[\\/]/).filter(Boolean).pop(),
         candidates: [],
       });
+      // The arm is outcome evidence, not just prompt text: every dispatch
+      // record this item produces carries arm/classId/mode on its route
+      // snapshot so trajectory outcomes attribute merges per prompt arm.
+      const promptVariantStamp: RoutePromptVariant | undefined = promptVariant === null
+        ? undefined
+        : { arm: promptVariant.arm, classId: promptVariant.classId, mode: promptVariant.mode };
       const goal = producerGoalWithGuidance(promptVariant?.prompt ?? itemGoal, item, attemptId, managerCandidate);
       if (managerCandidate && goal !== preparedManagerPrompts.get(item.id)?.prompt) {
         return { item, spentUsd: 0, dispatched: false, dispatch: dispatchTrace(item, {
           backend, tier: backendTier, model: selectedModel, assignedBy: 'manager-context',
           reason: 'Manager guidance changed after routing; waiting for a fresh routing forecast.',
           dispatched: false, runId: attemptId, trajectoryId: `run:${attemptId}`, skipReason: 'manager-context-changed',
+          promptVariant: promptVariantStamp,
         }) };
       }
       // …and its effort / sampling ride on the engine invocation itself.
@@ -8202,6 +8214,7 @@ export async function tick(
           recordDispatchStartAgentAction(item, {
             ts: new Date().toISOString(), machineId, runId: attemptId, backend: backend!,
             tier: backendTier, model: selectedModel, assignedBy, reason: assignmentReason, mode: 'swarm',
+            promptVariant: promptVariantStamp,
           });
           if (!stillOwnsTick()) throw new Error('daemon lock ownership lost before swarm producer start');
           if (!markGeneratedRepairExecutionLaunched(item)) {
@@ -8243,6 +8256,7 @@ export async function tick(
               trajectoryId: `run:${attemptId}`,
               skipReason: 'daemon-lock-lost',
               production: cancelledDispatchProduction(swarmRun.id, 'daemon lock ownership lost', swarmSpent),
+              promptVariant: promptVariantStamp,
             }),
           };
         }
@@ -8579,6 +8593,7 @@ export async function tick(
                     ts: new Date().toISOString(), machineId, runId: attemptId, backend: backend!,
                     tier: backendTier, model: selectedModel, assignedBy,
                     reason: assignmentReason, mode: 'best-of-n',
+                    promptVariant: promptVariantStamp,
                   });
                   bonDispatchStarted = true;
                 }
@@ -8616,6 +8631,7 @@ export async function tick(
                 trajectoryId: `run:${attemptId}`,
                 skipReason: 'daemon-lock-lost',
                 production: cancelledDispatchProduction(attemptId, 'daemon lock ownership lost', swarmSpent),
+                promptVariant: promptVariantStamp,
               }),
             };
           }
@@ -8674,6 +8690,7 @@ export async function tick(
                 trajectoryId: `run:${attemptId}`,
                 skipReason: noProposalProductionReason(production) ?? 'empty-best-of-n',
                 production,
+                promptVariant: promptVariantStamp,
               }),
             };
           }
@@ -8694,6 +8711,7 @@ export async function tick(
             recordDispatchStartAgentAction(item, {
               ts: new Date().toISOString(), machineId, runId: attemptId, backend: backend!,
               tier: backendTier, model: selectedModel, assignedBy, reason: assignmentReason, mode: 'single',
+              promptVariant: promptVariantStamp,
             });
             if (!stillOwnsTick()) throw new Error('daemon lock ownership lost before direct producer start');
             if (!markGeneratedRepairExecutionLaunched(item)) {
@@ -8762,6 +8780,7 @@ export async function tick(
                 trajectoryId: runTrajectoryId,
                 skipReason: 'daemon-lock-lost',
                 production: cancelledDispatchProduction(runState.id, 'daemon lock ownership lost', swarmSpent),
+                promptVariant: promptVariantStamp,
               }),
             };
           }
@@ -8920,6 +8939,7 @@ export async function tick(
               trajectoryId: runTrajectoryId,
               skipReason: 'daemon-lock-lost',
               production: cancelledDispatchProduction(runState.id, 'daemon lock ownership lost', swarmSpent),
+              promptVariant: promptVariantStamp,
             }),
           };
         }
@@ -8958,6 +8978,7 @@ export async function tick(
 		          outcome: 'engine-failed',
 		          reason: errorReason,
 		        },
+		        promptVariant: promptVariantStamp,
 		      });
 	      audit({
 	        action: 'daemon:swarm-error',
@@ -8983,6 +9004,7 @@ export async function tick(
       trajectoryId: runTrajectoryId,
       ...(dispatchSkipReason ? { skipReason: dispatchSkipReason } : {}),
       ...(dispatchProduction ? { production: dispatchProduction } : {}),
+      promptVariant: promptVariantStamp,
     });
 
     // M53: anomaly-hold — if run cost > k×p50, hold the proposal PENDING and

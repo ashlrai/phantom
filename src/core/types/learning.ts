@@ -95,6 +95,19 @@ export type AgentSemanticEventV1 =
       targetEventId?: string;
     });
 
+/**
+ * The prompt-variant assignment a dispatch ran under, stamped on the
+ * route snapshot so trajectory outcomes can be attributed per arm. arm
+ * and classId are the eval vocabulary's bounded labels; mode records
+ * whether the arm was the registry's promoted winner or a deterministic
+ * mid-experiment A/B bucket.
+ */
+export interface RoutePromptVariant {
+  arm: string;
+  classId: string;
+  mode: 'promoted' | 'ab';
+}
+
 export interface RouteSnapshot {
   backend?: EngineId | string | null;
   tier?: EngineTier | string | null;
@@ -108,6 +121,8 @@ export interface RouteSnapshot {
   skillPolicyVersion?: string;
   /** Whether selected skills were observed, applied, or disabled. */
   skillMode?: 'shadow' | 'active' | 'disabled';
+  /** Prompt-variant arm this dispatch ran under, when the seam assigned one. */
+  promptVariant?: RoutePromptVariant;
 }
 
 export interface PromptContextSummary {

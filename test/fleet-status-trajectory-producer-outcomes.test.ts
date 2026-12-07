@@ -11,6 +11,7 @@ import {
   type TrajectoryLearningStatus,
   type TrajectoryRecord,
 } from '../src/core/autonomy/trajectory-records.js';
+import type { RoutePromptVariant } from '../src/core/types.js';
 
 const TS0 = '2026-07-09T12:00:00.000Z';
 const TS4 = '2026-07-09T12:04:00.000Z';
@@ -94,6 +95,78 @@ describe('summarizeTrajectoryLearning producerOutcomes', () => {
   });
 });
 
+function armRecord(
+  id: string,
+  promptVariant: RoutePromptVariant | undefined,
+  overrides: Partial<TrajectoryRecord> = {},
+): TrajectoryRecord {
+  return producerRecord(id, {
+    ...(promptVariant ? { routeSnapshot: { promptVariant } } : {}),
+    ...overrides,
+  });
+}
+
+describe('summarizeTrajectoryLearning promptArmOutcomes', () => {
+  it('partitions learning-eligible outcomes by recorded prompt arm', () => {
+    const adaptive: RoutePromptVariant = { arm: 'prompt:adaptive', classId: 'docs', mode: 'promoted' };
+    const plainAb: RoutePromptVariant = { arm: 'prompt:plain', classId: 'docs', mode: 'ab' };
+    const summary = summarizeTrajectoryLearning([
+      armRecord('t-adaptive-merged', adaptive, { realizedOutcome: 'reverted' }),
+      armRecord('t-adaptive-pending', adaptive, { terminalOutcome: 'pending' }),
+      armRecord('t-plain-ab-merged', plainAb),
+      armRecord('t-plain-ab-failed', plainAb, { terminalOutcome: 'failed' }),
+      // Same arm under the other experiment class is a different cohort.
+      armRecord('t-tests-adaptive', { arm: 'prompt:adaptive', classId: 'tests', mode: 'ab' }),
+      // No stamp: incumbent dispatch — counted in the pooled tallies only.
+      armRecord('t-unstamped', undefined),
+      // Not learning-eligible: proposal coverage missing, never enters a row.
+      armRecord('t-ineligible', adaptive, {
+        coverage: {
+          dispatch: true, proposal: false, evidence: true,
+          decision: true, agentAction: true, skillUse: false,
+        },
+      }),
+    ], 24);
+
+    expect(summary.promptArmOutcomes?.arms).toEqual([
+      {
+        classId: 'docs',
+        arm: 'prompt:adaptive',
+        mode: 'promoted',
+        trajectories: 2,
+        terminalOutcomes: { merged: 1, pending: 1 },
+        realizedOutcomes: { reverted: 1 },
+      },
+      {
+        classId: 'docs',
+        arm: 'prompt:plain',
+        mode: 'ab',
+        trajectories: 2,
+        terminalOutcomes: { merged: 1, failed: 1 },
+      },
+      {
+        classId: 'tests',
+        arm: 'prompt:adaptive',
+        mode: 'ab',
+        trajectories: 1,
+        terminalOutcomes: { merged: 1 },
+      },
+    ]);
+    // The partition covers exactly the stamped learning-eligible records —
+    // unstamped and ineligible trajectories never leak into an arm row.
+    const total = summary.promptArmOutcomes!.arms.reduce((n, row) => n + row.trajectories, 0);
+    expect(total).toBe(5);
+    expect(summary.population?.learningEligible).toBe(6);
+  });
+
+  it('omits promptArmOutcomes when no record carried a stamp', () => {
+    const summary = summarizeTrajectoryLearning([
+      producerRecord('t-plain', { terminalOutcome: 'merged' }),
+    ], 24);
+    expect(summary.promptArmOutcomes).toBeUndefined();
+  });
+});
+
 function statusSummary(): TrajectoryLearningStatus {
   return {
     version: 1,
@@ -115,6 +188,25 @@ function statusSummary(): TrajectoryLearningStatus {
         },
         {
           backend: 'unknown',
+          trajectories: 1,
+          terminalOutcomes: { merged: 1 },
+        },
+      ],
+    },
+    promptArmOutcomes: {
+      arms: [
+        {
+          classId: 'docs',
+          arm: 'prompt:adaptive',
+          mode: 'promoted',
+          trajectories: 2,
+          terminalOutcomes: { merged: 1, pending: 1 },
+          realizedOutcomes: { reverted: 1 },
+        },
+        {
+          classId: 'docs',
+          arm: 'prompt:plain',
+          mode: 'ab',
           trajectories: 1,
           terminalOutcomes: { merged: 1 },
         },
@@ -184,5 +276,43 @@ describe('withholdTrajectoryMetrics producerOutcomes', () => {
     // The pooled terminal tallies and per-record recent evidence keep standing.
     expect(withheld.terminalOutcomes).toBeDefined();
     expect(withheld.recent).toHaveLength(1);
+  });
+});
+
+describe('withholdTrajectoryMetrics promptArmOutcomes', () => {
+  it('passes prompt-arm outcomes through when terminal and realized evidence are available', () => {
+    const withheld = withholdTrajectoryMetrics(statusSummary(), new Set(), {
+      terminal: true, realized: true, traces: true,
+    });
+    expect(withheld.promptArmOutcomes).toEqual(statusSummary().promptArmOutcomes);
+  });
+
+  it('withholds the whole partition when terminal evidence is unavailable', () => {
+    const withheld = withholdTrajectoryMetrics(statusSummary(), new Set(), {
+      terminal: false, realized: false, traces: false,
+    });
+    expect(withheld.promptArmOutcomes).toBeUndefined();
+  });
+
+  it('strips only realized tallies when realized evidence is unavailable', () => {
+    const withheld = withholdTrajectoryMetrics(statusSummary(), new Set(), {
+      terminal: true, realized: false, traces: true,
+    });
+    expect(withheld.promptArmOutcomes?.arms).toEqual([
+      {
+        classId: 'docs',
+        arm: 'prompt:adaptive',
+        mode: 'promoted',
+        trajectories: 2,
+        terminalOutcomes: { merged: 1, pending: 1 },
+      },
+      {
+        classId: 'docs',
+        arm: 'prompt:plain',
+        mode: 'ab',
+        trajectories: 1,
+        terminalOutcomes: { merged: 1 },
+      },
+    ]);
   });
 });

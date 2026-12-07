@@ -532,6 +532,34 @@ describe('M343 agent action ledger', () => {
     expect(raw).toContain('"proseDigest":"sha256:');
   });
 
+  it('round-trips a recorded prompt-variant arm and drops malformed stamps', () => {
+    recordAgentAction(makeEvent({
+      routeSnapshot: {
+        backend: 'codex',
+        tier: 'frontier',
+        assignedBy: 'router',
+        reason: 'route-selected',
+        promptVariant: { arm: 'prompt:adaptive', classId: 'docs', mode: 'promoted' },
+      },
+    }));
+    recordAgentAction(makeEvent({
+      ts: '2026-07-08T12:01:00.000Z',
+      routeSnapshot: {
+        backend: 'codex',
+        promptVariant: { arm: 'prompt:plain', classId: 'docs', mode: 'sideways' as never },
+      },
+    }));
+
+    const events = readAgentActions();
+    expect(events).toHaveLength(2);
+    const stamped = events.find((e) => e.ts === '2026-07-08T12:00:00.000Z');
+    const malformed = events.find((e) => e.ts === '2026-07-08T12:01:00.000Z');
+    expect(stamped?.routeSnapshot?.promptVariant).toEqual({
+      arm: 'prompt:adaptive', classId: 'docs', mode: 'promoted',
+    });
+    expect(malformed?.routeSnapshot?.promptVariant).toBeUndefined();
+  });
+
   it('rejects corrupted enum-like legacy rows before returning summaries', () => {
     const dir = agentActionsDir();
     mkdirSync(dir, { recursive: true });
