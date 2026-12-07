@@ -7534,7 +7534,21 @@ store `store` reports, so their health tracks it, and the section
 describes this process's adapter table, never a fleet-wide channel
 census; `adapters` is null only when the registry cannot be read —
 `source:'unavailable'`, never an invented empty table — channel ids and
-verdicts only, never adapter internals or message data), and — as a
+verdicts only, never adapter internals or message data), and — on the
+async `readUnifiedBusStatusWithChannelHealth` composition the `status`
+verb and both bus-status MCP tools serve, absent on the synchronous
+`readUnifiedBusStatus` read — the owner-channel bridge transport health
+(`channelHealth`: the same `readChannelHealth` projection `phm fleet
+channel-health`, `phm channels`, the unified inbox `channel-health`
+source and `ashlr_comms_channel_health` serve, run under the probe's
+`runsRoot` runs dir — `options.runsRoot`, else `ASHLR_RUNS_DIR` or
+`~/.ashlr-runs` inside the projection's own sources — and the probe's
+`now` clock; `source` `'available'` carries the per-channel
+LIVE/DEGRADED/BLOCKED/UNKNOWN `ChannelHealth` rows verbatim — configured
+and processAlive verdicts, unanswered counts, last receipt times,
+reply-coverage proof and missing-piece names, never credential values,
+handles or bodies — `'unavailable'` with `channels: null` when the
+projection cannot complete, never an invented healthy report), and — as a
 verdict over the claim journal and
 coordination table rather than another dependency — the claim-store drift
 comparison (`readClaimStoreDrift` run over the probe's own two reads, the
@@ -7554,6 +7568,20 @@ unknown is never open). Each section
 reports its own real state, a failed probe degrades only its own section, and
 the read never throws, writes or takes a lock; unknown stays null, never zero.
 See [Unified bus](docs/AGENT-BUS.md#unified-bus-identities-dms-channels-handoffs-and-wake).
+
+`src/core/agents/bus-status-channels.ts`: `readUnifiedBusStatusWithChannelHealth(options?,
+deps?)` is the async composition the `agents bus status` verb and both
+bus-status MCP tools serve — the synchronous `readUnifiedBusStatus` probe
+plus the `channelHealth` section merged on top, resolved under the probe's
+`runsRoot` runs dir and `now` clock exactly as the unified inbox's
+`channel-health` source resolves them. The section is optional on
+`UnifiedBusStatus`: the synchronous read leaves it absent rather than
+reporting a section it never read — the same optional-section contract
+`work mine`'s async-only reads keep — and a thrown or malformed health
+read degrades the section to `source:'unavailable'` with `channels: null`
+rather than failing the probe, so the composition never throws either.
+`deps.channelHealth` injects the health read for tests; production callers
+pass only `options`.
 
 `src/core/agents/bus-thread.ts`: `readAgentBusThread(id, options?, filters?, limit?)`
 returns `{ status: 'invalid'; reason }` for a non-printable id, a filter set

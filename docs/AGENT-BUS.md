@@ -3350,8 +3350,9 @@ coordinates scope only — holding one never permits a merge, a push, or
 spending, and the claimed body is still untrusted data, never executed.
 
 **Status.** `phm agents bus status [--json]` is a read-only probe of the
-twenty-nine dependencies every verb above touches plus the outbound send
-gate every write verb passes through: the message store (retained/live/expired
+twenty-nine dependencies every verb above touches, the owner-channel
+bridge health verdicts and the outbound send gate every write verb passes
+through: the message store (retained/live/expired
 counts against its caps through the same tolerant inspection every sibling
 bus read runs — one damaged retained row is skipped and counted in
 `skipped` rather than failing the whole section `unavailable` while
@@ -3643,7 +3644,29 @@ store `store` reports, so their health tracks it, and the section
 describes this process's adapter table, never a fleet-wide channel
 census; `adapters` is null only when the registry cannot be read —
 `source:'unavailable'`, never an invented empty table — channel ids and
-verdicts only, never adapter internals or message data), plus the
+verdicts only, never adapter internals or message data), the owner-channel
+bridge transport health `channelHealth` — the slack/iMessage verdicts
+`phm fleet channel-health`, `phm channels`, the unified inbox
+`channel-health` source and `ashlr_comms_channel_health` serve through
+the same `readChannelHealth` projection, so this probe and those surfaces
+can never disagree about whether owner-bound mail lands. The `channels`
+section above reports process-local adapter registration, where
+slack/imessage/email/telegram keep no in-process adapter by design and
+read `no-adapter`/`unknown` permanently; `channelHealth` carries the real
+transport verdict owner-bound sends depend on — configured and
+processAlive verdicts, unanswered in-window request counts, last inbound
+and reply receipt times, reply-coverage proof (`idle`/`unproven`/
+`verified`), durable-ingress tallies and missing-piece names per channel,
+never credential values, handles or bodies. The health read is async
+(process checks and journal reads), so the section rides the async
+`readUnifiedBusStatusWithChannelHealth` composition the `status` verb and
+both bus-status MCP tools serve — the synchronous `readUnifiedBusStatus`
+leaves it absent rather than reporting a section it never read, the same
+optional-section contract `work mine`'s async reads keep (`source`
+`'available'` carries the per-channel LIVE/DEGRADED/BLOCKED/UNKNOWN rows
+verbatim under the probe's `runsRoot` runs dir and `now` clock;
+`'unavailable'` with `channels: null` when the projection itself cannot
+complete — never an invented healthy report), plus the
 claim-store drift verdict the claim journal and the
 coordination table imply — the same `fleet.claim-drift.v1` read
 `ashlr fleet claim-drift` serves, run over the probe's own two reads so the

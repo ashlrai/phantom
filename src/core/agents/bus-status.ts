@@ -32,7 +32,14 @@
  * section reports its own real state; a section that cannot be read reports
  * unavailable or null, never zero, and the whole read never throws. Read-only:
  * takes no writer lock, writes nothing, makes no network calls and grants
- * nothing. */
+ * nothing.
+ *
+ * `bus-status-channels.ts` composes this read with the async owner-channel
+ * bridge health projection (`readChannelHealth`) into
+ * `readUnifiedBusStatusWithChannelHealth`, the read the `status` verb and
+ * the bus-status MCP tools serve so the `channelHealth` section — absent
+ * on this synchronous read — reports the real slack/iMessage transport
+ * verdicts the `channels` adapter registry cannot. */
 import { lstatSync, readdirSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
@@ -73,6 +80,7 @@ import { probeLocalWriteGate, type LocalWriteGateProbe } from './send-gate.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { realHome } from '../real-home.js';
 import { readTrailClaims, type TrailClaimsRead } from '../stigmergy.js';
+import type { ChannelHealth as OwnerChannelHealth } from '../fleet/channel-health.js';
 import { orgRunsRoot } from '../org/agent-plane-reader.js';
 import { previewOrgOutbox } from '../org/agent-plane-outbox.js';
 import { readBusMirrorLagSync } from '../fleet/bus-mirror-dispatch.js';
@@ -760,6 +768,32 @@ export interface UnifiedBusStatus {
      * `'unknown'` when nothing can assess it — never collapsed to a
      * boolean and never guessed for an unregistered channel. */
     adapters: Array<{ id: ChannelId; adapterRegistered: boolean; healthy: ChannelHealth }> | null;
+  };
+  /** Owner-channel bridge transport health — the slack/iMessage verdicts
+   * `phm fleet channel-health`, `phm channels`, the unified inbox
+   * `channel-health` source and `ashlr_comms_channel_health` serve through
+   * the same `readChannelHealth` projection, so this probe and those
+   * surfaces can never disagree about whether owner-bound mail lands.
+   * The `channels` section above reports process-local adapter
+   * registration — slack/imessage/email/telegram keep no in-process
+   * adapter by design and read `no-adapter`/`unknown` there permanently;
+   * this section carries the real transport verdict owner-bound sends
+   * depend on. Present only on the async
+   * `readUnifiedBusStatusWithChannelHealth` read the `status` verb and
+   * both bus-status MCP tools serve; the synchronous
+   * `readUnifiedBusStatus` leaves it absent rather than reporting a
+   * section it never read. `source` 'available' carries the per-channel
+   * LIVE/DEGRADED/BLOCKED/UNKNOWN rows verbatim — configured and
+   * processAlive verdicts, unanswered counts, last receipt times,
+   * reply-coverage proof and missing-piece names, never credential
+   * values, handles or bodies; 'unavailable' means the health read
+   * itself could not complete — never an invented healthy report. */
+  channelHealth?: {
+    source: 'available' | 'unavailable';
+    /** One `ChannelHealth` row per probed owner channel exactly as
+     * `readChannelHealth` reports it; null when the read could not
+     * complete. */
+    channels: OwnerChannelHealth[] | null;
   };
   /** Outbound send gate behind every bus write verb — the kill-switch
    * sentinel and the comms soft-pause flag `localWriteGate` consults
