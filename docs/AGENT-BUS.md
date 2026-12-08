@@ -1848,7 +1848,7 @@ invalid clock still answers `unavailable`, never an invented feed.
 `phm agents bus work statuses [--job <id>] [--owner <agent>]
 [--exclude-owner <agent>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>]
 [--provider <p>] [--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
-[--contains <text>] [--limit <1-512>] [--frame <cli>]` reads the durable
+[--contains <text>] [--claims] [--limit <1-512>] [--frame <cli>]` reads the durable
 per-job status registry back — the coordination `statuses` table every
 accepted `work.status` post writes through `setWorkStatus`, one row per
 job id holding the last recorded status, announcer owner, provider, repo
@@ -1876,13 +1876,25 @@ pages the filtered list (1–512, the registry's own row bound so a page
 can cover the whole table) and reports `matched`/`omitted` honestly, and
 `--frame <cli>` prints the same rows as one bounded block under BEGIN/END
 UNTRUSTED AGENT BUS WORK STATUSES markers, the same scrub and 32 KiB clip
-bound every other bus `--frame` read applies. `source` stays honest —
+bound every other bus `--frame` read applies. `--claims` joins the live
+coordination holds the same store read already carries — the `work feed
+--claims` answer applied to registry rows the feed no longer projects —
+so the result then carries `claims:{source,holds,truncated}` (every live
+lease blocking a listed row's declared claim keys, capped at 1024 with
+`truncated` marking the cut and holds regrouped under the shown page) and
+open-status rows (`queued`/`rescheduled`) report the feed's
+`freeKeys`/`heldKeys`/`claimable` per-key coverage — "which feed-forgotten
+jobs still have claimable scope" is one read instead of a `claim list
+--key` pass per declared key, and hold coverage is complete whenever the
+table reads since statuses and claims share the one store. `source` stays
+honest —
 `missing` is a verified-empty table, `unavailable` means statuses are
 unknown, never an invented empty registry. `fleet_work_statuses` (the
 isolated fleet MCP tool) and `ashlr_agent_bus_work_statuses` (the native
 `phm mcp` gateway, read) serve the same `listBusWorkStatuses` projection
 off one shared parser — `job`/`owner`/`excludeOwner`/`status`/`provider`/
-`repo`/`since`/`before`/`contains`/`limit` the same filters under the same
+`repo`/`since`/`before`/`contains`/`claims`/`limit` the same filters under
+the same
 validation — so an MCP-connected agent answers "what status did job X
 last report" on either surface after the feed's retained envelopes roll
 off, without shelling out to `phm`; it accepts no caller root or path and

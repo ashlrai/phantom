@@ -4863,7 +4863,7 @@ absent `limit` returns the whole filtered list exactly as before.
 prints it.
 `listBusWorkStatuses(BusWorkStatusesOptions)` (`root?`, `now?`, `job?`,
 `owner?`, `excludeOwner?`, `status?`, `provider?`, `repo?`, `since?`,
-`before?`, `contains?`, `limit?`) is the read-side companion over the
+`before?`, `contains?`, `claims?`, `limit?`) is the read-side companion over the
 coordination
 `statuses` table — the durable per-job registry every accepted
 `work.status` post writes through `setWorkStatus`, one row per job id
@@ -4890,7 +4890,25 @@ applied. A set `contains` keeps rows whose rendered fields — `jobId`,
 `owner`, `provider`, `repo`, `status` and each `claimKeys` entry — carry
 the needle under the shared `busReadContains`/`busReadContainsMatch` rule,
 so a match is always visible in the row it selects; every field is
-structured, so no free-text detail ever leaves the store. A set `limit`
+structured, so no free-text detail ever leaves the store. A set `claims`
+joins the live coordination holds the same `listCoordination` read already
+carries — the `work feed --claims` join applied to registry rows — reusing
+the shared `busWorkFeedClaimOverlapIndex`/`busWorkFeedHoldIndex`/
+`busWorkFeedJobHold` helpers and the exported `BUS_WORK_HOLDS_MAX` bound the
+feed's hold list caps at: the ok result then carries `claims` as
+`{source, holds, truncated}` (`BusWorkFeedClaims` — every live lease
+blocking a listed row's declared claim keys as `{jobId, claimKey, owner,
+leaseUntil, origin, sourceId}`, tokens never leaving the store, holds
+regrouped under the shown page so a hold never names a row `--limit` hid)
+and open-status rows (`BUS_FEED_OPEN_STATUSES` — `queued`/`rescheduled`)
+carry the same `freeKeys`/`heldKeys`/`claimable` tri-state fields a feed
+job reports on the new `BusWorkStatusRow` row type, while every other
+status keeps only the raw holds since `claimable` has no meaning off the
+open set. Coverage is complete whenever the table reads — `missing` is a
+verified-empty claims table and `unavailable` never reaches an ok result
+because statuses share the store — so the per-key verdicts are never the
+feed's `unknown` state; `truncated` still nulls `freeKeys` and can null
+`claimable`. A set `limit`
 keeps the first rows of the filtered order — a safe integer 1..512, the
 registry's own row bound `COORDINATION_STATUS_MAX_ROWS` so a page can
 cover the whole table — and the result then reports `matched` (the
@@ -4900,10 +4918,11 @@ page), the same honest-truncation pair `claim list --limit` reports;
 `BUS_WORK_STATUSES_LIMIT_MAX` exports that bound.
 `phm agents bus work statuses [--job] [--owner] [--exclude-owner]
 [--status] [--provider] [--repo] [--since] [--before] [--contains]
-[--limit] [--frame
+[--claims] [--limit] [--frame
 <cli>]` prints it — one line per row (`jobId status=… owner=… provider=…
-repo=… updated=<iso> keys=…`) plus the `statuses=… source=… as-of=…`
-summary — exit 0 ok, 2 invalid, 1 unavailable; `--frame` renders the same
+repo=… updated=<iso> keys=… [claimable=yes|no|unknown]`) plus `held …`
+lines for each shown hold and the `statuses=… source=… claims=…
+as-of=…` summary — exit 0 ok, 2 invalid, 1 unavailable; `--frame` renders the same
 lines as one bounded block under BEGIN/END UNTRUSTED AGENT BUS WORK
 STATUSES markers, carried as `framed` beside the JSON result.
 `listBusWorkClaims(BusWorkClaimsListOptions)` (`root?`, `now?`, `state?`,

@@ -104,6 +104,8 @@ phm comms-agent drafts --message-id mail-1 --json
 phm comms-agent inbox --id mail-1 --json
 phm comms-agent drafts --status pending --frame claude
 phm comms-agent inbox --class person --frame claude
+phm comms-agent runs --json
+phm comms-agent runs --since 1d --limit 20 --json
 phm comms-agent intake --file drop.json --json
 cat drop.json | phm comms-agent intake --file - --json
 ```
@@ -231,6 +233,25 @@ unknown, never reported as none) — and
 so a pass may have run and the answer stays unknown rather than reported as
 never-ran. A pass that fails mid-flight appends nothing, so a stale `at` is
 itself the signal that passes are not completing.
+
+`runs` pages the same journal `status.lastRun` reads — every verified
+`comms-agent.run.v1` record, newest first — so pass history is one bounded
+read rather than only the newest record. Each entry carries the same
+projection `lastRun.run` serves — completion `at`, lane and `laneReason`,
+triage depth, per-status send outcome counts and the pass's per-message
+`summaries` (`null` on records written before the field existed) — and the
+page's own `matched`/`truncated`/`skipped` triple keeps the same honest
+coverage `drafts` reports: `matched` is the filtered total before
+`--limit` clips the page, `truncated` marks a clipped page and `skipped`
+counts the damaged `runs.jsonl` rows the tolerant read could not use, so a
+partial journal never passes as the complete pass history. `--since` and
+`--before` window the page on each record's `at` stamp under the same
+`[since, before)` rule `drafts` keeps on `createdAt` — a record whose `at`
+does not parse as a date proves no membership and stays out rather than
+guessing a time. With no pass ever completed the journal is verified-empty
+and the page is an honest empty list — `matched` 0 — never an error and
+never a fabricated count, and an unfiltered page's `runs[0]` is the same
+record `status.lastRun` reports.
 
 MCP tools: `ashlr_comms_agent_status`, `ashlr_comms_agent_drafts`,
 `ashlr_comms_agent_inbox`, `ashlr_comms_agent_run`, and
