@@ -1530,7 +1530,6 @@
 /test/release-path-policy-v2.test.ts @masonwyatt23
 /test/release-pr-merge-recut-31.test.ts @masonwyatt23
 /test/remote-gateway-policy-job-detail-nov01.test.ts @masonwyatt23
-/test/remote-gateway-policy-phone-bus-drop.test.ts @masonwyatt23
 /test/remote-gateway-policy-phone-routes-31.test.ts @masonwyatt23
 /test/remote-gateway-policy.phone-bus-drop.test.ts @masonwyatt23
 /test/repo-holds-310b.test.ts @masonwyatt23
