@@ -653,6 +653,35 @@ describe('cmdFleetLaneStarve', () => {
     rmSync(promptPath);
     expect((await lane()).blocked).toEqual({ local_scope_unavailable: 1 });
   });
+  it('replays dispatchd\'s codex-local mid-cap and loopback verdicts from status admission', async () => {
+    const promptDir = join(dir, 'queue', 'prompts');
+    mkdirSync(promptDir, { recursive: true });
+    const promptPath = join(promptDir, 'RQ-A.md');
+    writeFileSync(promptPath, 'RQ-A (P1, pool=codex-local, size<=40): scoped local work\n');
+    writeFileSync(join(dir, 'queue', 'slots.json'), '{}');
+    writeFileSync(join(dir, 'queue', 'ready.tsv'),
+      ['RQ-A', 'phantom', 'codex-local', 'mid', promptPath].join('\t') + '\n');
+    const lanes = { 'codex-local': { running: 1, target: 4, queued: 1 } };
+    const status = (admission: Record<string, unknown>) => JSON.stringify({
+      last_tick: new Date(NOW).toISOString(), lanes, admission,
+    });
+    const lane = async () => JSON.parse((await run()).lines[0]!).lanes[0];
+
+    // dispatchd publishes local_mid/local_mid_cap/codex_local_healthy beside
+    // the admission verdicts; the replay applies the same per-row gates.
+    writeFileSync(join(dir, 'queue', 'status.json'), status({ local_mid: 4, local_mid_cap: 4, codex_local_healthy: true }));
+    expect((await lane()).blocked).toEqual({ local_scope_unavailable: 1 });
+
+    writeFileSync(join(dir, 'queue', 'status.json'), status({ local_mid: 0, local_mid_cap: 4, codex_local_healthy: false }));
+    expect((await lane()).blocked).toEqual({ local_unhealthy: 1 });
+
+    // A stale admission block (ts != last_tick) is not this tick's evidence.
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      last_tick: new Date(NOW).toISOString(), lanes,
+      admission: { ts: '2000-01-01T00:00:00.000Z', local_mid: 9, local_mid_cap: 1, codex_local_healthy: false },
+    }));
+    expect((await lane()).blocked).toEqual({ deferred_after_selection: 1 });
+  });
   it('prints the top blocked codes in plain text', async () => {
     writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
       last_tick: new Date(NOW).toISOString(),

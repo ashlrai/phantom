@@ -179,7 +179,7 @@ snapshot yields numeric zeroes.
 The optional `market` argument carries the dispatcher's market inputs
 (`slots`, `models`, `budget`, `adaptive`, `hold`, `routerQueue`,
 `batchSessions`, `claudeRecoveries`, `resourceLive`, `promptTexts`,
-`admission`, `retryBlocks`, `nowMs` —
+`admission`, `retryBlocks`, `nowMs`, `localMid`, `localMidCap`, `codexLocalHealthy` —
 the same `UnfedMarketInputs` shape `phm fleet unfed` reads); `nowMs` defaults
 to `now` so adaptive.json freshness is judged against the same instant. The
 three gate inputs replay dispatchd's post-`lane_view` per-destination
@@ -189,6 +189,15 @@ from `claude`/`claude-api`/metered lanes as `claude_recovery_lane_excluded`,
 and `state/resource-live.json` decides whether an API lane's advertised
 `included` cost class survives the promo rewrite to `metered` (which then
 records `metered_api_opt_in_required` for rows without the opt-in). The
+admission-block scalars `localMid`, `localMidCap` and `codexLocalHealthy`
+replay dispatchd's codex-local per-row gates: `local_unhealthy` on a
+proven-false loopback verdict, ahead of `local_scope_unavailable`, which
+the `mid`-tier `localMid >= localMidCap` count joins beside the oversize
+prompt leg. `admissionLocalGates(admission, lastTick)`
+(`src/core/fleet/unfed-market.ts`) extracts them from status.json's
+same-tick admission block — a stale or foreign `ts` and each malformed
+field read null, never a guessed verdict — and every replay consumer
+fills them from the status document it already parsed. The
 derived replay also applies dispatchd's `lane_admission` weekly-quota
 pacing gate (`usage_verdict`): a lane whose budget-overrides
 `weekly_used_pct`/`reset_at` reading paces routine claims behind its reset
@@ -8423,7 +8432,9 @@ models.json, queue/budget-overrides.json, queue/adaptive.json, HOLD,
 queue/router-queue.md, bin/batch-sessions.json, queue/claude-recoveries.json,
 state/resource-live.json, the candidate-gate verdicts `readReadyAdmission`
 probes, the empty-retry blocks `readReadyRetryBlocks` folds from the
-metrics/jobs.jsonl tail) plus the deduped runnable ready rows — whenever
+metrics/jobs.jsonl tail, and the status.json admission block's codex-local
+gate scalars `local_mid`/`local_mid_cap`/`codex_local_healthy`) plus the
+deduped runnable ready rows — whenever
 queue/ready.tsv reads healthy. Each lane row then carries `launchable`: the
 count of its hinted ready rows the shared work market would not reject there
 (`derivedRowCodes` returns only `deferred_after_selection`), or null when the
