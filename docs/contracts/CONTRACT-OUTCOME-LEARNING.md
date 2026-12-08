@@ -271,7 +271,19 @@ closed vocabulary, else re-derived from the row's own `exit_code` and
 nonzero exit is `error`, a clean zero exit is the healthy `no_diff`
 no-op, and a missing exit status is `unknown`. No-op and capture-gap
 empties never count, matching the lane penalty's rule that only
-infra-failed empties are evidence. A `launch_failed`/`launch_terminal`
+infra-failed empties are evidence. The same `empty: true` close also
+carries the finish row's own recorded `failure_reason` — dispatchd's
+`classify_empty_failure` label naming why the run produced nothing (a
+provider wall, sandbox denial, missing tool, launch timeout, exit-status
+capture gap or the residual nonzero-exit bucket) — which the cell
+tallies per label as `failureReasons`, sorted by count descending then
+label and capped at eight entries, `null` when no empty close recorded
+a cause. The label joins only in the bounded identifier shape and each
+empty close contributes its own row's cause, so a relaunch's repeated
+empties count each attempt honestly — unlike the per-job post-hoc tag's
+consume-once rule — and the `unknown`-class finishes `emptyFailures`
+deliberately skips still record their cause, which is the only signal
+those capture gaps ever produce. A `launch_failed`/`launch_terminal`
 row — `retry` and `give_up` actions alike, on a solo job or a dead batch
 session closing its member attempts — resolves its open assign as
 `closed` and counts the cell's `launchDeaths`; batch-member
@@ -403,7 +415,16 @@ provider-wall receipt — so a seat that keeps dying on confirmed
 usage-limit, quota or auth walls surfaces as named work even though
 every affected attempt reads the same generic `closed`; its task names
 the cell's dominant recorded wall causes from `wallCauses`, and its rate
-is the share of the cell's attempts carrying the flag. The
+is the share of the cell's attempts carrying the flag. The `empty-cause`
+pattern reads the cell's `failureReasons` tally instead: when its dominant
+pattern-eligible recorded cause reaches the same three-attempt count —
+every recorded label except the residual `agent_exit_nonzero` bucket the
+generic `emptyFailures` count already covers — the job names that cause in
+its title and task, lists the cell's other recorded causes, and adds the
+fix direction the label family implies, so a recurring provider wall,
+sandbox denial, missing tool, launch timeout or exit-status capture gap
+surfaces as named work even when the class counts cannot see it. Its rate
+is the dominant cause's count over the cell's attempts. The
 `review-reject` pattern counts the cell's
 `reviewRejects` — closed-unmerged verdicts whose own pull request's
 newest recorded cross-review verdict was `reject` stamped at or before

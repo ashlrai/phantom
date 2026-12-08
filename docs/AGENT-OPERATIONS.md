@@ -268,7 +268,13 @@ fold attributes each receipt to the attempt whose launch era contains it
 and a `closed` attempt with an in-era receipt counts `wallDeaths` (with
 `wallCauses` tallying the newest in-era receipt's label per attempt),
 feeding the `provider-wall` improvement pattern — merged and reverted
-attempts keep their verdicts. Batch
+attempts keep their verdicts. The finish
+row's own recorded `failure_reason` — dispatchd's `classify_empty_failure`
+label naming why the run produced nothing — tallies per cell as
+`failureReasons` on every `empty: true` close, including the `unknown`-class
+capture gaps `emptyFailures` skips, and a recurring dominant cause feeds
+the `empty-cause` improvement pattern with the label's fix direction.
+Batch
 sessions count per member: a `batch_claim` row is the member's dispatch
 record and the session's `launch` row (under its `RQ-BATCH-*` id) opens one
 attempt per member; a requeue-word `task_outcome` or a session-id
