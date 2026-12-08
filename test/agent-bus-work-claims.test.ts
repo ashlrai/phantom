@@ -261,6 +261,87 @@ describe('listBusWorkClaims', () => {
     expect(listBusWorkClaims({ root, now: NOW, job: 'bad job' })).toMatchObject({ status: 'invalid' });
   });
 
+  it('filters by the leased envelope\'s routing labels — from, to, exchange, channel and topic', () => {
+    const root = tempDir('bus-claims-');
+    expect(registerAgentIdentity({ handle: 'planner', aliases: ['lane-planner'] }, { root }).status).toBe('created');
+    expect(registerAgentIdentity({ handle: 'ops', aliases: ['lane-ops'] }, { root }).status).toBe('created');
+    /** Post one routed envelope received at NOW-5s and claim it for `owner`. */
+    const routed = (id: string, from: string, to: string, owner: string): void => {
+      const res = appendBusInbox({ id, from, to, priority: 'P1', ttl: 3_600_000, body: 'work' },
+        { root, now: () => NOW - 5_000 });
+      expect(res.status).toBe('posted');
+      now = NOW;
+      acquire(root, id, owner);
+      now = NOW;
+    };
+    routed('msg-planner-to-ops', 'planner', 'agent:ops', 'worker-a');
+    routed('msg-alias-to-ops', 'lane-planner', 'ops', 'worker-a');
+    routed('msg-fake-to-ops', 'fake', 'agent:ops', 'worker-b');
+    routed('msg-planner-to-peer', 'planner', 'agent:peer', 'worker-b');
+    routed('msg-room-deploys', 'planner', 'group:releases:deploys', 'worker-a');
+    routed('msg-room-incidents', 'fake', 'group:releases:incidents', 'worker-b');
+    routed('msg-other-room', 'planner', 'group:other:deploys', 'worker-a');
+    // Sender filters resolve every label of one identity: handle, alias
+    // and agent: address all name planner's rows, never fake's.
+    for (const ref of ['planner', 'lane-planner', 'agent:planner']) {
+      const byFrom = listBusWorkClaims({ root, now: NOW, from: ref });
+      if (byFrom.status !== 'ok') throw new Error('expected ok');
+      expect(byFrom.claims.map(row => row.id).sort())
+        .toEqual(['msg-alias-to-ops', 'msg-other-room', 'msg-planner-to-ops', 'msg-planner-to-peer', 'msg-room-deploys']);
+    }
+    const excluded = listBusWorkClaims({ root, now: NOW, excludeFrom: 'planner' });
+    if (excluded.status !== 'ok') throw new Error('expected ok');
+    expect(excluded.claims.map(row => row.id).sort())
+      .toEqual(['msg-fake-to-ops', 'msg-room-incidents']);
+    // Recipient filters match the same identity labels on the `to` side;
+    // a group: address resolves to no identity and never satisfies --to.
+    const byTo = listBusWorkClaims({ root, now: NOW, to: 'ops' });
+    if (byTo.status !== 'ok') throw new Error('expected ok');
+    expect(byTo.claims.map(row => row.id).sort())
+      .toEqual(['msg-alias-to-ops', 'msg-fake-to-ops', 'msg-planner-to-ops']);
+    // `with`+`to` is the exchange read: both legs of the ops↔planner
+    // exchange list, replacing the plain --to recipient predicate.
+    const exchange = listBusWorkClaims({ root, now: NOW, to: 'ops', with: 'planner' });
+    if (exchange.status !== 'ok') throw new Error('expected ok');
+    expect(exchange.claims.map(row => row.id).sort())
+      .toEqual(['msg-alias-to-ops', 'msg-planner-to-ops']);
+    // Channel and topic decide on the leased recipient's group: address —
+    // composing into one room AND one topic.
+    const byChannel = listBusWorkClaims({ root, now: NOW, channel: 'releases' });
+    if (byChannel.status !== 'ok') throw new Error('expected ok');
+    expect(byChannel.claims.map(row => row.id).sort())
+      .toEqual(['msg-room-deploys', 'msg-room-incidents']);
+    const byTopic = listBusWorkClaims({ root, now: NOW, topic: 'deploys' });
+    if (byTopic.status !== 'ok') throw new Error('expected ok');
+    expect(byTopic.claims.map(row => row.id).sort())
+      .toEqual(['msg-other-room', 'msg-room-deploys']);
+    expect(listBusWorkClaims({ root, now: NOW, channel: 'releases', topic: 'deploys' }))
+      .toMatchObject({ status: 'ok' });
+    const roomDeploys = listBusWorkClaims({ root, now: NOW, channel: 'releases', topic: 'deploys' });
+    if (roomDeploys.status !== 'ok') throw new Error('expected ok');
+    expect(roomDeploys.claims.map(row => row.id)).toEqual(['msg-room-deploys']);
+    // An unresolvable ref keeps exact-label matching on the envelope's raw
+    // labels — 'fake' names no identity, so only the literal label matches.
+    const labelOnly = listBusWorkClaims({ root, now: NOW, from: 'fake' });
+    if (labelOnly.status !== 'ok') throw new Error('expected ok');
+    expect(labelOnly.claims.map(row => row.id).sort())
+      .toEqual(['msg-fake-to-ops', 'msg-room-incidents']);
+    // A row whose pinned generation is gone names no provable endpoint and
+    // never satisfies a routing filter — unknown stays out.
+    post(root, 'msg-gone', NOW - 5_000, 1_000);
+    now = NOW - 4_500;
+    acquire(root, 'msg-gone', 'worker-a');
+    now = NOW;
+    const withGone = listBusWorkClaims({ root, now: NOW, from: 'fake' });
+    if (withGone.status !== 'ok') throw new Error('expected ok');
+    expect(withGone.claims.map(row => row.id)).not.toContain('msg-gone');
+    // Malformed values are invalid before any store read.
+    expect(listBusWorkClaims({ root, now: NOW, from: 'has space' })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkClaims({ root, now: NOW, with: 'planner' })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkClaims({ root, now: NOW, channel: 'Bad Channel' })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkClaims({ root, now: NOW, topic: 'has space' })).toMatchObject({ status: 'invalid' });
+  });
+
   it('degrades message annotations to unavailable when the bus store cannot be read', () => {
     const root = tempDir('bus-claims-');
     seedClaim(root, 'msg-1', 'worker', { receivedAt: NOW - 5_000 });
@@ -333,6 +414,35 @@ describe('agents bus work claims', () => {
     // A malformed --job is a core 'invalid', still exit 2 — the same
     // routing-label grammar --id validates under.
     expect(await cli(['work', 'claims', '--job', 'bad job'])).toMatchObject({ code: 2 });
+  });
+
+  it('filters by the leased envelope\'s routing labels over the CLI flags', async () => {
+    registerAgentIdentity({ handle: 'planner', aliases: ['lane-planner'] }, { root });
+    const posted = appendBusInbox({ id: 'msg-route-cli', from: 'planner', to: 'agent:ops', priority: 'P1',
+      ttl: 3_600_000, body: 'work' }, { root, now: () => NOW - 5_000 });
+    expect(posted.status).toBe('posted');
+    const room = appendBusInbox({ id: 'msg-room-cli', from: 'fake', to: 'group:releases:deploys', priority: 'P1',
+      ttl: 3_600_000, body: 'work' }, { root, now: () => NOW - 5_000 });
+    expect(room.status).toBe('posted');
+    now = NOW;
+    expect(mutateBusWorkClaim({ action: 'acquire', id: 'msg-route-cli', owner: 'worker-cli',
+      leaseMs: 60_000, root }).status).toBe('acquired');
+    expect(mutateBusWorkClaim({ action: 'acquire', id: 'msg-room-cli', owner: 'worker-cli',
+      leaseMs: 60_000, root }).status).toBe('acquired');
+    now = NOW;
+    const byFrom = await cli(['work', 'claims', '--from', 'planner']);
+    expect(byFrom.code).toBe(0);
+    expect(byFrom.json.claims.map((row: { id: string }) => row.id)).toEqual(['msg-route-cli']);
+    const byChannel = await cli(['work', 'claims', '--channel', 'releases']);
+    expect(byChannel.code).toBe(0);
+    expect(byChannel.json.claims.map((row: { id: string }) => row.id)).toEqual(['msg-room-cli']);
+    const byTopic = await cli(['work', 'claims', '--topic', 'deploys']);
+    expect(byTopic.code).toBe(0);
+    expect(byTopic.json.claims.map((row: { id: string }) => row.id)).toEqual(['msg-room-cli']);
+    // --with without --to and malformed routing values are usage errors.
+    expect(await cli(['work', 'claims', '--with', 'peer'])).toMatchObject({ code: 2 });
+    expect(await cli(['work', 'claims', '--channel', 'Bad Channel'])).toMatchObject({ code: 2 });
+    expect(await cli(['work', 'claims', '--from', 'has space'])).toMatchObject({ code: 2 });
   });
 
   it('frames the list as untrusted data and reports usage errors', async () => {

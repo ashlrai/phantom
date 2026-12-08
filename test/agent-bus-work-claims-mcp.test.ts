@@ -60,6 +60,12 @@ function post(id: string, receivedAt: number, ttl = 3_600_000): void {
     { root: fleetRoot, now: () => receivedAt });
   expect(res.status).toBe('posted');
 }
+/** Post one routed envelope — explicit `from`/`to` labels — at `receivedAt`. */
+function postRouted(id: string, from: string, to: string, receivedAt: number): void {
+  const res = appendBusInbox({ id, from, to, priority: 'P1', ttl: 3_600_000, body: 'work' },
+    { root: fleetRoot, now: () => receivedAt });
+  expect(res.status).toBe('posted');
+}
 /** Acquire a claim at the pinned clock; returns the fencing token (never asserted into output). */
 function acquire(id: string, owner: string, leaseMs = 60_000): string {
   const res = mutateBusWorkClaim({ action: 'acquire', id, owner, leaseMs, root: fleetRoot });
@@ -133,6 +139,9 @@ describe('ashlr_agent_bus_work_claims registration', () => {
         owner: { type: 'string' }, excludeOwner: { type: 'string' },
         id: { type: 'string' }, since: { type: 'string' }, before: { type: 'string' },
         contains: { type: 'string' }, limit: { type: 'integer' },
+        from: { type: 'string' }, excludeFrom: { type: 'string' },
+        to: { type: 'string' }, with: { type: 'string' },
+        channel: { type: 'string' }, topic: { type: 'string' },
       },
     });
   });
@@ -149,6 +158,15 @@ describe('ashlr_agent_bus_work_claims argument gates', () => {
       { before: 5 }, { before: 'bogus' }, { before: null }, { before: '' },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 5 }, { contains: null },
       { limit: 0 }, { limit: -1 }, { limit: 1.5 }, { limit: '5' }, { limit: null }, { limit: 1025 },
+      { from: 'has space' }, { from: '' }, { from: 'x'.repeat(129) }, { from: 5 }, { from: null },
+      { excludeFrom: 'has space' }, { excludeFrom: '' }, { excludeFrom: 5 }, { excludeFrom: null },
+      { to: 'has space' }, { to: '' }, { to: 'x'.repeat(129) }, { to: 5 }, { to: null },
+      { with: 'has space' }, { with: '' }, { with: 5 }, { with: null },
+      // `with` binds the `to` ref into the pairwise exchange — with no
+      // addressed agent there is no exchange for the peer to pair with.
+      { with: 'peer' }, { with: 'peer', to: 'has space' },
+      { channel: 'Bad Channel' }, { channel: 'has space' }, { channel: '' }, { channel: 5 }, { channel: null },
+      { topic: 'has space' }, { topic: 'Bad Topic' }, { topic: '' }, { topic: 5 }, { topic: null },
     ];
     for (const args of bad) {
       const result = await callNativeTool(NAME, args);
@@ -244,6 +262,30 @@ describe('ashlr_agent_bus_work_claims read', () => {
     expect(paged.claims).toHaveLength(2);
     expect(paged.matched).toBe(4);
     expect(paged.omitted).toBe(2);
+  });
+
+  it('filters by the leased envelope\'s routing labels — from, to, exchange, channel and topic', async () => {
+    registerAgentIdentity({ handle: 'planner', aliases: ['lane-planner'] }, { root: fleetRoot });
+    registerAgentIdentity({ handle: 'ops' }, { root: fleetRoot });
+    postRouted('env-from-planner', 'planner', 'agent:ops', NOW - 5_000);
+    postRouted('env-room', 'fake', 'group:releases:deploys', NOW - 5_000);
+    acquire('env-from-planner', 'worker');
+    acquire('env-room', 'worker');
+    // Sender refs resolve every label of one identity — handle and alias
+    // name the same rows; excludeFrom inverts under the same rule.
+    for (const ref of ['planner', 'lane-planner', 'agent:planner']) {
+      expect((await read({ from: ref })).claims.map(row => row.id)).toEqual(['env-from-planner']);
+    }
+    expect((await read({ excludeFrom: 'planner' })).claims.map(row => row.id)).toEqual(['env-room']);
+    // The recipient side matches the same identity labels; a group:
+    // address resolves to no identity and never satisfies `to`.
+    expect((await read({ to: 'ops' })).claims.map(row => row.id)).toEqual(['env-from-planner']);
+    expect((await read({ to: 'ops', with: 'planner' })).claims.map(row => row.id)).toEqual(['env-from-planner']);
+    // Channel and topic decide on the leased recipient's group: address.
+    expect((await read({ channel: 'releases' })).claims.map(row => row.id)).toEqual(['env-room']);
+    expect((await read({ topic: 'deploys' })).claims.map(row => row.id)).toEqual(['env-room']);
+    expect((await read({ channel: 'releases', topic: 'deploys' })).claims.map(row => row.id)).toEqual(['env-room']);
+    expect((await read({ channel: 'other' })).claims).toEqual([]);
   });
 
   it('keeps unavailable honest — a damaged journal never reads as an empty list', async () => {
