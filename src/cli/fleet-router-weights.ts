@@ -237,6 +237,12 @@ function evidenceSuffix(e: RouterWeightEvidence): string {
     parts.push(`experiment_arms=${e.experiment_arms_known}` +
       `(${e.experiment_arms.map(a => `${a.ab ?? '-'}/${a.arm ?? '-'}:${a.jobs}`).join(',')})`);
   }
+  if (e.claimed_known > 0) parts.push(`claimed=${e.claimed_known}`);
+  if (e.task_hash_known > 0) parts.push(`task_hash=${e.task_hash_known}${e.task_hash_repeat_jobs > 0 ? `(repeat:${e.task_hash_repeat_jobs})` : ''}`);
+  if (e.prompt_hash_known > 0) parts.push(`prompt_hash=${e.prompt_hash_known}${e.prompt_hash_repeat_jobs > 0 ? `(repeat:${e.prompt_hash_repeat_jobs})` : ''}`);
+  if (e.rebase_hash_known > 0) parts.push(`rebase_hash=${e.rebase_hash_known}${e.rebase_hash_repeat_jobs > 0 ? `(repeat:${e.rebase_hash_repeat_jobs})` : ''}`);
+  if (e.base_sha_known > 0) parts.push(`base_sha=${e.base_sha_known}`);
+  if (e.publish_inferred > 0) parts.push(`publish_inferred=${e.publish_inferred}`);
   return parts.length === 0 ? '' : ` evidence ${parts.join(' ')}`;
 }
 
@@ -434,7 +440,15 @@ function proposalLines(report: RouterWeightProposalReport): string[] {
         ? ` lane_blocked=${report.unknown_lane_blocked}` +
           (report.unknown_lane_blocked_reasons !== null && report.unknown_lane_blocked_reasons.length > 0
             ? `(${report.unknown_lane_blocked_reasons.map(c => `${c.reason}:${c.jobs}`).join(',')})` : '')
-        : ''),
+        : '') +
+      (report.unknown_claimed !== null && report.unknown_claimed > 0
+        ? ` claimed=${report.unknown_claimed}` : '') +
+      (report.unknown_defer_covered !== null && report.unknown_defer_covered > 0
+        ? ` defer_covered=${report.unknown_defer_covered}` : '') +
+      (report.unknown_noop_covered !== null && report.unknown_noop_covered > 0
+        ? ` noop_covered=${report.unknown_noop_covered}` : '') +
+      (report.unknown_publish_inferred !== null && report.unknown_publish_inferred > 0
+        ? ` publish_inferred=${report.unknown_publish_inferred}` : ''),
   ];
   const rows = report.proposals.map(p => {
     const reverted = p.reverted_n > 0 ? ` reverted=${p.reverted_n}` : '';

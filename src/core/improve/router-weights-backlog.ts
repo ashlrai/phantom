@@ -330,6 +330,12 @@ function evidenceText(e: RouterWeightEvidence): string {
     parts.push(`experiment_arms=${e.experiment_arms_known}` +
       `(${e.experiment_arms.map((a) => `${a.ab ?? '-'}/${a.arm ?? '-'}:${a.jobs}`).join(',')})`);
   }
+  if (e.claimed_known > 0) parts.push(`claimed=${e.claimed_known}`);
+  if (e.task_hash_known > 0) parts.push(`task_hash=${e.task_hash_known}${e.task_hash_repeat_jobs > 0 ? `(repeat:${e.task_hash_repeat_jobs})` : ''}`);
+  if (e.prompt_hash_known > 0) parts.push(`prompt_hash=${e.prompt_hash_known}${e.prompt_hash_repeat_jobs > 0 ? `(repeat:${e.prompt_hash_repeat_jobs})` : ''}`);
+  if (e.rebase_hash_known > 0) parts.push(`rebase_hash=${e.rebase_hash_known}${e.rebase_hash_repeat_jobs > 0 ? `(repeat:${e.rebase_hash_repeat_jobs})` : ''}`);
+  if (e.base_sha_known > 0) parts.push(`base_sha=${e.base_sha_known}`);
+  if (e.publish_inferred > 0) parts.push(`publish_inferred=${e.publish_inferred}`);
   return parts.join(', ');
 }
 
@@ -439,6 +445,13 @@ function resolutionText(set: RouterWeightProposalSet, read: RouterOutcomeRead): 
     const codes = tallyText(set.unknown_lane_blocked_reasons, (r) => r.reason);
     parts.push(`lane_blocked=${set.unknown_lane_blocked}` + (codes === '' ? '' : `(${codes})`));
   }
+  // Claim coverage, cover cites and inferred publish verdicts are
+  // jobs-ledger rows like the lane-override tallies — diagnostic
+  // context that never explains the missing merge verdict.
+  if (set.unknown_claimed > 0) parts.push(`claimed=${set.unknown_claimed}`);
+  if (set.unknown_defer_covered > 0) parts.push(`defer_covered=${set.unknown_defer_covered}`);
+  if (set.unknown_noop_covered > 0) parts.push(`noop_covered=${set.unknown_noop_covered}`);
+  if (set.unknown_publish_inferred > 0) parts.push(`publish_inferred=${set.unknown_publish_inferred}`);
   if (read.merge_events_state === 'read' && set.unknown_merge_queue > 0) {
     const queue = `check_failures:${set.unknown_merge_queue_check_failures},` +
       `required_check_failures:${set.unknown_merge_queue_required_check_failures},` +
