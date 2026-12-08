@@ -189,6 +189,15 @@ export interface FleetLiveDeps {
    * incrementally off the loop ({@link DispatchTail.started}).
    */
   dispatchStarts(sinceMs: number): Promise<Map<string, number> | null>;
+  /**
+   * runId → the dispatch-START ms over the same tail, finished runs included:
+   * the fleet journal's dispatch rows carry the same runId, so a finished
+   * run's snapshot entry recovers the start its in-flight record no longer
+   * supplies (lane health's calls/latency/error-rate need it). Optional —
+   * absent or null leaves finished runs' startedAt unknown, never guessed.
+   * The default shares the dispatchStarts tail ({@link DispatchTail.runStarts}).
+   */
+  dispatchRunStarts?(sinceMs: number): Promise<Map<string, number> | null>;
   /** GET /live/outside-prs reader. Default: fleet/outside-prs.ts `listOutsidePrs()`. */
   outsidePrs?(): Promise<unknown>;
   /**
@@ -270,6 +279,14 @@ export interface DispatchTail {
    * start map is kept, not deleted, on a terminal row. null = unknown.
    */
   started(sinceMs: number): Promise<Map<string, number> | null>;
+  /**
+   * runId → the dispatch-START ms, over the same incremental tail — every
+   * start the kept partitions recorded, finished runs included (a terminal
+   * row never deletes its start). The fleet journal's dispatch rows carry
+   * the same runId, so a finished run's snapshot entry can recover the
+   * start its in-flight record no longer supplies. null = unknown.
+   */
+  runStarts(sinceMs: number): Promise<Map<string, number> | null>;
   /** Drop every cursor (the next read starts cold). */
   reset(): void;
 }
@@ -589,6 +606,23 @@ export function createDispatchTail(opts: DispatchTailOptions = {}): DispatchTail
         return out;
       });
     },
+    runStarts(sinceMs) {
+      return enqueue(async () => {
+        const scanned = await scan(sinceMs);
+        if (scanned === null) return null;
+        const out = new Map<string, number>();
+        if (scanned.empty) return out;
+        // runId → earliest start ms across the kept partitions: starts are
+        // never deleted on a terminal row, so finished runs still join.
+        for (const name of scanned.keep) {
+          for (const [runId, start] of partitions.get(name)?.starts ?? []) {
+            const prev = out.get(runId);
+            if (prev === undefined || start.ms < prev) out.set(runId, start.ms);
+          }
+        }
+        return out;
+      });
+    },
     reset() {
       partitions.clear();
       lastDir = null;
@@ -628,6 +662,7 @@ function defaultDeps(): FleetLiveDeps {
     repoIdentity: (path) => repoIdentityOfPath(path),
     watches: () => listPostMergeWatches(),
     dispatchStarts: (sinceMs) => dispatchStartTail.started(sinceMs),
+    dispatchRunStarts: (sinceMs) => dispatchStartTail.runStarts(sinceMs),
   };
 }
 
@@ -1072,6 +1107,17 @@ export async function buildFleetLiveSnapshot(d: FleetLiveDeps = deps): Promise<B
   } catch {
     dispatchStarts = null;
   }
+  // runId → dispatch-start ms, finished runs included: the journal's
+  // dispatch rows below recover the start their in-flight record no longer
+  // supplies once the dispatch's terminal ledger row lands. Same 14 d
+  // window as dispatchStarts so the shared tail keeps one partition set.
+  // Absent dep or a null answer leaves startedAt unknown, never guessed.
+  let dispatchRunStarts: Map<string, number> | null = null;
+  try {
+    dispatchRunStarts = d.dispatchRunStarts === undefined ? null : await d.dispatchRunStarts(since14d);
+  } catch {
+    dispatchRunStarts = null;
+  }
 
   const enrolledRead = safely<string[] | null>(() => d.enrolled(), null);
   const enrolledAll = enrolledRead ?? [];
@@ -1209,6 +1255,12 @@ export async function buildFleetLiveSnapshot(d: FleetLiveDeps = deps): Promise<B
     dispatchedItems.add(row.itemId);
     const id = row.runId ?? `${row.itemId}@${row.at}`;
     const started = runs.get(id);
+    // A finished dispatch is no longer in-flight, so its start survives only
+    // in the agent-action ledger's kept start rows — joined by the same
+    // runId. Without it the run's startedAt/phaseStartedAt stay null and
+    // lane health cannot count the call or measure its latency.
+    const ledgerStartMs = row.runId === null ? undefined : dispatchRunStarts?.get(row.runId);
+    const ledgerStartIso = ledgerStartMs === undefined ? null : iso(ledgerStartMs);
     const base: FleetLiveRun = {
       id,
       taskId: row.taskId,
@@ -1219,8 +1271,8 @@ export async function buildFleetLiveSnapshot(d: FleetLiveDeps = deps): Promise<B
       engine: row.backend,
       model: row.model,
       phase: 'producing',
-      startedAt: started?.startedAt ?? null,
-      phaseStartedAt: started?.startedAt ?? null,
+      startedAt: started?.startedAt ?? ledgerStartIso,
+      phaseStartedAt: started?.startedAt ?? ledgerStartIso,
       endedAt: row.at,
       outcome: 'failed',
       prNumber: null,

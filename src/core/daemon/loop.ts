@@ -241,6 +241,7 @@ import {
   TICK_PHASE_EXPERIMENT_STAMP_MS,
   TICK_PHASE_MODEL_RACE_MS,
   TICK_PHASE_WEIGHT_REPLAY_SYNC_MS,
+  TICK_PHASE_PROMPT_EVAL_SYNC_MS,
   TICK_PHASE_RETRO_SWEEP_SYNC_MS,
   TICK_BUDGET_MS,
 } from './tick-phases.js';
@@ -5065,6 +5066,20 @@ export async function tick(
         const { syncWeightReplay } = await import('../router/weight-replay-sync.js');
         await syncWeightReplay({ signal });
       }, { deadlineMs: TICK_PHASE_WEIGHT_REPLAY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Prompt-variant eval refresh: fold stamped trajectory records into a
+      // prompt-arm router-eval dataset, replay the shipped experiment and
+      // merge the gate verdicts into the promotions registry dispatchPrompt-
+      // Variant routes on — the scheduled path prompt-variant-backlog names
+      // as missing, so live per-arm evidence reaches the gate instead of
+      // accumulating unread. Only measured verdicts rewrite covered classes:
+      // trajectory folds carry no counterfactual arms, so a thin live cohort
+      // can only ever produce unmeasured verdicts, which preserve prior
+      // promotions and held rows rather than retiring them. Best-effort;
+      // launchOffTickJob keeps it single-flight.
+      launchOffTickJob('prompt-eval-sync', async signal => {
+        const { syncPromptArmEval } = await import('../eval/prompt-eval-sync.js');
+        await syncPromptArmEval({ signal });
+      }, { deadlineMs: TICK_PHASE_PROMPT_EVAL_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // ACE judge playbook producer: distill the judge-trace ledger's
       // qualified verdict↔outcome record into 'judge' playbook lessons —
       // the channel manager.ts renders into every judgeProposal prompt

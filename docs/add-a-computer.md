@@ -243,7 +243,8 @@ are overrides for pinning a specific sample (`--capacity "$(phm node measure)"`
 prints the same measurement the beat already runs). When the measured hold is
 one the sample cannot express, the beat advertises `--slots 0` itself — the same
 zero bound the worker sends — so the node holds admission rather than reading
-unbounded. Memory headroom is measured on macOS, Linux and Windows (one inbox
+unbounded. If you explicitly report a held beat without a valid capacity sample,
+omit `--capacity` and pass `--slots 0`. Memory headroom is measured on macOS, Linux and Windows (one inbox
 PowerShell CIM snapshot per read); on a platform with no reader the sample
 reports `memory-unmeasured`, so the router keeps work away from that node until
 one exists. The manual `--capacity "$(phm node measure)"` paste stays safe on a

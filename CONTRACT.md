@@ -2442,7 +2442,22 @@ decision-fidelity coverage counts over its members — `hinted` (standing
 route_decision recorded a `preferred_lane`), `overridden` (recorded an
 `override.reason`) and `diverged` (running lane differs from the decision's
 `chosen_lane`, both recorded) — counts, not rates, honest zero when no member
-carried the evidence. Each cohort also reports `market_view_known` and a
+carried the evidence. Each cohort also reports `market_decisions_known` and a
+`market_decisions` block over the same newest `route_decision` verdict detail
+`router.weight-proposals` tallies per group — any recorded
+`market_lane`/`market_preferred`/`market_override`/`market_reasons`/
+`market_rejected` field marks a decision that named the job: `lane_known`/
+`lane_agree`/`lane_diverge`/`lane_none` split the recorded chosen lane against
+the running lane (`lane_diverge` is the same count `diverged` reports;
+members attributed through the chosen-lane fallback hold `lane_known`
+coverage without an agree/diverge verdict), `lanes` tallies the chosen lanes,
+`preferred_lanes`/`override_reasons` tally the declared hints and override
+codes (`hinted`/`overridden` stay the coverage counts), `reasons_known`/
+`reasons` tally the decision `reason_codes`, and `rejected_known`/
+`rejected_reasons` tally the per-lane rejection codes each member
+contributing once per distinct code — advisory context never folded into
+the weight, the block null when no member recorded a decision. Each cohort
+also reports `market_view_known` and a
 `market_view` block over the market's recorded lane view the outcome fold
 already joined — the newest `route_decision` row's `ranking_inputs` entry for
 the lane that ran (`o.market_view`, the `lane_view()` snapshot `choose()`

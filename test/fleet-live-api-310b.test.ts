@@ -71,6 +71,7 @@ let journal: FleetJournalRecord[];
 let tick: FleetTickStateV1 | null;
 let watchViews: PostMergeWatchView[] = [];
 let dispatchStartMap: Map<string, number> | null;
+let dispatchRunStartMap: Map<string, number> | null;
 let ghMerges = 0;
 let ghDown = false;
 let dispatchStartCalls: number[];
@@ -153,6 +154,9 @@ function deps(): Partial<FleetLiveDeps> {
       dispatchStartCalls.push(sinceMs);
       return dispatchStartMap;
     },
+    // runId → dispatch-start ms, finished runs included: the join that
+    // gives a finished journal dispatch its startedAt back.
+    dispatchRunStarts: async () => dispatchRunStartMap,
     // GitHub answered with no merges beyond the ledger's: tests below set `ghMerges` to add some.
     fleetTruth: async (since, now) => ({
       windowStartMs: since, windowEndMs: now, mergeCountState: ghDown ? 'unavailable' : 'ok', truncated: false, running: null, queued: null,
@@ -195,6 +199,7 @@ beforeEach(() => {
   tick = null;
   watchViews = [];
   dispatchStartMap = new Map();
+  dispatchRunStartMap = new Map();
   dispatchStartCalls = [];
   ghMerges = 0;
   ghDown = false;
@@ -357,6 +362,32 @@ describe('GET /api/verse/fleet/live — states', () => {
     expect(future.snapshot.lanes.every(lane => lane.slots === 0 && lane.capReason === STALE_STANDING_TICK_REASON)).toBe(true);
     expect(future.laneSlotsObserved).toBe(false);
     expect(future.snapshot.laneSlotsObserved).toBe(false);
+  });
+
+  it('recovers a finished dispatch\'s startedAt from the ledger run-start join — lane health can count the call', async () => {
+    alive = true;
+    journal = [{
+      v: 1, type: 'dispatch', at: iso(30 * MIN), itemId: 'item-1', taskId: null, runId: 'run-done', repo: REPO, title: 'Fix the parser',
+      source: 'todo', backend: 'grok-cli', model: 'grok-4.7', lane: 'grok-cli', seatId: 'grok', dispatched: true, skipReason: null,
+      proposalId: null, spentUsd: 0, seatDecision: null, hold: null,
+    }];
+    // The dispatch started 45 min ago and finished at the journal row's `at`;
+    // no in-flight record survives, so only the ledger start join knows it.
+    dispatchRunStartMap = new Map([['run-done', NOW - 45 * MIN]]);
+    const built = await buildFleetLiveSnapshot();
+    const run = built.snapshot.runs.find(r => r.id === 'run-done');
+    expect(run).toMatchObject({
+      startedAt: iso(45 * MIN),
+      phaseStartedAt: iso(45 * MIN),
+      endedAt: iso(30 * MIN),
+      outcome: 'failed',
+    });
+    // An unreadable start ledger leaves the start unknown, never guessed.
+    dispatchRunStartMap = null;
+    const unknown = await buildFleetLiveSnapshot();
+    expect(unknown.snapshot.runs.find(r => r.id === 'run-done')).toMatchObject({
+      startedAt: null, phaseStartedAt: null, outcome: 'failed',
+    });
   });
 });
 
@@ -803,6 +834,30 @@ describe('in-flight dispatches: incremental async ledger tail (review c11)', () 
     expect(starts?.get('p-2')).toBe(Date.parse('2026-09-21T01:00:00.000Z'));
     // Keeping starts for the join does not leak them into the in-flight answer.
     expect(await tail.read(T0)).toEqual([]);
+  });
+
+  it('runStarts() joins finished runs too: a terminal row never deletes its start', async () => {
+    append(`${DAY}.jsonl`, [
+      dispatchRow('daemon:dispatch-start', 'done', at(1)),
+      dispatchRow('daemon:dispatch', 'done', at(2)),
+      dispatchRow('daemon:dispatch-start', 'live', at(3)),
+      // A second start under a reused id keeps the earliest ms, matching started().
+      dispatchRow('daemon:dispatch-start', 'done', at(4)),
+    ]);
+    const tail = createDispatchTail({ dir: () => dir });
+    expect(await tail.runStarts(T0)).toEqual(new Map([
+      ['done', Date.parse(at(1))],
+      ['live', Date.parse(at(3))],
+    ]));
+    // The finished run is gone from the in-flight answer but still joins here.
+    expect((await tail.read(T0))?.map(f => f.runId)).toEqual(['live']);
+    // An unreadable ledger stays unknown, never an empty guess.
+    fs.chmodSync(dir, 0o000);
+    try {
+      expect(await createDispatchTail({ dir: () => dir }).runStarts(T0)).toBeNull();
+    } finally {
+      fs.chmodSync(dir, 0o700);
+    }
   });
 
   it.each(['legacy-terminal', 'legacy-start', 'wrong-repo', 'missing-item', 'malformed', 'earlier', 'winner-child', 'scrubbed-item', 'wrong-item', 'non-daemon', 'blank-repo'])(
