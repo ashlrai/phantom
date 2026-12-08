@@ -355,7 +355,12 @@ authority surface (`src/core/learn/propose.ts`).
    `queue/stuck-jobs.jsonl` `ghost-closed` rows — run markers the reaper
    closed after the pid was already gone, the only terminal record of a
    job that died before writing finish evidence — count as `other`-theme
-   failures. Neither ledger records a lane, so engine and tier join from
+   failures. The reap-kill and reaper row builders live in
+   `src/core/fleet/jobs-ledger-dialect.ts`, shared with the
+   learned-skills nudge fold; every synthesized row carries
+   `event:'job_terminated'` so consumers can tell journal-derived
+   evidence from a verdict the job itself reached in the jobs ledger.
+   Neither ledger records a lane, so engine and tier join from
    the job's newest stamped jobs.jsonl row; operator, mobile and desktop
    stops are deliberate acts and never count, and a recorded kill stands
    over the ghost close that bookkeeping-follows it for the same job.

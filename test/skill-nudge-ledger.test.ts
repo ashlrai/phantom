@@ -7,6 +7,7 @@ import type { SkillCard } from '../src/core/types.js';
 import {
   skillNudgeJobsFromLedger, syncSkillNudgesFromJobsLedger,
 } from '../src/core/fleet/skill-nudge.js';
+import { terminationOutcomeLedgerRows } from '../src/core/fleet/jobs-ledger-dialect.js';
 import { readSkillCardCorpus, recordSkillCard } from '../src/core/fleet/skill-records.js';
 
 // Exercise the actual record sanitizer without real filesystem I/O.
@@ -628,6 +629,37 @@ describe('skillNudgeJobsFromLedger', () => {
     expect(byId.get('RQ-G2')).toMatchObject({ failureClass: 'launch_timeout' });
   });
 
+  it('folds synthesized termination rows as failed jobs ahead of recorded verdicts', () => {
+    const nowMs = Date.parse('2026-10-28T20:00:00Z');
+    const stops = [
+      line({ at: '2026-10-28T14:10:00Z', id: 'RQ-K1', pids: [11], outcome: 'stopped', by: 'stuck-jobs' }),
+      line({ at: '2026-10-28T14:30:00Z', id: 'RQ-K2', pids: [12], outcome: 'stopped', by: 'stuck-jobs' }),
+      // A kill whose job later recorded a real merge: the jobs.jsonl verdict wins.
+      line({ at: '2026-10-28T14:40:00Z', id: 'RQ-BOTH', pids: [14], outcome: 'stopped', by: 'stuck-jobs' }),
+      // Operator stops are deliberate acts, never reaper evidence.
+      line({ at: '2026-10-28T14:45:00Z', id: 'RQ-O1', pids: [13], outcome: 'stopped', by: 'verse-operator' }),
+    ].join('\n');
+    const ghosts = line({ at: '2026-10-28T14:20:00Z', job: 'RQ-G1', action: 'ghost-closed' });
+    const events = '2026-10-28T14:50:00Z REAP TIMEOUT RQ-T1 lane=codex age=3700s limit=3600s';
+    const jobs = [
+      ...['RQ-K1', 'RQ-K2', 'RQ-G1', 'RQ-T1', 'RQ-BOTH'].map(id => launch(id, 'codex')),
+      outcome('RQ-BOTH', 'MERGED'),
+    ].join('\n');
+    const synthesized = terminationOutcomeLedgerRows(jobs, events, stops, ghosts, nowMs);
+    const byId = new Map(skillNudgeJobsFromLedger(`${synthesized}\n${jobs}`, null, nowMs)
+      .map(job => [job.id, job]));
+    // Reaper kills and the watchdog verdict resolve failed with their fixed classes.
+    expect(byId.get('RQ-K1')).toMatchObject({ outcome: 'failed', lane: 'codex', failureClass: 'stuck-kill' });
+    expect(byId.get('RQ-K2')).toMatchObject({ outcome: 'failed', lane: 'codex', failureClass: 'stuck-kill' });
+    expect(byId.get('RQ-G1')).toMatchObject({ outcome: 'failed', lane: 'codex', failureClass: 'ghost-closed' });
+    expect(byId.get('RQ-T1')).toMatchObject({ outcome: 'failed', lane: 'codex', failureClass: 'reap_timeout' });
+    // The operator stop minted no row, and a recorded merge stays authoritative
+    // over synthesized termination evidence for the same job — while the kill's
+    // class survives as recovery evidence, like a finish-receipt class does.
+    expect(byId.has('RQ-O1')).toBe(false);
+    expect(byId.get('RQ-BOTH')).toMatchObject({ outcome: 'merged', failureClass: 'stuck-kill' });
+  });
+
   it('resolves publish-station refusals as failed and keeps the refusal class', () => {
     const text = [
       launch('RQ-B1'), finish('RQ-B1', { exit_code: 0, empty: false }),
@@ -805,6 +837,39 @@ describe('syncSkillNudgesFromJobsLedger', () => {
       trigger: 'codex: recover from quota',
       sourceJobIds: ['RQ-F1', 'RQ-F2', 'RQ-F3', 'RQ-REC'],
     });
+  });
+
+  it('seeds recovery drafts from termination-journal kills jobs.jsonl never recorded', async () => {
+    const kills = ['RQ-K1', 'RQ-K2', 'RQ-K3'].map((id, i) => line({
+      at: `2026-10-28T1${5 + i}:30:00Z`, id, pids: [100 + i], outcome: 'stopped', by: 'stuck-jobs',
+    })).join('\n');
+    const jobs = [
+      ...['RQ-K1', 'RQ-K2', 'RQ-K3'].map(id => launch(id, 'codex')),
+      launch('RQ-REC', 'codex'), finish('RQ-REC', { failure_class: 'stuck-kill' }),
+      launch('RQ-REC', 'codex', '2026-10-28T13:00:00-0400'), outcome('RQ-REC', 'MERGED'),
+    ].join('\n');
+    const result = await syncSkillNudgesFromJobsLedger({
+      jobsText: jobs, stopsText: kills, now: NOW,
+    });
+    expect(result).toMatchObject({ state: 'read', folded: 4, candidates: 1 });
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({
+      trigger: 'codex: recover from stuck-kill',
+      sourceJobIds: ['RQ-K1', 'RQ-K2', 'RQ-K3', 'RQ-REC'],
+    });
+  });
+
+  it('folds watchdog reap kills and ghost closes through the same sync path', async () => {
+    const jobs = ['RQ-T1', 'RQ-G1'].map(id => launch(id, 'codex')).join('\n');
+    const events = '2026-10-28T14:50:00Z REAP TIMEOUT RQ-T1 lane=codex age=3700s limit=3600s';
+    const ghosts = line({ at: '2026-10-28T14:20:00Z', job: 'RQ-G1', action: 'ghost-closed' });
+    const result = await syncSkillNudgesFromJobsLedger({
+      jobsText: jobs, eventsText: events, ghostsText: ghosts, now: NOW,
+    });
+    // Two synthesized failures plus nothing else — no draft without a
+    // recurring class or a qualifying merge.
+    expect(result).toMatchObject({ state: 'read', folded: 2, candidates: 0 });
+    expect(cards).toHaveLength(0);
   });
 
   it('is idempotent across repeated syncs', async () => {

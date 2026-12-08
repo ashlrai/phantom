@@ -6,9 +6,10 @@ import { automationTemplate, parseRrule } from '../src/core/automations/index.js
 import { cmdLearnPropose } from '../src/cli/learn-propose.js';
 import type { HarnessConfigV1 } from '../src/core/learn/harness-types.js';
 import {
-  clusterFailures, crossReviewDecisionTheme, dispatchEventOutcomeRows, foldOutcomes, failureTheme, hypothesisFor, laneEngine, MAX_HYPOTHESES, proposeHarnessChanges, terminationOutcomeRows, validateProposals,
+  clusterFailures, crossReviewDecisionTheme, foldOutcomes, failureTheme, hypothesisFor, laneEngine, MAX_HYPOTHESES, proposeHarnessChanges, validateProposals,
   type ReviewDecisionTheme,
 } from '../src/core/learn/propose.js';
+import { dispatchEventOutcomeRows, terminationOutcomeRows } from '../src/core/fleet/jobs-ledger-dialect.js';
 
 // Tier-1 registry modules are not imported here (that would make this suite an owner-lane test); the state file is read directly.
 const BASELINE_HARNESS_CONFIG: HarnessConfigV1 = {

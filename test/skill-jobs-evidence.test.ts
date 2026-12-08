@@ -117,6 +117,26 @@ describe('readSkillJobsEvidence', () => {
     expect(read.jobsById.get('RQ-A')).toMatchObject({ reverted: true });
   });
 
+  it('counts termination-journal kills as failed cited jobs', async () => {
+    const readTail = async (path: string): Promise<LedgerTailRead> => {
+      if (path.endsWith('dispatch-events.log')) return { state: 'missing' };
+      if (path.endsWith('job-stops.jsonl')) {
+        return {
+          state: 'read',
+          text: line({ at: '2026-10-28T14:30:00Z', id: 'RQ-K1', pids: [11], outcome: 'stopped', by: 'stuck-jobs' }),
+          truncated: false,
+        };
+      }
+      if (path.endsWith('stuck-jobs.jsonl')) return { state: 'missing' };
+      return { state: 'read', text: launch('RQ-K1', 'codex'), truncated: false };
+    };
+    const read = await readSkillJobsEvidence({ runsDir: directory }, { readTail });
+    expect(read.state).toBe('read');
+    expect(read.jobsById.get('RQ-K1')).toMatchObject({
+      outcome: 'failed', lane: 'codex', failureClass: 'stuck-kill',
+    });
+  });
+
   it('keeps the fold when standing-key resolution throws', async () => {
     const read = await readSkillJobsEvidence(
       { jobsText: outcome('RQ-A', 'MERGED') },
