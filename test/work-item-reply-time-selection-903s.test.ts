@@ -14,6 +14,7 @@ const claim = { id, cursor: request.cursor, receivedAt: request.receivedAt, owne
   leaseUntil: now - 1, completedAt: now - 1 };
 const reply = (cursor: number, at: number, kind: 'verified' | 'blocked'): BusInboxReceipt => ({
   cursor, receivedAt: at, envelope: { ...request.envelope, id: `fake-reply-${cursor}`,
+    from: request.envelope.to, to: request.envelope.from,
     body: { inReplyTo: id, [kind]: kind === 'verified' ? { tests: 'passed' } : { dependency: 'fake-dependency' } } },
 });
 const classify = (rows: BusInboxReceipt[]) => classifyWorkItem(
