@@ -116,8 +116,26 @@ phm trail release repo:example/project --token <hex> --outcome released
   marker can still settle an orphaned row; a marker whose row answers to a
   different token is stale trail-side authority — only the marker goes,
   the foreign row is never touched.
-- `list` prints every marker, live first then expired, freshest heartbeat
-  first, plus a count of unreadable markers.
+- `list` prints every marker the filters keep, live first then expired,
+  freshest heartbeat first, plus a count of unreadable markers. It takes
+  the same filter vocabulary every bus claim/work read does:
+  `--status live|expired`, `--job <id>` (the marker's `jobId` citation — a
+  marker naming none never matches), `--key <claimKey>` (claim-key overlap
+  under the bus rule), `--repo <owner/name>` (repo/path/pr markers in that
+  repo; `queue:` keys name no provable repo and never match),
+  `--owner`/`--exclude-owner <label>` (identity-label resolution — a ref
+  that resolves through the agent registry matches every label of that
+  identity; an unresolvable ref or unreadable registry keeps exact-label
+  matching), `--contains <text>` (the rendered text fields — claimKey,
+  owner, status, jobId, note, worktree, checkpoint), `--since`/`--before`
+  (the `[since, before)` window on `leaseUntil`, taking `15m`, `2h`, `1d`,
+  epoch ms or an ISO time) and `--limit <n>` (a page of the store's own
+  order reporting `matched`/`omitted`). The result reports the store's own
+  honesty: `state` is `missing` (a verified-absent claims dir — a proven
+  empty set), `available` (the classified views) or `unavailable` (a
+  store that cannot be proven — exit 1, never an invented empty list),
+  with `unreadable` counting damaged markers and `truncated` marking a
+  scan that hit the store bound.
 - `show` prints one marker's public view (`unknown-claim` when absent).
 - `resume` prints the marker and the full saved checkpoint — the pickup
   path for stalled work. It succeeds on expired markers: expiry is the
@@ -138,7 +156,9 @@ it is: live work with fresh heartbeats, stale work whose `heartbeatAgeMs`
 has outgrown its lease, and expired markers awaiting pickup. The same reads
 are served to MCP-connected agents as `ashlr_agent_bus_trail` on the native
 `phm mcp` gateway — `op` `list`, `show` or `resume` mirroring the three CLI
-verbs, with `resume` returning the parsed checkpoint — so an agent that only
+verbs, `list` taking the same filter set (`status`, `job`, `key`, `repo`,
+`owner`, `excludeOwner`, `contains`, `since`, `before`, `limit`) the CLI
+flags apply, with `resume` returning the parsed checkpoint — so an agent that only
 speaks MCP sees the same marker views, the same missing/available/unavailable
 store honesty and the same `unreadable`/`truncated` coverage qualifiers
 without shelling out. `resume` on an

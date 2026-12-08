@@ -1,16 +1,26 @@
+import { parseSince } from '../core/fleet/agent-messages.js';
 import {
-  TrailError, beatTrail, claimTrail, listTrailClaims, releaseTrail,
+  TrailError, beatTrail, claimTrail, releaseTrail,
   resumeTrail, saveTrailCheckpoint, showTrailClaim, sweepTrail,
   TRAIL_DEFAULT_LEASE_MS, type TrailClaimView,
 } from '../core/stigmergy.js';
+import {
+  listTrailClaimsFiltered, TRAIL_CLAIMS_LIST_LIMIT_MAX,
+} from '../core/agents/trail-claims-list.js';
 
 const USAGE = `Usage: phm trail <verb> [options]
   claim <claim-key> --owner <label> [--job <id>] [--lease-ms <n>] [--note <text>] [--worktree <dir>]
   beat <claim-key> --token <hex> [--note <text>] [--lease-ms <n>]
   release <claim-key> --token <hex> [--outcome released|completed]
   save <claim-key> --token <hex> --checkpoint <file> [--worktree <dir>]
-  list | show <claim-key> | resume <claim-key> | sweep [--checkpoint-days <n>]
+  list [--status live|expired] [--job <id>] [--key <claimKey>] [--repo <owner/name>]
+       [--owner <label>] [--exclude-owner <label>] [--contains <text>]
+       [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--limit <1..${TRAIL_CLAIMS_LIST_LIMIT_MAX}>]
+  show <claim-key> | resume <claim-key> | sweep [--checkpoint-days <n>]
 Claim keys use the Agent Bus v2 grammar: repo:<o/n>, path:<o/n>:<glob>, queue:<id>, pr:<o/n>#<n>.
+list filters mirror the bus reads: --status live|expired, --job the marker's jobId citation,
+--key claim-key overlap, --repo owner/name scope, --owner/--exclude-owner identity labels,
+--contains marker text, --since/--before a leaseUntil window, --limit a page.
 Default lease ${TRAIL_DEFAULT_LEASE_MS} ms. Claims register in the shared coordination
 table so bus claims see them; markers add heartbeat, note and checkpoint state.
 Coordination only: no execution authority.`;
@@ -124,12 +134,63 @@ export async function cmdTrail(args: string[]): Promise<number> {
         return 0;
       }
       case 'list': {
+        const status = takeFlag(rest, '--status');
+        const job = takeFlag(rest, '--job');
+        const key = takeFlag(rest, '--key');
+        const repo = takeFlag(rest, '--repo');
+        const owner = takeFlag(rest, '--owner');
+        const excludeOwner = takeFlag(rest, '--exclude-owner');
+        const contains = takeFlag(rest, '--contains');
+        const sinceRaw = takeFlag(rest, '--since');
+        const beforeRaw = takeFlag(rest, '--before');
+        const limitRaw = takeFlag(rest, '--limit');
         if (rest.length !== 1) { process.stderr.write(`${USAGE}\n`); return 2; }
-        const result = listTrailClaims();
+        const limit = limitRaw === undefined ? undefined : Number(limitRaw);
+        if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > TRAIL_CLAIMS_LIST_LIMIT_MAX)) {
+          process.stderr.write(`trail: --limit must be an integer from 1 to ${TRAIL_CLAIMS_LIST_LIMIT_MAX}.\n`);
+          return 2;
+        }
+        const since = sinceRaw === undefined ? undefined : parseSince(sinceRaw);
+        const before = beforeRaw === undefined ? undefined : parseSince(beforeRaw);
+        if ((sinceRaw !== undefined && since === null) || (beforeRaw !== undefined && before === null)) {
+          process.stderr.write('trail: --since and --before take 15m, 2h, 1d, epoch ms or an ISO time.\n');
+          return 2;
+        }
+        const result = listTrailClaimsFiltered({
+          ...(status === undefined ? {} : { status }),
+          ...(job === undefined ? {} : { job }),
+          ...(key === undefined ? {} : { key }),
+          ...(repo === undefined ? {} : { repo }),
+          ...(owner === undefined ? {} : { owner }),
+          ...(excludeOwner === undefined ? {} : { excludeOwner }),
+          ...(contains === undefined ? {} : { contains }),
+          ...(since === undefined || since === null ? {} : { since }),
+          ...(before === undefined || before === null ? {} : { before }),
+          ...(limit === undefined ? {} : { limit }),
+        });
+        if (result.status === 'invalid') {
+          const line = json ? JSON.stringify(result) :
+            `invalid: --status must be live or expired; --job must be a printable routing label of 1-128 characters; ` +
+            `--key must be a v2 claim key (repo:, path:, queue: or pr:); --repo must be an owner/name repo slug; ` +
+            `--owner and --exclude-owner must be printable labels; --contains must be non-empty text of at most 512 characters`;
+          console.log(line);
+          return 2;
+        }
+        if (result.status === 'unavailable') {
+          emit(json, result, () => console.log(`unavailable claims=unknown as-of=${result.asOf}`));
+          return 1;
+        }
         emit(json, result, () => {
-          if (result.claims.length === 0) console.log('no trail claims');
+          if (result.state === 'missing') console.log('no trail claims');
           for (const claim of result.claims) printClaim('', claim);
           if (result.unreadable > 0) console.log(`unreadable markers: ${result.unreadable}`);
+          if (result.truncated) console.log('truncated: marker store exceeded the scan bound');
+          const ownerNote = result.owner === undefined ? '' :
+            ` owner=${result.owner.ref} identity=${result.owner.identity ?? 'label'} registry=${result.owner.registry}`;
+          const excludeNote = result.excludeOwner === undefined ? '' :
+            ` excludeOwner=${result.excludeOwner.ref} identity=${result.excludeOwner.identity ?? 'label'} registry=${result.excludeOwner.registry}`;
+          const pageNote = result.matched === undefined ? '' : ` matched=${result.matched} omitted=${result.omitted ?? 0}`;
+          console.log(`claims=${result.claims.length} state=${result.state}${ownerNote}${excludeNote}${pageNote} as-of=${result.asOf}`);
         });
         return 0;
       }

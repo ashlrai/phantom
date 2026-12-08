@@ -1068,7 +1068,8 @@ export function agentDocsText(): string {
   lines.push('set, rootFound:false stays a proven miss, never an empty chain.');
   lines.push('Agent bus trail: ashlr_agent_bus_trail — the `phm trail');
   lines.push('list|show|resume` stigmergy-marker reads over MCP; read-only,');
-  lines.push('missing-vs-unavailable stays honest, claim tokens never surface.');
+  lines.push('list takes the shared bus filter set, missing-vs-unavailable');
+  lines.push('stays honest, claim tokens never surface.');
   lines.push('Agent bus peer inbox: ashlr_agent_bus_peer_inbox — the');
   lines.push('`phm agentnet peers read` admitted peer-mail page over MCP;');
   lines.push('read-only, required agent ref, the full peers read filter set,');
@@ -1817,7 +1818,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
   { cmd: 'checkpoint save <source> <destination> <worktree> [--json]', desc: 'Save a handoff with a Git worktree inventory. See docs/AGENT-CHECKPOINT.md.', topic: 'integrations' },
   { cmd: 'checkpoint resume <file> [--json]', desc: 'Validate and print a structured agent checkpoint for a fresh session. See docs/AGENT-CHECKPOINT.md.', topic: 'integrations' },
   { cmd: 'trail claim|beat|release <claim-key> [--json]', desc: 'Stigmergic work-item markers: claim a key, heartbeat progress, release. File-based coordination; no execution authority. See docs/STIGMERGY.md.', topic: 'autonomy' },
-  { cmd: 'trail list|show|resume|sweep|save [--json]', desc: 'Read claim markers, pick up a stalled claim with its saved checkpoint, or evaporate expired markers. See docs/STIGMERGY.md.', topic: 'autonomy' },
+  { cmd: 'trail list [--status <live|expired>] [--job <id>] [--key <claimKey>] [--repo <owner/name>] [--owner <label>] [--exclude-owner <label>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--limit <1-1024>] | show|resume <claim-key> | sweep|save [--json]', desc: 'Read claim markers — list filters mirror the bus reads — pick up a stalled claim with its saved checkpoint, or evaporate expired markers. See docs/STIGMERGY.md.', topic: 'autonomy' },
   { cmd: 'sessions [--lane <lane>] [--repo <repo>] [--json] [--live] [--frame <cli>]', desc: 'Every agent session as one tree (leader, workers, subagents): model, repo, state, when it last spoke (quiet after 10 min) and its last message. --live shows only running ones. --frame <cli> prints the same read as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT SESSION TRANSCRIPT markers.', topic: 'observability' },
   { cmd: 'sessions threads [--lane <lane>] [--repo <repo>] [--live] [--json] [--frame <cli>]', desc: 'Every session as a short conversation on one screen: its summary and newest 3 messages, yours included, leader first. Read only. --frame <cli> prints the same read as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT SESSION TRANSCRIPT markers.', topic: 'observability' },
   { cmd: 'sessions find <words> [--lane <lane>] [--repo <repo>] [--live] [--json] [--frame <cli>]', desc: 'The sessions whose whole conversation holds every word, with the messages that hold one. Read only. --frame <cli> prints the same read as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT SESSION TRANSCRIPT markers.', topic: 'observability' },
