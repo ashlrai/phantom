@@ -4,6 +4,7 @@
  */
 import { timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
+import { BUS_PRIORITIES } from '../fleet/bus-envelope.js';
 
 export const AGENT_BUS_V2_VERSION = 'agent-bus.v2';
 export const CLAIM_MIN_LEASE_MS = 1;
@@ -463,6 +464,16 @@ export const workJobSchema = z.object({
   /** The announcement's own title and optional dispatch spec, carried so the feed names the work. */
   title: z.string().min(1).max(256),
   dispatch: workDispatchSchema.optional(),
+  /**
+   * The P0..P3 band the work.post announcement envelope carried — the one
+   * priority field every bus read's `--priority` filter matches, kept on the
+   * job so the feed answers "which announced work is urgent" under the same
+   * rule inbox, wakes, dead-letters, thread and work mine apply. Optional
+   * only because a job record a surface synthesized without the retained
+   * announcement has none to report — the projection always stamps it, and
+   * a job without one never matches a positive priority filter.
+   */
+  priority: z.enum(BUS_PRIORITIES).optional(),
   claimKeys: z.array(claimKeySchema).max(16),
   status: z.enum(WORK_STATUSES),
   /** The newest status's optional detail — why the job sits in its current

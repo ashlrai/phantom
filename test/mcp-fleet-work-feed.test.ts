@@ -92,6 +92,7 @@ describe('fleet_work_feed argument parsing', () => {
     expect(parseFleetWorkFeedArgs({ job: 'RQ-1' })?.filters).toMatchObject({ jobId: 'RQ-1' });
     expect(parseFleetWorkFeedArgs({ repo: 'Owner/Name' })?.filters).toMatchObject({ repo: 'owner/name' });
     expect(parseFleetWorkFeedArgs({ provider: 'claude' })?.filters).toMatchObject({ provider: 'claude' });
+    expect(parseFleetWorkFeedArgs({ priority: 'P0' })?.filters).toMatchObject({ priority: 'P0' });
     expect(parseFleetWorkFeedArgs({ tier: 'frontier' })?.filters).toMatchObject({ tier: 'frontier' });
     expect(parseFleetWorkFeedArgs({ to: 'leaders' })?.filters.toMatch).toBeTypeOf('function');
     // `with` is the pairwise exchange peer — it validates through the same
@@ -114,6 +115,7 @@ describe('fleet_work_feed argument parsing', () => {
       { extra: 1 }, { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { runsDir: '/tmp' },
       { status: 'bogus' }, { status: 5 }, { job: 'has space' }, { job: '' },
       { repo: 'no-slash' }, { repo: 'a/b/c' }, { provider: 'bogus' }, { tier: 'bogus' },
+      { priority: 'P4' }, { priority: 'p0' }, { priority: '' }, { priority: 0 }, { priority: null },
       { to: 'has space' }, { owner: 5 }, { excludeOwner: 'has space' }, { excludeOwner: 5 }, { since: 'not-a-time' }, { since: '' },
       { with: 'has space' }, { with: 5 }, { with: 'agent:planner' }, { to: 'leaders', with: 'has space' },
       { before: 'not-a-time' }, { before: '' }, { before: 5 },
@@ -212,6 +214,8 @@ describe('fleet_work_feed MCP tool', () => {
       .toMatchObject({ type: 'string', enum: expect.arrayContaining(['queued', 'running', 'done']) });
     expect(tool?.inputSchema.properties?.['provider'])
       .toMatchObject({ type: 'string', enum: expect.arrayContaining(['devin', 'claude']) });
+    expect(tool?.inputSchema.properties?.['priority'])
+      .toMatchObject({ type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] });
     expect(tool?.inputSchema.properties?.['tier'])
       .toMatchObject({ type: 'string', enum: expect.arrayContaining(['fast', 'frontier']) });
     expect(tool?.inputSchema.properties?.['before']).toMatchObject({ type: 'string' });

@@ -1,6 +1,7 @@
 /** Read the bounded local work feed. Labels grant no execution authority. */
 import { scanBusInbox } from '../fleet/bus-inbox.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
+import type { BusPriority } from '../fleet/bus-envelope.js';
 import { coordinationRowBlocks, listCoordination, type CoordinationOrigin, type CoordinationView } from './claim-store.js';
 import { projectBusWorkFeed, type WorkFeedOwnerKeyFor, type WorkFeedProviderFor, type WorkFeedRefusalReceipt,
   type WorkFeedResult, type WorkFeedResultCitation } from './bus-work-feed.js';
@@ -452,6 +453,15 @@ export interface BusWorkFeedViewFilters {
   repo?: string;
   /** Keep only jobs announced for this provider. */
   provider?: Participant['provider'];
+  /**
+   * Keep only jobs whose work.post announcement envelope carried this exact
+   * P0..P3 band — the same `envelope.priority` equality every other bus
+   * read's `--priority` filter applies, now answered on the feed's own job
+   * field. A job record carrying no priority (one a surface synthesized
+   * without the retained announcement) never matches a positive filter —
+   * unknown stays out, never counted as any band.
+   */
+  priority?: BusPriority;
   /** Keep only jobs whose announcement declared this dispatch tier; a job with no dispatch spec declares none and never matches. */
   tier?: WorkDispatch['tier'];
   /** Keep only open jobs whose declared claim keys provably include a free key; needs the claims join to mean anything. */
@@ -592,7 +602,7 @@ export function busWorkFeedJobCitesEnvelope(job: BusWorkFeedJob, id: string): bo
 }
 
 /**
- * Client-side `--status`/`--job`/`--repo`/`--provider`/`--tier`/`--claimable`/`--since`/`--before`/
+ * Client-side `--status`/`--job`/`--repo`/`--provider`/`--priority`/`--tier`/`--claimable`/`--since`/`--before`/
  * `--to`/`--with`/`--owner`/`--exclude-owner`/`--contains`/`--channel`/`--topic`/`--result`/`--diverged`/`--id` filters and newest-first ordering shared by
  * the feed CLIs;
  * the matchers are the `busWorkFeedPendingToMatcher`/`busWorkFeedOwnerMatcher`
@@ -625,6 +635,7 @@ export function projectBusWorkFeedView(result: BusWorkFeedReadResult, filters: B
       && (filters.jobId === undefined || job.id === filters.jobId)
       && (filters.repo === undefined || job.repo.toLowerCase() === filters.repo)
       && (filters.provider === undefined || job.provider === filters.provider)
+      && (filters.priority === undefined || job.priority === filters.priority)
       && (filters.tier === undefined || job.dispatch?.tier === filters.tier)
       && (filters.claimable !== true || job.claimable === true)
       && (filters.open !== true || (BUS_FEED_OPEN_STATUSES.has(job.status) && job.claimKeys.length > 0
@@ -740,7 +751,8 @@ export function formatBusWorkFeedJob(job: BusWorkFeedJob): string {
     : ` claimable=${job.claimable === null ? 'unknown' : job.claimable ? 'yes' : 'no'}`;
   return `${job.id} ${job.status}${title === '' ? '' : ` "${title}"`}` +
     `${detail === '' ? '' : ` detail="${detail}"`}` +
-    ` owner=${job.owner} to=${job.to} provider=${job.provider} repo=${job.repo}${busWorkJobDispatch(job.dispatch)} keys=${keys}${claimable} ` +
+    ` owner=${job.owner} to=${job.to} provider=${job.provider} repo=${job.repo}` +
+    `${job.priority === undefined ? '' : ` priority=${job.priority}`}${busWorkJobDispatch(job.dispatch)} keys=${keys}${claimable} ` +
     `updated=${new Date(job.updatedAt).toISOString()} post=${job.postId}` +
     `${job.statusId === null ? '' : ` status=${job.statusId}`}${busWorkJobResultSuffix(job)}`;
 }

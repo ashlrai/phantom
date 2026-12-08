@@ -116,7 +116,7 @@ export function projectBusWorkFeed(receipts: readonly unknown[], participants: r
       const provider = post.data.provider ?? providers.get(from) ?? resolved;
       if (!provider) return { status: 'refused', reason: 'missing-provider', receipt: refusal };
       jobs.set(post.data.jobId, { id: post.data.jobId, owner: from, to, provider,
-        repo: post.data.repo, title: post.data.title,
+        repo: post.data.repo, title: post.data.title, priority: checked.value.priority,
         ...(post.data.dispatch === undefined ? {} : { dispatch: post.data.dispatch }),
         claimKeys: post.data.claimKeys, status: 'queued', updatedAt: row.receivedAt });
       citations.set(post.data.jobId, { post: checked.value.id, status: null });

@@ -1856,7 +1856,7 @@ describe('phm agents bus (unified)', () => {
     // Human output shares the fleet feed lines; reads need no identity.
     const text: string[] = [];
     expect(await runAgentsBusUnified(['work', 'feed', '--root', root], t => text.push(t), () => {}, {})).toBe(0);
-    expect(text.join('\n')).toContain('RQ-FEED running "Read me" detail="picked up the feed" owner=agent:atlas to=leaders provider=claude repo=ashlrai/phantom keys=repo:ashlrai/phantom');
+    expect(text.join('\n')).toContain('RQ-FEED running "Read me" detail="picked up the feed" owner=agent:atlas to=leaders provider=claude repo=ashlrai/phantom priority=P2 keys=repo:ashlrai/phantom');
     expect(text.join('\n')).toContain('jobs=1 receipts=2 feed=ok');
     const claimText: string[] = [];
     expect(await runAgentsBusUnified(['claim', 'list', '--root', root], t => claimText.push(t), () => {}, {})).toBe(0);
@@ -2166,6 +2166,54 @@ describe('phm agents bus (unified)', () => {
       for (const bad of ['Has Space', 'UPPER', 'a:b']) {
         expect(await run(['work', 'feed', '--topic', bad])).toMatchObject({ code: 2 });
       }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('filters the work feed and claim-next by the announcement --priority band', async () => {
+    const spy = vi.spyOn(Date, 'now');
+    let clock = 1_800_000_000_000;
+    spy.mockImplementation(() => clock);
+    try {
+      expect((await run(['id', 'register', 'atlas', '--cli', 'claude'])).json).toMatchObject({ status: 'created' });
+      // The newest job announced at P3; the P0 job is older — the band filter
+      // is what selects it, exactly like inbox/channel read --priority.
+      for (const [job, priority, id] of [
+        ['RQ-URGENT', 'P0', 'pr-urgent'],
+        ['RQ-CALM', 'P2', 'pr-calm'],
+        ['RQ-LATE', 'P3', 'pr-late'],
+      ] as const) {
+        clock += 1_000;
+        expect((await run(['work', 'post', '--from', 'atlas', '--job', job, '--title', `${job} title`,
+          '--repo', 'ashlrai/phantom', '--claim', `queue:${job}`, '--to', 'agent:atlas',
+          '--priority', priority, '--id', id])).json).toMatchObject({ status: 'posted' });
+      }
+      const ids = (feed: { json: { jobs: { id: string }[] } }) => feed.json.jobs.map(job => job.id);
+      expect(ids(await run(['work', 'feed', '--priority', 'P0']))).toEqual(['RQ-URGENT']);
+      expect(ids(await run(['work', 'feed', '--priority', 'P3']))).toEqual(['RQ-LATE']);
+      expect(ids(await run(['work', 'feed', '--priority', 'P1']))).toEqual([]);
+      // The band composes with the other feed filters and prints on the job line.
+      expect(ids(await run(['work', 'feed', '--priority', 'P0', '--status', 'queued']))).toEqual(['RQ-URGENT']);
+      const text: string[] = [];
+      expect(await runAgentsBusUnified(['work', 'feed', '--priority', 'P0', '--root', root],
+        t => text.push(t), () => {}, {})).toBe(0);
+      expect(text.join('\n')).toContain('priority=P0');
+      // A band outside P0..P3 is a usage error, never a silent empty view.
+      for (const bad of ['P4', 'p0', 'high']) {
+        expect(await run(['work', 'feed', '--priority', bad])).toMatchObject({ code: 2 });
+      }
+      // claim-next walks only the requested band: P0 claims the older urgent
+      // job even though two newer-band jobs sit ahead of it unfiltered.
+      const claimed = await run(['work', 'claim-next', 'agent:atlas', '--lease-ms', '600000',
+        '--priority', 'P0'], { PHM_AGENT_ID: 'atlas' });
+      expect(claimed.code).toBe(0);
+      expect(claimed.json).toMatchObject({ status: 'acquired', job: { id: 'RQ-URGENT' } });
+      const drained = await run(['work', 'claim-next', 'agent:atlas', '--lease-ms', '60000',
+        '--priority', 'P1'], { PHM_AGENT_ID: 'atlas' });
+      expect(drained.json).toMatchObject({ status: 'empty', candidates: 0 });
+      expect(await run(['work', 'claim-next', 'agent:atlas', '--lease-ms', '60000',
+        '--priority', 'P9'])).toMatchObject({ code: 2 });
     } finally {
       spy.mockRestore();
     }

@@ -63,10 +63,11 @@ function post(envelope: Partial<BusEnvelope> & { id: string }, body: unknown = {
   expect(appendBusInbox(full, { root: fleetRoot }).status).toBe('posted');
 }
 
-function postWork(jobId: string, claimKeys: string[], to = 'agent:worker-a') {
+function postWork(jobId: string, claimKeys: string[], to = 'agent:worker-a',
+  priority: 'P0' | 'P1' | 'P2' | 'P3' = 'P2') {
   const body = { kind: 'work.post', jobId, title: `Job ${jobId}`, repo: 'a/b', claimKeys, provider: 'devin' };
   const posted = appendBusInbox({
-    id: `w-post-${jobId}`, from: 'agent-1', to, priority: 'P2', ttl: 86_400_000, body,
+    id: `w-post-${jobId}`, from: 'agent-1', to, priority, ttl: 86_400_000, body,
   }, { root: fleetRoot });
   expect(posted.status).toBe('posted');
 }
@@ -304,6 +305,24 @@ describe('ashlr_agent_bus_claim op work-claim-next', () => {
     const hit = await adapter({ op: 'work-claim-next', to: 'agent:worker-a', owner: 'w', leaseMs: 1_000, repo: 'A/B' });
     expect(hit).toMatchObject({ status: 'acquired' });
     expect((hit['job'] as { id: string }).id).toBe('RQ-F1');
+  });
+
+  it('honors the announcement priority band and refuses a value outside P0..P3', async () => {
+    // The newest addressed job announced at P3; the P0 job is older — the
+    // band filter is what selects it, exactly like the CLI --priority flag.
+    postWork('RQ-P-OLD', ['queue:RQ-P-OLD'], 'agent:worker-a', 'P0');
+    postWork('RQ-P-NEW', ['queue:RQ-P-NEW'], 'agent:worker-a', 'P3');
+    const urgent = await adapter({ op: 'work-claim-next', to: 'agent:worker-a', owner: 'w', leaseMs: 600_000, priority: 'P0' });
+    expect(urgent).toMatchObject({ status: 'acquired', op: 'work-claim-next' });
+    expect((urgent['job'] as { id: string }).id).toBe('RQ-P-OLD');
+    const calm = await adapter({ op: 'work-claim-next', to: 'agent:worker-a', owner: 'w', leaseMs: 600_000, priority: 'P3' });
+    expect(calm).toMatchObject({ status: 'acquired' });
+    expect((calm['job'] as { id: string }).id).toBe('RQ-P-NEW');
+    // A band nothing announced drains honestly; a bad band is refused before the feed read.
+    expect(await adapter({ op: 'work-claim-next', to: 'agent:worker-a', owner: 'w', leaseMs: 1_000, priority: 'P1' }))
+      .toMatchObject({ status: 'empty', candidates: 0 });
+    await expect(adapter({ op: 'work-claim-next', to: 'agent:worker-a', owner: 'w', leaseMs: 1_000, priority: 'P9' }))
+      .rejects.toThrow('priority must be one of');
   });
 
   it('honors the diverged filter and refuses a non-boolean value', async () => {

@@ -10,6 +10,7 @@
  * empty view.
  */
 import { parseSince } from '../fleet/agent-messages.js';
+import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { agentChannelNameSchema } from './bus-identity.js';
 import {
   busWorkFeedExchangeMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey,
@@ -27,6 +28,8 @@ export interface BusWorkFeedQueryInput {
   job?: string;
   repo?: string;
   provider?: string;
+  /** The P0..P3 band the work.post announcement envelope carried — the same `--priority` rule every other bus read applies, matched on the job's own priority field. */
+  priority?: string;
   tier?: string;
   to?: string;
   /** Peer ref the `with` exchange pairs with `to` — requires `to`. */
@@ -77,7 +80,10 @@ const invalid = (error: string): BusWorkFeedQuery => ({ ok: false, error });
  * announcement address, never a registry-dependent guess — and `topic`
  * takes the same grammar for the topic component of a well-formed
  * `group:<room>:<topic>` announcement address, the `groupAddressTopicOf`
- * match `work next --topic` applies. `result` keeps
+ * match `work next --topic` applies. `priority` keeps only jobs whose
+ * announcement envelope carried that exact P0..P3 band — the same
+ * `envelope.priority` equality every other bus read's `--priority` applies,
+ * decided on the job's own priority field. `result` keeps
  * jobs whose newest `work.result` citation carries that outcome — one of the
  * `WORK_RESULT_OUTCOMES` codes — `diverged` keeps only jobs whose newest
  * `work.result` citation reports a terminal outcome newer than the job's
@@ -140,6 +146,14 @@ export function parseBusWorkFeedQuery(
       return invalid(`provider takes one of ${PROVIDERS.join(', ')}.`);
     }
     filters.provider = input.provider as WorkJob['provider'];
+  }
+  if (input.priority !== undefined) {
+    // The same P0..P3 band enum every other bus read's --priority validates —
+    // a value outside it is a usage error, never a silent empty view.
+    if (!(BUS_PRIORITIES as readonly string[]).includes(input.priority)) {
+      return invalid(`priority takes one of ${BUS_PRIORITIES.join(', ')}.`);
+    }
+    filters.priority = input.priority as BusPriority;
   }
   if (input.tier !== undefined) {
     if (!(WORK_TIERS as readonly string[]).includes(input.tier)) {

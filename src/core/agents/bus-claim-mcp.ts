@@ -51,7 +51,7 @@ const NEXT_FILTER_KEYS = [
 ] as const;
 /** The feed filters `work-claim-next` shares with `work feed`'s own dims (`to` rides beside them as the addressed agent). */
 const JOB_NEXT_FILTER_KEYS = [
-  'job', 'repo', 'provider', 'tier', 'announcer', 'excludeAnnouncer',
+  'job', 'repo', 'provider', 'priority', 'tier', 'announcer', 'excludeAnnouncer',
   'with', 'channel', 'topic', 'result', 'diverged', 'id', 'since', 'before', 'contains',
 ] as const;
 
@@ -306,7 +306,8 @@ export async function handleAgentBusClaimTool(args: Record<string, unknown>): Pr
       const result = claimNextBusWorkJob({
         owner, leaseMs: reqInteger(args, 'leaseMs'), to,
         jobId: optString(args, 'job'), repo: optRepo(args),
-        provider: optEnum(args, 'provider', PROVIDERS), tier: optEnum(args, 'tier', WORK_TIERS),
+        provider: optEnum(args, 'provider', PROVIDERS), priority: optEnum(args, 'priority', BUS_PRIORITIES),
+        tier: optEnum(args, 'tier', WORK_TIERS),
         announcer: optString(args, 'announcer'), excludeAnnouncer: optString(args, 'excludeAnnouncer'),
         with: optString(args, 'with'), channel: optChannelName(args, 'channel'), topic: optChannelName(args, 'topic'),
         result: optEnum(args, 'result', WORK_RESULT_OUTCOMES), diverged: optBoolean(args, 'diverged'),

@@ -57,13 +57,14 @@ describe('team peer mesh', () => {
     expect(() => readPeerFleet('work-feed', session(), options())).toThrow();
   });
   it('serves the shared work-feed query to authenticated peers and refuses feed flags elsewhere', async () => {
-    const announce = (id: string, jobId: string, body: Record<string, unknown>, at = now, to = 'leaders') =>
-      appendBusInbox({ id, from: 'agent0', to, priority: 'P2', ttl: 60000,
+    const announce = (id: string, jobId: string, body: Record<string, unknown>, at = now, to = 'leaders',
+      priority: 'P0' | 'P1' | 'P2' | 'P3' = 'P2') =>
+      appendBusInbox({ id, from: 'agent0', to, priority, ttl: 60000,
         body: { kind: 'work.post', jobId, title: `Title for ${jobId}`, repo: 'fake/repo',
           provider: 'claude', claimKeys: ['repo:fake/repo'], ...body } }, { root, now: () => at });
     announce('feed-post-a', 'RQ-FEED-A', {});
     announce('feed-post-b', 'RQ-FEED-B', { repo: 'other/repo', provider: 'devin', claimKeys: ['repo:other/repo'],
-      dispatch: { tier: 'fast', scope: 'the scope', acceptance: 'the check' } }, now + 1);
+      dispatch: { tier: 'fast', scope: 'the scope', acceptance: 'the check' } }, now + 1, 'leaders', 'P0');
     announce('feed-post-c', 'RQ-FEED-C', {}, now + 2, 'group:release:deploy');
     // A terminal work.result newer than RQ-FEED-A's last status move while the
     // job still reads queued — the diverged verdict --diverged filters to.
@@ -86,6 +87,11 @@ describe('team peer mesh', () => {
       [{ jobId: 'RQ-FEED-A' }, ['RQ-FEED-A']],
       [{ repo: 'other/repo' }, ['RQ-FEED-B']],
       [{ provider: 'devin' }, ['RQ-FEED-B']],
+      // priority keeps jobs whose work.post announcement envelope carried
+      // that exact band — RQ-FEED-B announced at P0, the rest at P2.
+      [{ priority: 'P0' }, ['RQ-FEED-B']],
+      [{ priority: 'P2' }, ['RQ-FEED-C', 'RQ-FEED-A']],
+      [{ priority: 'P3' }, []],
       [{ tier: 'fast' }, ['RQ-FEED-B']],
       [{ status: 'queued' }, ['RQ-FEED-C', 'RQ-FEED-B', 'RQ-FEED-A']],
       [{ status: 'done' }, []],
@@ -142,6 +148,10 @@ describe('team peer mesh', () => {
     expect(framedFeed.framed).toContain('BEGIN UNTRUSTED AGENT BUS WORK FEED');
     expect(framedFeed.framed).toContain('END UNTRUSTED AGENT BUS WORK FEED');
     expect(framedFeed.framed).toContain('RQ-FEED-A');
+    // --priority maps to the same announcement-band filter the other feed surfaces take.
+    expect(await cmdAgentnet(['peers', 'work-feed', '--priority', 'P0', '--json'], options(), session())).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ status: 'ok', jobs: [{ id: 'RQ-FEED-B' }] });
+    expect(await cmdAgentnet(['peers', 'work-feed', '--priority', 'P9', '--json'], options(), session())).toBe(2);
     // --exclude-owner maps to the same excludeOwner query key the other feed surfaces take.
     expect(await cmdAgentnet(['peers', 'work-feed', '--exclude-owner', 'agent0', '--json'], options(), session())).toBe(0);
     expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ status: 'ok', jobs: [] });

@@ -37,7 +37,7 @@ describe('retained v2 work projection', () => {
     const rows = [receipt(post), ...WORK_STATUSES.map((status, n) => receipt({ kind: 'work.status', jobId: 'job', status }, n + 2))];
     const result = projectBusWorkFeed(rows);
     expect(result).toEqual({ status: 'ok', feed: { v: 2, jobs: [{ id: 'job', owner: 'agent', to: 'leaders', provider: 'devin',
-      repo: 'a/b', title: 'Review', claimKeys: ['repo:a/b'], status: 'terminated', updatedAt: 900 }] },
+      repo: 'a/b', title: 'Review', priority: 'P2', claimKeys: ['repo:a/b'], status: 'terminated', updatedAt: 900 }] },
       citations: new Map([['job', { post: 'm-1', status: 'm-9' }]]) });
     if (result.status !== 'ok') throw new Error('fixture refused');
     expect(workFeedSchema.parse(JSON.parse(JSON.stringify(result.feed)))).toEqual(result.feed);
@@ -61,6 +61,24 @@ describe('retained v2 work projection', () => {
     if (plain.status !== 'ok') throw new Error('fixture refused');
     expect(plain.feed.jobs[0]).not.toHaveProperty('dispatch');
     expect(plain.feed.jobs[0]?.title).toBe('Review');
+    expect(workFeedSchema.parse(JSON.parse(JSON.stringify(result.feed)))).toEqual(result.feed);
+  });
+  it('carries the announcement envelope\'s priority band onto the job and keeps it across status moves', () => {
+    const urgent = { ...post, jobId: 'urgent' };
+    const quiet = { ...post, jobId: 'quiet' };
+    const rows = [
+      { ...receipt(urgent, 1), envelope: { ...receipt(urgent, 1).envelope, priority: 'P0' as const } },
+      receipt(quiet, 2),
+      { ...receipt({ kind: 'work.status', jobId: 'urgent', status: 'running' }, 3),
+        envelope: { ...receipt({ kind: 'work.status', jobId: 'urgent', status: 'running' }, 3).envelope, priority: 'P3' as const } },
+    ];
+    const result = projectBusWorkFeed(rows);
+    if (result.status !== 'ok') throw new Error('fixture refused');
+    const byId = new Map(result.feed.jobs.map(job => [job.id, job]));
+    // The band is the work.post announcement's own — a later status posted at
+    // another band never rewrites the job's urgency.
+    expect(byId.get('urgent')).toMatchObject({ priority: 'P0', status: 'running' });
+    expect(byId.get('quiet')).toMatchObject({ priority: 'P2', status: 'queued' });
     expect(workFeedSchema.parse(JSON.parse(JSON.stringify(result.feed)))).toEqual(result.feed);
   });
   it('carries the newest status detail onto the job and clears it when a newer status omits one', () => {
@@ -294,6 +312,23 @@ describe('work-feed view filters', () => {
     // Every dimension narrows: repo and provider compose.
     expect(ids(projectBusWorkFeedView(result, { repo: 'ashlrai/phantom', provider: 'claude' }))).toEqual([]);
     expect(ids(projectBusWorkFeedView(result, { repo: 'ashlrai/phantom', provider: 'devin' }))).toEqual(['one']);
+  });
+
+  it('keeps jobs by the announcement priority band; a job with no band never matches', () => {
+    const result = okResult([
+      viewJob({ id: 'urgent', priority: 'P0' }),
+      viewJob({ id: 'high', priority: 'P1' }),
+      viewJob({ id: 'plain' }),
+      viewJob({ id: 'low', priority: 'P3' }),
+    ]);
+    expect(ids(projectBusWorkFeedView(result, { priority: 'P0' }))).toEqual(['urgent']);
+    expect(ids(projectBusWorkFeedView(result, { priority: 'P3' }))).toEqual(['low']);
+    // Exact band equality — P1 is not "at least P1", and a job record
+    // synthesized without the retained announcement names no provable band.
+    expect(ids(projectBusWorkFeedView(result, { priority: 'P2' }))).toEqual([]);
+    // The filter composes with the other structured filters like every dim.
+    expect(ids(projectBusWorkFeedView(result, { priority: 'P0', provider: 'claude' }))).toEqual([]);
+    expect(ids(projectBusWorkFeedView(result, { priority: 'P0', status: 'queued' }))).toEqual(['urgent']);
   });
 
   it('keeps jobs by declared dispatch tier; a job with no spec never matches', () => {
@@ -893,6 +928,14 @@ describe('work-feed job line rendering', () => {
       .toContain('repo=a/b tier=work scope="the scope" acceptance="the check" keys=repo:a/b');
     expect(formatBusWorkFeed({ status: 'ok', jobs: [job], receipts: 1, skipped: 0, asOf: 'now' }).join('\n'))
       .toContain('tier=work scope="the scope" acceptance="the check"');
+  });
+
+  it('renders the announcement priority band on the job line and omits it when absent', () => {
+    expect(formatBusWorkFeedJob(feedJob({ priority: 'P0' }))).toContain('repo=a/b priority=P0 keys=repo:a/b');
+    expect(formatBusWorkFeed({ status: 'ok', jobs: [feedJob({ priority: 'P1' })], receipts: 1, skipped: 0, asOf: 'now' }).join('\n'))
+      .toContain('priority=P1');
+    // A job record carrying no band prints no placeholder — unknown stays absent.
+    expect(formatBusWorkFeedJob(feedJob())).not.toContain('priority=');
   });
 
   it('omits every dispatch field when the post carried no spec', () => {
