@@ -2,6 +2,8 @@ import { appendFile, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import {
+  incrementTally,
+  rankTallyEntries,
   readLedgerFile,
   readLedgerTail,
   readRouterOutcomes,
@@ -27,7 +29,12 @@ import {
 // Devin review-gate observation (review_load) — as advisory context beside
 // the weight inputs, the same tallies router.weight-proposals carries; they
 // describe how much review the cohort's PRs attracted and never feed the
-// weight.
+// weight. A third advisory block, `non_held`, tallies the recorded verdicts
+// on the cohort's member outcomes that produced no held merge — closed,
+// reverted or still unresolved — the same failure/productivity/launch-
+// decision/provider-wall evidence router.weight-proposals' unknown cohort
+// carries, so a weight proposal's merge-rate evidence shows what the rest
+// of the cohort's work actually recorded.
 
 export const ROUTER_TUNE_REPORT_SCHEMA = 'router.tune.report.v1';
 export const ROUTER_WEIGHTS_SCHEMA = 'router.weights.v1';
@@ -113,6 +120,50 @@ export interface RouterTuneCohort {
    * never what became of the findings and never the weight.
    */
   review_load: { triggered: number; refused: number; findings_mean: number | null } | null;
+  /**
+   * Verdict evidence recorded on the cohort's member outcomes that
+   * produced no held merge — closed, reverted or still unresolved
+   * (`o.merged !== true || o.reverted === true`). The merge-rate inputs
+   * say how often the cohort held; this block says what the rest
+   * recorded — the same advisory context router.weight-proposals' unknown
+   * cohort carries. `outcomes` is the member count the block covers (the
+   * cohort's attempts minus its held merges); the verdict counts are
+   * honest zeros when the fold ran and no member carried the verdict.
+   * Each tally is the recorded label's job count, largest first, capped
+   * at eight entries; a label vocabulary no member recorded reports
+   * null, never an empty guess. Advisory only — none of it feeds the
+   * weight.
+   */
+  non_held: {
+    /** Member outcomes with no held merge. */
+    outcomes: number;
+    /** Member outcomes whose finish verdict recorded an empty diff. */
+    empty: number;
+    /** Member outcomes whose finish verdict recorded a nonzero exit. */
+    nonzero_exit: number;
+    /** Member outcomes whose launch decision declined the work. */
+    skipped: number;
+    /** Member outcomes the fleet kept queued for a covering attempt or bounded retry. */
+    deferred: number;
+    /** Member outcomes the fleet resolved as a terminal no-op. */
+    noop: number;
+    /** Member outcomes carrying a confirmed autobackoff provider-wall hold. */
+    provider_walls: number;
+    /** Recorded failure_class tallies; null when none recorded. */
+    failure_classes: { failure_class: string; jobs: number }[] | null;
+    /** Recorded empty_class tallies; null when none recorded. */
+    empty_classes: { empty_class: string; jobs: number }[] | null;
+    /** Recorded batch-member task_outcome tallies; null when none recorded. */
+    task_outcomes: { task_outcome: string; jobs: number }[] | null;
+    /** Recorded publish-station publish_class tallies; null when none recorded. */
+    publish_classes: { publish_class: string; jobs: number }[] | null;
+    /** Recorded session-handoff advisory trigger tallies; null when none recorded. */
+    handoff_triggers: { trigger: string; jobs: number }[] | null;
+    /** Recorded confirmed provider-wall hold triggers; null when none recorded. */
+    provider_wall_triggers: { trigger: string; jobs: number }[] | null;
+    /** Recorded slot-throttle pool_kind tallies; null when none recorded. */
+    pool_kinds: { kind: string; jobs: number }[] | null;
+  };
   weight: number | null;
   status: RouterTuneStatus;
 }
@@ -170,6 +221,22 @@ const r6 = (v: number): number => Math.round(v * 1e6) / 1e6;
 const str = (v: unknown): string | null =>
   typeof v === 'string' && v.trim() ? v.trim() : null;
 
+/** Top recorded label entries kept per non_held tally — the same bound router.weight-proposals applies. */
+const NON_HELD_TALLY_LIMIT = 8;
+
+/**
+ * Rank a recorded-label tally into `{<field>: label, jobs}` entries,
+ * largest first; null when no member recorded the label so an absent
+ * vocabulary reports unknown, never an empty list.
+ */
+const topJobs = <K extends string>(
+  map: ReadonlyMap<string, number>,
+  field: K,
+): Array<Record<K, string> & { jobs: number }> | null =>
+  map.size === 0
+    ? null
+    : rankTallyEntries(map, NON_HELD_TALLY_LIMIT, (key, jobs) => ({ [field]: key, jobs }) as Record<K, string> & { jobs: number });
+
 interface RouteDecision {
   work_class: string | null;
   chosen_lane: string | null;
@@ -224,6 +291,20 @@ interface CohortAcc {
   reviewLoadRefused: number;
   reviewLoadFindingsKnown: number;
   reviewLoadFindingsSum: number;
+  nonHeld: number;
+  nonHeldEmpty: number;
+  nonHeldNonzeroExit: number;
+  nonHeldSkipped: number;
+  nonHeldDeferred: number;
+  nonHeldNoop: number;
+  nonHeldProviderWalls: number;
+  nonHeldFailureClasses: Map<string, number>;
+  nonHeldEmptyClasses: Map<string, number>;
+  nonHeldTaskOutcomes: Map<string, number>;
+  nonHeldPublishClasses: Map<string, number>;
+  nonHeldHandoffTriggers: Map<string, number>;
+  nonHeldProviderWallTriggers: Map<string, number>;
+  nonHeldPoolKinds: Map<string, number>;
 }
 
 const cohortKey = (workClass: string | null, lane: string): string =>
@@ -241,6 +322,12 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     crossReviewKnown: 0, crossApprove: 0, crossReject: 0, crossFailed: 0, crossSkipped: 0,
     reviewLoadKnown: 0, reviewLoadTriggered: 0, reviewLoadRefused: 0,
     reviewLoadFindingsKnown: 0, reviewLoadFindingsSum: 0,
+    nonHeld: 0, nonHeldEmpty: 0, nonHeldNonzeroExit: 0,
+    nonHeldSkipped: 0, nonHeldDeferred: 0, nonHeldNoop: 0, nonHeldProviderWalls: 0,
+    nonHeldFailureClasses: new Map(), nonHeldEmptyClasses: new Map(),
+    nonHeldTaskOutcomes: new Map(), nonHeldPublishClasses: new Map(),
+    nonHeldHandoffTriggers: new Map(), nonHeldProviderWallTriggers: new Map(),
+    nonHeldPoolKinds: new Map(),
   };
   c.attempts++;
   // Decision-fidelity coverage counts ride the same member set: the
@@ -294,6 +381,36 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
       c.reviewLoadFindingsKnown++;
       c.reviewLoadFindingsSum += o.review_load.findings;
     }
+  }
+  // Non-held verdict evidence: every member outcome that produced no held
+  // merge — closed, reverted or still unresolved — tallies the recorded
+  // verdicts the outcome fold already joined, the same advisory context
+  // router.weight-proposals' unknown cohort carries. The finish verdicts
+  // (empty diff, nonzero exit, failure/empty classes), the batch member's
+  // task_outcome word and the publish-station class say what the work
+  // recorded; the launch-decision verdicts (skipped/deferred/noop) say the
+  // fleet chose not to run or hold it; the handoff advisory, confirmed
+  // autobackoff hold and slot-throttle receipt say the provider environment
+  // intervened. A reverted merge reaches publish but never holds, so it
+  // lands here with whatever stage verdicts its run recorded. Advisory
+  // only — none of it feeds the weight.
+  if (!(o.merged === true && o.reverted !== true)) {
+    c.nonHeld++;
+    if (o.empty === true) c.nonHeldEmpty++;
+    if (o.exit_code !== null && o.exit_code !== 0) c.nonHeldNonzeroExit++;
+    if (o.skipped === true) c.nonHeldSkipped++;
+    if (o.deferred === true) c.nonHeldDeferred++;
+    if (o.noop === true) c.nonHeldNoop++;
+    if (o.provider_wall_pattern !== null) c.nonHeldProviderWalls++;
+    if (o.failure_class !== null) incrementTally(c.nonHeldFailureClasses, o.failure_class);
+    if (o.empty_class !== null) incrementTally(c.nonHeldEmptyClasses, o.empty_class);
+    if (o.task_outcome !== null) incrementTally(c.nonHeldTaskOutcomes, o.task_outcome);
+    if (o.publish_class !== null) incrementTally(c.nonHeldPublishClasses, o.publish_class);
+    if (o.handoff_trigger !== null) incrementTally(c.nonHeldHandoffTriggers, o.handoff_trigger);
+    if (o.provider_wall_pattern !== null && o.provider_wall_trigger !== null) {
+      incrementTally(c.nonHeldProviderWallTriggers, o.provider_wall_trigger);
+    }
+    if (o.pool_kind !== null) incrementTally(c.nonHeldPoolKinds, o.pool_kind);
   }
   acc.set(key, c);
 }
@@ -414,6 +531,22 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
       review_load: c.reviewLoadKnown === 0 ? null
         : { triggered: c.reviewLoadTriggered, refused: c.reviewLoadRefused,
             findings_mean: c.reviewLoadFindingsKnown === 0 ? null : r6(c.reviewLoadFindingsSum / c.reviewLoadFindingsKnown) },
+      non_held: {
+        outcomes: c.nonHeld,
+        empty: c.nonHeldEmpty,
+        nonzero_exit: c.nonHeldNonzeroExit,
+        skipped: c.nonHeldSkipped,
+        deferred: c.nonHeldDeferred,
+        noop: c.nonHeldNoop,
+        provider_walls: c.nonHeldProviderWalls,
+        failure_classes: topJobs(c.nonHeldFailureClasses, 'failure_class'),
+        empty_classes: topJobs(c.nonHeldEmptyClasses, 'empty_class'),
+        task_outcomes: topJobs(c.nonHeldTaskOutcomes, 'task_outcome'),
+        publish_classes: topJobs(c.nonHeldPublishClasses, 'publish_class'),
+        handoff_triggers: topJobs(c.nonHeldHandoffTriggers, 'trigger'),
+        provider_wall_triggers: topJobs(c.nonHeldProviderWallTriggers, 'trigger'),
+        pool_kinds: topJobs(c.nonHeldPoolKinds, 'kind'),
+      },
       weight,
       status,
     };
