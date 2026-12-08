@@ -2453,8 +2453,9 @@ also reports a `non_held` block over its member outcomes that produced no
 held merge (closed, reverted or still unresolved): verdict counts for empty
 diffs, nonzero exits, launch-decision declines (`skipped`/`deferred`/`noop`)
 and confirmed provider-wall holds, plus top-eight label tallies for the
-recorded `failure_class`, `empty_class`, `task_outcome`, `publish_class`,
-`handoff_trigger`, `provider_wall_trigger` and `pool_kind` evidence and the
+recorded `failure_class`, `empty_class`, `empty_tag`, `task_outcome`,
+`publish_class`, `handoff_trigger`, `provider_wall_trigger` and `pool_kind`
+evidence and the
 launch-decision reasons behind the decline counts — `skip_reasons` (the
 standing `skip_reason`, or `code:<skip_code>` for a gate-code-only decline),
 `defer_reasons` and `noop_reasons`, with `unlabeled` marking a verdict row
@@ -2462,7 +2463,13 @@ that recorded no bounded reason — the same keys the sibling's
 `unknown_skip_reasons`/`unknown_defer_reasons`/`unknown_noop_reasons`
 tallies apply — the same advisory verdict surface
 `router.weight-proposals` carries for its unknown cohort, never folded
-into the weight. Each cohort also reports
+into the weight. `empty_tags` tallies the fleet's recorded post-hoc
+empty-job triage — the `job.empty-tag.v1` rows `phm jobs empty --record`
+and the daemon's empty-tag-sync append to `metrics/empty-tags.jsonl`, the
+closed `already_done`/`pool_cap`/`blocked`/`no_change_needed`/`unknown`
+vocabulary — so an empty finish reads with its recorded cause beside the
+finish row's own `empty_class`, the same `unknown_empty_tags` tally
+`router.weight-proposals` carries. Each cohort also reports
 `merge_queue_known`/`merge_queue` — the merge-events.jsonl queue evidence
 the outcome fold joined for each member's standing PR: `blocked` and the
 distinct `blocked_reasons` tally, `check_failures`,

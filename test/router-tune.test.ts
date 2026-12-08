@@ -609,6 +609,78 @@ describe('tuneRouterWeights', () => {
     });
   });
 
+  it('tallies the fleet\'s recorded empty-job tags on non-held outcomes without feeding the weight', async () => {
+    // metrics/empty-tags.jsonl carries the job.empty-tag.v1 rows
+    // `phm jobs empty --record` and the daemon's empty-tag-sync append —
+    // the fleet's post-hoc triage of each empty finish. The outcome fold
+    // joins the tag by job id, and the non_held block tallies it beside
+    // the finish row's own empty_class: an empty finish reads with its
+    // recorded cause (already_done, pool_cap, blocked, no_change_needed
+    // or the fleet's own unknown) — the same unknown_empty_tags tally
+    // router.weight-proposals carries.
+    const finish = (id: string, lane: string, cls: string, exitCode: number): string[] => [
+      JSON.stringify({ job: id, lane, event: 'finish', empty: true, exit_code: exitCode, empty_class: cls, ts: '2026-11-01T01:00:00Z' }),
+      JSON.stringify({ job: id, lane, phase: 'CLOSED', ts: '2026-11-01T02:00:00Z' }),
+    ];
+    const jobs = [
+      // Six non-held members, each with a recorded tag — pool_cap twice.
+      ...finish('e1', 'lane-a', 'error', 1),
+      ...finish('e2', 'lane-a', 'error', 1),
+      ...finish('e3', 'lane-a', 'no_diff', 0),
+      ...finish('e4', 'lane-a', 'unknown', 1),
+      ...finish('e5', 'lane-a', 'error', 1),
+      ...finish('e6', 'lane-a', 'no_diff', 0),
+      // A held merge carrying a tag row: the tag joins the outcome but a
+      // held merge never enters non_held, so it must not tally.
+      job('h1', 'lane-a', true),
+      // One untagged non-held member — outcomes counts it, empty_tags does not.
+      job('u1', 'lane-a', false),
+      // lane-b: one held merge and one closed member with no tag rows.
+      job('b1', 'lane-b', true),
+      job('b2', 'lane-b', false),
+    ].join('\n');
+    const tags = [
+      { job: 'e1', tag: 'pool_cap' },
+      { job: 'e2', tag: 'pool_cap' },
+      { job: 'e3', tag: 'already_done' },
+      { job: 'e4', tag: 'blocked' },
+      { job: 'e5', tag: 'no_change_needed' },
+      { job: 'e6', tag: 'unknown' },
+      { job: 'h1', tag: 'already_done' },
+      // An out-of-vocabulary tag is skipped by the receipt parser, never guessed.
+      { job: 'u1', tag: 'made_up_tag' },
+    ].map((r) => JSON.stringify({ schema: 'job.empty-tag.v1', ts: '2026-11-01T03:00:00Z', ...r }));
+    const root = runsDir(jobs);
+    writeFileSync(join(root, 'metrics', 'empty-tags.jsonl'), `${tags.join('\n')}\n`);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, now: NOW });
+    expect(report.inputs.evidence.empty_tags).toEqual({ state: 'read', truncated: false });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    const nh = byLane['lane-a']!.non_held;
+    // 8 attempts: 7 non-held members (6 tagged + 1 untagged), 1 held merge.
+    expect(nh).toMatchObject({ outcomes: 7, empty: 6 });
+    // The held merge's tag never tallies; count ties order on the label:
+    // 'already_done' < 'blocked' < 'no_change_needed' < 'unknown'.
+    expect(nh.empty_tags).toEqual([
+      { tag: 'pool_cap', jobs: 2 },
+      { tag: 'already_done', jobs: 1 },
+      { tag: 'blocked', jobs: 1 },
+      { tag: 'no_change_needed', jobs: 1 },
+      { tag: 'unknown', jobs: 1 },
+    ]);
+    // The finish row's own classification still tallies beside the tag.
+    expect(nh.empty_classes).toEqual([
+      { empty_class: 'error', jobs: 3 },
+      { empty_class: 'no_diff', jobs: 2 },
+      { empty_class: 'unknown', jobs: 1 },
+    ]);
+    // No recorded tag on lane-b's non-held member: honest null, never [].
+    expect(byLane['lane-b']!.non_held).toMatchObject({ outcomes: 1, empty_tags: null });
+    // Advisory only: lane-a holds 1 of 8 resolved vs pool 2/10 -> 0.625,
+    // clamped to the 0.9 floor — the tag tally never feeds the weight.
+    expect(byLane['lane-a']!.weight).toBe(0.9);
+    expect(byLane['lane-a']!.status).toBe('proposed');
+  });
+
   it('tallies joined merge-queue evidence per cohort without feeding the weight', async () => {
     // The outcome fold joins merge_queue from <runs>/metrics/merge-events.jsonl
     // through each job's standing PR claim — the same join
@@ -1018,7 +1090,7 @@ describe('tuneRouterWeights', () => {
     const c = report.cohorts[0]!;
     expect(c.non_held).toEqual({
       outcomes: 0, empty: 0, nonzero_exit: 0, skipped: 0, deferred: 0, noop: 0, provider_walls: 0,
-      failure_classes: null, empty_classes: null, task_outcomes: null, publish_classes: null,
+      failure_classes: null, empty_classes: null, empty_tags: null, task_outcomes: null, publish_classes: null,
       handoff_triggers: null, provider_wall_triggers: null, pool_kinds: null,
       skip_reasons: null, defer_reasons: null, noop_reasons: null,
     });
