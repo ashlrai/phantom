@@ -586,6 +586,24 @@ export interface BusWorkFeedViewFilters {
    * match, never a fabricated job.
    */
   id?: string;
+  /**
+   * Keep only jobs declaring a claim key overlapping this v2 claim key
+   * under `claimKeysOverlap` — the same overlap verdict `claim list --key`,
+   * `work statuses --key`, `work claim-next --key` and `claim acquire`
+   * apply: a `repo:` query matches `repo:`/`path:` declarations in that
+   * repo, a `path:` query matches overlapping path globs in that repo plus
+   * the covering whole-repo `repo:` claim, and `queue:`/`pr:` queries match
+   * same-kind keys only — other kinds never cross. The match reads each
+   * job's announced `claimKeys`, never live holds, so it needs no claims
+   * join: "which announced jobs declare claim scope colliding with mine"
+   * is one filtered read of the live feed — the feed-side answer
+   * `work statuses --key` gives on the durable registry after the
+   * receipts roll off. The value is a validated claim key — every query
+   * parser rejects what `parseClaimKey` cannot parse before this filter
+   * ever runs — and a well-formed key nothing overlaps is an honest empty
+   * match, never a widened one; a job declaring no keys never matches.
+   */
+  claimKey?: string;
 }
 
 /**
@@ -603,7 +621,7 @@ export function busWorkFeedJobCitesEnvelope(job: BusWorkFeedJob, id: string): bo
 
 /**
  * Client-side `--status`/`--job`/`--repo`/`--provider`/`--priority`/`--tier`/`--claimable`/`--since`/`--before`/
- * `--to`/`--with`/`--owner`/`--exclude-owner`/`--contains`/`--channel`/`--topic`/`--result`/`--diverged`/`--id` filters and newest-first ordering shared by
+ * `--to`/`--with`/`--owner`/`--exclude-owner`/`--contains`/`--channel`/`--topic`/`--result`/`--diverged`/`--id`/`--key` filters and newest-first ordering shared by
  * the feed CLIs;
  * the matchers are the `busWorkFeedPendingToMatcher`/`busWorkFeedOwnerMatcher`
  * predicates. `since` keeps jobs whose `updatedAt` — the newest status
@@ -651,6 +669,7 @@ export function projectBusWorkFeedView(result: BusWorkFeedReadResult, filters: B
       && (filters.result === undefined || job.result?.outcome === filters.result)
       && (filters.diverged !== true || busWorkJobDivergedResult(job) !== undefined)
       && (filters.id === undefined || busWorkFeedJobCitesEnvelope(job, filters.id))
+      && (filters.claimKey === undefined || job.claimKeys.some(declared => claimKeysOverlap(filters.claimKey!, declared)))
       && (containsNeedle === undefined || busWorkFeedJobSearchText(job).includes(containsNeedle)))
     .sort((a, b) => b.updatedAt - a.updatedAt);
   const view: Extract<BusWorkFeedReadResult, { status: 'ok' }> = { ...result, jobs };
