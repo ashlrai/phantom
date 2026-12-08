@@ -30,9 +30,10 @@
  *     store problems come back in the result — the job never throws.
  *   - LANE HEALTH IS OPTIONAL. The CLI weighs clusters by `phm lanes
  *     health` error rates; the cadence runs without a fleet snapshot,
- *     so the cluster score is the raw failure count
- *     (laneHealthKnown: false) — ordering degrades honestly, it is
- *     never invented.
+ *     so cluster scores fall back to each engine's share of failed
+ *     outcomes inside the same proposal window (engineFailureShare) —
+ *     real ledger evidence, and laneHealthKnown stays false because no
+ *     snapshot was read. Ordering degrades honestly, never invented.
  */
 import type { LaneHealthV1 } from '../fleet/lane-health.js';
 import { recordHypotheses } from './harness-registry.js';

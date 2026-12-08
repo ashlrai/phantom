@@ -58,8 +58,16 @@ export interface ClusterSummary {
   tier: string;
   theme: FailureTheme;
   failures: number;
-  /** Error rate of the engine's lane over the health window; null = unknown. */
+  /** Error rate of the engine's lane over the supplied health window; null = unknown or no snapshot. */
   laneErrorRate: number | null;
+  /**
+   * The engine's share of failed terminal outcomes inside the proposal
+   * window (failed ÷ every job the fold recorded for that engine, merges
+   * included); null when the cluster has no engine. The score's rate
+   * evidence whenever the lane's health rate is unknown — the same
+   * ledger rows the clusters come from, never an invented rate.
+   */
+  engineFailureShare: number | null;
   score: number;
 }
 
@@ -76,7 +84,7 @@ export interface ProposeReport {
   window: { days: number; since: string; until: string };
   applied: boolean;
   totals: { jobs: number; merged: number; failed: number };
-  /** False when the lane-health read failed: error rates are unknown, not zero. */
+  /** False when no lane-health snapshot was supplied: lane error rates are unknown (clusters then weight by the engine's in-window failure share), not zero. */
   laneHealthKnown: boolean;
   clusters: ClusterSummary[];
   hypotheses: ProposedHypothesis[];
@@ -670,18 +678,41 @@ export function foldOutcomes(texts: readonly (string | null)[], now: number, win
   return jobs;
 }
 
-/** Cluster failed jobs by engine / tier / theme; worst first (failures weighted by the lane's error rate). */
+/**
+ * Each engine's share of failed terminal outcomes inside the fold's own
+ * window — the score's fallback rate evidence when the lane-health
+ * snapshot is absent or silent on the lane. Computed from the same jobs
+ * the clusters come from, so it can never outrank evidence the ledger
+ * did not record; an engine null lane names no engine and gets none.
+ */
+function engineFailureShares(jobs: ReadonlyMap<string, JobFact>): Map<FleetEngine, number> {
+  const tally = new Map<FleetEngine, { failed: number; total: number }>();
+  for (const job of jobs.values()) {
+    if (job.engine === null) continue;
+    const t = tally.get(job.engine) ?? { failed: 0, total: 0 };
+    t.total += 1;
+    if (job.failed) t.failed += 1;
+    tally.set(job.engine, t);
+  }
+  const shares = new Map<FleetEngine, number>();
+  for (const [engine, t] of tally) shares.set(engine, Number((t.failed / t.total).toFixed(4)));
+  return shares;
+}
+
+/** Cluster failed jobs by engine / tier / theme; worst first (failures weighted by the best available error-rate evidence: the lane's health-window rate when observed, else the engine's in-window failure share). */
 export function clusterFailures(jobs: ReadonlyMap<string, JobFact>, health: LaneHealthV1 | null): ClusterSummary[] {
+  const shares = engineFailureShares(jobs);
   const byKey = new Map<string, ClusterSummary>();
   for (const job of jobs.values()) {
     if (!job.failed) continue;
     const key = `${job.engine ?? 'unknown'}/${job.tier}/${job.theme}`;
     const lane = job.engine === null ? undefined : health?.lanes.find((l) => l.lane === job.engine);
-    const cluster = byKey.get(key) ?? { key, engine: job.engine, tier: job.tier, theme: job.theme, failures: 0, laneErrorRate: lane?.errorRate ?? null, score: 0 };
+    const share = job.engine === null ? null : shares.get(job.engine) ?? null;
+    const cluster = byKey.get(key) ?? { key, engine: job.engine, tier: job.tier, theme: job.theme, failures: 0, laneErrorRate: lane?.errorRate ?? null, engineFailureShare: share, score: 0 };
     cluster.failures += 1;
     byKey.set(key, cluster);
   }
-  for (const c of byKey.values()) c.score = Number((c.failures * (1 + (c.laneErrorRate ?? 0))).toFixed(3));
+  for (const c of byKey.values()) c.score = Number((c.failures * (1 + (c.laneErrorRate ?? c.engineFailureShare ?? 0))).toFixed(3));
   return [...byKey.values()].sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
 }
 
