@@ -28,7 +28,7 @@ describe('README top-half brand contract', () => {
   });
 
   it('links the in-repo guided onboarding doc', () => {
-    expect(readme).toContain('](docs/ECOSYSTEM-ONBOARDING.md)');
+    expect(topHalf).toContain('[Guided onboarding](https://github.com/ashlrai/phantom/blob/master/docs/ECOSYSTEM-ONBOARDING.md)');
   });
 
   it('keeps the candidate-version honesty line exactly once', () => {
