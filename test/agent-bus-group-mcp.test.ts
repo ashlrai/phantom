@@ -94,6 +94,7 @@ describe('ashlr_agent_bus_group registration', () => {
         priority: { enum: ['P0', 'P1', 'P2', 'P3'] },
         kind: { enum: ['task', 'result', 'review', 'status', 'question'] },
         result: { enum: ['reserved', 'admitted', 'complete', 'failed'] },
+        key: { type: 'string' },
       },
     });
   });
@@ -136,6 +137,8 @@ describe('ashlr_agent_bus_group argument gates', () => {
       { priority: 'P9' }, { priority: 'p0' }, { kind: 'bogus' }, { kind: 'dm' },
       { result: 'bogus' }, { result: 'released' },
       { thread: 'has space' }, { thread: '' }, { job: 'has space' },
+      { key: 'not a claim key' }, { key: '' }, { key: 'repo:' }, { key: 'path:a/b:../x' },
+      { key: 5 }, { key: null },
       { from: 5 }, { excludeFrom: null }, { with: 'has space' }, { with: '' },
       { id: 'has space' }, { id: '' }, { inReplyTo: 'has space' }, { inReplyTo: 5 },
       { bodyKind: 'has space' }, { bodyKind: 5 },
@@ -248,6 +251,29 @@ describe('ashlr_agent_bus_group read', () => {
     expect(ids(byId)).toEqual(['m-beta']);
     const byPriority = payload(await callNativeTool(NAME, { room: 'ops', topic: 'general', priority: 'P0' }));
     expect(byPriority['messages']).toEqual([]);
+  });
+
+  it('keeps only rows whose declared claim keys overlap the key filter', async () => {
+    postRaw('k-post', 'group:ops:general', { body: { kind: 'work.post', jobId: 'job-1', title: 't',
+      repo: 'acme/widgets', claimKeys: ['repo:acme/widgets', 'path:acme/other:src/**'] } });
+    postRaw('k-claim', 'group:ops:general', { body: { kind: 'work.claim', op: 'acquire',
+      claimKey: 'queue:deploy', owner: 'alice', leaseMs: 60_000 } });
+    postRaw('k-release', 'group:ops:general', { body: { kind: 'work.release',
+      claimKey: 'pr:acme/widgets#7', token: 'tok', outcome: 'released' } });
+    postRaw('k-status', 'group:ops:general', { body: { kind: 'work.status', jobId: 'job-1', status: 'open' } });
+    postRoom('ops', 'general', 'k-room', 'agent:sender', { text: 'room chatter' });
+    // The same claim key in another room's transcript never enters this page.
+    postRaw('k-elsewhere', 'group:ops:alerts', { body: { kind: 'work.post', jobId: 'job-2', title: 't',
+      repo: 'acme/widgets', claimKeys: ['repo:acme/widgets'] } });
+
+    const byKey = async (key: string) =>
+      ids(payload(await callNativeTool(NAME, { room: 'ops', topic: 'general', key })));
+    expect(await byKey('repo:acme/widgets')).toEqual(['k-post']);
+    expect(await byKey('path:acme/other:src/deep/**')).toEqual(['k-post']);
+    expect(await byKey('queue:deploy')).toEqual(['k-claim']);
+    expect(await byKey('pr:acme/widgets#7')).toEqual(['k-release']);
+    expect(await byKey('repo:acme/other')).toEqual(['k-post']);
+    expect(await byKey('queue:missing')).toEqual([]);
   });
 
   it('keeps the peer side of an exchange under with — authored posts plus inReplyTo citations', async () => {
