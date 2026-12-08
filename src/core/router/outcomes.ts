@@ -4739,6 +4739,29 @@ function latestCrossReview(
 }
 
 /**
+ * The per-PR newest cross-review `reject` verdicts folded from
+ * cross-review.jsonl text into the `owner/repo#n` → epoch-ms map the
+ * outcome-learning review-reject join reads. Only a PR whose latest
+ * recorded verdict is `reject` appears — `approve`, `failed` and
+ * `skipped` newest verdicts, conflict-withheld evidence and undated
+ * rejects (which cannot order causality against a verdict timestamp)
+ * stay absent, so an unmatched or absent map entry never marks an
+ * attempt. The value is the reject record's own `at` parsed to epoch
+ * milliseconds; the consumer compares it against a verdict's own
+ * timestamp the way the standing-revert join compares standing
+ * reverts, so a reject recorded after the close cannot have caused it.
+ */
+export function foldCrossReviewRejects(text: string): Map<string, number> {
+  const rejects = new Map<string, number>();
+  for (const [key, review] of foldCrossReviews(text)) {
+    if (review.outcome !== 'reject' || review.at === null) continue;
+    const atMs = Date.parse(review.at);
+    if (Number.isFinite(atMs)) rejects.set(key, atMs);
+  }
+  return rejects;
+}
+
+/**
  * The cross-review ledger's merge-action vocabulary — a local copy of
  * MergeAction (src/core/fleet/cross-review.ts), kept dependency-free
  * the same way CROSS_REVIEW_SCHEMA is.

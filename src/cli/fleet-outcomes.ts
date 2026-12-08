@@ -14,13 +14,14 @@ import {
   type OutcomeLearningView,
   type ResourceOffer,
 } from '../core/routing/outcome-learning.js';
+import { ashlrHome } from '../core/cloud/store.js';
 import { readStandingRevertKeys } from '../core/improve/revert-ledger.js';
 import { MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from '../core/improve/merge-bisect-backlog.js';
-import { foldEmptyTags, foldMergeEvents, readLedgerTail, ROUTER_EMPTY_TAGS_LEDGER_RELATIVE, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../core/router/outcomes.js';
+import { foldCrossReviewRejects, foldEmptyTags, foldMergeEvents, readLedgerTail, ROUTER_CROSS_REVIEW_LEDGER_RELATIVE, ROUTER_EMPTY_TAGS_LEDGER_RELATIVE, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../core/router/outcomes.js';
 
 const usage = `Usage: phm fleet outcomes --lane <lane|all> [--hours 24] [--json]
-       phm fleet outcomes [--events <file>] [--ledger <file>] [--merge-events <file>] [--red-master <file>] [--json]
-       phm fleet outcomes route --repo <repo> --type <jobType> [--priority critical|normal] [--job <id>] [--offers <file>] [--events <file>] [--ledger <file>] [--merge-events <file>] [--red-master <file>] [--json]
+       phm fleet outcomes [--events <file>] [--ledger <file>] [--merge-events <file>] [--red-master <file>] [--cross-review <file>] [--json]
+       phm fleet outcomes route --repo <repo> --type <jobType> [--priority critical|normal] [--job <id>] [--offers <file>] [--events <file>] [--ledger <file>] [--merge-events <file>] [--red-master <file>] [--cross-review <file>] [--json]
 
 --events <file>  Dispatch event log. Default: ~/.ashlr-runs/queue/dispatch-events.log
 --ledger <file>  Jobs ledger (launch/finish/reconciler rows). Default: <runs dir>/metrics/jobs.jsonl
@@ -28,6 +29,8 @@ const usage = `Usage: phm fleet outcomes --lane <lane|all> [--hours 24] [--json]
              improvement patterns learn from. Default: <runs dir>/metrics/merge-events.jsonl
 --red-master <file>  Red-master incident journal (culprit PRs that broke the default branch) the breakage
              rate and improvement pattern learn from. Default: <runs dir>/metrics/red-master.jsonl
+--cross-review <file>  Cross-review verdict journal (independent approve/reject verdicts per pull request) the
+             review-reject rate and improvement pattern learn from. Default: <ashlr home>/fleet/cross-review.jsonl
 --offers <file>  JSON array of resources that can take the job. Without it, every resource in the log is treated as free.
 --json           One JSON object on stdout.
 
@@ -111,6 +114,16 @@ async function readEmptyTags(): Promise<ReadonlyMap<string, string> | null> {
   return tail.state === 'read' ? foldEmptyTags(tail.text) : null;
 }
 
+function defaultCrossReview(): string {
+  return join(ashlrHome(), ROUTER_CROSS_REVIEW_LEDGER_RELATIVE);
+}
+
+/** Per-PR newest cross-review reject stamps from the verdict journal's bounded tail; null when unreadable. */
+async function readCrossReviewRejects(path: string | undefined): Promise<ReadonlyMap<string, number> | null> {
+  const tail = await readLedgerTail(path ?? defaultCrossReview());
+  return tail.state === 'read' ? foldCrossReviewRejects(tail.text) : null;
+}
+
 function isOffer(value: unknown): value is ResourceOffer {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const row = value as Record<string, unknown>;
@@ -140,6 +153,7 @@ interface Parsed {
   ledger?: string;
   mergeEvents?: string;
   redMaster?: string;
+  crossReview?: string;
   offers?: string;
   repo?: string;
   jobType?: string;
@@ -177,6 +191,10 @@ function parseArgs(args: string[]): Parsed | null {
       const value = take('--red-master');
       if (value === null) return null;
       parsed.redMaster = value;
+    } else if (arg === '--cross-review' && parsed.crossReview === undefined) {
+      const value = take('--cross-review');
+      if (value === null) return null;
+      parsed.crossReview = value;
     } else if (arg === '--offers' && parsed.offers === undefined) {
       const value = take('--offers');
       if (value === null) return null;
@@ -249,8 +267,8 @@ export async function cmdFleetOutcomes(args: string[]): Promise<number> {
     process.stderr.write(`${usage}\n`);
     return 2;
   }
-  const [text, ledger, mergeQueue, breakagePrKeys, emptyTags] = await Promise.all([
-    readEvents(parsed.events), readJobsLedger(parsed.ledger), readMergeQueue(parsed.mergeEvents), readBreakageKeys(parsed.redMaster), readEmptyTags(),
+  const [text, ledger, mergeQueue, breakagePrKeys, emptyTags, reviewRejects] = await Promise.all([
+    readEvents(parsed.events), readJobsLedger(parsed.ledger), readMergeQueue(parsed.mergeEvents), readBreakageKeys(parsed.redMaster), readEmptyTags(), readCrossReviewRejects(parsed.crossReview),
   ]);
   if (text === null && ledger === null) {
     const empty = payload({ schema: 'routing.outcome-learning.v1', finished: 0, malformed: 0, cells: [], improvementJobs: [] }, null);
@@ -259,7 +277,7 @@ export async function cmdFleetOutcomes(args: string[]): Promise<number> {
     return 1;
   }
   const { loadConfigReadOnly } = await import('../core/config.js');
-  const learning = learnFleetOutcomes(text, ledger, censorFromConfig(loadConfigReadOnly().router, Date.now()), readStandingRevertKeys(), mergeQueue, breakagePrKeys, emptyTags);
+  const learning = learnFleetOutcomes(text, ledger, censorFromConfig(loadConfigReadOnly().router, Date.now()), readStandingRevertKeys(), mergeQueue, breakagePrKeys, emptyTags, reviewRejects);
   const view = outcomeLearningView(learning);
   let route: LearnedRoute | null = null;
   if (parsed.mode === 'route') {

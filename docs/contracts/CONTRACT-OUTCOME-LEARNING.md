@@ -181,6 +181,33 @@ self-improvement backlog. `phm select`, `learned-seat-evidence` and the
 fleet context pack pass nothing — the tag only feeds named-cause counts
 and the pattern view, never the pooled seat score.
 
+A sixth evidence source joins the same way when the caller supplies the
+per-PR newest cross-review reject stamps `foldCrossReviewRejects`
+produces from `<ashlr>/fleet/cross-review.jsonl` — the fleet's journal of
+independent cross-model review verdicts on every pull request.
+`learnFleetOutcomes`'s optional eighth argument (`reviewRejects`,
+`owner/repo#n` → the reject verdict's epoch ms) carries only PRs whose
+latest recorded verdict is `reject`: `approve`, `failed` and `skipped`
+newest verdicts, conflict-withheld evidence and undated rejects — which
+cannot order causality — stay absent. A CLOSED verdict whose own PR URL
+is unambiguously claimed by its job and whose key's stamp lands at or
+before the verdict's own timestamp resolves with the attempt's
+`reviewReject` flag, counted in the cell's `reviewRejects` and read by
+the `review-reject` improvement pattern — the review-bounce failure the
+generic `closed` state cannot tell from an operator close: the pull
+request drew independent rejection and then closed without merging. The
+stamp orders causality the same way the standing-revert join does — a
+reject recorded after the close cannot have caused it — and only CLOSED
+verdicts count: a MERGED verdict that landed after review iteration is
+not a failure, and a merge that later reverted is a different failure
+the reverted join already names. `reviewRejectRate` reports the count
+over the cell's attempts. `phm fleet outcomes` reads the journal's
+bounded tail by default (`--cross-review <file>` overrides) and
+`phm improve discover`'s fleet-learning items read the same default
+(`crossReviewPath` overrides); `phm select`, `learned-seat-evidence`
+and the fleet context pack pass nothing — the count feeds named-cause
+evidence and the pattern view, never the pooled seat score.
+
 Dead-attempt evidence names why an attempt produced nothing, additively
 like the friction flags — the attempt keeps its `closed` state while the
 cell's named-cause counts record the reason. An `empty: true` finish
@@ -210,9 +237,10 @@ the censor horizon or staying pending forever. A recorded `pr` class
 vetoes the close — the station already reported a pull request, so only
 the reconciler's verdict may resolve the attempt — and `unknown` and
 foreign labels record no disposition. `emptyFailureRate`/
-`launchDeathRate`/`publishDeathRate`/`poolCapRate` report each count over
-the cell's attempts; all four are jobs-ledger evidence only — the
-dispatch log carries no such rows, so dispatch-dialect cells report 0.
+`launchDeathRate`/`publishDeathRate`/`poolCapRate`/`reviewRejectRate`
+report each count over the cell's attempts; all five are jobs-ledger
+evidence only — the dispatch log carries no such rows, so
+dispatch-dialect cells report 0.
 
 ## How it routes
 
@@ -312,8 +340,14 @@ dead-attempt evidence above at the same three-attempt threshold, so a
 seat that repeatedly produces infrastructure-dead finishes, loses
 launches before a run starts, keeps dying at the publish station, or
 keeps finishing empty on the recorded "model limit or quota" cause
-surfaces as named work — with the low-merge pattern still firing
-alongside when good merges stay the minority. The jobs are data. This
+surfaces as named work. The `review-reject` pattern counts the cell's
+`reviewRejects` — closed-unmerged verdicts whose own pull request's
+newest recorded cross-review verdict was `reject` stamped at or before
+the close — so a seat whose pull requests keep dying in independent
+review surfaces as named work even though every affected attempt reads
+the same generic `closed`; its rate is the share of the cell's attempts
+carrying the flag. All of these fire alongside the low-merge pattern
+when good merges stay the minority. The jobs are data. This
 module does not enqueue them, spend, or merge.
 
 ## Surfaces
