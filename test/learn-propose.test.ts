@@ -462,6 +462,46 @@ const DECISION_THEMES = new Map<string, ReviewDecisionTheme>([
   ['ashlrai/phantom#999', { at: Date.parse(at(2)), theme: 'review' }],
 ]);
 
+/**
+ * Jobs-ledger rows exercising the provider-wall receipt join: the
+ * session-handoff advisory's rate-limit verdicts and the autobackoff
+ * scanners' confirmed holds beside the failure shapes that must keep
+ * their own theme, stay merged or never mint a fact at all.
+ */
+const WALL_JOBS = [
+  // w1: a bare close — the unexplained failure a recorded rate-limit wall names.
+  JSON.stringify({ job: 'w1', lane: 'claude', tier: 'work', outcome: 'CLOSED', ts: at(1) }),
+  JSON.stringify({ schema: 'session-failover.v1', event: 'session_handoff_advisory', advisory: true, job: 'w1', lane: 'claude', trigger: 'rate-limit', target: 'codex', dispatched: false, ts: at(0.5) }),
+  // w2: an empty verdict — the generic bucket the wall receipt refines.
+  JSON.stringify({ job: 'w2', lane: 'codex', tier: 'fix', outcome: 'EMPTY', ts: at(1) }),
+  JSON.stringify({ event: 'autobackoff_hold', lane: 'codex', job: 'w2', pattern: 'codex_usage_limit', until: at(-1), src: 'cli_line', ts: at(0.5) }),
+  // w3: a finish receipt's recorded empty verdict plus an auth-streak hold.
+  JSON.stringify({ job: 'w3', lane: 'devin', tier: 'work', event: 'finish', empty: true, exit_code: 1, empty_class: 'error', ts: at(1) }),
+  JSON.stringify({ event: 'autobackoff_hold', lane: 'devin', job: 'w3', pattern: 'devin_auth_failure', until: at(-1), src: 'default', auth_failures: 2, ts: at(0.5) }),
+  // w4: failed on its own recorded cause — wall evidence beside it is episode evidence, never the cause.
+  JSON.stringify({ job: 'w4', lane: 'grok', tier: 'work', outcome: 'FAILED', reason: 'timed out after 40m', ts: at(1) }),
+  JSON.stringify({ event: 'autobackoff_hold', lane: 'grok', job: 'w4', pattern: 'grok_build_rate_limit', until: at(-1), src: 'cli_line', ts: at(0.5) }),
+  // w5: merged — a stale wall on a retried-into-merge job is episode evidence, never a verdict.
+  JSON.stringify({ job: 'w5', lane: 'claude', tier: 'work', outcome: 'MERGED', ts: at(1) }),
+  JSON.stringify({ schema: 'session-failover.v1', event: 'session_handoff_advisory', advisory: true, job: 'w5', lane: 'claude', trigger: 'rate-limit', ts: at(0.5) }),
+  // w6: closed, but its advisory is the pending-job quota verdict — dispatch evidence, not a run failure.
+  JSON.stringify({ job: 'w6', lane: 'codex', tier: 'work', outcome: 'CLOSED', ts: at(1) }),
+  JSON.stringify({ schema: 'session-failover.v1', event: 'session_handoff_advisory', advisory: true, job: 'w6', lane: 'codex', trigger: 'quota-exhausted', target: 'claude', ts: at(0.5) }),
+  // w7: closed, but its pool row is a scan-time detection — it fires on recovered and in-flight runs alike.
+  JSON.stringify({ job: 'w7', lane: 'local', tier: 'work', outcome: 'CLOSED', ts: at(1) }),
+  JSON.stringify({ event: 'pool', lane: 'local', job: 'w7', kind: 'usage_limit', ts: at(0.5) }),
+  // w8: closed, but every receipt beside it is off-contract — foreign schema, foreign trigger, unbounded pattern.
+  JSON.stringify({ job: 'w8', lane: 'claude', tier: 'work', outcome: 'CLOSED', ts: at(1) }),
+  JSON.stringify({ schema: 'other.v9', event: 'session_handoff_advisory', job: 'w8', trigger: 'rate-limit', ts: at(0.5) }),
+  JSON.stringify({ schema: 'session-failover.v1', event: 'session_handoff_advisory', job: 'w8', trigger: 'provider-down', ts: at(0.4) }),
+  JSON.stringify({ event: 'autobackoff_hold', lane: 'claude', job: 'w8', pattern: 'NOT A PATTERN!!', ts: at(0.3) }),
+  // w9: a wall receipt alone mints no job fact — the run's verdict never landed in the window.
+  JSON.stringify({ schema: 'session-failover.v1', event: 'session_handoff_advisory', advisory: true, job: 'w9', lane: 'claude', trigger: 'rate-limit', ts: at(0.5) }),
+  // w10: a publish-gate denial is the job's terminal record — minted after the wall pass, it keeps its own class theme.
+  JSON.stringify({ event: 'publish', job: 'w10', lane: 'claude', class: 'denied', ts: at(1) }),
+  JSON.stringify({ event: 'autobackoff_hold', lane: 'claude', job: 'w10', pattern: 'claude_usage_limit', ts: at(0.5) }),
+].join('\n');
+
 /** Four failure clusters plus merges and rows that must be ignored. */
 const LEDGER = [
   ...rows({ n: 5, lane: 'claude', tier: 'work', state: 'FAILED', reason: 'timed out after 40m', prefix: 'a' }),
@@ -683,15 +723,46 @@ describe('learn propose: ledger fold and clustering', () => {
 
   it('changes nothing when the tag map is absent, empty, null or unmatched', () => {
     for (const tags of [undefined, null, new Map<string, string>()]) {
-      const jobs = foldOutcomes([EMPTY_TAG_JOBS], NOW.getTime(), 7 * DAY, null, null, null, tags);
+      const jobs = foldOutcomes([EMPTY_TAG_JOBS], NOW.getTime(), 7 * DAY, null, null, null, null, null, tags);
       expect(jobs.get('et1')?.theme).toBe('empty');
       expect(jobs.get('et8')?.theme).toBe('empty');
     }
     for (const tags of [new Map([['et1', 'unknown']]), new Map([['et9', 'pool_cap']])]) {
-      const jobs = foldOutcomes([EMPTY_TAG_JOBS], NOW.getTime(), 7 * DAY, null, null, null, tags);
+      const jobs = foldOutcomes([EMPTY_TAG_JOBS], NOW.getTime(), 7 * DAY, null, null, null, null, null, tags);
       expect(jobs.get('et1')?.theme).toBe('empty');
       expect(jobs.get('et8')?.theme).toBe('empty');
     }
+  });
+
+  it('folds the jobs ledger’s own provider-wall receipts as capacity on generic failures only', () => {
+    const jobs = foldOutcomes([WALL_JOBS], NOW.getTime(), 7 * DAY);
+    expect(jobs.size).toBe(9);
+    // The recorded rate-limit advisory and confirmed holds name the
+    // provider wall a generic 'other'/'empty' bucket cannot — both
+    // re-theme to 'capacity', the failure mode the lambdaPressure
+    // routing patch addresses.
+    expect(jobs.get('w1')).toMatchObject({ failed: true, merged: false, theme: 'capacity', engine: 'claude-cli', tier: 'work' });
+    expect(jobs.get('w2')).toMatchObject({ failed: true, merged: false, theme: 'capacity', engine: 'codex', tier: 'fix' });
+    expect(jobs.get('w3')).toMatchObject({ failed: true, merged: false, theme: 'capacity', engine: 'devin-cli', tier: 'work' });
+    // A recorded specific cause always wins: the timeout keeps its theme
+    // — wall evidence beside it is episode evidence, never the cause.
+    expect(jobs.get('w4')).toMatchObject({ failed: true, theme: 'timeout' });
+    // A merged job keeps its merge — a stale wall is episode evidence.
+    expect(jobs.get('w5')?.merged).toBe(true);
+    // The pending-job quota verdict, the scan-time pool detection and
+    // the off-contract receipts never join — 'other' stands.
+    for (const id of ['w6', 'w7', 'w8']) expect(jobs.get(id)).toMatchObject({ failed: true, theme: 'other' });
+    // A publish-gate denial is the job's terminal record — minted after
+    // the wall pass, it keeps its own class theme.
+    expect(jobs.get('w10')).toMatchObject({ failed: true, theme: 'other', engine: 'claude-cli', tier: 'unknown' });
+    // A wall receipt alone mints no job fact.
+    expect(jobs.has('w9')).toBe(false);
+    // The re-themed failures cluster under capacity beside the untouched causes.
+    const clusters = clusterFailures(jobs, null);
+    expect(clusters.find((c) => c.key === 'claude-cli/work/capacity')?.failures).toBe(1);
+    expect(clusters.find((c) => c.key === 'codex/fix/capacity')?.failures).toBe(1);
+    expect(clusters.find((c) => c.key === 'devin-cli/work/capacity')?.failures).toBe(1);
+    expect(clusters.find((c) => c.key === 'grok-cli/work/timeout')?.failures).toBe(1);
   });
 
   it('maps recorded merge-decision actions and codes to the themes they evidence', () => {
