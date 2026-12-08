@@ -685,12 +685,12 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         try { parsed = JSON.parse(capacityRaw); }
         catch {
           throw new UsageError('bad-capacity', '--capacity must be one JSON object.',
-            'Run: phm node measure, then pass its output unchanged: --capacity "$(phm node measure)". Omit --capacity when measure exits 1.');
+            'Run: phm node measure, then pass its output unchanged: --capacity "$(phm node measure)". If measure exits 1, omit --capacity. For an explicitly held beat, pass --slots 0.');
         }
         const sample = capacitySampleOf(parsed);
         if (sample === null) {
           throw new UsageError('bad-capacity', '--capacity is not a valid node capacity sample.',
-            'Pass the object `phm node measure` prints, unchanged: --capacity "$(phm node measure)". Omit --capacity when measure exits 1.');
+            'Pass the object `phm node measure` prints, unchanged: --capacity "$(phm node measure)". If measure exits 1, omit --capacity. For an explicitly held beat, pass --slots 0.');
         }
         capacity = sample;
       }

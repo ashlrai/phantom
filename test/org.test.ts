@@ -1355,6 +1355,35 @@ describe('cmdOrg', () => {
     vi.unstubAllEnvs();
   });
 
+  it('codes a secret-shaped org file, queue or --agent rejected, not error', async () => {
+    const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s) => { logs.push(String(s)); });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const popped = () => JSON.parse(logs.pop()!);
+    // assertMetadata refuses with ConnectorError; the org model must still code
+    // the refusal 'rejected' — the file, join input or queue was refused,
+    // deterministically — like every sibling OrgError, never the operational
+    // 'error' a --json consumer would treat as retryable.
+    const secret = 'ghp_' + 'a'.repeat(36);
+    const secretOrg = join(home, 'secret.toml');
+    writeFileSync(secretOrg, `version = 1\nleader = "x"\nmembers = []\nnote = "${secret}"\n`);
+    expect(await cmdOrg(['show', '--file', secretOrg, '--json'])).toBe(1);
+    expect(popped()).toMatchObject({ schema: 'org.error.v1', command: 'show',
+      error: { code: 'rejected', message: expect.stringContaining('Secret-shaped') } });
+    const secretQueue = join(home, 'secret.json');
+    writeFileSync(secretQueue, JSON.stringify([{ id: 'j1', title: secret }]));
+    expect(await cmdOrg(['plan', '--file', 'docs/examples/org.toml', '--queue', secretQueue, '--json'])).toBe(1);
+    expect(popped()).toMatchObject({ schema: 'org.error.v1', command: 'plan',
+      error: { code: 'rejected', message: expect.stringContaining('Secret-shaped') } });
+    expect(await cmdOrg(['init', '--member', 'm', '--machine', 'x', '--agent', `${secret}:build`, '--json'])).toBe(1);
+    expect(popped()).toMatchObject({ schema: 'org.error.v1', command: 'init',
+      error: { code: 'rejected', message: expect.stringContaining('Secret-shaped') } });
+    // The refused init wrote nothing.
+    expect(existsSync(join(home, 'org.toml'))).toBe(false);
+    vi.unstubAllEnvs();
+  });
+
   it('plans without evidence or market files and distinguishes missing org configuration', async () => {
     const home = tmp(), runs = tmp();
     vi.stubEnv('ASHLR_HOME', home);
