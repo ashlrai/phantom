@@ -22,7 +22,12 @@
  *   - merged === false -> 'closed'   (explicit CLOSED/closed evidence)
  *   - merged === null, dispatched, explicit failure evidence
  *     (failure_class, nonzero exit_code, task_outcome 'failed', an empty
- *     finish, or a failed node-runner verdict) -> 'failed'
+ *     finish that is not a recorded no-op — `empty_class` 'no_diff',
+ *     `empty_tag` 'already_done'/'no_change_needed' or the standing
+ *     `noop` verdict, the exemptions telemetryFeedOutcome applies on
+ *     this fold — a failed node-runner verdict, or a publish-gate
+ *     refusal — `denied`/`abort_*` publish_class verdicts where
+ *     produced work never became a PR) -> 'failed'
  *   - merged === null, dispatched, no failure evidence -> 'pending'
  *   - merged === null, no dispatch evidence -> 'held' (chosen=null)
  *
@@ -34,7 +39,10 @@
  * on-hint solo claim leaves otherwise invisible: it writes no model,
  * no batch/area label and no override pair), a
  * node-runner verdict, merge-queue friction,
- * CI/review verdicts, revert evidence, a launch row's model, or a
+ * CI/review verdicts, revert evidence, a launch row's model, a recorded
+ * publish-station verdict (`publish_class` — the job reached publish, so
+ * it was dispatched and finished even when every other stamp aged out),
+ * or a
  * recorded launch-failure receipt (`launch_fail_reason` — dispatchd's
  * `launch_failed` rows are written only for a job whose `.dispatched`
  * marker exists, so the receipt itself proves the claim happened even
@@ -93,6 +101,10 @@ function hasDispatchEvidence(o: RouterOutcome): boolean {
     || o.claimed === true
     || o.merge_queue !== null || o.red_master != null || o.ci_first_pass !== null
     || o.reverted === true
+    // A publish verdict proves the job reached the publish station —
+    // dispatched, finished and evaluated — even when every other stamp
+    // aged out of the retained window.
+    || o.publish_class !== null
     // A launch row's model — and a batch_claim's per-member model — is
     // dispatch-side evidence an enqueue or market decision never carries,
     // so a recorded model means the job reached dispatch even when every
@@ -108,13 +120,41 @@ function hasDispatchEvidence(o: RouterOutcome): boolean {
     || o.launch_fail_reason !== null;
 }
 
+/**
+ * The recorded no-op verdicts an empty finish can carry — the same
+ * exemptions telemetryFeedOutcome (src/core/metrics/telemetry-feed.ts)
+ * applies on this fold. dispatchd's classify_empty 'no_diff' is a clean
+ * exit that produced nothing publishable (research, already done — the
+ * producer's own "never a failure" verdict); the fleet's post-hoc
+ * empty_tag 'already_done'/'no_change_needed' triage and the standing
+ * DONE-NOOP `noop` verdict are the fleet's recorded "no publishable
+ * work needed" decisions. An empty finish carrying none of them — an
+ * 'error'/'unknown' class, an unrecorded class, or no no-op tag —
+ * stays failure evidence: the folded outcome cannot re-derive the
+ * finish row's own exit_code/pool_error pairing, so only recorded
+ * verdicts exempt and unknown stays failed, never guessed healthy.
+ */
+function emptyOutcomeIsNoOp(o: RouterOutcome): boolean {
+  return o.noop === true
+    || o.empty_class === 'no_diff'
+    || o.empty_tag === 'already_done'
+    || o.empty_tag === 'no_change_needed';
+}
+
 /** Recorded evidence the dispatched attempt failed to produce mergeable work. */
 function hasFailureEvidence(o: RouterOutcome): boolean {
   return o.failure_class !== null
     || (o.exit_code !== null && o.exit_code !== 0)
     || o.task_outcome === 'failed'
-    || o.empty === true
-    || o.node_outcome === 'failed';
+    || (o.empty === true && !emptyOutcomeIsNoOp(o))
+    || o.node_outcome === 'failed'
+    // The publish station's recorded refusal — `denied` or an `abort_*`
+    // gate verdict — means produced work never became a PR, so the job
+    // can never merge: a terminal failure, not a pending attempt.
+    // `pr`/`archived`/`empty`/`unknown` verdicts stay out — a PR is a
+    // success, and the rest are non-failure or unknown publish outcomes.
+    || o.publish_class === 'denied'
+    || (o.publish_class !== null && o.publish_class.startsWith('abort_'));
 }
 
 /**

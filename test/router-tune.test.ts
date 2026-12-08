@@ -5,6 +5,12 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { cmdRouter } from '../src/cli/router.js';
+import { readOutsidePrCommunitySeats } from '../src/core/router/community-seats.js';
+import {
+  OUTSIDE_PR_OUTCOME_JOURNAL_NAME,
+  OUTSIDE_PR_OUTCOME_SCHEMA,
+  OUTSIDE_PR_SCAN_SCHEMA,
+} from '../src/core/fleet/outside-pr-outcome-ledger.js';
 import { tuneRouterWeights } from '../src/core/router/tune.js';
 
 const roots: string[] = [];
@@ -40,6 +46,40 @@ function decision(jobId: string, workClass: string, chosenLane: string | null): 
 /** n jobs on one lane, `merged` of them merged. */
 function cohortJobs(prefix: string, lane: string, n: number, merged: number): string[] {
   return Array.from({ length: n }, (_, i) => job(`${prefix}${i}`, lane, i < merged));
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const daysAgoIso = (days: number): string => new Date(Date.now() - days * DAY_MS).toISOString();
+
+/** A fleet.outside-pr-outcome.v1 row in the shape outside-outcome-sync.ts appends. */
+function outsideOutcome(
+  repo: string,
+  number: number,
+  verdict: 'yes' | 'no' | 'unknown',
+  agent: string | null,
+  mergedDaysAgo: number,
+  over: Record<string, unknown> = {},
+): string {
+  return JSON.stringify({
+    v: 1, kind: OUTSIDE_PR_OUTCOME_SCHEMA, at: new Date().toISOString(),
+    repo, number, title: `outside fix ${number}`, author: 'ext-dev', agent, model: null,
+    mergedAt: daysAgoIso(mergedDaysAgo), reverted: verdict, ...over,
+  });
+}
+
+/** A fleet.outside-pr-scan.v1 coverage receipt in the shape the sync appends. */
+function outsideScan(over: Record<string, unknown> = {}): string {
+  return JSON.stringify({
+    v: 1, kind: OUTSIDE_PR_SCAN_SCHEMA, at: new Date().toISOString(),
+    sourceState: 'healthy', windowDays: 30, since: daysAgoIso(30), revertLedger: 'read',
+    repos: [{ repo: 'acme/widgets', state: 'healthy', listed: 5, hitLimit: false, prs: 5 }],
+    ...over,
+  });
+}
+
+/** Write the outside-PR journal fixture under a runsDir helper's metrics/. */
+function writeOutsideJournal(root: string, lines: string[]): void {
+  writeFileSync(join(root, 'metrics', OUTSIDE_PR_OUTCOME_JOURNAL_NAME), `${lines.join('\n')}\n`);
 }
 
 describe('tuneRouterWeights', () => {
@@ -157,6 +197,9 @@ describe('tuneRouterWeights', () => {
     expect(report.inputs.work_market.state).toBe('read');
     expect(report.inputs.work_market.truncated).toBe(true);
     expect(report.inputs.work_market.route_decision_rows).toBeGreaterThan(0);
+    // The outcome fold's own market-ledger join reads the same oversized
+    // file: inputs.evidence.market reports that read's cut-tail health.
+    expect(report.inputs.evidence.market).toEqual({ state: 'read', truncated: true });
     expect(report.cohorts).toHaveLength(1);
     expect(report.cohorts[0]).toMatchObject({ lane: 'market-lane', work_class: 'bulk', merged: 1, resolved: 1 });
     expect(report.unattributed_outcomes).toBe(0);
@@ -193,6 +236,37 @@ describe('tuneRouterWeights', () => {
     expect(report.cohorts).toHaveLength(0);
     expect(report.weights).toHaveLength(0);
     expect(report.unattributed_outcomes).toBe(0);
+  });
+
+  it('reports joined-ledger health in inputs.evidence so absent coverage reads honestly', async () => {
+    // jobs.jsonl plus two side ledgers the outcome fold joins; every other
+    // side ledger stays absent under the isolated ASHLR_HOME. The block is
+    // what lets a cohort tally reading 0 be told apart from a ledger that
+    // was missing — the same per-source states the sibling
+    // router.weight-proposals, weight-replay and eval-dataset reports carry.
+    const jobs = [...cohortJobs('a', 'lane-a', 5, 5), ...cohortJobs('b', 'lane-b', 5, 0)].join('\n');
+    const root = mkdtempSync(join(tmpdir(), 'router-tune-'));
+    roots.push(root);
+    mkdirSync(join(root, 'metrics'), { recursive: true });
+    writeFileSync(join(root, 'metrics', 'jobs.jsonl'), jobs);
+    writeFileSync(join(root, 'metrics', 'merge-events.jsonl'), '');
+    writeFileSync(join(root, 'metrics', 'red-master.jsonl'), '');
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW });
+    expect(report.inputs.evidence).toEqual({
+      eval: 'missing',
+      spend: { state: 'missing', truncated: false },
+      market: { state: 'missing', truncated: false },
+      empty_tags: { state: 'missing', truncated: false },
+      merge_events: { state: 'read', truncated: false },
+      red_master: { state: 'read', truncated: false },
+      revert_ledger: 'missing',
+      authority: 'missing',
+      reward: { state: 'missing', truncated: false },
+      launch_cost: { state: 'missing', truncated: false },
+      cross_review: { state: 'missing', truncated: false },
+      review_signal: { state: 'missing', truncated: false },
+      job_cost: { state: 'missing', truncated: false },
+    });
   });
 
   it('passes through fold diagnostics from the jobs ledger', async () => {
@@ -259,12 +333,847 @@ describe('tuneRouterWeights', () => {
     expect(byLane['lane-b']).toMatchObject({ attempts: 1, hinted: 0, overridden: 0, diverged: 0 });
   });
 
+  it('tallies the market\'s recorded lane view per cohort without feeding the weight', async () => {
+    // The outcome fold joins market_view from each job's newest
+    // route_decision row's ranking_inputs entry for the lane that ran —
+    // the lane_view() snapshot choose() sorted on at decision time. The
+    // join requires the outcome's standing lane, so every view in a
+    // cohort describes that cohort's own lane.
+    const ts = Math.floor(Date.parse('2026-11-16T00:00:00Z') / 1000);
+    const view = (running: number, target: number, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+      running, target, empty_rate: 0.2, yield_rate: 0.7, latency_s: 300,
+      cost_class: 'included', posture: 'balanced', ...extra,
+    });
+    const mkt = (jobId: string, lane: string, rankingInputs?: Record<string, unknown>): string =>
+      JSON.stringify({
+        schema: 'work-market.v1', event: 'route_decision', job: jobId, ts,
+        chosen_lane: lane, work_class: 'bulk',
+        ...(rankingInputs === undefined ? {} : { ranking_inputs: rankingInputs }),
+      });
+    const jobs = [
+      // lane-a: five held merges — two half-utilized included views, two
+      // saturated metered views and one entry that parsed with only
+      // empty_rate (known coverage, no other signal cell).
+      job('a1', 'lane-a', true), job('a2', 'lane-a', true),
+      job('a3', 'lane-a', true), job('a4', 'lane-a', true),
+      job('a5', 'lane-a', true),
+      // lane-b: two held merges whose decisions recorded no
+      // ranking_inputs at all — market_view stays null.
+      job('b1', 'lane-b', true), job('b2', 'lane-b', true),
+      // lane-c: one held merge whose decision's ranking_inputs named
+      // only lane-a — the cohort's own lane was never viewed.
+      job('c1', 'lane-c', true),
+    ].join('\n');
+    const saturated = { empty_rate: 0.4, yield_rate: 0.3, latency_s: 600, cost_class: 'metered', posture: 'preserve' };
+    const market = [
+      mkt('a1', 'lane-a', { 'lane-a': view(2, 4) }),
+      mkt('a2', 'lane-a', { 'lane-a': view(2, 4) }),
+      mkt('a3', 'lane-a', { 'lane-a': view(4, 4, saturated) }),
+      mkt('a4', 'lane-a', { 'lane-a': view(4, 4, saturated) }),
+      mkt('a5', 'lane-a', { 'lane-a': { empty_rate: 0.5 } }),
+      mkt('b1', 'lane-b'),
+      mkt('b2', 'lane-b'),
+      mkt('c1', 'lane-c', { 'lane-a': view(4, 4) }),
+    ].join('\n');
+    const root = runsDir(jobs, market);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']!.market_view_known).toBe(5);
+    // utilization derives running/max(1,target): two at 0.5, two at 1;
+    // a5's lone recorded figure joins empty_rate only.
+    expect(byLane['lane-a']!.market_view).toEqual({
+      utilization_known: 4, utilization_mean: 0.75,
+      empty_rate_known: 5, empty_rate_mean: 0.34,
+      yield_rate_known: 4, yield_rate_mean: 0.5,
+      latency_known: 4, latency_s_mean: 450,
+      postures: [
+        { posture: 'balanced', jobs: 2 },
+        { posture: 'preserve', jobs: 2 },
+      ],
+      cost_classes: [
+        { cost_class: 'included', jobs: 2 },
+        { cost_class: 'metered', jobs: 2 },
+      ],
+    });
+    // No ranking_inputs and a view naming another lane: honest
+    // zero-known, null block — never zero-filled.
+    expect(byLane['lane-b']).toMatchObject({ market_view_known: 0, market_view: null });
+    expect(byLane['lane-c']).toMatchObject({ market_view_known: 0, market_view: null });
+    // Advisory only: every member held, so each weight stays the pool rate.
+    expect(report.cohorts.every((c) => c.weight === 1 && c.status === 'proposed')).toBe(true);
+  });
+
+  it('tallies joined cross-review verdicts and review-load observations per cohort without feeding the weight', async () => {
+    // The outcome fold joins cross_review/review_load from the ASHLR-home
+    // side ledgers (fleet/cross-review.jsonl, devin/review-signals.jsonl);
+    // tuneRouterWeights resolves that root through ashlrHome(), so the
+    // test points ASHLR_HOME at a scratch install carrying both journals.
+    const root = mkdtempSync(join(tmpdir(), 'router-tune-'));
+    roots.push(root);
+    const ashlar = join(root, 'ashlr');
+    mkdirSync(join(root, 'metrics'), { recursive: true });
+    mkdirSync(join(ashlar, 'fleet'), { recursive: true });
+    mkdirSync(join(ashlar, 'devin'), { recursive: true });
+    const pr = (n: number) => `https://github.com/ashlrai/phantom/pull/${n}`;
+    const jobs = [
+      // lane-a: approve + triggered(2 findings), reject + refused, no review rows.
+      JSON.stringify({ job: 'j1', event: 'claim', lane: 'lane-a', pr_url: pr(101), ts: '2026-11-17T00:00:00Z' }),
+      JSON.stringify({ job: 'j1', lane: 'lane-a', phase: 'MERGED', pr_url: pr(101), ts: '2026-11-17T01:00:00Z', mergedAt: '2026-11-17T02:00:00Z' }),
+      JSON.stringify({ job: 'j2', event: 'claim', lane: 'lane-a', pr_url: pr(102), ts: '2026-11-17T00:10:00Z' }),
+      JSON.stringify({ job: 'j2', lane: 'lane-a', phase: 'MERGED', pr_url: pr(102), ts: '2026-11-17T01:10:00Z', mergedAt: '2026-11-17T02:10:00Z' }),
+      JSON.stringify({ job: 'j3', event: 'claim', lane: 'lane-a', pr_url: pr(103), ts: '2026-11-17T00:20:00Z' }),
+      JSON.stringify({ job: 'j3', lane: 'lane-a', phase: 'MERGED', pr_url: pr(103), ts: '2026-11-17T01:20:00Z', mergedAt: '2026-11-17T02:20:00Z' }),
+      // lane-b: failed verdict + triggered observation whose findings fetch failed.
+      JSON.stringify({ job: 'j4', event: 'claim', lane: 'lane-b', pr_url: pr(104), ts: '2026-11-17T00:30:00Z' }),
+      JSON.stringify({ job: 'j4', lane: 'lane-b', phase: 'MERGED', pr_url: pr(104), ts: '2026-11-17T01:30:00Z', mergedAt: '2026-11-17T02:30:00Z' }),
+      // lane-c: merged with no PR claim — joins no review evidence at all.
+      job('j5', 'lane-c', true),
+    ].join('\n');
+    writeFileSync(join(root, 'metrics', 'jobs.jsonl'), jobs);
+    const review = (n: number, outcome: string, at: string) => JSON.stringify({
+      schemaVersion: 1, kind: 'review', at,
+      repo: 'ashlrai/phantom', pr: n, prUrl: pr(n),
+      reviewedHeadSha: 'a'.repeat(40), diffSha256: 'b'.repeat(64),
+      producerPool: 'mac-a', producerFamily: 'openai',
+      reviewerPool: 'mac-b', reviewerFamily: 'claude',
+      outcome, reasons: [], failure: null, skippedFor: [],
+    });
+    writeFileSync(join(ashlar, 'fleet', 'cross-review.jsonl'), [
+      review(101, 'approve', '2026-11-17T00:40:00Z'),
+      review(102, 'reject', '2026-11-17T00:50:00Z'),
+      review(104, 'failed', '2026-11-17T01:00:00Z'),
+    ].join('\n'));
+    const head = 'a'.repeat(40);
+    const signal = (n: number, state: 'triggered' | 'refused', findingsCount: number | null, findingsSampled: number, at: string, reason?: string) => JSON.stringify({
+      v: 1, at, repo: 'ashlrai/phantom', number: n, headSha: head,
+      key: `ashlrai/phantom#${n}@${head}`,
+      state, ...(reason !== undefined ? { reason } : {}),
+      findingsCount, findingsSampled,
+      engine: 'devin', model: 'devin-review', family: 'cognition', seatId: 'seat-1',
+    });
+    writeFileSync(join(ashlar, 'devin', 'review-signals.jsonl'), [
+      signal(101, 'triggered', 2, 2, '2026-11-17T00:45:00Z'),
+      signal(102, 'refused', null, 0, '2026-11-17T00:55:00Z', 'head-moved'),
+      signal(104, 'triggered', null, 0, '2026-11-17T01:05:00Z'),
+    ].join('\n'));
+    const priorAshlrHome = process.env['ASHLR_HOME'];
+    process.env['ASHLR_HOME'] = ashlar;
+    try {
+      const report = await tuneRouterWeights({ runsDir: root, minSample: 1, now: NOW });
+      const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+      expect(byLane['lane-a']).toMatchObject({
+        attempts: 3, resolved: 3, merged: 3,
+        cross_review_known: 2,
+        cross_review: { approve: 1, reject: 1, failed: 0, skipped: 0 },
+        review_load_known: 2,
+        review_load: { triggered: 1, refused: 1, findings_mean: 2 },
+      });
+      expect(byLane['lane-b']).toMatchObject({
+        cross_review_known: 1,
+        cross_review: { approve: 0, reject: 0, failed: 1, skipped: 0 },
+        review_load_known: 1,
+        // The failed findings fetch is unknown, never a zero mean.
+        review_load: { triggered: 1, refused: 0, findings_mean: null },
+      });
+      // No PR claim and no review rows: honest zero-known, null tallies.
+      expect(byLane['lane-c']).toMatchObject({
+        cross_review_known: 0, cross_review: null,
+        review_load_known: 0, review_load: null,
+      });
+      // Advisory context never feeds the weight: every cohort merged 100%
+      // of the pool's held merges, so each weight stays the pool rate.
+      expect(report.cohorts.every((c) => c.weight === 1 && c.status === 'proposed')).toBe(true);
+    } finally {
+      if (priorAshlrHome === undefined) delete process.env['ASHLR_HOME'];
+      else process.env['ASHLR_HOME'] = priorAshlrHome;
+    }
+  });
+
+  it('tallies the recorded verdicts on non-held outcomes without feeding the weight', async () => {
+    // lane-a: two held merges plus a spread of non-held outcomes — closed
+    // finishes with failure/empty classes, a reverted merge, a batch member
+    // end word, a publish-station refusal, provider-wall receipts and three
+    // launch-decision declines that never ran. H1 carries a publish 'pr'
+    // verdict to prove held outcomes never enter the block.
+    const jobs = [
+      // Held merges — the only members excluded from non_held.
+      '{"job":"H1","lane":"lane-a","event":"publish","class":"pr","url":"https://github.com/o/r/pull/1","ts":"2026-11-01T00:50:00Z"}',
+      '{"job":"H1","lane":"lane-a","phase":"MERGED","ts":"2026-11-01T01:00:00Z","mergedAt":"2026-11-01T02:00:00Z"}',
+      '{"job":"H2","lane":"lane-a","phase":"MERGED","ts":"2026-11-01T01:10:00Z","mergedAt":"2026-11-01T02:10:00Z"}',
+      // F1 closed on a classified failure with an empty diff and nonzero exit.
+      '{"job":"F1","lane":"lane-a","event":"finish","empty":true,"exit_code":1,"failure_class":"quota","empty_class":"error","ts":"2026-11-01T01:20:00Z"}',
+      '{"job":"F1","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T03:00:00Z"}',
+      // F2 closed on a clean-exit empty run.
+      '{"job":"F2","lane":"lane-a","event":"finish","empty":true,"exit_code":0,"empty_class":"no_diff","ts":"2026-11-01T01:25:00Z"}',
+      '{"job":"F2","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T03:10:00Z"}',
+      // B1 a batch member whose session recorded the failed end word.
+      '{"job":"B1","event":"task_outcome","batch":"RQ-BATCH-t1","lane":"lane-a","outcome":"failed","ts":"2026-11-01T01:30:00Z"}',
+      '{"job":"B1","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T03:20:00Z"}',
+      // P1 reached the publish station and was denied.
+      '{"job":"P1","event":"publish","lane":"lane-a","class":"denied","ts":"2026-11-01T01:35:00Z"}',
+      '{"job":"P1","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T03:30:00Z"}',
+      // W1 carried a confirmed autobackoff provider-wall hold.
+      '{"job":"W1","event":"autobackoff_hold","lane":"lane-a","pattern":"claude_usage_limit","ts":"2026-11-01T01:40:00Z"}',
+      '{"job":"W1","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T03:40:00Z"}',
+      // A1 recorded a session-handoff rate-limit advisory.
+      '{"schema":"session-failover.v1","event":"session_handoff_advisory","job":"A1","lane":"lane-a","trigger":"rate-limit","target":null,"ts":"2026-11-01T01:45:00Z"}',
+      '{"job":"A1","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T03:50:00Z"}',
+      // T1 recorded a slot-throttle pool receipt.
+      '{"job":"T1","event":"pool","lane":"lane-a","kind":"rate_limit","ts":"2026-11-01T01:50:00Z"}',
+      '{"job":"T1","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T04:00:00Z"}',
+      // R1 merged then reverted — resolved, never held, so non-held.
+      '{"job":"R1","lane":"lane-a","phase":"MERGED","ts":"2026-11-01T01:55:00Z","mergedAt":"2026-11-01T02:55:00Z","reverted":true}',
+      // Launch-decision declines with no phase row: pending, never ran.
+      '{"job":"S1","event":"skipped_empty","lane":"lane-a","reason":"task_empty_repeat_24h","ts":"2026-11-01T02:00:00Z"}',
+      '{"job":"D1","event":"dispatch_deferred","lane":"lane-a","reason":"duplicate-request","repeatOf":"H1","ts":"2026-11-01T02:05:00Z"}',
+      '{"job":"N1","event":"outcome","state":"DONE-NOOP","launched":false,"reason":"already-merged","lane":"lane-a","repo":"phantom","ts":"2026-11-01T02:10:00Z"}',
+    ].join('\n');
+    const root = runsDir(jobs);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW });
+    expect(report.cohorts).toHaveLength(1);
+    const c = report.cohorts[0]!;
+    // 13 attempts: 10 resolved (2 held + 7 closed + 1 reverted merge), 3 pending declines.
+    expect(c).toMatchObject({ attempts: 13, resolved: 10, merged: 2, reverted: 1, pending: 3 });
+    const nh = c.non_held;
+    // Every member except the two held merges: 13 - 2.
+    expect(nh.outcomes).toBe(11);
+    expect(nh).toMatchObject({ empty: 2, nonzero_exit: 1, skipped: 1, deferred: 1, noop: 1, provider_walls: 1 });
+    expect(nh.failure_classes).toEqual([{ failure_class: 'quota', jobs: 1 }]);
+    // Count tie breaks on the label: 'error' sorts before 'no_diff'.
+    expect(nh.empty_classes).toEqual([
+      { empty_class: 'error', jobs: 1 },
+      { empty_class: 'no_diff', jobs: 1 },
+    ]);
+    expect(nh.task_outcomes).toEqual([{ task_outcome: 'failed', jobs: 1 }]);
+    expect(nh.publish_classes).toEqual([{ publish_class: 'denied', jobs: 1 }]);
+    expect(nh.handoff_triggers).toEqual([{ trigger: 'rate-limit', jobs: 1 }]);
+    expect(nh.provider_wall_triggers).toEqual([{ trigger: 'usage-limit', jobs: 1 }]);
+    expect(nh.pool_kinds).toEqual([{ kind: 'rate_limit', jobs: 1 }]);
+    // The launch-decision declines carry their recorded reasons beside
+    // the counts — the same keys the sibling unknown_*_reasons tallies.
+    expect(nh.skip_reasons).toEqual([{ reason: 'task_empty_repeat_24h', jobs: 1 }]);
+    expect(nh.defer_reasons).toEqual([{ reason: 'duplicate-request', jobs: 1 }]);
+    expect(nh.noop_reasons).toEqual([{ reason: 'already-merged', jobs: 1 }]);
+    // Advisory only: the weight still rests on held-merge rate alone.
+    expect(c.weight).toBe(1);
+    expect(c.status).toBe('proposed');
+  });
+
+  it('tallies launch-decision reason fallbacks and keeps absent verdicts null', async () => {
+    // The reason tallies reconcile with the verdict counts: a recorded
+    // reason tallies under its label, a gate-code-only decline tallies
+    // `code:<n>`, and a verdict row with no bounded reason tallies
+    // 'unlabeled' — the same keys the sibling unknown_*_reasons tallies.
+    const jobs = [
+      // One held merge — the control member excluded from non_held.
+      job('h1', 'lane-a', true),
+      // Skips: labeled reason, integer gate code only, no recorded reason.
+      '{"job":"s1","event":"skipped_empty","lane":"lane-a","reason":"task_empty_repeat_24h","ts":"2026-11-01T00:00:00Z"}',
+      '{"job":"s2","event":"precheck_skip","lane":"lane-a","code":14,"ts":"2026-11-01T00:01:00Z"}',
+      '{"job":"s3","event":"skipped_empty","lane":"lane-a","ts":"2026-11-01T00:02:00Z"}',
+      // Defers: labeled reason and none recorded.
+      '{"job":"d1","event":"dispatch_deferred","lane":"lane-a","reason":"duplicate-request","repeatOf":"h1","ts":"2026-11-01T00:03:00Z"}',
+      '{"job":"d2","event":"dispatch_deferred","lane":"lane-a","ts":"2026-11-01T00:04:00Z"}',
+      // No-ops: labeled reason and none recorded.
+      '{"job":"n1","event":"outcome","state":"DONE-NOOP","launched":false,"reason":"already-merged","lane":"lane-a","ts":"2026-11-01T00:05:00Z"}',
+      '{"job":"n2","event":"outcome","state":"DONE-NOOP","launched":false,"lane":"lane-a","ts":"2026-11-01T00:06:00Z"}',
+      // lane-b closed unmerged with no launch-decision verdicts at all.
+      job('c1', 'lane-b', false),
+    ].join('\n');
+    const root = runsDir(jobs);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    const nh = byLane['lane-a']!.non_held;
+    // 8 attempts: 1 held merge, 7 non-held members — every one a pending
+    // launch-decision decline (3 skips + 2 defers + 2 no-ops).
+    expect(nh).toMatchObject({ outcomes: 7, skipped: 3, deferred: 2, noop: 2 });
+    // Count ties order on the label: 'code:14' < 'task_empty_repeat_24h' < 'unlabeled'.
+    expect(nh.skip_reasons).toEqual([
+      { reason: 'code:14', jobs: 1 },
+      { reason: 'task_empty_repeat_24h', jobs: 1 },
+      { reason: 'unlabeled', jobs: 1 },
+    ]);
+    expect(nh.defer_reasons).toEqual([
+      { reason: 'duplicate-request', jobs: 1 },
+      { reason: 'unlabeled', jobs: 1 },
+    ]);
+    expect(nh.noop_reasons).toEqual([
+      { reason: 'already-merged', jobs: 1 },
+      { reason: 'unlabeled', jobs: 1 },
+    ]);
+    // No recorded launch-decision verdict: honest null tallies, and the
+    // closed member still counts in the block's outcomes.
+    expect(byLane['lane-b']!.non_held).toMatchObject({
+      outcomes: 1, skipped: 0, deferred: 0, noop: 0,
+      skip_reasons: null, defer_reasons: null, noop_reasons: null,
+    });
+  });
+
+  it('tallies the fleet\'s recorded empty-job tags on non-held outcomes without feeding the weight', async () => {
+    // metrics/empty-tags.jsonl carries the job.empty-tag.v1 rows
+    // `phm jobs empty --record` and the daemon's empty-tag-sync append —
+    // the fleet's post-hoc triage of each empty finish. The outcome fold
+    // joins the tag by job id, and the non_held block tallies it beside
+    // the finish row's own empty_class: an empty finish reads with its
+    // recorded cause (already_done, pool_cap, blocked, no_change_needed
+    // or the fleet's own unknown) — the same unknown_empty_tags tally
+    // router.weight-proposals carries.
+    const finish = (id: string, lane: string, cls: string, exitCode: number): string[] => [
+      JSON.stringify({ job: id, lane, event: 'finish', empty: true, exit_code: exitCode, empty_class: cls, ts: '2026-11-01T01:00:00Z' }),
+      JSON.stringify({ job: id, lane, phase: 'CLOSED', ts: '2026-11-01T02:00:00Z' }),
+    ];
+    const jobs = [
+      // Six non-held members, each with a recorded tag — pool_cap twice.
+      ...finish('e1', 'lane-a', 'error', 1),
+      ...finish('e2', 'lane-a', 'error', 1),
+      ...finish('e3', 'lane-a', 'no_diff', 0),
+      ...finish('e4', 'lane-a', 'unknown', 1),
+      ...finish('e5', 'lane-a', 'error', 1),
+      ...finish('e6', 'lane-a', 'no_diff', 0),
+      // A held merge carrying a tag row: the tag joins the outcome but a
+      // held merge never enters non_held, so it must not tally.
+      job('h1', 'lane-a', true),
+      // One untagged non-held member — outcomes counts it, empty_tags does not.
+      job('u1', 'lane-a', false),
+      // lane-b: one held merge and one closed member with no tag rows.
+      job('b1', 'lane-b', true),
+      job('b2', 'lane-b', false),
+    ].join('\n');
+    const tags = [
+      { job: 'e1', tag: 'pool_cap' },
+      { job: 'e2', tag: 'pool_cap' },
+      { job: 'e3', tag: 'already_done' },
+      { job: 'e4', tag: 'blocked' },
+      { job: 'e5', tag: 'no_change_needed' },
+      { job: 'e6', tag: 'unknown' },
+      { job: 'h1', tag: 'already_done' },
+      // An out-of-vocabulary tag is skipped by the receipt parser, never guessed.
+      { job: 'u1', tag: 'made_up_tag' },
+    ].map((r) => JSON.stringify({ schema: 'job.empty-tag.v1', ts: '2026-11-01T03:00:00Z', ...r }));
+    const root = runsDir(jobs);
+    writeFileSync(join(root, 'metrics', 'empty-tags.jsonl'), `${tags.join('\n')}\n`);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, now: NOW });
+    expect(report.inputs.evidence.empty_tags).toEqual({ state: 'read', truncated: false });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    const nh = byLane['lane-a']!.non_held;
+    // 8 attempts: 7 non-held members (6 tagged + 1 untagged), 1 held merge.
+    expect(nh).toMatchObject({ outcomes: 7, empty: 6 });
+    // The held merge's tag never tallies; count ties order on the label:
+    // 'already_done' < 'blocked' < 'no_change_needed' < 'unknown'.
+    expect(nh.empty_tags).toEqual([
+      { tag: 'pool_cap', jobs: 2 },
+      { tag: 'already_done', jobs: 1 },
+      { tag: 'blocked', jobs: 1 },
+      { tag: 'no_change_needed', jobs: 1 },
+      { tag: 'unknown', jobs: 1 },
+    ]);
+    // The finish row's own classification still tallies beside the tag.
+    expect(nh.empty_classes).toEqual([
+      { empty_class: 'error', jobs: 3 },
+      { empty_class: 'no_diff', jobs: 2 },
+      { empty_class: 'unknown', jobs: 1 },
+    ]);
+    // No recorded tag on lane-b's non-held member: honest null, never [].
+    expect(byLane['lane-b']!.non_held).toMatchObject({ outcomes: 1, empty_tags: null });
+    // Advisory only: lane-a holds 1 of 8 resolved vs pool 2/10 -> 0.625,
+    // clamped to the 0.9 floor — the tag tally never feeds the weight.
+    expect(byLane['lane-a']!.weight).toBe(0.9);
+    expect(byLane['lane-a']!.status).toBe('proposed');
+  });
+
+  it('tallies joined merge-queue evidence per cohort without feeding the weight', async () => {
+    // The outcome fold joins merge_queue from <runs>/metrics/merge-events.jsonl
+    // through each job's standing PR claim — the same join
+    // router.weight-proposals tallies per group. lane-a's three members all
+    // recorded queue evidence; lane-b's j5 recorded one blocked reason while
+    // j4's PR saw no events at all; lane-c's jobs carry no PR claim.
+    const pr = (n: number) => `https://github.com/ashlrai/phantom/pull/${n}`;
+    const jobs = [
+      // j1 merged after real queue friction: two blockers, a conflict, a
+      // required check failure, a retry and a recut.
+      JSON.stringify({ job: 'j1', event: 'claim', lane: 'lane-a', pr_url: pr(101), ts: '2026-11-01T00:00:00Z' }),
+      JSON.stringify({ job: 'j1', lane: 'lane-a', phase: 'MERGED', pr_url: pr(101), ts: '2026-11-01T02:00:00Z', mergedAt: '2026-11-01T03:00:00Z' }),
+      // j2 merged clean through the queue's checks-passed boundary.
+      JSON.stringify({ job: 'j2', event: 'claim', lane: 'lane-a', pr_url: pr(102), ts: '2026-11-01T00:10:00Z' }),
+      JSON.stringify({ job: 'j2', lane: 'lane-a', phase: 'MERGED', pr_url: pr(102), ts: '2026-11-01T02:10:00Z', mergedAt: '2026-11-01T03:10:00Z' }),
+      // j3 closed unmerged after a queue block and an unrelated check failure.
+      JSON.stringify({ job: 'j3', event: 'claim', lane: 'lane-a', pr_url: pr(103), ts: '2026-11-01T00:20:00Z' }),
+      JSON.stringify({ job: 'j3', lane: 'lane-a', phase: 'CLOSED', pr_url: pr(103), ts: '2026-11-01T04:00:00Z' }),
+      // lane-b: j4 merged with no merge-events rows for its PR; j5 blocked on 'other'.
+      JSON.stringify({ job: 'j4', event: 'claim', lane: 'lane-b', pr_url: pr(104), ts: '2026-11-01T00:30:00Z' }),
+      JSON.stringify({ job: 'j4', lane: 'lane-b', phase: 'MERGED', pr_url: pr(104), ts: '2026-11-01T02:30:00Z', mergedAt: '2026-11-01T03:30:00Z' }),
+      JSON.stringify({ job: 'j5', event: 'claim', lane: 'lane-b', pr_url: pr(105), ts: '2026-11-01T00:40:00Z' }),
+      JSON.stringify({ job: 'j5', lane: 'lane-b', phase: 'MERGED', pr_url: pr(105), ts: '2026-11-01T02:40:00Z', mergedAt: '2026-11-01T03:40:00Z' }),
+      // lane-c: merged jobs with no PR claim join no queue evidence.
+      job('c1', 'lane-c', true), job('c2', 'lane-c', true),
+    ].join('\n');
+    const root = mkdtempSync(join(tmpdir(), 'router-tune-'));
+    roots.push(root);
+    mkdirSync(join(root, 'metrics'), { recursive: true });
+    writeFileSync(join(root, 'metrics', 'jobs.jsonl'), jobs);
+    writeFileSync(join(root, 'metrics', 'merge-events.jsonl'), [
+      '{"repo":"ashlrai/phantom","pr":101,"type":"blocked","reason":"required_checks","at":"2026-11-01T00:30:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":101,"type":"blocked","reason":"review","at":"2026-11-01T00:40:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":101,"type":"conflict","at":"2026-11-01T00:45:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":101,"type":"check_observed","conclusion":"failure","required":true,"at":"2026-11-01T00:50:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":101,"type":"retry_requested","head_sha":"abc123","at":"2026-11-01T01:00:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":101,"type":"recut_requested","at":"2026-11-01T01:10:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":102,"type":"checks_passed","at":"2026-11-01T01:30:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":103,"type":"blocked","reason":"queue","at":"2026-11-01T03:30:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":103,"type":"check_observed","conclusion":"failure","required":false,"at":"2026-11-01T03:40:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":105,"type":"blocked","reason":"other","at":"2026-11-01T01:50:00Z"}',
+      // A blocked row for a PR no job claims joins nothing.
+      '{"repo":"ashlrai/phantom","pr":999,"type":"blocked","reason":"conflict","at":"2026-11-01T05:00:00Z"}',
+    ].join('\n'));
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 3, resolved: 3, merged: 2,
+      merge_queue_known: 3,
+      merge_queue: {
+        blocked: 2,
+        // Count ties order on the label: queue < required_checks < review.
+        blocked_reasons: [
+          { reason: 'queue', jobs: 1 },
+          { reason: 'required_checks', jobs: 1 },
+          { reason: 'review', jobs: 1 },
+        ],
+        check_failures: 2,
+        required_check_failures: 1,
+        checks_passed: 1,
+        conflicts: 1,
+        retries: 1,
+        recuts: 1,
+      },
+    });
+    expect(byLane['lane-b']).toMatchObject({
+      merge_queue_known: 1,
+      merge_queue: {
+        blocked: 1,
+        blocked_reasons: [{ reason: 'other', jobs: 1 }],
+        check_failures: 0, required_check_failures: 0, checks_passed: 0,
+        conflicts: 0, retries: 0, recuts: 0,
+      },
+    });
+    // No PR claim and no merge-events rows: honest zero-known, null block.
+    expect(byLane['lane-c']).toMatchObject({ merge_queue_known: 0, merge_queue: null });
+    // Advisory only: weights still rest on held-merge rate alone —
+    // lane-a 2/3 held vs pool 6/7 -> (2/3)/(6/7) = 7/9.
+    expect(byLane['lane-a']!.weight).toBeCloseTo(7 / 9, 5);
+    expect(byLane['lane-a']!.status).toBe('proposed');
+  });
+
+  it('tallies joined red-master incident evidence per cohort without feeding the weight', async () => {
+    // The outcome fold joins red_master from <runs>/metrics/red-master.jsonl
+    // through each job's standing PR claim — the same join
+    // router.weight-proposals tallies per group. lane-a's three members all
+    // recorded incidents (two resolved, one still unfixed); lane-b's j4
+    // recorded an unresolved incident while j5's PR saw none; lane-c's jobs
+    // carry no PR claim and join nothing.
+    const pr = (n: number) => `https://github.com/ashlrai/phantom/pull/${n}`;
+    const jobs = [
+      // j1 merged, then recorded as a red-master culprit — fixed in 45 minutes.
+      JSON.stringify({ job: 'j1', event: 'claim', lane: 'lane-a', pr_url: pr(201), ts: '2026-11-01T00:00:00Z' }),
+      JSON.stringify({ job: 'j1', lane: 'lane-a', phase: 'MERGED', pr_url: pr(201), ts: '2026-11-01T02:00:00Z', mergedAt: '2026-11-01T03:00:00Z' }),
+      // j2 merged, culprit of an incident still unfixed at report time.
+      JSON.stringify({ job: 'j2', event: 'claim', lane: 'lane-a', pr_url: pr(202), ts: '2026-11-01T00:10:00Z' }),
+      JSON.stringify({ job: 'j2', lane: 'lane-a', phase: 'MERGED', pr_url: pr(202), ts: '2026-11-01T02:10:00Z', mergedAt: '2026-11-01T03:10:00Z' }),
+      // j3 merged, culprit fixed in 15 minutes — mean over resolved is 30.
+      JSON.stringify({ job: 'j3', event: 'claim', lane: 'lane-a', pr_url: pr(203), ts: '2026-11-01T00:20:00Z' }),
+      JSON.stringify({ job: 'j3', lane: 'lane-a', phase: 'MERGED', pr_url: pr(203), ts: '2026-11-01T02:20:00Z', mergedAt: '2026-11-01T03:20:00Z' }),
+      // lane-b: j4 merged with an unresolved incident; j5 merged clean.
+      JSON.stringify({ job: 'j4', event: 'claim', lane: 'lane-b', pr_url: pr(204), ts: '2026-11-01T00:30:00Z' }),
+      JSON.stringify({ job: 'j4', lane: 'lane-b', phase: 'MERGED', pr_url: pr(204), ts: '2026-11-01T02:30:00Z', mergedAt: '2026-11-01T03:30:00Z' }),
+      JSON.stringify({ job: 'j5', event: 'claim', lane: 'lane-b', pr_url: pr(205), ts: '2026-11-01T00:40:00Z' }),
+      JSON.stringify({ job: 'j5', lane: 'lane-b', phase: 'MERGED', pr_url: pr(205), ts: '2026-11-01T02:40:00Z', mergedAt: '2026-11-01T03:40:00Z' }),
+      // lane-c: merged jobs with no PR claim join no red-master evidence.
+      job('c1', 'lane-c', true), job('c2', 'lane-c', true),
+    ].join('\n');
+    const root = mkdtempSync(join(tmpdir(), 'router-tune-'));
+    roots.push(root);
+    mkdirSync(join(root, 'metrics'), { recursive: true });
+    writeFileSync(join(root, 'metrics', 'jobs.jsonl'), jobs);
+    // Contract-valid red-master rows: fixed_et and minutes_to_fix are null
+    // together on an unresolved incident, set together on a resolved one.
+    writeFileSync(join(root, 'metrics', 'red-master.jsonl'), [
+      '{"detected_et":"2026-11-01 04:30:00 EST","culprit_sha":"abc1234","culprit_pr":201,"fix_pr":210,"fixed_et":"2026-11-01 05:15:00 EST","minutes_to_fix":45}',
+      '{"detected_et":"2026-11-01 04:40:00 EST","culprit_sha":"def5678","culprit_pr":202,"fix_pr":null,"fixed_et":null,"minutes_to_fix":null}',
+      '{"detected_et":"2026-11-01 04:50:00 EST","culprit_sha":"aaa9999","culprit_pr":203,"fix_pr":211,"fixed_et":"2026-11-01 05:05:00 EST","minutes_to_fix":15}',
+      '{"detected_et":"2026-11-01 05:00:00 EST","culprit_sha":"bbb1111","culprit_pr":204,"fix_pr":null,"fixed_et":null,"minutes_to_fix":null}',
+      // An incident for a PR no job claims joins nothing.
+      '{"detected_et":"2026-11-01 05:10:00 EST","culprit_sha":"ccc2222","culprit_pr":999,"fix_pr":null,"fixed_et":null,"minutes_to_fix":null}',
+    ].join('\n'));
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 3, resolved: 3, merged: 3,
+      red_master_known: 3,
+      // One unresolved incident; the resolved spans average (45 + 15) / 2.
+      red_master: { unresolved: 1, minutes_to_fix_mean: 30 },
+    });
+    expect(byLane['lane-b']).toMatchObject({
+      red_master_known: 1,
+      // No resolved incident: the mean is unknown, never a zeroed figure.
+      red_master: { unresolved: 1, minutes_to_fix_mean: null },
+    });
+    // No PR claim and no incident rows: honest zero-known, null block.
+    expect(byLane['lane-c']).toMatchObject({ red_master_known: 0, red_master: null });
+    // Advisory only: every cohort held every resolved merge, so each
+    // weight stays the pool rate — breakage evidence never feeds it.
+    expect(report.cohorts.every((c) => c.weight === 1 && c.status === 'proposed')).toBe(true);
+  });
+
+  it('tallies joined launch-failure receipts per cohort without feeding the weight', async () => {
+    // The outcome fold joins launch_fail_* from each job's newest recognized
+    // launch_failed receipt — dispatchd's classified launch-death rows. A
+    // later successful launch does not supersede the receipt, so resolved
+    // members still carry the recorded churn of an earlier attempt.
+    // lane-a's five members all recorded receipts except j4; lane-b's j6
+    // merged after a give_up and j7 gave up with no later verdict; lane-c's
+    // jobs never recorded one.
+    const jobs = [
+      // j1: retryable timeout, retried under backoff, then merged.
+      '{"job":"j1","event":"launch_failed","lane":"lane-a","reason":"launch_timeout","class":"retryable","action":"retry","attempt":1,"ts":"2026-11-01T00:00:00Z"}',
+      '{"job":"j1","lane":"lane-a","phase":"MERGED","ts":"2026-11-01T02:00:00Z","mergedAt":"2026-11-01T03:00:00Z"}',
+      // j2: permanent provider death, give_up, yet a merge verdict still landed.
+      '{"job":"j2","event":"launch_failed","lane":"lane-a","reason":"provider_unavailable","class":"permanent","action":"give_up","attempt":3,"ts":"2026-11-01T00:10:00Z"}',
+      '{"job":"j2","lane":"lane-a","phase":"MERGED","ts":"2026-11-01T02:10:00Z","mergedAt":"2026-11-01T03:10:00Z"}',
+      // j3: retryable resource exhaustion, retried, closed unmerged.
+      '{"job":"j3","event":"launch_failed","lane":"lane-a","reason":"resource_exhausted","class":"retryable","action":"retry","attempt":2,"ts":"2026-11-01T00:20:00Z"}',
+      '{"job":"j3","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T04:00:00Z"}',
+      // j4: merged clean — no launch_failed receipt.
+      '{"job":"j4","lane":"lane-a","phase":"MERGED","ts":"2026-11-01T02:30:00Z","mergedAt":"2026-11-01T03:30:00Z"}',
+      // j5: a receipt missing class/action/attempt — the reason alone tallies.
+      '{"job":"j5","event":"launch_failed","lane":"lane-a","reason":"authentication","ts":"2026-11-01T00:40:00Z"}',
+      '{"job":"j5","lane":"lane-a","phase":"MERGED","ts":"2026-11-01T02:40:00Z","mergedAt":"2026-11-01T03:40:00Z"}',
+      // lane-b: j6 gave up then merged anyway; j7 gave up with no later verdict — pending.
+      '{"job":"j6","event":"launch_failed","lane":"lane-b","reason":"local_backend_unavailable","class":"permanent","action":"give_up","attempt":2,"ts":"2026-11-01T00:50:00Z"}',
+      '{"job":"j6","lane":"lane-b","phase":"MERGED","ts":"2026-11-01T02:50:00Z","mergedAt":"2026-11-01T03:50:00Z"}',
+      '{"job":"j7","event":"launch_failed","lane":"lane-b","reason":"launch_script_error","class":"permanent","action":"give_up","attempt":4,"ts":"2026-11-01T01:00:00Z"}',
+      // lane-c: clean merges, no launch evidence at all.
+      job('c1', 'lane-c', true), job('c2', 'lane-c', true),
+    ].join('\n');
+    const root = runsDir(jobs);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 5, resolved: 5, merged: 4,
+      launch_failures_known: 4,
+      launch_failures: {
+        // Count ties order on the label.
+        reasons: [
+          { reason: 'authentication', jobs: 1 },
+          { reason: 'launch_timeout', jobs: 1 },
+          { reason: 'provider_unavailable', jobs: 1 },
+          { reason: 'resource_exhausted', jobs: 1 },
+        ],
+        classes: [
+          { class: 'retryable', jobs: 2 },
+          { class: 'permanent', jobs: 1 },
+        ],
+        actions: [
+          { action: 'retry', jobs: 2 },
+          { action: 'give_up', jobs: 1 },
+        ],
+        // j5's receipt recorded no attempt: coverage 3, mean (1+3+2)/3.
+        attempt_known: 3,
+        attempt_mean: 2,
+      },
+    });
+    expect(byLane['lane-b']).toMatchObject({
+      attempts: 2, resolved: 1, merged: 1, pending: 1,
+      launch_failures_known: 2,
+      launch_failures: {
+        reasons: [
+          { reason: 'launch_script_error', jobs: 1 },
+          { reason: 'local_backend_unavailable', jobs: 1 },
+        ],
+        classes: [{ class: 'permanent', jobs: 2 }],
+        actions: [{ action: 'give_up', jobs: 2 }],
+        attempt_known: 2,
+        attempt_mean: 3,
+      },
+    });
+    // No launch_failed receipt: honest zero-known, null block.
+    expect(byLane['lane-c']).toMatchObject({ launch_failures_known: 0, launch_failures: null });
+    // Advisory only: lane-a's weight still rests on held-merge rate alone —
+    // 4/5 held vs pool 7/8 -> (4/5)/(7/8) = 32/35.
+    expect(byLane['lane-a']!.weight).toBeCloseTo(32 / 35, 5);
+    expect(byLane['lane-a']!.status).toBe('proposed');
+  });
+
+  it('tallies joined launch-probe and host-vitals evidence per cohort without feeding the weight', async () => {
+    // The outcome fold joins three recorded host-environment families the
+    // sibling router.weight-proposals report carries per group: the
+    // launch-cost.jsonl fleet.launch-cost.v1 first-minute probe
+    // (launch_cost_status plus its figure triple), dispatchd's `launch`
+    // receipts' mem_free_pct/swap_gb (the newest launch stands; a later
+    // unmeasured launch clears earlier figures) and the slot-throttle
+    // detector's `pool` receipts' host readings at detection time (the
+    // newest recognized pool row stands). Each vitals block keeps
+    // per-signal coverage and means plus a `pressured` count under the
+    // fleet's MEMORY_GUARD severe legs — free under 25 or swap over 48.
+    const launchCost = (launchId: string, status: 'measured' | 'partial' | 'unknown', lane: string, extra: Record<string, unknown> = {}): string =>
+      JSON.stringify({
+        schema: 'fleet.launch-cost.v1', lane, launchId, startedAt: '2026-11-01T00:00:00Z',
+        windowSeconds: 60, sampledSeconds: status === 'measured' ? 60 : 30, samples: status === 'measured' ? 60 : 6,
+        peakProcesses: status === 'unknown' ? null : 4,
+        meanCpuPercentOneCore: status === 'unknown' ? null : 12.5,
+        peakCpuPercentOneCore: status === 'unknown' ? null : 40,
+        status, ...extra,
+      });
+    const launch = (jobId: string, extra: Record<string, unknown> = {}): string =>
+      JSON.stringify({ job: jobId, lane: 'lane-a', event: 'launch', ...extra });
+    const pool = (jobId: string, kind: string, extra: Record<string, unknown> = {}): string =>
+      JSON.stringify({ job: jobId, lane: 'lane-a', event: 'pool', kind, ...extra });
+    const jobs = [
+      job('p1', 'lane-a', true), job('p2', 'lane-a', true), job('p3', 'lane-a', true),
+      job('p4', 'lane-a', true), job('p5', 'lane-a', true),
+      // lane-b: two clean merges; q1 carries a probe row naming lane-a —
+      // the join's lane gate keeps it out of lane-b's cohort.
+      job('q1', 'lane-b', true), job('q2', 'lane-b', true),
+      // lane-a launch receipts: two headroom pairs, one severe pair
+      // (free 20 < 25 and swap 60 > 48), one free-only reading, and p5's
+      // swap-only severe figure cleared by a later unmeasured launch.
+      launch('p1', { mem_free_pct: 50, swap_gb: 2 }),
+      launch('p2', { mem_free_pct: 55, swap_gb: 3 }),
+      launch('p3', { mem_free_pct: 20, swap_gb: 60 }),
+      launch('p4', { mem_free_pct: 80 }),
+      launch('p5', { swap_gb: 49 }),
+      launch('p5'),
+      // lane-a pool receipts: two headroom pairs, one severe pair, one
+      // kind-only receipt whose vitals join null, one free-only severe.
+      pool('p1', 'rate_limit', { mem_free_pct: 40, swap_gb: 2 }),
+      pool('p2', 'credits_exhausted', { mem_free_pct: 45, swap_gb: 4 }),
+      pool('p3', 'usage_limit', { mem_free_pct: 12, swap_gb: 60 }),
+      pool('p4', 'rate_limit', { mem_free_pct: null, swap_gb: null }),
+      pool('p5', 'model_capacity', { mem_free_pct: 20, swap_gb: null }),
+    ].join('\n');
+    const root = mkdtempSync(join(tmpdir(), 'router-tune-'));
+    roots.push(root);
+    mkdirSync(join(root, 'metrics'), { recursive: true });
+    writeFileSync(join(root, 'metrics', 'jobs.jsonl'), jobs);
+    writeFileSync(join(root, 'metrics', 'launch-cost.jsonl'), [
+      // The producer keys measured/partial rows <job>-<12hex claim hash>;
+      // unknown probes key the bare job id and record no figures.
+      launchCost('p1-aaaabbbbcccc', 'measured', 'lane-a', { peakProcesses: 4, meanCpuPercentOneCore: 12.5, peakCpuPercentOneCore: 40 }),
+      launchCost('p2-aaaabbbbcccd', 'measured', 'lane-a', { peakProcesses: 6, meanCpuPercentOneCore: 20, peakCpuPercentOneCore: 50 }),
+      launchCost('p3-aaaabbbbccce', 'partial', 'lane-a', { peakProcesses: 8, meanCpuPercentOneCore: 30, peakCpuPercentOneCore: 60 }),
+      launchCost('p4', 'unknown', 'lane-a'),
+      // A probe row for a job the window never folded joins nothing.
+      launchCost('ghost-aaaabbbbcccf', 'measured', 'lane-a'),
+      // q1's probe row names lane-a while the job ran on lane-b — the
+      // join's lane gate refuses it.
+      launchCost('q1-0123456789ab', 'measured', 'lane-a'),
+    ].join('\n'));
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 5, resolved: 5, merged: 5,
+      launch_probe_known: 4,
+      launch_probe: {
+        measured: 2,
+        // The unknown probe contributes its status, never a figure.
+        peak_processes_known: 3, peak_processes_mean: 6,      // (4 + 6 + 8) / 3
+        mean_cpu_pct_known: 3, mean_cpu_pct_mean: 20.833333,  // (12.5 + 20 + 30) / 3
+        peak_cpu_pct_known: 3, peak_cpu_pct_mean: 50,         // (40 + 50 + 60) / 3
+      },
+      // p5's cleared pair drops out of every launch-vitals cell.
+      launch_vitals_known: 4,
+      launch_vitals: {
+        mem_free_known: 4, mem_free_pct_mean: 51.25,          // (50 + 55 + 20 + 80) / 4
+        swap_known: 3, swap_gb_mean: 21.666667,               // (2 + 3 + 60) / 3
+        pressured: 1,                                         // p3 crossed both legs once
+      },
+      // p4's kind-only receipt tallies pool_kind evidence but no vitals.
+      pool_vitals_known: 4,
+      pool_vitals: {
+        mem_free_known: 4, mem_free_pct_mean: 29.25,          // (40 + 45 + 12 + 20) / 4
+        swap_known: 3, swap_gb_mean: 22,                      // (2 + 4 + 60) / 3
+        pressured: 2,                                         // p3 both legs + p5 free-only
+      },
+    });
+    // No recorded vitals and a lane-gated probe: honest zero-known, null blocks.
+    expect(byLane['lane-b']).toMatchObject({
+      launch_probe_known: 0, launch_probe: null,
+      launch_vitals_known: 0, launch_vitals: null,
+      pool_vitals_known: 0, pool_vitals: null,
+    });
+    // Advisory only: every member held, so each weight stays the pool rate.
+    expect(report.cohorts.every((c) => c.weight === 1 && c.status === 'proposed')).toBe(true);
+  });
+
+  it('tallies cohort composition evidence per cohort without feeding the weight', async () => {
+    // The outcome fold joins the bounded repo label, executor model,
+    // queue tier, broker-share sublane, batch-session receipts with
+    // their source-area labels, and the dispatch-stamped (ab, arm)
+    // experiment pair — the same per-group composition tallies
+    // router.weight-proposals carries. lane-a's five members all carry
+    // some of it (j4's overlong model must skip the 128-char bound,
+    // j5 pending still tallies); lane-b's clean merges record none.
+    const claim = (jobId: string, batch: string, area: string): string =>
+      JSON.stringify({ job: jobId, event: 'batch_claim', lane: 'lane-a', batch, area, ts: '2026-11-01T00:00:00Z' });
+    const jobs = [
+      claim('j1', 'RQ-BATCH-aaa', 'src/core'),
+      job('j1', 'lane-a', true, { repo: 'acme/widgets', model: 'gpt-5', tier: 'frontier', sublane: 'fable', ab: 'TERRA-AB-1', arm: 'control' }),
+      claim('j2', 'RQ-BATCH-aaa', 'src/core'),
+      job('j2', 'lane-a', true, { repo: 'acme/widgets', model: 'gpt-5', tier: 'frontier', ab: 'TERRA-AB-1', arm: 'control' }),
+      claim('j3', 'RQ-BATCH-bbb', 'test/core'),
+      job('j3', 'lane-a', true, { repo: 'phantom', model: 'gpt-5-mini', tier: 'work', ab: 'TERRA-AB-1', arm: 'treatment' }),
+      // A resolved non-merge whose model label exceeds the executor bound.
+      job('j4', 'lane-a', false, { repo: 'acme/widgets', model: 'x'.repeat(129), tier: 'frontier' }),
+      // Pending work still tallies its recorded composition.
+      job('j5', 'lane-a', null, { repo: 'lexicon', model: 'gpt-5', tier: 'frontier', sublane: 'fable' }),
+      // lane-b: clean merges carrying no composition evidence at all.
+      job('k1', 'lane-b', true), job('k2', 'lane-b', true),
+      // The batch wrappers' own session rows supply the recorded sizes.
+      '{"job":"RQ-BATCH-aaa","batch_size":4,"ts":"2026-11-01T00:30:00Z"}',
+      '{"job":"RQ-BATCH-bbb","batch_size":2,"ts":"2026-11-01T00:30:00Z"}',
+    ].join('\n');
+    const root = runsDir(jobs);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 5, resolved: 4, merged: 3, pending: 1,
+      repos_known: 5,
+      repos: [
+        { repo: 'acme/widgets', jobs: 3 },
+        { repo: 'lexicon', jobs: 1 },
+        { repo: 'phantom', jobs: 1 },
+      ],
+      // j4's 129-char model is skipped, never truncated into a cell.
+      models_known: 4,
+      models: [
+        { model: 'gpt-5', jobs: 3 },
+        { model: 'gpt-5-mini', jobs: 1 },
+      ],
+      tiers_known: 5,
+      tiers: [
+        { tier: 'frontier', jobs: 4 },
+        { tier: 'work', jobs: 1 },
+      ],
+      sublanes_known: 2,
+      sublanes: [{ sublane: 'fable', jobs: 2 }],
+      batch_members_known: 3,
+      // Session sizes 4, 4 and 2 over the three members whose receipts stood.
+      batch_size_known: 3,
+      batch_size_mean: 3.333333,
+      areas_known: 3,
+      areas: [
+        { area: 'src/core', jobs: 2 },
+        { area: 'test/core', jobs: 1 },
+      ],
+      experiment_arms_known: 3,
+      experiment_arms: [
+        { ab: 'TERRA-AB-1', arm: 'control', jobs: 2 },
+        { ab: 'TERRA-AB-1', arm: 'treatment', jobs: 1 },
+      ],
+    });
+    // No recorded composition evidence: honest zero-known, null tallies.
+    expect(byLane['lane-b']).toMatchObject({
+      repos_known: 0, repos: null,
+      models_known: 0, models: null,
+      tiers_known: 0, tiers: null,
+      sublanes_known: 0, sublanes: null,
+      batch_members_known: 0, batch_size_known: 0, batch_size_mean: null,
+      areas_known: 0, areas: null,
+      experiment_arms_known: 0, experiment_arms: null,
+    });
+    // Advisory only: lane-a 3/4 held vs pool 5/6 -> (3/4)/(5/6) = 0.9.
+    expect(byLane['lane-a']!.weight).toBeCloseTo(0.9, 5);
+    expect(byLane['lane-a']!.status).toBe('proposed');
+  });
+
+  it('reports an all-zero non_held block with null tallies when every outcome held', async () => {
+    const root = runsDir(cohortJobs('a', 'lane-a', 6, 6).join('\n'));
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW });
+    const c = report.cohorts[0]!;
+    expect(c.non_held).toEqual({
+      outcomes: 0, empty: 0, nonzero_exit: 0, skipped: 0, deferred: 0, noop: 0, provider_walls: 0,
+      failure_classes: null, empty_classes: null, empty_tags: null, task_outcomes: null, publish_classes: null,
+      handoff_triggers: null, provider_wall_triggers: null, pool_kinds: null,
+      skip_reasons: null, defer_reasons: null, noop_reasons: null,
+    });
+  });
+
   it('rejects invalid parameters and relative roots', async () => {
     const root = runsDir();
     await expect(tuneRouterWeights({ runsDir: root, minSample: 0 })).rejects.toThrow(RangeError);
     await expect(tuneRouterWeights({ runsDir: root, maxShift: 0 })).rejects.toThrow(RangeError);
     await expect(tuneRouterWeights({ runsDir: root, maxShift: 1.5 })).rejects.toThrow(RangeError);
     await expect(tuneRouterWeights({ runsDir: 'relative/dir' })).rejects.toThrow(RangeError);
+  });
+
+  it('reports community-seat tallies as advisory context that never feeds the weight', async () => {
+    const jobs = [...cohortJobs('a', 'lane-a', 5, 5), ...cohortJobs('b', 'lane-b', 5, 0)].join('\n');
+    const root = runsDir(jobs);
+    // devin's two merges (one kept, one reverted) plus one unattributed
+    // unknown-verdict merge carrying no area labels; the scan receipt
+    // supplies the coverage context.
+    writeOutsideJournal(root, [
+      outsideOutcome('acme/widgets', 11, 'no', 'devin', 2, { areas: ['src/core'] }),
+      outsideOutcome('acme/widgets', 12, 'yes', 'devin', 4, { areas: ['src/core'] }),
+      outsideOutcome('acme/widgets', 13, 'unknown', null, 6),
+      outsideScan(),
+    ]);
+    const communitySeats = await readOutsidePrCommunitySeats({ runsDir: root });
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW, communitySeats });
+    expect(report.community_seats_state).toBe('read');
+    expect(report.community_seats_window_days).toBe(30);
+    expect(report.community_seats_truncated).toBe(false);
+    expect(report.community_seats_ignored).toBe(0);
+    expect(report.community_seats_coverage).toMatchObject({ source_state: 'healthy', revert_ledger: 'read' });
+    expect(report.community_seats).toHaveLength(2);
+    const devin = report.community_seats!.find((s) => s.agent === 'devin')!;
+    expect(devin).toMatchObject({ agent: 'devin', repos: 1, prs: 2, kept: 1, reverted: 1, unknown: 0 });
+    const unattributed = report.community_seats!.find((s) => s.agent === null)!;
+    expect(unattributed).toMatchObject({ agent: null, prs: 1, kept: 0, reverted: 0, unknown: 1 });
+    // The two labeled devin merges fold into one src/core cell; the
+    // unlabeled unattributed merge lands in the unknown bucket.
+    expect(report.community_seats_areas).toMatchObject({
+      cells: [{ area: 'src/core', agents: 1, prs: 2, kept: 1, reverted: 1, unknown: 0, closed: 0 }],
+      unknown: 1,
+      empty: 0,
+    });
+    // Advisory only: cohorts and weights are identical to a run that
+    // never saw the community read — outside PRs carry no lane/work_class.
+    const bare = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW });
+    expect(bare.community_seats_state).toBe('unreported');
+    expect(bare.community_seats).toBeNull();
+    expect(bare.community_seats_areas).toBeNull();
+    expect(bare.community_seats_coverage).toBeNull();
+    expect(bare.community_seats_truncated).toBe(false);
+    expect(bare.community_seats_ignored).toBeNull();
+    expect(bare.community_seats_window_days).toBeNull();
+    expect(report.cohorts).toEqual(bare.cohorts);
+    expect(report.weights).toEqual(bare.weights);
+  });
+
+  it('still reports community seats when the jobs ledger itself is unavailable', async () => {
+    const root = runsDir();
+    writeOutsideJournal(root, [
+      outsideOutcome('acme/widgets', 11, 'no', 'devin', 2),
+      outsideScan(),
+    ]);
+    const communitySeats = await readOutsidePrCommunitySeats({ runsDir: root });
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW, communitySeats });
+    expect(report.inputs.outcomes.state).not.toBe('read');
+    expect(report.cohorts).toHaveLength(0);
+    expect(report.community_seats_state).toBe('read');
+    expect(report.community_seats).toHaveLength(1);
+  });
+
+  it('marks a missing community journal by state, never as zero seats', async () => {
+    const root = runsDir(cohortJobs('a', 'lane-a', 5, 5).join('\n'));
+    const communitySeats = await readOutsidePrCommunitySeats({ runsDir: root });
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW, communitySeats });
+    expect(report.community_seats_state).toBe('missing');
+    expect(report.community_seats).toBeNull();
+    expect(report.community_seats_areas).toBeNull();
+    expect(report.community_seats_coverage).toBeNull();
+    expect(report.community_seats_ignored).toBeNull();
+    expect(report.community_seats_window_days).toBeNull();
+    expect(report.community_seats_truncated).toBe(false);
   });
 });
 
@@ -277,6 +1186,48 @@ describe('phm router tune', () => {
     const out = JSON.parse(spy.mock.calls[0]![0] as string);
     expect(out.schema).toBe('router.tune.report.v1');
     expect(out.weights).toHaveLength(2);
+    // No outside-PR journal under this runs dir: a real 'missing' read,
+    // distinct from 'unreported' (the caller never supplied one).
+    expect(out.community_seats_state).toBe('missing');
+    expect(out.community_seats).toBeNull();
+  });
+
+  it('reads the outside-PR journal into the report and renders community seats', async () => {
+    const root = runsDir([...cohortJobs('a', 'lane-a', 5, 5), ...cohortJobs('b', 'lane-b', 5, 0)].join('\n'));
+    writeOutsideJournal(root, [
+      outsideOutcome('acme/widgets', 11, 'no', 'devin', 2, { areas: ['src/core'] }),
+      outsideOutcome('acme/widgets', 12, 'yes', 'devin', 4, { areas: ['src/core'] }),
+      outsideOutcome('acme/widgets', 13, 'unknown', null, 6),
+      outsideScan(),
+    ]);
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const code = await cmdRouter(['tune', '--root', root, '--min-sample', '5', '--json']);
+    expect(code).toBe(0);
+    const out = JSON.parse(spy.mock.calls[0]![0] as string);
+    expect(out.community_seats_state).toBe('read');
+    expect(out.community_seats_window_days).toBe(30);
+    expect(out.community_seats_coverage).toMatchObject({ source_state: 'healthy', revert_ledger: 'read' });
+    expect(out.community_seats).toHaveLength(2);
+    expect(out.community_seats.find((s: { agent: string | null }) => s.agent === 'devin'))
+      .toMatchObject({ agent: 'devin', prs: 2, kept: 1, reverted: 1, unknown: 0 });
+    expect(out.community_seats_areas.cells).toEqual([
+      { area: 'src/core', agents: 1, prs: 2, kept: 1, reverted: 1, unknown: 0, closed: 0 },
+    ]);
+    expect(out.community_seats_areas.unknown).toBe(1);
+    // Seats never enter the proposals: the same two cohorts and weights
+    // a run without the journal produces.
+    expect(out.cohorts).toHaveLength(2);
+    expect(out.weights).toHaveLength(2);
+
+    spy.mockClear();
+    const textCode = await cmdRouter(['tune', '--root', root, '--min-sample', '5']);
+    expect(textCode).toBe(0);
+    const text = spy.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(text).toContain('community seats (outside-pr-outcomes.jsonl, 30d window');
+    expect(text).toContain('devin: prs=2 reverted=1 kept=1 unknown=0 durability=50.0% over 2 resolved');
+    expect(text).toContain('unattributed: prs=1 reverted=0 kept=0 unknown=1 durability=unknown');
+    expect(text).toContain('src/core: prs=2 kept=1 reverted=1 unknown=0 closed=0 agents=1');
+    expect(text).toContain('area coverage: 1 submission(s) carried no area evidence, 0 recorded no directory surface');
   });
 
   it('exits 2 on bad flags and relative roots', async () => {

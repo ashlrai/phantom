@@ -477,13 +477,21 @@ export interface RouterWeightEvidence {
    * same cohort's outcomes whose PR recorded at least one failed check
    * observation, merge conflict, merge-retry request or recut request —
    * post-publish queue-side friction, advisory context like every other
-   * evidence field, never weight input. All stay 0 or null when no
+   * evidence field, never weight input. `merge_queue_required_check_
+   * failures_known` counts the subset whose recorded check failures were
+   * merge-blocking (`required: true` on the check_observed row) rather
+   * than unrelated-suite noise, and `merge_queue_checks_passed_known`
+   * counts those whose PR recorded the observer's `checks_passed`
+   * boundary verdict — every required check known green — the positive
+   * sibling of the failure tallies. All stay 0 or null when no
    * outcome recorded merge-queue evidence — never zero-filled means.
    */
   merge_queue_known: number;
   merge_queue_blocked_known: number;
   merge_queue_blocked_reasons: { reason: string; jobs: number }[] | null;
   merge_queue_check_failures_known: number;
+  merge_queue_required_check_failures_known: number;
+  merge_queue_checks_passed_known: number;
   merge_queue_conflicts_known: number;
   merge_queue_retries_known: number;
   merge_queue_recuts_known: number;
@@ -622,6 +630,21 @@ export interface RouterWeightEvidence {
   batch_members_known: number;
   batch_size_known: number;
   batch_size_mean: number | null;
+  /**
+   * Group outcomes (the known cohort) carrying the batch claim's
+   * recorded source-area label — `o.area`, the `area_of` word the
+   * member's standing `batch_claim` row wrote for the shared batch
+   * (`src/<a>/<b>`, `<top>/<a>`, `test/<a>` or `family:<PFX>`),
+   * joined newest-claim-stands like the batch session id itself: a
+   * later solo claim clears it and solo claims record no label, so
+   * the count never exceeds the batched share. `areas` tallies the
+   * recorded labels over the same cohort, most jobs first — the
+   * code surface the group's batched merges touched shows here as
+   * advisory context beside the repo mix, never the weight. Null
+   * when no outcome recorded an area — never zero-filled.
+   */
+  areas_known: number;
+  areas: { area: string; jobs: number }[] | null;
   /**
    * Group outcomes (the known cohort) carrying the work market's
    * recorded lane view — the newest route_decision row's
@@ -1086,6 +1109,10 @@ export interface RouterWeightProposalSet {
   unknown_merge_queue_blocked: number;
   unknown_merge_queue_blocked_reasons: { reason: string; jobs: number }[];
   unknown_merge_queue_check_failures: number;
+  /** Of unknown_merge_queue, jobs whose PR recorded a merge-blocking (`required: true`) check failure. */
+  unknown_merge_queue_required_check_failures: number;
+  /** Of unknown_merge_queue, jobs whose PR recorded the `checks_passed` boundary verdict. */
+  unknown_merge_queue_checks_passed: number;
   unknown_merge_queue_conflicts: number;
   unknown_merge_queue_retries: number;
   unknown_merge_queue_recuts: number;
@@ -1384,6 +1411,8 @@ interface WeightEvidenceTally {
   mergeQueueBlocked: number;
   mergeQueueBlockedReasons: Map<string, number>;
   mergeQueueCheckFailures: number;
+  mergeQueueRequiredCheckFailures: number;
+  mergeQueueChecksPassed: number;
   mergeQueueConflicts: number;
   mergeQueueRetries: number;
   mergeQueueRecuts: number;
@@ -1405,6 +1434,8 @@ interface WeightEvidenceTally {
   batchMembers: number;
   batchSizeKnown: number;
   batchSizeSum: number;
+  areasKnown: number;
+  areaLabels: Map<string, number>;
   marketViewKnown: number;
   marketViewUtilKnown: number; marketViewUtilSum: number;
   marketViewEmptyKnown: number; marketViewEmptySum: number;
@@ -1452,7 +1483,8 @@ const freshTally = (): WeightEvidenceTally => ({
   poolSwapSum: 0, poolSwapKnown: 0, poolPressured: 0,
   redMaster: 0, redMasterUnresolved: 0, redMasterFixSum: 0, redMasterFixKnown: 0,
   mergeQueue: 0, mergeQueueBlocked: 0, mergeQueueBlockedReasons: new Map(),
-  mergeQueueCheckFailures: 0, mergeQueueConflicts: 0, mergeQueueRetries: 0,
+  mergeQueueCheckFailures: 0, mergeQueueRequiredCheckFailures: 0, mergeQueueChecksPassed: 0,
+  mergeQueueConflicts: 0, mergeQueueRetries: 0,
   mergeQueueRecuts: 0, repos: 0, repoLabels: new Map(),
   nodeOutcomes: 0, nodeVerdicts: new Map(),
   sessionPoolOutcomes: 0, sessionPoolVerdicts: new Map(),
@@ -1460,6 +1492,7 @@ const freshTally = (): WeightEvidenceTally => ({
   modelsKnown: 0, modelLabels: new Map(), tiersKnown: 0, tierLabels: new Map(),
   sublanesKnown: 0, sublaneLabels: new Map(),
   batchMembers: 0, batchSizeKnown: 0, batchSizeSum: 0,
+  areasKnown: 0, areaLabels: new Map(),
   marketViewKnown: 0,
   marketViewUtilKnown: 0, marketViewUtilSum: 0,
   marketViewEmptyKnown: 0, marketViewEmptySum: 0,
@@ -1547,6 +1580,8 @@ const MAX_MODELS = 8;
 const MAX_TIERS = 8;
 /** Top recorded sublane labels kept per group, most jobs first. */
 const MAX_SUBLANES = 8;
+/** Top recorded batch source-area labels kept per group, most jobs first. */
+const MAX_AREAS = 8;
 /** Top recorded market-view posture/cost_class labels kept per group, most jobs first. */
 const MAX_MARKET_VIEW_LABELS = 8;
 /** Top recorded (ab, arm) experiment cells kept per group, most jobs first. */
@@ -1668,6 +1703,8 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   merge_queue_blocked_known: t.mergeQueueBlocked,
   merge_queue_blocked_reasons: t.mergeQueueBlocked === 0 ? null : topJobs(t.mergeQueueBlockedReasons, 'reason', MAX_MERGE_QUEUE_REASONS),
   merge_queue_check_failures_known: t.mergeQueueCheckFailures,
+  merge_queue_required_check_failures_known: t.mergeQueueRequiredCheckFailures,
+  merge_queue_checks_passed_known: t.mergeQueueChecksPassed,
   merge_queue_conflicts_known: t.mergeQueueConflicts,
   merge_queue_retries_known: t.mergeQueueRetries,
   merge_queue_recuts_known: t.mergeQueueRecuts,
@@ -1689,6 +1726,8 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   batch_members_known: t.batchMembers,
   batch_size_known: t.batchSizeKnown,
   batch_size_mean: t.batchSizeKnown === 0 ? null : round6(t.batchSizeSum / t.batchSizeKnown),
+  areas_known: t.areasKnown,
+  areas: t.areasKnown === 0 ? null : topJobs(t.areaLabels, 'area', MAX_AREAS),
   market_view_known: t.marketViewKnown,
   market_view: t.marketViewKnown === 0 ? null : {
     utilization_known: t.marketViewUtilKnown,
@@ -1806,6 +1845,8 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   let unknownMergeQueueBlocked = 0;
   let unknownRedMasters = 0;
   let unknownMergeQueueCheckFailures = 0;
+  let unknownMergeQueueRequiredCheckFailures = 0;
+  let unknownMergeQueueChecksPassed = 0;
   let unknownMergeQueueConflicts = 0;
   let unknownMergeQueueRetries = 0;
   let unknownMergeQueueRecuts = 0;
@@ -2041,6 +2082,8 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
           }
         }
         if (o.merge_queue.check_failures > 0) unknownMergeQueueCheckFailures++;
+        if (o.merge_queue.required_check_failures > 0) unknownMergeQueueRequiredCheckFailures++;
+        if (o.merge_queue.checks_passed > 0) unknownMergeQueueChecksPassed++;
         if (o.merge_queue.conflicts > 0) unknownMergeQueueConflicts++;
         if (o.merge_queue.retries > 0) unknownMergeQueueRetries++;
         if (o.merge_queue.recuts > 0) unknownMergeQueueRecuts++;
@@ -2414,6 +2457,8 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
         }
       }
       if (o.merge_queue.check_failures > 0) t.mergeQueueCheckFailures++;
+      if (o.merge_queue.required_check_failures > 0) t.mergeQueueRequiredCheckFailures++;
+      if (o.merge_queue.checks_passed > 0) t.mergeQueueChecksPassed++;
       if (o.merge_queue.conflicts > 0) t.mergeQueueConflicts++;
       if (o.merge_queue.retries > 0) t.mergeQueueRetries++;
       if (o.merge_queue.recuts > 0) t.mergeQueueRecuts++;
@@ -2477,6 +2522,18 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     // advisory context, never the weight.
     if (o.batch !== null) t.batchMembers++;
     if (o.batch_size !== null) { t.batchSizeKnown++; t.batchSizeSum += o.batch_size; }
+    // The batch claim's source-area label is the same receipt's
+    // recorded code surface: `area_of` names the `src/<a>/<b>`,
+    // `<top>/<a>`, `test/<a>` or `family:<PFX>` slice the shared
+    // batch targeted, and the outcome fold already bounds it through
+    // the telemetry channel's area-label shape, so it tallies
+    // verbatim like the other bounded labels. Solo claims record no
+    // area, so the count never exceeds the batched share — advisory
+    // context, never the weight.
+    if (o.area !== null) {
+      t.areasKnown++;
+      t.areaLabels.set(o.area, (t.areaLabels.get(o.area) ?? 0) + 1);
+    }
     // The dispatch-stamped experiment labels are attempt provenance like
     // the executor composition: `ab`/`arm` are the router-queue line's
     // A/B experiment tag and arm name (the TERRA-AB-1 vocabulary
@@ -2584,6 +2641,8 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     unknown_merge_queue_blocked: unknownMergeQueueBlocked,
     unknown_merge_queue_blocked_reasons: topMergeQueueBlockedReasons,
     unknown_merge_queue_check_failures: unknownMergeQueueCheckFailures,
+    unknown_merge_queue_required_check_failures: unknownMergeQueueRequiredCheckFailures,
+    unknown_merge_queue_checks_passed: unknownMergeQueueChecksPassed,
     unknown_merge_queue_conflicts: unknownMergeQueueConflicts,
     unknown_merge_queue_retries: unknownMergeQueueRetries,
     unknown_merge_queue_recuts: unknownMergeQueueRecuts,
@@ -3069,6 +3128,10 @@ export interface RouterWeightProposalReport {
   unknown_merge_queue_blocked_reasons: { reason: string; jobs: number }[] | null;
   /** Of unknown_merge_queue, jobs whose PR recorded at least one failed check observation. */
   unknown_merge_queue_check_failures: number | null;
+  /** Of unknown_merge_queue, jobs whose PR recorded a merge-blocking (`required: true`) check failure. */
+  unknown_merge_queue_required_check_failures: number | null;
+  /** Of unknown_merge_queue, jobs whose PR recorded the `checks_passed` boundary verdict. */
+  unknown_merge_queue_checks_passed: number | null;
   /** Of unknown_merge_queue, jobs whose PR recorded at least one merge conflict. */
   unknown_merge_queue_conflicts: number | null;
   /** Of unknown_merge_queue, jobs whose PR recorded at least one merge-retry request. */
@@ -3313,7 +3376,8 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
       unknown_review_load_findings_sum: null, unknown_review_load_findings_known: null,
       unknown_merge_queue: null, unknown_merge_queue_blocked: null,
       unknown_merge_queue_blocked_reasons: null,
-      unknown_merge_queue_check_failures: null, unknown_merge_queue_conflicts: null,
+      unknown_merge_queue_check_failures: null, unknown_merge_queue_required_check_failures: null,
+      unknown_merge_queue_checks_passed: null, unknown_merge_queue_conflicts: null,
       unknown_merge_queue_retries: null, unknown_merge_queue_recuts: null,
       unknown_red_masters: null,
       unknown_publish_verdicts: null, unknown_publish_classes: null,
@@ -3417,6 +3481,8 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
     unknown_merge_queue_blocked: read.merge_events_state === 'read' ? set.unknown_merge_queue_blocked : null,
     unknown_merge_queue_blocked_reasons: read.merge_events_state === 'read' ? set.unknown_merge_queue_blocked_reasons : null,
     unknown_merge_queue_check_failures: read.merge_events_state === 'read' ? set.unknown_merge_queue_check_failures : null,
+    unknown_merge_queue_required_check_failures: read.merge_events_state === 'read' ? set.unknown_merge_queue_required_check_failures : null,
+    unknown_merge_queue_checks_passed: read.merge_events_state === 'read' ? set.unknown_merge_queue_checks_passed : null,
     unknown_merge_queue_conflicts: read.merge_events_state === 'read' ? set.unknown_merge_queue_conflicts : null,
     unknown_merge_queue_retries: read.merge_events_state === 'read' ? set.unknown_merge_queue_retries : null,
     unknown_merge_queue_recuts: read.merge_events_state === 'read' ? set.unknown_merge_queue_recuts : null,

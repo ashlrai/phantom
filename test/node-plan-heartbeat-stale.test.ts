@@ -90,13 +90,17 @@ describe('plan fix for a stale-heartbeat node', () => {
     expect(route.fix).toContain('phm node join --owner acme');
   });
 
-  it('still names the first join for an expired node — join succeeds on a dead record', async () => {
+  it('names the expired record\'s profile rejoin — join succeeds on a dead record without dropping it', async () => {
     const r = rig();
     executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], r.nodes());
     r.advance(400_000); // past nodeTtl with no renew: the session is dead.
     executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme'], r.nodes());
     const route = (await planJson(r, 'acme')).find(x => x.jobId === 'j2')!;
-    expect(route.fix).toContain('phm node join --owner acme');
+    // The bare first join would run but re-advertise only the job's caps;
+    // the fix names the dead record's own rejoin so the profile it last
+    // advertised — owners, caps, slot bound — comes back intact.
+    expect(route.fix).toContain('phm node join --node box --owner acme --watch');
+    expect(route.fix).not.toContain('phm node join --owner acme --watch');
   });
 
   it('does not name beat when the stale node lacks the job\'s required cap', async () => {

@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates seventy-three local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates seventy-six local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -570,6 +570,34 @@
  *               'missing' (no handoff was ever checkpointed); an
  *               uninspectable one 'unavailable'. Act:
  *               `phm checkpoint handoff show`, `phm checkpoint handoff list`.
+ *   agent-sessions  resumable `agent-session.v1` sessions whose latest
+ *               turn's queue job is BLOCKED — `rescheduling`, the one
+ *               session status that is pending work: `phm sessions resume
+ *               <id>` retries it. Until now the only surfaces were `phm
+ *               sessions list|show`, which an agent had to already know to
+ *               run, so a blocked turn accumulated invisibly beside the
+ *               queue sources that see only the bare job, not the session
+ *               wrapper that owns the retry. The read is
+ *               `inspectAgentSessions` — the same fresh queue-observed
+ *               fold `phm sessions list` applies, minus the log writes —
+ *               so an externally replayed or finished turn never lists as
+ *               pending; `running` turns are in flight and `idle`/
+ *               `terminated` sessions owe nothing, so only `rescheduling`
+ *               lists, one warn, non-blocking item per session — retrying
+ *               blocked work is agent work, never Mason-blocking — with
+ *               `since` the session log's last recorded time, `expiresAt`
+ *               null (a blocked turn waits for resume, never a guessed
+ *               deadline), the last turn's queue job id as its `--job`
+ *               citation and acts `phm sessions resume <id>` /
+ *               `phm sessions show <id>`. A session whose queue cannot be
+ *               read keeps its last observed status and says so in the
+ *               detail; session logs that fail to parse sit in the read's
+ *               `errors` and any `queueError` could hide a rescheduling
+ *               verdict, so either degrades the source — pending stays a
+ *               stated floor, never a complete count passed off as fact.
+ *               An absent store is 'missing' (no session was ever
+ *               created); an untrustworthy one 'unavailable'. Act:
+ *               `phm sessions resume`, `phm sessions show`.
  *   org-outbox  org.membership bus events the org plane still owes the bus —
  *               `<runsDir>/org/agents.json` ledger entries with
  *               `busDelivered:false`, the exact set `previewOrgOutbox`
@@ -931,8 +959,9 @@
  *               reports 'unavailable' with a null pending, never an empty
  *               verdict passed off as fact; VERIFIED with both stores
  *               absent is 'missing' (verified-empty). Act:
- *               `phm fleet claim-drift`, `phm agents bus show`,
- *               `phm agents bus claim list --key`.
+ *               `phm fleet claim-drift --resolve` — the write path that
+ *               heals each reported row and re-reads the verdict —
+ *               `phm agents bus show`, `phm agents bus claim list --key`.
  *   send-gate   the outbound send gate every local bus write, claim and
  *               send passes through — the kill-switch sentinel and the
  *               comms soft-pause flag `localWriteGate`/`localBusHold`
@@ -2024,6 +2053,7 @@ import { readFleetCoordinationPending, readFleetBoard, type FleetCoordinationPen
 import { CLAIM_NOTICE_VIEW_ROWS, readClaimNoticeView, type ClaimNoticeView } from '../fleet/claim-notice-view.js';
 import { readClaimStoreDrift, type ClaimDriftRow, type ClaimStoreDrift } from '../fleet/claim-store-drift.js';
 import { listSessionHandoffs, type SessionHandoffList } from '../agents/session-handoff.js';
+import { inspectAgentSessions, type SessionInspection } from '../agents/session.js';
 import { handoffPressure } from '../agents/session-handoff-schema.js';
 import { ashlrHome } from '../cloud/store.js';
 import { listWorkBoard, WORK_BOARD_MAX_LIMIT, type WorkBoardResult } from './work-board.js';
@@ -2116,7 +2146,7 @@ const STORE_CAPACITY_WARN_SHARE = 0.8;
 export const UNIFIED_INBOX_SOURCES = [
   'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'teammate-responder', 'imessage-patches', 'owner-thread',
   'owner-delivery', 'owner-reply', 'owner-mirror', 'owner-pair', 'owner-chat', 'channel-mirror', 'inbox-acks', 'drafts', 'comms-mail', 'comms-agent', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
-  'peer-dispatch', 'peer-inbox', 'session-handoff', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
+  'peer-dispatch', 'peer-inbox', 'session-handoff', 'agent-sessions', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'slack-replies', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'devin-consumption', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'queue-defects',
   'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
@@ -2152,7 +2182,7 @@ export const UNIFIED_INBOX_KINDS = [
   'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'teammate-reply', 'teammate-work', 'patch-transfer-failed', 'owner-message',
   'owner-reply-undelivered', 'owner-reply-unconfirmed', 'owner-mirror-pending', 'owner-pair-waiting', 'owner-chat-pending', 'channel-mirror-pending', 'inbox-ack', 'draft-approval', 'comms-mail', 'comms-approvals', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'bus-notice', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
-  'agent-thread', 'wake-hint', 'seat-handoff', 'seat-notice', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'org-membership', 'subagent-plan', 'gmail-over-target',
+  'agent-thread', 'wake-hint', 'seat-handoff', 'seat-notice', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'agent-session-rescheduling', 'org-membership', 'subagent-plan', 'gmail-over-target',
   'linkedin-message', 'comms-request', 'comms-request-undelivered', 'email-inbound', 'email-stuck', 'team-approval',
   'inbox-proposal', 'slack-request', 'slack-send-unconfirmed', 'slack-reply-unanswered', 'slack-reply-uncertain', 'leader-message-undelivered',
   'leader-request', 'leader-request-incomplete', 'leader-reply-unconfirmed', 'leader-digest-unconfirmed',
@@ -2216,7 +2246,8 @@ export interface UnifiedInboxItem extends AttentionItem {
    * job-control request's own job id, a dispatch-stuck row's own job id,
    * an orchestration receipt's own job id, a cos-delivery claim's own job id, a fleet-held job row's own job
    * id (its idle-lane rows name a lane,
-   * never a job), a node-pool row's own drive.nodes job id, or a leader-office assignment's `rq`.
+   * never a job), a node-pool row's own drive.nodes job id, an agent
+   * session's last-turn queue job id, or a leader-office assignment's `rq`.
    * Absent when the item names no job — unknown stays out of a
    * `--job` match rather than being guessed in.
    */
@@ -2284,8 +2315,8 @@ export interface UnifiedInboxFilter {
    * rule every `--job` bus read shares, joined with the feed-id, board
    * `itemId`, conversation-thread, teammate-task, seat handoff
    * (node-job refs plus the feed jobs each bus-claim ref's key provably
-   * blocks), peer-dispatch `jobId` and session-handoff journal
-   * citations each source already records in `jobIds`. */
+   * blocks), peer-dispatch `jobId`, session-handoff journal and
+   * agent-session turn citations each source already records in `jobIds`. */
   job?: string;
   /** Keep only items whose recorded `since` (ISO appearance time) parses to
    * at or after this epoch-ms cutoff — the same inclusive `>=` match every
@@ -2895,6 +2926,14 @@ export interface UnifiedInboxOptions {
   readSubagents?: (options: { dir?: string }) => SubagentStoreRead;
   /** Directory override for the default subagent-store read; default `~/.ashlr/subagents`, the path `phm subagent` resolves under the real home. */
   subagentStoreDir?: string;
+  /** Agent-session census seam; default reads `inspectAgentSessions` — the
+   * same fresh queue-observed fold `phm sessions list` applies, minus the
+   * log writes — under `agentSessionsDir`. */
+  readAgentSessions?: (options: { dir?: string }) => Promise<SessionInspection>;
+  /** Directory override for the default agent-session read; default
+   * `<ASHLR_HOME>/agent-sessions`, the path `phm sessions` resolves under
+   * the real home. */
+  agentSessionsDir?: string;
   readRequests?: typeof readCommsRequests;
   /** Test seam: the request TTL `expiresAt` uses; default resolves cfg.comms.requestTtlHours like dispatch. */
   requestTtlMs?: number;
@@ -6311,6 +6350,58 @@ function subagentItems(read: NonNullable<UnifiedInboxOptions['readSubagents']>,
   return { report: { state: degraded ? 'degraded' : 'healthy', pending: items.length }, items };
 }
 
+/**
+ * Resumable agent sessions whose latest turn is BLOCKED — `rescheduling`,
+ * the one `agent-session.v1` status that is pending work. The read is
+ * `inspectAgentSessions`: each log folds against its queue's CURRENT state
+ * in memory — the same observation `syncLocked` performs minus the appends
+ * and locks — so a turn an external `phm queue replay` already adopted, or
+ * one whose job has since ended, never lists as pending; `running` turns
+ * are in flight and `idle`/`terminated` sessions owe nothing. One warn,
+ * non-blocking item per rescheduling session — retrying blocked work is
+ * agent work, never Mason-blocking — with `since` the log's last recorded
+ * time, `expiresAt` null (a blocked turn waits for `phm sessions resume`,
+ * never a guessed deadline), the last turn's queue job id as the `--job`
+ * citation and acts `phm sessions resume <id>` / `phm sessions show <id>`.
+ * A session whose queue cannot be read keeps its last observed status and
+ * the detail says so; session logs that fail to parse land in the read's
+ * `errors` and any `queueError` could hide a rescheduling verdict, so
+ * either degrades the source — pending stays a stated floor, never a
+ * complete count passed off as fact. An absent store is 'missing' (no
+ * session was ever created); an untrustworthy one 'unavailable'.
+ */
+async function agentSessionItems(read: NonNullable<UnifiedInboxOptions['readAgentSessions']>,
+  options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  let result: SessionInspection;
+  try { result = await read({ dir: options.agentSessionsDir }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  const items = result.sessions
+    .filter(session => session.status === 'rescheduling')
+    .map((session): Omit<UnifiedInboxItem, 'priority'> => {
+      const last = session.turns.at(-1);
+      return {
+        id: `agent-sessions:${session.id}`,
+        source: 'agent-sessions',
+        kind: 'agent-session-rescheduling',
+        severity: 'warn',
+        blocking: false,
+        title: oneLine(`Agent session ${session.id}: rescheduling`, TITLE_MAX),
+        detail: oneLine(`${session.agent.id} v${session.agent.version} · env ${session.environmentId}` +
+          `${last ? ` · turn ${last.turn} job ${last.jobId} ${last.queueStatus}` : ''}` +
+          `${session.queueError === undefined ? '' : ' · queue unreadable — last observed state'}` +
+          `${session.skippedLines === 0 ? '' : ` · ${session.skippedLines} skipped log lines`}`, DETAIL_MAX) || null,
+        since: session.updatedAt,
+        expiresAt: null,
+        ...jobIdsField(last === undefined ? [] : [last.jobId]),
+        act: [`phm sessions resume ${session.id}`, `phm sessions show ${session.id}`],
+      };
+    });
+  const degraded = result.errors.length > 0 || result.sessions.some(session => session.queueError !== undefined);
+  return { report: { state: degraded ? 'degraded' : 'healthy', pending: items.length }, items };
+}
+
 function gmailItems(read: typeof readGmailArchivePlanLatest, runsDir: string | undefined): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
   const dir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
   let latest: ReturnType<typeof readGmailArchivePlanLatest> = null;
@@ -7278,11 +7369,10 @@ function coordinationItems(read: NonNullable<UnifiedInboxOptions['readFleetCoord
 /**
  * The claim-store drift verdict's (`fleet.claim-drift.v1`) disagreeing rows —
  * the one claim-correctness surface no other source reads: `agents bus
- * status` reports only the verdict's counts, `phm fleet claim-drift` is a
- * verb an agent must already know to run, and the bus/mailbox/board sources
- * each consult ONE of the two claim stores, so a live lease the other store
- * never recorded — or a pair whose owners disagree — is invisible to every
- * pending view until the lease lapses. `mutateBusWorkClaim` writes the bus
+ * status` reports only the verdict's counts and the bus/mailbox/board
+ * sources each consult ONE of the two claim stores, so a live lease the
+ * other store never recorded — or a pair whose owners disagree — is
+ * invisible to every pending view until the lease lapses. `mutateBusWorkClaim` writes the bus
  * claims table and the coordination table one after the other, so a crash
  * or settle failure between the writes leaves them disagreeing: a bus-only
  * row is a lease the coordination overlap check cannot see (a second
@@ -7297,10 +7387,14 @@ function coordinationItems(read: NonNullable<UnifiedInboxOptions['readFleetCoord
  * before the lease expires, never Mason-blocking — `since` the claim
  * coordinate's recorded receipt time (null when a coord row's sourceId
  * tail cannot be parsed — unknown stays unknown) and `expiresAt` the
- * lease deadline that ends the disagreement. Items name the envelope id,
- * owner labels, cursor and stamps only — claim keys beyond `queue:<id>`
- * and fencing material never leave the read, and no job citation is
- * provable from a drift row, so `--job` never matches.
+ * lease deadline that ends the disagreement. The first act is
+ * `phm fleet claim-drift --resolve` — the write path that heals each
+ * reported row through the same owner-authorized store primitives and
+ * re-reads the verdict — while the remaining acts keep the evidence reads
+ * (`agents bus show`, `agents bus claim list`). Items name the envelope
+ * id, owner labels, cursor and stamps only — claim keys beyond
+ * `queue:<id>` and fencing material never leave the read, and no job
+ * citation is provable from a drift row, so `--job` never matches.
  */
 function claimDriftItems(read: NonNullable<UnifiedInboxOptions['readClaimDrift']>,
   options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
@@ -7327,7 +7421,7 @@ function claimDriftItems(read: NonNullable<UnifiedInboxOptions['readClaimDrift']
       detail: oneLine(`bus claims table holds a live lease coordination does not · owner ${row.owner} · cursor ${row.cursor} · lease until ${row.leaseUntil}`, DETAIL_MAX) || null,
       since: sinceOf(row),
       expiresAt: row.leaseUntil,
-      act: ['phm fleet claim-drift --json', `phm agents bus show ${row.id}`],
+      act: ['phm fleet claim-drift --resolve', `phm agents bus show ${row.id}`],
     });
   }
   for (const row of drift.coordOnly) {
@@ -7344,7 +7438,7 @@ function claimDriftItems(read: NonNullable<UnifiedInboxOptions['readClaimDrift']
       detail: oneLine(`coordination table holds a live queue:${row.id} lease the bus claims table does not · owner ${row.owner} · lease until ${row.leaseUntil}`, DETAIL_MAX) || null,
       since: sinceOf(row),
       expiresAt: row.leaseUntil,
-      act: ['phm fleet claim-drift --json', `phm agents bus claim list --key queue:${row.id}`],
+      act: ['phm fleet claim-drift --resolve', `phm agents bus claim list --key queue:${row.id}`],
     });
   }
   for (const row of drift.ownerMismatch) {
@@ -7361,7 +7455,7 @@ function claimDriftItems(read: NonNullable<UnifiedInboxOptions['readClaimDrift']
       detail: oneLine(`bus owner ${row.busOwner ?? row.owner} vs coordination owner ${row.coordOwner ?? 'unknown'} · lease until ${row.leaseUntil}`, DETAIL_MAX) || null,
       since: sinceOf(row),
       expiresAt: row.leaseUntil,
-      act: ['phm fleet claim-drift --json', `phm agents bus show ${row.id}`, `phm agents bus claim list --key queue:${row.id}`],
+      act: ['phm fleet claim-drift --resolve', `phm agents bus show ${row.id}`, `phm agents bus claim list --key queue:${row.id}`],
     });
   }
   // VERIFIED with both claim stores absent is a verified-empty pair — the
@@ -10665,6 +10759,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     o.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs'), { state: 'open' })), options);
   const orgOutbox = orgOutboxItems(options.readOrgOutbox ?? readOrgPlaneOutbox, options);
   const subagents = subagentItems(options.readSubagents ?? readSubagentStoreSource, options);
+  const agentSessions = await agentSessionItems(options.readAgentSessions ?? inspectAgentSessions, options);
   const gmail = gmailItems(options.readGmailPlans ?? readGmailArchivePlanLatest, options.runsDir);
   const linkedin = linkedInItems(options.readLinkedIn ?? readLinkedInDrop, options.runsDir, now);
   const requests = requestItems(options.readRequests ?? readCommsRequests, now, options.requestTtlMs);
@@ -10744,6 +10839,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'peer-dispatch': peerDispatch.report,
     'peer-inbox': peerInbox.report,
     'session-handoff': sessionHandoffs.report,
+    'agent-sessions': agentSessions.report,
     'org-outbox': orgOutbox.report,
     subagents: subagents.report,
     gmail: gmail.report,
@@ -10792,7 +10888,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'leader-office': leaderOffice.report,
     'store-capacity': storeCapacity.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...slackReplies.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items, ...storeCapacity.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...agentSessions.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...slackReplies.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items, ...storeCapacity.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };

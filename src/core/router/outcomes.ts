@@ -4602,6 +4602,122 @@ function latestCrossReview(
 }
 
 /**
+ * The cross-review ledger's merge-action vocabulary — a local copy of
+ * MergeAction (src/core/fleet/cross-review.ts), kept dependency-free
+ * the same way CROSS_REVIEW_SCHEMA is.
+ */
+const CROSS_REVIEW_DECISION_ACTIONS: ReadonlySet<string> = new Set([
+  'enable-auto-merge', 'escalate', 'reject', 're-review', 'hold',
+]);
+
+/**
+ * A bounded decision-code label: the producer's lowercase-hyphen
+ * vocabulary plus the `review:`/`semantic:` prefixed reason codes a
+ * verdict-driven decision carries. Anything outside the shape is
+ * off-contract and skips the row, never recorded raw.
+ */
+const CROSS_REVIEW_DECISION_CODE = /^[a-z][a-z0-9:_-]{0,63}$/;
+/** Defensive cap on a decision row's recorded reason-code list. */
+const CROSS_REVIEW_DECISION_MAX_CODES = 64;
+
+/**
+ * The per-PR cross-model merge-decision evidence a consumer's decision
+ * join could carry — the latest recorded `kind:'decision'` row for the
+ * PR, reduced to the fields the join reads: the merge `action` in the
+ * producer's closed vocabulary, its bounded `codes` reason list in
+ * producer order, and the row's `at` timestamp — the staleness signal
+ * a consumer judges since the evidence carries no current-head field
+ * to compare `currentHeadSha` against. `at` is null when the row's
+ * `at` was not a parseable timestamp.
+ */
+export interface CrossReviewDecisionEvidence {
+  action: string;
+  codes: string[];
+  at: string | null;
+}
+
+interface CrossReviewDecisionReceipt {
+  evidence: CrossReviewDecisionEvidence;
+  timestamp: number;
+  signature: string;
+}
+
+function crossReviewDecisionReceipts(text: string): Map<string, CrossReviewDecisionReceipt[]> {
+  const byPr = new Map<string, CrossReviewDecisionReceipt[]>();
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    const row = parseJsonObjectLine(line);
+    if (row === null) continue;
+    if (row['schemaVersion'] !== CROSS_REVIEW_SCHEMA || row['kind'] !== 'decision') continue;
+    const repo = row['repo'];
+    const pr = row['pr'];
+    const action = row['action'];
+    const codes = row['codes'];
+    if (typeof repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo) ||
+        typeof pr !== 'number' || !Number.isSafeInteger(pr) || pr < 1 ||
+        typeof action !== 'string' || !CROSS_REVIEW_DECISION_ACTIONS.has(action) ||
+        !Array.isArray(codes) || codes.length > CROSS_REVIEW_DECISION_MAX_CODES ||
+        !codes.every((c) => typeof c === 'string' && CROSS_REVIEW_DECISION_CODE.test(c))) continue;
+    const at = typeof row['at'] === 'string' ? row['at'] : null;
+    const parsedAt = at === null ? NaN : Date.parse(at);
+    const timestamp = Number.isFinite(parsedAt) ? parsedAt : -Infinity;
+    const evidence: CrossReviewDecisionEvidence = {
+      action,
+      codes: codes as string[],
+      at: timestamp === -Infinity ? null : at,
+    };
+    const key = `${repo.toLowerCase()}#${pr}`;
+    const receipts = byPr.get(key) ?? [];
+    receipts.push({ evidence, timestamp, signature: `${action}\n${(codes as string[]).join('\n')}` });
+    byPr.set(key, receipts);
+  }
+  return byPr;
+}
+
+function latestCrossReviewDecision(
+  receipts: readonly CrossReviewDecisionReceipt[],
+): CrossReviewDecisionEvidence | undefined {
+  let latest: CrossReviewDecisionReceipt | undefined;
+  let conflicting = false;
+  for (const receipt of receipts) {
+    const { timestamp, signature } = receipt;
+    if (latest === undefined || timestamp > latest.timestamp || timestamp === -Infinity && latest.timestamp === -Infinity) {
+      latest = receipt;
+      conflicting = false;
+    } else if (timestamp === latest.timestamp) {
+      conflicting ||= signature !== latest.signature;
+    }
+  }
+  return conflicting ? undefined : latest?.evidence;
+}
+
+/**
+ * Folds cross-review.jsonl text into per-PR merge-decision evidence
+ * keyed `owner/repo#n` (lowercase repo — the same prKey shape
+ * pullRequestKey, foldMergeEvents and foldCrossReviews produce, so a
+ * consumer joins both halves of one audit journal without a second
+ * canonicalization). Only `kind:'decision'` rows under the producer's
+ * schema version count — `kind:'review'` rows are verdict evidence,
+ * never merge actions, and foreign or version-mismatched rows are
+ * skipped. A row counts only with a bounded `owner/repo` repo label, a
+ * safe-integer `pr` >= 1, an in-vocabulary `action` and an in-shape
+ * `codes` list; anything else is skipped. The latest recorded
+ * timestamp wins; conflicting action/code receipts at that time
+ * withhold the PR's evidence. With only undated receipts, the last
+ * appended decision stands with a null timestamp. Rows for PRs no jobs
+ * outcome claims unambiguously join nothing — the map itself never
+ * creates outcomes.
+ */
+export function foldCrossReviewDecisions(text: string): Map<string, CrossReviewDecisionEvidence> {
+  const decisions = new Map<string, CrossReviewDecisionEvidence>();
+  for (const [key, receipts] of crossReviewDecisionReceipts(text)) {
+    const decision = latestCrossReviewDecision(receipts);
+    if (decision !== undefined) decisions.set(key, decision);
+  }
+  return decisions;
+}
+
+/**
  * One PR's newest recorded Devin review-gate observation — the
  * review-signals.jsonl `v:1` row shape reduced to the fields the outcome
  * join carries. `state` is the journaled gate vocabulary, `findings` the

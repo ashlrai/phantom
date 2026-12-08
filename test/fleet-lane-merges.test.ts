@@ -140,6 +140,52 @@ describe('cmdFleetLaneMerges', () => {
     ]);
   });
 
+  it('reads the canonical ledger dialect: arm lane, phase/result/conclusion, closedAt, html_url', async () => {
+    // Sibling readers (lane-yield, visit-sync, agent-activity, throughput,
+    // router outcomes) accept lane|pool|arm, the phase|result|conclusion
+    // spellings and closedAt/html_url fields; lane-merges must see the same
+    // rows or the per-lane rollup disagrees with lanes yield on one ledger.
+    const jobs = [
+      row({ event: 'launch', job: 'RQ-A', arm: 'devin', ts: at('10:00') }),
+      row({ job: 'RQ-A', phase: 'MERGED', html_url: 'https://github.com/ashlrai/phantom/pull/5', closedAt: at('11:00') }),
+      row({ event: 'launch', job: 'RQ-B', lane: 'codex-personal', ts: at('10:05') }),
+      row({ job: 'RQ-B', result: 'merged', pr_url: 'https://github.com/ashlrai/phantom/pull/6', closedAt: at('11:05') }),
+      row({ event: 'launch', job: 'RQ-C', pool: 'gemini', ts: at('10:10') }),
+      row({ job: 'RQ-C', conclusion: 'merged', url: 'https://github.com/ashlrai/phantom/pull/7', closedAt: at('11:10') }),
+    ].join('\n');
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdFleetLaneMerges(['--json'], deps(jobs))).toBe(0);
+    const report = JSON.parse(String(output.mock.calls[0]![0]));
+    expect(report.lanes).toEqual([
+      { lane: 'codex-personal', launches: 1, prs: 1, prUrls: ['ashlrai/phantom#6'], merges: 1, limit: null },
+      { lane: 'devin', launches: 1, prs: 1, prUrls: ['ashlrai/phantom#5'], merges: 1, limit: null },
+      { lane: 'gemini', launches: 1, prs: 1, prUrls: ['ashlrai/phantom#7'], merges: 1, limit: null },
+    ]);
+  });
+
+  it('skips batch-session and node-pool machinery rows but counts batch members', async () => {
+    // RQ-BATCH-* session ids and fleet.session-pool/phm-node-runner rows are
+    // dispatch machinery, not lane jobs: every sibling ledger reader skips
+    // them. Batch members keep their own job ids and lanes, so they count.
+    const jobs = [
+      row({ event: 'launch', job: 'RQ-BATCH-ABC123', lane: 'claude', batch_size: 2, ts: at('10:00') }),
+      row({ event: 'finish', job: 'RQ-BATCH-ABC123', lane: 'claude', outcome: 'completed', ts: at('10:30') }),
+      row({ schema: 'fleet.session-pool.v1', event: 'launch', job: 'SES-1', jobId: 'ready:X:1', lane: 'devin', ts: at('10:05') }),
+      row({ schema: 'phm-node-runner.v1', event: 'finish', job: 'ready:Y:2:tok', jobId: 'ready:Y:2', outcome: 'succeeded', ts: at('10:06') }),
+      row({ job: 'MEMBER-A', batch: 'RQ-BATCH-ABC123', lane: 'claude', event: 'publish', url: 'https://github.com/ashlrai/phantom/pull/8', ts: at('10:20') }),
+      row({ job: 'MEMBER-A', batch: 'RQ-BATCH-ABC123', lane: 'claude', outcome: 'merged', ts: at('11:00') }),
+      row({ job: 'MEMBER-B', batch: 'RQ-BATCH-ABC123', lane: 'claude', event: 'launch', ts: at('10:25') }),
+    ].join('\n');
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdFleetLaneMerges(['--json'], deps(jobs))).toBe(0);
+    const report = JSON.parse(String(output.mock.calls[0]![0]));
+    // The batch session's own launch/finish and the pool rows contribute
+    // nothing; MEMBER-B's launch and MEMBER-A's merge are the only lane work.
+    expect(report.lanes).toEqual([
+      { lane: 'claude', launches: 1, prs: 1, prUrls: ['ashlrai/phantom#8'], merges: 1, limit: null },
+    ]);
+  });
+
   it('counts malformed lines and marks the source degraded', async () => {
     const jobs = [
       row({ event: 'launch', job: 'RQ-A', lane: 'devin', ts: at('10:00') }),

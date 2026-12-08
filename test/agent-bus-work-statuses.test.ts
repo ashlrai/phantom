@@ -73,6 +73,25 @@ describe('listBusWorkStatuses', () => {
     expect(listBusWorkStatuses({ root, now: NOW, since: -1 })).toMatchObject({ status: 'invalid' });
   });
 
+  it('filters by provider under the same PROVIDERS enum work feed --provider validates', () => {
+    const root = tempDir('bus-statuses-');
+    status(root, 'RQ-A', { provider: 'devin', updatedAt: NOW - 30_000 });
+    status(root, 'RQ-B', { provider: 'claude', updatedAt: NOW - 20_000 });
+    status(root, 'RQ-C', { provider: 'devin', status: 'done', updatedAt: NOW });
+    const devin = listBusWorkStatuses({ root, now: NOW, provider: 'devin' });
+    expect(devin).toMatchObject({ status: 'ok' });
+    if (devin.status !== 'ok') throw new Error('expected ok');
+    expect(devin.statuses.map(row => row.jobId)).toEqual(['RQ-C', 'RQ-A']);
+    expect(listBusWorkStatuses({ root, now: NOW, provider: 'claude' }))
+      .toMatchObject({ status: 'ok', statuses: [{ jobId: 'RQ-B', provider: 'claude' }] });
+    // Provider composes with the other filters like every bus read's flags do.
+    expect(listBusWorkStatuses({ root, now: NOW, provider: 'devin', status: 'running' }))
+      .toMatchObject({ status: 'ok', statuses: [{ jobId: 'RQ-A' }] });
+    // A provider outside the closed PROVIDERS enum is invalid, never an empty page.
+    expect(listBusWorkStatuses({ root, now: NOW, provider: 'bogus' })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkStatuses({ root, now: NOW, provider: 'Devin' })).toMatchObject({ status: 'invalid' });
+  });
+
   it('filters by owner through the identity registry and excludes one holder', () => {
     const root = tempDir('bus-statuses-');
     expect(registerAgentIdentity({ handle: 'atlas', aliases: ['lane-atlas'] }, { root }).status).toBe('created');
@@ -198,6 +217,18 @@ describe('agents bus work statuses', () => {
     expect(human.code).toBe(0);
     expect(human.text).toContain('RQ-CLI status=running owner=dot-main provider=devin repo=ashlrai/phantom');
     expect(human.text).toContain('statuses=1 source=available');
+  });
+
+  it('filters by --provider and refuses values outside the PROVIDERS enum', async () => {
+    status(root, 'RQ-DEVIN', { provider: 'devin', updatedAt: NOW - 10_000 });
+    status(root, 'RQ-CLAUDE', { provider: 'claude', updatedAt: NOW });
+    const listed = await cli(['work', 'statuses', '--provider', 'claude']);
+    expect(listed.code).toBe(0);
+    expect(listed.json).toMatchObject({ status: 'ok',
+      statuses: [{ jobId: 'RQ-CLAUDE', provider: 'claude' }] });
+    expect(listed.json.statuses).toHaveLength(1);
+    expect((await cli(['work', 'statuses', '--provider', 'bogus']))).toMatchObject({ code: 2 });
+    expect((await cli(['work', 'statuses', '--provider', 'Devin']))).toMatchObject({ code: 2 });
   });
 
   it('frames the list as untrusted data and reports usage errors', async () => {

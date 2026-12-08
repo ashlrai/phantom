@@ -34,7 +34,7 @@ import './helpers/local-memory.js';
  * Conventions mirror m155 (baseConfig/withFoundry/makeItem/_seq).
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -459,7 +459,7 @@ describe('M202/A5 — shouldEscalate: tier progression correctness', () => {
 // Dynamic import after beforeEach reset (mirrors m171 pattern).
 let foldBrowserVerify: typeof import('../src/core/run/orchestrator.js')['foldBrowserVerify'];
 
-beforeEach(async () => {
+beforeAll(async () => {
   vi.resetModules();
   const mod = await import('../src/core/run/orchestrator.js');
   foldBrowserVerify = mod.foldBrowserVerify;

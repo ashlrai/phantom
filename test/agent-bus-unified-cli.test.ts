@@ -1885,6 +1885,46 @@ describe('phm agents bus (unified)', () => {
     expect(await run(['claim', 'list', '--frame', 'gemini'])).toMatchObject({ code: 2 });
   });
 
+  it('filters the work feed to diverged result reports with --diverged', async () => {
+    const at = 1_800_000_000_000;
+    const post = (id: string, jobId: string, when: number) => appendBusInbox({ id, from: 'agent:atlas', to: 'leaders',
+      priority: 'P2', ttl: 120_000,
+      body: { kind: 'work.post', jobId, title: `Work ${jobId}`, repo: 'o/n',
+        claimKeys: ['repo:o/n'], provider: 'devin' } }, { root, now: () => when });
+    const receipt = (id: string, jobId: string, body: Record<string, unknown>, when: number, from = 'agent:worker') =>
+      appendBusInbox({ id, from, to: 'leaders', priority: 'P2', ttl: 120_000,
+        body: { kind: 'work.result', jobId, ...body } }, { root, now: () => when });
+    // RQ-DIV: a complete report lands after the post with no status move —
+    // reported done but never reconciled. RQ-REF: the report lands first and
+    // the announcer's running status postdates it — reconciled, not diverged.
+    // RQ-PLAIN: announced with no result at all.
+    post('p-div', 'RQ-DIV', at);
+    post('p-ref', 'RQ-REF', at);
+    receipt('r-ref', 'RQ-REF', { claimKey: 'queue:RQ-REF',
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', outcome: 'complete' }, at + 5);
+    appendBusInbox({ id: 's-ref', from: 'agent:atlas', to: 'leaders', priority: 'P2', ttl: 120_000,
+      body: { kind: 'work.status', jobId: 'RQ-REF', status: 'running' } }, { root, now: () => at + 10 });
+    receipt('r-div', 'RQ-DIV', { claimKey: 'queue:RQ-DIV',
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', outcome: 'complete' }, at + 20);
+    post('p-plain', 'RQ-PLAIN', at);
+
+    const feed = await run(['work', 'feed']);
+    expect(feed.json).toMatchObject({ status: 'ok' });
+    expect(feed.json.jobs.map((job: { id: string }) => job.id).sort()).toEqual(['RQ-DIV', 'RQ-PLAIN', 'RQ-REF']);
+    const diverged = await run(['work', 'feed', '--diverged']);
+    expect(diverged.code).toBe(0);
+    expect(diverged.json).toMatchObject({ status: 'ok' });
+    expect(diverged.json.jobs.map((job: { id: string }) => job.id)).toEqual(['RQ-DIV']);
+    // The verdict needs no claims join — the page carries no claims block.
+    expect(diverged.json.claims).toBeUndefined();
+    // It composes with the other filters; an honest empty page means nothing diverges.
+    expect((await run(['work', 'feed', '--diverged', '--result', 'failed'])).json.jobs).toEqual([]);
+    expect((await run(['work', 'feed', '--diverged', '--job', 'RQ-PLAIN'])).json.jobs).toEqual([]);
+    expect(await run(['work', 'feed', '--diverged', 'true'])).toMatchObject({ code: 2 });
+  });
+
   it('filters claim list to the live claims blocking one feed job', async () => {
     expect((await run(['id', 'register', 'atlas', '--cli', 'claude'])).json).toMatchObject({ status: 'created' });
     expect((await run(['work', 'post', '--from', 'atlas', '--job', 'RQ-SCOPED', '--title', 'Scoped work',
@@ -2476,6 +2516,58 @@ describe('phm agents bus (unified)', () => {
       .toMatchObject({ code: 0, json: { status: 'empty', candidates: 0, held: 0 } });
     expect(await run(['work', 'claim-next', 'agent:atlas', '--lease-ms', '60000',
       '--with', 'bad peer'])).toMatchObject({ code: 2 });
+  });
+
+  it('claims only diverged jobs on work claim-next --diverged', async () => {
+    expect((await run(['id', 'register', 'atlas', '--cli', 'claude'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['work', 'post', '--from', 'atlas', '--job', 'RQ-CDIV', '--title', 'Diverged job',
+      '--repo', 'ashlrai/phantom', '--claim', 'queue:RQ-CDIV', '--to', 'agent:atlas', '--id', 'cd-post'])).json)
+      .toMatchObject({ status: 'posted' });
+    expect((await run(['work', 'post', '--from', 'atlas', '--job', 'RQ-CPLAIN', '--title', 'Plain job',
+      '--repo', 'ashlrai/phantom', '--claim', 'queue:RQ-CPLAIN', '--to', 'agent:atlas', '--id', 'cp-post'])).json)
+      .toMatchObject({ status: 'posted' });
+    // A complete work.result newer than the announcement diverges the job
+    // while it still reads open — the same verdict work feed --diverged
+    // and claim list --diverged report; the plain job carries no result.
+    expect(appendBusInbox({ id: 'cd-result', from: 'agent:worker', to: 'agent:atlas', priority: 'P2',
+      ttl: 120_000, body: { kind: 'work.result', jobId: 'RQ-CDIV', claimKey: 'queue:RQ-CDIV',
+        queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', outcome: 'complete' } },
+      { root, now: () => Date.now() + 3_600_000 }).status).toBe('posted');
+
+    const env = { PHM_AGENT_ID: 'atlas' };
+    // --diverged keeps only the reported-but-unreconciled job claimable.
+    const diverged = await run(['work', 'claim-next', 'agent:atlas', '--lease-ms', '600000',
+      '--owner', 'worker-1', '--diverged'], env);
+    expect(diverged.code).toBe(0);
+    expect(diverged.json).toMatchObject({ status: 'acquired', job: { id: 'RQ-CDIV' },
+      claim: { claimKey: 'queue:RQ-CDIV', owner: 'worker-1' } });
+
+    // The flag composes with the other feed dims: the plain job is open and
+    // addressed but not diverged, so the filtered scan is an honest empty.
+    expect(await run(['work', 'claim-next', 'agent:atlas', '--lease-ms', '60000',
+      '--diverged', '--job', 'RQ-CPLAIN'], env))
+      .toMatchObject({ code: 0, json: { status: 'empty', candidates: 0, held: 0 } });
+
+    // Without the flag the walk sees both open jobs: RQ-CDIV's only key is
+    // held so it counts held, and the plain job claims next.
+    const plain = await run(['work', 'claim-next', 'agent:atlas', '--lease-ms', '600000',
+      '--owner', 'worker-2'], env);
+    expect(plain.code).toBe(0);
+    expect(plain.json).toMatchObject({ status: 'acquired', job: { id: 'RQ-CPLAIN' },
+      claim: { claimKey: 'queue:RQ-CPLAIN', owner: 'worker-2' } });
+
+    // The diverged job stays diverged — still open with its result newer
+    // than the last status move — so the filtered well now reads its one
+    // held candidate honestly.
+    const drained = await run(['work', 'claim-next', 'agent:atlas', '--lease-ms', '60000',
+      '--diverged'], env);
+    expect(drained.code).toBe(0);
+    expect(drained.json).toMatchObject({ status: 'empty', candidates: 1, held: 1 });
+
+    // --diverged is a boolean flag: a stray value is a usage error.
+    expect(await run(['work', 'claim-next', 'agent:atlas', '--lease-ms', '60000',
+      '--diverged', 'true'], env)).toMatchObject({ code: 2 });
   });
 
   it('claims the next pending work envelope addressed to an agent', async () => {

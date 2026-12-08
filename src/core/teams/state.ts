@@ -7,7 +7,7 @@ import {
   parseAccessRequestAction, stringList, validId,
   type AccessRequestAction, type ClaimTarget, type ConsequentialAction, type TeamActor, type TeamEvent, type TeamRole,
 } from './protocol.js';
-import { appendUnlocked, readEvents, withTeamLock } from './store.js';
+import { appendUnlocked, findTeamClaimEvent, readEvents, withTeamLock } from './store.js';
 import { acquireCoordination, releaseCoordinationBySource, teamClaimKey, teamTargetsOverlap } from '../agents/claim-store.js';
 
 export const PRESENCE_WINDOW_MS = 5 * 60_000;
@@ -196,6 +196,42 @@ export function releaseClaim(team: string, actor: TeamActor, claimId: string) {
     if (released.status === 'stale') throw new Error('Claim lease is no longer held.');
     appendUnlocked(team, actor, 'claim.released', { claimId });
     return { released: claimId };
+  });
+}
+
+export type TeamClaimRelease =
+  | { status: 'released'; team: string }
+  | { status: 'settled'; team: string }
+  | { status: 'missing' }
+  | { status: 'stale' }
+  | { status: 'unavailable' | 'invalid' };
+
+/** Release a team claim addressed by its `claim.acquired` event id — the
+ * value a coordination `origin:'team'` row carries as `sourceId` — for
+ * callers (seat handoff apply) that hold the coordination view but not the
+ * team name. Mirrors `releaseClaim` under the discovered team's lock — fold
+ * holder check, coordination settle, then `claim.released` appended with
+ * the original actor — while tolerating the already-gone cases `releaseClaim`
+ * refuses: a claim the fold already dropped or a coordination row already
+ * settled still answers 'settled' once the surviving half is cleaned, and
+ * 'missing' means no team log holds the event, so the caller's
+ * coordination-only release is the whole story. `owner` is the expected
+ * holder on both stores; a disagreement answers 'stale', never a release. */
+export function releaseClaimByEventId(input: {
+  eventId: string; owner: string; root?: string; now?: number;
+}): TeamClaimRelease {
+  const found = findTeamClaimEvent(input.eventId);
+  if (!found) return { status: 'missing' };
+  return withTeamLock(found.team, () => {
+    const held = teamState(found.team).claims.find((c) => c.id === input.eventId);
+    if (held && held.holder !== input.owner) return { status: 'stale' };
+    const released = releaseCoordinationBySource({
+      root: input.root, origin: 'team', sourceId: input.eventId, owner: input.owner, now: input.now,
+    });
+    if (released.status === 'stale') return { status: 'stale' };
+    if (released.status === 'unavailable' || released.status === 'invalid') return { status: released.status };
+    if (held) appendUnlocked(found.team, found.event.actor, 'claim.released', { claimId: input.eventId });
+    return { status: released.status === 'released' ? 'released' : 'settled', team: found.team };
   });
 }
 

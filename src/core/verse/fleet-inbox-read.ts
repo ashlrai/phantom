@@ -2,7 +2,7 @@ import { scrubSecrets } from '../util/scrub.js';
 
 export const VERSE_FLEET_RUNS_INBOX_READ_LIMIT_MAX = 200;
 // Same needle bound the unified comms inbox applies to --contains.
-const INBOX_READ_CONTAINS_MAX = 512;
+export const INBOX_READ_CONTAINS_MAX = 512;
 
 // Validate the calendar fields before Date.parse, which otherwise normalizes invalid dates.
 type Instant = { seconds: number; fraction: string };

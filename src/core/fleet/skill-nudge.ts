@@ -112,11 +112,18 @@ export function nudgeSkillsFromJobs(jobs: readonly SkillNudgeJob[], ts = new Dat
 //     row's event name, so the phase field decides, not the event). When no
 //     phase field resolves, the event name itself can carry the verdict —
 //     'merged'/'closed' outcome events and 'revert'/'reverted' names map the
-//     same way job-outcomes reads them. MERGED->merged,
+//     same way job-outcomes reads them. With neither present, the dispatchd
+//     terminal receipts resolve it the way the sibling outcome folds count
+//     them: a finish row resolves failed on failure evidence (nonzero exit
+//     or a recorded cause label), an empty:true finish resolves empty only
+//     on the proven no_diff verdict (error/unknown stay failed), a
+//     launch_failed give_up receipt resolves failed, and a publish
+//     receipt resolves failed only on the station's refusal classes
+//     (denied, abort_*). MERGED->merged,
 //     CLOSED/FAILED/ERROR->failed, DONE-NOOP and empty-family->empty,
 //     CANCELLED->cancelled, REVERT/REVERTED->merged with reverted evidence.
-//     PUBLISHED/OPEN and task-level words (done/skipped/deferred) never
-//     resolve a job outcome.
+//     PUBLISHED/OPEN, retry launch receipts and task-level words
+//     (done/skipped/deferred) never resolve a job outcome.
 //   - reverted: sticky per PR for named receipts and job-wide for
 //     unscoped receipts. When the caller supplies the
 //     standing revert keys (`revertedPrKeys`: outcome-ledger, cloud-task and
@@ -132,7 +139,8 @@ export function nudgeSkillsFromJobs(jobs: readonly SkillNudgeJob[], ts = new Dat
 //     decision. Polling the admission gate does not count as execution.
 //   - failureClass: the last identifier-safe classification a finish row
 //     carries (failure_class, then failure_reason, then pool_error) or a
-//     launch_failed/launch_terminal reason, reset when the known lane changes.
+//     launch_failed/launch_terminal reason, a publish receipt's refusal
+//     class (denied, abort_*), reset when the known lane changes.
 //     Prose reasons never qualify.
 // Anything unresolved stays absent: no outcome means draftSkillNudges skips
 // the row, exactly like an MetricsJob without a terminal outcome.
@@ -226,11 +234,116 @@ const EVENT_OUTCOMES: ReadonlyMap<string, NudgeOutcome> = new Map([
 ]);
 
 /**
+ * Receipt-carried terminal evidence the phase fields and event names never
+ * spell — the same dispatchd verdicts the sibling outcome folds count
+ * (learn/propose.ts foldOutcomes, queue/job-outcomes.ts). A solo job's only
+ * terminal record when no PR publishes is its finish receipt; a launch the
+ * bounded retry budget gave up on and a publish-station refusal are terminal
+ * the same way. `launch_terminal` rows stay out: they fire on deferrals,
+ * skips and spawn failures beside the classified receipt — queue machinery,
+ * not a verdict.
+ */
+const FINISH_EXIT_KEYS = ['exit_code', 'exitCode'] as const;
+/** Cause labels dispatchd writes only for classified failures — a recorded value is failure evidence. */
+const FINISH_CAUSE_KEYS = ['failure_reason', 'failureReason', 'pool_error', 'poolError', 'failure_class', 'failureClass'] as const;
+/** dispatchd's classify_empty closed vocabulary on the finish row's empty_class field. */
+const EMPTY_CLASS_KEYS = ['empty_class', 'emptyClass'] as const;
+const EMPTY_CLASSES: ReadonlySet<string> = new Set(['no_diff', 'error', 'unknown']);
+const EMPTY_POOL_KEYS = ['pool_error', 'poolError'] as const;
+/** reap-one.sh's RESULT-line fold emits this closed lowercase label shape for publish receipts. */
+const PUBLISH_CLASS = /^[a-z][a-z0-9_-]{0,63}$/;
+
+/**
+ * Finish-receipt failure evidence on a dispatchd `event:'finish'` row — a
+ * nonzero exit status (signal kills record negative exits) or a recorded
+ * classified cause. Without this check a failed_with_work finish folds to
+ * nothing and the job reads pending forever, exactly the gap the sibling
+ * folds already closed.
+ */
+function finishReceiptFailed(row: Record<string, unknown>): boolean {
+  if (FINISH_EXIT_KEYS.some((key) => {
+    const v = row[key];
+    return typeof v === 'number' && Number.isSafeInteger(v) && v !== 0;
+  })) return true;
+  return firstString(row, FINISH_CAUSE_KEYS) !== null;
+}
+
+/**
+ * The finish row's empty-diff verdict, mirroring dispatchd's classify_empty
+ * and the sibling folds' emptyClass readers: the recorded `empty_class`
+ * wins when it carries the closed vocabulary; rows written before the
+ * field existed re-derive it from the row's own exit_code/pool_error
+ * evidence — a pool error or nonzero exit is `error`, a clean zero exit
+ * the healthy `no_diff` no-op, anything else `unknown`. Null when `empty`
+ * is not the explicit true.
+ */
+function emptyFinishClass(row: Record<string, unknown>): 'no_diff' | 'error' | 'unknown' | null {
+  if (row['empty'] !== true) return null;
+  const recorded = firstString(row, EMPTY_CLASS_KEYS);
+  if (recorded !== null && EMPTY_CLASSES.has(recorded)) return recorded as 'no_diff' | 'error' | 'unknown';
+  let exitCode: number | null = null;
+  for (const key of FINISH_EXIT_KEYS) {
+    const v = row[key];
+    if (typeof v === 'number' && Number.isFinite(v)) { exitCode = v; break; }
+  }
+  const exitIsInt = exitCode !== null && Number.isInteger(exitCode);
+  if (EMPTY_POOL_KEYS.some((key) => Boolean(row[key])) || (exitIsInt && exitCode !== 0)) return 'error';
+  if (exitIsInt && exitCode === 0) return 'no_diff';
+  return 'unknown';
+}
+
+/**
+ * Whether the row's `empty:true` flag is failure evidence: every empty
+ * finish counts except the `no_diff` verdict — dispatchd's classify_empty
+ * calls a clean exit-0 finish with no pool error "a legitimate no-op,
+ * never a failure". The exemption lifts only the bare flag — a nonzero
+ * exit or a classified cause on the same row still fails through the
+ * other terms, so contradictory evidence never hides behind a no_diff
+ * label.
+ */
+function emptyIsFailure(row: Record<string, unknown>): boolean {
+  return row['empty'] === true && emptyFinishClass(row) !== 'no_diff';
+}
+
+/** The publish station's recorded refusal verdicts — `denied` and `abort_*`. */
+function publishRefused(cls: string): boolean {
+  return cls === 'denied' || cls.startsWith('abort_');
+}
+
+/**
+ * The job's terminal outcome carried by a receipt row rather than a phase
+ * field or verdict event name — checked only after both of those miss, so
+ * recorded phases stay authoritative. Mirrors the sibling folds' terminal
+ * set: a finish receipt resolves failed on failure evidence and empty on
+ * the proven no-diff verdict; a launch_failed give_up receipt resolves
+ * failed (retry receipts are transient backoff, never a verdict); a
+ * publish receipt resolves failed only on the station's refusal classes —
+ * `pr`/`archived`/`empty`/`unknown` stay non-outcome.
+ */
+function receiptOutcome(row: Record<string, unknown>, event: string): NudgeOutcome | undefined {
+  if (event === 'finish') {
+    if (finishReceiptFailed(row) || emptyIsFailure(row)) return 'failed';
+    return row['empty'] === true ? 'empty' : undefined;
+  }
+  if (event === 'launch_failed') {
+    return firstString(row, LEDGER_ACTION_KEYS)?.toLowerCase() === 'give_up' ? 'failed' : undefined;
+  }
+  if (event === 'publish') {
+    const cls = row['class'];
+    return typeof cls === 'string' && PUBLISH_CLASS.test(cls) && publishRefused(cls) ? 'failed' : undefined;
+  }
+  return undefined;
+}
+
+/**
  * The job's terminal outcome on one row: the phase fields decide first (the
  * authoritative outcome signal); when none of them names a known phase the
  * event name itself may carry the verdict, the same merged/closed mapping
  * job-outcomes applies. Revert names resolve like their phase spellings —
- * merged evidence the reverted flag then discounts.
+ * merged evidence the reverted flag then discounts. With neither present,
+ * the dispatchd terminal receipts — finish failure/empty verdicts,
+ * launch_failed give_up and publish-station refusals — resolve the outcome
+ * the sibling folds already count.
  */
 function outcomeOf(row: Record<string, unknown>): NudgeOutcome | undefined {
   const phase = ledgerPhase(row);
@@ -241,7 +354,8 @@ function outcomeOf(row: Record<string, unknown>): NudgeOutcome | undefined {
     if (CANCELLED_PHASES.has(phase)) return 'cancelled';
   }
   const event = ledgerEventName(row);
-  return event === null ? undefined : EVENT_OUTCOMES.get(event);
+  if (event === null) return undefined;
+  return EVENT_OUTCOMES.get(event) ?? receiptOutcome(row, event);
 }
 
 /** Fixed-label failure classifications only; anything else stays unknown. */
@@ -251,6 +365,11 @@ function failureClassOf(row: Record<string, unknown>, event: string | null): str
     keys = ['failure_class', 'failureClass', 'failure_reason', 'failureReason', 'pool_error', 'poolError'];
   } else if (event === 'launch_failed' || event === 'launch_terminal') {
     keys = ['reason', 'class'];
+  } else if (event === 'publish') {
+    // The publish station's refusal class is the recorded classification a
+    // denied/abort receipt carries — bounded labels only, never 'pr' et al.
+    const cls = row['class'];
+    return typeof cls === 'string' && PUBLISH_CLASS.test(cls) && publishRefused(cls) ? cls : null;
   } else {
     return null;
   }

@@ -27,7 +27,7 @@ import { COORDINATION_STATUS_MAX_ROWS, listCoordination, type CoordinationOrigin
 import { readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
 import { busReadContains, busReadContainsMatch } from './bus-unified.js';
 import { busWorkFeedClaimOverlapIndex, busWorkFeedRepoKey } from './bus-work-feed-read.js';
-import { WORK_STATUSES } from './bus-v2-schema.js';
+import { providerSchema, WORK_STATUSES } from './bus-v2-schema.js';
 
 export interface BusWorkStatusesOptions {
   /** Coordination store root; defaults to the shared fleet root. */
@@ -52,6 +52,14 @@ export interface BusWorkStatusesOptions {
   excludeOwner?: string;
   /** When set, only rows whose recorded status is this `WORK_STATUSES` member. */
   status?: string;
+  /**
+   * When set, only rows whose recorded provider is this `PROVIDERS` member —
+   * the same closed enum and exact match `work feed --provider` validates
+   * against, so "what status did one provider's jobs last report" is one
+   * filtered read on both surfaces and the flag can never disagree about
+   * what a provider name means.
+   */
+  provider?: string;
   /**
    * When set, only rows whose recorded repo equals this `owner/name` slug —
    * the same lowercase normalization `work feed --repo` and `claim list
@@ -170,6 +178,8 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
   if (excludeOwner !== undefined && !OWNER_LABEL.test(excludeOwner)) return { status: 'invalid', asOf };
   const status = options.status;
   if (status !== undefined && !(WORK_STATUSES as readonly string[]).includes(status)) return { status: 'invalid', asOf };
+  const provider = options.provider;
+  if (provider !== undefined && !providerSchema.safeParse(provider).success) return { status: 'invalid', asOf };
   const repo = options.repo === undefined ? undefined : busWorkFeedRepoKey(options.repo);
   if (options.repo !== undefined && repo === undefined) return { status: 'invalid', asOf };
   const containsNeedle = busReadContains(options.contains);
@@ -213,6 +223,7 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
   }
   if (job !== undefined) rows = rows.filter(row => row.jobId === job);
   if (status !== undefined) rows = rows.filter(row => row.status === status);
+  if (provider !== undefined) rows = rows.filter(row => row.provider === provider);
   if (repo !== undefined) rows = rows.filter(row => row.repo.toLowerCase() === repo);
   if (containsNeedle !== undefined) rows = rows.filter(row => busWorkStatusRowContains(row, containsNeedle));
   if (since !== undefined || before !== undefined) {
