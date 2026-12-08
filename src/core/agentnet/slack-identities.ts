@@ -61,6 +61,51 @@ export function listPeers(path?: string) {
   return { status: 'ok', peers: readPeerBindings(bindings).map(p => ({ callsign: p.callsign, lane: p.lane, displayName: p.callsign,
     userId: p.userId, botId: p.botId, active: p.expiresAt > Date.now() })) };
 }
+/** What `readPeerWhoami` reports: the session's own authenticated binding
+ * identity plus the enrollment counts around it, or the honest state that
+ * kept authentication from answering. `sessionHash`, `userId` and `botId`
+ * never leave the bindings file. */
+export type PeerWhoami =
+  | { status: 'ok'; callsign: string; lane: string; sessionId: string;
+      expiresAt: number; teamId: string; topic: string;
+      peers: number; activePeers: number }
+  | { status: 'refused'; reason: 'peer-session-refused' }
+  | { status: 'not-enrolled' }
+  | { status: 'unavailable' };
+/**
+ * The session-scoped counterpart of `listPeers`: authenticate `session`
+ * against the same bindings file every `peers` verb reads and report the
+ * one binding it resolves to — callsign, lane, sessionId, `expiresAt`,
+ * `teamId`, `topic` — plus `peers`/`activePeers` enrollment counts at the
+ * read's clock, so an agent answers "which callsign do I speak as, until
+ * when, in a plane of how many" without sending a probe message or
+ * scanning `peers list`'s host-side roster for its own row. An absent
+ * bindings file is a verified-empty enrollment (`not-enrolled`, the same
+ * verdict `listPeers` gives); a file failing the custody, schema or
+ * conflict checks `readPeerBindings` applies is `unavailable` — never an
+ * invented identity — and a session that does not authenticate is
+ * `refused`, the same fail-closed verdict every peer verb reaches.
+ * Never throws and never writes.
+ */
+export function readPeerWhoami(session: PeerSession,
+  options: { bindings?: string; now?: () => number } = {}): PeerWhoami {
+  let bindings: string;
+  try { bindings = options.bindings ?? agentnetPaths().bindings; }
+  catch { return { status: 'unavailable' }; }
+  const now = (options.now ?? Date.now)();
+  try { lstatSync(bindings); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { status: 'not-enrolled' };
+    return { status: 'unavailable' };
+  }
+  let peers: PeerBinding[];
+  try { peers = readPeerBindings(bindings); } catch { return { status: 'unavailable' }; }
+  try {
+    const peer = authenticatePeer(peers, session, now);
+    return { status: 'ok', callsign: peer.callsign, lane: peer.lane, sessionId: peer.sessionId,
+      expiresAt: peer.expiresAt, teamId: peer.teamId, topic: peer.topic,
+      peers: peers.length, activePeers: peers.filter(row => row.expiresAt > now).length };
+  } catch { return { status: 'refused', reason: 'peer-session-refused' }; }
+}
 /** What `inspectPeerBindings` reports about the bindings file every peer
  * verb authenticates against — retained counts only, never binding fields. */
 export interface PeerBindingsInspection {
