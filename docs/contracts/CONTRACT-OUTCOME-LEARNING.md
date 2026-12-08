@@ -208,6 +208,41 @@ bounded tail by default (`--cross-review <file>` overrides) and
 and the fleet context pack pass nothing — the count feeds named-cause
 evidence and the pattern view, never the pooled seat score.
 
+A seventh evidence source joins without any caller argument — the jobs
+ledger's own provider-wall receipts are rows of the same text
+`parseJobsLedgerEvents` already parses, the same join learn/propose.ts's
+`providerWallReceipt` makes: the session-handoff advisory's `rate-limit`
+verdict (schema `session-failover.v1` — a run attempt's log tail matched a
+usage-limit pattern AND the attempt failed or produced no usable work) and
+the autobackoff scanners' `autobackoff_hold` receipts (a bounded pattern
+id — a confirmed usage/quota or auth wall hold written only after the
+run's outcome was proven failed or workless). The advisory's
+`quota-exhausted` verdict — a pending-job market decision about dispatch,
+not a run failure — the slot-throttle `pool` rows — scan-time log-tail
+detections that fire on recovered and in-flight runs alike — foreign
+schemas, unbounded pattern labels and `RQ-BATCH-*` session ids never join.
+The scanners write after the run ends, so a receipt cannot be ordered
+against the terminal stamp the way the revert and standing-key joins order
+theirs: the fold attributes each receipt to the attempt whose launch era —
+its launch line through the line before the job's next launch — contains
+it, which covers the post-resolution receipt the scanners normally write.
+A closed attempt with any in-era receipt resolves with the attempt's
+`wallDeath` flag and `wallCause`, the newest in-era receipt's label — the
+advisory's `rate-limit` trigger or a hold's bounded pattern id, the
+producers' own words — counted in the cell's `wallDeaths` and tallied per
+cause in `wallCauses` (count-descending, label-ascending, capped at the
+top eight, null when none recorded) and read by the `provider-wall`
+improvement pattern. Only CLOSED resolutions count: a merged or reverted
+attempt keeps its verdict because a wall during shipped work is episode
+evidence — the same rule the learn propose re-theme applies — and a
+receipt outside every recorded attempt era (before the first in-window
+launch, inside a later attempt's window, or for a job with no recorded
+launch) stays unattributed rather than guessed. `wallDeathRate` reports
+the count over the cell's attempts; it is jobs-ledger evidence only — the
+dispatch log carries no such rows, so dispatch-dialect cells report 0 —
+and like every named-cause count it feeds the pattern view, never the
+pooled seat score.
+
 Dead-attempt evidence names why an attempt produced nothing, additively
 like the friction flags — the attempt keeps its `closed` state while the
 cell's named-cause counts record the reason. An `empty: true` finish
@@ -236,10 +271,14 @@ failure carrying the attempt's recorded spend instead of waiting out
 the censor horizon or staying pending forever. A recorded `pr` class
 vetoes the close — the station already reported a pull request, so only
 the reconciler's verdict may resolve the attempt — and `unknown` and
-foreign labels record no disposition. `emptyFailureRate`/
-`launchDeathRate`/`publishDeathRate`/`poolCapRate`/`reviewRejectRate`
-report each count over the cell's attempts; all five are jobs-ledger
-evidence only — the dispatch log carries no such rows, so
+foreign labels record no disposition. A closed attempt whose job carries
+a provider-wall receipt inside its launch era additionally counts the
+cell's `wallDeaths` — a confirmed usage-limit, quota or auth wall the
+generic `closed` state cannot name — while merged and reverted attempts
+keep their verdicts. `emptyFailureRate`/
+`launchDeathRate`/`publishDeathRate`/`poolCapRate`/`reviewRejectRate`/
+`wallDeathRate` report each count over the cell's attempts; all six are
+jobs-ledger evidence only — the dispatch log carries no such rows, so
 dispatch-dialect cells report 0.
 
 ## How it routes
@@ -340,7 +379,14 @@ dead-attempt evidence above at the same three-attempt threshold, so a
 seat that repeatedly produces infrastructure-dead finishes, loses
 launches before a run starts, keeps dying at the publish station, or
 keeps finishing empty on the recorded "model limit or quota" cause
-surfaces as named work. The `review-reject` pattern counts the cell's
+surfaces as named work. The `provider-wall` pattern counts the cell's
+`wallDeaths` — closed attempts whose own launch era holds a recorded
+provider-wall receipt — so a seat that keeps dying on confirmed
+usage-limit, quota or auth walls surfaces as named work even though
+every affected attempt reads the same generic `closed`; its task names
+the cell's dominant recorded wall causes from `wallCauses`, and its rate
+is the share of the cell's attempts carrying the flag. The
+`review-reject` pattern counts the cell's
 `reviewRejects` — closed-unmerged verdicts whose own pull request's
 newest recorded cross-review verdict was `reject` stamped at or before
 the close — so a seat whose pull requests keep dying in independent
