@@ -2385,7 +2385,15 @@ outcome fold already joined — `cross_review_known`/`cross_review`
 cross-model verdict) and `review_load_known`/`review_load`
 (triggered/refused gate-state counts plus `findings_mean` over the
 observations that recorded a findings count, null when none did) — advisory
-context beside the weight inputs, never folded into the weight. Proposed
+context beside the weight inputs, never folded into the weight. Each cohort
+also reports a `non_held` block over its member outcomes that produced no
+held merge (closed, reverted or still unresolved): verdict counts for empty
+diffs, nonzero exits, launch-decision declines (`skipped`/`deferred`/`noop`)
+and confirmed provider-wall holds, plus top-eight label tallies for the
+recorded `failure_class`, `empty_class`, `task_outcome`, `publish_class`,
+`handoff_trigger`, `provider_wall_trigger` and `pool_kind` evidence — the
+same advisory verdict surface `router.weight-proposals` carries for its
+unknown cohort, never folded into the weight. Proposed
 weights are the cohort
 merge rate over the work-class pool merge rate clamped
 to `1 ± maxShift` (defaults 5 and 0.1). `apply` appends deduplicated

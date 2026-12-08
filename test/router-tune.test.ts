@@ -345,6 +345,82 @@ describe('tuneRouterWeights', () => {
     }
   });
 
+  it('tallies the recorded verdicts on non-held outcomes without feeding the weight', async () => {
+    // lane-a: two held merges plus a spread of non-held outcomes — closed
+    // finishes with failure/empty classes, a reverted merge, a batch member
+    // end word, a publish-station refusal, provider-wall receipts and three
+    // launch-decision declines that never ran. H1 carries a publish 'pr'
+    // verdict to prove held outcomes never enter the block.
+    const jobs = [
+      // Held merges — the only members excluded from non_held.
+      '{"job":"H1","lane":"lane-a","event":"publish","class":"pr","url":"https://github.com/o/r/pull/1","ts":"2026-11-01T00:50:00Z"}',
+      '{"job":"H1","lane":"lane-a","phase":"MERGED","ts":"2026-11-01T01:00:00Z","mergedAt":"2026-11-01T02:00:00Z"}',
+      '{"job":"H2","lane":"lane-a","phase":"MERGED","ts":"2026-11-01T01:10:00Z","mergedAt":"2026-11-01T02:10:00Z"}',
+      // F1 closed on a classified failure with an empty diff and nonzero exit.
+      '{"job":"F1","lane":"lane-a","event":"finish","empty":true,"exit_code":1,"failure_class":"quota","empty_class":"error","ts":"2026-11-01T01:20:00Z"}',
+      '{"job":"F1","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T03:00:00Z"}',
+      // F2 closed on a clean-exit empty run.
+      '{"job":"F2","lane":"lane-a","event":"finish","empty":true,"exit_code":0,"empty_class":"no_diff","ts":"2026-11-01T01:25:00Z"}',
+      '{"job":"F2","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T03:10:00Z"}',
+      // B1 a batch member whose session recorded the failed end word.
+      '{"job":"B1","event":"task_outcome","batch":"RQ-BATCH-t1","lane":"lane-a","outcome":"failed","ts":"2026-11-01T01:30:00Z"}',
+      '{"job":"B1","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T03:20:00Z"}',
+      // P1 reached the publish station and was denied.
+      '{"job":"P1","event":"publish","lane":"lane-a","class":"denied","ts":"2026-11-01T01:35:00Z"}',
+      '{"job":"P1","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T03:30:00Z"}',
+      // W1 carried a confirmed autobackoff provider-wall hold.
+      '{"job":"W1","event":"autobackoff_hold","lane":"lane-a","pattern":"claude_usage_limit","ts":"2026-11-01T01:40:00Z"}',
+      '{"job":"W1","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T03:40:00Z"}',
+      // A1 recorded a session-handoff rate-limit advisory.
+      '{"schema":"session-failover.v1","event":"session_handoff_advisory","job":"A1","lane":"lane-a","trigger":"rate-limit","target":null,"ts":"2026-11-01T01:45:00Z"}',
+      '{"job":"A1","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T03:50:00Z"}',
+      // T1 recorded a slot-throttle pool receipt.
+      '{"job":"T1","event":"pool","lane":"lane-a","kind":"rate_limit","ts":"2026-11-01T01:50:00Z"}',
+      '{"job":"T1","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T04:00:00Z"}',
+      // R1 merged then reverted — resolved, never held, so non-held.
+      '{"job":"R1","lane":"lane-a","phase":"MERGED","ts":"2026-11-01T01:55:00Z","mergedAt":"2026-11-01T02:55:00Z","reverted":true}',
+      // Launch-decision declines with no phase row: pending, never ran.
+      '{"job":"S1","event":"skipped_empty","lane":"lane-a","reason":"task_empty_repeat_24h","ts":"2026-11-01T02:00:00Z"}',
+      '{"job":"D1","event":"dispatch_deferred","lane":"lane-a","reason":"duplicate-request","repeatOf":"H1","ts":"2026-11-01T02:05:00Z"}',
+      '{"job":"N1","event":"outcome","state":"DONE-NOOP","launched":false,"reason":"already-merged","lane":"lane-a","repo":"phantom","ts":"2026-11-01T02:10:00Z"}',
+    ].join('\n');
+    const root = runsDir(jobs);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW });
+    expect(report.cohorts).toHaveLength(1);
+    const c = report.cohorts[0]!;
+    // 13 attempts: 10 resolved (2 held + 7 closed + 1 reverted merge), 3 pending declines.
+    expect(c).toMatchObject({ attempts: 13, resolved: 10, merged: 2, reverted: 1, pending: 3 });
+    const nh = c.non_held;
+    // Every member except the two held merges: 13 - 2.
+    expect(nh.outcomes).toBe(11);
+    expect(nh).toMatchObject({ empty: 2, nonzero_exit: 1, skipped: 1, deferred: 1, noop: 1, provider_walls: 1 });
+    expect(nh.failure_classes).toEqual([{ failure_class: 'quota', jobs: 1 }]);
+    // Count tie breaks on the label: 'error' sorts before 'no_diff'.
+    expect(nh.empty_classes).toEqual([
+      { empty_class: 'error', jobs: 1 },
+      { empty_class: 'no_diff', jobs: 1 },
+    ]);
+    expect(nh.task_outcomes).toEqual([{ task_outcome: 'failed', jobs: 1 }]);
+    expect(nh.publish_classes).toEqual([{ publish_class: 'denied', jobs: 1 }]);
+    expect(nh.handoff_triggers).toEqual([{ trigger: 'rate-limit', jobs: 1 }]);
+    expect(nh.provider_wall_triggers).toEqual([{ trigger: 'usage-limit', jobs: 1 }]);
+    expect(nh.pool_kinds).toEqual([{ kind: 'rate_limit', jobs: 1 }]);
+    // Advisory only: the weight still rests on held-merge rate alone.
+    expect(c.weight).toBe(1);
+    expect(c.status).toBe('proposed');
+  });
+
+  it('reports an all-zero non_held block with null tallies when every outcome held', async () => {
+    const root = runsDir(cohortJobs('a', 'lane-a', 6, 6).join('\n'));
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW });
+    const c = report.cohorts[0]!;
+    expect(c.non_held).toEqual({
+      outcomes: 0, empty: 0, nonzero_exit: 0, skipped: 0, deferred: 0, noop: 0, provider_walls: 0,
+      failure_classes: null, empty_classes: null, task_outcomes: null, publish_classes: null,
+      handoff_triggers: null, provider_wall_triggers: null, pool_kinds: null,
+    });
+  });
+
   it('rejects invalid parameters and relative roots', async () => {
     const root = runsDir();
     await expect(tuneRouterWeights({ runsDir: root, minSample: 0 })).rejects.toThrow(RangeError);
