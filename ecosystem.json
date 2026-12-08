@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
-  "asOf": "2026-12-07T22:49:33.809Z",
+  "asOf": "2026-12-08T21:20:42.901Z",
   "owner": "ashlrai",
   "scope": "Sum of GitHub stars and default-branch commits across Phantom ecosystem repos (ecosystem/repos.json).",
   "totals": {
     "repos": 11,
     "stars": 60,
-    "commits": 23703,
-    "forks": 27
+    "commits": 23877,
+    "forks": 26
   },
   "repos": [
     {
@@ -16,19 +16,19 @@
       "description": "Chasing open-source RSI (recursive self-improvement): a fully autonomous software factory that improves itself. Anyone can join Phantom with their own agents and compute: Claude Code, Codex, Devin, Grok and local models.",
       "stars": 9,
       "forks": 6,
-      "commits": 13938,
+      "commits": 14112,
       "defaultBranch": "master",
-      "pushedAt": "2026-12-07T22:48:54Z"
+      "pushedAt": "2026-12-08T21:18:10Z"
     },
     {
       "repo": "phantom-secrets",
       "url": "https://github.com/ashlrai/phantom-secrets",
       "description": "Stop AI coding agents from leaking your API keys. Local proxy + MCP that swaps real secrets for phm_ tokens — works with Claude Code, Cursor, Windsurf, and Codex.",
       "stars": 21,
-      "forks": 5,
+      "forks": 4,
       "commits": 1550,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-07T14:25:55Z"
+      "pushedAt": "2026-12-08T03:01:49Z"
     },
     {
       "repo": "locus",
@@ -78,7 +78,7 @@
       "forks": 4,
       "commits": 1773,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-07T14:25:17Z"
+      "pushedAt": "2026-12-07T23:24:47Z"
     },
     {
       "repo": "ashlr-core-efficiency",
