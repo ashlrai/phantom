@@ -7,7 +7,9 @@
  * jobs it
  * could still claim, the work-feed jobs it announced that have not finished —
  * each with the live claim coverage of its declared keys and the shown hold
- * rows naming who holds each blocked key and until when —
+ * rows naming who holds each blocked key and until when — plus the durable
+ * work-status registry rows those announcements left behind once their
+ * retained receipts rolled off —
  * the claimable work envelopes and worker-handoff
  * assignments addressed to it — under any of its labels or to a channel it
  * belongs to — in `bus next` order, the transport dead-letter reports whose
@@ -60,8 +62,8 @@
  * claims, no dispatch — the board section reads an existing board only and
  * never creates its state directory or lock file.
  */
-import { coordinationRowBlocks, listCoordination } from './claim-store.js';
-import { existsSync } from 'node:fs';
+import { coordinationRowBlocks, listCoordination, type WorkStatusView } from './claim-store.js';
+import { existsSync, lstatSync } from 'node:fs';
 import { hostname, homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { busClaimJobRef, listBusClaims, type BusClaimsListClaim, type BusClaimsOwnerMatch } from './bus-claims.js';
@@ -71,7 +73,7 @@ import { busBodyKind, busBodyResultOutcome, busBodyThread, parseClaimKey, WORK_R
 import type { AgentMessageKind } from '../fleet/agent-messages.js';
 import { conversationScope, readAgentConversations, waitingRequest, type AgentConversations, type Conversation, type ConversationScope } from '../fleet/agent-conversations.js';
 import { plainAge } from '../fleet/agent-conversation-model.js';
-import { BUS_FEED_OPEN_STATUSES, busWorkFeedHoldIndex, busWorkFeedJobCitesEnvelope, busWorkFeedJobHold, busWorkFeedJobSearchText, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher,
+import { BUS_FEED_OPEN_STATUSES, busWorkFeedClaimOverlapIndex, busWorkFeedHoldIndex, busWorkFeedJobCitesEnvelope, busWorkFeedJobHold, busWorkFeedJobSearchText, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher,
   busWorkJobDispatch, busWorkJobResultSuffix, readBusWorkFeed, type BusWorkFeedHold, type BusWorkFeedHoldCoverage, type BusWorkFeedJob,
   type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { agentWakeClaimHolderSuffix, agentWakeMessageSuffix, busBodyFallbackSummary, busBodyInReplyToMatch, busBodyJobIds, busBodyJobId, busBodyJobMatch,
@@ -104,6 +106,8 @@ import { listWorkBoard, WORK_BOARD_MAX_LIMIT, type WorkBoardItem, type WorkBoard
 import type { WorkItemState } from '../comms/work-item-state.js';
 import type { SeatOptions, SeatState } from '../bots/seats.js';
 import { probeLocalWriteGate, type LocalWriteGateProbe } from './send-gate.js';
+import { orgPlanePaths, orgRunsRoot, readAgentPlane, undeliveredLedgerEntries } from '../org/agent-plane-reader.js';
+import type { OrgPlane } from '../org/agent-plane-schema.js';
 
 /** Overrides for the shared task board (`phm bus board pending`) the board
  * section reads; production derives the same paths the board CLI uses. */
@@ -936,6 +940,75 @@ export type BusWorkMineAnnounced =
       skipped: number }
   | { status: 'unavailable' | 'retryable' | 'invalid' };
 
+/**
+ * One durable work-status registry row this agent announced that the live
+ * feed no longer shows — the announced side's answer to "where does my work
+ * stand" after the `work.post`/`work.status` receipts roll off. The registry
+ * keeps the last accepted status per job until store-pressure eviction, so
+ * a job the feed forgot can still read `running`, `blocked` or `failed` —
+ * states only the announcer may move — and an open `queued`/`rescheduled`
+ * row can still be claimed through `claim acquire --key`, which needs no
+ * feed job. Every field is structured store data: the row carries no title,
+ * priority, recipient, deadline or envelope citation, so none is invented.
+ */
+export interface BusWorkMineStatus {
+  /** The job id the registry row records — `agents bus work statuses --job <jobId>` reads it. */
+  jobId: string;
+  /** The last recorded status — a `WORK_STATUSES` member the store proved on read. */
+  status: string;
+  /** Epoch-ms stamp of the last recorded status write. */
+  updatedAt: number;
+  /** Announcer routing label the row records — one of the agent's own matched labels. */
+  owner: string;
+  provider: string;
+  repo: string;
+  /** The job's declared claim keys — at most the schema's 16. */
+  claimKeys: string[];
+  /** True when a declared key has a live coordination hold; false when none does. Hold coverage is always complete here — a statuses row exists only when the coordination read is 'available', which lists every claim row — so the tri-state the feed sections report never applies. */
+  held: boolean;
+  /** Declared keys with at least one live hold, in declaration order. */
+  heldKeys: string[];
+  /** Declared keys with no live hold — provably free for `claim acquire --key`, in declaration order. */
+  freeKeys: string[];
+  /** The live holds on this row's declared keys — who holds each blocked key and until when, capped at `WORK_MINE_STATUS_HOLDERS_MAX` per row; `holdersTruncated` marks a cut. Never carries fencing tokens or lease source ids. */
+  holders: BusWorkMineJobHold[];
+  /** True only when live holds beyond the shown per-row cap exist. */
+  holdersTruncated: boolean;
+}
+
+/**
+ * The `statuses` digest section: this agent's slice of the durable
+ * per-job work-status registry (`agents bus work statuses`, the
+ * coordination `statuses` table `setWorkStatus` upserts on every accepted
+ * `work.status`) restricted to rows the live feed no longer projects —
+ * the complement `announced` cannot see once the announcement's retained
+ * receipts expire or are skipped as damaged while the registry row
+ * survives. `matched` counts every row the agent's labels announced under
+ * the jobs section's owner matcher that has not reached `done` or
+ * `terminated` (the same non-terminal set `announced` keeps — `failed`
+ * stays because only the announcer may move it), newest `updatedAt`
+ * first, before the display cap; `truncated` is definitive. A row whose
+ * job the feed still shows is left to `announced` — the live projection
+ * is authoritative — and a non-ok feed cannot prove coverage, so no job
+ * id is excluded then and every owned non-terminal row lists rather than
+ * none (the feed sections report their own state beside it). `source`
+ * keeps the store honest: `missing` is a verified-empty registry and
+ * `unavailable` means the rows are unknown, not absent — the section
+ * collapses to `{status:'unavailable'}` then. `--job` keeps one exact
+ * job id, `--contains` searches the same fields `work statuses
+ * --contains` does (job id, owner, provider, repo, status, claim keys),
+ * `--since`/`--before` bound `updatedAt` and `--from`/`--exclude-from`
+ * apply the announced section's announcer-as-sender owner rule; every
+ * other filter leaves the section whole — the row carries no priority,
+ * recipient, wire-body citation, body kind, result or thread label the
+ * digest could prove (the same "unknown stays unfiltered" rule
+ * `claimDrift` and `channels` follow).
+ */
+export type BusWorkMineStatuses =
+  | { status: 'ok'; source: 'missing' | 'available'; matched: number;
+      items: BusWorkMineStatus[]; truncated: boolean }
+  | { status: 'unavailable' };
+
 export type BusWorkMineWakes =
   | { status: 'ok'; agent: string;
       /** Same scope `readAgentWakes` reports: 'identity' for a registered ref, 'label' for the literal-`to` fallback. */
@@ -1415,6 +1488,56 @@ export type BusWorkMineChannels =
  */
 export type BusWorkMineSendGate = LocalWriteGateProbe;
 
+/** One org.membership bus event the org-plane ledger recorded but `phm fleet org-sync --apply` has not yet confirmed posted — the same stable envelope id the apply pass would post and dedupe on. */
+export interface BusWorkMineOrgOutboxEvent {
+  /** Stable bus envelope id (`org-<storeId>-<revision>-<roleId>`) the apply pass dedupes on. */
+  id: string;
+  /** Ledger revision the event belongs to (contiguous, 1-based). */
+  revision: number;
+  /** Org role id the membership event covers. */
+  roleId: string;
+  /** The role's bus-facing tier (`LEADER`/`ORCHESTRATOR`/`WORKER_SESSION`). */
+  tier: string;
+  /** The role status the event would post — `edit.after?.status ?? 'retired'`, the same rule the apply pass's `envelopes` applies. */
+  status: string;
+  /** The proposing actor recorded on the ledger entry. */
+  actor: string;
+  /** ISO time the ledger entry was applied — the timestamp `since`/`before` bound. */
+  at: string;
+}
+
+/**
+ * The org-plane outbox's pending deliveries — the `org.membership` bus
+ * events `readAgentPlane`'s ledger still marks `busDelivered:false`, the
+ * same set `previewOrgOutbox` would replay and the unified inbox's
+ * `org-outbox` source itemizes, folded into the digest so an agent
+ * polling `work mine` sees org staffing changes owed to the bus beside
+ * its other pending work instead of behind `phm fleet org-board` or the
+ * inbox. `source` follows the store read: `missing` is a verified-absent
+ * `org/agents.json`, `available` lists real undelivered events in ledger
+ * replay order (the order `org-sync --apply` posts them); an absent-
+ * looking but unsafe, oversized, secret-shaped, schema-invalid,
+ * chart-invalid, non-contiguous-ledger or otherwise refused store — and
+ * an undelivered edit that names no role the apply pass could form an
+ * event from — reports `unavailable`, never an empty backlog passed off
+ * as fact. `matched` is the filtered total of pending events; `events`
+ * shows the first `WORK_MINE_ORG_OUTBOX_MAX` in replay order and
+ * `truncated` is definitive. `options.job` empties the section — an
+ * org.membership event carries no job citation the digest could prove;
+ * `id` keeps only the event whose stable envelope id matches, `contains`
+ * matches the event's scrubbed role/tier/status/actor/id text, and
+ * `since`/`before` bound the ledger entry's `at` on the same
+ * `[since, before)` window every bus read applies; every other filter
+ * leaves the section whole, the same "unknown stays unfiltered" rule
+ * `channels`/`sendGate` follow — an org event is not yet a posted bus
+ * envelope, so it carries no band, room, sender label, body kind,
+ * result or thread the digest could prove.
+ */
+export type BusWorkMineOrgOutbox =
+  | { status: 'ok'; source: 'missing' | 'available';
+      matched: number; events: BusWorkMineOrgOutboxEvent[]; truncated: boolean }
+  | { status: 'unavailable'; reason: string };
+
 /** One open session-handoff checkpoint — a job whose latest checkpoint still awaits resume or failover. */
 export interface BusWorkMineSession {
   /** Job id the journal belongs to — the `phm checkpoint handoff show|resume --job` argument. */
@@ -1683,7 +1806,7 @@ export type BusWorkMineResult =
       /** The exchange-peer filter the read applied, echoed for JSON consumers; absent on an unfiltered read. */
       with?: string;
       claims: BusWorkMineClaims; claimDrift: BusWorkMineClaimDrift;
-      jobs: BusWorkMineJobs; announced: BusWorkMineAnnounced;
+      jobs: BusWorkMineJobs; announced: BusWorkMineAnnounced; statuses: BusWorkMineStatuses;
       next: BusWorkMineNext;
       handoffs: BusWorkMineHandoffs; deadLetters: BusWorkMineDeadLetters;
       contextReplies: BusWorkMineContextReplies;
@@ -1698,6 +1821,11 @@ export type BusWorkMineResult =
        * present on every read (sync or async) since both gate probes are
        * synchronous; every filter leaves it whole. */
       sendGate: BusWorkMineSendGate;
+      /** Org-plane outbox pending deliveries — fleet-wide context like
+       * `channels`, present on every read (sync or async) since the
+       * `readAgentPlane` replay is synchronous; `job`/`id`/`contains`/
+       * `since`/`before` narrow it, every other filter leaves it whole. */
+      orgOutbox: BusWorkMineOrgOutbox;
       /** Seat handoff digest — present only on the async
        * `readBusWorkMineWithSeats` read the CLI serves; the synchronous
        * `readBusWorkMine` leaves it absent rather than reporting a section
@@ -1735,6 +1863,8 @@ const WORK_MINE_MAILBOX_MAX = 20;
 const WORK_MINE_SESSIONS_MAX = 20;
 /** Pending coordination-ledger records a digest shows per class, newest first; each class's `matched` keeps the true total. */
 const WORK_MINE_COORDINATION_MAX = 20;
+/** Undelivered org.membership bus events a digest shows, ledger replay order; `matched` keeps the true total. */
+const WORK_MINE_ORG_OUTBOX_MAX = 20;
 /** Involving work-board requests a digest shows, newest received first; `matched` keeps the true total inside the bounded board read. */
 const WORK_MINE_WORK_BOARD_MAX = 20;
 /** Claimable envelopes, handoffs and dead-letter reports a digest shows in claim order; `matched` keeps the true total. */
@@ -1747,6 +1877,10 @@ const WORK_MINE_CONTEXT_REPLIES_MAX = 20;
 const WORK_MINE_CLAIM_DRIFT_MAX = 20;
 /** Live announced jobs a digest shows, newest update first; `matched` keeps the true total. */
 const WORK_MINE_ANNOUNCED_MAX = 50;
+/** Feed-forgotten announced registry rows a digest shows, newest update first; `matched` keeps the true total. */
+const WORK_MINE_STATUSES_MAX = 50;
+/** Live hold entries one statuses row shows before `holdersTruncated` marks the cut. */
+const WORK_MINE_STATUS_HOLDERS_MAX = 20;
 /** Waiting conversation threads a digest shows per direction, longest wait first; `matched` keeps the true total. */
 const WORK_MINE_THREADS_MAX = 20;
 /** Blocked conversation threads a digest shows, longest-standing first; `matched` keeps the true total. */
@@ -1971,6 +2105,103 @@ function announcedSection(feed: BusWorkFeedReadResult, agent: string, root: stri
       .map(job => busWorkMineAnnouncedAnnotation(job, heldByJob.get(job.id), coverage,
         holdsByJob.get(job.id))),
     truncated: live.length > WORK_MINE_ANNOUNCED_MAX, skipped: feed.skipped };
+}
+
+/** The status-row fields `--contains` searches — the same set `work statuses
+ * --contains` matches, so a hit is always visible in the row it selects. */
+function busWorkMineStatusContains(row: WorkStatusView, needle: string): boolean {
+  return busReadContainsMatch(row.jobId, needle) ||
+    busReadContainsMatch(row.owner, needle) ||
+    busReadContainsMatch(row.provider, needle) ||
+    busReadContainsMatch(row.repo, needle) ||
+    busReadContainsMatch(row.status, needle) ||
+    row.claimKeys.some(key => busReadContainsMatch(key, needle));
+}
+
+/**
+ * The `statuses` digest section: this agent's slice of the durable
+ * work-status registry — the coordination `statuses` table `setWorkStatus`
+ * upserts on every accepted `work.status` — restricted to non-terminal rows
+ * the live feed no longer projects. `announced` answers "what did I post and
+ * where does it stand" only while the announcement's retained receipts live;
+ * this section keeps answering it after they roll off, because the registry
+ * row survives feed retention and still records the last accepted status —
+ * including the `running`/`idle`/`blocked`/`failed` states only the
+ * announcer may move and the open `queued`/`rescheduled` rows a worker can
+ * still claim through `claim acquire --key` (which needs no feed job). The
+ * read is one `listCoordination` peek at the digest's frozen instant — the
+ * same store `agents bus status` counts and `agents bus work statuses`
+ * lists — so `source` reports 'missing' as verified-empty and 'unavailable'
+ * as unknown, never an empty list. Hold coverage needs no claims join of its
+ * own: statuses exist only when the coordination read is 'available', which
+ * lists every claim row, so the live-claim overlap index over those rows is
+ * complete by construction and `held`/`heldKeys`/`freeKeys` are never the
+ * tri-state the feed sections report. A row whose job the feed still shows
+ * stays under `announced` — the live projection is authoritative — and a
+ * non-ok feed cannot prove coverage, so no job id is excluded then and every
+ * owned non-terminal row lists rather than none. `matched` counts the rows
+ * the applied filters keep before the display cap; `truncated` is
+ * definitive. See the `BusWorkMineStatuses` contract for the filter rules.
+ */
+function statusesSection(agent: string, options: BusWorkMineOptions,
+  feed: BusWorkFeedReadResult, nowMs: number, contains: string | undefined): BusWorkMineStatuses {
+  const listed = listCoordination(options.root, nowMs);
+  if (listed.source === 'unavailable') return { status: 'unavailable' };
+  // The store upserts one row per job id; a damaged duplicate keeps the
+  // newest stamp so the same job can never list twice — the unified inbox's
+  // registry source applies the same dedup.
+  const latest = new Map<string, WorkStatusView>();
+  for (const row of listed.statuses) {
+    const prev = latest.get(row.jobId);
+    if (prev === undefined || row.updatedAt >= prev.updatedAt) latest.set(row.jobId, row);
+  }
+  const ownerMatch = busWorkFeedOwnerMatcher(agent, { root: options.root });
+  // `from`/`excludeFrom` keep the announced section's announcer-as-sender
+  // rule: the registry's owner IS the job's announcer label, matched under
+  // the same identity-label contract, never widened on unknown state.
+  const fromOwner = options.from === undefined ? undefined : busWorkFeedOwnerMatcher(options.from, { root: options.root });
+  const excludeOwner = options.excludeFrom === undefined ? undefined : busWorkFeedOwnerMatcher(options.excludeFrom, { root: options.root });
+  // Job ids the live feed still projects — those rows stay under `announced`.
+  // A non-ok feed cannot prove coverage, so nothing is excluded then.
+  const feedJobIds = feed.status === 'ok' ? new Set(feed.jobs.map(job => job.id)) : undefined;
+  const live = listed.claims.filter(row => row.live);
+  const blockingRows = busWorkFeedClaimOverlapIndex(live);
+  const rows = [...latest.values()]
+    .filter(row => row.status !== 'done' && row.status !== 'terminated' &&
+      ownerMatch(row.owner) &&
+      (feedJobIds === undefined || !feedJobIds.has(row.jobId)) &&
+      (options.job === undefined || row.jobId === options.job) &&
+      (contains === undefined || busWorkMineStatusContains(row, contains)) &&
+      (options.since === undefined || row.updatedAt >= options.since) &&
+      (options.before === undefined || row.updatedAt < options.before) &&
+      (fromOwner === undefined || fromOwner(row.owner)) &&
+      (excludeOwner === undefined || !excludeOwner(row.owner)))
+    .sort((a, b) => b.updatedAt - a.updatedAt || (a.jobId < b.jobId ? -1 : a.jobId > b.jobId ? 1 : 0));
+  return { status: 'ok', source: listed.source, matched: rows.length,
+    items: rows.slice(0, WORK_MINE_STATUSES_MAX).map(row => {
+      const heldKeys: string[] = [];
+      const freeKeys: string[] = [];
+      for (const key of row.claimKeys) {
+        (blockingRows(key).length === 0 ? freeKeys : heldKeys).push(key);
+      }
+      // The per-key verdicts above are exact under complete coverage; only
+      // the holder detail list is capped, and `holdersTruncated` marks the
+      // cut so a shown prefix never passes as the whole hold set.
+      const holders: BusWorkMineJobHold[] = [];
+      let holdersTruncated = false;
+      for (const key of heldKeys) {
+        for (const claim of blockingRows(key)) {
+          if (holders.length >= WORK_MINE_STATUS_HOLDERS_MAX) { holdersTruncated = true; break; }
+          holders.push({ claimKey: key, owner: claim.owner, leaseUntil: claim.leaseUntil, origin: claim.origin });
+        }
+        if (holdersTruncated) break;
+      }
+      return { jobId: row.jobId, status: row.status, updatedAt: row.updatedAt,
+        owner: row.owner, provider: row.provider, repo: row.repo,
+        claimKeys: [...row.claimKeys], held: heldKeys.length > 0,
+        heldKeys, freeKeys, holders, holdersTruncated };
+    }),
+    truncated: rows.length > WORK_MINE_STATUSES_MAX };
 }
 
 /**
@@ -3283,6 +3514,10 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
     options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic, options.with);
   const announced = announcedSection(feed, agent, options.root, options.job, contains, sinceMs, beforeMs, channelPrefix,
     options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic, options.with);
+  // The durable status registry covers the announced side the feed can no
+  // longer project — the same coordination read `agents bus status` counts
+  // and `agents bus work statuses` lists, at the digest's frozen instant.
+  const statuses = statusesSection(agent, options, feed, nowMs, contains);
   // The digest's one tolerant bus scan backs both the pending-work sections
   // and claim-message resolution: damaged retained rows are skipped and
   // counted as `skipped` coverage, never fatal; an unreadable store fails
@@ -3565,6 +3800,14 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
   // the digest's `root` override). Not pending work, so every filter
   // leaves it whole, the same rule `channels` follows.
   const sendGate = sendGateSection();
+  // The org-plane outbox is fleet-wide pending context like the sessions
+  // section — org.membership deliveries any agent's `org-sync --apply`
+  // pass could post — read under the same `runsRoot` the wakes and
+  // sessions sections resolve (`options.runsRoot`, else `orgRunsRoot()`'s
+  // ASHLR_RUNS_DIR/~/.ashlr-runs), so the digest, `agents bus status`'s
+  // orgOutbox probe and the unified inbox's org-outbox source read the
+  // same store.
+  const orgOutbox = orgOutboxSection(options, contains, sinceMs, beforeMs);
 
   return { status: 'ok', agent: who, asOf,
     ...(options.job === undefined ? {} : { job: options.job }),
@@ -3582,9 +3825,9 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
     ...(options.result === undefined ? {} : { result: options.result }),
     ...(options.thread === undefined ? {} : { thread: options.thread }),
     ...(options.with === undefined ? {} : { with: options.with }),
-    claims, claimDrift, jobs, announced, next, handoffs, deadLetters, contextReplies,
+    claims, claimDrift, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies,
     threads, awaiting, blocked, wakes, inbox, mailbox, board,
-    workBoard, sessions, coordination, channels, sendGate };
+    workBoard, sessions, coordination, channels, sendGate, orgOutbox };
 }
 
 /**
@@ -3616,6 +3859,86 @@ function sendGateSection(): BusWorkMineSendGate {
       kill: { state: 'unknown', reason: 'uninspectable' },
       pause: { state: 'unknown', since: null, reason: 'could not be checked' } };
   }
+}
+
+/** The `--contains` haystack for one org-outbox event: its scrubbed
+ * descriptive fields — role id, tier, status, actor and the stable event
+ * id — joined and normalized like every other bus `--contains` haystack.
+ * The revision and `at` are identifiers/timestamps, never search text. */
+function orgOutboxSearchText(event: BusWorkMineOrgOutboxEvent): string {
+  return scrubSecrets([event.roleId, event.tier, event.status, event.actor, event.id].join(' '))
+    .toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * The `orgOutbox` digest section: the org-plane outbox's pending
+ * `org.membership` bus deliveries through the same `readAgentPlane` +
+ * `undeliveredLedgerEntries` replay `previewOrgOutbox`, `phm fleet
+ * org-sync`/`org-board` and the unified inbox's `org-outbox` source run —
+ * the ledger entries still marked `busDelivered:false`, one event per
+ * distinct `(revision, role)` edit pair in ledger replay order, the order
+ * the apply pass posts them. Existence is probed first, the same
+ * convention `agents bus status`'s `orgOutbox` probe applies, so a
+ * never-written `org/agents.json` reports `missing` rather than
+ * `unavailable`; `readAgentPlane`'s whole acceptance — safe file, stable
+ * bounded read, secret-shape gate, schema, chart and ledger-contiguity
+ * validation — then decides `available` vs `unavailable`, so the digest
+ * and the apply pass can never disagree about whether the store is
+ * trustworthy. An undelivered edit naming no role is one the apply
+ * pass's `envelopes` cannot form — it would crash the replay — so the
+ * section reports `unavailable` rather than listing a partial backlog
+ * the real pass refuses, the same honesty the unified inbox's
+ * `org-outbox` source keeps. Fleet-wide context like `channels`: the
+ * events are planning metadata that grant no execution authority, so the
+ * section takes only the filters that provably apply — `job` empties it
+ * (an org event carries no job citation), `id` keeps the one event whose
+ * stable envelope id matches, `contains` matches the scrubbed
+ * role/tier/status/actor/id text, and `since`/`before` bound the ledger
+ * entry's `at` on the `[since, before)` window; every other filter
+ * leaves it whole.
+ */
+function orgOutboxSection(options: BusWorkMineOptions, contains: string | undefined,
+  sinceMs: number | undefined, beforeMs: number | undefined): BusWorkMineOrgOutbox {
+  const unavailable: BusWorkMineOrgOutbox = { status: 'unavailable', reason: 'org-store-unreadable' };
+  const orgRoot = options.runsRoot ?? orgRunsRoot();
+  try { lstatSync(orgPlanePaths(orgRoot).file); }
+  catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+      ? { status: 'ok', source: 'missing', matched: 0, events: [], truncated: false }
+      : unavailable;
+  }
+  let plane: OrgPlane;
+  try { plane = readAgentPlane(orgRoot); }
+  catch { return unavailable; }
+  const events: BusWorkMineOrgOutboxEvent[] = [];
+  const seen = new Set<string>();
+  for (const entry of undeliveredLedgerEntries(plane)) {
+    for (const edit of entry.edits) {
+      const role = edit.after ?? edit.before;
+      if (role === null) return unavailable;
+      const id = `org-${plane.storeId}-${entry.revision}-${role.id}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      events.push({ id, revision: entry.revision, roleId: role.id, tier: role.tier,
+        status: edit.after?.status ?? 'retired', actor: entry.proposal.actor, at: entry.at });
+    }
+  }
+  const filtered = events.filter(event => {
+    // An org.membership event carries no job citation the digest could
+    // prove, so a `--job` read empties the section rather than listing
+    // deliveries unrelated to the named job — the same rule the
+    // coordination section's job-less records follow.
+    if (options.job !== undefined) return false;
+    if (options.id !== undefined && event.id !== options.id) return false;
+    const at = Date.parse(event.at);
+    if (sinceMs !== undefined && at < sinceMs) return false;
+    if (beforeMs !== undefined && at >= beforeMs) return false;
+    if (contains !== undefined && !orgOutboxSearchText(event).includes(contains)) return false;
+    return true;
+  });
+  return { status: 'ok', source: 'available', matched: filtered.length,
+    events: filtered.slice(0, WORK_MINE_ORG_OUTBOX_MAX),
+    truncated: filtered.length > WORK_MINE_ORG_OUTBOX_MAX };
 }
 
 /** The resume bound `planSessionResume` enforces — a checkpoint older than 24h refuses resume. */
@@ -4192,6 +4515,23 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     }
   }
 
+  const statuses = result.statuses;
+  if (statuses.status !== 'ok') {
+    lines.push('statuses=unknown');
+  } else {
+    lines.push(`statuses=${statuses.matched} shown=${statuses.items.length}` +
+      `${statuses.truncated ? '+truncated' : ''} source=${statuses.source}`);
+    for (const row of statuses.items) {
+      const keys = row.claimKeys.length === 0 ? 'none' : mineField(row.claimKeys.join(','), 400);
+      const keyList = (list: string[]): string => list.length === 0 ? 'none' : mineField(list.join(','), 400);
+      lines.push(`  ${row.jobId} ${row.status} owner=${row.owner} provider=${row.provider} ` +
+        `repo=${row.repo} keys=${keys} held=${row.held ? 'yes' : 'no'} ` +
+        `free=${keyList(row.freeKeys)} heldkeys=${keyList(row.heldKeys)} ` +
+        `holders=${mineHolders(row.holders)}${row.holdersTruncated ? '+truncated' : ''} ` +
+        `updated=${new Date(row.updatedAt).toISOString()}`);
+    }
+  }
+
   const next = result.next;
   if (next.status !== 'ok') {
     lines.push(`next=unknown ${next.status}`);
@@ -4430,6 +4770,18 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     `pause=${sendGate.pause.state}` +
     `${sendGate.pause.reason === null ? '' : `:${sendGate.pause.reason}`}` +
     `${sendGate.pause.since === null ? '' : ` since=${sendGate.pause.since}`}`);
+
+  const orgOutbox = result.orgOutbox;
+  if (orgOutbox.status !== 'ok') {
+    lines.push(`org-outbox=unknown ${orgOutbox.status}`);
+  } else {
+    lines.push(`org-outbox=${orgOutbox.matched} shown=${orgOutbox.events.length}` +
+      `${orgOutbox.truncated ? '+truncated' : ''} source=${orgOutbox.source}`);
+    for (const event of orgOutbox.events) {
+      lines.push(`  [org-membership id=${event.id} rev=${event.revision} role=${event.roleId} ` +
+        `${event.tier} ${event.status} actor=${event.actor}] at=${event.at}`);
+    }
+  }
 
   const seats = result.seats;
   if (seats !== undefined) {

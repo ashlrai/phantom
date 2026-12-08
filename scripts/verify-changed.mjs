@@ -958,8 +958,10 @@ export function selectChangedFiles(changedPaths, existingPaths) {
  * (bash) all escaped every syntax check. Classify the interpreter from the
  * first line; `env` forwards its own options (`-S`, `VAR=value`) before the
  * real command. Only interpreters with a matching grammar step classify —
- * python, node, perl, and the POSIX shells `bash -n` parses (sh/bash/dash).
- * zsh, ksh and friends return null and stay unchecked, exactly as before.
+ * python, node, perl, the POSIX shells `bash -n` parses (sh/bash/dash), and
+ * the TypeScript runners (tsx, ts-node[-esm], vite-node, bun, deno) whose
+ * files the bundled typescript parser checks. zsh, ksh and friends return
+ * null and stay unchecked, exactly as before.
  *
  * env options that take a separate argument (`-u NAME`, `-C DIR`,
  * `--unset NAME`, `--chdir DIR`, `--argv0 ARG`) consume the following token,
@@ -968,8 +970,59 @@ export function selectChangedFiles(changedPaths, existingPaths) {
  * escape its syntax check. Attached forms (`-uFOO`, `--unset=FOO`) already
  * arrive as one `-` token; `-S`'s payload is the command line itself, so it
  * stays a plain option skip.
+ *
+ * Package-executor shebangs (`npx`, `bunx` — the `env -S npx tsx` pattern
+ * the repo's own examples use) exec a package binary, not an interpreter:
+ * the first positional token after the executor's own flags is the real
+ * command, classified by the same table (`npx tsx` -> typescript,
+ * `npx -y node` -> node, `npx cowsay` -> null). Executor options that take
+ * a separate argument are skipped the same way env's are; `-c`/`--call`
+ * turns the payload into a shell string whose command is unknowable from
+ * the shebang, so it returns null rather than guessing. npm/pnpm/yarn exec
+ * and dlx subcommands carry their own flag grammars and stay unclassified.
  */
 const ENV_ARG_OPTIONS = new Set(['-u', '-C', '--unset', '--chdir', '--argv0']);
+
+/** Runners whose scripts are TypeScript (or the JS subset the TS parser accepts). */
+const TS_SCRIPT_RUNNERS = new Set(['tsx', 'ts-node', 'ts-node-esm', 'vite-node', 'bun', 'deno']);
+/** Package executors whose first positional token is the command to classify. */
+const PACKAGE_SCRIPT_RUNNERS = new Set(['npx', 'bunx']);
+/** npx/bunx options consuming the following token; attached `-pfoo`/`--package=x` forms stay one `-` token. `-c`/`--call` bail earlier — the payload is a shell string, not a runnable name. */
+const PACKAGE_RUNNER_ARG_OPTIONS = new Set([
+  '-p', '--package', '--node-options', '--npm', '--registry', '--userconfig',
+]);
+
+/** Classify an interpreter basename to its grammar bucket, or null when no check covers it. */
+function interpreterKind(base) {
+  if (/^python(?:\d+(?:\.\d+)*)?$/.test(base)) return 'python';
+  if (/^node(?:js)?(?:\d+(?:\.\d+)*)?$/.test(base)) return 'node';
+  if (/^perl(?:\d+(?:\.\d+)*)?$/.test(base)) return 'perl';
+  if (['sh', 'bash', 'dash'].includes(base)) return 'shell';
+  if (TS_SCRIPT_RUNNERS.has(base)) return 'typescript';
+  return null;
+}
+
+/** First positional token after a package executor's own options — its flags, `-c`/`--call` bail and `@version` specs handled. */
+function packageRunnerCommand(tokens, index) {
+  let i = index + 1;
+  while (i < tokens.length) {
+    const token = tokens[i];
+    if (token === '-c' || token === '--call') return null;
+    if (token.startsWith('-')) {
+      i += PACKAGE_RUNNER_ARG_OPTIONS.has(token) ? 2 : 1;
+      continue;
+    }
+    break;
+  }
+  const command = tokens[i];
+  if (command === undefined) return null;
+  // A scoped spec's bin name lives in the package's manifest, not the spec —
+  // `@scope/tsx` need not exec anything named tsx, so it stays unclassified.
+  if (command.startsWith('@')) return null;
+  // `tsx@4` names the same runner as `tsx`.
+  const base = (command.split('/').pop() ?? '').replace(/@[^@/]+$/, '');
+  return base === '' ? null : base;
+}
 
 export function shebangInterpreter(firstLine) {
   if (typeof firstLine !== 'string' || !firstLine.startsWith('#!')) return null;
@@ -990,10 +1043,12 @@ export function shebangInterpreter(firstLine) {
     command = tokens[index] ?? '';
   }
   const base = command.split('/').pop() ?? '';
-  if (/^python(?:\d+(?:\.\d+)*)?$/.test(base)) return 'python';
-  if (/^node(?:js)?(?:\d+(?:\.\d+)*)?$/.test(base)) return 'node';
-  if (/^perl(?:\d+(?:\.\d+)*)?$/.test(base)) return 'perl';
-  if (['sh', 'bash', 'dash'].includes(base)) return 'shell';
+  const kind = interpreterKind(base);
+  if (kind !== null) return kind;
+  if (PACKAGE_SCRIPT_RUNNERS.has(base)) {
+    const runner = packageRunnerCommand(tokens, index);
+    return runner === null ? null : interpreterKind(runner);
+  }
   return null;
 }
 
@@ -1017,7 +1072,7 @@ export function readFirstLine(root, path) {
  */
 export function selectShebangScripts(changedPaths, existingPaths, readLine) {
   const existing = new Set(existingPaths);
-  const buckets = { python: [], shell: [], node: [], perl: [] };
+  const buckets = { python: [], shell: [], node: [], perl: [], typescript: [] };
   for (const path of [...new Set(changedPaths)].filter(Boolean).sort()) {
     if (!existing.has(path) || path.split('/').pop().includes('.')) continue;
     let kind = null;
@@ -3489,8 +3544,13 @@ for (const path of process.argv.slice(1)) {
 process.exit(failed ? 1 : 0);
 `;
 
-/** Parse changed scripts under the independently-owned trees with the bundled typescript parser; false on any parse failure. */
-export function runDetachedScriptCheck(root, files, spawn = spawnSync) {
+/**
+ * Parse changed scripts with the bundled typescript parser; false on any
+ * parse failure. `label` names the check in the PASS/FAIL summary lines —
+ * the detached-tree spec and the extensionless TypeScript-shebang bucket
+ * share this one child script and differ only in which files they select.
+ */
+export function runDetachedScriptCheck(root, files, spawn = spawnSync, label = 'detached script syntax check') {
   const result = spawn(process.execPath, ['--input-type=module', '-e', DETACHED_SCRIPT_CHECK, ...files], {
     cwd: root, encoding: 'utf8', timeout: 120000,
   });
@@ -3498,10 +3558,10 @@ export function runDetachedScriptCheck(root, files, spawn = spawnSync) {
     if (result.stdout) console.log(result.stdout.trimEnd());
     if (result.stderr) console.error(result.stderr.trimEnd());
     if (result.error) console.error(result.error.message);
-    console.log('FAIL detached script syntax check');
+    console.log(`FAIL ${label}`);
     return false;
   }
-  console.log('PASS detached script syntax check');
+  console.log(`PASS ${label}`);
   return true;
 }
 
@@ -4629,6 +4689,12 @@ const SYNTAX_SPAWN_CHECKS = [
     () => batsPreflight(), ({ root, files }, gate) => runBatsSyntaxCheck(root, files, gate.preprocess)),
   spawnSyntaxSpec('detached', 'detached', 'detached script syntax check', 'no script change under src/raycast/ or examples/universe-site/', false,
     ({ root }) => parserPackagePreflight(root, 'typescript'), ({ root, files }) => runDetachedScriptCheck(root, files)),
+  // Extensionless scripts whose shebang names a TypeScript runner (tsx,
+  // ts-node, vite-node, bun, deno — directly or through npx/bunx) get the
+  // same bundled-parser grammar check the detached trees get: the shebang
+  // buckets feed only dotless basenames, so no dotted .ts ever lands here.
+  spawnSyntaxSpec('typescript', 'typescript', 'typescript script syntax check', 'no typescript shebang script change', false,
+    ({ root }) => parserPackagePreflight(root, 'typescript'), ({ root, files }) => runDetachedScriptCheck(root, files, spawnSync, 'typescript script syntax check')),
   spawnSyntaxSpec('xml', 'xml', 'xml syntax check', 'no xml, plist or svg change', false,
     () => pythonPreflight(spawnSync, 'changed XML files'), ({ root, files }) => runXmlSyntaxCheck(root, files)),
   spawnSyntaxSpec('rust', 'rust', 'rust syntax check', 'no rust change', true,
@@ -4833,6 +4899,7 @@ async function main() {
   let perlFiles = [];
   let powershellFiles = [];
   let nodeFiles = [];
+  let typescriptFiles = [];
   let githubContractTests = [];
   let repoNodeTests = [];
   let colocatedUnitTests = [];
@@ -4865,6 +4932,10 @@ async function main() {
     // extensionless shebang launchers — one spawn per file under node
     // itself, no interpreter preflight (see JS_FILE).
     nodeFiles = [...new Set([...selection.jsFiles, ...shebangScripts.node])];
+    // The TypeScript bucket is shebang-only: dotted .ts/.tsx/.mts/.cts files
+    // are covered by the tsconfig/typecheck selections and the detached
+    // trees' own parser check, never by this bucket.
+    typescriptFiles = shebangScripts.typescript;
     const suiteIndex = changed.some((path) => path.startsWith('.github/') || path.includes('scripts/'))
       ? githubSuiteScriptIndex(listContractModuleSources(root), (path) => {
         try {
@@ -4974,6 +5045,7 @@ async function main() {
     perl: perlFiles,
     powershell: powershellFiles,
     node: nodeFiles,
+    typescript: typescriptFiles,
     bats: selection.batsFiles,
     detached: selection.detachedScriptFiles,
     xml: selection.xmlFiles,
@@ -5167,6 +5239,7 @@ async function main() {
   spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.node);
   spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.bats);
   spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.detached);
+  spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.typescript);
   if (selection.jsonFiles.length === 0) {
     console.log('PASS json syntax check skipped: no json, webmanifest or tsbuildinfo change');
   } else if (!runJsonSyntaxCheck(root, selection.jsonFiles)) {

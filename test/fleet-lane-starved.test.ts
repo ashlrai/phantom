@@ -272,6 +272,59 @@ describe('lanes read: starved object', () => {
     expect(snap.starved.open_rows).toBe(ready === null ? null : 0);
   });
 
+  it('keeps starvation live when the only dropped rows are market-dead', async () => {
+    const root = await scratch();
+    const queueDir = join(root, 'queue');
+    await mkdir(queueDir);
+    // A requirements cell that is not JSON is invalid_requirements: the market
+    // rejects the row outright, so it is dead work — supply for no lane,
+    // hinted or open — and must not silence the starvation read the way an
+    // unparseable row does. claude keeps free slots, zero hinted ready rows
+    // and no open supply, so it reads starved; devin's one valid READY row
+    // keeps it fed.
+    await writeFile(join(queueDir, 'ready.tsv'), [
+      'RQ-VALID\tphantom\tdevin\twork\tprompts/a.md',
+      'RQ-DEAD\tphantom\tdevin\twork\tprompts/b.md\tnot json',
+    ].join('\n'));
+    await writeFile(join(queueDir, 'status.json'), JSON.stringify({
+      last_tick: new Date(NOW).toISOString(),
+      lanes: {
+        claude: { running: 0, target: 8, queued: 0, held: false },
+        devin: { running: 0, target: 8, queued: 0, held: false },
+      },
+    }));
+    const snap = await getFleetLaneSnapshot({
+      queueDir, budgetsDir: join(root, 'budgets'), usageLogPaths: [], now: () => new Date(NOW), starvedStateDir: root,
+    });
+    expect(snap.sources.queue).toMatchObject({ state: 'degraded', dropped: 1, invalid: 1, unhinted: 0 });
+    expect(snap.starved.lanes.claude).toMatchObject({ free_slots: 8, ready_rows: 0, starved: true });
+    expect(snap.starved.lanes.devin).toMatchObject({ ready_rows: 1, starved: false });
+    expect(snap.starved.open_rows).toBe(0);
+  });
+
+  it('still suppresses starvation when an unparseable row shares the file with dead ones', async () => {
+    const root = await scratch();
+    const queueDir = join(root, 'queue');
+    await mkdir(queueDir);
+    // The market-dead row proves nothing about the row no dialect could
+    // read: that row may still name a lane, so both ready counts stay
+    // unknown and the verdict stays suppressed exactly as before.
+    await writeFile(join(queueDir, 'ready.tsv'), [
+      'RQ-DEAD\tphantom\tdevin\twork\tprompts/b.md\tnot json',
+      'unparseable',
+    ].join('\n'));
+    await writeFile(join(queueDir, 'status.json'), JSON.stringify({
+      last_tick: new Date(NOW).toISOString(),
+      lanes: { claude: { running: 0, target: 8, queued: 0, held: false } },
+    }));
+    const snap = await getFleetLaneSnapshot({
+      queueDir, budgetsDir: join(root, 'budgets'), usageLogPaths: [], now: () => new Date(NOW), starvedStateDir: root,
+    });
+    expect(snap.sources.queue).toMatchObject({ state: 'degraded', dropped: 2, invalid: 1 });
+    expect(snap.starved.lanes.claude).toMatchObject({ ready_rows: null, starved: false });
+    expect(snap.starved.open_rows).toBeNull();
+  });
+
   it('reports an unknown held-or-drained READY total as null, not zero, when the queue read is degraded', async () => {
     const root = await scratch();
     const queueDir = join(root, 'queue');

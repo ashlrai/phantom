@@ -41,6 +41,7 @@ export function formatLaneModels(snapshot: LaneModelSnapshot, nowMs = Date.now()
 }
 
 export async function cmdFleetLaneModels(args: string[]): Promise<number> {
+  if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(USAGE); return 0; }
   const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--runs-dir', '--models'] });
   if (bad) {
     process.stderr.write(red('error: ') + `fleet lane-models: ${bad.message}\n${USAGE}\n`);

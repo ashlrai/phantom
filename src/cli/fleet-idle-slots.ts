@@ -157,10 +157,19 @@ export async function cmdFleetIdleSlots(args: string[], opts: FleetIdleSlotsOpti
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
   let hours = 2, json = false, seenHours = false;
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--json' && !json) json = true;
-    else if (args[i] === '--hours' && !seenHours && /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(args[i + 1] ?? '') && Number(args[i + 1]) > 0) {
-      hours = Number(args[++i]); seenHours = true;
-    } else { console.error(usage); return 2; }
+    const arg = args[i]!;
+    if (arg === '--json' && !json) { json = true; continue; }
+    // --hours <n> and --hours=<n> spell the same flag — the = form the node,
+    // org, nodes, pool, unfed and idle-lanes parsers already take.
+    const inline = arg.startsWith('--hours=') ? arg.slice('--hours='.length) : undefined;
+    const raw = inline ?? (arg === '--hours' ? args[i + 1] : undefined);
+    if ((arg === '--hours' || inline !== undefined) && !seenHours &&
+        raw !== undefined && /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(raw) && Number(raw) > 0) {
+      hours = Number(raw); seenHours = true;
+      if (inline === undefined) i++; // skip the separate value token
+      continue;
+    }
+    console.error(usage); return 2;
   }
   const report = await readFleetIdleSlots({ ...opts, hours });
   if (!report) { console.error('Unable to read dispatchd.log.'); return 1; }

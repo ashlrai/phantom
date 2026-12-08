@@ -17,8 +17,9 @@
  * launchable`: the requirements cell's `preferred_lane` — or the matching
  * router-queue.md `(attrs)` envelope for a spec-less row — wins over the
  * lane column, an explicit `null` or empty lane cell is lane-open shared
- * supply reported once as `openRows`, and a row the market would reject is
- * dead work, never counted. Rows in any other dialect keep the tolerant
+ * supply reported once as `openRows` and split into `openFiller`/`openReal`
+ * under the same FILLER_ID rule the per-lane counts use, and a row the
+ * market would reject is dead work, never counted. Rows in any other dialect keep the tolerant
  * lane-column read: they are not dispatcher jobs the market governs.
  * Each job contributes supply once, using its first valid row.
  */
@@ -103,6 +104,14 @@ export interface StarvedLanes {
   /** Lane-open market rows — runnable supply for the lanes that accept open work; null when ready.tsv is absent. */
   openRows: number | null;
   /**
+   * The autopilot-filler half of `openRows` — lane-open rows whose id marks
+   * filler under the same FILLER_ID rule each lane's `filler` count uses;
+   * null under the same ready.tsv-absent gate as `openRows`.
+   */
+  openFiller: number | null;
+  /** The real-work half of `openRows` — lane-open rows that are not filler; null under the same gate as `openRows`. */
+  openReal: number | null;
+  /**
    * Market-evaluated ready rows carrying the `.diskguard` mark across every
    * lane plus lane-open supply; null when the queue/run listing could not be
    * read. Per-lane detail lives on each lane's `diskguarded`.
@@ -177,13 +186,16 @@ export function findStarvedLanes(
       throw new StaleDispatcherTickError();
     }
   }
-  const ctx = marketContext(market === undefined ? undefined : { ...market, nowMs: market.nowMs ?? now });
+  const ctx = marketContext(market === undefined ? undefined : {
+    ...market, nowMs: market.nowMs ?? now, routerQueue: routerQueue ?? market.routerQueue,
+  });
   const split = new Map<string, { filler: number; real: number }>();
   const marketRows = new Map<string, ReadyMarketRow[]>();
   const diskCounts = new Map<string, number>();
   const countedJobs = new Set<string>();
   let diskGuardedTotal = 0;
-  let open = 0;
+  let openFiller = 0;
+  let openReal = 0;
   const attribute = (id: string, lane: string | null, row?: ReadyMarketRow): void => {
     if (countedJobs.has(id)) return;
     countedJobs.add(id);
@@ -194,7 +206,10 @@ export function findStarvedLanes(
       diskGuardedTotal++;
       if (lane !== null) diskCounts.set(lane, (diskCounts.get(lane) ?? 0) + 1);
     }
-    if (lane === null) { open++; return; }
+    if (lane === null) {
+      if (FILLER_ID.test(id)) openFiller++; else openReal++;
+      return;
+    }
     const entry = split.get(lane) ?? { filler: 0, real: 0 };
     entry[FILLER_ID.test(id) ? 'filler' : 'real']++;
     split.set(lane, entry);
@@ -213,7 +228,7 @@ export function findStarvedLanes(
     // verdict first and fall back to the tolerant lane-column read only when
     // the line is not a dispatcher row at all.
     if (first !== '' && !KNOWN_STATUSES.has(status)) {
-      const marketRow = readyMarketLine(line, routerQueue, market?.promptTexts);
+      const marketRow = readyMarketLine(line, routerQueue, market?.promptTexts, market?.admission, market?.retryBlocks);
       if (marketRow === 'invalid') continue;
       if (marketRow !== null) {
         attribute(marketRow.id, marketRow.hint, marketRow);
@@ -258,7 +273,9 @@ export function findStarvedLanes(
   }
   return {
     lanes: out.sort((a, b) => a.lane.localeCompare(b.lane)),
-    openRows: readyTsv === null ? null : open,
+    openRows: readyTsv === null ? null : openFiller + openReal,
+    openFiller: readyTsv === null ? null : openFiller,
+    openReal: readyTsv === null ? null : openReal,
     diskGuardedRows: diskGuarded == null ? null : diskGuardedTotal,
   };
 }

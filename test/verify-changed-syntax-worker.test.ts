@@ -50,6 +50,14 @@ describe('verify-changed syntax worker mode', () => {
     expect(result.stdout).toMatch(/^(PASS|SKIP) python syntax check/m);
   });
 
+  it('runs the typescript shebang bucket through the same worker contract', () => {
+    const result = runWorker('typescript', ['tool']);
+    // The fixture root has no node_modules, so the typescript preflight
+    // reports SKIP — the same honest verdict the detached spec prints.
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('SKIP typescript script syntax check');
+  });
+
   it('refuses an unknown check id without running main()', () => {
     const result = runWorker('not-a-check', ['good.js']);
     expect(result.status).toBe(2);

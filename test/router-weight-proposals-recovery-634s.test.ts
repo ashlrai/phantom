@@ -453,6 +453,12 @@ describe('outcome-quality evidence', () => {
       launch_swap_known: 0,
       launch_swap_gb_mean: null,
       launch_pressured: 0,
+      launch_failures_known: 0,
+      launch_fail_reasons: null,
+      launch_fail_classes: null,
+      launch_fail_actions: null,
+      launch_fail_attempt_known: 0,
+      launch_fail_attempt_mean: null,
       diff_files_known: 0,
       diff_files_mean: null,
       diff_lines_known: 0,
@@ -485,10 +491,15 @@ describe('outcome-quality evidence', () => {
       pool_swap_known: 0,
       pool_swap_gb_mean: null,
       pool_pressured: 0,
+      red_master_known: 0,
+      red_master_unresolved: 0,
+      red_master_minutes_to_fix_mean: null,
       merge_queue_known: 0,
       merge_queue_blocked_known: 0,
       merge_queue_blocked_reasons: null,
       merge_queue_check_failures_known: 0,
+      merge_queue_required_check_failures_known: 0,
+      merge_queue_checks_passed_known: 0,
       merge_queue_conflicts_known: 0,
       merge_queue_retries_known: 0,
       merge_queue_recuts_known: 0,
@@ -510,6 +521,8 @@ describe('outcome-quality evidence', () => {
       batch_members_known: 0,
       batch_size_known: 0,
       batch_size_mean: null,
+      areas_known: 0,
+      areas: null,
       market_view_known: 0,
       market_view: null,
       experiment_arms_known: 0,
@@ -938,6 +951,58 @@ describe('outcome-quality evidence', () => {
     expect(out).toContain('batch=5(sized:4,size_mean:4)');
   });
 
+  it('tallies the batch claim source-area label into group evidence', async () => {
+    // The member's batch_claim receipt carries the shared batch's
+    // area_of label — the code surface the batch targeted — beside the
+    // session id. The known cohort's area mix is advisory evidence: a
+    // merge rate built on src/core/router batches reads differently
+    // than one spread across the tree. A later solo claim clears the
+    // label like every other claim-scoped receipt, the outcome fold
+    // drops malformed labels before they reach the tally, and an
+    // unknown-cohort member stays out of the known group's count.
+    const BATCH = 'RQ-BATCH-syn0004';
+    const members: Array<[string, string]> = [
+      ['synthetic-area-a', 'src/core/router'],
+      ['synthetic-area-b', 'src/core/router'],
+      ['synthetic-area-c', 'family:FLEET'],
+      ['synthetic-area-d', 'test/core'],
+    ];
+    writeLedger([
+      ...merged(18),
+      ...members.map(([job, area]) => ({ job, event: 'batch_claim', batch: BATCH, area, lane: 'alpha', tier: 'work' })),
+      ...members.map(([job]) => event(job, 'alpha', 'code', 'MERGED')),
+      // A malformed label never survives the outcome fold's area shape:
+      // the claim still counts as batched, the area tally not.
+      { job: 'synthetic-area-bad', event: 'batch_claim', batch: BATCH, area: 'not a label!!', lane: 'alpha', tier: 'work' },
+      event('synthetic-area-bad', 'alpha', 'code', 'MERGED'),
+      // Claimed into a batch then re-dispatched solo: the later claim
+      // clears the label, so the job reads as unlabeled work.
+      { job: 'synthetic-area-cleared', event: 'batch_claim', batch: BATCH, area: 'src/cli', lane: 'alpha', tier: 'work' },
+      { job: 'synthetic-area-cleared', event: 'claim', lane: 'alpha', tier: 'work', work_class: 'code' },
+      event('synthetic-area-cleared', 'alpha', 'code', 'MERGED'),
+      // An unknown-cohort member stays out of the known group's tally.
+      { job: 'synthetic-area-unq', event: 'batch_claim', batch: BATCH, area: 'src/core/improve', lane: 'alpha', tier: 'work' },
+      event('synthetic-area-unq', 'alpha', 'code', 'VERIFIED'),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    const p = report.proposals[0];
+    expect(p).toMatchObject({ work_class: 'code', lane: 'alpha', known_n: 24 });
+    expect(p.evidence).toMatchObject({
+      batch_members_known: 5,
+      areas_known: 4,
+      areas: [
+        { area: 'src/core/router', jobs: 2 },
+        { area: 'family:FLEET', jobs: 1 },
+        { area: 'test/core', jobs: 1 },
+      ],
+    });
+    // Advisory context only: the held-merge weight math never reads it.
+    expect(p.proposed_weight).toBe(0.6);
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('areas=4(src/core/router:2,family:FLEET:1,test/core:1)');
+  });
+
   it('folds the market\'s recorded lane view into group evidence with per-signal coverage', async () => {
     // The newest route_decision's ranking_inputs[lane] is the lane_view()
     // snapshot choose() sorted the eligible lanes on at decision time —
@@ -1034,6 +1099,77 @@ describe('outcome-quality evidence', () => {
     expect(out).toContain('experiment_arms=23(TERRA-AB-1/treatment:12,TERRA-AB-1/control:8,-/treatment:2,TERRA-AB-1/-:1)');
   });
 
+  it('folds recorded launch-failure receipts into resolved-cohort group evidence', async () => {
+    // dispatchd's launch_failed rows are attempt evidence the outcome
+    // fold keeps newest-wins without a later successful launch
+    // superseding them, so a job that merged after burning launch
+    // attempts still carries the recorded death — the launch churn the
+    // group's held-merge tally otherwise hides. The unknown cohort
+    // already tallies the same receipt family; the resolved cohort now
+    // shows which of its merges rest on churned launches, with the
+    // receipt's recorded attempt depth as the retry figure.
+    const launchRow = (job: string, extra: Record<string, unknown>): object =>
+      ({ job, lane: 'alpha', work_class: 'code', event: 'launch_failed', ...extra });
+    writeLedger([
+      // Four merged jobs carrying launch_failed receipts; lf-0's newer
+      // receipt supersedes its earlier one wholesale (attempt 2 stands).
+      ...Array.from({ length: 4 }, (_, i) => event(`synthetic-lf-${i}`, 'alpha', 'code', 'MERGED')),
+      launchRow('synthetic-lf-0', { reason: 'provider_unavailable', class: 'retryable', action: 'retry', attempt: 1 }),
+      launchRow('synthetic-lf-0', { reason: 'provider_unavailable', class: 'retryable', action: 'retry', attempt: 2 }),
+      launchRow('synthetic-lf-1', { reason: 'provider_unavailable', class: 'retryable', action: 'retry', attempt: 1 }),
+      launchRow('synthetic-lf-2', { reason: 'authentication', class: 'permanent', action: 'give_up', attempt: 3 }),
+      // A receipt missing its class word still tallies the job, its
+      // reason and its action — never a guessed class.
+      launchRow('synthetic-lf-3', { reason: 'launch_timeout', action: 'retry', attempt: 1 }),
+      // Clean first-try merges carry no receipt and no churn evidence.
+      ...merged(16),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report.proposals).toHaveLength(1);
+    // Advisory context only: the held-merge weight math never reads it.
+    expect(report.proposals[0]).toMatchObject({ status: 'proposed', proposed_weight: 0.6 });
+    expect(report.proposals[0].evidence).toMatchObject({
+      launch_failures_known: 4,
+      launch_fail_reasons: [
+        { reason: 'provider_unavailable', jobs: 2 },
+        { reason: 'authentication', jobs: 1 },
+        { reason: 'launch_timeout', jobs: 1 },
+      ],
+      launch_fail_classes: [
+        { class: 'retryable', jobs: 2 },
+        { class: 'permanent', jobs: 1 },
+      ],
+      launch_fail_actions: [
+        { action: 'retry', jobs: 3 },
+        { action: 'give_up', jobs: 1 },
+      ],
+      launch_fail_attempt_known: 4,
+      launch_fail_attempt_mean: 1.75,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('launch_fail=4(');
+    expect(out).toContain('reasons:provider_unavailable:2,authentication:1,launch_timeout:1');
+    expect(out).toContain('classes:retryable:2,permanent:1');
+    expect(out).toContain('actions:retry:3,give_up:1');
+    expect(out).toContain('attempt_mean:1.75(4)');
+  });
+
+  it('keeps launch-failure evidence null with zero coverage on a clean cohort', async () => {
+    writeLedger(merged(20));
+    const { report } = await runJson();
+    expect(report.proposals[0].evidence).toMatchObject({
+      launch_failures_known: 0,
+      launch_fail_reasons: null,
+      launch_fail_classes: null,
+      launch_fail_actions: null,
+      launch_fail_attempt_known: 0,
+      launch_fail_attempt_mean: null,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).not.toContain('launch_fail=');
+  });
+
   it('keeps unrecorded signals null with zero coverage, never zero', async () => {
     writeLedger(merged(20));
     const { report } = await runJson();
@@ -1060,6 +1196,8 @@ describe('outcome-quality evidence', () => {
       launch_peak_processes_mean: null, launch_cpu_pct_mean: null, launch_cpu_pct_peak_mean: null,
       launch_mem_free_known: 0, launch_mem_free_pct_mean: null,
       launch_swap_known: 0, launch_swap_gb_mean: null, launch_pressured: 0,
+      launch_failures_known: 0, launch_fail_reasons: null, launch_fail_classes: null,
+      launch_fail_actions: null, launch_fail_attempt_known: 0, launch_fail_attempt_mean: null,
       diff_files_known: 0, diff_files_mean: null,
       diff_lines_known: 0, diff_lines_mean: null,
       usage_missing_known: 0,
@@ -1075,8 +1213,10 @@ describe('outcome-quality evidence', () => {
       pool_known: 0, pool_kinds: null,
       pool_mem_free_known: 0, pool_mem_free_pct_mean: null,
       pool_swap_known: 0, pool_swap_gb_mean: null, pool_pressured: 0,
+      red_master_known: 0, red_master_unresolved: 0, red_master_minutes_to_fix_mean: null,
       merge_queue_known: 0, merge_queue_blocked_known: 0, merge_queue_blocked_reasons: null,
-      merge_queue_check_failures_known: 0, merge_queue_conflicts_known: 0,
+      merge_queue_check_failures_known: 0, merge_queue_required_check_failures_known: 0,
+      merge_queue_checks_passed_known: 0, merge_queue_conflicts_known: 0,
       merge_queue_retries_known: 0, merge_queue_recuts_known: 0,
       repos_known: 0, repos: null,
       node_outcomes_known: 0, node_verdicts: null,
@@ -1086,6 +1226,7 @@ describe('outcome-quality evidence', () => {
       tiers_known: 20, tiers: [{ tier: 'work', jobs: 20 }],
       sublanes_known: 0, sublanes: null,
       batch_members_known: 0, batch_size_known: 0, batch_size_mean: null,
+      areas_known: 0, areas: null,
       market_view_known: 0, market_view: null,
       experiment_arms_known: 0, experiment_arms: null,
     });
@@ -3430,8 +3571,10 @@ describe('merge-queue evidence', () => {
       mergeEvent(101, 'auto_merge_disabled'),
       // PR 102: a bare observation joins coverage with zero friction.
       mergeEvent(102, 'opened'),
-      // PR 103: passing checks only — events counted, no friction tallies.
+      // PR 103: passing checks only — events counted, no friction tallies,
+      // plus the observer's checks_passed boundary verdict.
       mergeEvent(103, 'check_observed', { conclusion: 'success', required: true }),
+      mergeEvent(103, 'checks_passed'),
       mergeEvent(103, 'eligible'),
       // Rows that fail the merge-latency validation never join.
       mergeEvent(103, 'blocked'),                                    // missing reason
@@ -3455,13 +3598,16 @@ describe('merge-queue evidence', () => {
         { reason: 'review', jobs: 1 },
       ],
       merge_queue_check_failures_known: 1,
+      merge_queue_required_check_failures_known: 1,
+      merge_queue_checks_passed_known: 1,
       merge_queue_conflicts_known: 1,
       merge_queue_retries_known: 1,
       merge_queue_recuts_known: 1,
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('merge_events=read');
-    expect(out).toContain('merge_queue=4(blocked:2[queue:1,required_checks:1,review:1],check_failures:1,conflicts:1,retries:1,recuts:1)');
+    expect(out).toContain('merge_queue=4(blocked:2[queue:1,required_checks:1,review:1],' +
+      'check_failures:1,required_check_failures:1,checks_passed:1,conflicts:1,retries:1,recuts:1)');
   });
 
   it('tallies unknown-cohort merge-queue diagnostics without reducing unresolved', async () => {
@@ -3482,6 +3628,7 @@ describe('merge-queue evidence', () => {
       mergeEvent(200, 'check_observed', { conclusion: 'failure', required: true }),
       mergeEvent(200, 'retry_requested'),
       mergeEvent(201, 'opened'),
+      mergeEvent(201, 'checks_passed'),
       mergeEvent(201, 'recut_requested'),
     ]);
     const { code, report } = await runJson();
@@ -3493,6 +3640,8 @@ describe('merge-queue evidence', () => {
       unknown_merge_queue_blocked: 1,
       unknown_merge_queue_blocked_reasons: [{ reason: 'conflict', jobs: 1 }],
       unknown_merge_queue_check_failures: 1,
+      unknown_merge_queue_required_check_failures: 1,
+      unknown_merge_queue_checks_passed: 1,
       unknown_merge_queue_conflicts: 0,
       unknown_merge_queue_retries: 1,
       unknown_merge_queue_recuts: 1,
@@ -3501,7 +3650,8 @@ describe('merge-queue evidence', () => {
       unknown_unresolved: 4,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('merge_queue=2(blocked:1[conflict:1],check_failures:1,conflicts:0,retries:1,recuts:1)');
+    expect(out).toContain('merge_queue=2(blocked:1[conflict:1],' +
+      'check_failures:1,required_check_failures:1,checks_passed:1,conflicts:0,retries:1,recuts:1)');
     expect(out).toContain('unresolved=4');
   });
 
@@ -3518,7 +3668,10 @@ describe('merge-queue evidence', () => {
       status: 'proposed', merge_events_state: 'missing', merge_events_truncated: false,
       unknown_merge_queue: null, unknown_merge_queue_blocked: null,
       unknown_merge_queue_blocked_reasons: null,
-      unknown_merge_queue_check_failures: null, unknown_merge_queue_conflicts: null,
+      unknown_merge_queue_check_failures: null,
+      unknown_merge_queue_required_check_failures: null,
+      unknown_merge_queue_checks_passed: null,
+      unknown_merge_queue_conflicts: null,
       unknown_merge_queue_retries: null, unknown_merge_queue_recuts: null,
     });
     expect(report.proposals[0].evidence).toMatchObject({ merge_queue_known: 0, merge_queue_blocked_reasons: null });

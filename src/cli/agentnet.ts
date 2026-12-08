@@ -10,7 +10,7 @@ import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameBusWorkFeed, framePeerMail } from '../core/agents/bus-cli-adapters.js';
 import { PROVIDERS, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS } from '../core/agents/bus-v2-schema.js';
 const usage = `phm agentnet peers mesh [--json]
-phm agentnet peers work-feed [--claims] [--open] [--claimable] [--status <${WORK_STATUSES.join('|')}>] [--job <id>] [--repo <owner/name>] [--provider <${PROVIDERS.join('|')}>] [--tier <${WORK_TIERS.join('|')}>] [--to <label>] [--with <peer>] [--owner <agent>] [--exclude-owner <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_FEED_LIMIT_MAX}>] [--frame <cli>] [--json]
+phm agentnet peers work-feed [--claims] [--open] [--claimable] [--diverged] [--status <${WORK_STATUSES.join('|')}>] [--job <id>] [--repo <owner/name>] [--provider <${PROVIDERS.join('|')}>] [--tier <${WORK_TIERS.join('|')}>] [--to <label>] [--with <peer>] [--owner <agent>] [--exclude-owner <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_FEED_LIMIT_MAX}>] [--frame <cli>] [--json]
 phm agentnet peers list [--json]
 phm agentnet peers read [--after <cursor>] [--matched] [--from <callsign>] [--exclude-from <callsign>] [--to <label>] [--with <peer>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains <text>] [--id <id>] [--kind <kind>] [--body-kind <kind>] [--priority P0..P3] [--peer-kind <task|review|handoff|query|social>] [--thread <id>] [--reply-to <id>] [--job <id>] [--result <reserved|admitted|complete|failed>] [--frame <cli>] [--json]
 phm agentnet peers send <to|#channel-id> <task|review|handoff|query|social> <text> [--reply-to <id>] [--thread <id>] [--json]
@@ -40,7 +40,8 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
 }): Promise<number> {
   if (!args.length || args.includes('--help') || args.includes('-h')) { console.log(usage); return 0; }
   const positional: string[] = []; let after: number | undefined; let apply = false, replyTo: string | undefined, threadId: string | undefined;
-  let feedClaims = false, feedOpen = false, feedClaimable = false, frame: string | undefined, readMatched = false;
+  let feedClaims = false, feedOpen = false, feedClaimable = false, feedDiverged = false,
+    frame: string | undefined, readMatched = false;
   const readFilters: Record<string, string> = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -50,6 +51,7 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
     if (arg === '--claims' && !feedClaims) { feedClaims = true; continue; }
     if (arg === '--open' && !feedOpen) { feedOpen = true; continue; }
     if (arg === '--claimable' && !feedClaimable) { feedClaimable = true; continue; }
+    if (arg === '--diverged' && !feedDiverged) { feedDiverged = true; continue; }
     if (arg === '--matched' && !readMatched) { readMatched = true; continue; }
     if ((arg === '--reply-to' && replyTo === undefined) || (arg === '--thread' && threadId === undefined)) {
       const value = args[++i];
@@ -74,7 +76,7 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
   }
   const [group, verb, name, kind, text] = positional;
   const hasReadFilters = Object.keys(readFilters).length > 0;
-  const hasFeedFlags = feedClaims || feedOpen || feedClaimable ||
+  const hasFeedFlags = feedClaims || feedOpen || feedClaimable || feedDiverged ||
     [...FEED_VALUE_FLAGS].some(flag => readFilters[flag] !== undefined);
   const hasFrame = frame !== undefined;
   try {
@@ -144,6 +146,7 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
       if (feedClaims) input.claims = 'true';
       if (feedOpen) input.open = 'true';
       if (feedClaimable) input.claimable = 'true';
+      if (feedDiverged) input.diverged = 'true';
       const parsed = parseBusWorkFeedQuery(input,
         { root: { ...agentnetPaths(), ...options }.busRoot, now: (options.now ?? Date.now)() });
       if (!parsed.ok) { console.error(`phm agentnet: ${parsed.error}`); return 2; }

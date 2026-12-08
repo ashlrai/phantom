@@ -389,6 +389,7 @@ function printEvalHelp(): void {
   console.log(`    ashlr eval swe-bench [--fixtures] [--dataset <path>] [--engine <id>]`);
   console.log(`    ashlr eval router --dataset <jobs.jsonl> [--policy <name>] [--check <baseline.json>] [--json]`);
   console.log(`    ashlr eval dataset [--runs-dir <dir>] [--out <jobs.jsonl>] [--json]`);
+  console.log(`    ashlr eval dataset --prompt-arms [--spec <experiment.json>] [--window-hours <h>] [--limit <n>] [--out <jobs.jsonl>] [--json]`);
   console.log(`    ashlr eval prompts --dataset <jobs.jsonl> [--spec <experiment.json>] [--promote] [--json]`);
   console.log(`    ashlr eval passk [--dataset <golden.jsonl>] [--lane <lane:engine>]... [--trials N] [--k K] [--json]`);
   console.log(`    PHANTOM_CHECKPOINTS=1 ashlr eval checkpoints --file <fixture.json> [--json]`);

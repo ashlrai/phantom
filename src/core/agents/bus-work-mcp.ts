@@ -8,7 +8,10 @@
  * (message-id leases resolved to the retained envelope they cover), open
  * and announced work-feed jobs with per-key hold coverage — each blocked
  * key's shown holders (owner label, lease expiry, claim class) named
- * inline — claimable work
+ * inline — plus the durable work-status registry rows those announcements
+ * left behind once their retained receipts rolled off, so a feed-forgotten
+ * job's last recorded status and live claim coverage still answer "where
+ * does my announced work stand" — claimable work
  * envelopes and worker-handoff assignments in bus-next order, the
  * conversation threads waiting on its answer, its own unanswered asks,
  * blocked threads it is party to, wake hints, the next inbox page,
@@ -24,7 +27,11 @@
  * `readFleetCoordinationPending` read `phm fleet coordination inbox`
  * serves — its registry channels, the outbound send-gate verdict every
  * bus write verb passes through (`probeLocalWriteGate`, the same read
- * `agents bus status`'s `sendGate` section serves) and its bot-seat
+ * `agents bus status`'s `sendGate` section serves), the org-plane
+ * outbox's pending `org.membership` bus deliveries (`readAgentPlane`'s
+ * undelivered ledger, the same read `phm fleet org-sync`/`org-board`,
+ * `agents bus status`'s `orgOutbox` probe and the unified inbox's
+ * `org-outbox` source serve) and its bot-seat
  * handoff records. Every
  * section
  * reports its own read state, so one unreadable store degrades only its

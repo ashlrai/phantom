@@ -82,6 +82,7 @@ describe('ashlr_agent_bus_work_feed registration', () => {
         claims: { type: 'boolean' },
         open: { type: 'boolean' },
         claimable: { type: 'boolean' },
+        diverged: { type: 'boolean' },
         status: { enum: expect.arrayContaining(['queued', 'running', 'done']) },
         provider: { enum: expect.arrayContaining(['devin', 'claude']) },
         tier: { enum: expect.arrayContaining(['fast', 'frontier']) },
@@ -105,7 +106,7 @@ describe('ashlr_agent_bus_work_feed argument gates', () => {
   it('refuses malformed filter values before any store read', async () => {
     for (const args of [
       { limit: 0 }, { limit: 201 }, { limit: 1.5 }, { limit: '5' }, { limit: null },
-      { claims: 'yes' }, { open: 1 }, { claimable: null },
+      { claims: 'yes' }, { open: 1 }, { claimable: null }, { diverged: 'yes' }, { diverged: 1 }, { diverged: null },
       { status: 'bogus' }, { status: 5 }, { provider: 'bogus' }, { tier: 'bogus' },
       { result: 'bogus' }, { result: 'COMPLETE' },
       { job: 'has space' }, { job: '' }, { repo: 'no-slash' }, { repo: 'a/b/c' },
@@ -196,6 +197,48 @@ describe('ashlr_agent_bus_work_feed read', () => {
     // honest verified-empty 'missing' source with no holds, never an
     // invented 'available' claim list.
     expect(joined['claims']).toMatchObject({ source: 'missing', holds: [] });
+  });
+
+  it('filters to jobs whose newest work.result diverges, needing no claims join', async () => {
+    const at = 1_800_000_000_000;
+    const append = (envelope: BusEnvelope, when: number) =>
+      expect(appendBusInbox(envelope, { root: fleetRoot, now: () => when }).status).toBe('posted');
+    const post = (id: string, jobId: string, when: number) => append({
+      id, from: 'agent:planner', to: 'leaders', priority: 'P2', ttl: 120_000,
+      body: { kind: 'work.post', jobId, title: `Work ${jobId}`, repo: 'ashlrai/phantom',
+        claimKeys: ['repo:ashlrai/phantom'], provider: 'devin' },
+    }, when);
+    const result = (id: string, jobId: string, outcome: string, when: number) => append({
+      id, from: 'agent:worker', to: 'leaders', priority: 'P2', ttl: 120_000,
+      body: { kind: 'work.result', jobId, claimKey: `queue:${jobId}`,
+        queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', outcome },
+    }, when);
+    const status = (id: string, jobId: string, value: string, when: number) => append({
+      id, from: 'agent:planner', to: 'leaders', priority: 'P2', ttl: 120_000,
+      body: { kind: 'work.status', jobId, status: value },
+    }, when);
+    // RQ-diverged: a complete report lands after the post with no status move.
+    post('p-div', 'RQ-diverged', at);
+    result('r-div', 'RQ-diverged', 'complete', at + 2_000);
+    // RQ-reflected: the running status lands after the report — reconciled.
+    post('p-ref', 'RQ-reflected', at);
+    result('r-ref', 'RQ-reflected', 'complete', at + 1_000);
+    status('s-ref', 'RQ-reflected', 'running', at + 2_000);
+    // RQ-plain: no result at all — nothing to diverge.
+    post('p-plain', 'RQ-plain', at);
+
+    const feed = payload(await callNativeTool(NAME, { diverged: true }));
+    expect(feed['status']).toBe('ok');
+    expect(feed['matched']).toBe(1);
+    expect((feed['jobs'] as { id: string }[]).map(job => job.id)).toEqual(['RQ-diverged']);
+    // The verdict reads the job's own citations — no claims join is attached.
+    expect('claims' in feed).toBe(false);
+    // Composes with the other filters; an honest empty page when nothing diverges.
+    const none = payload(await callNativeTool(NAME, { diverged: true, job: 'RQ-plain' }));
+    expect(none['status']).toBe('ok');
+    expect(none['matched']).toBe(0);
+    expect(none['jobs']).toEqual([]);
   });
 
   it('reports an honest empty feed when nothing is announced', async () => {

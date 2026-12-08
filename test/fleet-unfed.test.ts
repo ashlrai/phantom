@@ -1,11 +1,11 @@
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 import { cmdFleetUnfed } from '../src/cli/fleet-unfed.js';
 import { currentUnfed, foldClaimOverrides, foldDecisionOutcomes, foldMarketOverrides, foldReroutes, foldRouteRejections, foldUnfedHistory, readyHints, renderUnfed } from '../src/core/fleet/unfed-capacity.js';
-import { parseReadyMarketRows, promptSizeHint, readyMarketLine } from '../src/core/fleet/unfed-market.js';
+import { parseReadyMarketRows, promptSizeHint, readyAdmissionKey, readyMarketLine } from '../src/core/fleet/unfed-market.js';
 
 let dir: string;
 const saved = process.env.ASHLR_RUNS_DIR;
@@ -15,7 +15,10 @@ const savedDiskEnv = {
 };
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'fleet-unfed-'));
+  // Canonical root: on macOS tmpdir() sits under /var -> /private/var, and
+  // dispatchd's prompts-prefix check compares the RESOLVED prompt path to
+  // the LITERAL runs-root prefix — a symlinked root is its own test below.
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'fleet-unfed-')));
   mkdirSync(join(dir, 'queue'));
   mkdirSync(join(dir, 'metrics'));
   process.env.ASHLR_RUNS_DIR = dir;
@@ -340,6 +343,120 @@ describe('derived per-job market gates', () => {
     expect(rows.find(r => r.id === 'RQ-A')?.sizeHint).toBe(12);
     // A job the caller never read keeps the unmodelled null, not a guess.
     expect(rows.find(r => r.id === 'RQ-B')?.sizeHint).toBeNull();
+  });
+
+  const specRow = (job: string, lane: string) => [job, 'phantom', lane, 'work', `/q/prompts/${job}.md`,
+    JSON.stringify({ preferred_lane: lane })].join('\t');
+  const pacingBudget = (lane: string, used: number, resetAt?: number) =>
+    JSON.stringify({ [lane]: { weekly_used_pct: used, ...(resetAt === undefined ? {} : { reset_at: resetAt }) } });
+
+  it('replays dispatchd weekly-quota pacing: routine rows defer ahead of the reset window', () => {
+    const lanes = { claude: { running: 0, target: 2, held: false }, 'codex-personal': { running: 0, target: 2, held: false } };
+    // Half the weekly window remains: elapsed 0.5 paces routine work to 60%.
+    const budget = pacingBudget('claude', 70, NOW / 1000 + 3.5 * 86400);
+    const report = currentUnfed(statusWith(lanes), specRow('RQ-A', 'claude') + '\n', {
+      slots: '{}', budget, nowMs: NOW,
+    });
+    const claude = report.resources.find(r => r.lane === 'claude')!;
+    expect(claude.hintedBlocked?.['quota_pacing']).toBe(1);
+    expect(claude.hintedBlocked?.['deferred_after_selection']).toBeUndefined();
+    // The unpaced lane still passes the same row through to deferred_after_selection.
+    const personal = report.resources.find(r => r.lane === 'codex-personal')!;
+    expect(personal.blocked['deferred_after_selection']).toBe(1);
+    expect(personal.blocked['quota_pacing']).toBeUndefined();
+  });
+
+  it('paces routine work against elapsed+10% and admits inside the window', () => {
+    const lanes = { claude: { running: 0, target: 2, held: false }, 'codex-personal': { running: 0, target: 2, held: false } };
+    // Six days remain: elapsed ~0.143 paces routine work to ~24.3%.
+    const reset = NOW / 1000 + 6 * 86400;
+    const report = currentUnfed(statusWith(lanes),
+      specRow('RQ-A', 'claude') + '\n' + specRow('RQ-B', 'codex-personal') + '\n', {
+        slots: '{}',
+        budget: JSON.stringify({
+          claude: { weekly_used_pct: 20, reset_at: reset },
+          'codex-personal': { weekly_used_pct: 30, reset_at: reset },
+        }),
+        nowMs: NOW,
+      });
+    expect(report.resources.find(r => r.lane === 'claude')!.hintedBlocked?.['deferred_after_selection']).toBe(1);
+    expect(report.resources.find(r => r.lane === 'claude')!.hintedBlocked?.['quota_pacing']).toBeUndefined();
+    expect(report.resources.find(r => r.lane === 'codex-personal')!.hintedBlocked?.['quota_pacing']).toBe(1);
+  });
+
+  it('spends the 95% critical reserve only for P0/critical READY lines', () => {
+    const lanes = { claude: { running: 0, target: 3, held: false } };
+    const budget = pacingBudget('claude', 70, NOW / 1000 + 3.5 * 86400);
+    const routerQueue = '- READY RQ-A (P0): urgent fix\n- READY RQ-B (P1): routine work\n';
+    const report = currentUnfed(statusWith(lanes),
+      specRow('RQ-A', 'claude') + '\n' + specRow('RQ-B', 'claude') + '\n' + specRow('RQ-C', 'claude') + '\n', {
+        slots: '{}', budget, routerQueue, nowMs: NOW,
+      });
+    const claude = report.resources.find(r => r.lane === 'claude')!;
+    // RQ-A's P0 envelope marks it urgent: 70% is inside the 95% reserve.
+    // RQ-B paces routine; RQ-C has no READY line at all and paces routine.
+    expect(claude.hintedBlocked?.['deferred_after_selection']).toBe(1);
+    expect(claude.hintedBlocked?.['quota_pacing']).toBe(2);
+  });
+
+  it('defers even urgent work past the 95% critical reserve', () => {
+    const lanes = { claude: { running: 0, target: 2, held: false } };
+    const budget = pacingBudget('claude', 96, NOW / 1000 + 3.5 * 86400);
+    const routerQueue = '- READY RQ-A (critical): urgent fix\n';
+    const report = currentUnfed(statusWith(lanes), specRow('RQ-A', 'claude') + '\n', {
+      slots: '{}', budget, routerQueue, nowMs: NOW,
+    });
+    const claude = report.resources.find(r => r.lane === 'claude')!;
+    expect(claude.hintedBlocked?.['quota_pacing']).toBe(1);
+    expect(claude.hintedBlocked?.['deferred_after_selection']).toBeUndefined();
+  });
+
+  it('falls back to the 60% routine ceiling when the reset is missing or unusable', () => {
+    const lanes = { claude: { running: 0, target: 2, held: false }, 'codex-personal': { running: 0, target: 2, held: false } };
+    const cases = [
+      pacingBudget('claude', 70),                                  // no reset_at at all
+      pacingBudget('claude', 70, NOW / 1000 - 3600),               // reset already past
+      pacingBudget('claude', 70, NOW / 1000 + 8 * 86400),          // reset beyond the 7d window
+      JSON.stringify({ claude: { weekly_used_pct: 70, reset_at: 'soon' } }), // unparseable reset
+    ];
+    for (const budget of cases) {
+      const report = currentUnfed(statusWith(lanes), specRow('RQ-A', 'claude') + '\n', {
+        slots: '{}', budget, nowMs: NOW,
+      });
+      const claude = report.resources.find(r => r.lane === 'claude')!;
+      expect(claude.hintedBlocked?.['quota_pacing']).toBe(1);
+      expect(claude.hintedBlocked?.['deferred_after_selection']).toBeUndefined();
+    }
+    // codex-personal's 55% reading admits under the same fallback on its own lane.
+    const personal = currentUnfed(statusWith(lanes), specRow('RQ-A', 'codex-personal') + '\n', {
+      slots: '{}', budget: pacingBudget('codex-personal', 55), nowMs: NOW,
+    }).resources.find(r => r.lane === 'codex-personal')!;
+    expect(personal.hintedBlocked?.['deferred_after_selection']).toBe(1);
+  });
+
+  it('never blocks on unknown usage readings, and out-of-domain use still exhausts quota at choose', () => {
+    const lanes = { claude: { running: 0, target: 2, held: false } };
+    for (const budget of [
+      '{}',                                                        // no lane row at all
+      JSON.stringify({ claude: {} }),                              // missing weekly_used_pct
+      JSON.stringify({ claude: { weekly_used_pct: '70' } }),       // non-numeric
+      JSON.stringify({ claude: { weekly_used_pct: true } }),       // boolean is not a reading
+    ]) {
+      const report = currentUnfed(statusWith(lanes), specRow('RQ-A', 'claude') + '\n', {
+        slots: '{}', budget, nowMs: NOW,
+      });
+      const claude = report.resources.find(r => r.lane === 'claude')!;
+      expect(claude.hintedBlocked?.['deferred_after_selection']).toBe(1);
+      expect(claude.hintedBlocked?.['quota_pacing']).toBeUndefined();
+    }
+    // 101% is outside usage_verdict's 0-100 domain — pacing admits — but the
+    // remaining-quota projection still reads 0, so the market's own
+    // quota_exhausted rejection fires before the pacing gate, like dispatchd.
+    const over = currentUnfed(statusWith(lanes), specRow('RQ-A', 'claude') + '\n', {
+      slots: '{}', budget: JSON.stringify({ claude: { weekly_used_pct: 101 } }), nowMs: NOW,
+    }).resources.find(r => r.lane === 'claude')!;
+    expect(over.hintedBlocked?.['quota_exhausted']).toBe(1);
+    expect(over.hintedBlocked?.['quota_pacing']).toBeUndefined();
   });
 });
 
@@ -1885,6 +2002,41 @@ describe('phm fleet unfed', () => {
     expect(last.hintedBlocked?.['local_scope_unavailable']).toBeUndefined();
     expect(last.hintedBlocked?.['deferred_after_selection']).toBe(1);
   });
+
+  it('ignores a custom prompt cell when a symlinked runs root breaks dispatchd\'s literal prompts-prefix check', async () => {
+    // dispatchd's gate is realpath(prompt).startswith(Q + "/prompts/") — the
+    // resolved prompt must still carry the LITERAL prompts prefix. When the
+    // runs root crosses a symlink (a linked ~/.ashlr-runs, a symlinked
+    // ASHLR_RUNS_DIR), every custom cell fails that check and the dispatcher
+    // reads queue/prompts/<job>.md instead; the replay must agree.
+    const realRoot = join(dir, 'real-root');
+    mkdirSync(join(realRoot, 'queue', 'prompts'), { recursive: true });
+    const linkRoot = join(dir, 'link-root');
+    symlinkSync(realRoot, linkRoot, 'dir');
+    process.env.ASHLR_RUNS_DIR = linkRoot;
+    writeFileSync(join(realRoot, 'queue', 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(),
+      lanes: {
+        'codex-local': { running: 0, target: 2, held: false },
+        claude: { running: 0, target: 2, held: false },
+      },
+    }));
+    writeFileSync(join(realRoot, 'queue', 'slots.json'), '{}');
+    // The cell names the oversize custom prompt through the symlinked root;
+    // dispatchd resolves it outside the literal prefix and serves RQ-A.md.
+    writeFileSync(join(realRoot, 'queue', 'prompts', 'custom.md'),
+      'RQ-A (P1, pool=codex-local, size<=100): too big for local\n');
+    writeFileSync(join(realRoot, 'queue', 'prompts', 'RQ-A.md'),
+      'RQ-A (P1, pool=codex-local, size<=40): scoped local work\n');
+    writeFileSync(join(realRoot, 'queue', 'ready.tsv'),
+      ['RQ-A', 'phantom', 'codex-local', 'mid', join(linkRoot, 'queue', 'prompts', 'custom.md')].join('\t') + '\n');
+    interface Resource { lane: string; hintedBlocked?: Record<string, number> | null }
+    const localOf = (json: string) =>
+      (JSON.parse(json) as { resources: Resource[] }).resources.find(r => r.lane === 'codex-local')!;
+    const local = localOf((await run(['--json'])).lines[0]!);
+    expect(local.hintedBlocked?.['local_scope_unavailable']).toBeUndefined();
+    expect(local.hintedBlocked?.['deferred_after_selection']).toBe(1);
+  });
 });
 
 describe('status freshness', () => {
@@ -2718,6 +2870,95 @@ describe('ready row validation', () => {
     expect(report.invalidRows).toBe(2);
     expect(report.resources.find(r => r.lane === 'a')).toMatchObject({ readyHinted: 2, waitingElsewhere: 0, unfed: false });
     expect(report.resources.find(r => r.lane === 'b')).toMatchObject({ waitingElsewhere: 2, unfed: true, blocked: { admission_stopped: 2 } });
+  });
+});
+
+describe('candidate admission', () => {
+  const ALANES = {
+    a: { running: 0, target: 2, held: false },
+    b: { running: 0, target: 2, held: false },
+  };
+  const arow = (job: string, repo = 'phantom', prompt = `/q/prompts/${job}.md`, lane = 'a') =>
+    [job, repo, lane, 'work', prompt].join('\t');
+
+  it('counts dispatchd candidate-gate rejections as invalid rows when verdicts are supplied', () => {
+    const admission = new Map([
+      [readyAdmissionKey('ghost', '/q/prompts/RQ-NOREPO.md'), 'repo_missing' as const],
+      [readyAdmissionKey('phantom', '/q/prompts/RQ-NOPROMPT.md'), 'prompt_missing' as const],
+      [readyAdmissionKey('phantom', '/elsewhere/RQ-OUT.md'), 'prompt_outside_prompts' as const],
+    ]);
+    const ready = [
+      arow('RQ-OK'),
+      arow('RQ-NOREPO', 'ghost'),
+      arow('RQ-NOPROMPT'),
+      arow('RQ-OUT', 'phantom', '/elsewhere/RQ-OUT.md'),
+      [arow('RQ-BADSPEC'), '{"bogus":1}'].join('\t'),
+    ].join('\n');
+    const report = currentUnfed(JSON.stringify({ lanes: ALANES }), ready, { admission });
+    // Three gate rejections plus the spec-invalid row; only RQ-OK waits.
+    expect(report.waiting).toBe(1);
+    expect(report.invalidRows).toBe(4);
+    const hints = readyHints(ready, null, null, admission);
+    expect(hints.waiting).toBe(1);
+    expect(hints.invalid).toBe(4);
+    // The same rows without verdicts keep the gate unmodelled: all but the
+    // spec-invalid row wait, exactly like before.
+    const unmodelled = currentUnfed(JSON.stringify({ lanes: ALANES }), ready);
+    expect(unmodelled.waiting).toBe(4);
+    expect(unmodelled.invalidRows).toBe(1);
+  });
+
+  it('keeps gate-rejected rows in the stopped waiting set like dispatchd', () => {
+    // An admission-stopped tick never ran dispatchd's candidate gate either:
+    // its _waiting counts every JID+tier-valid row by raw lane, gate verdicts
+    // or not — while invalidRows still names what the market could not take.
+    const admission = new Map([[readyAdmissionKey('ghost', '/q/prompts/RQ-NOREPO.md'), 'repo_missing' as const]]);
+    const status = JSON.stringify({ lanes: ALANES, paused: 'hold' });
+    const ready = [arow('RQ-OK'), arow('RQ-NOREPO', 'ghost')].join('\n');
+    const report = currentUnfed(status, ready, { admission });
+    expect(report.fleetStop).toBe('admission_stopped');
+    expect(report.waiting).toBe(2);
+    expect(report.invalidRows).toBe(1);
+  });
+
+  it('reads the live gate end to end: repo clone and prompt file decide invalidRows', async () => {
+    // dispatchd's host signature is ~/Projects/ashlrai; create it under the
+    // worker home and remove it again so sibling tests stay unmodelled.
+    const projects = join(homedir(), 'Projects');
+    mkdirSync(join(projects, 'ashlrai', 'phantom'), { recursive: true });
+    try {
+      // The literal prompts-prefix check compares realpath output, so the
+      // runs root must be canonical (macOS tmpdir crosses /var -> /private/var).
+      const root = realpathSync(dir);
+      const prompts = join(root, 'queue', 'prompts');
+      mkdirSync(prompts, { recursive: true });
+      const okPrompt = join(prompts, 'RQ-OK.md');
+      writeFileSync(okPrompt, 'task');
+      const savedRuns = process.env.ASHLR_RUNS_DIR;
+      process.env.ASHLR_RUNS_DIR = root;
+      try {
+        writeFileSync(join(root, 'queue', 'status.json'), JSON.stringify({
+          schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), lanes: LANES,
+        }));
+        writeFileSync(join(root, 'queue', 'ready.tsv'), [
+          [ 'RQ-OK', 'phantom', 'codex-personal', 'work', okPrompt ].join('\t'),
+          [ 'RQ-NOREPO', 'ghost', 'codex-personal', 'work', okPrompt ].join('\t'),
+          [ 'RQ-NOPROMPT', 'phantom', 'codex-personal', 'work', join(prompts, 'gone.md') ].join('\t'),
+          [ 'RQ-OUTSIDE', 'phantom', 'codex-personal', 'work', join(root, 'queue', 'outside.md') ].join('\t'),
+        ].join('\n'));
+        const { code, lines } = await run();
+        // Exit 1: the one admitted row still waits on a full lane — unfed.
+        expect(code).toBe(1);
+        const report = JSON.parse(lines.at(-1)!);
+        expect(report.invalidRows).toBe(3);
+        expect(report.waiting).toBe(1);
+      } finally {
+        if (savedRuns === undefined) delete process.env.ASHLR_RUNS_DIR;
+        else process.env.ASHLR_RUNS_DIR = savedRuns;
+      }
+    } finally {
+      rmSync(projects, { recursive: true, force: true });
+    }
   });
 });
 

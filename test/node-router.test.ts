@@ -120,7 +120,8 @@ describe('node router', () => {
     f.box.join('n', { owners: ['o'] });
     f.box.enqueue('j', { owner: 'o' });
     f.advance(100);
-    expect(f.box.plan()[0]).toMatchObject({ nodeId: null, fix: expect.stringContaining('phm node join') });
+    expect(f.box.plan()[0]).toMatchObject({ nodeId: null,
+      fix: "No live node belongs to owner 'o'. On n, rejoin with: phm node join --node n --owner o" });
   });
 
   it('the no-node fix prints the shortest runnable join, naming the caps the job needs', () => {
@@ -132,6 +133,68 @@ describe('node router', () => {
       fix: "No live node belongs to owner 'o'. gh jobs also need a working gh login on that machine — run 'gh auth login' there; the join probes it once and a missing login stays fenced until a --probe-auth beat reports ok. Run: phm node join --owner o --caps build,gh" });
     expect(plan.find(r => r.jobId === 'j-plain')).toMatchObject({ nodeId: null,
       fix: "No live node belongs to owner 'o'. Run: phm node join --owner o" });
+  });
+
+  it('an expired record gets its profile-preserving rejoin, not a first join that drops it', () => {
+    const f = fixture();
+    // The dead record advertised two owner scopes, three caps and a slot
+    // bound; a bare `join --owner o --caps gh` would silently drop all of it.
+    f.box.join('old-box', { owners: ['o', 'ops'], caps: ['build', 'codex'], slots: 2 });
+    f.box.enqueue('j', { owner: 'o', requires: ['gh'] });
+    f.advance(100);
+    const route = f.box.plan()[0]!;
+    expect(route.nodeId).toBeNull();
+    expect(route.fix).toBe("No live node belongs to owner 'o'. gh jobs also need a working gh login on that machine — run 'gh auth login' there; the join probes it once and a missing login stays fenced until a --probe-auth beat reports ok. On old-box, rejoin with: phm node join --node old-box --owner o,ops --caps build,codex,gh --slots 2");
+    // The named rejoin is the real fix: it runs on the dead record and the
+    // job then routes — caps merged, every owner scope kept.
+    const rejoined = f.box.join('old-box', { owners: ['o', 'ops'], caps: ['build', 'codex', 'gh'], slots: 2 })!;
+    f.box.heartbeat(rejoined, { auth: 'ok' });
+    expect(f.box.plan()[0]).toMatchObject({ jobId: 'j', nodeId: 'old-box' });
+  });
+
+  it('picks the expired record missing the fewest required caps, ties by node id', () => {
+    const f = fixture();
+    f.box.join('zeta', { owners: ['o'], caps: ['build'] });
+    f.box.join('alpha', { owners: ['o'], caps: ['build', 'gh'] });
+    f.box.enqueue('j', { owner: 'o', requires: ['gh'] });
+    f.advance(100);
+    // alpha already advertises gh; zeta needs it merged in — alpha wins on
+    // missing-cap count even though its id sorts first anyway.
+    expect(f.box.plan()[0]!.fix).toContain('On alpha, rejoin with: phm node join --node alpha --owner o --caps build,gh');
+    // With alpha gone, the remaining record still gets the merged rejoin.
+    f.box.leave({ nodeId: 'alpha', session: 2 });
+    expect(f.box.plan()[0]!.fix).toContain('On zeta, rejoin with: phm node join --node zeta --owner o --caps build,gh');
+  });
+
+  it('an expired record under a different owner scope does not answer for this one', () => {
+    const f = fixture();
+    f.box.join('old-box', { owners: ['ops'], caps: ['build'] });
+    f.box.enqueue('j', { owner: 'o' });
+    f.advance(100);
+    expect(f.box.plan()[0]).toMatchObject({ nodeId: null,
+      fix: "No live node belongs to owner 'o'. Run: phm node join --owner o" });
+  });
+
+  it('keeps the bare first join on a pool store — workers rejoin themselves', () => {
+    const f = fixture();
+    initializePool(f.store, 'primary-mac', 'backup-mac', 1_000);
+    f.box.join('old-box', { owners: ['o'], caps: ['build'] });
+    f.box.enqueue('j', { owner: 'o' });
+    f.advance(100);
+    expect(f.box.plan()[0]).toMatchObject({ nodeId: null,
+      fix: "No live node belongs to owner 'o'. Run: phm node join --owner o" });
+  });
+
+  it('a version-report cap stays out of the rejoin caps and keeps its caveat', () => {
+    const f = fixture();
+    f.box.join('old-box', { owners: ['o'], caps: ['build', 'phm-9.9.9'] });
+    f.box.enqueue('j', { owner: 'o', requires: ['phm-1.2.3'] });
+    f.advance(100);
+    const fix = f.box.plan()[0]!.fix!;
+    expect(fix).toContain('phm-1.2.3 names a phm build, not a --caps choice');
+    expect(fix).toContain('phm node join --node old-box --owner o --caps build');
+    expect(fix).not.toContain('phm-9.9.9');
+    expect(fix).not.toContain('--caps phm-1.2.3');
   });
 
   it('names the gh-auth fix when a node advertises the cap but is unauthed', () => {
@@ -218,8 +281,9 @@ describe('node router', () => {
     // node-b is missing only aider, so the rejoin targets it — and carries its
     // owners, non-version caps plus the job's caps (state keeps both lists
     // sorted), and its slot bound. The join-managed phm-<version> marker stays
-    // out, as joinHintCommand rules.
-    expect(route.fix).toContain('On node-b, rejoin with: phm node join --node node-b --owner acme --caps claude,gh,aider');
+    // out, as joinHintCommand rules. The live node must be left before the
+    // rejoin join runs — the fix names that leave ahead of the join.
+    expect(route.fix).toContain('On node-b, leave and rejoin — phm node leave --node node-b --session 2; then rejoin with: phm node join --node node-b --owner acme --caps claude,gh,aider');
     expect(route.fix).not.toContain(versionCap('1.2.3')!);
     expect(route.fix).not.toContain('node-a');
     // node-a's wider profile would have been the worse pick: two missing caps.
@@ -576,8 +640,12 @@ describe('phm node CLI', () => {
     expect(text.out).toContain('phm node beat --node desktop --session ');
     const again = await cli('join', '--node', 'laptop', '--owner', 'acme', '--json');
     expect(again.code).toBe(1);
-    expect(JSON.parse(again.out).error).toMatchObject({ code: 'node-live',
+    const liveError = JSON.parse(again.out).error;
+    expect(liveError).toMatchObject({ code: 'node-live',
       fix: expect.stringContaining(`phm node leave --node laptop --session ${joined.session}`) });
+    // The printed recovery is leave-then-rejoin, and the rejoin carries --watch
+    // so the restored session holds like the join that created it.
+    expect(liveError.fix).toContain('then rejoin with: phm node join --node laptop --owner acme --watch');
     const stale = await cli('beat', '--node', 'laptop', '--session', '999', '--json');
     expect(stale.code).toBe(1);
     const error = JSON.parse(stale.out).error;
@@ -1694,9 +1762,10 @@ describe('carried G02 plan behavior', () => {
       const route = f.box.plan('o')[0]!;
       expect(route.nodeId).toBeNull();
       // The rejoin names the live node and keeps every advertised owner, cap and
-      // slot. The command stays a single join so the standalone path can append
-      // --watch; a leave chained in front of it would break that tail.
-      expect(route.fix).toContain('On mac-1, rejoin with: phm node join --node mac-1 --owner o,ops --caps build,gh --slots 2');
+      // slot. The node is live, so the fix leads with its leave — the join a
+      // live node refuses — and still closes on the join so the standalone path
+      // can append --watch.
+      expect(route.fix).toContain('On mac-1, leave and rejoin — phm node leave --node mac-1 --session 1; then rejoin with: phm node join --node mac-1 --owner o,ops --caps build,gh --slots 2');
     });
 
     it('the caps fix restores the declared bound, never a beat-zeroed effective one', () => {
@@ -1739,7 +1808,7 @@ describe('carried G02 plan behavior', () => {
       const route = f.box.plan('o')[0]!;
       // caps-only misses codex alone and its gh auth is ok; auth-blocked misses
       // gh and codex and would still refuse on auth after a rejoin.
-      expect(route.fix).toContain('On caps-only, rejoin with:');
+      expect(route.fix).toContain('On caps-only, leave and rejoin —');
       expect(route.fix).not.toContain('auth-blocked');
 
       // Equal missing-cap counts: id order would name auth-blocked, but the
@@ -1751,7 +1820,7 @@ describe('carried G02 plan behavior', () => {
       g.box.heartbeat(ready, { auth: 'ok' });
       g.box.enqueue('j', { owner: 'o', requires: ['gh'] });
       const tie = g.box.plan('o')[0]!;
-      expect(tie.fix).toContain('On caps-only, rejoin with:');
+      expect(tie.fix).toContain('On caps-only, leave and rejoin —');
       expect(tie.fix).not.toContain('auth-blocked');
     });
 

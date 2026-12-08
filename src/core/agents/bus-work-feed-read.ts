@@ -120,6 +120,60 @@ export function busWorkJobDivergedResult(job: BusWorkFeedJob): WorkFeedResultCit
 }
 
 /**
+ * The live-claim overlap index one coordination read backs: claim keys bucket
+ * by the scope a row can conflict with — team claims by their recorded repo
+ * target, `queue:` claims by their exact key, every other parsed key by its
+ * repo — so each distinct claim key scans only rows that could overlap it
+ * instead of the whole table. `coordinationRowBlocks` stays the per-candidate
+ * oracle: a row lands in a bucket only when it shares the claim key's repo or,
+ * for a queue key, its exact key — conditions overlap provably requires — so
+ * every skipped row could never have blocked and the emitted verdicts are
+ * identical to the naive row walk. Dead rows are filtered by the caller
+ * before indexing because overlapRows already answers false for them. The
+ * per-key verdicts memoize in first-use order, so a caller that stops early
+ * never pays for keys it never reached.
+ */
+export function busWorkFeedClaimOverlapIndex(live: readonly CoordinationView[]):
+  (claimKey: string) => readonly CoordinationView[] {
+  const byRepo = new Map<string, CoordinationView[]>();
+  const byQueueKey = new Map<string, CoordinationView[]>();
+  for (const row of live) {
+    if (row.origin === 'team') {
+      const repo = row.repo?.toLowerCase();
+      if (repo !== undefined && repo !== '') {
+        const bucket = byRepo.get(repo) ?? [];
+        bucket.push(row);
+        byRepo.set(repo, bucket);
+      }
+      continue;
+    }
+    const parsed = parseClaimKey(row.key);
+    if (parsed === undefined) continue;
+    if (parsed.kind === 'queue') {
+      const bucket = byQueueKey.get(row.key) ?? [];
+      bucket.push(row);
+      byQueueKey.set(row.key, bucket);
+    } else {
+      const bucket = byRepo.get(parsed.repo) ?? [];
+      bucket.push(row);
+      byRepo.set(parsed.repo, bucket);
+    }
+  }
+  const blockers = new Map<string, CoordinationView[]>();
+  return (claimKey: string): readonly CoordinationView[] => {
+    const cached = blockers.get(claimKey);
+    if (cached !== undefined) return cached;
+    const parsed = parseClaimKey(claimKey);
+    const candidates = parsed === undefined ? live
+      : parsed.kind === 'queue' ? byQueueKey.get(claimKey) ?? []
+      : byRepo.get(parsed.repo) ?? [];
+    const rows = candidates.filter(row => coordinationRowBlocks(row, claimKey));
+    blockers.set(claimKey, rows);
+    return rows;
+  };
+}
+
+/**
  * The hold evidence behind one claims join, shared by the feed annotation
  * and the `work mine` digest: the coverage state, the shown held keys grouped
  * by job id (`heldByJob`) and the shown hold rows themselves grouped the same
@@ -293,60 +347,13 @@ export function readBusWorkFeed(options: BusWorkFeedReadOptions = {}): BusWorkFe
   const holds: BusWorkFeedHold[] = [];
   let truncated = false;
   if (listed.source === 'available') {
-    // Index the live rows once by the scope a claim key can conflict with, so
-    // each distinct claim key scans only rows that could overlap it instead of
-    // the whole table. This join runs on every claims-joined feed read —
-    // `work feed --claims`, the `work mine` digest, `claim-next`'s candidate
-    // scan and the MCP feed tool — where the naive job × key × row walk costs
-    // up to ~16M overlap checks on a full store. `coordinationRowBlocks` stays
-    // the per-candidate oracle: a row lands in a bucket only when it shares the
-    // claim key's repo (team claims by their recorded repo target, resource and
-    // message claims by their parsed key) or, for a queue key, its exact key —
-    // conditions overlap provably requires — so every skipped row could never
-    // have blocked and the emitted holds, order and HOLDS_MAX truncation
-    // included, are identical. Dead rows are filtered up front because
-    // overlapRows already answers false for them.
-    const live = listed.claims.filter(row => row.live);
-    const byRepo = new Map<string, CoordinationView[]>();
-    const byQueueKey = new Map<string, CoordinationView[]>();
-    for (const row of live) {
-      if (row.origin === 'team') {
-        const repo = row.repo?.toLowerCase();
-        if (repo !== undefined && repo !== '') {
-          const bucket = byRepo.get(repo) ?? [];
-          bucket.push(row);
-          byRepo.set(repo, bucket);
-        }
-        continue;
-      }
-      const parsed = parseClaimKey(row.key);
-      if (parsed === undefined) continue;
-      if (parsed.kind === 'queue') {
-        const bucket = byQueueKey.get(row.key) ?? [];
-        bucket.push(row);
-        byQueueKey.set(row.key, bucket);
-      } else {
-        const bucket = byRepo.get(parsed.repo) ?? [];
-        bucket.push(row);
-        byRepo.set(parsed.repo, bucket);
-      }
-    }
-    // The blocking rows of one claim key, computed once and reused by every
-    // job that declares it — a shared key's overlap verdict cannot differ per
-    // job. Lazily filled in emission order, so a walk that stops at HOLDS_MAX
-    // never pays for keys it never reached.
-    const blockers = new Map<string, CoordinationView[]>();
-    const blockingRows = (claimKey: string): readonly CoordinationView[] => {
-      const cached = blockers.get(claimKey);
-      if (cached !== undefined) return cached;
-      const parsed = parseClaimKey(claimKey);
-      const candidates = parsed === undefined ? live
-        : parsed.kind === 'queue' ? byQueueKey.get(claimKey) ?? []
-        : byRepo.get(parsed.repo) ?? [];
-      const rows = candidates.filter(row => coordinationRowBlocks(row, claimKey));
-      blockers.set(claimKey, rows);
-      return rows;
-    };
+    // This join runs on every claims-joined feed read — `work feed --claims`,
+    // the `work mine` digest, `claim-next`'s candidate scan and the MCP feed
+    // tool — where the naive job × key × row walk costs up to ~16M overlap
+    // checks on a full store, so the shared index buckets live rows once and
+    // memoizes each distinct claim key's blocking rows. `coordinationRowBlocks`
+    // stays the per-candidate oracle inside the index.
+    const blockingRows = busWorkFeedClaimOverlapIndex(listed.claims.filter(row => row.live));
     outer: for (const job of result.feed.jobs) {
       for (const claimKey of job.claimKeys) {
         for (const row of blockingRows(claimKey)) {
@@ -540,6 +547,21 @@ export interface BusWorkFeedViewFilters {
    */
   result?: WorkResultOutcome;
   /**
+   * Keep only jobs whose newest retained `work.result` citation diverges
+   * from the job's last status move — the `busWorkJobDivergedResult`
+   * verdict the unified inbox's reconciliation items and this filter share:
+   * a terminal outcome (`complete`/`failed`) reported NEWER than the job's
+   * `updatedAt` while the job still reads open, so the dispatch already
+   * answered and only the announcer can post the `work.status` that
+   * reconciles it. A result the last status already reflects or predates,
+   * an in-flight `reserved`/`admitted` outcome and a job already terminal
+   * never match — the same rule every surface applies, so "which announced
+   * jobs are reported-done but unreconciled" is one filtered read instead
+   * of cross-checking `--result` hits against status times by hand. Needs
+   * no claims join: the verdict reads the job's own citations.
+   */
+  diverged?: true;
+  /**
    * Keep only jobs whose retained envelope citations include this wire id —
    * the `work.post` announcement (`postId`), the newest `work.status`
    * receipt (`statusId`) or the newest `work.result` receipt (`result.id`)
@@ -570,7 +592,7 @@ export function busWorkFeedJobCitesEnvelope(job: BusWorkFeedJob, id: string): bo
 
 /**
  * Client-side `--status`/`--job`/`--repo`/`--provider`/`--tier`/`--claimable`/`--since`/`--before`/
- * `--to`/`--with`/`--owner`/`--exclude-owner`/`--contains`/`--channel`/`--topic`/`--result`/`--id` filters and newest-first ordering shared by
+ * `--to`/`--with`/`--owner`/`--exclude-owner`/`--contains`/`--channel`/`--topic`/`--result`/`--diverged`/`--id` filters and newest-first ordering shared by
  * the feed CLIs;
  * the matchers are the `busWorkFeedPendingToMatcher`/`busWorkFeedOwnerMatcher`
  * predicates. `since` keeps jobs whose `updatedAt` — the newest status
@@ -615,6 +637,7 @@ export function projectBusWorkFeedView(result: BusWorkFeedReadResult, filters: B
       && (filters.channel === undefined || job.to.startsWith(`group:${filters.channel}:`))
       && (filters.topic === undefined || groupAddressTopicOf(job.to) === filters.topic)
       && (filters.result === undefined || job.result?.outcome === filters.result)
+      && (filters.diverged !== true || busWorkJobDivergedResult(job) !== undefined)
       && (filters.id === undefined || busWorkFeedJobCitesEnvelope(job, filters.id))
       && (containsNeedle === undefined || busWorkFeedJobSearchText(job).includes(containsNeedle)))
     .sort((a, b) => b.updatedAt - a.updatedAt);

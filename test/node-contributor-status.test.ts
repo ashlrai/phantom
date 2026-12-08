@@ -105,15 +105,18 @@ const statusJson = async (deps: ContributorDeps = {}) => {
     // status call reads the real host's memory telemetry; localLanes
     // defaults to an unsupported platform over a never-written config so no
     // status call reads the real local-lanes.json, host RAM or oMLX
-    // endpoint — a test exercising a lane state passes its own; a test
-    // exercising a probe passes its own. fork stays
+    // endpoint — the endpoint leg is stubbed to a non-answering 'unknown'
+    // verdict so a node advertising local caps never dials the real
+    // loopback port either; a test exercising a lane or endpoint state
+    // passes its own. fork stays
     // 'unknown' — the check could not complete — since ghAuth's 'ok'
     // default would otherwise let the real gh api probe run. phmPublished
     // defaults to null — the published-release read could not resolve one —
     // so no status call fetches the real registry.npmjs.org /latest
     // packument; a test exercising the published drift leg passes its own.
     const code = await cmdNodeContributor(['status', '--json'],
-      { git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', pnpm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', tree: () => 'complete', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000, memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), localLanes: { platform: 'linux', configPath: join(dir, 'absent-local-lanes.json') }, ...deps });
+      { git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', pnpm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', tree: () => 'complete', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000, memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), localLanes: { platform: 'linux', configPath: join(dir, 'absent-local-lanes.json'),
+          endpoint: { fetch: (async () => new Response('nope', { status: 503 })) as unknown as typeof fetch } }, ...deps });
     return { code, out: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
   } finally { vi.restoreAllMocks(); }
 };
@@ -181,6 +184,49 @@ describe('phm node contributor status reads the local registry', () => {
       // durable --slots 2 the join advertised — the pair NodeView carries.
       openJobs: 2, running: 0, slots: 0, slotsBound: 2, auth: 'ok', held: 'memory-pressure',
     }]);
+  });
+
+  it('reports the fenced complement beside openJobs: cap, auth and decline fences with the caps they need', async () => {
+    const nodes = new DriveNodes(new LocalNodesStore(nodesDir()));
+    // gh is advertised but gh auth was never reported ok, so a gh job fences
+    // on auth alone; codex is a cap the node never advertised.
+    const session = nodes.join('mini-8gb', { owners: ['mason'], caps: ['build', 'gh'] });
+    expect(session).not.toBeNull();
+    const beat = nodes.heartbeat(session!, {});
+    nodes.enqueue('plain-job', { owner: 'mason' });
+    nodes.enqueue('codex-job', { owner: 'mason', requires: ['codex'] });
+    nodes.enqueue('gh-job', { owner: 'mason', requires: ['gh'] });
+    nodes.enqueue('declined-job', { owner: 'mason' });
+    // Claim then release declined-job unrun: the session's decline fences it
+    // for this node while it stays routable for everyone else — the same
+    // verdicts beat, pull and `phm node status` report.
+    const claim = nodes.claim(beat!.leader!, session!, 'declined-job');
+    expect(claim).not.toBeNull();
+    expect(nodes.release(claim!, true)).toBe(true);
+    const { out } = await statusJson();
+    // openJobs counts only the unfenced plain job; fenced names the three
+    // jobs this node cannot take — codex on caps, gh on auth (the cap is
+    // advertised), declined-job on the session's own decline — and capsNeeded
+    // is the union a --caps rejoin could advertise.
+    expect(out['localNodes']).toEqual([expect.objectContaining({
+      nodeId: 'mini-8gb', openJobs: 1, running: 0,
+      fenced: { jobs: 3, caps: 1, auth: 1, declined: 1, capsNeeded: ['codex'] },
+    })]);
+  });
+
+  it('omits fenced on a localNodes row when no job waits behind a fence', async () => {
+    const nodes = new DriveNodes(new LocalNodesStore(nodesDir()));
+    const session = nodes.join('mini-8gb', { owners: ['mason'], caps: ['build'] });
+    expect(session).not.toBeNull();
+    // An unfenced job and an empty queue both read fenced-absent: the
+    // standalone registry always computes the count, so absence is a
+    // verified empty, never an unmeasured zero.
+    nodes.enqueue('plain-job', { owner: 'mason' });
+    const { out } = await statusJson();
+    expect(out['localNodes']).toEqual([expect.objectContaining({
+      nodeId: 'mini-8gb', openJobs: 1,
+    })]);
+    expect((out['localNodes'] as Record<string, unknown>[])[0]).not.toHaveProperty('fenced');
   });
 
   it('projects the self-reported heartbeat usage a node last beat with, absent when never reported', async () => {
@@ -2236,6 +2282,115 @@ describe('local-model lane state on contributor status', () => {
     }) });
     const node = (out['localNodes'] as Record<string, unknown>[])[0]!;
     expect(node).not.toHaveProperty('localLaneState');
+  });
+
+  it('marks localLaneEndpoint down on a node whose advertised local caps the plan still produces', async () => {
+    // The plan-drift read stays quiet — the node advertises exactly the caps
+    // the enabled 16 GB plan produces — but caps are join-time state and the
+    // endpoint is machine state: `omlx serve` stopped (or never started)
+    // after the join, so the refused loopback probe marks the row 'down' —
+    // the dishonest-capacity verdict localLaneState cannot see.
+    enableLanes();
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'omlx', 'omlx-work'] });
+    const { out } = await statusJson({ localLanes: laneDeps() });
+    const node = (out['localNodes'] as Record<string, unknown>[])[0]!;
+    expect(node).not.toHaveProperty('localLaneState');
+    expect(node).toMatchObject({ nodeId: 'mini-8gb', localLaneEndpoint: 'down' });
+  });
+
+  it('marks localLaneEndpoint down even while a transient hold keeps the plan quiet', async () => {
+    // A passing memory-pressure hold is the designed keep-caps behavior:
+    // localLaneState attaches nothing ('transient'), but the endpoint leg is
+    // independent of the plan — the refused probe still proves the
+    // advertised caps cannot serve, so the row marks 'down' where the plan
+    // read stayed silent. This is the case the lane-reply endpoint cannot
+    // cover: the plan held, so localLanes never advertised and its own
+    // endpoint field was never paid.
+    enableLanes();
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'omlx'] });
+    const { out } = await statusJson({ localLanes: laneDeps({
+      headroom: () => ({ freePercent: 60, swapGb: 0, pressureLevel: 4 as const }),
+    }) });
+    const node = (out['localNodes'] as Record<string, unknown>[])[0]!;
+    expect(node).not.toHaveProperty('localLaneState');
+    expect(node).toMatchObject({ localLaneEndpoint: 'down' });
+  });
+
+  it('keeps localLaneEndpoint absent when the endpoint answers or cannot be judged', async () => {
+    // 'up' serves and 'unknown' is a check that could not complete — neither
+    // is a proven dead lane, so the field stays absent on both.
+    enableLanes();
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'omlx', 'omlx-work'] });
+    const upFetch = vi.fn(async () => new Response(JSON.stringify({ data: [{ id: 'm' }] }), { status: 200 }));
+    let r = await statusJson({ localLanes: laneDeps({ endpoint: { fetch: upFetch as unknown as typeof fetch } }) });
+    expect((r.out['localNodes'] as Record<string, unknown>[])[0]!).not.toHaveProperty('localLaneEndpoint');
+    const unknownFetch = vi.fn(async () => new Response('nope', { status: 503 }));
+    r = await statusJson({ localLanes: laneDeps({ endpoint: { fetch: unknownFetch as unknown as typeof fetch } }) });
+    expect((r.out['localNodes'] as Record<string, unknown>[])[0]!).not.toHaveProperty('localLaneEndpoint');
+  });
+
+  it('keeps localLaneEndpoint absent on an expired node — and never probes one', async () => {
+    // An expired session's recovery re-join re-advertises caps regardless,
+    // the same skip localLaneState applies — and with no session-live node
+    // advertising a local cap the endpoint probe is never paid at all.
+    new DriveNodes(new LocalNodesStore(nodesDir()), { now: () => 0 })
+      .join('old-box', { owners: ['mason'], caps: ['build', 'omlx'] });
+    const endpointSpy = vi.fn(async () => new Response('nope', { status: 503 }));
+    const { out } = await statusJson({ localLanes: {
+      platform: 'linux', configPath: join(dir, 'absent-local-lanes.json'),
+      endpoint: { fetch: endpointSpy as unknown as typeof fetch },
+    } });
+    const node = (out['localNodes'] as Record<string, unknown>[])[0]!;
+    expect(node).toMatchObject({ nodeId: 'old-box', sessionLive: false });
+    expect(node).not.toHaveProperty('localLaneEndpoint');
+    expect(endpointSpy).not.toHaveBeenCalled();
+  });
+
+  it('never pays the endpoint probe for a node advertising no local-model cap', async () => {
+    // A registry whose live nodes claim no omlx-family cap costs the read
+    // nothing: the probe runs only when a session-live node actually
+    // advertises one, so an all-provider fleet never dials the loopback port.
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('plain-box', { owners: ['mason'], caps: ['build', 'codex'] });
+    const endpointSpy = vi.fn(async () => new Response('nope', { status: 503 }));
+    const { out } = await statusJson({ localLanes: {
+      platform: 'linux', configPath: join(dir, 'absent-local-lanes.json'),
+      endpoint: { fetch: endpointSpy as unknown as typeof fetch },
+    } });
+    const node = (out['localNodes'] as Record<string, unknown>[])[0]!;
+    expect(node).toMatchObject({ nodeId: 'plain-box' });
+    expect(node).not.toHaveProperty('localLaneEndpoint');
+    expect(endpointSpy).not.toHaveBeenCalled();
+  });
+
+  it('prints the localLaneEndpoint clause in text mode', async () => {
+    const text = async (deps: ContributorDeps = {}) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], {
+          git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', pnpm: () => 'ok',
+          npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok',
+          ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null,
+          phmPublished: () => null, gitRepo: () => 'ok', tree: () => 'complete', upstreamRemote: () => 'ok', forkRemote: () => 'ok',
+          pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000,
+          memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), ...deps,
+        })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    // The plan matches the advertised caps, so only the endpoint leg can
+    // mark the node row — and it does: the refused probe names the dead
+    // lane in plain words on the same line the staleness clause would use.
+    enableLanes();
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'omlx', 'omlx-work'] });
+    const out = await text({ localLanes: laneDeps() });
+    expect(out).toContain('mini-8gb');
+    expect(out).toContain('local lanes cannot serve — no oMLX server answered on this machine');
   });
 
   it('prints the local-lane staleness clause per verdict in text mode', async () => {
@@ -4694,6 +4849,31 @@ describe('phm node contributor status nextStep', () => {
       .toContain('Restore the route to the npm registry');
     expect((await statusJson({ checkout: withDeps, npmRegistry: () => 'ok' })).out['nextStep'])
       .toContain('npm ci');
+  });
+
+  it('orders the source-tree fix ahead of the registry-route fix in fork-path order', async () => {
+    // tree precedes npmRegistry in the documented order: a sparse or
+    // partial checkout can lack package.json or the lockfile, so `npm ci`
+    // dead-ends at the manifest read before the registry is ever
+    // contacted — the tree fix (materialize or re-clone) leads the
+    // install step's route and deps fixes. Regression: npmRegistry was
+    // emitted ahead of tree, inverting the documented order whenever both
+    // blocked at once.
+    const checkout = async () => ({ present: true, root: '/co' });
+    const sparse = await statusJson({ checkout, tree: () => 'sparse', npmRegistry: () => 'unreachable' });
+    const sparseVerdicts = (sparse.out['blockers'] as { verdict: string }[]).map(b => b.verdict);
+    expect(sparseVerdicts.indexOf('tree')).toBeGreaterThanOrEqual(0);
+    expect(sparseVerdicts.indexOf('npmRegistry')).toBeGreaterThan(sparseVerdicts.indexOf('tree'));
+    expect(sparse.out['nextStep']).toContain('git sparse-checkout disable');
+    // 'partial' orders the same way — the re-clone fix leads the route fix.
+    const partial = await statusJson({ checkout, tree: () => 'partial', npmRegistry: () => 'unreachable' });
+    const partialVerdicts = (partial.out['blockers'] as { verdict: string }[]).map(b => b.verdict);
+    expect(partialVerdicts.indexOf('tree')).toBeGreaterThanOrEqual(0);
+    expect(partialVerdicts.indexOf('npmRegistry')).toBeGreaterThan(partialVerdicts.indexOf('tree'));
+    expect(partial.out['nextStep']).toContain('git clone https://github.com/ashlrai/phantom.git');
+    // The route fix still leads deps on its own — only the tree leg moved.
+    const routeOnly = await statusJson({ checkout, npmRegistry: () => 'unreachable' });
+    expect(routeOnly.out['nextStep']).toContain('Restore the route to the npm registry');
   });
 
   it('names the api.github.com route fix in fork-path order', async () => {

@@ -21,7 +21,7 @@ import { BUS_CLAIMS_LIST_LIMIT_MAX, busClaimExitCode, claimBusWorkJob, claimNext
 import { COORDINATION_ORIGINS, type CoordinationOrigin } from '../core/agents/claim-store.js';
 import { formatBusWorkMine } from '../core/agents/bus-work-mine.js';
 import { readBusWorkMineWithSeats } from '../core/agents/bus-work-mine-seats.js';
-import { readUnifiedBusStatus } from '../core/agents/bus-status.js';
+import { readUnifiedBusStatusWithChannelHealth } from '../core/agents/bus-status-channels.js';
 import { BUS_DEAD_LETTER_REASONS, type BusDeadLetterReason } from '../core/agents/bus-dead-letter.js';
 import { readBusDeadLetters } from '../core/agents/bus-dead-letters.js';
 import { readAgentBusThread } from '../core/agents/bus-thread.js';
@@ -67,7 +67,7 @@ ashlr agents bus adapters
 ashlr agents bus claim acquire --key <claimKey> --lease-ms <1..3600000> [--owner <label>] [--id <opId>]
 ashlr agents bus claim renew --key <claimKey> --token <64hex> --lease-ms <1..3600000>
 ashlr agents bus claim release --key <claimKey> --token <64hex> --outcome released|completed
-ashlr agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--repo <owner/name>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--limit <1-${BUS_CLAIMS_LIST_LIMIT_MAX}>] [--frame <cli>]
+ashlr agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--repo <owner/name>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--diverged] [--limit <1-${BUS_CLAIMS_LIST_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus claim message acquire --id <envelope-id> --lease-ms <1..3600000> [--owner <label>]
 ashlr agents bus claim message renew|release|complete --id <envelope-id> --token <64hex>
 ashlr agents bus work post --job <id> --title <text> --repo <owner/name> [--claim <key>]... [--to <label>]
@@ -75,11 +75,11 @@ ashlr agents bus work post --job <id> --title <text> --repo <owner/name> [--clai
     [--from <agent>] [--priority P0..P3] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
 ashlr agents bus work status --job <id> --status <${WORK_STATUSES.join('|')}> [--detail <text>] [--to <label>]
     [--from <agent>] [--priority P0..P3] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
-ashlr agents bus work feed [--status <${WORK_STATUSES.join('|')}>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--tier <${WORK_TIERS.join('|')}>] [--to <label>] [--with <peer>] [--owner <agent>] [--exclude-owner <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--id <envelope-id>] [--claims] [--open] [--claimable] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_FEED_LIMIT_MAX}>] [--frame <cli>]
-ashlr agents bus work statuses [--job <id>] [--owner <agent>] [--exclude-owner <agent>] [--status <${WORK_STATUSES.join('|')}>] [--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_STATUSES_LIMIT_MAX}>] [--frame <cli>]
+ashlr agents bus work feed [--status <${WORK_STATUSES.join('|')}>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--tier <${WORK_TIERS.join('|')}>] [--to <label>] [--with <peer>] [--owner <agent>] [--exclude-owner <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--diverged] [--id <envelope-id>] [--claims] [--open] [--claimable] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_FEED_LIMIT_MAX}>] [--frame <cli>]
+ashlr agents bus work statuses [--job <id>] [--owner <agent>] [--exclude-owner <agent>] [--status <${WORK_STATUSES.join('|')}>] [--provider <p>] [--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_STATUSES_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus work claims [--state <${BUS_WORK_CLAIM_STATES.join('|')}>] [--id <envelope-id>] [--owner <agent>] [--exclude-owner <agent>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_CLAIMS_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus work claim --job <id> --lease-ms <1..3600000> [--key <claimKey>] [--owner <label>] [--id <opId>] [--frame <cli>]
-ashlr agents bus work claim-next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--tier <fast|mid|work|frontier>] [--announcer <agent>] [--exclude-announcer <agent>] [--with <peer>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--wait-ms <1..300000>] [--frame <cli>]
+ashlr agents bus work claim-next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--tier <fast|mid|work|frontier>] [--announcer <agent>] [--exclude-announcer <agent>] [--with <peer>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--diverged] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--wait-ms <1..300000>] [--frame <cli>]
 ashlr agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--thread <t>] [--no-seats] [--frame <cli>]
 ashlr agents bus work next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--id <envelope-id>] [--in-reply-to <id>] [--body-kind <kind>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--wait-ms <1..300000>] [--frame <cli>]
 ashlr agents bus status [--frame <cli>]
@@ -466,7 +466,12 @@ limit argument and work-feed?limit= serve. --result keeps only jobs whose
 newest retained work.result citation carries that outcome — reported
 evidence that never moved the job's status, so a complete result on a
 still-running job is the divergence it surfaces, and a job with no result
-never matches. --id keeps only jobs whose retained envelope citations
+never matches. --diverged keeps only jobs whose newest retained
+work.result citation reports a terminal outcome (complete/failed) newer
+than the job's last status move while the job still reads open — the
+same busWorkJobDivergedResult verdict the unified inbox's reconciliation
+items apply, so "which announced jobs are reported-done but unreconciled"
+is one filtered read needing no claims join. --id keeps only jobs whose retained envelope citations
 include that wire id — the work.post announcement, newest work.status
 receipt or newest work.result receipt the job cites, the same
 busWorkFeedJobCitesEnvelope match work mine --id applies to its job
@@ -510,7 +515,17 @@ the live claims blocking one announced feed job's declared claim keys —
 the claims-side answer to work feed --job --claims, with the feed read
 state, the job's announced/key-count resolution and the feed scan's
 damaged-row count (feedSkipped, when the read proved one) reported
-honestly.
+honestly. --diverged keeps only the live claims blocking at least one
+DIVERGED feed job — the same busWorkJobDivergedResult verdict work feed
+--diverged and the unified inbox's reconciliation items apply, so "which
+live claims may be holding work that already reported an outcome but was
+never reconciled into a status" is one filtered read instead of a work
+feed --diverged page followed by a claim list --job per hit; it composes
+with --job conjunctively (a claim must block the named job AND a diverged
+one), shares the same feed read so feed/feedSkipped report its state
+honestly, and the ok result's divergedJobs counts how many feed jobs the
+verdict flagged so an empty page distinguishes "nothing diverged" from
+"diverged work no live claim blocks".
 --limit <1..1024> pages the filtered list in the store's own order and
 reports matched (the filtered total before the slice) and omitted (the
 claims beyond the shown page) — the same honest-truncation pair work
@@ -531,7 +546,9 @@ through setWorkStatus, one row per job id holding the last recorded
 status, announcer, provider, repo and claim-key scope, surviving feed
 retention so "what status did job X last report" stays answerable after
 the receipts roll off. --job keeps one job id, --status one
-WORK_STATUSES member, --repo the same owner/name slug grammar, --owner
+WORK_STATUSES member, --provider one PROVIDERS member under the same
+grammar work feed --provider validates, --repo the same owner/name
+slug grammar, --owner
 and --exclude-owner the same identity-label resolution claim list
 applies, --since/--before bound updatedAt as the [since, before)
 window, --contains searches the rendered row fields under the shared
@@ -611,7 +628,11 @@ coordination inbox and the unified inbox's coordination source serve) —
 the outbound send-gate verdict every bus write verb passes through (the
 same probeLocalWriteGate read agents bus status's sendGate section
 serves — open, blocked or unknown, each gate keeping its own inspection
-verdict, never collapsed to a boolean) —
+verdict, never collapsed to a boolean) — the org-plane outbox's pending
+org.membership bus deliveries (the same readAgentPlane undelivered-ledger
+read phm fleet org-sync/org-board, agents bus status's orgOutbox probe
+and the unified inbox's org-outbox source serve, in ledger replay order)
+—
 plus
 the bot-seat handoff work the agent's seats
 still hold — the same planSeatHandoffs read phm bots handoffs serves,
@@ -674,7 +695,9 @@ sessions section by journal job id, the coordination section reporting
 honest empties — a ledger record carries no job citation the digest
 could prove — the work-board section reporting honest empties — a board
 item is a request envelope carrying no job citation the projection
-exposes — the seats section by node-job handoff refs and bus-claim refs
+exposes — the orgOutbox section reporting honest empties — an
+org.membership event carries no job citation the projection exposes —
+the seats section by node-job handoff refs and bus-claim refs
 whose key
 provably overlaps an announced job's declared claim keys, the forum
 section by a pending post's jobId/reassignedJobId citation equalling the
@@ -708,7 +731,9 @@ checkpoint's lane, model, repo,
 signal kind, tier and needs, coordination matches the scrubbed
 ledger message bodies, proposal repo and task text and return receipt
 bodies, work-board items match the classifier's state, channel,
-missing-evidence and blocked-dependency text, peers match the
+missing-evidence and blocked-dependency text, orgOutbox matches the
+event's scrubbed role, tier, status, actor and envelope-id text, peers
+match the
 admitted mail's scrubbed summary and peer-dispatch receipts match the
 journaled id fields — peer, consumer, job, queue and receipt ids,
 outcome, last-confirmed-sent outcome and reason — while ids, claim keys as
@@ -729,7 +754,8 @@ reads' since rules on latest activity, board deliveries match createdAt
 while board tasks — which keep no timestamp — never match, sessions
 match the journal's latest revision at, coordination bounds each
 ledger record's own at, work-board requests match the envelope's
-recorded receivedAt, forum posts match their createdAt, and peer mail
+recorded receivedAt, forum posts match their createdAt, orgOutbox bounds
+the ledger entry's recorded at, and peer mail
 matches the envelope receipt; seats and peer-dispatch receipts stay
 unfiltered — a pending handoff record's createdAt stamps the plan
 read instant, not the held work's age, and a dispatch receipt's at
@@ -754,7 +780,8 @@ board tasks — which keep no timestamp — never match, sessions bound
 the journal's latest revision at on the same [since, before) window,
 and coordination bounds each ledger record's own at the same way,
 work-board requests bounding receivedAt on the same window, forum posts
-bounding their createdAt the same way, and peer mail bounding the
+bounding their createdAt the same way, orgOutbox bounding the ledger
+entry's recorded at the same way, and peer mail bounding the
 envelope receipt the same way; peer-dispatch receipts stay unfiltered
 on the same unjournaled-outcome-move rule --since keeps;
 an item
@@ -775,7 +802,7 @@ envelope reports that band — a claim naming no provable band never lists;
 work-board requests keep those whose envelope reports that band — the
 same envelope.priority equality the board read's own --priority applies
 inside its bounded scan — while feed jobs, announced jobs, the thread
-sections, board rows, channels, sendGate,
+sections, board rows, channels, sendGate, orgOutbox,
 sessions, coordination, seats, forum and peer-dispatch receipts carry
 no per-item band and stay
 unfiltered, and every count stays
@@ -793,7 +820,7 @@ whose latest
 message is addressed to the room, wakes and inbox pass the name to
 their own reads' channel filters, and work-board requests keep those
 whose to carries the prefix — a board item naming no provable to never
-lists; board, channels, sendGate, sessions,
+lists; board, channels, sendGate, orgOutbox, sessions,
 coordination, seats, forum, peers and peer-dispatch receipts
 carry no
 per-item room and stay unfiltered, and every count stays the filtered
@@ -815,7 +842,7 @@ counting the topic-matched hints inside the bounded queue-tail match
 (matched exact on a complete tail read, a proven lower bound under
 truncated) while inbox's matched:true read reports the true
 topic-filtered total across the retained store; board, channels,
-sendGate, sessions,
+sendGate, orgOutbox, sessions,
 coordination, seats, forum, peers and peer-dispatch receipts carry no
 per-item topic and stay
 unfiltered,
@@ -840,7 +867,7 @@ proposals carrying no sender never matching — the same exact-label rule
 phm fleet coordination inbox --from applies, never resolved through the
 bus registry — work-board requests keep those whose from label the
 identity-label matcher accepts, a board item naming no provable from
-never listing under either sender filter — and sessions, sendGate, seats,
+never listing under either sender filter — and sessions, sendGate, orgOutbox, seats,
 forum, peers and peer-dispatch receipts — whose endpoint fields are
 peer callsigns, never registry agent
 identities —
@@ -876,7 +903,9 @@ the value to their own reads' id filters (inbox and wakes the item
 envelope, conversations the thread envelope a member message belongs to),
 work-board requests keep the item whose envelope id equals it, peers
 keep admitted envelopes whose own wire id equals it, peer-dispatch
-receipts keep those whose pw- receipt id equals it, and board,
+receipts keep those whose pw- receipt id equals it, orgOutbox keeps the
+event whose stable org-<storeId>-<revision>-<roleId> envelope id equals
+it, and board,
 channels, sendGate, sessions, coordination, seats and forum carry no
 per-item
 envelope
@@ -897,7 +926,7 @@ filters; deadLetters report honestly empty — a transport envelope's
 protocol-v1 bus body declares no inReplyTo field — feed jobs, announced
 jobs, board rows, work-board items — every listed envelope is a request,
 which by the board's own request rule cites no in-reply-to — channels,
-sendGate, sessions,
+sendGate, orgOutbox, sessions,
 coordination, seats, forum and peer-dispatch receipts
 carry
 no retained body citation in their projections and stay unfiltered, and
@@ -920,7 +949,8 @@ cites, and any other kind is an honest empty match — work-board requests
 keep those whose body reports that kind, the same busBodyKind own-field
 match the board read's own --body-kind applies inside its bounded scan —
 peers keep admitted envelopes whose body reports that kind —
-while board, channels, sendGate, sessions, coordination, seats, forum
+while board, channels, sendGate, orgOutbox, sessions, coordination, seats,
+forum
 and peer-dispatch receipts
 carry no
 per-item retained body and stay
@@ -949,7 +979,7 @@ stays the classifier's verified-proof or blocked-dependency evidence,
 never a wire outcome citation) — peers keep admitted envelopes whose
 body is a work.result reporting it, peer-dispatch receipts keep those
 whose journaled outcome reports it — while board, channels, sendGate,
-sessions,
+orgOutbox, sessions,
 coordination, seats and
 forum carry no
 per-item result evidence the digest can prove and stay unfiltered; an
@@ -970,7 +1000,8 @@ bucket equals the label, the same whole-thread member match agents
 conversations --thread applies — deadLetters report honestly empty, a
 transport envelope's protocol-v1 bus body declaring no thread label —
 while jobs, announced, board, channels, work-board items — the board
-projection exposes no thread label — sendGate, sessions, coordination,
+projection exposes no thread label — sendGate, orgOutbox, sessions,
+coordination,
 seats, forum and peers — whose peer.message bodies carry no v2 thread
 label the digest could prove — and peer-dispatch receipts, which carry
 no thread label at all, carry no per-item thread label the digest
@@ -994,7 +1025,7 @@ an agent label) while the section's tasks and thread rollups record no
 endpoints and drop like they do under --from, and coordination pairs
 recorded ledger labels verbatim — messages and return intents either
 direction, proposals honestly empty — while sessions, channels, sendGate,
-forum, peers and peer-dispatch receipts — whose endpoint fields are
+orgOutbox, forum, peers and peer-dispatch receipts — whose endpoint fields are
 peer callsigns, never registry agent
 identities —
 and
@@ -1069,8 +1100,11 @@ dead-letter sink's retained delivery-failure reports, the context-reply
 spool's pending republish backlog, the
 legacy mailbox, the shared task board with its fleet queue, the claim-drift
 verdict comparing the claim journal with the coordination table, the
-advisory fleet coordination ledger's pending surface, and the
-outbound send gate every write verb passes through — its sendGate section
+advisory fleet coordination ledger's pending surface, the owner-channel
+bridge health verdicts (channelHealth — the same slack/iMessage
+LIVE/DEGRADED/BLOCKED/UNKNOWN read phm fleet channel-health serves, so a
+permanently unregistered bus adapter never reads as a dead transport),
+and the outbound send gate every write verb passes through — its sendGate section
 reports open, blocked or unknown plus the kill-switch and comms-pause
 verdicts separately, so an agent learns sends are gated before a write
 refuses; a section that cannot be read reports unavailable or unknown,
@@ -1161,7 +1195,7 @@ const VALUE_FLAGS = new Set(['--from', '--to', '--text', '--priority', '--thread
   '--kind', '--channel', '--contains', '--exclude-from', '--exclude-owner', '--reply-to', '--in-reply-to', '--body-kind',
   '--announcer', '--exclude-announcer', '--wait-ms', '--state', '--org', '--session']);
 const MULTI = new Set(['--alias', '--member', '--claim', '--ref']);
-const BOOL_FLAGS = new Set(['--json', '--wake', '--no-wake', '--claims', '--open', '--claimable', '--jobs', '--matched', '--all', '--no-seats', '--until-reply']);
+const BOOL_FLAGS = new Set(['--json', '--wake', '--no-wake', '--claims', '--open', '--claimable', '--diverged', '--jobs', '--matched', '--all', '--no-seats', '--until-reply']);
 const MESSAGE_CLAIM_ACTIONS = ['acquire', 'renew', 'release', 'complete'] as const;
 const MESSAGE_CLAIM_OK = new Set(['acquired', 'renewed', 'released', 'completed']);
 
@@ -1467,7 +1501,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       noExtra(1);
       const frame = one('--frame');
       if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
-      const result = readUnifiedBusStatus(options);
+      const result = await readUnifiedBusStatusWithChannelHealth(options);
       const unknown = 'unknown';
       const statusLines = [
         `store ${result.store.source} retained=${result.store.retainedCount ?? unknown}/${result.store.maxMessages} ` +
@@ -1547,6 +1581,12 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           `${result.busMirror.windowed === null ? '' : ` windowed=${result.busMirror.windowed}`}`,
         `channels ${result.channels.adapters === null ? 'unavailable' : result.channels.adapters.map(a =>
           `${a.id}=${a.adapterRegistered ? (a.healthy === 'unknown' ? 'unknown' : a.healthy ? 'ok' : 'down') : 'no-adapter'}`).join(' ')}`,
+        // The async read always sets channelHealth; the guard keeps a
+        // hand-built probe result from printing an invented verdict.
+        ...(result.channelHealth === undefined ? [] : [
+          `channelHealth ${result.channelHealth.channels === null ? 'unavailable' :
+            result.channelHealth.channels.map(c => `${c.channel}=${c.state}`).join(' ')}`,
+        ]),
         `sendGate ${result.sendGate.state} kill=${result.sendGate.kill.state}:${result.sendGate.kill.reason} ` +
           `pause=${result.sendGate.pause.state}` +
           `${result.sendGate.pause.reason === null ? '' : `:${result.sendGate.pause.reason}`}` +
@@ -2015,13 +2055,15 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       }
       const claimable = p.bools.has('--claimable');
       const open = p.bools.has('--open');
+      const diverged = p.bools.has('--diverged');
       const frame = one('--frame');
       if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
       const result = projectBusWorkFeedView(
         readBusWorkFeed({ root: options.root, claims: p.bools.has('--claims') || claimable || open }),
         { status: status as WorkJob['status'] | undefined, jobId, repo,
           provider: providerRaw as WorkJob['provider'] | undefined, tier,
-          open: open || undefined, claimable: claimable ? true : undefined, since: sinceArg(), before: beforeArg(), contains, channel, topic, result: resultOutcome, id: envelopeId,
+          open: open || undefined, claimable: claimable ? true : undefined, diverged: diverged || undefined,
+          since: sinceArg(), before: beforeArg(), contains, channel, topic, result: resultOutcome, id: envelopeId,
           toMatch: to === undefined ? undefined : busWorkFeedPendingToMatcher(to, { root: options.root }),
           withMatch: withPeer === undefined || to === undefined ? undefined : busWorkFeedExchangeMatcher(to, withPeer, { root: options.root }),
           ownerMatch: owner === undefined ? undefined : busWorkFeedOwnerMatcher(owner, { root: options.root }),
@@ -2099,6 +2141,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         throw new UsageError('--topic takes a bus channel topic (a-z, 0-9, _ -; 1-32 chars).');
       }
       const resultOutcome = resultArg();
+      const diverged = p.bools.has('--diverged');
       const contains = one('--contains');
       if (contains !== undefined && (contains.trim() === '' || contains.length > BUS_WORK_FEED_CONTAINS_MAX)) {
         throw new UsageError(`--contains takes a non-empty search text of at most ${BUS_WORK_FEED_CONTAINS_MAX} characters.`);
@@ -2108,7 +2151,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
       const claim = { owner, leaseMs, root: options.root,
         jobId, repo, provider: providerRaw as WorkJob['provider'] | undefined, tier,
-        channel, topic, result: resultOutcome, id: envelopeId, contains,
+        channel, topic, result: resultOutcome, diverged, id: envelopeId, contains,
         since: sinceArg(), before: beforeArg(), to: agent, announcer, excludeAnnouncer, with: withPeer };
       let result: BusWorkJobNextWaitResult;
       if (waitMs === undefined) {
@@ -2253,6 +2296,10 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       if (status !== undefined && !(WORK_STATUSES as readonly string[]).includes(status)) {
         throw new UsageError(`--status must be one of ${WORK_STATUSES.join(', ')}.`);
       }
+      const providerRaw = one('--provider');
+      if (providerRaw !== undefined && !providerSchema.safeParse(providerRaw).success) {
+        throw new UsageError(`--provider must be one of ${PROVIDERS.join(', ')}.`);
+      }
       // --repo takes the same owner/name slug grammar work feed's --repo
       // applies: a bad slug is a usage error here and an 'invalid' result
       // inside the core read.
@@ -2269,10 +2316,10 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       const frame = one('--frame');
       if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
       const result = listBusWorkStatuses({ root: options.root, job: one('--job'), owner: one('--owner'),
-        excludeOwner: one('--exclude-owner'), status, repo, since: sinceArg(), before: beforeArg(),
+        excludeOwner: one('--exclude-owner'), status, provider: providerRaw, repo, since: sinceArg(), before: beforeArg(),
         contains: one('--contains'), ...(limit === undefined ? {} : { limit }) });
       if (result.status === 'invalid') {
-        out(json ? JSON.stringify(result) : `invalid: --job must be a printable routing label of 1-128 characters; --owner and --exclude-owner must be printable labels; --status must be a work status; --repo must be an owner/name repo slug; --contains must be non-empty text of at most 512 characters; --since and --before must resolve to non-negative epoch-ms cutoffs; --limit must be an integer from 1 to ${BUS_WORK_STATUSES_LIMIT_MAX}`);
+        out(json ? JSON.stringify(result) : `invalid: --job must be a printable routing label of 1-128 characters; --owner and --exclude-owner must be printable labels; --status must be a work status; --provider must be a PROVIDERS member; --repo must be an owner/name repo slug; --contains must be non-empty text of at most 512 characters; --since and --before must resolve to non-negative epoch-ms cutoffs; --limit must be an integer from 1 to ${BUS_WORK_STATUSES_LIMIT_MAX}`);
         return 2;
       }
       if (result.status !== 'ok') {
@@ -2417,6 +2464,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         const result = listBusClaims({ root: options.root, key: one('--key'), owner: one('--owner'),
           excludeOwner: one('--exclude-owner'), contains: one('--contains'), origin: originArg(),
           repo, since: sinceArg(), before: beforeArg(), jobs: wantsJobs, job: one('--job'),
+          diverged: p.bools.has('--diverged'),
           ...(limit === undefined ? {} : { limit }) });
         if (result.status === 'invalid') {
           out(json ? JSON.stringify(result) : 'invalid: --key must be a v2 claim key (repo:, path:, queue: or pr:); --owner and --exclude-owner must be printable labels; --origin must be resource, message, team or board; --repo must be an owner/name repo slug; --contains must be non-empty text of at most 512 characters; --job must be a printable routing label of 1-128 characters; --since and --before must resolve to non-negative epoch-ms cutoffs; --limit must be an integer from 1 to 1024');
@@ -2436,6 +2484,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         const feedSkippedNote = result.feedSkipped === undefined || result.feedSkipped === 0 ? '' : ` feedSkipped=${result.feedSkipped}`;
         const jobNote = result.job === undefined ? '' :
           ` job=${result.job.id} announced=${result.job.announced} keys=${result.job.claimKeys}`;
+        const divergedNote = result.divergedJobs === undefined ? '' : ` divergedJobs=${result.divergedJobs}`;
         // --limit pages the filtered list: matched is the true filtered total
         // before the slice and omitted the claims beyond the shown page — the
         // same honest-truncation pair work feed --limit reports, so a cut
@@ -2449,7 +2498,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
             const blocked = row.jobs ?? [];
             return `${base} jobs=${blocked.length === 0 ? 'none' : blocked.map(claimJobLabel).join(',')}`;
           }),
-          `claims=${result.claims.length} source=${result.source}${ownerNote}${excludeNote}${feedNote}${feedSkippedNote}${jobNote}${pageNote} as-of=${result.asOf}`,
+          `claims=${result.claims.length} source=${result.source}${ownerNote}${excludeNote}${feedNote}${feedSkippedNote}${jobNote}${divergedNote}${pageNote} as-of=${result.asOf}`,
         ];
         const framed = frame === undefined ? undefined : frameBusClaims(frame as BusCli, lines);
         out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed }) : framed ?? lines.join('\n'));

@@ -56,8 +56,17 @@ async function defaultNodes(owner: string | null, deps: SelfUpdateDeps): Promise
     const scopes = deps.ownerScopes !== undefined ? deps.ownerScopes() : knownOwnerScopes(await standaloneDrive());
     throw new UsageError('missing-flag', '--owner is required without a configured node pool', selfUpdateOwnerFix(scopes));
   }
-  const nodes = (await standaloneDrive()).view([owner]).nodes;
-  return { nodes, topology: 'standalone' };
+  const drive = await standaloneDrive();
+  const nodes = drive.view([owner]).nodes;
+  // view() scopes each node's owners to the requested scope, but the drift
+  // plan's re-join steps must restore every scope the node advertised — the
+  // same rule expiredRejoinHints follows through the raw record, since a
+  // scoped read would hand the operator a re-join that silently drops the
+  // node's other scopes. One snapshot recovers the full advertised lists;
+  // caps and slotsBound are never scope-filtered, so owners is the only
+  // field the view narrowed.
+  const advertisedOwners = new Map(drive.snapshot().nodes.map(n => [n.nodeId, n.owners ?? []]));
+  return { nodes: nodes.map(n => ({ ...n, owners: advertisedOwners.get(n.nodeId) ?? n.owners })), topology: 'standalone' };
 }
 
 export async function cmdNodeSelfUpdate(args: string[], deps: SelfUpdateDeps = {}): Promise<number> {
