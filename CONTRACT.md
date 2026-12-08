@@ -229,7 +229,10 @@ before it and before the `active_attempt` verdict it precedes, beside
 any genuine market rejections, so a waiting recovery child never counts
 as feedable or launchable; absent keeps the gate unmodelled.
 `terminalNoops` optionally carries dispatchd's DONE-NOOP candidate
-verdicts (`readReadyTerminalNoops`, a job id -> reason code map) onto
+verdicts (`readReadyTerminalNoops`, a job id -> reason code map — the
+ledger-fold prediction unioned with the launch fill's recorded
+DONE-NOOP `outcome`/`launched:false` rows carrying a terminal
+PR-state reason) onto
 each row's `terminalCode` field — `already_merged` for a ready row whose
 job already has a merged_jobs receipt, or `target_pr_merged` /
 `target_pr_closed` / `source_prs_terminal` when `terminal_target` proves
@@ -381,7 +384,17 @@ prompt read, matching `rd()`'s fail-open `''` on an unreadable cell; a
 prompt-derived verdict simply stays unmodelled for that row. It returns
 `undefined` without ready text or a jobs ledger to fold and an empty map
 when nothing is terminal; its `io.readPrompt` seam keeps the read
-hermetic.
+hermetic. The returned map also unions `terminalNoopRecords(jobsText, nowSec)` —
+the launch fill's own logged DONE-NOOP `outcome`/`launched:false` rows
+whose `reason` is a terminal PR-state code (`already-merged` normalized
+to `already_merged`, `target_pr_merged`, `target_pr_closed`,
+`source_prs_terminal`), the live-`gh`-verified verdicts the bounded
+pr_states fold cannot see; irreversible merge verdicts stay sticky while
+close-based verdicts (`target_pr_closed`, `source_prs_terminal`) require
+a valid, non-future timestamp within 300 s of `nowSec` so a historical
+close never hides reopened work. The prediction keeps its reason on a
+conflict and a recorded verdict only fills a ready-row gap, superseded
+by any later claim/launch or resolution receipt.
 `findStarvedLanes` returns
 `{ lanes, openRows, openFiller, openReal }`, and its lanes plus the
 `fleet.lane-starve.v1` CLI report expose `ready`, `filler`, and `real` as
