@@ -257,6 +257,7 @@ describe('tuneRouterWeights', () => {
       spend: { state: 'missing', truncated: false },
       market: { state: 'missing', truncated: false },
       empty_tags: { state: 'missing', truncated: false },
+      dupcheck: { state: 'missing', truncated: false },
       merge_events: { state: 'read', truncated: false },
       red_master: { state: 'read', truncated: false },
       revert_ledger: 'missing',
@@ -1013,6 +1014,87 @@ describe('tuneRouterWeights', () => {
     // Advisory only: lane-a's weight still rests on held-merge rate alone —
     // 4/5 held vs pool 7/8 -> (4/5)/(7/8) = 32/35.
     expect(byLane['lane-a']!.weight).toBeCloseTo(32 / 35, 5);
+    expect(byLane['lane-a']!.status).toBe('proposed');
+  });
+
+  it('tallies joined dupcheck-gate evidence per cohort without feeding the weight', async () => {
+    // The outcome fold joins dupcheck_action/confidence/tag from each job's
+    // standing queue.dupcheck-event.v1 rows in metrics/dupcheck.jsonl — the
+    // pre-launch duplicate screen's skip/warn/launch decision (newest
+    // recognized decision stands) beside the post-hoc outcome tag (newest
+    // recognized tag stands, folding independently of the decision). The
+    // cohort block reports the same per-group figures
+    // router.weight-proposals carries — dupcheck_known plus top-eight
+    // action/tag tallies — over every member outcome, held merges
+    // included.
+    const gate = (jobId: string, fields: Record<string, unknown>): string =>
+      JSON.stringify({ schema: 'queue.dupcheck-event.v1', job: jobId, at: '2026-11-10T00:00:00Z', ...fields });
+    const jobs = [
+      job('j1', 'lane-a', true), job('j2', 'lane-a', false), job('j3', 'lane-a', true),
+      job('j4', 'lane-a', null), job('j5', 'lane-a', true),
+      job('q1', 'lane-b', true), job('q2', 'lane-b', false),
+      job('c1', 'lane-c', true), job('c2', 'lane-c', true),
+    ].join('\n');
+    const dupcheck = [
+      // j1: an older launch decision superseded by a newer warn — the
+      // standing decision is warn, and its post-hoc tag confirms it.
+      gate('j1', { action: 'launch', confidence: 'high', at: '2026-11-09T00:00:00Z' }),
+      gate('j1', { action: 'warn', confidence: 'medium' }),
+      gate('j1', { action: 'outcome', tag: 'already_done' }),
+      // j2: warn decision, no outcome row — decision and tag fold apart.
+      gate('j2', { action: 'warn', confidence: 'low' }),
+      // j3: clean launch pass.
+      gate('j3', { action: 'launch', confidence: 'none' }),
+      // j4: a skip decision that never produced an outcome tag; pending.
+      gate('j4', { action: 'skip', confidence: 'high' }),
+      // Rows that must not join: wrong schema, out-of-vocabulary action,
+      // unbounded tag, and a job the window never folded.
+      JSON.stringify({ schema: 'other.v9', job: 'j5', action: 'warn', at: '2026-11-10T00:00:00Z' }),
+      gate('j5', { action: 'sideways' }),
+      gate('j5', { action: 'outcome', tag: 'Not A Tag!' }),
+      gate('ghost', { action: 'warn', confidence: 'high' }),
+      // lane-b: q1 a clean pass; q2 carries only the post-hoc tag — the
+      // tag folds independently of any decision.
+      gate('q1', { action: 'launch', confidence: 'high' }),
+      gate('q2', { action: 'outcome', tag: 'already_done' }),
+    ].join('\n');
+    const root = mkdtempSync(join(tmpdir(), 'router-tune-'));
+    roots.push(root);
+    mkdirSync(join(root, 'metrics'), { recursive: true });
+    writeFileSync(join(root, 'metrics', 'jobs.jsonl'), jobs);
+    writeFileSync(join(root, 'metrics', 'dupcheck.jsonl'), dupcheck);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(report.inputs.evidence.dupcheck).toEqual({ state: 'read', truncated: false });
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 5, resolved: 4, merged: 3, pending: 1,
+      // j1 (warn+tag), j2 (warn), j3 (launch), j4 (skip) — j5 recorded
+      // only malformed/foreign rows and stays uncounted.
+      dupcheck_known: 4,
+      dupcheck: {
+        // j1's standing decision is the newer warn, not the older launch.
+        actions: [
+          { action: 'warn', jobs: 2 },
+          { action: 'launch', jobs: 1 },
+          { action: 'skip', jobs: 1 },
+        ],
+        tags: [{ tag: 'already_done', jobs: 1 }],
+      },
+    });
+    // q2's tag-only evidence counts toward known with no action cell.
+    expect(byLane['lane-b']).toMatchObject({
+      attempts: 2, resolved: 2, merged: 1,
+      dupcheck_known: 2,
+      dupcheck: {
+        actions: [{ action: 'launch', jobs: 1 }],
+        tags: [{ tag: 'already_done', jobs: 1 }],
+      },
+    });
+    // No dupcheck rows named lane-c's jobs: honest zero-known, null block.
+    expect(byLane['lane-c']).toMatchObject({ dupcheck_known: 0, dupcheck: null });
+    // Advisory only: lane-a's weight still rests on held-merge rate alone —
+    // 3/4 held vs pool 6/8 -> (3/4)/(6/8) = 1.0.
+    expect(byLane['lane-a']!.weight).toBe(1);
     expect(byLane['lane-a']!.status).toBe('proposed');
   });
 
