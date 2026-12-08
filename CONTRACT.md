@@ -2691,7 +2691,24 @@ that recorded no bounded reason — the same keys the sibling's
 `unknown_skip_reasons`/`unknown_defer_reasons`/`unknown_noop_reasons`
 tallies apply — the same advisory verdict surface
 `router.weight-proposals` carries for its unknown cohort, never folded
-into the weight. `empty_tags` tallies the fleet's recorded post-hoc
+into the weight. The block's nested `market` object carries the market's
+recorded routing verdict on the same non-held members — the sibling's
+`unknown_market_*` cluster: `decisions_known` counts members whose newest
+`route_decision` named the job (any recorded `market_lane`/
+`market_preferred`/`market_override`/`market_reasons`/`market_rejected`
+field, the same gate `market_decisions` applies), `reasons_known`/`reasons`
+tally the decision `reason_codes` over members that recorded a non-empty
+list, `rejected` counts members whose decision recorded a non-empty
+per-lane `rejected_lanes` list and `rejected_reasons` tallies the distinct
+recorded rejection codes (each member contributes each code once however
+many lanes rejected it for it), `lanes_known`/`lanes` tally the recorded
+chosen lanes with `lane_agree`/`lane_diverge` splitting them against the
+member's recorded running lane under the same recorded-lane gate
+`market_decisions` applies, and `preferred_known`/`preferred` plus
+`overrides`/`override_reasons` tally the declared lane hints and override
+codes — queue-side routing-intent context, advisory and never folded into
+the weight, the block null when no non-held member recorded a decision.
+`empty_tags` tallies the fleet's recorded post-hoc
 empty-job triage — the `job.empty-tag.v1` rows `phm jobs empty --record`
 and the daemon's empty-tag-sync append to `metrics/empty-tags.jsonl`, the
 closed `already_done`/`pool_cap`/`blocked`/`no_change_needed`/`unknown`

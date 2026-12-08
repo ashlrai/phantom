@@ -1945,6 +1945,7 @@ describe('tuneRouterWeights', () => {
       provider_wall_triggers: null, provider_wall_patterns: null, provider_wall_lanes: null,
       pool_kinds: null,
       skip_reasons: null, defer_reasons: null, noop_reasons: null,
+      market: null,
     });
     // No held member recorded provider-environment evidence either.
     expect(c.held_environment).toBeNull();
@@ -2029,6 +2030,113 @@ describe('tuneRouterWeights', () => {
     // evidence — the block is null, never zero-filled.
     expect(byLane['lane-b']!.held_environment).toBeNull();
     expect(byLane['lane-b']!.non_held.outcomes).toBe(0);
+  });
+
+  it('tallies the market\'s recorded routing verdict on non-held outcomes only', async () => {
+    // non_held.market is the sibling router.weight-proposals'
+    // unknown_market_* cluster scoped to members that produced no held
+    // merge: the newest route_decision's chosen/preferred lanes, override,
+    // reason_codes and per-lane rejections the outcome fold already joined.
+    // Held merges keep their market_decisions evidence but never enter
+    // the block — the same partition held_environment keeps.
+    const ts = Math.floor(Date.parse('2026-11-16T00:00:00Z') / 1000);
+    const mkt = (jobId: string, fields: Record<string, unknown>): string =>
+      JSON.stringify({ schema: 'work-market.v1', event: 'route_decision', job: jobId, ts, ...fields });
+    const jobs = [
+      // H1 held merge — excluded from non_held.market, still in
+      // market_decisions.
+      job('H1', 'lane-a', true),
+      // F1 closed: the market chose lane-b but lane-a ran (diverge),
+      // preferred lane-x overridden for resource_fit, one reason code,
+      // two rejecting lanes sharing 'saturated' — each distinct code
+      // tallies once for the member.
+      job('F1', 'lane-a', false),
+      // F2 closed: the market chose lane-a and lane-a ran (agree),
+      // preferred lane-a, no_runnable_lane, one rejection.
+      job('F2', 'lane-a', false),
+      // F3 still running (pending): chose lane-d with a recorded empty
+      // reason_codes list — decision coverage without a reasons cell.
+      job('F3', 'lane-a', null),
+      // F4 closed: a decision row carrying only work_class — cohorted
+      // into bulk but no market_* field, so no market cell.
+      job('F4', 'lane-a', false),
+      // lane-b: one held merge carrying a decision — its non_held.market
+      // stays null (the null-block control).
+      job('B1', 'lane-b', true),
+    ].join('\n');
+    const market = [
+      mkt('H1', { chosen_lane: 'lane-a', preferred_lane: 'lane-a',
+        reason_codes: ['healthy_capacity'], work_class: 'bulk' }),
+      mkt('F1', { chosen_lane: 'lane-b', preferred_lane: 'lane-x',
+        override: { reason: 'resource_fit' }, reason_codes: ['preferred_lane_fallback'],
+        rejected_lanes: [
+          { lane: 'lane-x', reason_codes: ['saturated', 'held'] },
+          { lane: 'lane-y', reason_codes: ['saturated'] },
+        ], work_class: 'bulk' }),
+      mkt('F2', { chosen_lane: 'lane-a', preferred_lane: 'lane-a',
+        reason_codes: ['no_runnable_lane'],
+        rejected_lanes: [{ lane: 'lane-c', reason_codes: ['quota_exhausted'] }], work_class: 'bulk' }),
+      mkt('F3', { chosen_lane: 'lane-d', reason_codes: [], work_class: 'bulk' }),
+      decision('F4', 'bulk', null),
+      mkt('B1', { chosen_lane: 'lane-b', preferred_lane: 'lane-b',
+        reason_codes: ['healthy_capacity'], work_class: 'bulk' }),
+    ].join('\n');
+    const root = runsDir(jobs, market);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    const c = byLane['lane-a']!;
+    expect(c).toMatchObject({ attempts: 5, resolved: 4, merged: 1, pending: 1 });
+    const nh = c.non_held;
+    // F1, F2, F3, F4 — the held merge H1 is the only member excluded.
+    expect(nh.outcomes).toBe(4);
+    expect(nh.market).toEqual({
+      // F1, F2, F3 recorded a market verdict; F4's row named no market
+      // field and H1 is held.
+      decisions_known: 3,
+      // F1 and F2 recorded non-empty reason_codes; F3's recorded [] stays out.
+      reasons_known: 2,
+      reasons: [
+        { reason: 'no_runnable_lane', jobs: 1 },
+        { reason: 'preferred_lane_fallback', jobs: 1 },
+      ],
+      // F1 and F2 recorded per-lane rejections; 'saturated' dedupes
+      // across F1's two rejecting lanes.
+      rejected: 2,
+      rejected_reasons: [
+        { reason: 'held', jobs: 1 },
+        { reason: 'quota_exhausted', jobs: 1 },
+        { reason: 'saturated', jobs: 1 },
+      ],
+      lanes_known: 3,
+      lanes: [
+        { lane: 'lane-a', jobs: 1 },
+        { lane: 'lane-b', jobs: 1 },
+        { lane: 'lane-d', jobs: 1 },
+      ],
+      // Only F2's recorded running lane equals the chosen lane; F1 and
+      // F3 diverged — the same recorded-lane gate market_decisions keeps.
+      lane_agree: 1,
+      lane_diverge: 2,
+      preferred_known: 2,
+      preferred: [
+        { lane: 'lane-a', jobs: 1 },
+        { lane: 'lane-x', jobs: 1 },
+      ],
+      overrides: 1,
+      override_reasons: [{ reason: 'resource_fit', jobs: 1 }],
+    });
+    // The held merge's decision evidence stays in market_decisions —
+    // the partition keeps it out of non_held.market.
+    expect(c.market_decisions_known).toBe(4);
+    expect(c.market_decisions!.lane_known).toBe(4);
+    // lane-b's only member held — non_held.market is null, never
+    // zero-filled, while its market_decisions block still reports.
+    const b = byLane['lane-b']!;
+    expect(b.non_held.outcomes).toBe(0);
+    expect(b.non_held.market).toBeNull();
+    expect(b.market_decisions_known).toBe(1);
+    // Advisory only: the weight still rests on held-merge rate alone.
+    expect(c.weight).not.toBeNull();
   });
 
   it('rejects invalid parameters and relative roots', async () => {
