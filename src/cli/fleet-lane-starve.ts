@@ -2,8 +2,11 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { diskGateReading, readRunsDiskGate, type RunsDiskGate } from '../core/fleet/disk-gate.js';
+import { readReadyRetryBlocks } from '../core/fleet/empty-retry.js';
 import { DISPATCHER_MAX_AGE_MS, StaleDispatcherTickError, diskGuardedJobIds, findStarvedLanes, type StarvedLane } from '../core/fleet/lane-starve.js';
+import { readTail } from '../core/metrics/loop-collect.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
+import { readReadyAdmission } from '../core/fleet/ready-admission.js';
 import { queueStatusFailureMessage } from '../core/fleet/queue-status-read.js';
 
 export { DISKGUARD_SUFFIX, FILLER_ID, diskGuardedJobIds, findStarvedLanes, type StarvedLane, type StarvedLanes } from '../core/fleet/lane-starve.js';
@@ -55,6 +58,9 @@ export interface LaneStarveIo {
   read: (path: string, maxBytes?: number) => Promise<string | null>;
   /** Returns directory entry names, or null when the directory cannot be listed. */
   list?: (dir: string) => Promise<string[] | null>;
+  /** Bounded tail read for the jobs ledger the empty-retry fold consumes;
+   * absent leaves that evidence unmodelled (the gate stays inert). */
+  tail?: (path: string, maxBytes: number) => Promise<{ text: string; truncated: boolean } | null>;
   /** The runs-volume disk-gate reading behind the .diskguard marks; absent leaves disk_gate null. */
   diskGate?: (runsRoot: string) => Promise<RunsDiskGate>;
 }
@@ -63,6 +69,8 @@ const MAX_FILE_BYTES = 8 * 1024 * 1024;
 /** router-queue.md is append-mostly Markdown history; give it a wider bound. */
 const ROUTER_QUEUE_MAX_BYTES = 32 * 1024 * 1024;
 const HOLD_MAX_BYTES = 64 * 1024;
+/** The jobs ledger carries every lifecycle event; the retry-evidence fold reads its tail (as `phm fleet unfed` does). */
+const JOBS_TAIL_BYTES = 32 * 1024 * 1024;
 
 const defaultIo: LaneStarveIo = {
   async read(path, maxBytes = MAX_FILE_BYTES) {
@@ -82,6 +90,7 @@ const defaultIo: LaneStarveIo = {
       return null;
     }
   },
+  tail: (path, maxBytes) => readTail(path, maxBytes),
   diskGate: readRunsDiskGate,
 };
 
@@ -178,11 +187,23 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
   const promptTexts = await readPromptTexts(root, ready, routerQueue, {
     read: path => io.read(path).catch(() => null),
   });
+  // dispatchd's candidate gate rejects rows whose repo clone or prompt file
+  // is missing before the market sees them; without the same verdicts dead
+  // rows would count as lane supply. Undefined off the dispatchd host.
+  const admission = await readReadyAdmission(root, ready, routerQueue);
+  // dispatchd's per-job empty-retry lane blocks — the same jobs-ledger fold
+  // `phm fleet unfed` replays. Undefined off the dispatchd host or without a
+  // tail reader/ledger; those rows then score like an unmodelled gate.
+  const jobsRead = io.tail && ready !== null
+    ? await io.tail(join(root, 'metrics', 'jobs.jsonl'), JOBS_TAIL_BYTES).catch(() => null)
+    : null;
+  const retryBlocks = await readReadyRetryBlocks(root, ready, routerQueue,
+    jobsRead?.text ?? null, { now: Date.now() });
   let report: LaneStarveReport;
   try {
     const { lanes, openRows, openFiller, openReal, diskGuardedRows } = findStarvedLanes(status, ready, routerQueue, Date.now(), {
       slots, models, budget, adaptive, hold: operatorHold,
-      batchSessions, claudeRecoveries, resourceLive, promptTexts,
+      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks,
     }, runEntries === null ? null : diskGuardedJobIds(runEntries));
     report = {
       schema: FLEET_LANE_STARVE_SCHEMA,

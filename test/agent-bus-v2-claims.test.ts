@@ -712,6 +712,99 @@ describe('listBusClaims', () => {
     expect(listed.job).toBeUndefined();
   });
 
+  it('keeps only live claims blocking a diverged feed job under diverged', () => {
+    const root = tempDir('v2claim-diverged-');
+    const post = (jobId: string, claimKeys: string[]) => ({ kind: 'work.post', jobId, title: 'T',
+      repo: 'a/b', claimKeys, provider: 'devin' });
+    const result = (jobId: string, claimKey: string, outcome: 'complete' | 'failed') =>
+      ({ kind: 'work.result', jobId, claimKey,
+        queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', outcome });
+    const append = (id: string, body: unknown, at: number) =>
+      appendBusInbox({ id, from: 'agent-1', to: 'leaders', priority: 'P2',
+        ttl: 86_400_000, body }, { root, now: () => at });
+    // RQ-DIV's complete result lands after its announcement — the
+    // reported-done-but-unreconciled verdict; RQ-OK never reports and
+    // RQ-DONE already reconciled its result into a terminal status.
+    expect(append('w-post-div', post('RQ-DIV', ['queue:RQ-DIV', 'path:a/b:docs/**']), NOW).status).toBe('posted');
+    expect(append('w-post-ok', post('RQ-OK', ['queue:RQ-OK']), NOW).status).toBe('posted');
+    expect(append('w-post-done', post('RQ-DONE', ['queue:RQ-DONE']), NOW).status).toBe('posted');
+    expect(append('w-status-done', { kind: 'work.status', jobId: 'RQ-DONE', status: 'done' }, NOW + 30_000).status).toBe('posted');
+    expect(append('w-result-div', result('RQ-DIV', 'queue:RQ-DIV', 'complete'), NOW + 60_000).status).toBe('posted');
+    expect(append('w-result-done', result('RQ-DONE', 'queue:RQ-DONE', 'complete'), NOW + 60_000).status).toBe('posted');
+    acquire('queue:RQ-DIV', 'worker-1', 600_000, 'op-1', root);
+    acquire('path:a/b:docs/guide.md', 'worker-2', 600_000, 'op-2', root);
+    acquire('queue:RQ-OK', 'worker-3', 600_000, 'op-3', root);
+    acquire('queue:RQ-DONE', 'worker-4', 600_000, 'op-4', root);
+    acquire('repo:other/repo', 'worker-5', 600_000, 'op-5', root);
+
+    const listed = listBusClaims({ root, now: NOW, diverged: true });
+    expect(listed).toMatchObject({ status: 'ok', source: 'available', feed: 'ok', divergedJobs: 1 });
+    if (listed.status !== 'ok') throw new Error('expected ok');
+    // Only claims overlapping a diverged job's declared keys survive: the
+    // queue claim matches queue:RQ-DIV and the path claim overlaps
+    // path:a/b:docs/**; RQ-OK never diverged, RQ-DONE reconciled and the
+    // unrelated repo claim blocks nothing.
+    expect(listed.claims.map(row => row.key).sort())
+      .toEqual(['path:a/b:docs/guide.md', 'queue:RQ-DIV']);
+    // Without diverged the same claims carry no feed read at all.
+    const plain = listBusClaims({ root, now: NOW });
+    if (plain.status !== 'ok') throw new Error('expected ok');
+    expect(plain.feed).toBeUndefined();
+    expect(plain.divergedJobs).toBeUndefined();
+    expect(plain.claims).toHaveLength(5);
+    // --diverged composes with --job conjunctively: the named job must be
+    // diverged too, so RQ-OK's own claim drops out while RQ-DIV's stay.
+    expect(listBusClaims({ root, now: NOW, diverged: true, job: 'RQ-OK' }))
+      .toMatchObject({ status: 'ok', claims: [], divergedJobs: 1,
+        job: { id: 'RQ-OK', announced: true, claimKeys: 1 } });
+    const scoped = listBusClaims({ root, now: NOW, diverged: true, job: 'RQ-DIV' });
+    expect(scoped).toMatchObject({ status: 'ok', divergedJobs: 1,
+      job: { id: 'RQ-DIV', announced: true, claimKeys: 2 } });
+    if (scoped.status !== 'ok') throw new Error('expected ok');
+    expect(scoped.claims.map(row => row.key).sort())
+      .toEqual(['path:a/b:docs/guide.md', 'queue:RQ-DIV']);
+  });
+
+  it('reports a proven-empty diverged list when no feed job diverged', () => {
+    const root = tempDir('v2claim-diverged-');
+    const post = { kind: 'work.post', jobId: 'RQ-OK', title: 'T', repo: 'a/b',
+      claimKeys: ['queue:RQ-OK'], provider: 'devin' };
+    expect(appendBusInbox({ id: 'w-post-ok2', from: 'agent-1', to: 'leaders', priority: 'P2',
+      ttl: 86_400_000, body: post }, { root, now: () => NOW }).status).toBe('posted');
+    acquire('queue:RQ-OK', 'worker-1', 600_000, 'op-1', root);
+
+    // The feed reads ok and flags zero diverged jobs — no announced job
+    // carries the pending-reconciliation verdict, so the empty list is
+    // proven and divergedJobs says why.
+    expect(listBusClaims({ root, now: NOW, diverged: true }))
+      .toMatchObject({ status: 'ok', source: 'available', feed: 'ok', claims: [], divergedJobs: 0 });
+  });
+
+  it('answers unavailable under diverged when the feed cannot complete', () => {
+    const root = tempDir('v2claim-diverged-');
+    // A work.post with no provider and no registry hint refuses the whole feed.
+    const post = { kind: 'work.post', jobId: 'RQ-BAD', title: 'T', repo: 'a/b', claimKeys: ['queue:RQ-BAD'] };
+    expect(appendBusInbox({ id: 'w-post-bad3', from: 'agent-1', to: 'leaders', priority: 'P2',
+      ttl: 86_400_000, body: post }, { root, now: () => NOW }).status).toBe('posted');
+    acquire('queue:RQ-BAD', 'worker-1', 600_000, 'op-1', root);
+
+    // The diverged job set is as unknown as the named job's scope — never
+    // an unfiltered list or an invented empty one.
+    expect(listBusClaims({ root, now: NOW, diverged: true }))
+      .toMatchObject({ status: 'unavailable', feed: 'refused' });
+
+    // With no claims at all the filtered list is proven empty regardless —
+    // the feed state still reports honestly.
+    const empty = tempDir('v2claim-diverged-');
+    expect(appendBusInbox({ id: 'w-post-bad4', from: 'agent-1', to: 'leaders', priority: 'P2',
+      ttl: 86_400_000, body: post }, { root: empty, now: () => NOW }).status).toBe('posted');
+    const listed = listBusClaims({ root: empty, now: NOW, diverged: true });
+    expect(listed).toMatchObject({ status: 'ok', source: 'missing', claims: [], feed: 'refused' });
+    if (listed.status !== 'ok') throw new Error('expected ok');
+    expect(listed.divergedJobs).toBeUndefined();
+  });
+
   it('rejects a malformed job id on claim list', () => {
     const root = tempDir('v2claim-job-');
     expect(listBusClaims({ root, now: NOW, job: 'bad job' })).toMatchObject({ status: 'invalid' });
@@ -1897,5 +1990,40 @@ describe('phm agents bus claim', () => {
     // A value that is not an owner/name slug is a usage error, like the feed's --repo.
     expect(await cli(['claim', 'list', '--repo', 'not-a-repo'])).toMatchObject({ code: 2 });
     expect(await cli(['claim', 'list', '--repo', 'a/b/c'])).toMatchObject({ code: 2 });
+  });
+
+  it('filters claim list by --diverged to claims blocking unreconciled jobs', async () => {
+    const now = Date.now();
+    const lease = { leaseMs: 600_000, leaseUntil: now + 600_000, now };
+    const post = (jobId: string, claimKeys: string[]) => ({ kind: 'work.post', jobId, title: 'T',
+      repo: 'a/b', claimKeys, provider: 'devin' });
+    const append = (id: string, body: unknown, at: number) =>
+      appendBusInbox({ id, from: 'agent-1', to: 'leaders', priority: 'P2',
+        ttl: 86_400_000, body }, { root: cliRoot, now: () => at });
+    // RQ-DIV's complete result lands after its announcement — the
+    // reported-done-but-unreconciled verdict; RQ-OK never reports.
+    expect(append('w-post-div', post('RQ-DIV', ['queue:RQ-DIV']), now).status).toBe('posted');
+    expect(append('w-post-ok', post('RQ-OK', ['queue:RQ-OK']), now).status).toBe('posted');
+    expect(append('w-result-div', { kind: 'work.result', jobId: 'RQ-DIV', claimKey: 'queue:RQ-DIV',
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', outcome: 'complete' }, now + 60_000).status).toBe('posted');
+    expect(acquireCoordination({ root: cliRoot, origin: 'resource', key: 'queue:RQ-DIV',
+      owner: 'dot-main', sourceId: 'res-div', ...lease }).status).toBe('acquired');
+    expect(acquireCoordination({ root: cliRoot, origin: 'resource', key: 'queue:RQ-OK',
+      owner: 'nova', sourceId: 'res-ok', ...lease }).status).toBe('acquired');
+
+    const listed = await cli(['claim', 'list', '--diverged']);
+    expect(listed.code).toBe(0);
+    expect(listed.json.feed).toBe('ok');
+    expect(listed.json.divergedJobs).toBe(1);
+    expect(listed.json.claims.map((row: { key: string }) => row.key)).toEqual(['queue:RQ-DIV']);
+
+    const human = await cli(['claim', 'list', '--diverged'], {}, false);
+    expect(human.code).toBe(0);
+    expect(human.text).toContain('claims=1');
+    expect(human.text).toContain('feed=ok');
+    expect(human.text).toContain('divergedJobs=1');
+    expect(human.text).toContain('queue:RQ-DIV');
+    expect(human.text).not.toContain('queue:RQ-OK');
   });
 });

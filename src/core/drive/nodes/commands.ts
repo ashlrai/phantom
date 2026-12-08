@@ -269,6 +269,24 @@ function joinDrops(prior: NodeProfile | null, next: NodeProfile):
     ...(slots === undefined ? {} : { slots }) };
 }
 
+/** What a successful leave carries away: the departing record's whole
+ * advertised profile plus the standalone re-join that restores it. leave()
+ * removes the record outright, so a later join has no prior for joinDrops to
+ * diff against — a narrower re-join would lose owner scopes, caps and the
+ * slot bound silently unless the leave reply names them here, the same
+ * warning joinDrops gives an expired-profile re-join. The `phm-<version>`
+ * build marker stays out of `caps` for joinDrops' reason — join re-derives
+ * it, so it is never a piece the operator chose to lose — while
+ * `restore` is joinHintCommand's paste-ready command with --watch on the
+ * standalone path, exactly the keep-alive every other rejoin hint names. */
+function departedProfile(nodeId: string, prior: NodeProfile, watch: boolean):
+  { owners: string[]; caps?: string[]; slots?: number; restore: string } {
+  const caps = (prior.caps ?? []).filter(cap => !isVersionCap(cap));
+  return { owners: [...prior.owners], ...(caps.length ? { caps } : {}),
+    ...(prior.slots === undefined ? {} : { slots: prior.slots }),
+    restore: joinHintCommand(nodeId, prior, { watch }) };
+}
+
 /** planRoutes' unrouted-job fix can end in a bare `phm node join`; on the
  * standalone registry the keep-alive is `join --watch` — a bare join's session
  * dies 30 s after its last beat — so the hint must carry it, the same rule
@@ -567,17 +585,35 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // sets it — a pool join's auth stays self-reported on worker beats.
       const profile: NodeProfile = { owners, caps, ...(slots === undefined ? {} : { slots }),
         ...(opts.joinAuth === undefined ? {} : { auth: opts.joinAuth }) };
-      // The profile this join replaces is still readable before join swaps it
-      // (a live record makes join refuse below, so `prior` only ever describes
-      // an expired predecessor or nothing). The read is advisory like
-      // liveSession's: a racing join can leave it one profile stale.
+      // Read before join runs: on success this is the expired profile being
+      // replaced (or nothing); on a live-record refusal it is the live
+      // profile the printed rejoin must preserve. Advisory like
+      // liveSession's — a racing join can leave it one profile stale.
       const prior = nodes.nodeProfile(nodeId);
       const joined = nodes.join(nodeId, profile);
       if (!joined) {
         const live = liveSession(nodes, nodeId);
+        // The recovery is leave-then-rejoin, and the rejoin keeps this node's
+        // whole advertisement: its live owners, caps and slot bound unioned
+        // with the ones this join asked for — the same merge a successful
+        // re-join's dropped.restore applies, so the printed command can never
+        // silently drop a scope, cap or bound the node already served.
+        // joinHintCommand strips the version-report caps join re-derives and
+        // adds --watch only where the caller's registry holds sessions live.
+        let rejoin: string | undefined;
+        if (live !== null && prior !== null) {
+          const bound = slots ?? prior.slots;
+          rejoin = joinHintCommand(nodeId, {
+            owners: [...new Set([...prior.owners, ...owners])].sort(),
+            caps: [...new Set([...(prior.caps ?? []), ...caps])].sort(),
+            ...(bound === undefined ? {} : { slots: bound }),
+          }, { watch: opts.rejoinWatch === true });
+        }
         throw new UsageError('node-live', 'A live node already uses that ID.',
           live === null ? 'Pick another --node, wait for its lease to expire, or run phm node leave from that node.'
-            : `It is live as session ${live}: keep it with --session ${live} on beat, pull and leave, or run phm node leave --node ${nodeId} --session ${live} to replace it.`, 1);
+            : `It is live as session ${live}: keep it with --session ${live} on beat, pull and leave, or ${rejoin === undefined
+              ? `run phm node leave --node ${nodeId} --session ${live} to replace it`
+              : `leave and rejoin — phm node leave --node ${nodeId} --session ${live}; then rejoin with: ${rejoin}`}.`, 1);
       }
       const dropped = joinDrops(prior, profile);
       // The restore command keeps the new profile and adds back what it
@@ -594,6 +630,28 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         }, { watch: opts.rejoinWatch === true });
       }
       const advertisedCaps = [...new Set(caps)].sort();
+      // `fenced` is the complement routedJobs cannot carry: the scoped
+      // routable jobs this fresh advertisement cannot take, in the same
+      // { jobs, caps, auth, declined, capsNeeded } shape an empty pull, a
+      // beat and status report. Without it a join into a scope already
+      // holding work the caps do not cover reads exactly like an empty
+      // queue — the first command a new node runs never says work is
+      // waiting on a lane it lacks. Standalone only, like beat's open/
+      // fenced read: a pool witness's jobs claim through the pool worker,
+      // not `phm node pull`. Best-effort — the join already landed, so a
+      // failed snapshot keeps the bare answer rather than fail the enroll.
+      let fenced: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[] } | undefined;
+      try {
+        const state = nodes.snapshot();
+        if (state.pool === undefined) {
+          const rec = state.nodes.find(n => n.nodeId === joined.nodeId && n.session === joined.session);
+          if (rec !== undefined) {
+            const f = fencedJobsForNode(state, rec);
+            if (f.jobs > 0) fenced = { jobs: f.jobs, caps: f.caps, auth: f.auth, declined: f.declined,
+              ...(f.capsNeeded.length ? { capsNeeded: f.capsNeeded } : {}) };
+          }
+        }
+      } catch { /* the join already landed; the fence read is an annotation */ }
       return { nodeId: joined.nodeId, session: joined.session, owners: [...new Set(owners)].sort(), caps: advertisedCaps,
         // `lanes` is the same work-lane projection `phm node status` reports:
         // every advertised cap but the join-managed `phm-<version>` build
@@ -604,7 +662,8 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         // and no local lanes lands exactly there.
         lanes: advertisedCaps.filter(c => !isVersionCap(c)),
         ...(slots === undefined ? {} : { slots }),
-        ...(dropped === undefined ? {} : { dropped: { ...dropped, restore } }) };
+        ...(dropped === undefined ? {} : { dropped: { ...dropped, restore } }),
+        ...(fenced === undefined ? {} : { fenced }) };
     }
     case 'beat': {
       let hostStats: unknown;
@@ -626,12 +685,12 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         try { parsed = JSON.parse(capacityRaw); }
         catch {
           throw new UsageError('bad-capacity', '--capacity must be one JSON object.',
-            'Run: phm node measure, then pass its output unchanged: --capacity "$(phm node measure)". Omit --capacity when measure exits 1.');
+            'Run: phm node measure, then pass its output unchanged: --capacity "$(phm node measure)". If measure exits 1, omit --capacity. For an explicitly held beat, pass --slots 0.');
         }
         const sample = capacitySampleOf(parsed);
         if (sample === null) {
           throw new UsageError('bad-capacity', '--capacity is not a valid node capacity sample.',
-            'Pass the object `phm node measure` prints, unchanged: --capacity "$(phm node measure)". Omit --capacity when measure exits 1.');
+            'Pass the object `phm node measure` prints, unchanged: --capacity "$(phm node measure)". If measure exits 1, omit --capacity. For an explicitly held beat, pass --slots 0.');
         }
         capacity = sample;
       }
@@ -681,7 +740,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
           }
         }
       } catch { /* the beat already landed; the work count is an annotation */ }
-      return { nodeId: s.nodeId, leader: beat.leader?.nodeId === s.nodeId, expiresAt: beat.expiresAt,
+      return { nodeId: s.nodeId, session: s.session, leader: beat.leader?.nodeId === s.nodeId, expiresAt: beat.expiresAt,
         ...(beat.slots === undefined ? {} : { slots: beat.slots }),
         ...(beat.held === undefined ? {} : { held: beat.held }),
         ...(open === undefined ? {} : { open }),
@@ -906,7 +965,15 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
     case 'status': {
       const owners = flags.has('--owner') ? needIdList(flags, '--owner') : defaultOwnerScopes(nodes, verb);
       const view = nodes.view(owners);
-      return { ...view, routes: routesWithJoinWatch(view.routes, opts.rejoinWatch === true) };
+      const watch = opts.rejoinWatch === true;
+      return { ...view,
+        // jobs[].route.fix inlines the same unrouted fix routes[] reports, so
+        // the standalone keep-alive rewrite must reach it too — the contract
+        // pins the two spellings identical, and a pasted per-job join without
+        // --watch names a session that dies 30 s after its last beat.
+        jobs: watch ? view.jobs.map(j => j.route === undefined || j.route.fix === undefined ? j
+          : { ...j, route: { ...j.route, fix: routeFixWithJoinWatch(j.route.fix) } }) : view.jobs,
+        routes: routesWithJoinWatch(view.routes, watch) };
     }
     default: {
       const s = session();
@@ -921,6 +988,18 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // applies. A failed read keeps the bare left:true answer.
       let before: NodesState | undefined;
       try { before = nodes.snapshot(); } catch { /* the leave still proceeds; the annotation is best-effort */ }
+      // The departing record's advertised profile, read before leave removes
+      // it: the reply names it with the re-join that restores it, since a
+      // later join can no longer diff against a record that is gone
+      // (joinDrops needs a prior). Standalone path only — rejoinWatch is the
+      // marker every other hint here follows, and a pool leave's restore is
+      // not `phm node join`, which never reaches the pool registry. A failed
+      // read keeps the bare left:true answer, the same best-effort rule the
+      // fenced read follows.
+      let departedPrior: NodeProfile | null = null;
+      if (opts.rejoinWatch === true) {
+        try { departedPrior = nodes.nodeProfile(s.nodeId); } catch { /* best-effort like the fenced read */ }
+      }
       const left = nodes.leave(s);
       if (left) {
         // The departure fences every claim this session still holds: those
@@ -937,7 +1016,8 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
           }).sort((a, b) => (a.jobId < b.jobId ? -1 : a.jobId > b.jobId ? 1 : 0));
           if (held.length > 0) fenced = held;
         }
-        return { nodeId: s.nodeId, left, ...(fenced === undefined ? {} : { fenced }) };
+        return { nodeId: s.nodeId, left, ...(fenced === undefined ? {} : { fenced }),
+          ...(departedPrior === null ? {} : { departed: departedProfile(s.nodeId, departedPrior, true) }) };
       }
       // A refused leave is silent today: name the live session so the operator
       // can retry with it or replace the node, instead of a bare `left:false`.

@@ -959,8 +959,9 @@
  *               reports 'unavailable' with a null pending, never an empty
  *               verdict passed off as fact; VERIFIED with both stores
  *               absent is 'missing' (verified-empty). Act:
- *               `phm fleet claim-drift`, `phm agents bus show`,
- *               `phm agents bus claim list --key`.
+ *               `phm fleet claim-drift --resolve` — the write path that
+ *               heals each reported row and re-reads the verdict —
+ *               `phm agents bus show`, `phm agents bus claim list --key`.
  *   send-gate   the outbound send gate every local bus write, claim and
  *               send passes through — the kill-switch sentinel and the
  *               comms soft-pause flag `localWriteGate`/`localBusHold`
@@ -7368,11 +7369,10 @@ function coordinationItems(read: NonNullable<UnifiedInboxOptions['readFleetCoord
 /**
  * The claim-store drift verdict's (`fleet.claim-drift.v1`) disagreeing rows —
  * the one claim-correctness surface no other source reads: `agents bus
- * status` reports only the verdict's counts, `phm fleet claim-drift` is a
- * verb an agent must already know to run, and the bus/mailbox/board sources
- * each consult ONE of the two claim stores, so a live lease the other store
- * never recorded — or a pair whose owners disagree — is invisible to every
- * pending view until the lease lapses. `mutateBusWorkClaim` writes the bus
+ * status` reports only the verdict's counts and the bus/mailbox/board
+ * sources each consult ONE of the two claim stores, so a live lease the
+ * other store never recorded — or a pair whose owners disagree — is
+ * invisible to every pending view until the lease lapses. `mutateBusWorkClaim` writes the bus
  * claims table and the coordination table one after the other, so a crash
  * or settle failure between the writes leaves them disagreeing: a bus-only
  * row is a lease the coordination overlap check cannot see (a second
@@ -7387,10 +7387,14 @@ function coordinationItems(read: NonNullable<UnifiedInboxOptions['readFleetCoord
  * before the lease expires, never Mason-blocking — `since` the claim
  * coordinate's recorded receipt time (null when a coord row's sourceId
  * tail cannot be parsed — unknown stays unknown) and `expiresAt` the
- * lease deadline that ends the disagreement. Items name the envelope id,
- * owner labels, cursor and stamps only — claim keys beyond `queue:<id>`
- * and fencing material never leave the read, and no job citation is
- * provable from a drift row, so `--job` never matches.
+ * lease deadline that ends the disagreement. The first act is
+ * `phm fleet claim-drift --resolve` — the write path that heals each
+ * reported row through the same owner-authorized store primitives and
+ * re-reads the verdict — while the remaining acts keep the evidence reads
+ * (`agents bus show`, `agents bus claim list`). Items name the envelope
+ * id, owner labels, cursor and stamps only — claim keys beyond
+ * `queue:<id>` and fencing material never leave the read, and no job
+ * citation is provable from a drift row, so `--job` never matches.
  */
 function claimDriftItems(read: NonNullable<UnifiedInboxOptions['readClaimDrift']>,
   options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
@@ -7417,7 +7421,7 @@ function claimDriftItems(read: NonNullable<UnifiedInboxOptions['readClaimDrift']
       detail: oneLine(`bus claims table holds a live lease coordination does not · owner ${row.owner} · cursor ${row.cursor} · lease until ${row.leaseUntil}`, DETAIL_MAX) || null,
       since: sinceOf(row),
       expiresAt: row.leaseUntil,
-      act: ['phm fleet claim-drift --json', `phm agents bus show ${row.id}`],
+      act: ['phm fleet claim-drift --resolve', `phm agents bus show ${row.id}`],
     });
   }
   for (const row of drift.coordOnly) {
@@ -7434,7 +7438,7 @@ function claimDriftItems(read: NonNullable<UnifiedInboxOptions['readClaimDrift']
       detail: oneLine(`coordination table holds a live queue:${row.id} lease the bus claims table does not · owner ${row.owner} · lease until ${row.leaseUntil}`, DETAIL_MAX) || null,
       since: sinceOf(row),
       expiresAt: row.leaseUntil,
-      act: ['phm fleet claim-drift --json', `phm agents bus claim list --key queue:${row.id}`],
+      act: ['phm fleet claim-drift --resolve', `phm agents bus claim list --key queue:${row.id}`],
     });
   }
   for (const row of drift.ownerMismatch) {
@@ -7451,7 +7455,7 @@ function claimDriftItems(read: NonNullable<UnifiedInboxOptions['readClaimDrift']
       detail: oneLine(`bus owner ${row.busOwner ?? row.owner} vs coordination owner ${row.coordOwner ?? 'unknown'} · lease until ${row.leaseUntil}`, DETAIL_MAX) || null,
       since: sinceOf(row),
       expiresAt: row.leaseUntil,
-      act: ['phm fleet claim-drift --json', `phm agents bus show ${row.id}`, `phm agents bus claim list --key queue:${row.id}`],
+      act: ['phm fleet claim-drift --resolve', `phm agents bus show ${row.id}`, `phm agents bus claim list --key queue:${row.id}`],
     });
   }
   // VERIFIED with both claim stores absent is a verified-empty pair — the

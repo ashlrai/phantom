@@ -358,7 +358,11 @@ pack and secret NAMES on its line (`requires=`, `pack=`, `secrets=` — names on
 never values, and only the fields the job carries, so a bare connectivity-ping
 job keeps its one-word state) so a queue survey answers what a job demands
 without claiming it, name each routable job's assignment the way `phm node plan`
-prints it (`-> <node>` when a live node takes it, the fix when none can), name a
+prints it (`-> <node>` when a live node takes it, the fix when none can) — and in
+`--json` carry that same verdict on the job itself as `route` (`{nodeId}` for an
+assigned node, `{nodeId: null, fix}` for one no live node can take, absent on a
+completed or unrouted-this-read job, so a consumer never joins `jobs[]` to
+`routes[]`), name a
 pending job's wait age (`enqueued 5 min ago`, against the read's own `asOf`
 clock — a fresh job, a pre-field job or an unorderable timestamp stays bare),
 annotate a
@@ -382,7 +386,13 @@ that asks for the next job on the still-live session (its `next` field in
 `--json`) — a refused `leave` names the
 live session and its command, a successful `leave` names the running jobs
 its session still held under `fenced` — they stay fenced until each lease
-expires, then route again — and `release` says the job is pending again —
+expires, then route again — and, on the standalone registry, the advertised
+profile the departure carried away under `departed` (owners, caps and the
+`--slots` bound, minus the join-managed `phm-<version>` marker) with the
+`restore` re-join that advertises it again — leave removes the record, so a
+later join has no prior for the dropped-profile report to diff against and
+this is the only warning a narrower re-join gets — and `release` says the
+job is pending again —
 with `--decline`, that this session is barred from being offered it.
 
 A `beat` answers `Beat <node>; leader` or `Beat <node>; follower`, appending
@@ -625,7 +635,9 @@ that session and the exact `leave` command instead, so an operator who lost
 track of the number can resume without re-joining again; a claim verb's fix
 instead ends at re-pull — the claim's tokens died with the old session — and
 names the live session when one exists. A `node-live` error from a standalone `join`
-names the live session the same way; a pool `join` reports `node-live` when
+names the live session the same way and prints the leave-then-rejoin recovery —
+the rejoin unions the refused join's owners, caps and slot bound with the live
+record's, so nothing the node already served is silently dropped; a pool `join` reports `node-live` when
 this computer's node id already holds a live session (a running worker or an
 unexpired join) and its fix points at `phm node status --json`. `leave` under
 a stale session answers `"left":false` with
@@ -685,12 +697,6 @@ filters to it exactly as an explicit flag would. Several known scopes stay
 ambiguous and keep the refusal, and the write verbs (`join`, `enqueue`,
 `withdraw`) always require the flag — a defaulted scope could file work
 under the wrong owner's queue.
-caps (rejoin with them), or no node with a local `gh` login (`gh auth login`,
-then `phm node beat --probe-auth`). A `session-expired` error — from `beat` or
-`pull` — means the node's heartbeat lapsed: rejoin and use the new session.
-`pull` answers `{"pulled":false}` only while the session is live, so "no job"
-never masks a dead session. A `lease-lost` error means stop work on that job
-and pull again.
 
 ## Version drift
 
@@ -1021,6 +1027,11 @@ in `reasons` how many rows it skipped. `unassigned_reasons` groups the
 waiting rows by lane *and* reason, so one lane's host-bound, code-writing
 and read-only rows each report the count and plain reason that actually
 applies to them — `jobs` never counts rows a different `why` explains.
+`phm nodes offload`'s `stays` name which "no computer took it" case a
+waiting row hit: serving computers' slots are full, computers advertise
+the lane's cap but none is ready with a free slot, or no other computer
+advertises the cap at all — the last names the `phm node join --caps`
+fix for adding one.
 
 ## Measured capacity and (node, provider, model) routing
 
@@ -1287,7 +1298,22 @@ No public broker is deployed, so the command is a plan, not a service:
   attaches nothing: an expired session's `recovery` re-join refreshes caps
   regardless. `current`, a passing `transient` memory-pressure/telemetry hold
   and a probe that could not run all stay absent — unknown is never a guessed
-  stale lane. The field is `[]`
+  stale lane. `localLaneEndpoint` carries the liveness half of the same
+  honesty check: caps are join-time state but the oMLX endpoint is machine
+  state, so a node that advertised local-model caps keeps them after
+  `omlx serve` stops (or was never started) — including under a `transient`
+  hold that correctly keeps the advertised set and a plan that still
+  matches — while jobs requiring those caps route to it and fail at run
+  time. Present only as `down`, the proven verdict (the loopback
+  `/v1/models` read refused — nothing listening): `up` serves, `unknown`
+  is a check that could not complete and an unprobed read marks nothing,
+  so an absent field reads "no proven-down endpoint", never a guessed
+  verdict either way. Session-live nodes advertising a local-model cap are
+  the only rows checked — the same live-session skip `localLaneState`
+  applies — and the probe is the same `probeOmlxEndpoint` GET `phm node
+  lanes`, the join reply and the `localLanes.endpoint` field pay, run once
+  per status and reused from the lane reply when the plan advertised so
+  one read never pays it twice. The field is `[]`
   when the machine holds none and `null` when the registry cannot be
   reported — a pool-configured Mac keeps its nodes on the primary's witness,
   and a corrupt or unreadable store stays unknown rather than claiming "no
