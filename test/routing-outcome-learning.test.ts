@@ -492,6 +492,132 @@ describe('outcome learning', () => {
       expect(cell?.poolCapRate).toBeCloseTo(3 / 4);
     });
 
+    it('tallies the finish row\'s recorded failure_reason per cell as named empty causes', () => {
+      const launch = (job: string, ts: string) =>
+        JSON.stringify({ event: 'launch', job, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts });
+      const finish = (job: string, extra: Record<string, unknown>) =>
+        JSON.stringify({ event: 'finish', job, lane: 'devin', tokens_total: 300, wall_s: 120, empty: true, ...extra });
+      const ledger = [
+        // Three provider_authentication empties — two on the error class
+        // the emptyFailures count reads, one on the unknown class it
+        // deliberately skips: the recorded cause still tallies all three.
+        launch('J-C1', '2026-11-01T00:00:00+00:00'),
+        finish('J-C1', { empty_class: 'error', exit_code: 1, failure_reason: 'provider_authentication' }),
+        launch('J-C2', '2026-11-01T01:00:00+00:00'),
+        finish('J-C2', { empty_class: 'error', exit_code: 1, failure_reason: 'provider_authentication' }),
+        launch('J-C3', '2026-11-01T02:00:00+00:00'),
+        finish('J-C3', { empty_class: 'unknown', failure_reason: 'provider_authentication' }),
+        // A tool_missing and a residual agent_exit_nonzero join the tally.
+        launch('J-C4', '2026-11-01T03:00:00+00:00'),
+        finish('J-C4', { empty_class: 'error', exit_code: 127, failure_reason: 'tool_missing' }),
+        launch('J-C5', '2026-11-01T04:00:00+00:00'),
+        finish('J-C5', { empty_class: 'error', exit_code: 1, failure_reason: 'agent_exit_nonzero' }),
+        // Rows without a recorded cause, malformed labels and a
+        // non-empty finish carrying the field contribute nothing.
+        launch('J-C6', '2026-11-01T05:00:00+00:00'),
+        finish('J-C6', { empty_class: 'error', exit_code: 1 }),
+        launch('J-C7', '2026-11-01T06:00:00+00:00'),
+        finish('J-C7', { empty_class: 'error', exit_code: 1, failure_reason: 'Provider Auth Failed!' }),
+        launch('J-C8', '2026-11-01T07:00:00+00:00'),
+        JSON.stringify({ event: 'finish', job: 'J-C8', lane: 'devin', tokens_total: 900, wall_s: 200, failure_reason: 'provider_error' }),
+        // One merged attempt keeps the cell from reading all-dead.
+        launch('J-C9', '2026-11-01T08:00:00+00:00'),
+        JSON.stringify({ event: 'finish', job: 'J-C9', lane: 'devin', tokens_total: 1000, wall_s: 300 }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-C9', prUrl: 'https://github.com/ashlrai/phantom/pull/52', outcome: 'MERGED', mergedAt: '2026-11-01T09:00:00+00:00', ts: '2026-11-01T09:01:00+00:00' }),
+      ].join('\n');
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      // J-C8's finish carries no `empty: true`, so its attempt stays
+      // open and censored — eight closed attempts total, six of them
+      // error-class empty deaths (J-C6 and J-C7 included; the
+      // malformed label still records its class, just no cause).
+      expect(cell).toMatchObject({ attempts: 8, merges: 1, goodMerges: 1, emptyFailures: 6 });
+      // Count-descending, label-ascending: provider_authentication leads
+      // with all three recorded rows including the unknown-class one;
+      // the malformed and non-empty rows never joined.
+      expect(cell?.failureReasons).toEqual([
+        { reason: 'provider_authentication', count: 3 },
+        { reason: 'agent_exit_nonzero', count: 1 },
+        { reason: 'tool_missing', count: 1 },
+      ]);
+      // The dominant recorded cause reaches the recurring threshold and
+      // names the improvement job; agent_exit_nonzero tallies as
+      // evidence but never patterns — the generic empty-failure count
+      // already covers it.
+      const causeJob = view.improvementJobs.find((job) => job.pattern === 'empty-cause');
+      expect(causeJob).toMatchObject({ attempts: 8, resource: 'devin', repo: 'phantom', jobType: 'work' });
+      expect(causeJob?.rate).toBeCloseTo(3 / 8);
+      expect(causeJob?.title).toContain('provider authentication');
+      expect(causeJob?.task).toContain('"provider_authentication"');
+      expect(causeJob?.task).toContain('provider-side failure');
+      expect(causeJob?.task).toContain('agent_exit_nonzero (1)');
+      expect(causeJob?.task).toContain('tool_missing (1)');
+      const patterns = view.improvementJobs
+        .filter((job) => job.resource === 'devin' && job.repo === 'phantom' && job.jobType === 'work')
+        .map((job) => job.pattern);
+      expect(patterns).toEqual(expect.arrayContaining(['empty-cause', 'empty-failure']));
+      // Without any recorded failure_reason the tally stays null —
+      // unknown, never a zeroed list.
+      const bare = outcomeLearningView(learnFleetOutcomes(null, [
+        launch('J-B1', '2026-11-01T00:00:00+00:00'),
+        finish('J-B1', { empty_class: 'error', exit_code: 1 }),
+      ].join('\n')));
+      expect(bare.cells[0]?.failureReasons).toBeNull();
+      expect(bare.improvementJobs.map((job) => job.pattern)).not.toContain('empty-cause');
+    });
+
+    it('patterns the exit-status capture gap the class counts cannot see', () => {
+      const launch = (job: string, ts: string) =>
+        JSON.stringify({ event: 'launch', job, repo: 'phantom', lane: 'claude', tier: 'work', model: 'sonnet', ts });
+      const ledger = [
+        // Three unknown-class empties whose only recorded evidence is
+        // the missing exit status — emptyFailures stays 0 by design,
+        // so without the failure_reason join nothing would ever name
+        // this recurring capture gap.
+        launch('J-X1', '2026-11-01T00:00:00+00:00'),
+        JSON.stringify({ event: 'finish', job: 'J-X1', lane: 'claude', tokens_total: 300, wall_s: 120, empty: true, empty_class: 'unknown', failure_reason: 'exit_status_missing' }),
+        launch('J-X2', '2026-11-01T01:00:00+00:00'),
+        JSON.stringify({ event: 'finish', job: 'J-X2', lane: 'claude', tokens_total: 300, wall_s: 120, empty: true, empty_class: 'unknown', failure_reason: 'exit_status_missing' }),
+        launch('J-X3', '2026-11-01T02:00:00+00:00'),
+        JSON.stringify({ event: 'finish', job: 'J-X3', lane: 'claude', tokens_total: 300, wall_s: 120, empty: true, empty_class: 'unknown', failure_reason: 'exit_status_missing' }),
+        launch('J-X4', '2026-11-01T03:00:00+00:00'),
+        JSON.stringify({ event: 'finish', job: 'J-X4', lane: 'claude', tokens_total: 300, wall_s: 120, empty: true, empty_class: 'unknown', failure_reason: 'exit_status_missing' }),
+      ].join('\n');
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      const cell = view.cells.find((c) => c.resource === 'claude');
+      expect(cell).toMatchObject({ attempts: 4, emptyFailures: 0 });
+      expect(cell?.failureReasons).toEqual([{ reason: 'exit_status_missing', count: 4 }]);
+      const causeJob = view.improvementJobs.find((job) => job.pattern === 'empty-cause');
+      expect(causeJob).toMatchObject({ attempts: 4, resource: 'claude', repo: 'phantom', jobType: 'work' });
+      expect(causeJob?.rate).toBeCloseTo(1);
+      expect(causeJob?.title).toContain('exit status missing');
+      expect(causeJob?.task).toContain('exit capture');
+      expect(view.improvementJobs.map((job) => job.pattern)).not.toContain('empty-failure');
+    });
+
+    it('counts a relaunch\'s repeated empty causes per attempt, not once per job', () => {
+      const launch = (job: string, ts: string) =>
+        JSON.stringify({ event: 'launch', job, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts });
+      const ledger = [
+        // J-R empties twice with the same recorded cause: each finish
+        // row is its own attempt's death certificate, so both count —
+        // unlike the per-job post-hoc tag's consume-once rule.
+        launch('J-R', '2026-11-01T00:00:00+00:00'),
+        JSON.stringify({ event: 'finish', job: 'J-R', lane: 'devin', tokens_total: 300, wall_s: 120, empty: true, empty_class: 'error', exit_code: 1, failure_reason: 'launch_timeout' }),
+        launch('J-R', '2026-11-01T01:00:00+00:00'),
+        JSON.stringify({ event: 'finish', job: 'J-R', lane: 'devin', tokens_total: 400, wall_s: 140, empty: true, empty_class: 'error', exit_code: 124, failure_reason: 'launch_timeout' }),
+        launch('J-S', '2026-11-01T02:00:00+00:00'),
+        JSON.stringify({ event: 'finish', job: 'J-S', lane: 'devin', tokens_total: 500, wall_s: 160, empty: true, empty_class: 'error', exit_code: 124, failure_reason: 'launch_timeout' }),
+      ].join('\n');
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      const cell = view.cells.find((c) => c.resource === 'devin');
+      expect(cell).toMatchObject({ attempts: 3 });
+      expect(cell?.failureReasons).toEqual([{ reason: 'launch_timeout', count: 3 }]);
+      const causeJob = view.improvementJobs.find((job) => job.pattern === 'empty-cause');
+      expect(causeJob?.rate).toBeCloseTo(1);
+      expect(causeJob?.task).toContain('timeout budget');
+    });
+
     it('closes still-open attempts on the publish station\'s recorded non-PR verdict', () => {
       const launch = (job: string, ts: string) =>
         JSON.stringify({ event: 'launch', job, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts });

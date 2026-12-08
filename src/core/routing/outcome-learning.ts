@@ -23,7 +23,7 @@ export const OUTCOME_LEARNING_SCHEMA = 'routing.outcome-learning.v1' as const;
 /** Three failures is the smallest run that is more than a pair of coincidences. */
 const RECURRING_FAILURES = 3;
 
-export type ImprovementPattern = 'breakage' | 'revert' | 'dirty' | 'fixup' | 'empty-failure' | 'launch-death' | 'publish-death' | 'pool-cap' | 'review-reject' | 'low-merge';
+export type ImprovementPattern = 'breakage' | 'revert' | 'dirty' | 'fixup' | 'empty-failure' | 'launch-death' | 'publish-death' | 'pool-cap' | 'empty-cause' | 'review-reject' | 'low-merge';
 export type LearnedPriority = 'critical' | 'normal';
 export type LearnedAction = 'dispatch' | 'wait' | 'nowhere';
 
@@ -129,6 +129,30 @@ export interface OutcomeCellView {
    * guessed cause, when the caller supplies no reject evidence.
    */
   reviewRejects: number;
+  /**
+   * The finish row's recorded `failure_reason` labels on this cell's
+   * empty closes, counted per recorded cause — dispatchd's
+   * `classify_empty_failure` verdict (contrib/mac/launch_precheck.py)
+   * naming why an empty finish produced nothing: `launch_timeout`,
+   * the `provider_*` family (rate limit, usage limit, credits
+   * exhausted, model capacity, authentication, generic provider
+   * error), `sandbox_denied`, `tool_missing`, the residual
+   * `agent_exit_nonzero` bucket and the `exit_status_missing`
+   * capture gap. Only bounded identifier labels join — malformed or
+   * foreign values are skipped, never recorded raw — and each empty
+   * close contributes its own row's label, so a relaunch's repeated
+   * empties count every recorded cause honestly (unlike the per-job
+   * post-hoc WHY tag). Sorted by count descending then label and
+   * capped at the top eight; null when no member recorded a cause —
+   * unknown, never a zeroed tally. This is evidence beside the
+   * class-derived counts: `exit_status_missing` and provider causes
+   * ride `empty_class: 'unknown'` finishes the `emptyFailures` count
+   * deliberately skips, so recurring capture gaps and provider walls
+   * surface here that no other count can name. It feeds the
+   * `empty-cause` improvement pattern through the cell's dominant
+   * recorded cause and never the pooled seat score.
+   */
+  failureReasons: { reason: string; count: number }[] | null;
   usage: number;
   /**
    * Sum of the measured usage readings in the dispatch log's allowance unit
@@ -242,6 +266,12 @@ interface Cell extends OutcomeCellView {
   timedMerges: number;
   /** Attempts whose usage was measured or estimated. Internal to the fold; the view reports usage/attempts. */
   usageAttempts: number;
+  /**
+   * Internal per-label tally behind the published `failureReasons`
+   * list — `failureReasons` itself stays null on the cell and
+   * publish() renders the sorted, capped view from this map.
+   */
+  failureReasonCounts: Map<string, number>;
 }
 
 interface AssignEvent {
@@ -333,6 +363,14 @@ interface OutcomeEvent {
    * join; jobs-ledger only.
    */
   reviewReject?: boolean;
+  /**
+   * The attempt's empty finish carried the dispatcher's recorded
+   * `failure_reason` label — the bounded `classify_empty_failure`
+   * cause naming why the run produced nothing. Set only on the
+   * jobs-ledger dialect's `empty: true` close; counted in the cell's
+   * `failureReasons` tally.
+   */
+  emptyCause?: string;
 }
 
 type ParsedEvent = AssignEvent | OutcomeEvent;
@@ -376,8 +414,9 @@ const PATTERN_ORDER: Readonly<Record<ImprovementPattern, number>> = {
   'launch-death': 5,
   'publish-death': 6,
   'pool-cap': 7,
-  'review-reject': 8,
-  'low-merge': 9,
+  'empty-cause': 8,
+  'review-reject': 9,
+  'low-merge': 10,
 };
 
 function ident(value: unknown): value is string {
@@ -545,6 +584,7 @@ function blankCell(resource: string, model: string, jobType: string, repo: strin
     resource, model, jobType, repo,
     attempts: 0, censored: 0, reverted: 0, merges: 0, goodMerges: 0, breakages: 0, dirty: 0, fixups: 0,
     emptyFailures: 0, launchDeaths: 0, publishDeaths: 0, poolCaps: 0, emptyNoops: 0, reviewRejects: 0,
+    failureReasons: null, failureReasonCounts: new Map(),
     usage: 0, usageAllowance: 0, usageAllowanceKnown: 0, mergeMinutes: 0, timedMerges: 0, usageAttempts: 0,
     mergeRate: 0, goodMergeRate: 0, breakageRate: 0, dirtyRate: 0, fixupRate: 0,
     emptyFailureRate: 0, launchDeathRate: 0, publishDeathRate: 0, poolCapRate: 0, reviewRejectRate: 0,
@@ -556,11 +596,23 @@ function cellKey(resource: string, model: string, jobType: string, repo: string)
   return `${resource}\0${model}\0${jobType}\0${repo}`;
 }
 
+/** The published failure-reason tally keeps the top eight labels, largest first. */
+const FAILURE_REASON_TALLY_LIMIT = 8;
+
+function failureReasonsView(counts: ReadonlyMap<string, number>): { reason: string; count: number }[] | null {
+  if (counts.size === 0) return null;
+  return [...counts.entries()]
+    .map(([reason, count]) => ({ reason, count }))
+    .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason))
+    .slice(0, FAILURE_REASON_TALLY_LIMIT);
+}
+
 function publish(cell: Cell): OutcomeCellView {
   const attempts = cell.attempts;
-  const { mergeMinutes, timedMerges, usageAttempts: _usageAttempts, ...view } = cell;
+  const { mergeMinutes, timedMerges, usageAttempts: _usageAttempts, failureReasonCounts, failureReasons: _failureReasons, ...view } = cell;
   return {
     ...view,
+    failureReasons: failureReasonsView(failureReasonCounts),
     mergeRate: attempts > 0 ? cell.merges / attempts : 0,
     goodMergeRate: attempts > 0 ? cell.goodMerges / attempts : 0,
     breakageRate: attempts > 0 ? cell.breakages / attempts : 0,
@@ -675,6 +727,15 @@ function fold(events: readonly ParsedEvent[], malformed: number, censor?: Censor
     // cell's count records that independent review is why it produced
     // nothing.
     if (event.reviewReject === true) cell.reviewRejects += 1;
+    // The finish row's own recorded cause is additive evidence too:
+    // each empty close contributes its failure_reason label to the
+    // cell's per-cause tally, so recurring provider walls, sandbox
+    // denials and exit-status capture gaps read beside the class
+    // counts — including the `unknown`-class finishes emptyFailures
+    // deliberately skips.
+    if (event.emptyCause !== undefined) {
+      cell.failureReasonCounts.set(event.emptyCause, (cell.failureReasonCounts.get(event.emptyCause) ?? 0) + 1);
+    }
     if (!Number.isSafeInteger(cell.attempts) || !Number.isFinite(cell.usage)) {
       malformed += 1;
       continue;
@@ -834,6 +895,15 @@ function prUrlClaims(lines: readonly string[]): Map<string, string> {
  * absent, `false` or `null` (unmeasured) leaves the attempt open, and
  * `pool_error`/`failure_class`/`failure_reason`/`empty_class` can ride a
  * finish whose diff still publishes so they never close on their own.
+ * The same `empty: true` close also carries the row's own recorded
+ * `failure_reason` — dispatchd's `classify_empty_failure` label naming
+ * why the run produced nothing (a provider wall, sandbox denial,
+ * missing tool, launch timeout, exit-status capture gap or the
+ * residual nonzero-exit bucket) — into the outcome's `emptyCause`
+ * flag, tallied per cell as `failureReasons` and read by the
+ * `empty-cause` improvement pattern. The label joins only in the
+ * bounded identifier shape and each empty close contributes its own
+ * row's cause, so a relaunch's repeated empties count honestly.
  * `launch_failed`/`launch_terminal` rows are the
  * recorded death of an attempt: each resolves its open assign as a closed
  * non-merge so a requeued relaunch counts as a second attempt instead of
@@ -988,6 +1058,26 @@ function ledgerEmptyFailureKind(row: Record<string, unknown>): 'error' | 'no_dif
   if (poolError || (exitIsInt && exitCode !== 0)) return 'error';
   if (exitIsInt && exitCode === 0) return 'no_diff';
   return 'unknown';
+}
+
+/**
+ * The finish row's recorded `failure_reason` label — dispatchd's
+ * `classify_empty_failure` verdict (contrib/mac/launch_precheck.py)
+ * naming why an empty finish produced nothing. The producer's
+ * vocabulary is a closed set of snake_case identifiers, but the fold
+ * accepts any bounded identifier label so a producer-side addition
+ * degrades to recorded evidence rather than disappearing; malformed
+ * values — non-strings, prose, oversized or out-of-shape labels — are
+ * skipped, never recorded raw. Null when the row recorded none:
+ * rows predating the field, non-empty finishes (the classifier
+ * returns null for them by construction) and every other event kind
+ * carry no cause.
+ */
+const EMPTY_CAUSE_LABEL = /^[a-z][a-z0-9_-]{0,63}$/;
+
+function ledgerEmptyCause(row: Record<string, unknown>): string | null {
+  const reason = row['failure_reason'];
+  return typeof reason === 'string' && EMPTY_CAUSE_LABEL.test(reason) ? reason : null;
 }
 
 /** The bounded publish-class label reap-one.sh/publish.sh write — the same shape router/outcomes.ts accepts. */
@@ -1172,12 +1262,22 @@ function parseJobsLedgerEvents(
               emptyNoop = tag === 'already_done' || tag === 'no_change_needed';
             }
           }
+          // The finish row's own recorded cause — dispatchd's
+          // classify_empty_failure label naming why the empty diff
+          // happened (provider wall, sandbox denial, missing tool,
+          // launch timeout, exit-status capture gap or the residual
+          // nonzero-exit bucket). It rides the same close as the
+          // class-derived flags, so a relaunch's repeated empties
+          // count each attempt's own recorded cause — no consume-once
+          // rule like the per-job post-hoc tag.
+          const emptyCause = ledgerEmptyCause(row);
           events.push({
             kind: 'outcome', job, state: 'closed',
             usage, usageUnit: 'tokens', minutes: null, breakage: 0,
             ...(emptyFailure ? { emptyFailure: true } : {}),
             ...(poolCap ? { poolCap: true } : {}),
             ...(emptyNoop ? { emptyNoop: true } : {}),
+            ...(emptyCause !== null ? { emptyCause } : {}),
           });
         }
       }
@@ -1423,6 +1523,61 @@ function stableId(parts: readonly string[]): string {
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
+/**
+ * Recorded `failure_reason` labels that name a distinct fixable cause
+ * and may drive the `empty-cause` improvement pattern. The residual
+ * `agent_exit_nonzero` bucket is excluded: it is the generic
+ * nonzero-exit-with-empty-diff remainder the class-derived
+ * `emptyFailures` count and the `empty-failure` pattern already
+ * cover, so patterning on it would re-report the same evidence under
+ * a second name. Every other recorded label — the `provider_*`
+ * family, `sandbox_denied`, `tool_missing`, `launch_timeout`,
+ * `exit_status_missing` and any bounded label a future producer
+ * adds — names a cause worth its own investigation, including the
+ * `unknown`-class finishes `emptyFailures` deliberately skips.
+ */
+const EMPTY_CAUSE_PATTERN_EXCLUDED: ReadonlySet<string> = new Set(['agent_exit_nonzero']);
+
+/**
+ * The cell's dominant pattern-eligible recorded empty-finish cause —
+ * the first tally entry outside EMPTY_CAUSE_PATTERN_EXCLUDED, which
+ * the count-descending/label-ascending sort makes the highest-count
+ * eligible label. Null when the cell recorded no causes or only the
+ * generic residual bucket.
+ */
+function dominantEmptyCause(cell: OutcomeCellView): { reason: string; count: number } | null {
+  if (cell.failureReasons === null) return null;
+  for (const entry of cell.failureReasons) {
+    if (!EMPTY_CAUSE_PATTERN_EXCLUDED.has(entry.reason)) return entry;
+  }
+  return null;
+}
+
+/** Plain-words rendering of a recorded cause label for titles and tasks. */
+function emptyCauseWords(reason: string): string {
+  return reason.replace(/_/g, ' ');
+}
+
+/** The fix direction a recurring recorded cause implies, by label family. */
+function emptyCauseGuidance(reason: string): string {
+  if (reason === 'exit_status_missing') {
+    return 'The exit status was never recorded — the launch wrapper\'s exit capture is what to fix, since every exit-code signal built on these runs reads the same gap.';
+  }
+  if (reason.startsWith('provider_')) {
+    return 'The recorded cause names a provider-side failure — check the seat\'s quota posture, auth session and reset timing, then find what keeps pushing this cell into it.';
+  }
+  if (reason === 'sandbox_denied') {
+    return 'The sandbox refused the run — check the seat\'s permissions and sandbox profile for what these jobs needed.';
+  }
+  if (reason === 'tool_missing') {
+    return 'The run could not find a tool it needed — check the seat\'s environment and toolchain for what these jobs invoke.';
+  }
+  if (reason === 'launch_timeout') {
+    return 'The launch hit its timeout budget — check whether this work needs a longer budget or a smaller scope.';
+  }
+  return 'Find what those jobs hit and fix the launch path or prompt that sends them there.';
+}
+
 function patternRate(cell: OutcomeCellView, pattern: ImprovementPattern): number {
   switch (pattern) {
     case 'breakage': return cell.breakageRate;
@@ -1433,6 +1588,10 @@ function patternRate(cell: OutcomeCellView, pattern: ImprovementPattern): number
     case 'launch-death': return cell.launchDeathRate;
     case 'publish-death': return cell.publishDeathRate;
     case 'pool-cap': return cell.poolCapRate;
+    case 'empty-cause': {
+      const cause = dominantEmptyCause(cell);
+      return cause !== null && cell.attempts > 0 ? cause.count / cell.attempts : 0;
+    }
     case 'review-reject': return cell.reviewRejectRate;
     case 'low-merge': return 1 - cell.goodMergeRate;
     default: {
@@ -1486,6 +1645,17 @@ function patternCopy(cell: OutcomeCellView, pattern: ImprovementPattern): { titl
         title: `Stop the pool-cap empty finishes from ${who} on ${where}`,
         task: `${who} finished ${cell.poolCaps} of ${cell.attempts} ${where} empty with the fleet's recorded cause "model limit or quota" — each run spent its allowance and produced nothing publishable. Check the seat's quota posture and reset timing before assigning this cell more work, and find what keeps pushing it past the cap.`,
       };
+    case 'empty-cause': {
+      const cause = dominantEmptyCause(cell);
+      const reason = cause?.reason ?? '';
+      const tally = cell.failureReasons !== null && cell.failureReasons.length > 1
+        ? ` The cell's other recorded causes: ${cell.failureReasons.map((entry) => `${entry.reason} (${entry.count})`).join(', ')}.`
+        : '';
+      return {
+        title: `Stop the ${emptyCauseWords(reason)} empty finishes from ${who} on ${where}`,
+        task: `${who} finished ${cause?.count ?? 0} of ${cell.attempts} ${where} empty with the fleet's recorded cause "${reason}" — the finish row's own classification, not a post-hoc guess.${tally} ${emptyCauseGuidance(reason)}`,
+      };
+    }
     case 'review-reject':
       return {
         title: `Stop the review-rejected closes from ${who} on ${where}`,
@@ -1514,6 +1684,8 @@ function recurringPatterns(cell: OutcomeCellView): ImprovementPattern[] {
   if (cell.launchDeaths >= RECURRING_FAILURES) patterns.push('launch-death');
   if (cell.publishDeaths >= RECURRING_FAILURES) patterns.push('publish-death');
   if (cell.poolCaps >= RECURRING_FAILURES) patterns.push('pool-cap');
+  const emptyCause = dominantEmptyCause(cell);
+  if (emptyCause !== null && emptyCause.count >= RECURRING_FAILURES) patterns.push('empty-cause');
   if (cell.reviewRejects >= RECURRING_FAILURES) patterns.push('review-reject');
   if (failures >= RECURRING_FAILURES && cell.goodMerges * 2 < cell.attempts) patterns.push('low-merge');
   return patterns;
@@ -1574,6 +1746,11 @@ function evidenceFor(learning: OutcomeLearning, resource: string, model: string,
     sum.poolCaps += cell.poolCaps;
     sum.emptyNoops += cell.emptyNoops;
     sum.reviewRejects += cell.reviewRejects;
+    if (cell.failureReasons !== null) {
+      for (const entry of cell.failureReasons) {
+        sum.failureReasonCounts.set(entry.reason, (sum.failureReasonCounts.get(entry.reason) ?? 0) + entry.count);
+      }
+    }
     sum.usage += cell.usage;
     sum.usageAllowance += cell.usageAllowance;
     sum.usageAllowanceKnown += cell.usageAllowanceKnown;

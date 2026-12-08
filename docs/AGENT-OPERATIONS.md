@@ -259,7 +259,13 @@ each emptied job to `already_done`/`pool_cap`/`blocked`/`no_change_needed`/
 improvement pattern — a quota death the class counts cannot name — while
 `already_done`/`no_change_needed` tags count `emptyNoops` as evidence,
 never a pattern. The tag is consumed by the job's first recorded empty
-close so a relaunch's repeated empties never double-count. Batch
+close so a relaunch's repeated empties never double-count. The finish
+row's own recorded `failure_reason` — dispatchd's `classify_empty_failure`
+label naming why the run produced nothing — tallies per cell as
+`failureReasons` on every `empty: true` close, including the `unknown`-class
+capture gaps `emptyFailures` skips, and a recurring dominant cause feeds
+the `empty-cause` improvement pattern with the label's fix direction.
+Batch
 sessions count per member: a `batch_claim` row is the member's dispatch
 record and the session's `launch` row (under its `RQ-BATCH-*` id) opens one
 attempt per member; a requeue-word `task_outcome` or a session-id
