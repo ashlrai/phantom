@@ -116,6 +116,7 @@ describe('ashlr_agent_bus_stream registration', () => {
         channel: { type: 'string' },
         groupTopic: { type: 'string' },
         job: { type: 'string' },
+        key: { type: 'string' },
         priority: { enum: ['P0', 'P1', 'P2', 'P3'] },
         thread: { type: 'string' },
         since: { type: 'string' },
@@ -166,7 +167,7 @@ describe('parseAgentBusStreamArgs', () => {
   it('maps every raw-stream filter onto the BusFollowRequest fields', () => {
     const parsed = parseAgentBusStreamArgs({
       durationMs: 2_000, after: 3, intervalMs: 100,
-      to: 'agent:planner', channel: 'ops', groupTopic: 'general', job: 'RQ-9',
+      to: 'agent:planner', channel: 'ops', groupTopic: 'general', job: 'RQ-9', key: 'repo:org/repo',
       from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P1', thread: 't-1',
       since: '1800000000000', before: '1700000000000',
@@ -175,7 +176,7 @@ describe('parseAgentBusStreamArgs', () => {
     });
     expect(parsed).toMatchObject({
       after: 3, durationMs: 2_000, intervalMs: 100,
-      to: 'agent:planner', channel: 'ops', groupTopic: 'general', job: 'RQ-9',
+      to: 'agent:planner', channel: 'ops', groupTopic: 'general', job: 'RQ-9', key: 'repo:org/repo',
       from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P1', thread: 't-1',
       since: 1800000000000, before: 1700000000000,
@@ -220,6 +221,7 @@ describe('parseAgentBusStreamArgs', () => {
       { durationMs: 1, now: 0 }, { durationMs: 1, clock: 'x' }, { durationMs: 1, limit: 5 }, { durationMs: 1, matched: true },
       { durationMs: 1, to: 'has space' }, { durationMs: 1, from: '' }, { durationMs: 1, excludeFrom: 5 },
       { durationMs: 1, with: 'has space', to: 'agent:a' }, { durationMs: 1, job: 'has space' },
+      { durationMs: 1, key: 'bogus' }, { durationMs: 1, key: 'repo:bad' }, { durationMs: 1, key: '' }, { durationMs: 1, key: 5 },
       { durationMs: 1, thread: 'has space' }, { durationMs: 1, thread: '' },
       { durationMs: 1, priority: 'P9' }, { durationMs: 1, result: 'bogus' },
       { durationMs: 1, channel: 'Bad Channel!' }, { durationMs: 1, groupTopic: 'Bad!' },
@@ -228,6 +230,7 @@ describe('parseAgentBusStreamArgs', () => {
       { durationMs: 1, since: 'never' }, { durationMs: 1, before: 'never' }, { durationMs: 1, since: 5 },
       { durationMs: 1, contains: '' }, { durationMs: 1, contains: '   ' }, { durationMs: 1, contains: 5 },
       { durationMs: 1, id: 'has space' }, { durationMs: 1, inReplyTo: 5 }, { durationMs: 1, bodyKind: 'has space' },
+      { durationMs: 1, key: 'bogus' }, { durationMs: 1, key: 'repo:bad' }, { durationMs: 1, key: 'has space' }, { durationMs: 1, key: 5 },
     ]) expect(parseAgentBusStreamArgs(bad)).toBeNull();
   });
 });
@@ -271,7 +274,7 @@ describe('readAgentBusStream', () => {
     };
     await readAgentBusStream(parseAgentBusStreamArgs({
       durationMs: 1_000,
-      to: 'agent:planner', channel: 'ops', groupTopic: 'general', job: 'RQ-1',
+      to: 'agent:planner', channel: 'ops', groupTopic: 'general', job: 'RQ-1', key: 'repo:org/repo',
       from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P0', thread: 't-9', since: '1800000000000', before: '1700000000000',
       contains: 'Parser Fix', id: 'm-9', inReplyTo: 'm-0',
@@ -279,7 +282,7 @@ describe('readAgentBusStream', () => {
     })!, { follow });
     expect(seenRequest).toMatchObject({
       durationMs: 1_000,
-      to: 'agent:planner', channel: 'ops', groupTopic: 'general', job: 'RQ-1',
+      to: 'agent:planner', channel: 'ops', groupTopic: 'general', job: 'RQ-1', key: 'repo:org/repo',
       from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P0', thread: 't-9', since: 1800000000000, before: 1700000000000,
       contains: 'parser fix', id: 'm-9', inReplyTo: 'm-0',
@@ -434,6 +437,8 @@ describe('ashlr_agent_bus_stream read', () => {
     post('m-note', { body: { kind: 'note', text: 'parser fix' } });
     post('m-result', { body: { kind: 'work.result', outcome: 'failed', jobId: 'job-9' } });
     post('m-proto', { to: 'fleet.deploy', body: { protocol: { version: 1, kind: 'task', topic: 'fleet.deploy' }, text: 'ship it' } });
+    post('m-claim', { body: { kind: 'work.post', jobId: 'job-claim', title: 'x', claimKeys: ['repo:org/repo'] } });
+    post('m-other-claim', { body: { kind: 'work.post', jobId: 'job-other', title: 'y', claimKeys: ['repo:other/repo'] } });
 
     const byResult = payload(await callNativeTool(NAME, { durationMs: 200, result: 'failed' }));
     const resultRecords = byResult['records'] as { envelope: { id: string } }[];
@@ -454,6 +459,10 @@ describe('ashlr_agent_bus_stream read', () => {
     const byContains = payload(await callNativeTool(NAME, { durationMs: 200, contains: 'parser' }));
     const containsRecords = byContains['records'] as { envelope: { id: string } }[];
     expect(containsRecords.map(record => record.envelope.id)).toEqual(['m-note']);
+
+    const byKey = payload(await callNativeTool(NAME, { durationMs: 200, key: 'repo:org/repo' }));
+    const keyRecords = byKey['records'] as { envelope: { id: string } }[];
+    expect(keyRecords.map(record => record.envelope.id)).toEqual(['m-claim']);
   });
 
   it('narrows to one addressed pending set under --to without requiring registration', async () => {
