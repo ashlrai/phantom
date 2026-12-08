@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-const io = vi.hoisted(() => ({ raw: '', files: new Map<string, string>(), scanFails: false }));
+import { resolve } from 'node:path';
+const io = vi.hoisted(() => ({ raw: '', reads: new Map<string, string>(), files: new Map<string, string>(), scanFails: false }));
 vi.mock('node:fs/promises', () => ({
   readFile: vi.fn(async () => 'trusted scanner'),
   mkdir: vi.fn(async () => undefined),
   open: vi.fn(async (path: string, flags: string) => {
     if (flags === 'wx' && io.files.has(path)) throw new Error('exists');
-    return { stat: async () => ({ size: io.raw.length }), readFile: async () => io.raw,
+    const content = () => io.reads.get(path) ?? io.raw;
+    return { stat: async () => ({ size: content().length }), readFile: async () => content(),
       writeFile: async (s: string) => { io.files.set(path, s); }, close: async () => undefined };
   }),
 }));
@@ -15,7 +17,7 @@ vi.mock('node:child_process', () => ({ execFile: vi.fn((_bin, _args, _opts, cb) 
 }) }));
 import { cmdTune } from '../src/cli/tune.js';
 import { digest, sampleHash } from '../src/core/tune/dataset.js';
-afterEach(() => { vi.restoreAllMocks(); io.files.clear(); io.scanFails = false; io.raw = ''; });
+afterEach(() => { vi.restoreAllMocks(); io.files.clear(); io.reads.clear(); io.scanFails = false; io.raw = ''; });
 describe('tune CLI boundaries', () => {
   it('prints help and refuses unsupported training commands', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -48,5 +50,60 @@ describe('tune CLI boundaries', () => {
     io.raw = '{private malformed input';
     expect(await cmdTune(['evaluate', 'report'])).toBe(1);
     expect(JSON.stringify(err.mock.calls)).not.toContain('private malformed input');
+  });
+  it('expands fixture-supplied tool drills to JSONL and refuses malformed fixtures', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    io.raw = JSON.stringify([
+      { id: 'a', cli: 'a-cli', mcp: 'a-mcp', fixtures: [{ id: 'f1', prompt: 'private prompt', expected: 'private expected' }] },
+      { id: 'b', mcp: 'b-mcp', fixtures: [{ id: 'f2', prompt: 'p2', expected: 'e2' }, { id: 'f3', prompt: 'p3', expected: 'e3' }] },
+    ]);
+    expect(await cmdTune(['drills', 'tools.json'])).toBe(0);
+    const lines = String(log.mock.calls[0]?.[0]).trim().split('\n').map(line => JSON.parse(line));
+    expect(lines).toHaveLength(3);
+    expect(lines.map(drill => drill.interface)).toEqual(['cli', 'mcp', 'mcp']);
+    expect(lines[0]).toMatchObject({ tool: 'a', prompt: 'private prompt', expected: 'private expected' });
+    expect(JSON.stringify(lines)).not.toContain('a-cli');
+    io.raw = '{"not":"an array"}';
+    expect(await cmdTune(['drills', 'tools.json'])).toBe(1);
+    io.raw = '[{"id":"a","cli":"x","fixtures":[{"id":"f","prompt":"p","expected":"e"},{"id":"f","prompt":"p","expected":"e"}]}]';
+    expect(await cmdTune(['drills', 'tools.json'])).toBe(1);
+    expect(JSON.stringify(err.mock.calls)).not.toContain('private prompt');
+  });
+  it('grades recorded answers against drills and reports honest counts', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    io.reads.set(resolve('drills.jsonl'), [
+      { id: 'd1', tool: 'a', interface: 'cli', prompt: 'p1', expected: 'yes' },
+      { id: 'd2', tool: 'b', interface: 'mcp', prompt: 'p2', expected: 'no' },
+      { id: 'd3', tool: 'c', interface: 'cli', prompt: 'p3', expected: 'maybe' },
+    ].map(row => JSON.stringify(row)).join('\n') + '\n');
+    io.reads.set(resolve('answers.jsonl'), [
+      { id: 'd1', answer: 'yes' },
+      { id: 'd2', answer: 'yes' },
+      { id: 'd1', answer: 'yes' },
+      { id: 'zz', answer: 'x' },
+    ].map(row => JSON.stringify(row)).join('\n') + '\n');
+    expect(await cmdTune(['grade', 'drills.jsonl', 'answers.jsonl'])).toBe(0);
+    const report = JSON.parse(String(log.mock.calls[0]?.[0]));
+    expect(report).toMatchObject({
+      schema: 'tune.drill-grade.v1', drills: 3, answered: 2, passed: 1, failed: 1,
+      missing: 1, unmatchedAnswers: 1, duplicateAnswers: 1,
+    });
+    expect(report.verdicts).toEqual([
+      { id: 'd1', result: 'pass' }, { id: 'd2', result: 'fail' }, { id: 'd3', result: 'missing' },
+    ]);
+  });
+  it('refuses malformed drill files without echoing their contents', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    io.reads.set(resolve('drills.jsonl'), '{"id":"d1","tool":"a","interface":"cli","prompt":"p","expected":"e"}\nnot-json\n');
+    io.reads.set(resolve('answers.jsonl'), '{"id":"d1","answer":"e"}\n');
+    expect(await cmdTune(['grade', 'drills.jsonl', 'answers.jsonl'])).toBe(1);
+    io.reads.set(resolve('drills.jsonl'), '{"id":"d1","tool":"a","interface":"cli","prompt":"p","expected":"e"}\n');
+    io.reads.set(resolve('answers.jsonl'), '{"id":"d1","answer":42}\n');
+    expect(await cmdTune(['grade', 'drills.jsonl', 'answers.jsonl'])).toBe(1);
+    expect(log).not.toHaveBeenCalled();
+    expect(JSON.stringify(err.mock.calls)).not.toContain('not-json');
   });
 });

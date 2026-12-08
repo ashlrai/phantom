@@ -45,6 +45,9 @@ vi.mock('../src/core/mcp-native.js', () => ({
   nativeToolDefs: effects.nativeToolDefs,
   registerNativeTools: effects.registerNativeTools,
 }));
+vi.mock('../src/core/mcp-native-fleet.js', () => ({
+  registerFleetNativeTools: () => effects.registerNativeTools(),
+}));
 vi.mock('../src/core/companion-inventory.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/core/companion-inventory.js')>()),
   companionExecutableCandidates: effects.companionExecutableCandidates,

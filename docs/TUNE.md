@@ -1,9 +1,10 @@
 # Local model tuning data and evaluation
 
-`phm tune` currently provides offline preparation and an evaluation decision.
-Training, frontier review execution, lane promotion/rollback, weekly routines,
-and the ideation service are **not implemented** by this command. No real
-adapter has been trained or promoted as part of this change.
+`phm tune` currently provides offline preparation, an evaluation decision, and
+fixture-only tool drills. Training, frontier review execution, lane
+promotion/rollback, weekly routines, and the ideation service are **not
+implemented** by this command. No real adapter has been trained or promoted as
+part of this change.
 
 ## Prepare
 
@@ -66,12 +67,27 @@ a weekly routine, and a loopback text-only ideation resource. Live lane changes
 must use the existing owner-reviewed router and registry interfaces. Mock or
 synthetic measurements cannot satisfy the real fleet training acceptance.
 
-## Tool drill foundation
+## Tool drills
 
-`src/core/tune/tool-drill.ts` generates deterministic tasks from explicitly
-supplied tool fixtures, preferring a CLI when both interfaces are listed. It
-compares answers with fixture expectations; it does not execute tool commands.
-The caller must supply synthetic fixtures, not credentials or live data.
+```sh
+npm run dev -- tune drills tools-fixture.json > drills.jsonl
+npm run dev -- tune grade drills.jsonl answers.jsonl
+```
+
+`drills` expands a caller-supplied JSON array of tool fixtures into
+deterministic `ToolDrill` rows — one JSON object per line on stdout —
+preferring a CLI when both interfaces are listed. Each fixture names a tool
+`id`, optional `cli`/`mcp` interface hints and `fixtures` rows of
+`{id, prompt, expected}`; the generator validates bounds and duplicate
+digests and refuses malformed input. `grade` pairs recorded `{id, answer}`
+JSONL rows to a drills file under the same exact-match rule: the first answer
+row for an id wins and later duplicates are counted, rows naming no drill are
+counted unmatched, and the `tune.drill-grade.v1` JSON report carries per-drill
+pass/fail/missing verdicts plus totals. Grading is a measurement — it exits 0
+whatever the scores say; 1 refuses malformed input and 2 is usage.
+
+The caller must supply synthetic fixtures, not credentials or live data, and
+must produce the answers itself: this command never runs a tool or a model.
 
 This is a foundation, not a nightly pipeline: portable-profile ingestion, local
 model execution, independently verified teacher corrections and `ft-scrub`
