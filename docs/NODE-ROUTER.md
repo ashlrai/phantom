@@ -629,7 +629,9 @@ that session and the exact `leave` command instead, so an operator who lost
 track of the number can resume without re-joining again; a claim verb's fix
 instead ends at re-pull — the claim's tokens died with the old session — and
 names the live session when one exists. A `node-live` error from a standalone `join`
-names the live session the same way; a pool `join` reports `node-live` when
+names the live session the same way and prints the leave-then-rejoin recovery —
+the rejoin unions the refused join's owners, caps and slot bound with the live
+record's, so nothing the node already served is silently dropped; a pool `join` reports `node-live` when
 this computer's node id already holds a live session (a running worker or an
 unexpired join) and its fix points at `phm node status --json`. `leave` under
 a stale session answers `"left":false` with
