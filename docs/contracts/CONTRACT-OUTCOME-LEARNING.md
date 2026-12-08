@@ -158,6 +158,29 @@ default path, and `phm improve discover`'s fleet-learning items read it
 through `redMasterPath`. The fleet context pack passes nothing — it
 consumes only the finished count.
 
+A fifth evidence source joins the same way when the caller supplies the
+per-job WHY tags folded from `metrics/empty-tags.jsonl` —
+`learnFleetOutcomes`'s optional seventh argument (`emptyTags`, the
+`foldEmptyTags` map `job.empty-tag.v1` receipts produce, written by the
+daemon's `empty-tag-sync` job and `phm jobs empty --record`). An
+`empty: true` finish close whose job carries a recorded `pool_cap` tag —
+the fleet's post-hoc "model limit or quota" verdict — resolves with the
+attempt's `poolCap` flag, counted in the cell's `poolCaps` and read by the
+`pool-cap` improvement pattern: a quota death the class-derived
+`emptyFailures` count cannot name. A recorded `already_done` or
+`no_change_needed` tag resolves with `emptyNoop`, counted in the cell's
+`emptyNoops` evidence beside the failure counts — a healthy no-op is not
+a defect, so no pattern reads it. The tag ledger keeps one verdict per
+job, so the first recorded empty close consumes it and a relaunch's
+repeated empties never double-count; `blocked`, `unknown` and foreign
+tags set neither flag, and absent, empty or unmatched evidence changes
+nothing. `phm fleet outcomes` reads the ledger's bounded tail by
+default, and `phm improve discover`'s fleet-learning items read it
+through `emptyTagsPath` so the `pool-cap` pattern reaches the
+self-improvement backlog. `phm select`, `learned-seat-evidence` and the
+fleet context pack pass nothing — the tag only feeds named-cause counts
+and the pattern view, never the pooled seat score.
+
 Dead-attempt evidence names why an attempt produced nothing, additively
 like the friction flags — the attempt keeps its `closed` state while the
 cell's named-cause counts record the reason. An `empty: true` finish
@@ -187,9 +210,9 @@ the censor horizon or staying pending forever. A recorded `pr` class
 vetoes the close — the station already reported a pull request, so only
 the reconciler's verdict may resolve the attempt — and `unknown` and
 foreign labels record no disposition. `emptyFailureRate`/
-`launchDeathRate`/`publishDeathRate` report each count over the cell's
-attempts; all three are jobs-ledger evidence only — the dispatch log
-carries no such rows, so dispatch-dialect cells report 0.
+`launchDeathRate`/`publishDeathRate`/`poolCapRate` report each count over
+the cell's attempts; all four are jobs-ledger evidence only — the
+dispatch log carries no such rows, so dispatch-dialect cells report 0.
 
 ## How it routes
 
@@ -284,12 +307,13 @@ rate is the share of the cell's attempts that resolved `reverted`. The
 outcome states and the merge-queue friction flags above, so recurring
 merge conflicts and required-check failures surface as improvement work
 even though every affected attempt still merged. The `empty-failure`,
-`launch-death` and `publish-death` patterns count the dead-attempt
-evidence above at the same three-attempt threshold, so a seat that
-repeatedly produces infrastructure-dead finishes, loses launches
-before a run starts, or keeps dying at the publish station surfaces as
-named work — with the low-merge pattern still firing alongside when
-good merges stay the minority. The jobs are data. This
+`launch-death`, `publish-death` and `pool-cap` patterns count the
+dead-attempt evidence above at the same three-attempt threshold, so a
+seat that repeatedly produces infrastructure-dead finishes, loses
+launches before a run starts, keeps dying at the publish station, or
+keeps finishing empty on the recorded "model limit or quota" cause
+surfaces as named work — with the low-merge pattern still firing
+alongside when good merges stay the minority. The jobs are data. This
 module does not enqueue them, spend, or merge.
 
 ## Surfaces

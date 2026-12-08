@@ -400,6 +400,98 @@ describe('outcome learning', () => {
       expect(launchJob?.task).toContain('3 of 10');
     });
 
+    it('counts recorded pool-cap and no-op empty tags as named cell evidence', () => {
+      const ledger = [
+        // Three pool_cap-tagged empties in one cell — the recurring
+        // threshold the pool-cap improvement pattern reads. The tag is
+        // the fleet's post-hoc WHY (job.empty-tag.v1), joined by job id:
+        // the class-derived emptyFailures stays 0 because these rows
+        // recorded no_diff/unknown classes, not infrastructure errors.
+        JSON.stringify({ event: 'launch', job: 'J-T1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-T1', lane: 'devin', tokens_total: 300, wall_s: 120, empty: true, empty_class: 'unknown' }),
+        JSON.stringify({ event: 'launch', job: 'J-T2', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T01:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-T2', lane: 'devin', tokens_total: 400, wall_s: 140, empty: true, empty_class: 'no_diff' }),
+        JSON.stringify({ event: 'launch', job: 'J-T3', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T02:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-T3', lane: 'devin', tokens_total: 500, wall_s: 160, empty: true }),
+        // Recorded healthy no-ops: evidence beside the failure counts,
+        // never a pattern.
+        JSON.stringify({ event: 'launch', job: 'J-T4', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T03:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-T4', lane: 'devin', tokens_total: 600, wall_s: 180, empty: true, empty_class: 'no_diff' }),
+        JSON.stringify({ event: 'launch', job: 'J-T5', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T04:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-T5', lane: 'devin', tokens_total: 700, wall_s: 200, empty: true, empty_class: 'no_diff' }),
+        // blocked/unknown tags name causes this fold does not pattern on.
+        JSON.stringify({ event: 'launch', job: 'J-T6', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T05:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-T6', lane: 'devin', tokens_total: 800, wall_s: 220, empty: true }),
+        JSON.stringify({ event: 'launch', job: 'J-T7', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T06:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-T7', lane: 'devin', tokens_total: 900, wall_s: 240, empty: true }),
+        // One merged attempt keeps the cell from reading all-dead.
+        JSON.stringify({ event: 'launch', job: 'J-T8', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T07:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-T8', lane: 'devin', tokens_total: 1000, wall_s: 300 }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-T8', prUrl: 'https://github.com/ashlrai/phantom/pull/51', outcome: 'MERGED', mergedAt: '2026-11-01T08:00:00+00:00', ts: '2026-11-01T08:01:00+00:00' }),
+      ].join('\n');
+      const emptyTags = new Map<string, string>([
+        ['J-T1', 'pool_cap'], ['J-T2', 'pool_cap'], ['J-T3', 'pool_cap'],
+        ['J-T4', 'already_done'], ['J-T5', 'no_change_needed'],
+        ['J-T6', 'blocked'], ['J-T7', 'unknown'],
+        // J-T8 merged: a tag on a job that never emptied joins nothing.
+        ['J-T8', 'pool_cap'],
+        // A tag for a job outside the ledger window creates no outcome.
+        ['J-FOREIGN', 'pool_cap'],
+      ]);
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger, undefined, undefined, undefined, undefined, emptyTags));
+      expect(view.finished).toBe(8);
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      expect(cell).toMatchObject({
+        attempts: 8, merges: 1, goodMerges: 1,
+        poolCaps: 3, emptyNoops: 2, emptyFailures: 0,
+      });
+      expect(cell?.poolCapRate).toBeCloseTo(3 / 8);
+      // The pool-cap pattern fires at the recurring threshold; the recorded
+      // no-ops stay evidence and blocked/unknown tags pattern on nothing.
+      const patterns = view.improvementJobs
+        .filter((job) => job.resource === 'devin' && job.repo === 'phantom' && job.jobType === 'work')
+        .map((job) => job.pattern);
+      expect(patterns).toEqual(expect.arrayContaining(['pool-cap']));
+      expect(patterns).not.toContain('empty-failure');
+      const poolJob = view.improvementJobs.find((job) => job.pattern === 'pool-cap');
+      expect(poolJob).toMatchObject({ attempts: 8, resource: 'devin', repo: 'phantom', jobType: 'work' });
+      expect(poolJob?.rate).toBeCloseTo(3 / 8);
+      expect(poolJob?.task).toContain('3 of 8');
+      // Without the tag map the same ledger folds identically to before:
+      // the closes stay plain failures with no named-cause counts.
+      const untagged = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      const plain = untagged.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      expect(plain).toMatchObject({ poolCaps: 0, emptyNoops: 0 });
+      expect(plain?.poolCapRate).toBe(0);
+      expect(untagged.improvementJobs.map((job) => job.pattern)).not.toContain('pool-cap');
+    });
+
+    it('consumes a recorded empty tag once across a relaunch\'s repeated empties', () => {
+      const ledger = [
+        // J-R empties, relaunches and empties again: the tag ledger keeps
+        // one verdict per job, so only the first recorded empty close may
+        // carry it — the second close is an untagged failure.
+        JSON.stringify({ event: 'launch', job: 'J-R', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-R', lane: 'devin', tokens_total: 300, wall_s: 120, empty: true }),
+        JSON.stringify({ event: 'launch', job: 'J-R', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T01:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-R', lane: 'devin', tokens_total: 400, wall_s: 140, empty: true }),
+        // Two more pool_cap jobs reach the recurring threshold honestly.
+        JSON.stringify({ event: 'launch', job: 'J-S1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T02:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-S1', lane: 'devin', tokens_total: 500, wall_s: 160, empty: true }),
+        JSON.stringify({ event: 'launch', job: 'J-S2', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T03:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-S2', lane: 'devin', tokens_total: 600, wall_s: 180, empty: true }),
+      ].join('\n');
+      const emptyTags = new Map<string, string>([
+        ['J-R', 'pool_cap'], ['J-S1', 'pool_cap'], ['J-S2', 'pool_cap'],
+      ]);
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger, undefined, undefined, undefined, undefined, emptyTags));
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      // Four attempts (J-R twice, J-S1, J-S2), three recorded pool_cap
+      // tags consumed once each — J-R's second empty close is untagged.
+      expect(cell).toMatchObject({ attempts: 4, poolCaps: 3, emptyNoops: 0 });
+      expect(cell?.poolCapRate).toBeCloseTo(3 / 4);
+    });
+
     it('closes still-open attempts on the publish station\'s recorded non-PR verdict', () => {
       const launch = (job: string, ts: string) =>
         JSON.stringify({ event: 'launch', job, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts });

@@ -250,7 +250,16 @@ the newest bounded `class` on its `publish` rows (`empty`, `archived`,
 `denied` or an `abort_*` gate abort, with `pr` vetoing the close because a
 reported pull request belongs to the reconciler's verdict) closes it as
 `closed` and counts `publishDeaths`, feeding the `publish-death`
-improvement pattern. Batch
+improvement pattern. The fleet's post-hoc WHY triage joins on top of the
+class-derived counts: `metrics/empty-tags.jsonl` (`job.empty-tag.v1` rows
+from the daemon's `empty-tag-sync` job and `phm jobs empty --record`) maps
+each emptied job to `already_done`/`pool_cap`/`blocked`/`no_change_needed`/
+`unknown`, and an `empty: true` finish close whose job carries a recorded
+`pool_cap` tag counts the cell's `poolCaps`, feeding the `pool-cap`
+improvement pattern — a quota death the class counts cannot name — while
+`already_done`/`no_change_needed` tags count `emptyNoops` as evidence,
+never a pattern. The tag is consumed by the job's first recorded empty
+close so a relaunch's repeated empties never double-count. Batch
 sessions count per member: a `batch_claim` row is the member's dispatch
 record and the session's `launch` row (under its `RQ-BATCH-*` id) opens one
 attempt per member; a requeue-word `task_outcome` or a session-id
