@@ -14,6 +14,13 @@ import type {
   ControllerQualityReceipt,
   ControllerQualityState,
 } from './controller-quality.js';
+import { routeIdSchema } from '../routing/decision-schema.js';
+import {
+  SHADOW_POLICY_LEDGER_LIMIT,
+  SHADOW_POLICY_LEDGER_RELATIVE,
+  SHADOW_POLICY_RECORD_SCHEMA,
+  type ShadowSupportStatus,
+} from './shadow-policy.js';
 import {
   incrementTally,
   rankTallyEntries,
@@ -289,7 +296,25 @@ import {
 // run figure — the same dose evidence phase-times-outcomes bands
 // fleet-wide, scoped to the cohort. Advisory only — none of it
 // feeds the weight; the block is null when no member recorded a
-// phase figure, never zero-filled. The report also carries the
+// phase figure, never zero-filled. Each cohort also reports
+// `shadow_known` and a `shadow` block over the member outcomes whose
+// job id joined a recorded route.shadow.v1 advisory evaluation —
+// dispatchd's deferred replay of the class-failure-avoidance policy
+// on the same route request the live lane answered
+// (metrics/route.shadow.jsonl, the journal buildShadowPolicyReport
+// folds fleet-wide): `supported` counts members whose evaluation had
+// enough same-class outcome evidence for the policy to form a pick,
+// `disagreed` counts members whose recorded pick differed from the
+// live lane, `lanes` tallies the recorded shadow_lane picks and
+// `statuses` the recorded support_status vocabulary — the count
+// reads "the fleet's own failure-avoidance replay would have
+// rerouted this work" beside the cohort's merge-rate inputs. The
+// join is tune's own bounded-tail read (inputs.route_shadow reports
+// its state, sibling to inputs.work_market — the outcome fold does
+// not read this ledger), newest record per job under the sibling
+// report's repo guard. Advisory only — the journal is observational
+// by contract and none of it feeds the weight. The report also
+// carries the
 // fleet controller's recorded lane-quality verdicts the caller
 // supplies through `controllerQuality` — the same
 // queue/fleet-controller.json route.quality.v1 read
@@ -1528,6 +1553,40 @@ export interface RouterTuneCohort {
   lane_blocked_known: number;
   lane_blocked_reasons: { reason: string; jobs: number }[] | null;
   /**
+   * Member outcomes whose job id joined a recorded route.shadow.v1
+   * advisory evaluation — dispatchd's deferred replay of the
+   * class-failure-avoidance policy on the same route request the live
+   * lane answered (metrics/route.shadow.jsonl), the journal
+   * buildShadowPolicyReport folds fleet-wide. `shadow` is the same
+   * advisory context scoped to the cohort: `supported` counts members
+   * whose evaluation had enough same-class outcome evidence for the
+   * policy to form a pick, `disagreed` counts members whose recorded
+   * pick differed from the live lane — the count reads "the fleet's
+   * own failure-avoidance replay would have rerouted this work"
+   * beside the cohort's merge-rate inputs — `lanes` tallies the
+   * recorded shadow_lane picks, largest first, and `statuses` tallies
+   * the recorded support_status vocabulary so insufficient_support
+   * and no_candidates coverage reads apart from real picks. The join
+   * is the sibling report's: newest record per job, repo-guarded — an
+   * outcome whose recorded repo differs from the evaluation's never
+   * joins. Advisory only — the journal is observational by contract
+   * (dispatched:false, the promotion gate requires prospective
+   * matched evidence) and none of it feeds the weight. The block is
+   * null when no member recorded a shadow evaluation, never
+   * zero-filled.
+   */
+  shadow_known: number;
+  shadow: {
+    /** Member outcomes whose joined evaluation reported support_status 'supported'. */
+    supported: number;
+    /** Member outcomes whose joined evaluation's recorded pick differed from the live lane. */
+    disagreed: number;
+    /** Recorded shadow_lane tallies; null when none recorded. */
+    lanes: { lane: string; jobs: number }[] | null;
+    /** Recorded support_status tallies; null when none recorded. */
+    statuses: { status: string; jobs: number }[] | null;
+  } | null;
+  /**
    * The fleet controller's newest recorded lane-quality verdict for this
    * cohort's lane — the `route.quality.v1` receipt dispatchd's fleet
    * controller persists in `queue/fleet-controller.json` (post-merge
@@ -1579,6 +1638,21 @@ export interface RouterTuneReport {
       path: string;
       route_decision_rows: number;
       /** True when the market ledger exceeded the retained tail: joins cover only the newest bytes. */
+      truncated: boolean;
+    };
+    /**
+     * The route.shadow.jsonl advisory-evaluation read behind each
+     * cohort's `shadow` block — tune's own bounded-tail join, sibling
+     * to inputs.work_market (the outcome fold does not read this
+     * ledger). Anything but 'read' means no cohort joined shadow
+     * evidence, so a null `shadow` block marks absent coverage, never
+     * a recorded zero; `truncated` marks a cut tail whose joins cover
+     * only the newest bytes.
+     */
+    route_shadow: {
+      state: Exclude<LedgerReadState, 'too-large'>;
+      path: string;
+      shadow_rows: number;
       truncated: boolean;
     };
     /**
@@ -1806,6 +1880,60 @@ function foldRouteDecisions(text: string): { decisions: Map<string, RouteDecisio
   return { decisions, rows };
 }
 
+/**
+ * The route.shadow.v1 fields the cohort fold joins, keyed by job —
+ * the class-failure-avoidance policy's advisory verdict on the same
+ * route request the live lane answered. `disagreed` is the sibling
+ * report's recomputed verdict (live_lane !== shadow_lane), never the
+ * stored flag; `shadow_lane` keeps only route-id-shaped labels so the
+ * cohort tally never grows an unbounded cell.
+ */
+interface RouteShadowEval {
+  disagreed: boolean;
+  support_status: ShadowSupportStatus;
+  shadow_lane: string | null;
+  repo: string;
+}
+
+/**
+ * Latest route.shadow.v1 evaluation per job; a later recognized row
+ * replaces the whole earlier record, the same newest-wins rule the
+ * sibling report's outcome join applies. Rows are counted only under
+ * the writer's contract — schema, advisory/dispatched flags, a
+ * route-id job and repo, the closed support_status vocabulary and
+ * null-or-string lane fields — anything less is skipped, never
+ * partially trusted.
+ */
+function foldRouteShadow(text: string): { evals: Map<string, RouteShadowEval>; rows: number } {
+  const evals = new Map<string, RouteShadowEval>();
+  let rows = 0;
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    let value: unknown;
+    try { value = JSON.parse(line); } catch { continue; }
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) continue;
+    const row = value as Record<string, unknown>;
+    if (row['schema'] !== SHADOW_POLICY_RECORD_SCHEMA || row['advisory'] !== true || row['dispatched'] !== false) continue;
+    const job = str(row['job']);
+    const repo = str(row['repo']);
+    if (job === null || repo === null) continue;
+    if (!routeIdSchema.safeParse(job).success || !routeIdSchema.safeParse(repo).success) continue;
+    const support = row['support_status'];
+    if (support !== 'supported' && support !== 'insufficient_support' && support !== 'no_candidates') continue;
+    const live = row['live_lane'];
+    const shadowLane = row['shadow_lane'];
+    if ((live !== null && typeof live !== 'string') || (shadowLane !== null && typeof shadowLane !== 'string')) continue;
+    evals.set(job, {
+      disagreed: live !== shadowLane,
+      support_status: support,
+      shadow_lane: typeof shadowLane === 'string' && routeIdSchema.safeParse(shadowLane).success ? shadowLane : null,
+      repo,
+    });
+    rows++;
+  }
+  return { evals, rows };
+}
+
 interface CohortAcc {
   work_class: string | null;
   lane: string;
@@ -2019,6 +2147,11 @@ interface CohortAcc {
   laneHintLabels: Map<string, number>;
   laneBlockedKnown: number;
   laneBlockedReasons: Map<string, number>;
+  shadowKnown: number;
+  shadowSupported: number;
+  shadowDisagreed: number;
+  shadowLanes: Map<string, number>;
+  shadowStatuses: Map<string, number>;
 }
 
 const cohortKey = (workClass: string | null, lane: string): string =>
@@ -2027,7 +2160,7 @@ const cohortKey = (workClass: string | null, lane: string): string =>
 const dedupeKey = (workClass: string | null, lane: string, weight: number, evidenceN: number): string =>
   JSON.stringify([workClass, lane, weight, evidenceN]);
 
-function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane: string, o: RouterOutcome): void {
+function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane: string, o: RouterOutcome, shadow: RouteShadowEval | null): void {
   const key = cohortKey(workClass, lane);
   const c = acc.get(key) ?? {
     work_class: workClass, lane, attempts: 0, resolved: 0, merged: 0, reverted: 0,
@@ -2115,6 +2248,8 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     claimedKnown: 0, laneOverridesKnown: 0, laneOverrideReasons: new Map(),
     laneHintsKnown: 0, laneHintLabels: new Map(),
     laneBlockedKnown: 0, laneBlockedReasons: new Map(),
+    shadowKnown: 0, shadowSupported: 0, shadowDisagreed: 0,
+    shadowLanes: new Map(), shadowStatuses: new Map(),
   };
   c.attempts++;
   // Decision-fidelity coverage counts ride the same member set: the
@@ -2729,6 +2864,31 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     for (const code of o.lane_hint_blocked_by) blockedCodes.add(code);
     for (const code of blockedCodes) incrementTally(c.laneBlockedReasons, code);
   }
+  // Shadow-policy evidence: the route.shadow.v1 advisory evaluation the
+  // caller joined by job id — dispatchd's deferred replay of the
+  // class-failure-avoidance policy on the same route request the live
+  // lane answered (metrics/route.shadow.jsonl, the journal
+  // buildShadowPolicyReport folds fleet-wide). `supported` counts the
+  // members whose evaluation had enough same-class outcome evidence
+  // for the policy to form a pick; `disagreed` counts the members whose
+  // recorded pick differed from the live lane — the count reads "the
+  // fleet's own failure-avoidance replay would have rerouted this
+  // work" beside the cohort's merge-rate inputs. `lanes` tallies the
+  // recorded shadow_lane picks — where the policy wanted to send the
+  // cohort's work — and `statuses` keeps the recorded support_status
+  // vocabulary so insufficient_support and no_candidates coverage
+  // reads apart from real picks. The join is the sibling report's:
+  // newest record per job, repo-guarded at the call site. Advisory
+  // only — the journal is observational by contract (dispatched:false,
+  // the promotion gate requires prospective matched evidence) and none
+  // of it feeds the weight.
+  if (shadow !== null) {
+    c.shadowKnown++;
+    if (shadow.support_status === 'supported') c.shadowSupported++;
+    if (shadow.disagreed) c.shadowDisagreed++;
+    incrementTally(c.shadowStatuses, shadow.support_status);
+    if (shadow.shadow_lane !== null) incrementTally(c.shadowLanes, shadow.shadow_lane);
+  }
   acc.set(key, c);
 }
 
@@ -2744,6 +2904,24 @@ async function readWorkMarket(runsDir: string): Promise<{
   if (read.state !== 'read') return { state: read.state, path, decisions: new Map(), rows: 0, truncated: false };
   const { decisions, rows } = foldRouteDecisions(read.text);
   return { state: 'read', path, decisions, rows, truncated: read.truncated };
+}
+
+/**
+ * The route.shadow.jsonl advisory evaluations behind the cohort
+ * `shadow` block — the same bounded newest-bytes tail the sibling
+ * buildShadowPolicyReport applies (SHADOW_POLICY_LEDGER_LIMIT), so an
+ * oversized journal reads its newest window with truncated coverage
+ * instead of being refused whole and losing every join.
+ */
+async function readRouteShadow(runsDir: string): Promise<{
+  state: Exclude<LedgerReadState, 'too-large'>; path: string;
+  evals: Map<string, RouteShadowEval>; rows: number; truncated: boolean;
+}> {
+  const path = join(runsDir, SHADOW_POLICY_LEDGER_RELATIVE);
+  const read = await readLedgerTail(path, SHADOW_POLICY_LEDGER_LIMIT);
+  if (read.state !== 'read') return { state: read.state, path, evals: new Map(), rows: 0, truncated: false };
+  const { evals, rows } = foldRouteShadow(read.text);
+  return { state: 'read', path, evals, rows, truncated: read.truncated };
 }
 
 /** Dedupe keys already present in the weights journal; unreadable ledger dedupes nothing. */
@@ -2795,9 +2973,10 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
     ? new Map(controller.receipts.map((r) => [r.lane, r]))
     : null;
 
-  const [outcomeRead, market] = await Promise.all([
+  const [outcomeRead, market, shadow] = await Promise.all([
     readRouterOutcomes({ runsDir }),
     readWorkMarket(runsDir),
+    readRouteShadow(runsDir),
   ]);
 
   const cohorts = new Map<string, CohortAcc>();
@@ -2807,7 +2986,12 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
     const workClass = o.work_class ?? decision?.work_class ?? null;
     const lane = o.lane ?? decision?.chosen_lane ?? null;
     if (lane === null) { unattributed++; continue; }
-    accumulate(cohorts, workClass, lane, o);
+    // The sibling report's repo guard: an outcome whose recorded repo
+    // differs from the evaluation's never joins — a job id recycled
+    // across repos keeps its own evidence.
+    const shadowEval = shadow.evals.get(o.job_id);
+    accumulate(cohorts, workClass, lane, o,
+      shadowEval !== undefined && (o.repo === null || o.repo === shadowEval.repo) ? shadowEval : null);
   }
 
   // Pool merge rate per work_class (null work_class pools as 'unclassified').
@@ -3080,6 +3264,13 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
       lane_hints: topJobs(c.laneHintLabels, 'lane'),
       lane_blocked_known: c.laneBlockedKnown,
       lane_blocked_reasons: topJobs(c.laneBlockedReasons, 'reason'),
+      shadow_known: c.shadowKnown,
+      shadow: c.shadowKnown === 0 ? null : {
+        supported: c.shadowSupported,
+        disagreed: c.shadowDisagreed,
+        lanes: topJobs(c.shadowLanes, 'lane'),
+        statuses: topJobs(c.shadowStatuses, 'status'),
+      },
       controller_quality: qualityByLane?.get(c.lane) ?? null,
       weight,
       status,
@@ -3137,6 +3328,12 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
         path: market.path,
         route_decision_rows: market.rows,
         truncated: market.truncated,
+      },
+      route_shadow: {
+        state: shadow.state,
+        path: shadow.path,
+        shadow_rows: shadow.rows,
+        truncated: shadow.truncated,
       },
       evidence: {
         eval: outcomeRead.eval_state,
