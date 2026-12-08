@@ -5,7 +5,8 @@ import { groupAddressTopicOf } from './bus-group.js';
 import { annotateLiveEvidence, busBodyInReplyToMatch, busBodyJobMatch, busReadContains, busReadContainsMatch,
   type BusEnvelopeLookupJob } from '../agents/bus-unified.js';
 import { agentChannelNameSchema, agentPendingAddressMatcher, agentRefAddressMatcher, readAgentRegistry, resolveAgent } from '../agents/bus-identity.js';
-import { busBodyKind, busBodyResultOutcome, busBodyThread, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
+import { busBodyClaimKeyMatch, busBodyKind, busBodyResultOutcome, busBodyThread, parseClaimKey,
+  WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
 
 /** Select data correlations only; routing labels and message bodies confer no authority. */
 export function projectBusThread(rows: readonly BusInboxReceipt[], id: string): BusInboxReceipt[] {
@@ -117,8 +118,13 @@ export const BUS_THREAD_READ_LIMIT_MAX = 1_000;
  * label on note/context bodies; `inReplyTo` the own-property
  * `busBodyInReplyToMatch` citation; `bodyKind` the `busBodyKind`
  * discriminator; `result` the `busBodyResultOutcome` outcome;
- * `since`/`before` the `[since, before)` receivedAt window (`since`
- * inclusive, `before` exclusive); `contains` the bounded
+ * `key` the `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict every other
+ * bus read's claim-key filter applies — a `work.post` body's `claimKeys`
+ * entry or a `work.claim`/`work.release`/`work.result` body's own
+ * `claimKey` overlapping the validated v2 claim key, every other body kind
+ * and a body declaring no key never matching; `since`/`before` the
+ * `[since, before)` receivedAt window (`since` inclusive, `before`
+ * exclusive); `contains` the bounded
  * `busReadContainsMatch` needle over the scrubbed one-line summary, never
  * the raw body. Filtering is not authentication.
  */
@@ -146,6 +152,10 @@ export interface BusThreadFilters {
   inReplyTo?: string;
   bodyKind?: string;
   result?: WorkResultOutcome;
+  /** Keep only members whose body declares a claim key overlapping this
+   * validated v2 claim key — the same `busBodyClaimKeyMatch`/
+   * `claimKeysOverlap` verdict every other bus read's `--key` applies. */
+  key?: string;
 }
 
 /**
@@ -178,7 +188,12 @@ export function validBusThreadFilters(filters: BusThreadFilters | undefined): bo
     busReadContains(filters.contains) !== null &&
     (filters.inReplyTo === undefined || label(filters.inReplyTo)) &&
     (filters.bodyKind === undefined || label(filters.bodyKind)) &&
-    (filters.result === undefined || (WORK_RESULT_OUTCOMES as readonly string[]).includes(filters.result));
+    (filters.result === undefined || (WORK_RESULT_OUTCOMES as readonly string[]).includes(filters.result)) &&
+    // `key` takes the v2 claim-key grammar `parseClaimKey` owns — wider
+    // than the printable-label bound every other filter keeps, since a
+    // `path:` glob may carry spaces — so a malformed key is an invalid
+    // filter, never a widened match.
+    (filters.key === undefined || parseClaimKey(filters.key) !== undefined);
 }
 
 export interface BusThreadOptions extends BusInboxOptions {
@@ -277,11 +292,11 @@ function annotateThreadSenders(messages: BusThreadMessage[], options: BusInboxOp
  * The per-member predicate `filters` describes — the same matcher set
  * `followBusStream` builds once per read: the addressed-to, channel,
  * topic, sender-include/exclude, job, reply-citation, priority, body-kind,
- * work-result, thread-label, receivedAt-window and contains rules every
- * bus read shares, resolved against one registry read so a thread can
- * never disagree with the inbox or follow about what a ref or needle
- * names. `with` swaps the `to` addressed-to predicate for the pairwise
- * exchange predicate the claim scan, `work mine --with`,
+ * work-result, thread-label, claim-key, receivedAt-window and contains
+ * rules every bus read shares, resolved against one registry read so a
+ * thread can never disagree with the inbox or follow about what a ref or
+ * needle names. `with` swaps the `to` addressed-to predicate for the
+ * pairwise exchange predicate the claim scan, `work mine --with`,
  * `phm messages --agent --with` and `agents conversations --with` build:
  * `agentRefAddressMatcher` on the `to` ref and on the peer, either
  * endpoint satisfying one side and the other the peer — a `group:` room
@@ -334,6 +349,7 @@ function busThreadRowFilter(filters: BusThreadFilters, options: BusInboxOptions)
     if (filters.bodyKind !== undefined && busBodyKind(envelope.body) !== filters.bodyKind) return false;
     if (filters.result !== undefined && busBodyResultOutcome(envelope.body) !== filters.result) return false;
     if (filters.thread !== undefined && busBodyThread(envelope.body) !== filters.thread) return false;
+    if (filters.key !== undefined && !busBodyClaimKeyMatch(envelope.body, filters.key)) return false;
     if (filters.since !== undefined && row.receivedAt < filters.since) return false;
     if (filters.before !== undefined && row.receivedAt >= filters.before) return false;
     if (containsNeedle !== undefined && !busReadContainsMatch(envelope.body, containsNeedle)) return false;

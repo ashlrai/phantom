@@ -1612,12 +1612,23 @@ mark, so `complete`/`sourceFailure` keep naming a store-level failure and
 surfaces take the shared bus-read filters —
 `--to`/`--from`/`--exclude-from` resolved through the identity registry
 with exact-label fallback, `--with`, `--channel`, `--topic`, `--job`,
-`--priority`, `--thread`, `--in-reply-to`, `--body-kind`, `--result`, the
+`--priority`, `--thread`, `--in-reply-to`, `--body-kind`, `--result`,
+`--key`, the
 `[since, before)` receivedAt window and `--contains` (the MCP tools'
 camelCase twins) — which narrow the listed chain members only: the
 `inReplyTo` walk, `rootFound` and the scan honesty fields still describe
 the whole chain, so a root whose every member a filter excludes reports
-`rootFound` with an empty `messages`, never a proven miss. `--with`
+`rootFound` with an empty `messages`, never a proven miss. `--key`
+keeps only members whose body declares a claim key overlapping that
+validated v2 claim key — a `work.post` body's `claimKeys` entry or a
+`work.claim`/`work.release`/`work.result` body's own `claimKey`, read
+verbatim through `busBodyClaimKeys` under the same
+`busBodyClaimKeyMatch`/`claimKeysOverlap` verdict every other bus
+read's `--key` applies — a body declaring no key never matching, and a
+value `parseClaimKey` rejects a usage error on the CLI and an `invalid`
+page through the core and MCP reads, never a silent empty chain — so
+"which members of this exchange touch this repo, path, queue or pull
+request" is one filtered read. `--with`
 keeps only the two-way exchange the `--to` agent and one peer name — one
 endpoint an agent-identity label, the other the peer's, in either
 direction, decided on each member's own `to`/`from` through

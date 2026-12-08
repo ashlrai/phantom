@@ -866,6 +866,49 @@ describe('phm agents bus (unified)', () => {
     expect(damagedText.join('\n')).toContain('Skipped 1 damaged bus record.');
   });
 
+  it('filters the reply chain by claim-key overlap', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['dm', '--from', 'atlas', '--to', 'nova', '--text', 'root ask', '--id', 'ky-1'])).json)
+      .toMatchObject({ status: 'posted' });
+    // A work.post declares claimKeys; a work.result declares its own
+    // claimKey — the two shapes busBodyClaimKeys reads. The note declares
+    // nothing and never matches.
+    expect(appendBusInbox({ id: 'ky-2', from: 'agent:nova', to: 'agent:atlas', priority: 'P2', ttl: 60_000,
+      body: { inReplyTo: 'ky-1', kind: 'work.post', text: 'scoped work',
+        claimKeys: ['repo:ashlrai/phantom', 'queue:rq-dvl'] } }, { root }).status).toBe('posted');
+    expect(appendBusInbox({ id: 'ky-3', from: 'agent:atlas', to: 'agent:nova', priority: 'P2', ttl: 60_000,
+      body: { inReplyTo: 'ky-1', kind: 'work.result', outcome: 'done', claimKey: 'queue:rq-dvl', jobId: 'RQ-9' } },
+      { root }).status).toBe('posted');
+    expect(appendBusInbox({ id: 'ky-4', from: 'agent:nova', to: 'agent:atlas', priority: 'P2', ttl: 60_000,
+      body: { inReplyTo: 'ky-1', kind: 'note', text: 'plain note' } }, { root }).status).toBe('posted');
+
+    const ids = (json: { messages: { envelope: { id: string } }[] }) =>
+      json.messages.map(m => m.envelope.id);
+    const all = await run(['thread', 'ky-1']);
+    expect(all.code).toBe(0);
+    expect(ids(all.json)).toEqual(['ky-1', 'ky-2', 'ky-3', 'ky-4']);
+    expect(all.json.total).toBe(4);
+    // repo: overlaps the work.post's declared repo: key; queue: matches
+    // the post's claimKeys entry and the result's own claimKey.
+    expect(ids((await run(['thread', 'ky-1', '--key', 'repo:ashlrai/phantom'])).json)).toEqual(['ky-2']);
+    expect(ids((await run(['thread', 'ky-1', '--key', 'queue:rq-dvl'])).json)).toEqual(['ky-2', 'ky-3']);
+    // A key nothing declares keeps an honest empty page — rootFound
+    // stays true and total still reports the whole chain.
+    const none = await run(['thread', 'ky-1', '--key', 'pr:ashlrai/phantom#7']);
+    expect(none.code).toBe(0);
+    expect(none.json).toMatchObject({ rootFound: true, messages: [], total: 4, complete: true });
+    // --key composes conjunctively with the other member filters.
+    expect(ids((await run(['thread', 'ky-1', '--key', 'queue:rq-dvl', '--from', 'atlas'])).json))
+      .toEqual(['ky-3']);
+    // A malformed claim key is invalid before any store read — the same
+    // refusal every other bad thread filter gets on this surface.
+    for (const bad of ['bogus', 'repo:', 'has space']) {
+      expect(await run(['thread', 'ky-1', '--key', bad]))
+        .toMatchObject({ code: 1, json: { status: 'invalid' } });
+    }
+  });
+
   it('frames the reply chain as untrusted data', async () => {
     expect((await run(['id', 'register', 'atlas', '--cli', 'claude'])).json).toMatchObject({ status: 'created' });
     expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
