@@ -56,7 +56,7 @@ describe('nodes offload', () => {
     expect(report).toMatchObject({ enabled: true, mode: 'live', recorded: 2, host: { state: 'busy', reasons: ['load'] } });
     expect(report.moves.map(m => [m.job, m.node])).toEqual([['RQ-REVIEW-J1', 'node-b'], ['RQ-REVIEW-J2', 'node-b']]);
     expect(report.moves[0]!.why).toMatch(/load on this computer; node-b passes the doctor/);
-    expect(report.stays).toEqual([{ job: 'RQ-REVIEW-J3', lane: 'claude', why: 'no ready computer has a free claude slot; waiting here' }]);
+    expect(report.stays).toEqual([{ job: 'RQ-REVIEW-J3', lane: 'claude', why: 'computers serving the claude lane are full; waiting here' }]);
     expect(d.recorded).toEqual(['RQ-REVIEW-J1', 'RQ-REVIEW-J2']);
   });
 
@@ -75,7 +75,7 @@ describe('nodes offload', () => {
     expect(report.moves).toEqual([]);
     expect(report.stays).toHaveLength(3);
     expect(report.summary).toMatch(/No computer is ready, so jobs keep waiting here/);
-    expect(report.stays.every(s => s.why === 'no ready computer has a free claude slot; waiting here')).toBe(true);
+    expect(report.stays.every(s => s.why === 'no other computer advertises claude; join a node with --caps claude or the claude lane keeps waiting here')).toBe(true);
     expect(report.reasons.some(r => r.includes('node-b: readiness rests on advertised caps and heartbeat'))).toBe(true);
     expect(d.recorded).toEqual([]);
   });
@@ -168,7 +168,7 @@ describe('nodes offload', () => {
       jobs: [ro(1, 'codex-personal')],
     }), { dryRun: true });
     expect(without.moves).toEqual([]);
-    expect(without.stays).toEqual([{ job: 'RQ-REVIEW-J1', lane: 'codex-personal', why: 'no ready computer has a free codex-personal slot; waiting here' }]);
+    expect(without.stays).toEqual([{ job: 'RQ-REVIEW-J1', lane: 'codex-personal', why: 'no other computer advertises codex; join a node with --caps codex or the codex-personal lane keeps waiting here' }]);
   });
 
   it('a remote computer the probe cannot see is a candidate on advertised caps, with unknowns named', async () => {
@@ -242,6 +242,28 @@ describe('nodes offload', () => {
     }), { dryRun: true });
     expect(report.moves).toEqual([]);
     expect(report.stays).toEqual([{ job: 'RQ-REVIEW-J1', lane: 'claude', why: 'no ready computer advertises pack:claude-file; waiting here' }]);
+  });
+
+  it('names which "no computer took it" case a stay is: full, advertised-but-unready, or no advertiser', async () => {
+    // node-b serves only claude with two slots, so the first two claude jobs
+    // fill it and the third reads "full". node-c advertises codex but is not
+    // in the tailnet peer map, so it stays unreachable and out of the pool —
+    // the codex job then reads "advertised but not ready". Drop node-c and the
+    // same codex job has no advertiser at all, naming the join --caps fix.
+    const machines = [
+      node('node-a'),
+      node('node-b', { caps: ['claude', 'pack:claude-file'], slots: 2 }),
+      node('node-c', { caps: ['codex', 'pack:codex-file'] }),
+    ];
+    const jobs = [ro(1, 'claude'), ro(2, 'claude'), ro(3, 'claude'), ro(4, 'codex-personal')];
+    const withC = await readNodesOffload(deps(busy, { nodes: machines, probe: probeSelfOnly, jobs }), { dryRun: true });
+    const whyC = (id: string) => withC.stays.find(s => s.job === id)?.why;
+    expect(withC.moves.map(m => m.job)).toEqual(['RQ-REVIEW-J1', 'RQ-REVIEW-J2']);
+    expect(whyC('RQ-REVIEW-J3')).toBe('computers serving the claude lane are full; waiting here');
+    expect(whyC('RQ-REVIEW-J4')).toBe('computers advertising codex exist but none is ready with a free slot; waiting here');
+    const withoutC = await readNodesOffload(deps(busy, { nodes: machines.slice(0, 2), probe: probeSelfOnly, jobs }), { dryRun: true });
+    expect(withoutC.stays.find(s => s.job === 'RQ-REVIEW-J4')?.why)
+      .toBe('no other computer advertises codex; join a node with --caps codex or the codex-personal lane keeps waiting here');
   });
 
   it('assessHostGuard: the launch guard speaks first; load ratio only when it is silent', () => {

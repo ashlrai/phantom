@@ -106,7 +106,9 @@ describe('usage live reset truth', () => {
 
   it('rejects stale, expired and malformed persisted extras', async () => {
     const cases: Array<[string, unknown, boolean]> = [
-      ['stale observation', extra({ observedAt: iso(NOW - 16 * 60_000) }), false],
+      ['observation just within the hour', extra({ observedAt: iso(NOW - 60 * 60_000 + 1) }), true],
+      ['observation exactly one hour old', extra({ observedAt: iso(NOW - 60 * 60_000) }), false],
+      ['stale observation', extra({ observedAt: iso(NOW - 61 * 60_000) }), false],
       ['future observation', extra({ observedAt: iso(NOW + 60_000) }), false],
       ['non-ISO observation', extra({ observedAt: 'yesterday' }), false],
       ['reset already passed', extra({ resetAt: iso(NOW - 1) }), false],

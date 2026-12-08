@@ -810,6 +810,7 @@
 /test/improve-outcomes-reconcile-backlog.test.ts @masonwyatt23
 /test/improve-outcomes.test.ts @masonwyatt23
 /test/improve-outside-pr-agent-backlog.test.ts @masonwyatt23
+/test/improve-outside-pr-area-backlog.test.ts @masonwyatt23
 /test/improve-outside-pr-backlog.test.ts @masonwyatt23
 /test/improve-outside-pr-ci-backlog.test.ts @masonwyatt23
 /test/improve-outside-pr-closed-backlog.test.ts @masonwyatt23
@@ -1487,6 +1488,7 @@
 /test/pool-budget-claude-observed-391.test.ts @masonwyatt23
 /test/pool-budget-store.test.ts @masonwyatt23
 /test/pool-budget.test.ts @masonwyatt23
+/test/pool-gate.test.ts @masonwyatt23
 /test/pool-runway.test.ts @masonwyatt23
 /test/post-merge-credit-import-cycle.test.ts @masonwyatt23
 /test/post-merge-credit-release.test.ts @masonwyatt23

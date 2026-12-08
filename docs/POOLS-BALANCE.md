@@ -19,6 +19,15 @@ numeric offset, or null when the pool has no known end). The router stops a
 pool at `expires_at`. The router also treats a file or a row older than 900
 seconds as stale, so the reading has to be rewritten at least that often.
 
+## Reading the gate
+
+`phm pool gate [--json] [--runs-dir <abs>]` prints the verdict
+`pool_balance.blocked_lanes` applies on the next dispatchd tick: each lane
+the router marks exhausted and why, whether the file reading is fresh under
+the `cadence_s`/`clock_skew_s` rules, and which promo lanes stay eligible.
+Read-only — it never refreshes balances (that is `phm usage pools`) and
+never writes.
+
 ## Handoff from the interim writer
 
 Core's interim writer fills the two promo rows until this reader takes the

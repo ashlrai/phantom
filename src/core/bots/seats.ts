@@ -27,6 +27,7 @@ import { fsyncDirectory } from '../util/durability.js';
 import { fixedOwnerConfigDir, fixedOwnerRunsDir, loadOwnerThreadSettings } from '../comms/owner-channel.js';
 import { liveOwnerTransports } from '../comms/owner-live-transport.js';
 import { postOwnerNotice, type OwnerThreadOptions } from '../comms/owner-thread.js';
+import { releaseClaimByEventId } from '../teams/state.js';
 import { createDevinBotAdapter, devinQuota } from './devin-bot-adapter.js';
 
 export type QuotaEvidence = { status: 'measured' | 'exhausted'; usedPct: number; resetAt: string | null; asOf: string; source: string }
@@ -956,6 +957,22 @@ export async function applySeatHandoff(id: string, o: SeatOptions = {}) {
             if (!['released', 'lost', 'expired', 'completed'].includes(journal.status)) {
               throw new Error('Bus claim release refused.');
             }
+          }
+        }
+        // A team claim is dual-written to its team event log: the fold's
+        // state.claims — not the coordination table — is what acquireClaim's
+        // conflict check reads, so dropping only the coordination row leaves
+        // a ghost claim refusing re-acquire until expiresAt. The release
+        // discovers the claim's team log by its event id and settles both
+        // stores under the team lock, the same two halves releaseClaim
+        // writes. 'missing' means no team log holds the event — an orphaned
+        // coordination row the by-source release below still settles — and
+        // 'released'/'settled' leave that release answering 'lost'.
+        if (claim.origin === 'team') {
+          const settled = releaseClaimByEventId({ eventId: claim.sourceId, owner: claim.owner,
+            root: fleet(o), now: (o.now ?? Date.now)() });
+          if (!['missing', 'released', 'settled'].includes(settled.status)) {
+            throw new Error('Bus claim release refused.');
           }
         }
         const result = releaseCoordinationBySource({ root: fleet(o), origin: claim.origin, sourceId: claim.sourceId,

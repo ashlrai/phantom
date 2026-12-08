@@ -2,7 +2,8 @@
  * RQ-LOADGATE-1 — `phm pool admission` and the read-only admission core that mirrors dispatchd's load gate.
  * Temp runs dirs and injected probes only; nothing reads the real load, process table, daemon or ~/.ashlr-runs.
  */
-import { mkdtemp, mkdir, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -169,6 +170,17 @@ describe('readAdmission and phm pool admission', () => {
     expect(fresh).toMatchObject({ running: 0, cap: 22 });
     expect(fresh.staleSnapshot).toBeUndefined();
   });
+  it('a fresh v2 snapshot with no readable admit verdict is named, not silently probed', async () => {
+    // dispatchd always writes admit as a boolean; a v2 file missing it or carrying
+    // another shape is a dispatcher snapshot on disk that cannot be the live
+    // verdict, so it must surface like a stale one instead of reading as a legacy host.
+    for (const admit of [undefined, 'yes', 1]) {
+      await writeFile(join(queue, 'admission.json'), JSON.stringify({ schema: 'dispatchd.admission.v2', admit, ts: '2026-11-02T11:59:00+0000', cap: 22, running: 0 }));
+      const r = await readAdmission(probes());
+      expect(r).toMatchObject({ running: 4, cap: 6, adaptiveCap: null, staleSnapshot: { ts: '2026-11-02T11:59:00+0000', ageSeconds: 60 } });
+      expect(r.snapshot).toBeUndefined();
+    }
+  });
   it('counts only .base files whose worktree directory exists', async () => {
     const wt = join(dir, 'wt-1'); await mkdir(wt);
     await writeFile(join(dir, 'RQ-A.base'), `abc x ${wt} devin\n`);
@@ -178,18 +190,26 @@ describe('readAdmission and phm pool admission', () => {
   });
   it('counts active job worktrees, not parked ones holding uncommitted work (441 parked do not block)', async () => {
     const idle = new Date(NOW - 6 * 3600_000);
+    // Avoid a separate thread-pool handoff for each of the thousands of fixture writes.
     for (let i = 0; i < 441; i++) {
-      const wt = join(dir, `parked-${i}`); await mkdir(wt);
-      await writeFile(join(dir, `RQ-P${i}.base`), `abc x ${wt} devin\n`);
-      await writeFile(join(dir, `RQ-P${i}.log`), 'done\n');
-      for (const p of [wt, join(dir, `RQ-P${i}.base`), join(dir, `RQ-P${i}.log`)]) await utimes(p, idle, idle);
+      const wt = join(dir, `parked-${i}`);
+      const base = join(dir, `RQ-P${i}.base`);
+      const log = join(dir, `RQ-P${i}.log`);
+      mkdirSync(wt);
+      writeFileSync(base, `abc x ${wt} devin\n`);
+      writeFileSync(log, 'done\n');
+      for (const path of [wt, base, log]) utimesSync(path, idle, idle);
     }
-    const live = join(dir, 'live-1'); await mkdir(live);
-    await writeFile(join(dir, 'RQ-LIVE.base'), `abc x ${live} devin\n`);
-    for (const p of [live, join(dir, 'RQ-LIVE.base')]) await utimes(p, idle, idle);
+    const live = join(dir, 'live-1');
+    const liveBase = join(dir, 'RQ-LIVE.base');
+    const liveLog = join(dir, 'RQ-LIVE.log');
+    mkdirSync(live);
+    writeFileSync(liveBase, `abc x ${live} devin\n`);
+    for (const path of [live, liveBase]) utimesSync(path, idle, idle);
     // A running job keeps writing its log: that alone marks its worktree active.
     const fresh = new Date(NOW - 60_000);
-    await writeFile(join(dir, 'RQ-LIVE.log'), 'working\n'); await utimes(join(dir, 'RQ-LIVE.log'), fresh, fresh);
+    writeFileSync(liveLog, 'working\n');
+    utimesSync(liveLog, fresh, fresh);
     const report = await readAdmission(probes());
     expect(report).toMatchObject({ worktrees: 1, worktreesParked: 441, worktreesMax: 72 });
     expect(report.reasons.join(' ')).not.toMatch(/worktrees/);

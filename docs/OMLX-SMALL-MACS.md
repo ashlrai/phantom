@@ -121,7 +121,18 @@ connection, `unknown` for anything else (a timeout or a non-catalog 200 proves
 nothing either way). `down` means the advertised caps cannot serve a job until
 `omlx serve` is running; it changes nothing join advertises, it just stops the
 plan from reading as verified capacity. `--json` carries the same verdict as
-`endpoint`. The standalone join reply runs the same probe when its plan
+`endpoint`. The read surfaces re-probe it too, because caps are join-time
+state while the server is machine state: `phm node status`/`list` tag a live
+node's line `local lanes cannot serve …` when its advertised local-model
+caps meet a refused endpoint (the plan can stay current — or hold the caps
+transiently — and the dead server still marks), `phm node contributor
+status` carries the same verdict per node as `localLaneEndpoint: "down"`,
+`phm nodes` tags this computer's row `omlx endpoint down`, and `phm nodes
+doctor` prints the `omlx serve` fix line — each paid once per read, only
+when a node actually advertises a local-model cap, and only on the proven
+`down`: `up`, `unknown` and an unrun probe mark nothing. Peers are never
+probed — their endpoint is loopback on their own machine. The standalone
+join reply runs the same probe when its plan
 advertises caps and reports it under `localLanes` (`state:"advertised"` with
 `model`, `slots`, `caps` and `endpoint`; `state:"held"` with the back-off
 reason when an enabled config cannot serve; `state:"invalid"` for a malformed

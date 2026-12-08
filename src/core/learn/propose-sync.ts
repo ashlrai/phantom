@@ -3,7 +3,12 @@
  * proposals.
  *
  * `phm learn propose` folds the last 7 days of fleet outcomes
- * (metrics/jobs.jsonl plus the dispatch event log) into failure clusters
+ * (metrics/jobs.jsonl plus the dispatch event log, the reaper's
+ * termination journals, the merge pipeline's red-master journal, the
+ * cross-review ledger's reject verdicts and merge-decision records,
+ * the merge-events ledger's recorded check failures, and the
+ * standing revert sets every sibling outcome consumer joins)
+ * into failure clusters
  * and synthesizes bounded HarnessConfigV1 patch hypotheses — but only
  * when a human runs the CLI or the disabled weekly automation fires, so
  * on a fleet where nobody does the dispatch-outcome evidence never
@@ -30,9 +35,10 @@
  *     store problems come back in the result — the job never throws.
  *   - LANE HEALTH IS OPTIONAL. The CLI weighs clusters by `phm lanes
  *     health` error rates; the cadence runs without a fleet snapshot,
- *     so the cluster score is the raw failure count
- *     (laneHealthKnown: false) — ordering degrades honestly, it is
- *     never invented.
+ *     so cluster scores fall back to each engine's share of failed
+ *     outcomes inside the same proposal window (engineFailureShare) —
+ *     real ledger evidence, and laneHealthKnown stays false because no
+ *     snapshot was read. Ordering degrades honestly, never invented.
  */
 import type { LaneHealthV1 } from '../fleet/lane-health.js';
 import { recordHypotheses } from './harness-registry.js';
