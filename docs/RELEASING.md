@@ -194,7 +194,9 @@ decisively red verdict, an unreadable check inventory, a conflicting PR
 (whose heal is the rebase update), or a head whose required contexts have
 not all reported yet all leave updates allowed. It requests a patch bump,
 then synchronizes
-README, desktop and registry version carriers and the dated changelog in that
+README, desktop and registry version carriers, the dated changelog and the
+generated freshness surfaces those release facts feed (the markdown `fresh:`
+blocks, the `site/*.html` managed blocks and `site/llms*.txt`) in that
 release PR. Auto-tag creates the tag and draft only after the exact commit's
 required checks succeed. Signed publication then makes the complete updater
 feed visible; a draft is not an update.

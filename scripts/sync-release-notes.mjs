@@ -5,7 +5,7 @@ import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { syncCandidateVersion } from './sync-candidate-version.mjs';
-import { synchronize } from './site-freshness.mjs';
+import { docsSync } from './docs-sync.mjs';
 
 export function normalizeReleaseNotes(text, version) {
   assert.match(version, /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/);
@@ -45,9 +45,22 @@ export function syncReleaseNotes(root, version) {
   manifest['.'] = version;
   writeFileSync(path, notes);
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  // Managed site facts depend on the newly normalized dated heading as well
-  // as the candidate carriers; synchronize only after both sources are saved.
-  synchronize(root);
+  // Managed generated facts depend on the newly normalized dated heading
+  // as well as the candidate carriers; synchronize only after both
+  // sources are saved. The release's version and first dated CHANGELOG
+  // section feed three committed surfaces — the markdown fresh: blocks
+  // (markdown-freshness), the site/*.html fresh: blocks (site-freshness)
+  // and site/llms*.txt (site-llms) — so the release sync runs exactly
+  // those through docs-sync's local surfaces. codemap and docs-llms
+  // derive from the src//docs layout, not release facts, and stay out.
+  // Without them every release commit leaves verify-changed's docs-sync
+  // freshness gate drifted until an unrelated change regenerates the
+  // surfaces by hand.
+  const report = docsSync(root, { external: false, surfaces: ['markdown-freshness', 'site-freshness', 'site-llms'] });
+  const failed = report.surfaces.filter((surface) => surface.status === 'error');
+  if (failed.length > 0) {
+    throw new Error(`docs-sync release surfaces failed: ${failed.map((surface) => `${surface.id} (${surface.detail})`).join('; ')}`);
+  }
   return result;
 }
 
