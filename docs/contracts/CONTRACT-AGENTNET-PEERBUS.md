@@ -23,7 +23,15 @@ identity runtime and its `jobId` must not already be announced; a `work.status`
 must name a job the feed shows and only its owner — by label or shared
 registered identity, the projection's own rule — may move it. An unreadable
 feed refuses the send (`work-provider-required`, `work-job-exists`,
-`work-job-unknown`, `work-status-not-owner`, `work-feed-<status>`). The bounded
+`work-job-unknown`, `work-status-not-owner`, `work-feed-<status>`). An
+accepted `work.status` then runs the same post-accept effects the local send
+verb runs — the coordination `statuses` record (`statusRecorded`) and, on a
+terminal status, the claim-holder wake fan-out (`claimHoldersWoken`,
+`claimHolders`) — with the sender callsign resolving through the identity
+registry for the poster's own-claim skip and an unresolvable callsign (or
+unreadable registry) degrading to exact owner-label matching; both effects
+are best-effort and report unknown rather than failing the accepted post.
+The bounded
 queue consumer
 and result contract are defined in [CONTRACT.md](../../CONTRACT.md#bounded-peer-work-dispatch-rq-agentnet-dispatch-1).
 The service derives sender, ID, origin and hops.

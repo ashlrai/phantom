@@ -4,8 +4,9 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { workPostBodySchema, workStatusBodySchema } from '../agents/bus-v2-schema.js';
-import { readBusWorkFeed, runtimeProvider } from '../agents/bus-work-feed-read.js';
+import { readBusWorkFeed, runtimeProvider, type BusWorkFeedJob } from '../agents/bus-work-feed-read.js';
 import { readAgentRegistry, resolveAgent } from '../agents/bus-identity.js';
+import { recordWorkStatusCoordination, signalWorkClaimHolders, WORK_TERMINAL_STATUSES } from '../agents/bus-work-status-effects.js';
 import { localWriteGate } from '../agents/send-gate.js';
 import { configuredSlackCall, readSlackDeliveryPolicy } from '../agents/slack-leader.js';
 import { evaluateSlackAudience } from '../agents/slack-audience.js';
@@ -41,7 +42,33 @@ export interface PeerBusOptions {
   /** Trusted host broker seams; never selected by a message or a CLI flag. */
   call?: SlackCall; readPolicy?: typeof readSlackDeliveryPolicy;
 }
-export interface PeerResult { status: string; reason?: string; id?: string; origin?: string; hopCount?: number; slack?: string }
+export interface PeerResult {
+  status: string; reason?: string; id?: string; origin?: string; hopCount?: number; slack?: string;
+  /**
+   * `work.status` posts only, on the accepted envelope: whether the job's
+   * latest status was recorded in the shared coordination `statuses` table —
+   * true when the row was written, false on a definitive refusal (store
+   * full), null when the outcome is unknown. The same post-accept effect
+   * `UnifiedSendResult.statusRecorded` reports on the local send path; absent
+   * on every other body kind.
+   */
+  statusRecorded?: boolean | null;
+  /**
+   * `work.status` terminal posts only: distinct live claim-holder wake hints
+   * recorded for the job's keys, capped at the fan-out bound. Absent on
+   * non-terminal statuses; null when the live claim set could not be read
+   * (unknown holders are never reported as none).
+   */
+  claimHoldersWoken?: number | null;
+  /**
+   * `work.status` terminal posts only: the full count of distinct live
+   * claim-holder identities the job's keys overlap — the fan-out's whole
+   * target set before the hint cap, so a `claimHoldersWoken` below it marks
+   * a bounded fan-out, never a complete one. Absent and null on the same
+   * conditions as `claimHoldersWoken`.
+   */
+  claimHolders?: number | null;
+}
 
 /** The owner rule the shared work-feed projection applies: the job owner's own
  * label, or any label resolving to the same registered identity. An unreadable
@@ -74,6 +101,7 @@ export async function sendPeerMessage(input: unknown, session: PeerSession, opti
     // already shows, and the projection refuses its whole read on a foreign
     // owner's status. Verify both against the live feed first.
     const work = request.work;
+    let statusJob: BusWorkFeedJob | undefined;
     if (work !== undefined) {
       if (work.kind === 'work.post' && work.provider === undefined) {
         const registry = readAgentRegistry({ root: paths.busRoot });
@@ -92,6 +120,7 @@ export async function sendPeerMessage(input: unknown, session: PeerSession, opti
         if (!peerOwnsFeedJob(job.owner, sender.callsign, paths.busRoot)) {
           return { status: 'refused', reason: 'work-status-not-owner' };
         }
+        statusJob = job;
       }
     }
     const policyReader = options.readPolicy ?? (() => {
@@ -163,8 +192,39 @@ export async function sendPeerMessage(input: unknown, session: PeerSession, opti
     const posted = appendBusInbox(envelope, { root: paths.busRoot, now: () => now });
     if (posted.status !== 'posted') return { status: 'refused', reason: 'peer-bus-unavailable' };
     releaseLocalStoreLock(lock); lock = null;
+    // An accepted peer work.status runs the same post-accept effects the local
+    // send verb runs: the coordination `statuses` record on the newly-posted
+    // envelope, and on a terminal status the claim-holder wake fan-out, so a
+    // peer-announced job's lifecycle stays visible after feed retention and
+    // its claim holders learn it ended. Both are best-effort like the local
+    // path — a store fault reports unknown and never fails the accepted post.
+    // The poster's callsign resolves through the same identity registry the
+    // feed owner check used; an unresolvable callsign (or unreadable registry)
+    // skips only its exact owner label, never a guessed identity.
+    const workStatusFx: Pick<PeerResult, 'statusRecorded' | 'claimHoldersWoken' | 'claimHolders'> = {};
+    if (work?.kind === 'work.status' && statusJob !== undefined) {
+      workStatusFx.statusRecorded = recordWorkStatusCoordination({ jobId: statusJob.id,
+        owner: statusJob.owner, provider: statusJob.provider, repo: statusJob.repo,
+        claimKeys: statusJob.claimKeys, status: work.status },
+        { root: paths.busRoot, now: () => now });
+      if (WORK_TERMINAL_STATUSES.has(work.status)) {
+        try {
+          const registryRead = readAgentRegistry({ root: paths.busRoot });
+          const registry = registryRead.status === 'ok' ? registryRead.registry : null;
+          const poster = { identityId: registry === null ? null : resolveAgent(registry, sender.callsign)?.id ?? null,
+            label: sender.callsign, from: sender.callsign };
+          const fanout = signalWorkClaimHolders(statusJob, poster, registry, id,
+            { root: paths.busRoot, runsRoot: paths.runsDir, now: () => now });
+          workStatusFx.claimHoldersWoken = fanout === null ? null : fanout.woken;
+          workStatusFx.claimHolders = fanout === null ? null : fanout.holders;
+        } catch {
+          workStatusFx.claimHoldersWoken = null;
+          workStatusFx.claimHolders = null;
+        }
+      }
+    }
     // The generic Slack drain refuses peer.message. Only this bound broker may adapt it.
-    if (!policy.confirmedByMason) return { status: 'drafted', id, origin, hopCount, slack: 'approval-required' };
+    if (!policy.confirmedByMason) return { status: 'drafted', id, origin, hopCount, slack: 'approval-required', ...workStatusFx };
     const delivery = await deliverSlackEnvelope({ ...envelope, to: mapping.topic,
       body: { kind: 'note', text: JSON.stringify(request.work ?? message), thread: threadId } }, { ...policy, call, signal,
       stateRoot: join(directory, 'slack'), readPolicy: () => {
@@ -180,7 +240,7 @@ export async function sendPeerMessage(input: unknown, session: PeerSession, opti
           return latestPolicy;
         } catch { return undefined; }
       } });
-    return { status: 'posted', id, origin, hopCount, slack: delivery.status };
+    return { status: 'posted', id, origin, hopCount, slack: delivery.status, ...workStatusFx };
   } catch { return { status: 'refused', reason: 'peer-state-or-transport-unavailable' }; }
   finally { releaseLocalStoreLock(lock); }
 }
