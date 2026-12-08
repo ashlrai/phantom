@@ -354,4 +354,52 @@ describe('stigmergic trail', () => {
       log.mockRestore(); err.mockRestore();
     }
   });
+
+  it('filters trail list with the shared bus read vocabulary and honest exit codes', async () => {
+    const dir = await scratch();
+    process.env['ASHLR_HOME'] = dir;
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const lastJson = () => JSON.parse(String(log.mock.calls.at(-1)![0]));
+    try {
+      expect(await cmdTrail(['claim', KEY, '--owner', 'job-1', '--note', 'halfway done', '--json'])).toBe(0);
+      log.mockClear();
+
+      // Every filter narrows the one live marker; each reports the shared
+      // missing/available honesty fields alongside the claims.
+      for (const [flag, value, want] of [
+        ['--status', 'live', 1], ['--status', 'expired', 0],
+        ['--key', 'repo:example/project', 1], ['--key', 'queue:other', 0],
+        ['--repo', 'Example/Project', 1], ['--repo', 'example/other', 0],
+        ['--owner', 'job-1', 1], ['--owner', 'job-2', 0],
+        ['--exclude-owner', 'job-1', 0], ['--exclude-owner', 'job-2', 1],
+        ['--contains', 'HALFWAY', 1], ['--contains', 'absent', 0],
+        ['--job', 'JOB-9', 0],
+        ['--since', '1h', 1], ['--before', String(Date.now()), 0],
+      ] as const) {
+        log.mockClear();
+        expect(await cmdTrail(['list', flag, value, '--json']), `${flag} ${value}`).toBe(0);
+        const page = lastJson();
+        expect(page.state, `${flag} ${value}`).toBe('available');
+        expect(page.claims, `${flag} ${value}`).toHaveLength(want);
+      }
+      log.mockClear();
+      expect(await cmdTrail(['list', '--limit', '1', '--json'])).toBe(0);
+      expect(lastJson()).toMatchObject({ claims: [{ claimKey: KEY }], matched: 1, omitted: 0 });
+
+      // Malformed filter values exit 2 before any store read; a flag with
+      // no value or an unknown trailing arg does the same.
+      for (const args of [
+        ['list', '--status', 'bogus'], ['list', '--limit', '0'], ['list', '--limit', '1025'],
+        ['list', '--limit', 'x'], ['list', '--since', 'soon'], ['list', '--before', 'later'],
+        ['list', '--key', 'bogus'], ['list', '--repo', 'noslash'], ['list', '--job', 'has space'],
+        ['list', '--owner', 'has space'], ['list', '--contains', ''],
+        ['list', '--status'], ['list', 'extra'],
+      ]) {
+        expect(await cmdTrail(args), args.join(' ')).toBe(2);
+      }
+    } finally {
+      log.mockRestore(); err.mockRestore();
+    }
+  });
 });

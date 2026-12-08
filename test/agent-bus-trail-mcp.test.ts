@@ -27,6 +27,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { callNativeTool, listNativeTools, nativeToolSafety } from '../src/core/mcp-native.js';
+import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 import {
   claimTrail, saveTrailCheckpoint,
   type TrailAcquireResult, type TrailClaimsRead,
@@ -75,6 +76,8 @@ interface TrailPage {
   op: string; state: string; claims?: TrailClaimRow[]; claim?: TrailClaimRow | null;
   checkpoint?: AgentCheckpoint | null;
   unreadable: number; truncated: boolean; matched?: number; omitted?: number;
+  owner?: { ref: string; identity: string | null; registry: string };
+  excludeOwner?: { ref: string; identity: string | null; registry: string };
   schemaVersion: number; snapshotKind: string; authority: string; generatedAt: string;
 }
 
@@ -109,7 +112,7 @@ const CHECKPOINT = {
 };
 
 describe('ashlr_agent_bus_trail registration', () => {
-  it('is a read-class native tool with the op/claimKey/limit schema', () => {
+  it('is a read-class native tool with the op/claimKey/limit schema plus the list filter set', () => {
     expect(nativeToolSafety(NAME)).toBe('read');
     const tool = listNativeTools().find(candidate => candidate.name === NAME);
     expect(tool).toBeDefined();
@@ -119,10 +122,14 @@ describe('ashlr_agent_bus_trail registration', () => {
         op: { type: 'string', enum: ['list', 'show', 'resume'] },
         claimKey: { type: 'string' },
         limit: { type: 'integer', minimum: 1, maximum: 1024 },
+        status: { type: 'string', enum: ['live', 'expired'] },
+        since: { type: 'string' },
+        before: { type: 'string' },
       },
     });
     expect(Object.keys((tool!.inputSchema as { properties: object }).properties).sort())
-      .toEqual(['claimKey', 'limit', 'op']);
+      .toEqual(['before', 'claimKey', 'contains', 'excludeOwner', 'job', 'key', 'limit', 'op',
+        'owner', 'repo', 'since', 'status']);
   });
 });
 
@@ -134,12 +141,18 @@ describe('ashlr_agent_bus_trail argument gates', () => {
     }
   });
 
-  it('enforces the per-op allowlist — claimKey on show/resume only, limit on list only', async () => {
+  it('enforces the per-op allowlist — claimKey on show/resume only, limit and the filter set on list only', async () => {
     const bad: Record<string, unknown>[] = [
       { op: 'list', claimKey: 'queue:x' },
       { op: 'show' }, { op: 'resume' },
       { op: 'show', claimKey: 'queue:x', limit: 5 },
       { op: 'resume', claimKey: 'queue:x', limit: 5 },
+      // Every list filter is refused on show/resume — a single named
+      // marker needs no narrowing.
+      { op: 'show', claimKey: 'queue:x', status: 'live' },
+      { op: 'resume', claimKey: 'queue:x', owner: 'agent-a' },
+      { op: 'show', claimKey: 'queue:x', contains: 'note' },
+      { op: 'resume', claimKey: 'queue:x', since: '1h' },
     ];
     for (const args of bad) {
       const result = await callNativeTool(NAME, args);
@@ -264,6 +277,61 @@ describe('ashlr_agent_bus_trail list', () => {
     expect(shown.claim).toBeNull();
     expect(shown.unreadable).toBe(1);
   });
+
+  it('applies the shared filter set over the real store — the same read `phm trail list` flags serve', async () => {
+    // Non-overlapping keys only — claimTrail refuses live overlaps, so the
+    // same-repo coverage rides the pr: key (which never overlaps repo:/path:).
+    // Distinct claim instants fix the freshest-heartbeat-first order.
+    const base = Date.now();
+    claim('repo:ashlr/phantom', 'agent-a', { now: base - 1000, jobId: 'RQ-7', note: 'parser half done' });
+    claim('pr:ashlr/phantom#42', 'agent-b', { now: base - 2000, note: 'docs refresh' });
+    claim('path:other/repo:src/**', 'agent-b', { now: base - 3000 });
+    claim('queue:job-9', 'agent-a', { now: base - 4000 });
+    expiredClaim('queue:stalled', 'agent-b');
+    const liveOrder = ['repo:ashlr/phantom', 'pr:ashlr/phantom#42', 'path:other/repo:src/**', 'queue:job-9'];
+
+    const live = await read({ op: 'list', status: 'live' }) as unknown as TrailPage;
+    expect(live.claims!.map(row => row.claimKey)).toEqual(liveOrder);
+    const expired = await read({ op: 'list', status: 'expired' }) as unknown as TrailPage;
+    expect(expired.claims!.map(row => row.claimKey)).toEqual(['queue:stalled']);
+
+    const byJob = await read({ op: 'list', job: 'RQ-7' }) as unknown as TrailPage;
+    expect(byJob.claims!.map(row => row.claimKey)).toEqual(['repo:ashlr/phantom']);
+    const byKey = await read({ op: 'list', key: 'repo:ashlr/phantom' }) as unknown as TrailPage;
+    expect(byKey.claims!.map(row => row.claimKey)).toEqual(['repo:ashlr/phantom']);
+    const byRepo = await read({ op: 'list', repo: 'Ashlr/Phantom' }) as unknown as TrailPage;
+    expect(byRepo.claims!.map(row => row.claimKey)).toEqual(['repo:ashlr/phantom', 'pr:ashlr/phantom#42']);
+    const byContains = await read({ op: 'list', contains: 'PARSER' }) as unknown as TrailPage;
+    expect(byContains.claims!.map(row => row.claimKey)).toEqual(['repo:ashlr/phantom']);
+    // The [since, before) window on leaseUntil: a live marker's lease end is
+    // in the future, the expired one's is hours past — each bound proves it.
+    const since = await read({ op: 'list', since: '15m' }) as unknown as TrailPage;
+    expect(since.claims!.map(row => row.claimKey)).toEqual(liveOrder);
+    const before = await read({ op: 'list', before: String(Date.now()) }) as unknown as TrailPage;
+    expect(before.claims!.map(row => row.claimKey)).toEqual(['queue:stalled']);
+  });
+
+  it('resolves owner filters through the identity registry and reports how each ref resolved', async () => {
+    // The registry lives under the same ASHLR_HOME the read resolves —
+    // registerAgentIdentity creates it with the private modes the gated
+    // read requires.
+    const fleet = join(home, '.ashlr', 'fleet');
+    claim('repo:ashlr/phantom', 'atlas-work', { note: 'alias-owned marker' });
+    claim('queue:job-9', 'agent-b');
+    expect(registerAgentIdentity({ handle: 'atlas', aliases: ['atlas-work'] }, { root: fleet }).status).toBe('created');
+
+    const byHandle = await read({ op: 'list', owner: 'atlas' }) as unknown as TrailPage;
+    expect(byHandle.claims!.map(row => row.claimKey)).toEqual(['repo:ashlr/phantom']);
+    expect(byHandle.owner).toMatchObject({ ref: 'atlas', registry: 'available' });
+    expect(byHandle.owner!.identity).not.toBeNull();
+    const excluded = await read({ op: 'list', excludeOwner: 'atlas' }) as unknown as TrailPage;
+    expect(excluded.claims!.map(row => row.claimKey)).toEqual(['queue:job-9']);
+    expect(excluded.excludeOwner).toMatchObject({ ref: 'atlas', registry: 'available' });
+    // An unresolvable ref keeps exact-label matching and says so.
+    const literal = await read({ op: 'list', owner: 'agent-b' }) as unknown as TrailPage;
+    expect(literal.claims!.map(row => row.claimKey)).toEqual(['queue:job-9']);
+    expect(literal.owner).toMatchObject({ ref: 'agent-b', identity: null, registry: 'available' });
+  });
 });
 
 describe('ashlr_agent_bus_trail show', () => {
@@ -323,12 +391,22 @@ describe('ashlr_agent_bus_trail resume', () => {
 });
 
 describe('readAgentBusTrail deps seams', () => {
-  it('degrades a throwing marker scan to unavailable — never an invented empty set', async () => {
+  it('degrades a throwing list read to unavailable — never an invented empty set', async () => {
     const page = await readAgentBusTrail(
       { op: 'list' },
-      { readTrail: () => { throw new Error('boom'); } },
+      { list: () => { throw new Error('boom'); } },
     );
     expect(page).toMatchObject({ op: 'list', state: 'unavailable', claims: [], unreadable: 0, truncated: false });
+    const unavailable = await readAgentBusTrail(
+      { op: 'list' },
+      { list: () => ({ status: 'unavailable', asOf: new Date().toISOString() }) },
+    );
+    expect(unavailable).toMatchObject({ op: 'list', state: 'unavailable', claims: [], unreadable: 0, truncated: false });
+    const invalid = await readAgentBusTrail(
+      { op: 'list' },
+      { list: () => ({ status: 'invalid', asOf: new Date().toISOString() }) },
+    );
+    expect(invalid).toEqual({ error: 'invalid' });
   });
 
   it('degrades a throwing checkpoint read to null — matching resumeTrail', async () => {
@@ -360,5 +438,41 @@ describe('parseAgentBusTrailArgs', () => {
     expect(parseAgentBusTrailArgs({ op: 'show', claimKey: 'queue:x', limit: 2 })).toBeNull();
     expect(parseAgentBusTrailArgs({ op: 'bogus' })).toBeNull();
     expect(parseAgentBusTrailArgs({ op: 'list', dir: '/tmp' })).toBeNull();
+  });
+
+  it('accepts the list filter set, normalizing repo and resolving the time grammar', () => {
+    expect(parseAgentBusTrailArgs({
+      op: 'list', status: 'live', job: 'RQ-7', key: 'repo:ashlr/phantom',
+      repo: 'Ashlr/Phantom', owner: 'agent:a', excludeOwner: 'agent:b',
+      contains: 'parser half', since: '1h', before: '2026-01-01T00:00:00Z',
+    })).toEqual({
+      op: 'list', status: 'live', job: 'RQ-7', key: 'repo:ashlr/phantom',
+      repo: 'ashlr/phantom', owner: 'agent:a', excludeOwner: 'agent:b',
+      contains: 'parser half', since: expect.any(Number), before: expect.any(Number),
+    });
+    // Every filter is refused on show/resume — a named marker needs no narrowing.
+    for (const filter of [
+      { status: 'live' }, { job: 'RQ-7' }, { key: 'repo:a/b' }, { repo: 'a/b' },
+      { owner: 'agent:a' }, { excludeOwner: 'agent:b' }, { contains: 'x' },
+      { since: '1h' }, { before: '1h' },
+    ]) {
+      expect(parseAgentBusTrailArgs({ op: 'show', claimKey: 'queue:x', ...filter }), JSON.stringify(filter)).toBeNull();
+      expect(parseAgentBusTrailArgs({ op: 'resume', claimKey: 'queue:x', ...filter }), JSON.stringify(filter)).toBeNull();
+    }
+  });
+
+  it('refuses malformed filter values before any store read', () => {
+    const bad: Record<string, unknown>[] = [
+      { status: 'held' }, { status: 'LIVE' }, { status: 1 },
+      { job: 'has space' }, { job: '' }, { job: 7 },
+      { key: 'bogus' }, { key: 'repo:' }, { key: 3 },
+      { repo: 'no-slash' }, { repo: 'a/b/c' }, { repo: 9 },
+      { owner: 'has space' }, { owner: '' }, { excludeOwner: '' },
+      { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 5 },
+      { since: 'soon' }, { since: 3600 }, { since: null }, { before: 'later' }, { before: true },
+    ];
+    for (const args of bad) {
+      expect(parseAgentBusTrailArgs({ op: 'list', ...args }), JSON.stringify(args)).toBeNull();
+    }
   });
 });

@@ -705,6 +705,7 @@
     "src/core/agents/slack-send-receipts.ts",
     "src/core/agents/slack-status.ts",
     "src/core/agents/slack-transport.ts",
+    "src/core/agents/trail-claims-list.ts",
     "src/core/agents/work-visibility.ts",
     "src/core/amplify/index.ts",
     "src/core/amplify/snapshot.ts",
