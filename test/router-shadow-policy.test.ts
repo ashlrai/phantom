@@ -8,6 +8,7 @@ import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { RouterOutcome } from '../src/core/router/outcomes.js';
 import {
   buildShadowPolicyReport, evaluateShadowPolicy, recordShadowPolicyDecision, shadowRequestWorkClass,
+  tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
 } from '../src/core/router/shadow-policy.js';
 import { decideRoute } from '../src/core/routing/decision.js';
@@ -144,6 +145,103 @@ describe('evaluateShadowPolicy', () => {
       expect.objectContaining({ lane: 'alpha', resolved: 3, failures: 2 }),
       expect.objectContaining({ lane: 'beta', resolved: 3, failures: 0 }),
     ]);
+  });
+});
+
+describe('evaluateShadowPolicy tune-weights', () => {
+  // mkRequest derives work_class 'standard' (tier_hint 'work'); the weights
+  // table keys are tuneWeightEvidenceKey(work_class, lane) like the journal reader emits.
+  const weights = (entries: [string, string, number][]): Map<string, number> =>
+    new Map(entries.map(([wc, lane, w]) => [tuneWeightEvidenceKey(wc, lane), w]));
+
+  it('picks the highest recorded weight multiplier and disagrees when it is not the live lane', () => {
+    const req = mkRequest();
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [], {
+      policy: TUNE_WEIGHTS_SHADOW_POLICY, nowMs: 1_700_000_000_000,
+      weights: weights([['standard', 'alpha', 0.9], ['standard', 'beta', 1.1]]),
+    });
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'tune-weights', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['tune_weight_preference', 'no_escalation'],
+    });
+    // lane_stats still carries the outcome fold's per-lane stats, unchanged.
+    expect(shadow.lane_stats.map(s => s.lane)).toEqual(['alpha', 'beta']);
+  });
+
+  it('keeps the live lane when it holds the top weight, ties included', () => {
+    const req = mkRequest();
+    // Live alpha strictly tops.
+    const strict = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [], {
+      policy: TUNE_WEIGHTS_SHADOW_POLICY,
+      weights: weights([['standard', 'alpha', 1.1], ['standard', 'beta', 0.9]]),
+    });
+    expect(strict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_weight_best'],
+    });
+    // Equal recorded weights tie at the top: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [], {
+      policy: TUNE_WEIGHTS_SHADOW_POLICY,
+      weights: weights([['standard', 'alpha', 1.05], ['standard', 'beta', 1.05]]),
+    });
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_weight_tie'],
+    });
+  });
+
+  it('scores unproposed lanes at the 1.0 pool-rate prior, never auto-preferring or auto-penalizing', () => {
+    const req = mkRequest();
+    // beta carries a below-pool proposal (0.8); unproposed alpha scores the
+    // neutral 1.0 prior and wins — the proposal is evidence beta underperforms.
+    const below = evaluateShadowPolicy(req, mkSources(), { lane: 'beta' }, [], {
+      policy: TUNE_WEIGHTS_SHADOW_POLICY,
+      weights: weights([['standard', 'beta', 0.8]]),
+    });
+    expect(below).toMatchObject({ shadow_lane: 'alpha', disagreed: true, support_status: 'supported' });
+    // alpha's above-pool proposal (1.2) beats unproposed beta's 1.0 prior.
+    const above = evaluateShadowPolicy(req, mkSources(), { lane: 'beta' }, [], {
+      policy: TUNE_WEIGHTS_SHADOW_POLICY,
+      weights: weights([['standard', 'alpha', 1.2]]),
+    });
+    expect(above).toMatchObject({ shadow_lane: 'alpha', disagreed: true, support_status: 'supported' });
+  });
+
+  it('reports insufficient_support when no eligible lane carries a proposal for the request work class', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Proposals exist but only for a different work class — the request's
+    // 'standard' cohort has no weight evidence.
+    const otherClass = evaluateShadowPolicy(req, mkSources(), live, [], {
+      policy: TUNE_WEIGHTS_SHADOW_POLICY,
+      weights: weights([['bulk', 'alpha', 1.2], ['bulk', 'beta', 1.2]]),
+    });
+    expect(otherClass).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_weight_evidence'],
+    });
+    // No weights opt at all — same honest absence, never a guessed pick.
+    const none = evaluateShadowPolicy(req, mkSources(), live, [], { policy: TUNE_WEIGHTS_SHADOW_POLICY });
+    expect(none).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_weight_evidence'],
+    });
+    // An empty table is the same absence.
+    const empty = evaluateShadowPolicy(req, mkSources(), live, [], {
+      policy: TUNE_WEIGHTS_SHADOW_POLICY, weights: new Map(),
+    });
+    expect(empty.support_status).toBe('insufficient_support');
+  });
+
+  it('still honors the shared no_candidates gate before consulting weights', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [], {
+      policy: TUNE_WEIGHTS_SHADOW_POLICY,
+      weights: weights([['standard', 'alpha', 1.2]]),
+    });
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });
 });
 

@@ -4562,7 +4562,7 @@ than marking merges reverted or withholding on corrupt evidence, and
 
 ## Shadow policy comparison
 
-`phm route shadow eval --input <file|-> [--policy class-failure-avoidance] [--root <directory>] [--record] --json`
+`phm route shadow eval --input <file|-> [--policy <name>] [--root <directory>] [--record] --json`
 evaluates a candidate adaptation policy next to the live `decideRoute` decision
 on the same request and eligible candidates. The live decision is unchanged;
 `--record` appends an advisory `route.shadow.v1` record (`dispatched: false`)
@@ -4604,3 +4604,25 @@ than guessed when the evidence reads fail. The recorded live lane is passed
 through as `live_lane`, so `live` in each record is what production
 actually chose while candidate ranking and outcome support reflect
 evaluation-time evidence.
+
+A second registered policy, `tune-weights`, replays the recorded
+`router.weights.v1` proposals (`phm router tune --apply` →
+`metrics/router-weights.jsonl`) against the same request stream: each
+eligible lane scores its newest recorded weight multiplier for the
+request's `(work_class, lane)` — `1.0`, the pool-rate prior, when no
+proposal exists — and the policy picks the highest scorer, keeping the
+live lane on ties so a disagreement means a recorded proposal strictly
+outranked live's own weight evidence. `supported` requires at least one
+eligible lane carrying a recorded proposal for the request's work class;
+anything less records `insufficient_support` (`no_weight_evidence`),
+never a guessed pick. The sync evaluates it beside
+`class-failure-avoidance` whenever the weights journal retains a
+class-scoped proposal — the journal's first consumer — and
+`phm route shadow eval --policy tune-weights` runs the same comparison
+by hand. Every consumer that documents one policy scopes to it:
+`phm route shadow report --policy <name>` filters, `phm route explain`'s
+`shadow_comparison` and the router-tune cohort `shadow` block read only
+`class-failure-avoidance` records, and the shadow-route and
+shadow-starvation backlog feeds watch that policy's promotion channel —
+other policies' records accrue for the per-policy report rather than
+mixing into evidence that names a different policy.

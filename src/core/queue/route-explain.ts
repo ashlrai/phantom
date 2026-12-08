@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { defaultRunsDir } from '../fleet/landed-closes-read.js';
 import { decidePairing, type PairingLane } from '../routing/pairing.js';
 import { readTypedDecisions } from '../router/typed-decisions.js';
-import { buildShadowPolicyReport } from '../router/shadow-policy.js';
+import { buildShadowPolicyReport, DEFAULT_SHADOW_POLICY } from '../router/shadow-policy.js';
 import { validResetCalendarPool } from '../routing/reset-pressure.js';
 import { loadRouteSources } from '../routing/decision-candidates.js';
 import { withRunwayYield } from './route-yield.js';
@@ -78,7 +78,11 @@ export async function explainRoutes(root = defaultRunsDir(), now = Date.now() / 
   let decision: Awaited<ReturnType<typeof decideRoute>> | null = null;
   const posture = await postureEvidence(root);
   const typed_decisions = await readTypedDecisions({ runsDir: root });
-  const shadowRead = await buildShadowPolicyReport({ runsDir: root });
+  // shadow_comparison is the class-failure-avoidance policy's report —
+  // the comparison explain has always surfaced; other registered
+  // policies' records would otherwise blend into its agreed/disagreed
+  // tallies. `phm route shadow report --policy <name>` is the per-policy view.
+  const shadowRead = await buildShadowPolicyReport({ runsDir: root, policy: DEFAULT_SHADOW_POLICY });
   const shadow_comparison = shadowRead.state === 'read' ? shadowRead : null;
   const sources = await withRunwayYield(root, await loadRouteSources(root), now * 1000);
   const request = routeRequestSchema.safeParse(sources.request);

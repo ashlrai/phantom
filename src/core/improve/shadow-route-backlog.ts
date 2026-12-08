@@ -82,6 +82,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { routeIdSchema, routeWorkClassSchema } from '../routing/decision-schema.js';
 import { readLedgerTail, readRouterOutcomes } from '../router/outcomes.js';
 import {
+  DEFAULT_SHADOW_POLICY,
   isShadowPolicyName,
   type ShadowWorkClass,
   SHADOW_POLICY_LEDGER_LIMIT,
@@ -190,7 +191,10 @@ const isLane = (value: unknown): value is string => typeof value === 'string' &&
 
 /**
  * Pure: fold one journal tail into per-(repo, task_class, work_class) supported-
- * divergence cells. Rows outside the window, malformed JSON, wrong
+ * divergence cells for the class-failure-avoidance policy — the feed's
+ * documented scope; other registered policies' valid rows are skipped
+ * uncountered rather than mixed into these cells. Rows outside the
+ * window, malformed JSON, wrong
  * schema/advisory/dispatched envelope, unknown policy names, bad
  * routeId shapes, unsupported support_status values and unparseable
  * `at` stamps are skipped; disagreement is recomputed as
@@ -242,6 +246,12 @@ export function foldShadowJournal(text: string, nowMs: number, windowMs: number)
       continue;
     }
     if (atMs < since || atMs > until) continue;
+    // This feed watches the class-failure-avoidance promotion channel —
+    // the policy whose disagreement the item text and investigation
+    // guidance describe. Other registered policies' records (tune-weights
+    // and kin) accrue evidence for the per-policy shadow report, never
+    // these cells: mixing them would blame one policy's pick on another.
+    if (policy !== DEFAULT_SHADOW_POLICY) continue;
     fold.records += 1;
     // Only a supported record with both lanes resolved can diverge —
     // insufficient_support echoes the live pick and no_candidates has

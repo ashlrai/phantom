@@ -7,11 +7,13 @@ import type { RouterOutcome } from '../src/core/router/outcomes.js';
 import {
   buildShadowRouteRequestRow, parseShadowRouteRequestRow, recordShadowRouteRequest,
   SHADOW_REQUEST_SCHEMA, SHADOW_REQUESTS_LEDGER_RELATIVE,
+  tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY,
 } from '../src/core/router/shadow-policy.js';
 import {
   syncRouteShadowEvaluations, SHADOW_EVAL_STATE_RELATIVE, SHADOW_EVAL_STATE_SCHEMA,
   type ShadowEvalSyncDeps,
 } from '../src/core/router/shadow-request-sync.js';
+import type { TuneWeightTableRead } from '../src/core/router/tune-weight-ledger.js';
 import type { RouteSources } from '../src/core/routing/decision-candidates.js';
 import type { RouteRequest } from '../src/core/routing/decision-schema.js';
 
@@ -70,6 +72,12 @@ const deps = (over: Partial<ShadowEvalSyncDeps> = {}): ShadowEvalSyncDeps => ({
   ],
   quality: async () => [],
   ...over,
+});
+
+/** A readTuneWeightTable-shaped read; mkRequest derives work_class 'standard'. */
+const weightRead = (weights: Map<string, number>): TuneWeightTableRead => ({
+  state: 'read', path: join(runs, 'metrics', 'router-weights.jsonl'),
+  weights, proposals: weights.size, malformed: 0, truncated: false,
 });
 
 describe('request row capture contract', () => {
@@ -172,6 +180,84 @@ describe('syncRouteShadowEvaluations', () => {
     // The failed row still advanced the watermark — poison cannot stall.
     const state = JSON.parse(readFileSync(join(runs, SHADOW_EVAL_STATE_RELATIVE), 'utf8'));
     expect(state.offset).toBeGreaterThan(0);
+  });
+
+  it('evaluates tune-weights beside class-failure-avoidance when the weights journal has class-scoped proposals', async () => {
+    await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-TW-1' }), { lane: 'alpha' }, 1));
+    const table = new Map([[tuneWeightEvidenceKey('standard', 'beta'), 1.2]]);
+    const result = await syncRouteShadowEvaluations({
+      runsDir: runs,
+      deps: deps({ weights: async () => weightRead(table) }),
+    });
+    // One request row, two policy records.
+    expect(result).toMatchObject({ evaluated: 2, failed: 0, deferred_rows: 0 });
+    const rows = shadowRows().map(l => JSON.parse(l));
+    expect(rows).toHaveLength(2);
+    const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
+    expect(byPolicy['class-failure-avoidance']).toMatchObject({ live_lane: 'alpha', shadow_lane: 'beta', disagreed: true });
+    // tune-weights: beta's recorded 1.2 beats unproposed alpha's 1.0 prior.
+    expect(byPolicy[TUNE_WEIGHTS_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['tune_weight_preference', 'no_escalation'],
+    });
+  });
+
+  it('records only class-failure-avoidance when the weights read is missing, empty, unreadable-state or throwing', async () => {
+    await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-TW-2' }), { lane: 'alpha' }, 1));
+    // Empty class-scoped table: no usable proposals -> tune-weights stays out.
+    const empty = await syncRouteShadowEvaluations({
+      runsDir: runs,
+      deps: deps({ weights: async () => weightRead(new Map()) }),
+    });
+    expect(empty.evaluated).toBe(1);
+    expect(shadowRows().map(l => JSON.parse(l).policy)).toEqual(['class-failure-avoidance']);
+    // The watermark stays — only the output ledger resets between cases.
+    rmSync(join(runs, 'metrics/route.shadow.jsonl'));
+
+    // A throwing weights read must never defer the shared evaluation.
+    await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-TW-3' }), { lane: 'alpha' }, 2));
+    const threw = await syncRouteShadowEvaluations({
+      runsDir: runs,
+      deps: deps({ weights: async () => { throw new Error('weights down'); } }),
+    });
+    expect(threw).toMatchObject({ state: 'read', evaluated: 1 });
+    expect(shadowRows().map(l => JSON.parse(l).policy)).toEqual(['class-failure-avoidance']);
+    rmSync(join(runs, 'metrics/route.shadow.jsonl'));
+
+    // A non-read state (missing journal) is the same absence.
+    await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-TW-4' }), { lane: 'alpha' }, 3));
+    const missing = await syncRouteShadowEvaluations({
+      runsDir: runs,
+      deps: deps({
+        weights: async () => ({ state: 'missing', path: 'x', weights: new Map(), proposals: 0, malformed: 0, truncated: false }),
+      }),
+    });
+    expect(missing.evaluated).toBe(1);
+    expect(shadowRows().map(l => JSON.parse(l).policy)).toEqual(['class-failure-avoidance']);
+  });
+
+  it('admits a request row only when every policy record fits the per-run cap', async () => {
+    await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-CAP-A' }), { lane: 'alpha' }, 1));
+    await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-CAP-B' }), { lane: 'alpha' }, 2));
+    const table = new Map([[tuneWeightEvidenceKey('standard', 'beta'), 1.2]]);
+    // maxEvals 1 under two policies: the row cap floors at the policy
+    // count so the journal cannot stall — one row's two records land,
+    // the second row defers whole rather than half-evaluating.
+    const first = await syncRouteShadowEvaluations({
+      runsDir: runs, maxEvals: 1,
+      deps: deps({ weights: async () => weightRead(table) }),
+    });
+    expect(first).toMatchObject({ evaluated: 2, deferred_rows: 1 });
+    expect(shadowRows()).toHaveLength(2);
+    expect(shadowRows().map(l => JSON.parse(l).job)).toEqual(['RQ-CAP-A', 'RQ-CAP-A']);
+
+    const second = await syncRouteShadowEvaluations({
+      runsDir: runs, maxEvals: 1,
+      deps: deps({ weights: async () => weightRead(table) }),
+    });
+    expect(second).toMatchObject({ evaluated: 2, deferred_rows: 0 });
+    expect(shadowRows()).toHaveLength(4);
+    expect(shadowRows().map(l => JSON.parse(l).job)).toEqual(['RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-B', 'RQ-CAP-B']);
   });
 });
 

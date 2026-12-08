@@ -146,7 +146,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
   mcp: ['list', 'doctor', 'install', 'ecosystem', 'run', 'fleet'],
   run: ['show'],
   bundle: ['export', 'inspect', 'import'],
-  router: ['rank', 'serve', 'models', 'pick', 'config', 'catalog', 'outcomes'],
+  router: ['rank', 'serve', 'models', 'pick', 'config', 'catalog', 'outcomes', 'tune'],
   spec: ['new', 'list', 'show', 'refine'],
   swarm: ['show', 'verify', 'approve', 'rollback', 'pilot', 'pilot-report'],
   verify: ['change', 'done', '--worktree', '--checks', '--contract', '--plan', '--help'],
