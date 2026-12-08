@@ -2655,8 +2655,11 @@ maxShift?, apply?, now?, communitySeats?, controllerQuality?})` returning
 It folds
 `metrics/jobs.jsonl` through the `router.outcome.v1` reader and joins
 `work-market.v1` `route_decision` rows by job for `work_class`/`chosen_lane`
-fallback only; both ledgers read bounded newest-bytes tails, with
-`inputs.outcomes.truncated`/`inputs.work_market.truncated` marking cut
+fallback only, plus `route.shadow.v1` advisory evaluations by job for the
+cohort `shadow` block; all three ledgers read bounded newest-bytes tails,
+with
+`inputs.outcomes.truncated`/`inputs.work_market.truncated`/
+`inputs.route_shadow.truncated` marking cut
 coverage. The report's `inputs.evidence` block carries the outcome fold's
 own health for every side ledger it joined — eval lane-scores, api-spend,
 work-market (the fold's own join read, distinct from the route_decision
@@ -2935,7 +2938,26 @@ points, modeled USD, files and lines never sum or average together —
 advisory context never folded into the weight (`cost_per_merged_usd`
 covers only `cost_usd`-recording lanes; these are the subscription
 lanes' consumption evidence), the block null when no member
-recorded a consumption signal. The
+recorded a consumption signal. Each cohort also reports
+`shadow_known`/`shadow` — the `route.shadow.v1` advisory evaluations
+`metrics/route.shadow.jsonl` records that tune joins by job itself
+(the outcome fold does not read this ledger; `inputs.route_shadow`
+reports the read's own state, valid row count and tail cut): the
+newest recognized record per job under the sibling
+`buildShadowPolicyReport`'s repo guard (an outcome whose recorded
+repo differs from the evaluation's never joins) feeds `supported`
+(members whose evaluation had enough same-class outcome evidence for
+the class-failure-avoidance policy to form a pick), `disagreed`
+(members whose recorded pick differed from the live lane — the
+count reads "the fleet's own failure-avoidance replay would have
+rerouted this work" beside the cohort's merge-rate inputs), `lanes`
+(top-eight `shadow_lane` pick tallies) and `statuses` (top-eight
+`support_status` tallies keeping `insufficient_support` and
+`no_candidates` coverage apart from real picks) — advisory context
+never folded into the weight, the journal observational by contract
+(`dispatched:false`, the promotion gate requires prospective matched
+evidence), the block null when no member recorded an evaluation.
+The
 report
 also carries the outside-PR community-seat
 tallies an optional `communitySeats` read supplies — an

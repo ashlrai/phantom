@@ -17,12 +17,13 @@ import { tuneRouterWeights } from '../src/core/router/tune.js';
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
-function runsDir(jobs?: string, market?: string): string {
+function runsDir(jobs?: string, market?: string, shadow?: string): string {
   const root = mkdtempSync(join(tmpdir(), 'router-tune-'));
   roots.push(root);
   mkdirSync(join(root, 'metrics'), { recursive: true });
   if (jobs !== undefined) writeFileSync(join(root, 'metrics', 'jobs.jsonl'), jobs);
   if (market !== undefined) writeFileSync(join(root, 'metrics', 'work-market.jsonl'), market);
+  if (shadow !== undefined) writeFileSync(join(root, 'metrics', 'route.shadow.jsonl'), shadow);
   return root;
 }
 
@@ -41,6 +42,19 @@ function decision(jobId: string, workClass: string, chosenLane: string | null): 
     schema: 'work-market.v1', event: 'route_decision', job: jobId,
     chosen_lane: chosenLane, work_class: workClass,
     ts: '2026-11-16T00:00:00Z',
+  });
+}
+
+/** A route.shadow.v1 advisory evaluation in the shape shadow-policy.ts appends. */
+function shadowEval(jobId: string, over: Record<string, unknown> = {}): string {
+  return JSON.stringify({
+    schema: 'route.shadow.v1', advisory: true, dispatched: false,
+    at: '2026-11-16T12:00:00Z', policy: 'class-failure-avoidance',
+    job: jobId, repo: 'phantom', task_class: 'code', work_class: 'standard',
+    tier_hint: 'work', eligible_lanes: ['lane-a', 'lane-b'],
+    live_lane: 'lane-a', shadow_lane: 'lane-a', disagreed: false,
+    support_status: 'supported', reason_codes: ['within_deadband'], lane_stats: [],
+    ...over,
   });
 }
 
@@ -2490,6 +2504,98 @@ describe('phm router tune', () => {
     expect(textCode).toBe(0);
     const text = spy.mock.calls.map((c) => String(c[0])).join('\n');
     expect(text).toContain('controller-quality coverage: fleet-controller.json missing; no lane-quality verdicts joined');
+  });
+
+  it('tallies joined route.shadow.v1 advisory evaluations per cohort without feeding the weight', async () => {
+    // route.shadow.jsonl carries dispatchd's deferred replay of the
+    // class-failure-avoidance policy on the same route request the live
+    // lane answered — the same advisory evidence
+    // buildShadowPolicyReport joins fleet-wide, folded here per
+    // (work_class, lane) cohort. lane-a's members exercise every gate:
+    // supported picks that agreed and disagreed with the live lane,
+    // insufficient_support and no_candidates coverage, a repo mismatch
+    // that never joins, a null-repo outcome that always joins, and a
+    // newest-record-wins re-evaluation; lane-b records none of it.
+    const jobs = [
+      job('a1', 'lane-a', true),
+      job('a2', 'lane-a', true),
+      job('a3', 'lane-a', false),
+      job('a4', 'lane-a', true, { repo: 'phantom' }),
+      job('a5', 'lane-a', true),
+      job('a6', 'lane-a', true, { repo: 'other' }),
+      job('a7', 'lane-a', true),
+      job('b1', 'lane-b', true),
+      job('b2', 'lane-b', false),
+    ].join('\n');
+    const shadow = [
+      // A supported pick that disagreed with the live lane.
+      shadowEval('a1', { live_lane: 'lane-a', shadow_lane: 'lane-b', disagreed: true,
+        reason_codes: ['work_class_failure_avoidance', 'no_escalation'] }),
+      // Two evaluations for a2: the older disagreed, the newer agreed —
+      // the newest record wins.
+      shadowEval('a2', { live_lane: 'lane-a', shadow_lane: 'lane-c', disagreed: true }),
+      shadowEval('a2'),
+      // Insufficient support: the policy formed no pick.
+      shadowEval('a3', { support_status: 'insufficient_support', reason_codes: ['insufficient_support'] }),
+      // a4's outcome recorded repo 'phantom', matching the evaluation.
+      shadowEval('a4', { live_lane: 'lane-a', shadow_lane: 'lane-c', disagreed: true }),
+      // No candidates: live and shadow lanes both null — coverage, no pick.
+      shadowEval('a5', { live_lane: null, shadow_lane: null, support_status: 'no_candidates',
+        reason_codes: ['no_candidates'] }),
+      // a6's outcome recorded repo 'other' while the evaluation names
+      // 'phantom' — the sibling report's repo guard refuses the join.
+      shadowEval('a6', { live_lane: 'lane-a', shadow_lane: 'lane-b', disagreed: true }),
+      // a7 recorded no repo — the null-repo outcome always joins.
+      shadowEval('a7', { live_lane: 'lane-a', shadow_lane: 'lane-b', disagreed: true }),
+      // Rows outside the writer's contract never count toward coverage.
+      JSON.stringify({ schema: 'route.shadow.v1', advisory: true, dispatched: true,
+        job: 'a1', repo: 'phantom', support_status: 'supported', live_lane: 'lane-a', shadow_lane: 'lane-a' }),
+      JSON.stringify({ schema: 'route.shadow.v1', advisory: true, dispatched: false,
+        job: 'a1', repo: 'phantom', support_status: 'bogus', live_lane: 'lane-a', shadow_lane: 'lane-a' }),
+      JSON.stringify({ schema: 'route.shadow.v1', advisory: true, dispatched: false,
+        job: 'bad job!', repo: 'phantom', support_status: 'supported', live_lane: 'lane-a', shadow_lane: 'lane-a' }),
+      '{not json',
+    ].join('\n');
+    const root = runsDir(jobs, undefined, shadow);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    // Eight valid evaluations: the four contract violations and the
+    // malformed line never count, while a6's valid-but-repo-mismatched
+    // row still counts toward the ledger's own coverage.
+    expect(report.inputs.route_shadow).toMatchObject({ state: 'read', shadow_rows: 8, truncated: false });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 7, resolved: 7, merged: 6,
+      // a1, a2, a3, a4, a5, a7 joined; a6's repo mismatch stayed out.
+      shadow_known: 6,
+      shadow: {
+        // a1, a2, a4, a7 recorded support_status 'supported'.
+        supported: 4,
+        // a1, a4, a7's recorded pick differed from the live lane;
+        // a2's newest record agreed.
+        disagreed: 3,
+        lanes: [
+          { lane: 'lane-a', jobs: 2 },
+          { lane: 'lane-b', jobs: 2 },
+          { lane: 'lane-c', jobs: 1 },
+        ],
+        statuses: [
+          { status: 'supported', jobs: 4 },
+          { status: 'insufficient_support', jobs: 1 },
+          { status: 'no_candidates', jobs: 1 },
+        ],
+      },
+    });
+    // No recorded evaluations: honest zero-known, null block.
+    expect(byLane['lane-b']).toMatchObject({ shadow_known: 0, shadow: null });
+    // Advisory only: the weight math never reads the shadow record.
+    expect(byLane['lane-a']!.weight).not.toBeNull();
+  });
+
+  it('reports route_shadow read state honestly when the journal is absent', async () => {
+    const root = runsDir(cohortJobs('a', 'lane-a', 3, 2).join('\n'));
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, now: NOW });
+    expect(report.inputs.route_shadow).toMatchObject({ state: 'missing', shadow_rows: 0, truncated: false });
+    expect(report.cohorts[0]).toMatchObject({ shadow_known: 0, shadow: null });
   });
 
   it('exits 2 on bad flags and relative roots', async () => {
