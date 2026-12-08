@@ -479,6 +479,11 @@ describe('phm node contributor status reads the local registry', () => {
     expect(body).toContain('aider, cursor');
     expect(body).toContain('--caps');
     expect(body).toContain('not signed in');
+    // The clause spells the community-CLI --caps value the way the join
+    // reply's capsHint does, and warns that --caps replaces the whole set —
+    // status cannot union the sign-in lanes it never probed.
+    expect(body).toContain('--caps aider,cursor');
+    expect(body).toContain('replaces the whole set');
   });
 
   it('stays silent on installed CLIs in text mode when none are installed', async () => {

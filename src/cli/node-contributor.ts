@@ -1998,11 +1998,18 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
  *  the machine could offer before the mutating join names it. File presence
  *  only: installed is never signed in, and each CLI still needs its own
  *  login before it can serve, so the clause says so rather than reading the
- *  list as ready lanes. An empty list adds nothing — "no community CLIs
- *  installed" is not worth a clause on every status. */
+ *  list as ready lanes. The clause also spells the community-CLI `--caps`
+ *  value the way the join reply's capsHint does — a --json consumer joins
+ *  installedClis itself, but a text reader gets the paste-ready spelling
+ *  here. Status cannot print the join's full capsHint (it does not run the
+ *  bare join's lane probe, so it cannot union the sign-in lanes), so the
+ *  value names only the community CLIs and warns that `--caps` replaces the
+ *  whole set: dropping a probed lane's name drops its lane. An empty list
+ *  adds nothing — "no community CLIs installed" is not worth a clause on
+ *  every status. */
 function installedClisLine(installedClis: readonly string[] | undefined): string {
   if (installedClis === undefined || installedClis.length === 0) return '';
-  return ` Agent CLIs installed on this machine that \`phm node join --caps\` could advertise: ${installedClis.join(', ')} — installed is not signed in; each CLI still needs its own login.`;
+  return ` Agent CLIs installed on this machine that \`phm node join --caps\` could advertise: ${installedClis.join(', ')} — installed is not signed in; each CLI still needs its own login. To advertise them, re-join with \`--caps ${installedClis.join(',')}\` plus any lanes to keep (\`--caps\` replaces the whole set).`;
 }
 
 /** status's local-model lane clause: the sign-in-free compute path — the
