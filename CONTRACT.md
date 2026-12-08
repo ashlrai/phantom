@@ -2380,7 +2380,16 @@ maxShift?, apply?, now?})` returning `router.tune.report.v1`. It folds
 `work-market.v1` `route_decision` rows by job for `work_class`/`chosen_lane`
 fallback only; both ledgers read bounded newest-bytes tails, with
 `inputs.outcomes.truncated`/`inputs.work_market.truncated` marking cut
-coverage. Outcomes group into `(work_class, lane)` cohorts; a cohort with
+coverage. The report's `inputs.evidence` block carries the outcome fold's
+own health for every side ledger it joined — eval lane-scores, api-spend,
+work-market (the fold's own join read, distinct from the route_decision
+fallback read `inputs.work_market` reports), empty-tags, merge-events,
+red-master, revert-outcomes, the authority evidence index, reward-signals,
+launch-cost, cross-review, review-signals and job-cost-model — the same
+per-source states `router.weight-proposals`, weight-replay and
+`eval dataset` surface, so a cohort tally reading empty is distinguishable
+from a ledger that was missing, unreadable or cut. Outcomes group into
+`(work_class, lane)` cohorts; a cohort with
 fewer than `minSample` resolved outcomes, or a zero/unmeasurable pool merge
 rate, is refused with a status and `weight: null`, never guessed. Merge
 evidence matches the sibling outcome folds: a recorded revert resolves the

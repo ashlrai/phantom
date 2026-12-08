@@ -9,6 +9,7 @@ import {
   readRouterOutcomes,
   type LedgerReadState,
   type RouterOutcome,
+  type RouterOutcomeRead,
 } from './outcomes.js';
 
 // Outcome-driven router weight proposals (ENDSTATE D5 first step). Folds the
@@ -40,7 +41,13 @@ import {
 // observations, the checks-passed boundary verdict, conflicts, retries and
 // recuts — the same post-publish friction tallies router.weight-proposals
 // carries, so a cohort's held-merge rate resting on queue-blocked or
-// check-failed PRs reads the recorded mix beside it.
+// check-failed PRs reads the recorded mix beside it. The report's
+// `inputs.evidence` block carries the outcome fold's own health for every
+// side ledger it joined — the same per-source states the sibling
+// router.weight-proposals, weight-replay and eval-dataset reports surface —
+// so a cohort tally that reads empty can be told apart from a ledger that
+// was missing, unreadable or cut: unknown coverage stays visible, never
+// implied by a zero count.
 
 export const ROUTER_TUNE_REPORT_SCHEMA = 'router.tune.report.v1';
 export const ROUTER_WEIGHTS_SCHEMA = 'router.weights.v1';
@@ -263,6 +270,37 @@ export interface RouterTuneReport {
       route_decision_rows: number;
       /** True when the market ledger exceeded the retained tail: joins cover only the newest bytes. */
       truncated: boolean;
+    };
+    /**
+     * Health of every side ledger the router.outcome.v1 fold joined behind
+     * the cohort tallies — the same per-source states the sibling
+     * router.weight-proposals, weight-replay and eval-dataset reports
+     * surface. Anything but 'read'/'healthy' means that evidence source
+     * joined nothing, so a cohort tally reading 0 marks absent coverage,
+     * never a recorded zero; `truncated` marks a bounded-tail cut, so
+     * joined evidence covers only the newest bytes. inputs.outcomes and
+     * inputs.work_market already report the jobs ledger and tune's own
+     * route_decision fallback read; `market` is the outcome fold's own
+     * work-market join health — a separate read of the same file that fed
+     * the market_* outcome fields behind hinted, overridden and diverged.
+     */
+    evidence: {
+      /** eval.lane-scores.v1 projection health behind passk joins — a whole-file read, so no truncated flag. */
+      eval: RouterOutcomeRead['eval_state'];
+      spend: { state: RouterOutcomeRead['spend_state']; truncated: boolean };
+      market: { state: RouterOutcomeRead['market_state']; truncated: boolean };
+      empty_tags: { state: RouterOutcomeRead['empty_tag_state']; truncated: boolean };
+      merge_events: { state: RouterOutcomeRead['merge_events_state']; truncated: boolean };
+      red_master: { state: RouterOutcomeRead['red_master_state']; truncated: boolean };
+      /** revert-outcomes.jsonl health; 'too-large' means the ledger was refused whole. */
+      revert_ledger: RouterOutcomeRead['revert_ledger_state'];
+      /** Authority ledger verified-evidence index health behind the authority revert join. */
+      authority: RouterOutcomeRead['authority_state'];
+      reward: { state: RouterOutcomeRead['reward_state']; truncated: boolean };
+      launch_cost: { state: RouterOutcomeRead['launch_cost_state']; truncated: boolean };
+      cross_review: { state: RouterOutcomeRead['cross_review_state']; truncated: boolean };
+      review_signal: { state: RouterOutcomeRead['review_signal_state']; truncated: boolean };
+      job_cost: { state: RouterOutcomeRead['job_cost_state']; truncated: boolean };
     };
   };
   /** Outcomes dropped because no lane could be attributed after enrichment. */
@@ -736,6 +774,21 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
         path: market.path,
         route_decision_rows: market.rows,
         truncated: market.truncated,
+      },
+      evidence: {
+        eval: outcomeRead.eval_state,
+        spend: { state: outcomeRead.spend_state, truncated: outcomeRead.spend_truncated },
+        market: { state: outcomeRead.market_state, truncated: outcomeRead.market_truncated },
+        empty_tags: { state: outcomeRead.empty_tag_state, truncated: outcomeRead.empty_tag_truncated },
+        merge_events: { state: outcomeRead.merge_events_state, truncated: outcomeRead.merge_events_truncated },
+        red_master: { state: outcomeRead.red_master_state, truncated: outcomeRead.red_master_truncated },
+        revert_ledger: outcomeRead.revert_ledger_state,
+        authority: outcomeRead.authority_state,
+        reward: { state: outcomeRead.reward_state, truncated: outcomeRead.reward_truncated },
+        launch_cost: { state: outcomeRead.launch_cost_state, truncated: outcomeRead.launch_cost_truncated },
+        cross_review: { state: outcomeRead.cross_review_state, truncated: outcomeRead.cross_review_truncated },
+        review_signal: { state: outcomeRead.review_signal_state, truncated: outcomeRead.review_signal_truncated },
+        job_cost: { state: outcomeRead.job_cost_state, truncated: outcomeRead.job_cost_truncated },
       },
     },
     unattributed_outcomes: unattributed,
