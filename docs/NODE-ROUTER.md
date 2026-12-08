@@ -1025,6 +1025,11 @@ in `reasons` how many rows it skipped. `unassigned_reasons` groups the
 waiting rows by lane *and* reason, so one lane's host-bound, code-writing
 and read-only rows each report the count and plain reason that actually
 applies to them — `jobs` never counts rows a different `why` explains.
+`phm nodes offload`'s `stays` name which "no computer took it" case a
+waiting row hit: serving computers' slots are full, computers advertise
+the lane's cap but none is ready with a free slot, or no other computer
+advertises the cap at all — the last names the `phm node join --caps`
+fix for adding one.
 
 ## Measured capacity and (node, provider, model) routing
 
