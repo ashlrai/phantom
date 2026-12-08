@@ -66,7 +66,12 @@ export async function cmdFleetIdleLanes(
     return 0;
   }
   const stuckAfterArg = parseStuckAfterArg(args);
-  if (stuckAfterArg === 'EXIT2') return 2;
+  if (stuckAfterArg === 'EXIT2') {
+    // Every sibling lane report names the refused shape on stderr; a silent
+    // exit 2 leaves a first-run operator or agent guessing which flag broke.
+    console.error(usage);
+    return 2;
+  }
   const stuckAfterMin = stuckAfterArg ?? DEFAULT_STUCK_AFTER_MIN;
   const json = args.includes('--json');
   const runsDir = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');

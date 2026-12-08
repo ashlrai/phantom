@@ -101,7 +101,7 @@ describe('ashlr_agent_bus_work_statuses registration', () => {
       type: 'object', required: [], additionalProperties: false,
       properties: {
         job: { type: 'string' }, owner: { type: 'string' }, excludeOwner: { type: 'string' },
-        status: { type: 'string' }, repo: { type: 'string' },
+        status: { type: 'string' }, provider: { type: 'string' }, repo: { type: 'string' },
         since: { type: 'string' }, before: { type: 'string' },
         contains: { type: 'string' }, limit: { type: 'integer' },
       },
@@ -116,6 +116,7 @@ describe('ashlr_agent_bus_work_statuses argument gates', () => {
       { owner: 'has space' }, { owner: '' }, { owner: 5 }, { owner: null },
       { excludeOwner: 'has space' }, { excludeOwner: '' }, { excludeOwner: 5 }, { excludeOwner: null },
       { status: 'bogus' }, { status: 'RUNNING' }, { status: 1 }, { status: null },
+      { provider: 'bogus' }, { provider: 'Devin' }, { provider: 5 }, { provider: null },
       { repo: 'not a slug' }, { repo: 'has space/x' }, { repo: 5 }, { repo: null },
       { since: 5 }, { since: 'bogus' }, { since: null }, { since: '' },
       { before: 5 }, { before: 'bogus' }, { before: null }, { before: '' },
@@ -184,6 +185,17 @@ describe('ashlr_agent_bus_work_statuses read', () => {
     expect((await read({ repo: 'AshlrAI/Other' })).statuses.map(row => row.jobId)).toEqual(['RQ-OLD']);
     expect((await read({ repo: 'ashlrai/phantom' })).statuses.map(row => row.jobId))
       .toEqual(['RQ-NEW', 'RQ-MID', 'RQ-DONE']);
+  });
+
+  it('filters by provider under the same PROVIDERS enum the work feed shares', async () => {
+    populatedStatuses();
+    // RQ-OLD is the only claude row; the rest record devin.
+    expect((await read({ provider: 'claude' })).statuses.map(row => row.jobId)).toEqual(['RQ-OLD']);
+    expect((await read({ provider: 'devin' })).statuses.map(row => row.jobId))
+      .toEqual(['RQ-NEW', 'RQ-MID', 'RQ-DONE']);
+    // Provider composes with the other filters like every bus read's args do.
+    expect((await read({ provider: 'devin', status: 'blocked' })).statuses.map(row => row.jobId))
+      .toEqual(['RQ-MID']);
   });
 
   it('resolves owner and excludeOwner through the identity registry', async () => {

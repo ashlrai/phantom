@@ -22,9 +22,12 @@
  *   - merged === false -> 'closed'   (explicit CLOSED/closed evidence)
  *   - merged === null, dispatched, explicit failure evidence
  *     (failure_class, nonzero exit_code, task_outcome 'failed', an empty
- *     finish, a failed node-runner verdict, or a publish-gate refusal —
- *     `denied`/`abort_*` publish_class verdicts where produced work
- *     never became a PR) -> 'failed'
+ *     finish that is not a recorded no-op — `empty_class` 'no_diff',
+ *     `empty_tag` 'already_done'/'no_change_needed' or the standing
+ *     `noop` verdict, the exemptions telemetryFeedOutcome applies on
+ *     this fold — a failed node-runner verdict, or a publish-gate
+ *     refusal — `denied`/`abort_*` publish_class verdicts where
+ *     produced work never became a PR) -> 'failed'
  *   - merged === null, dispatched, no failure evidence -> 'pending'
  *   - merged === null, no dispatch evidence -> 'held' (chosen=null)
  *
@@ -117,12 +120,33 @@ function hasDispatchEvidence(o: RouterOutcome): boolean {
     || o.launch_fail_reason !== null;
 }
 
+/**
+ * The recorded no-op verdicts an empty finish can carry — the same
+ * exemptions telemetryFeedOutcome (src/core/metrics/telemetry-feed.ts)
+ * applies on this fold. dispatchd's classify_empty 'no_diff' is a clean
+ * exit that produced nothing publishable (research, already done — the
+ * producer's own "never a failure" verdict); the fleet's post-hoc
+ * empty_tag 'already_done'/'no_change_needed' triage and the standing
+ * DONE-NOOP `noop` verdict are the fleet's recorded "no publishable
+ * work needed" decisions. An empty finish carrying none of them — an
+ * 'error'/'unknown' class, an unrecorded class, or no no-op tag —
+ * stays failure evidence: the folded outcome cannot re-derive the
+ * finish row's own exit_code/pool_error pairing, so only recorded
+ * verdicts exempt and unknown stays failed, never guessed healthy.
+ */
+function emptyOutcomeIsNoOp(o: RouterOutcome): boolean {
+  return o.noop === true
+    || o.empty_class === 'no_diff'
+    || o.empty_tag === 'already_done'
+    || o.empty_tag === 'no_change_needed';
+}
+
 /** Recorded evidence the dispatched attempt failed to produce mergeable work. */
 function hasFailureEvidence(o: RouterOutcome): boolean {
   return o.failure_class !== null
     || (o.exit_code !== null && o.exit_code !== 0)
     || o.task_outcome === 'failed'
-    || o.empty === true
+    || (o.empty === true && !emptyOutcomeIsNoOp(o))
     || o.node_outcome === 'failed'
     // The publish station's recorded refusal — `denied` or an `abort_*`
     // gate verdict — means produced work never became a PR, so the job

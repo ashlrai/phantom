@@ -2005,6 +2005,26 @@
  *     coverage, truncated tails are stated as lower bounds, and items
  *     self-target each outside PR's own repository since the
  *     PR-size/review-path fix lives where the merges land;
+ *   - the same journal's recurring failed submissions per
+ *     (repository, area): the fleet.outside-pr-outcome.v1 and
+ *     fleet.outside-pr-closed.v1 rows' `areas` field — the
+ *     directory-surface labels the sync's bounded per-PR files read
+ *     derives through pr-areas.ts — folded per (repo, area) cell over
+ *     the submission cohort the community-seat fold defines (in-window
+ *     merges plus non-superseded closures) so outside work that keeps
+ *     failing to land ON ONE SURFACE — or spread across repos and
+ *     agents until no sibling cell reaches its bar — becomes work
+ *     (outsidePrAreaBacklogItems below). Until now the field's only
+ *     reader was the router-weight report's advisory community-seat
+ *     section. A cell emits only at three failed submissions (reverted
+ *     merges plus non-superseded closures) inside the same 30-day
+ *     window; 'unknown' verdicts and unlabeled rows never count,
+ *     superseded closures drop on the same provable-ordering rule the
+ *     closed sibling applies, kept merges quote as the landed
+ *     denominator, the newest scan row's degraded reads are quoted as
+ *     coverage, truncated tails are stated as lower bounds, and items
+ *     self-target the fleet repository the outside PRs landed on since
+ *     the area-scoped fix lives where the submissions landed;
  *   - the work market's repo-share journal's recurring adverse
  *     freshness verdicts: the per-repo `repo_share` rows dispatchd's
  *     market_metric appends to metrics/work-market.jsonl whenever the
@@ -4413,6 +4433,7 @@ import { outsidePrReviewBacklogItems } from './outside-pr-review-backlog.js';
 import { outsidePrHeldBacklogItems } from './outside-pr-held-backlog.js';
 import { outsidePrDiffBacklogItems } from './outside-pr-diff-backlog.js';
 import { outsidePrClosedBacklogItems } from './outside-pr-closed-backlog.js';
+import { outsidePrAreaBacklogItems } from './outside-pr-area-backlog.js';
 import { outsidePrScanBacklogItems } from './outside-pr-scan-backlog.js';
 import { repoShareBacklogItems } from './repo-share-backlog.js';
 import { reasoningInsightBacklogItems } from './reasoning-insight-backlog.js';
@@ -7410,6 +7431,26 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // stated as lower bounds, and items self-target the outside PRs' own
   // repository — the fix lives where the PRs were closed.
   await feed('outsidePrClosedBacklogItems', () => outsidePrClosedBacklogItems());
+
+  // Outside-PR area journal: the same
+  // metrics/outside-pr-outcomes.jsonl rows folded per (repo, area)
+  // cell on their journaled `areas` field — the directory-surface
+  // labels the sync's bounded per-PR files read derives through
+  // pr-areas.ts — over the submission cohort the community-seat fold
+  // defines (in-window merges plus non-superseded closures). Every
+  // sibling feed above cuts by repo, agent, verdict or coverage, so a
+  // failure pattern concentrated on one surface — or spread across
+  // repos AND agents until no single cell reaches its bar — never
+  // became work; until now the field's only reader was the
+  // router-weight report's advisory community-seat section. A cell
+  // emits only at the recurring bar of failed submissions (reverted
+  // merges plus non-superseded closures) inside the window ('unknown'
+  // verdicts and unlabeled rows never count), kept merges quote as
+  // the landed denominator, degraded scan coverage is quoted,
+  // truncated tails are stated as lower bounds, and items
+  // self-target the fleet repository the outside PRs landed on — the
+  // area-scoped fix lives where the submissions landed.
+  await feed('outsidePrAreaBacklogItems', () => outsidePrAreaBacklogItems());
 
   // Outside-PR outcome-scan coverage journal: the same
   // metrics/outside-pr-outcomes.jsonl file's fleet.outside-pr-scan.v1

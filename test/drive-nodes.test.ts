@@ -65,6 +65,36 @@ describe('owner-scoped routing preview', () => {
     expect(f.a.plan('acme')).toEqual([{ jobId: 'acme-next', owner: 'acme', nodeId: 'shared' }]);
     expect(f.a.pull(worker)?.job.id).toBe('acme-next');
   });
+
+  it('inlines each job\'s route verdict on the status JobView', () => {
+    const f = fixture();
+    const worker = f.a.join('box', { owners: ['acme'], caps: ['build'], slots: 2 })!;
+    f.a.enqueue('routed-job', { owner: 'acme' });
+    f.a.enqueue('needs-aider', { owner: 'acme', requires: ['aider'] });
+
+    const view = f.a.view(['acme']);
+    const byId = new Map(view.jobs.map(j => [j.id, j]));
+    // A job the plan assigned carries its node inline; one no live node can
+    // take carries nodeId null plus the same fix routes[] reports.
+    expect(byId.get('routed-job')?.route).toEqual({ nodeId: 'box' });
+    expect(byId.get('needs-aider')?.route?.nodeId).toBeNull();
+    expect(byId.get('needs-aider')?.route?.fix).toEqual(expect.stringContaining('aider'));
+    // routes[] stays the authoritative per-owner list the inline field mirrors.
+    expect(view.routes).toEqual([
+      expect.objectContaining({ jobId: 'routed-job', nodeId: 'box' }),
+      expect.objectContaining({ jobId: 'needs-aider', nodeId: null }),
+    ]);
+
+    // A completed job is no longer routable, so the field stays absent rather
+    // than claiming an "unrouted" verdict the plan never produced.
+    const pulled = f.a.pull(worker)!;
+    expect(pulled.job.id).toBe('routed-job');
+    expect(f.a.complete(pulled.claim, 'done')).toBe(true);
+    const after = f.a.view(['acme']);
+    expect(after.jobs.find(j => j.id === 'routed-job')?.route).toBeUndefined();
+    // pull's job payload never carries the status-only route field.
+    expect(pulled.job).not.toHaveProperty('route');
+  });
 });
 
 describe('drive node leases', () => {
@@ -840,6 +870,33 @@ describe('beat open-work count', () => {
     const reply = executeNodeFleet('beat', beatArgs('worker', worker.session), f.a) as Record<string, unknown>;
     expect(reply).not.toHaveProperty('open');
   });
+  it('reports the fenced complement so a keep-alive reads a fenced queue apart from an empty one', () => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'], caps: ['build'], slots: 1 })!;
+    f.a.enqueue('needs-gh', { owner: 'o', requires: ['gh'] });
+    f.a.enqueue('needs-aider', { owner: 'o', requires: ['aider', 'build'] });
+    // No job fits — both wait behind fences this node does not satisfy — so
+    // the beat carries `fenced` and omits `open`: a keep-alive pass names the
+    // caps/auth fence instead of reading an empty queue, in the same shape an
+    // empty pull reports (capsNeeded the sorted union a --caps rejoin could
+    // advertise, never a phm-<version> build marker).
+    const reply = executeNodeFleet('beat', beatArgs('worker', worker.session), f.a) as Record<string, unknown>;
+    expect(reply).toMatchObject({ nodeId: 'worker',
+      fenced: { jobs: 2, caps: 2, auth: 1, declined: 0, capsNeeded: ['aider', 'gh'] } });
+    expect(reply).not.toHaveProperty('open');
+  });
+  it('omits fenced when no scoped work waits behind a fence', () => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'], caps: ['build'], slots: 1 })!;
+    f.a.enqueue('fits', { owner: 'o', requires: ['build'] });
+    f.a.enqueue('other-owner', { owner: 'other', requires: ['aider'] });
+    // 'fits' is open work the beat counts; 'other-owner' sits outside this
+    // node's owner scopes and is never fenced-counted — so no fenced work
+    // exists and the field stays off the reply rather than report a zero.
+    const reply = executeNodeFleet('beat', beatArgs('worker', worker.session), f.a) as Record<string, unknown>;
+    expect(reply).toMatchObject({ nodeId: 'worker', open: 1 });
+    expect(reply).not.toHaveProperty('fenced');
+  });
   it('carries no open count on a pool witness — its jobs claim through the pool worker', () => {
     const f = fixture();
     const worker = f.a.join('worker', { owners: ['o'], slots: 1 })!;
@@ -851,6 +908,7 @@ describe('beat open-work count', () => {
     const reply = executeNodeFleet('beat', beatArgs('worker', worker.session), f.a) as Record<string, unknown>;
     expect(reply).toMatchObject({ nodeId: 'worker' });
     expect(reply).not.toHaveProperty('open');
+    expect(reply).not.toHaveProperty('fenced');
   });
 });
 
@@ -950,6 +1008,16 @@ describe('live-session recovery hints', () => {
     expect(err.code).toBe('node-live');
     expect(err.fix).toContain(`session ${session}`);
     expect(err.fix).toContain(`phm node leave --node laptop --session ${session}`);
+    expect(err.fix).toContain('then rejoin with: phm node join --node laptop --owner acme');
+  });
+  it('join refusal\'s rejoin keeps the live profile the refused join would drop', () => {
+    const f = fixture();
+    executeNodeFleet('join', ['--node', 'laptop', '--owner', 'acme,ops', '--caps', 'build,codex', '--slots', '4'], f.a);
+    const err = failure(() => executeNodeFleet('join', joinArgs('laptop'), f.a));
+    expect(err.code).toBe('node-live');
+    // The refused join asked for owner acme alone; the printed rejoin unions
+    // it with the live record so ops, build, codex and the slot bound survive.
+    expect(err.fix).toContain('then rejoin with: phm node join --node laptop --owner acme,ops --caps build,codex --slots 4');
   });
   it('beat and pull under a replaced session name the live one', () => {
     const f = fixture();
@@ -1730,6 +1798,106 @@ describe('join dropped-profile report', () => {
   });
 });
 
+describe('leave departed-profile report', () => {
+  it('names the advertised profile a leave carries away plus the re-join that restores it', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const now = 1_000_000;
+      // providerLanes keeps the closing bare re-join's sign-in probe hermetic.
+      const deps = { store, now: () => now, phmVersion: () => '9.9.9', probeAuth: () => 'ok' as const,
+        providerLanes: () => [] as string[] };
+      await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme,beta',
+        '--caps', 'build,gh', '--slots', '2', '--json'], deps);
+      const session = String(JSON.parse(lines.at(-1)!)['session']);
+      expect(await cmdNodeFleet('leave', ['--node', 'laptop', '--session', session, '--json'], deps)).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out).toMatchObject({ nodeId: 'laptop', left: true });
+      // leave removes the record, so joinDrops can never fire on the re-join —
+      // the reply names the whole departed profile instead, with the version
+      // cap excluded for the same reason dropped.caps excludes it.
+      expect(out['departed']).toEqual({
+        owners: ['acme', 'beta'], caps: ['build', 'gh'], slots: 2,
+        restore: 'phm node join --node laptop --owner acme,beta --caps build,gh --slots 2 --watch',
+      });
+      // The narrower re-join that follows really has no prior: no dropped report.
+      await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--json'], deps);
+      expect(JSON.parse(lines.at(-1)!)).not.toHaveProperty('dropped');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('prints the departed profile and restore command in text mode', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const now = 1_000_000;
+      const deps = { store, now: () => now, phmVersion: () => '9.9.9', probeAuth: () => 'ok' as const };
+      await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme,beta',
+        '--caps', 'build,gh', '--slots', '2'], deps);
+      // Text join replies are prose, not JSON — read the session from the store.
+      const session = String(store.state.nodes.find(n => n.nodeId === 'laptop')!.session);
+      expect(await cmdNodeFleet('leave', ['--node', 'laptop', '--session', session], deps)).toBe(0);
+      const text = lines.at(-1)!;
+      expect(text).toContain('Node laptop left the registry.');
+      expect(text).toContain('owner scopes acme, beta');
+      expect(text).toContain('caps build, gh');
+      expect(text).toContain('the --slots 2 bound');
+      expect(text).toContain('phm node join --node laptop --owner acme,beta --caps build,gh --slots 2 --watch');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('reports the departed profile when leave removes an expired record', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      let now = 1_000_000;
+      const deps = { store, now: () => now, phmVersion: () => '9.9.9' };
+      await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', 'build', '--json'], deps);
+      const session = String(JSON.parse(lines.at(-1)!)['session']);
+      now += 31_000; // past the 30 s node TTL — the record is expired but still held
+      expect(await cmdNodeFleet('leave', ['--node', 'laptop', '--session', session, '--json'], deps)).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out['left']).toBe(true);
+      expect(out['departed']).toMatchObject({ owners: ['acme'], caps: ['build'] });
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('omits caps the version marker alone filled and stays silent on a refused leave', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const now = 1_000_000;
+      // providerLanes stubs the sign-in probe empty so the bare join's
+      // advertisement is deterministic on any machine — only the version cap.
+      const deps = { store, now: () => now, phmVersion: () => '9.9.9', providerLanes: () => [] as string[] };
+      // A bare join in a sign-in-empty store advertises only the version cap:
+      // departed names owners and the restore but no caps field at all.
+      await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--json'], deps);
+      const session = String(JSON.parse(lines.at(-1)!)['session']);
+      expect(await cmdNodeFleet('leave', ['--node', 'laptop', '--session', session, '--json'], deps)).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out['departed']).toEqual({
+        owners: ['acme'],
+        restore: 'phm node join --node laptop --owner acme --watch',
+      });
+      // A second leave finds no record: refused, so no departed either.
+      expect(await cmdNodeFleet('leave', ['--node', 'laptop', '--session', session, '--json'], deps)).toBe(0);
+      const refused = JSON.parse(lines.at(-1)!);
+      expect(refused['left']).toBe(false);
+      expect(refused).not.toHaveProperty('departed');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('the SSH endpoint leave reply carries no departed profile — a pool rejoin is not phm node join', () => {
+    const f = fixture();
+    const joined = executeNodeFleet('join', ['--node', 'box', '--owner', 'acme,beta',
+      '--caps', 'build,gh', '--slots', '2'], f.a);
+    const out = executeNodeFleet('leave', ['--node', 'box', '--session', String(joined['session'])], f.a);
+    expect(out['left']).toBe(true);
+    expect(out).not.toHaveProperty('departed');
+  });
+});
+
 describe('result: read-only owner-scoped outcome', () => {
   const resultArgs = (jobId: string, owner: string) => ['--job', jobId, '--owner', owner];
   const leaseArgs = (claim: { nodeId: string; session: number; jobId: string; token: number; leaderToken: number }, result?: string) =>
@@ -1774,11 +1942,12 @@ describe('result: read-only owner-scoped outcome', () => {
       .toEqual({ jobId: 'waiting', state: 'running', claimedBy: 'worker', asOf: 1000, enqueuedAt: 1000 });
     // A lapsed claim is fenced: still running, but no live claimant is named.
     // The claim's expiry also makes the job routable again — and with every
-    // node expired too, the read names the join that restores a taker.
+    // node expired too, the read names the rejoin that restores the dead
+    // record's profile as a taker, not a first join that would drop it.
     f.advance(100);
     expect(executeNodeFleet('result', resultArgs('waiting', 'o'), f.a))
       .toEqual({ jobId: 'waiting', state: 'running', asOf: 1100, enqueuedAt: 1000,
-        fix: "No live node belongs to owner 'o'. Run: phm node join --owner o" });
+        fix: "No live node belongs to owner 'o'. On worker, rejoin with: phm node join --node worker --owner o" });
   });
   it('names the routing fix only while the job has no taker', () => {
     const f = fixture();
@@ -2075,15 +2244,16 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).toContain('job j4 running (no live claim)');
       // A lapsed claim reads the same on result: still running, but no live
       // claimant is named — and with the node's session expired too, the read
-      // names the rejoin that restores a taker, --watch included.
+      // names the rejoin that restores the dead record's profile, --watch
+      // included, rather than a first join that would silently narrow it.
       expect(await cmdNodeFleet('result', ['--job', 'j4', '--owner', 'acme'], deps)).toBe(0);
-      expect(last(lines)).toBe("job j4: running (no live claim) — No live node belongs to owner 'acme'. Run: phm node join --owner acme --watch");
+      expect(last(lines)).toBe("job j4: running (no live claim) — No live node belongs to owner 'acme'. On box, rejoin with: phm node join --node box --owner acme --watch");
       // leave names the live session on a refusal, then succeeds.
       const live = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
       expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', session], deps)).toBe(0);
       expect(last(lines)).toBe(`Node box was not left; it is live as session ${live}. Run: phm node leave --node box --session ${live}`);
       expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', live], deps)).toBe(0);
-      expect(last(lines)).toBe('Node box left the registry.');
+      expect(last(lines)).toBe('Node box left the registry. Its advertised profile (owner scopes acme) left with it — re-join with the same advertisement:\n  phm node join --node box --owner acme --watch');
     } finally { vi.restoreAllMocks(); }
   });
   it('complete names the pull that asks for the next job', async () => {
@@ -2126,7 +2296,7 @@ describe('text output names outcomes in plain words', () => {
       expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', '999999'], deps)).toBe(0);
       expect(last(lines)).toBe(`Node box was not left; its session ${session} expired. Run: phm node leave --node box --session ${session}`);
       expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', session], deps)).toBe(0);
-      expect(last(lines)).toBe('Node box left the registry.');
+      expect(last(lines)).toBe('Node box left the registry. Its advertised profile (owner scopes acme) left with it — re-join with the same advertisement:\n  phm node join --node box --owner acme --watch');
     } finally { vi.restoreAllMocks(); }
   });
   it('leave on an id the store never held marks the reply noRecord, text and json', async () => {
@@ -2137,7 +2307,7 @@ describe('text output names outcomes in plain words', () => {
       // so rather than implying a session the store cannot prove.
       const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
       expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', session], deps)).toBe(0);
-      expect(last(lines)).toBe('Node box left the registry.');
+      expect(last(lines)).toBe('Node box left the registry. Its advertised profile (owner scopes acme) left with it — re-join with the same advertisement:\n  phm node join --node box --owner acme --watch');
       for (const id of ['box', 'never-joined']) {
         expect(await cmdNodeFleet('leave', ['--node', id, '--session', '1'], deps)).toBe(0);
         expect(last(lines)).toBe(`Node ${id} was not left; this store holds no record for it (it never joined here, or it left and its record was removed).`);
@@ -2315,9 +2485,26 @@ describe('text output names outcomes in plain words', () => {
       executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
       executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme'], nodes());
       expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session], deps)).toBe(0);
-      expect(last(lines)).toBe('Heartbeat recorded for box (leader); 2 open jobs fit this node — phm node pull.');
+      expect(last(lines)).toBe(`Heartbeat recorded for box (leader); 2 open jobs fit this node — phm node pull --node box --session ${session}.`);
       expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
-      expect(JSON.parse(last(lines))).toMatchObject({ command: 'beat', nodeId: 'box', open: 2 });
+      expect(JSON.parse(last(lines))).toMatchObject({ command: 'beat', nodeId: 'box', session: Number(session), open: 2 });
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('beat names fenced work that fit no fence this node satisfies', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme', '--caps', 'build'], nodes())['session']);
+      // Two in-scope jobs this node cannot run — one needs a cap it never
+      // advertised, one needs gh auth it has not proven — so the keep-alive
+      // line names the fence (and the caps a --caps rejoin could add) instead
+      // of reading as an idle node on an empty queue.
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme', '--requires', 'aider'], nodes());
+      executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme', '--requires', 'gh'], nodes());
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session], deps)).toBe(0);
+      expect(last(lines)).toBe('Heartbeat recorded for box (leader); 2 jobs fenced (caps, auth) — needs aider,gh.');
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
+      expect(JSON.parse(last(lines))).toMatchObject({ command: 'beat', nodeId: 'box',
+        fenced: { jobs: 2, caps: 2, auth: 1, declined: 0, capsNeeded: ['aider', 'gh'] } });
     } finally { vi.restoreAllMocks(); }
   });
   it('beat --json reports the session deadline it just renewed', async () => {
@@ -2353,10 +2540,11 @@ describe('text output names outcomes in plain words', () => {
       // expires — the line names the job and when it routes again.
       expect(last(lines)).toMatch(/^Node box left the registry\. 1 running job\(s\) it held \(j1\) stay fenced until their leases expire \(\d{4}-\d{2}-\d{2}T/);
       expect(last(lines)).toContain('they route again after.');
-      // A leave holding no claims keeps the bare sentence.
+      // A leave holding no claims keeps the fenced sentence bare but still
+      // names the departed profile — the record is gone either way.
       const again = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
       expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', again], deps)).toBe(0);
-      expect(last(lines)).toBe('Node box left the registry.');
+      expect(last(lines)).toBe('Node box left the registry. Its advertised profile (owner scopes acme) left with it — re-join with the same advertisement:\n  phm node join --node box --owner acme --watch');
     } finally { vi.restoreAllMocks(); }
   });
   it('status names why a waiting job has no taker', async () => {
@@ -2688,6 +2876,39 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).toContain('no work lanes');
       expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], deps)).toBe(0);
       expect(last(lines)).not.toContain('no work lanes');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('status reports each node\'s fenced complement beside openJobs', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const nodes = new DriveNodes(store);
+      const deps = { store, phmVersion: () => '9.9.9' };
+      // worker advertises 'build' only: 'fits' is open work, 'needs-gh' is
+      // fenced on the gh cap (and its auth fence), 'needs-aider' on aider and
+      // 'needs-build' on a phm-<version> marker — the same fence kinds an
+      // empty pull breaks down.
+      executeNodeFleet('join', ['--node', 'worker', '--owner', 'acme', '--caps', 'build'], nodes);
+      executeNodeFleet('enqueue', ['--job', 'fits', '--owner', 'acme', '--requires', 'build'], nodes);
+      executeNodeFleet('enqueue', ['--job', 'needs-gh', '--owner', 'acme', '--requires', 'gh'], nodes);
+      executeNodeFleet('enqueue', ['--job', 'needs-aider', '--owner', 'acme', '--requires', 'aider,build'], nodes);
+      executeNodeFleet('enqueue', ['--job', 'needs-build', '--owner', 'acme', '--requires', 'phm-99.0.0'], nodes);
+      expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], deps)).toBe(0);
+      const view = JSON.parse(last(lines)) as { nodes: { nodeId: string; openJobs?: number;
+        fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[] } }[] };
+      const worker = view.nodes.find(n => n.nodeId === 'worker')!;
+      expect(worker.openJobs).toBe(1);
+      // jobs counts fenced jobs; caps/auth count fence kinds (needs-gh carries
+      // both); capsNeeded unions the addable caps and drops the version
+      // marker no --caps list can advertise — the pull fenced rule.
+      expect(worker.fenced).toEqual({ jobs: 3, caps: 3, auth: 1, declined: 0, capsNeeded: ['aider', 'gh'] });
+      // Text mode names the count, the fence kinds and the caps a rejoin adds.
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain('open=1 — fenced=3 (caps, auth) needs aider,gh');
+      // --json stays the bare scoped view: the fenced block rides the node.
+      expect(await cmdNodeFleet('list', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain('fenced=3');
     } finally { vi.restoreAllMocks(); }
   });
   it('status keeps the self-update owner placeholder for a multi-scope view', async () => {

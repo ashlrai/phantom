@@ -61,7 +61,7 @@ const load = async () => {
 
 const busEnvelopes = async () => {
   const { bus } = await load();
-  const page = bus.listBusInboxAfter(0, 100, { root: busRoot });
+  const page = bus.listBusInboxAfter(0, 100, { root: busRoot, now: () => NOW.getTime() });
   return page.status === 'ok' ? page.messages.map((m) => m.envelope) : [];
 };
 
