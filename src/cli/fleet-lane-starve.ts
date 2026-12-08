@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { diskGateReading, readRunsDiskGate, type RunsDiskGate } from '../core/fleet/disk-gate.js';
-import { emptyGateSkips, readReadyRetryBlocks } from '../core/fleet/empty-retry.js';
+import { emptyGateSkips, precheckGateSkips, readReadyRetryBlocks } from '../core/fleet/empty-retry.js';
 import { activeLaunchJobs } from '../core/fleet/active-attempts.js';
 import { readReadyDuplicateRequests } from '../core/fleet/duplicate-request.js';
 import { readReadyRepoPauses } from '../core/fleet/ready-repo-pause.js';
@@ -209,6 +209,11 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
   // each ready row whose job the gate already declined is dead supply, so
   // the market replay names the recorded reason instead of feedable slots.
   const emptySkips = jobsRead?.text == null ? undefined : emptyGateSkips(jobsRead.text);
+  // dispatchd's coded precheck/dupcheck DONE-NOOP declines are a pure fold
+  // over the same jobs tail — the coded skipped_empty/precheck_skip rows
+  // the empty-gate fold deliberately excludes — so a ready row whose job
+  // the gate already declined is dead supply, not lane supply.
+  const precheckSkips = jobsRead?.text == null ? undefined : precheckGateSkips(jobsRead.text);
   // dispatchd's ACTIVE_LAUNCHES membership is a pure fold over the same
   // jobs tail: a ready row naming an in-flight job defers as
   // active-attempt on every lane instead of counting as lane supply.
@@ -247,7 +252,7 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
   try {
     const { lanes, openRows, openFiller, openReal, diskGuardedRows } = findStarvedLanes(status, ready, routerQueue, Date.now(), {
       slots, models, budget, adaptive, hold: operatorHold,
-      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops,
+      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips,
     }, runEntries === null ? null : diskGuardedJobIds(runEntries));
     report = {
       schema: FLEET_LANE_STARVE_SCHEMA,

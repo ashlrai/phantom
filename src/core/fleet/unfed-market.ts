@@ -236,6 +236,16 @@ export interface UnfedMarketInputs {
    * alone on every lane. Absent or null keeps the gate unmodelled and rows
    * count exactly like before. */
   terminalNoops?: ReadonlyMap<string, string> | null;
+  /** dispatchd's coded precheck/dupcheck DONE-NOOP declines — the job ids
+   * whose newest live skip-gate ledger verdict is a coded `skipped_empty`/
+   * `precheck_skip` row (precheckGateSkips). dispatchd drops those rows in
+   * the launch fill's last per-job gate before claim — after the empty
+   * gate and batch formation — so a live verdict makes derivedRowCodes
+   * emit `precheck_skip` on every lane view instead of
+   * `deferred_after_selection`, beside any genuine market rejections, and
+   * the row never counts as feedable or launchable. Absent or null keeps
+   * the gate unmodelled and rows count exactly like before. */
+  precheckSkips?: ReadonlySet<string> | null;
   /** Evaluation instant (epoch ms); adaptive signals older than 300 s are ignored, status.json's last_tick freshness is judged against it, and the weekly-quota pacing gate measures each lane's reset_at window from it. */
   nowMs?: number;
   /** status.json admission.local_mid — codex-local mid-tier jobs holding slots at the tick; absent or null stays unknown. */
@@ -363,6 +373,12 @@ export interface ReadyMarketRow extends ReadyMarketFields {
    * evidence or the job is not terminal — unmodelled and clean read the
    * same. */
   terminalCode?: string | null;
+  /** dispatchd's coded precheck/dupcheck DONE-NOOP decline verdict for
+   * this job — true while its newest live skip-gate ledger row is a coded
+   * `skipped_empty`/`precheck_skip` decline (precheckGateSkips). Null/
+   * absent when the caller supplied no evidence or the job holds no live
+   * decline — unmodelled and clean read the same. */
+  precheckSkip?: boolean | null;
 }
 
 const parseJson = (text: string | null | undefined): unknown => {
@@ -573,6 +589,7 @@ export function readyMarketLine(
   repoPauses?: ReadonlySet<string> | null,
   recoveryWaits?: ReadonlySet<string> | null,
   terminalNoops?: ReadonlyMap<string, string> | null,
+  precheckSkips?: ReadonlySet<string> | null,
 ): ReadyMarketRow | 'invalid' | null {
   if (!line.trim() || line.startsWith('#')) return null;
   const cols = line.split('\t');
@@ -632,6 +649,7 @@ export function readyMarketLine(
     repoPaused: repoPauses?.has(job) === true ? true : null,
     parentActive: recoveryWaits?.has(job) === true ? true : null,
     terminalCode: terminalNoops?.get(job) ?? null,
+    precheckSkip: precheckSkips?.has(job) === true ? true : null,
   };
 }
 
@@ -668,6 +686,10 @@ export function readyMarketLine(
  * `terminalNoops` carries dispatchd's DONE-NOOP candidate verdicts the
  * same way (readReadyTerminalNoops) — the job id -> reason code for rows
  * whose work already landed; absent keeps that gate unmodelled.
+ * `precheckSkips` carries dispatchd's coded precheck/dupcheck DONE-NOOP
+ * declines the same way (precheckGateSkips) — the job ids whose newest
+ * live skip-gate ledger verdict is coded; absent keeps that gate
+ * unmodelled.
  */
 export function parseReadyMarketRows(
   readyTsv: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
@@ -681,11 +703,12 @@ export function parseReadyMarketRows(
   repoPauses?: ReadonlySet<string> | null,
   recoveryWaits?: ReadonlySet<string> | null,
   terminalNoops?: ReadonlyMap<string, string> | null,
+  precheckSkips?: ReadonlySet<string> | null,
 ): { rows: ReadyMarketRow[]; invalid: number } {
   const rows: ReadyMarketRow[] = [];
   let invalid = 0;
   for (const line of readyTsv.split('\n')) {
-    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops);
+    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips);
     if (row === 'invalid') invalid++;
     else if (row !== null) rows.push(row);
   }
@@ -1279,6 +1302,17 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
   // market rejections still report beside it.
   if (row.emptySkip != null) {
     return reasons.length ? [...reasons, row.emptySkip] : [row.emptySkip];
+  }
+  // dispatchd's coded precheck/dupcheck DONE-NOOP declines run after the
+  // empty gate and batch formation — the last per-job gate before claim:
+  // a ready row whose job the coded skipped_empty/precheck_skip ledger
+  // verdict already declined is dead supply on every lane. Like the
+  // empty-gate verdict it keeps genuine market rejections beside it,
+  // supersedes deferred_after_selection and the pacing/worktree verdicts
+  // the row never meaningfully reaches — and it yields to the empty
+  // gate's earlier verdict when both stand.
+  if (row.precheckSkip === true) {
+    return reasons.length ? [...reasons, 'precheck_skip'] : ['precheck_skip'];
   }
   // dispatchd's lane_admission pacing gate runs after the market chooses a
   // lane: routine claims defer while weekly_used_pct is ahead of its reset

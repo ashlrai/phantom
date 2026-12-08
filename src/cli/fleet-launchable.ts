@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { launchableExitCode, planLaunchable, type LaunchableLane, type LaunchablePlan } from '../core/fleet/launchable.js';
-import { emptyGateSkips, readReadyRetryBlocks } from '../core/fleet/empty-retry.js';
+import { emptyGateSkips, precheckGateSkips, readReadyRetryBlocks } from '../core/fleet/empty-retry.js';
 import { activeLaunchJobs } from '../core/fleet/active-attempts.js';
 import { readReadyDuplicateRequests } from '../core/fleet/duplicate-request.js';
 import { readReadyRepoPauses } from '../core/fleet/ready-repo-pause.js';
@@ -137,6 +137,11 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   // a ready row whose job the gate already declined is dead supply, not a
   // launchable slot — the market replay names the recorded reason instead.
   const emptySkips = jobsRead?.text == null ? undefined : emptyGateSkips(jobsRead.text);
+  // dispatchd's coded precheck/dupcheck DONE-NOOP declines are a pure fold
+  // over the same jobs tail — the coded skipped_empty/precheck_skip rows
+  // the empty-gate fold deliberately excludes — so a ready row whose job
+  // the gate already declined is dead supply, not a launchable slot.
+  const precheckSkips = jobsRead?.text == null ? undefined : precheckGateSkips(jobsRead.text);
   // dispatchd's ACTIVE_LAUNCHES membership is a pure fold over the same
   // jobs tail: a ready row naming an in-flight job defers as
   // active-attempt on every lane instead of counting as launchable supply.
@@ -182,7 +187,7 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
     plan = await planLaunchable(
       {
         statusJson: statusText, readyTsv: ready, routerQueue, skippedEmpty: skipped,
-        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops },
+        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips },
       },
       { fillerHold: hold, promptExists: path => exists(path, true), now: Date.now() },
     );

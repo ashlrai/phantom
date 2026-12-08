@@ -780,6 +780,35 @@ unmodelled and rows score exactly like before, while the empty-gate
 verdict fold needs only the ledger itself. `phm fleet lane-starve`,
 `phm fleet launchable` and `phm fleet autopilot` feed the same evidence
 into their market replays.
+The same jobs tail also folds dispatchd's coded precheck/dupcheck
+DONE-NOOP declines — the `skipped_empty` rows carrying a numeric
+`code`/`precheck_code` the launch fill writes when `precheck()` or
+`dupcheck_gate()` refuses a candidate, and the `precheck_skip` rows the
+staged candidate dialect writes for the same verdicts
+(jobs-ledger-dialect's `isPrecheckSkipRow`). dispatchd runs that gate
+after the empty gate and batch formation — the last per-job check
+before claim — and drops the ready line, so a job restock re-mints
+keeps arriving as dead supply the empty-gate fold deliberately excludes.
+The fold keeps the job's newest coded decline until dispatch evidence
+supersedes it: a later `claim`, `batch_claim` or `launch` receipt proves
+the candidate passed the gate (or was batched past it), a `finish`,
+`launch_terminal`, `publish`, `task_outcome` or resolved `outcome`
+proves the attempt ended, and an `applied:false` row on either
+skip-gate spelling vetoes the verdict as the gate's dry run.
+DONE-NOOP `outcome` rows carry `launched:false` — refused, not
+resolved — and never supersede, while a newer reason-flavor
+`skipped_empty` is the empty gate's own verdict and reports through
+that fold instead. Verdicts carry no freshness bound of their own:
+dispatchd re-emits one per candidate evaluation and the bounded tail
+read is the window. A live verdict makes `derivedRowCodes` emit
+`precheck_skip` on every lane view — after the empty gate's earlier
+verdict when both stand, before the pacing and worktree verdicts the
+row never meaningfully reaches — beside any genuine market rejections,
+so it never counts as feedable or launchable. Like the empty-gate fold
+it is a pure jobs-ledger read needing only the ledger itself, and
+`phm fleet lane-starve`, `phm fleet launchable`, `phm fleet autopilot`
+and `phm fleet unfed` feed the same evidence into their market
+replays.
 The derived view also replays dispatchd's ACTIVE_LAUNCHES gate — the
 check the launch fill applies to each candidate before the retired,
 recut, duplicate-request and dead-supply drops and before the market
