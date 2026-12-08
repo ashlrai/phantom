@@ -65,6 +65,36 @@ describe('shadow skill nudges', () => {
     expect(nudgeSkillsFromJobs(repeated, ts)).toEqual([]);
     expect(cards).toHaveLength(1);
   });
+  it('refreshes a shadow candidate\'s source jobs when the pattern recurs', () => {
+    expect(nudgeSkillsFromJobs(repeated, ts)).toHaveLength(1);
+    const grown = [...repeated,
+      job('e', { outcome: 'failed', failureClass: 'types' }),
+      job('f', { failureClass: 'types' })];
+    const refreshed = nudgeSkillsFromJobs(grown, '2026-01-02T00:00:00.000Z');
+    expect(refreshed).toHaveLength(1);
+    expect(refreshed[0]).toMatchObject({ revision: 2,
+      sourceJobIds: ['a', 'b', 'c', 'd', 'e', 'f'], status: 'candidate' });
+    expect(cards.map(card => card.revision)).toEqual([1, 2]);
+    // A pass with no new evidence writes nothing — the refresh is stable.
+    expect(nudgeSkillsFromJobs(grown, '2026-01-03T00:00:00.000Z')).toEqual([]);
+    expect(cards).toHaveLength(2);
+  });
+  it('never rewrites a card the shadow path does not own', () => {
+    const [draft] = draftSkillNudges(repeated, ts);
+    for (const stored of [
+      { ...draft!, status: 'verified' as const },
+      { ...draft!, source: 'manual' as const },
+      { ...draft!, tags: ['other'] },
+      { ...draft!, attestation: 'signed' },
+      { ...draft!, verification: { passed: true } },
+    ]) {
+      cards = [stored];
+      const grown = [...repeated, job('e', { outcome: 'failed', failureClass: 'types' }),
+        job('f', { failureClass: 'types' })];
+      expect(nudgeSkillsFromJobs(grown, '2026-01-02T00:00:00.000Z')).toEqual([]);
+      expect(cards).toHaveLength(1);
+    }
+  });
   it('keeps candidates outside active retrieval', () => {
     nudgeSkillsFromJobs(repeated, ts);
     expect(selectVerifiedSkills(cards, { title: 'typecheck types recovery' })).toMatchObject({

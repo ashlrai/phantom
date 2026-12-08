@@ -120,10 +120,15 @@ neither an attempt nor a retry. Only a dispatch without that marker can
 consume recut readiness as a dispatched recut.
 
 These cards are `candidate`/`imported` shadow records: they persist to the
-same card ledger, are deduplicated by content hash across ticks, and stay out
+same card ledger, are deduplicated by skill id across ticks, and stay out
 of verified selection until a human or a verified pathway promotes them.
-Unresolved outcomes, degraded corpora and unreadable ledgers produce no
-cards — unknown stays unknown.
+Dedup is not freeze: each pass re-derives a draft's `sourceJobIds` from the
+whole retained job history, so when the stored newest revision is still the
+unattested shadow candidate this job wrote and the job set moved, the moved
+set persists as the card's next revision. Cards that were verified,
+deprecated, revoked, attested or otherwise touched outside this shadow path
+are never rewritten. Unresolved outcomes, degraded corpora and unreadable
+ledgers produce no cards — unknown stays unknown.
 
 ## See what was learned
 
@@ -264,7 +269,10 @@ attribution. Plain-text output prints the tallies under each matched skill.
 actually carries while the pipeline is dormant. Shadow skill-nudge drafts
 record up to sixteen `sourceJobIds` — the failed jobs whose recurring
 class (or retry/recut) met the drafting bar plus the latest qualifying
-merge — and this flag folds the same jobs-ledger tail the daemon's
+merge — and the sync keeps that set current: a recurring pattern's moved
+evidence persists as the card's next revision, so the tally always folds
+the newest revision's full cohort rather than the first drafting pass's.
+The flag folds the same jobs-ledger tail the daemon's
 `skill-nudge` job reads (`<runs>/metrics/jobs.jsonl`, bounded to its
 newest bytes, `--runs-dir` overrides the runs dir) through the same
 `skillNudgeJobsFromLedger`, including the termination journals'
