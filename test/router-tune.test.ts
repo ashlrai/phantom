@@ -1333,6 +1333,99 @@ describe('tuneRouterWeights', () => {
     expect(byLane['lane-a']!.status).toBe('proposed');
   });
 
+  it('tallies claim-side lane-move evidence per cohort without feeding the weight', async () => {
+    // The outcome fold joins the dispatch claim's own routing record —
+    // claimed (any claim/batch_claim receipt, on-hint included), the
+    // newest claim's lane_override/lane_hint pair when the launch left
+    // its hinted lane, and the refused preferred lane's recorded
+    // lane_hint_blocked_by codes — the launch-side sibling of the
+    // market_decisions block, the same per-group figures
+    // router.weight-proposals carries. lane-a's members exercise every
+    // gate: recorded overrides with and without a left-lane, a recorded
+    // empty blocked-by list (the market's "nothing blocked it" verdict),
+    // an on-hint claim, a claim cleared by a later on-hint claim, a
+    // pending member and a member with no claim row at all; lane-b's
+    // clean rows record none of it.
+    const claim = (id: string, lane: string, over: Record<string, unknown> = {}): string =>
+      JSON.stringify({ job: id, event: 'claim', lane, ts: '2026-11-17T00:00:00Z', ...over });
+    const verdict = (id: string, lane: string, phase: string): string =>
+      JSON.stringify({ job: id, lane, phase, ts: '2026-11-17T01:00:00Z' });
+    const jobs = [
+      // Two resource_fit overrides off 'codex', each with non-empty
+      // blocking codes — quota_exhausted on both, saturated on a1.
+      claim('a1', 'lane-a', { lane_hint: 'codex', lane_override: 'resource_fit', lane_hint_blocked_by: ['quota_exhausted', 'saturated'] }),
+      verdict('a1', 'lane-a', 'MERGED'),
+      claim('a2', 'lane-a', { lane_hint: 'codex', lane_override: 'resource_fit', lane_hint_blocked_by: ['quota_exhausted'] }),
+      verdict('a2', 'lane-a', 'MERGED'),
+      // A preferred_lane_fallback override off 'devin' whose claim
+      // recorded the explicit empty blocked-by list: the override
+      // tallies, the block does not.
+      claim('a3', 'lane-a', { lane_hint: 'devin', lane_override: 'preferred_lane_fallback', lane_hint_blocked_by: [] }),
+      verdict('a3', 'lane-a', 'CLOSED'),
+      // A batch_session override with no recorded left-lane: joins
+      // lane_overrides but not lane_hints, and a batch_claim row never
+      // carries the blocking list.
+      JSON.stringify({ job: 'a4', event: 'batch_claim', batch: 'RQ-BATCH-t1', lane: 'lane-a', lane_override: 'batch_session', ts: '2026-11-17T00:00:00Z' }),
+      verdict('a4', 'lane-a', 'MERGED'),
+      // An on-hint claim: claimed, no override pair, no block.
+      claim('a5', 'lane-a'),
+      verdict('a5', 'lane-a', 'MERGED'),
+      // No claim row at all: claimed stays false.
+      verdict('a6', 'lane-a', 'MERGED'),
+      // Newest claim stands: the override claim is cleared by the
+      // later on-hint claim, which still claims the job.
+      claim('a7', 'lane-a', { lane_hint: 'codex', lane_override: 'resource_fit', lane_hint_blocked_by: ['held'] }),
+      claim('a7', 'lane-a'),
+      verdict('a7', 'lane-a', 'MERGED'),
+      // Pending work tallies its recorded claim evidence like every
+      // other member outcome.
+      claim('a8', 'lane-a', { lane_hint: 'codex', lane_override: 'resource_fit', lane_hint_blocked_by: ['saturated'] }),
+      verdict('a8', 'lane-a', 'RUNNING'),
+      // lane-b: clean verdicts carrying no claim evidence.
+      verdict('b1', 'lane-b', 'MERGED'),
+      verdict('b2', 'lane-b', 'CLOSED'),
+    ].join('\n');
+    const root = runsDir(jobs);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 8, resolved: 7, merged: 6, pending: 1,
+      // claimed: a1-a5, a7, a8 — every member but a6.
+      claimed_known: 7,
+      // overrides: a1-a4 and a8 (a7's later on-hint claim cleared its
+      // earlier override); a5's on-hint claim records none.
+      lane_overrides_known: 5,
+      lane_override_reasons: [
+        { reason: 'resource_fit', jobs: 3 },
+        { reason: 'batch_session', jobs: 1 },
+        { reason: 'preferred_lane_fallback', jobs: 1 },
+      ],
+      // lane_hints: a1+a2+a8 left 'codex', a3 left 'devin'; a4's
+      // override recorded no left-lane.
+      lane_hints_known: 4,
+      lane_hints: [
+        { lane: 'codex', jobs: 3 },
+        { lane: 'devin', jobs: 1 },
+      ],
+      // lane_blocked: a1, a2 and a8 recorded non-empty lists; a3's
+      // recorded [] is the "nothing blocked it" verdict and a7's was
+      // cleared — neither counts.
+      lane_blocked_known: 3,
+      lane_blocked_reasons: [
+        { reason: 'quota_exhausted', jobs: 2 },
+        { reason: 'saturated', jobs: 2 },
+      ],
+    });
+    // No recorded claim evidence: honest zero-known, null tallies.
+    expect(byLane['lane-b']).toMatchObject({
+      claimed_known: 0, lane_overrides_known: 0, lane_override_reasons: null,
+      lane_hints_known: 0, lane_hints: null,
+      lane_blocked_known: 0, lane_blocked_reasons: null,
+    });
+    // Advisory only: the weight math never reads the claim record.
+    expect(byLane['lane-a']!.weight).not.toBeNull();
+  });
+
   it('reports an all-zero non_held block with null tallies when every outcome held', async () => {
     const root = runsDir(cohortJobs('a', 'lane-a', 6, 6).join('\n'));
     const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW });
