@@ -661,6 +661,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_agent_bus_seat_message",
+      "safety": "append",
+    },
+    {
       "name": "ashlr_agent_bus_thread",
       "safety": "read",
     },
@@ -7104,6 +7108,55 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_seat_handoffs",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "kind": {
+          "description": "<description>",
+          "enum": [
+            "note",
+            "context",
+          ],
+          "type": "string",
+        },
+        "refs": {
+          "description": "<description>",
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "replyTo": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "text": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "to": {
+          "description": "<description>",
+          "type": "string",
+        },
+      },
+      "required": [
+        "from",
+        "to",
+        "text",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_seat_message",
   },
   {
     "inputSchema": {
