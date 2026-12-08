@@ -4830,8 +4830,9 @@ absent `limit` returns the whole filtered list exactly as before.
 `phm agents bus claim list [--key] [--owner] [--exclude-owner] [--origin] [--contains] [--since] [--before] [--job] [--jobs] [--diverged] [--limit]`
 prints it.
 `listBusWorkStatuses(BusWorkStatusesOptions)` (`root?`, `now?`, `job?`,
-`owner?`, `excludeOwner?`, `status?`, `repo?`, `since?`, `before?`,
-`contains?`, `limit?`) is the read-side companion over the coordination
+`owner?`, `excludeOwner?`, `status?`, `provider?`, `repo?`, `since?`,
+`before?`, `contains?`, `limit?`) is the read-side companion over the
+coordination
 `statuses` table — the durable per-job registry every accepted
 `work.status` post writes through `setWorkStatus`, one row per job id
 (`WorkStatusView` `{jobId, owner, provider, repo, claimKeys, status,
@@ -4840,9 +4841,11 @@ a job the feed no longer shows still answers. It returns the rows sorted
 newest `updatedAt` first (job id breaking ties) with `source` of
 `missing` (verified empty), `available` or `unavailable` (statuses
 unknown, not absent), plus `asOf`. A malformed `job`, `owner`,
-`excludeOwner`, `status`, `repo`, `contains`, `since`, `before` or
-`limit` answers `invalid`; a set `job` keeps one exact job id, `status`
-one `WORK_STATUSES` member, `repo` an `owner/name` slug normalized
+`excludeOwner`, `status`, `provider`, `repo`, `contains`, `since`,
+`before` or `limit` answers `invalid`; a set `job` keeps one exact job
+id, `status` one `WORK_STATUSES` member, `provider` one `PROVIDERS`
+member under the same closed enum and exact match `work feed
+--provider` applies, `repo` an `owner/name` slug normalized
 through `busWorkFeedRepoKey` and compared case-insensitively against the
 stored slug, and `since`/`before` bound `updatedAt` as the same
 `[since, before)` window every bus read's time filters share. A set
@@ -4864,7 +4867,8 @@ page), the same honest-truncation pair `claim list --limit` reports;
 `matched`/`omitted` are present only when `limit` was given.
 `BUS_WORK_STATUSES_LIMIT_MAX` exports that bound.
 `phm agents bus work statuses [--job] [--owner] [--exclude-owner]
-[--status] [--repo] [--since] [--before] [--contains] [--limit] [--frame
+[--status] [--provider] [--repo] [--since] [--before] [--contains]
+[--limit] [--frame
 <cli>]` prints it — one line per row (`jobId status=… owner=… provider=…
 repo=… updated=<iso> keys=…`) plus the `statuses=… source=… as-of=…`
 summary — exit 0 ok, 2 invalid, 1 unavailable; `--frame` renders the same

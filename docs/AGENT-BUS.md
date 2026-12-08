@@ -1847,7 +1847,7 @@ invalid clock still answers `unavailable`, never an invented feed.
 
 `phm agents bus work statuses [--job <id>] [--owner <agent>]
 [--exclude-owner <agent>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>]
-[--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
+[--provider <p>] [--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
 [--contains <text>] [--limit <1-512>] [--frame <cli>]` reads the durable
 per-job status registry back — the coordination `statuses` table every
 accepted `work.status` post writes through `setWorkStatus`, one row per
@@ -1858,7 +1858,9 @@ stays answerable after the receipts roll off; the feed's `status=` on a
 job line and this table are the same write, and a job the feed no longer
 shows can still answer here. Rows sort newest `updatedAt` first with the
 job id breaking ties. `--job` keeps one exact job id, `--status` one
-`WORK_STATUSES` member, `--repo` the same `owner/name` slug grammar the
+`WORK_STATUSES` member, `--provider` one `PROVIDERS` member under the
+same closed enum and exact match the feed's `--provider` applies, `--repo`
+the same `owner/name` slug grammar the
 feed's `--repo` applies (case-insensitive against the stored slug), and
 `--owner`/`--exclude-owner` resolve through the identity registry under
 the same label rule `claim list` applies — a ref matching every label of
@@ -1879,8 +1881,8 @@ bound every other bus `--frame` read applies. `source` stays honest —
 unknown, never an invented empty registry. `fleet_work_statuses` (the
 isolated fleet MCP tool) and `ashlr_agent_bus_work_statuses` (the native
 `phm mcp` gateway, read) serve the same `listBusWorkStatuses` projection
-off one shared parser — `job`/`owner`/`excludeOwner`/`status`/`repo`/
-`since`/`before`/`contains`/`limit` the same filters under the same
+off one shared parser — `job`/`owner`/`excludeOwner`/`status`/`provider`/
+`repo`/`since`/`before`/`contains`/`limit` the same filters under the same
 validation — so an MCP-connected agent answers "what status did job X
 last report" on either surface after the feed's retained envelopes roll
 off, without shelling out to `phm`; it accepts no caller root or path and

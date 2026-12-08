@@ -4667,6 +4667,22 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "pattern": "^[\\x21-\\x7e]{1,256}$",
           "type": "string",
         },
+        "provider": {
+          "description": "<description>",
+          "enum": [
+            "grokbot",
+            "openai-dot",
+            "codex-cmp",
+            "codex-personal",
+            "devin",
+            "cursor-cloud",
+            "claude",
+            "glm",
+            "stacksync",
+            "local",
+          ],
+          "type": "string",
+        },
         "repo": {
           "description": "<description>",
           "pattern": "^[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+$",
