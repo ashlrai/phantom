@@ -652,7 +652,11 @@ plus
 the bot-seat handoff work the agent's seats
 still hold — the same planSeatHandoffs read phm bots handoffs serves,
 listing only eligible seats with pending records under any of the agent's
-labels or a literal seat/participant ref — and the fleet forum's pending
+labels or a literal seat/participant ref — plus the journaled handoff
+records whose bus or owner notice never confirmed delivery, the same
+readSeatHandoffNotices ledger the unified inbox's seats source lists
+fleet-wide, narrowed to seats the agent denotes and reporting each owed
+channel with its last recorded receipt status — and the fleet forum's pending
 posts the agent still owes an outcome on — its own open/overdue
 commitments, open proposals, review-requests naming it reviewer that
 no later agent post in the thread has answered, and posts whose body
@@ -685,7 +689,8 @@ peer-announced job id, queue id, outcome, last-confirmed-sent outcome,
 journal reason and receipt instant — capped sections carry matched
 (or open for jobs) as their true
 pending total — where every section reports its own read state and unknown
-stays unknown. --no-seats skips the seat plan read entirely and leaves
+stays unknown. --no-seats skips the seat plan and notice-debt reads
+entirely and leaves
 seats absent — the same shape a read that never ran the section returns —
 for callers that do not need seat-handoff work and want to avoid the
 plan's quota-evidence reads; the forum, peers and peer-dispatch sections
@@ -714,7 +719,8 @@ exposes — the orgOutbox section reporting honest empties — an
 org.membership event carries no job citation the projection exposes —
 the seats section by node-job handoff refs and bus-claim refs
 whose key
-provably overlaps an announced job's declared claim keys, the forum
+provably overlaps an announced job's declared claim keys — pending
+records and notice-debt records alike — the forum
 section by a pending post's jobId/reassignedJobId citation equalling the
 job id (proposals, review-requests and mentions carry no job citation and never
 match), and the peers section by the admitted envelope's body job
@@ -738,8 +744,9 @@ threads/awaiting/blocked match member-message subjects through the
 conversations read, wakes match the resolved referent's summary or
 citing status detail, inbox matches the inbox read's own contains rule,
 the board matches delivery post text and task/thread titles inside
-pendingFor, seats match the held-work ref/branch/pr a handoff
-record carries, forum matches the post's summary, proposal title,
+pendingFor, seats match the held-work ref/branch/pr a pending handoff
+record carries and a notice-debt record's work ref — the only text each
+record kind carries — forum matches the post's summary, proposal title,
 review-request subject or mention body excerpt plus commitment deadline
 text, sessions match the
 checkpoint's lane, model, repo,
@@ -771,14 +778,16 @@ match the journal's latest revision at, coordination bounds each
 ledger record's own at, work-board requests match the envelope's
 recorded receivedAt, forum posts match their createdAt, orgOutbox bounds
 the ledger entry's recorded at, and peer mail
-matches the envelope receipt; seats and peer-dispatch receipts stay
+matches the envelope receipt; seats' pending handoffs and
+peer-dispatch receipts stay
 unfiltered — a pending handoff record's createdAt stamps the plan
 read instant, not the held work's age, and a dispatch receipt's at
 stamps when the work was journaled, not the outcome's unjournaled
 last move, so no per-record recency exists
-to filter on; a pending item older than the
-cutoff is still pending but is not new, channels, sendGate and seats
-stay
+for those records to filter on — while a notice-debt record bounds its
+journaled createdAt on the same window (a record carrying no stamp
+never matches); a pending item older than the
+cutoff is still pending but is not new, channels and sendGate stay
 unfiltered, and
 every count stays the filtered total. --before on work mine keeps only
 pending items whose recorded time is strictly before its own cutoff —
@@ -798,10 +807,13 @@ work-board requests bounding receivedAt on the same window, forum posts
 bounding their createdAt the same way, orgOutbox bounding the ledger
 entry's recorded at the same way, and peer mail bounding the
 envelope receipt the same way; peer-dispatch receipts stay unfiltered
-on the same unjournaled-outcome-move rule --since keeps;
+on the same unjournaled-outcome-move rule --since keeps, and seats'
+pending handoffs likewise keep no per-record recency while notice-debt
+records bound their journaled createdAt strictly below the cutoff on
+the same [since, before) window;
 an item
 stamped exactly at the cutoff never
-matches, channels, sendGate, seats and peer-dispatch receipts stay
+matches, channels, sendGate and peer-dispatch receipts stay
 unfiltered, and every count
 stays the
 filtered total. --priority on work mine keeps only
@@ -922,8 +934,11 @@ work-board requests keep the item whose envelope id equals it, peers
 keep admitted envelopes whose own wire id equals it, peer-dispatch
 receipts keep those whose pw- receipt id equals it, orgOutbox keeps the
 event whose stable org-<storeId>-<revision>-<roleId> envelope id equals
-it, and board,
-channels, sendGate, sessions, coordination, seats and forum carry no
+it, and seats' notice-debt records keep the journaled handoff whose
+handoffId — the journal dedupe id and the bus notice's envelope id when
+posted — equals it (a pending handoff record names no retained envelope
+id and stays whole); board,
+channels, sendGate, sessions, coordination and forum carry no
 per-item
 envelope
 citation the

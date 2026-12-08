@@ -8,7 +8,12 @@
  * literal seat/participant ref — that are eligible and still carry pending
  * (not yet journaled) handoff records list; an ineligible seat's held work
  * is not a handoff candidate and a journaled record is already applied.
- * Seat handoffs are agent work, never owner-blocking, and claims coordinate
+ * Beside the pending plan the section carries the journaled notice debt —
+ * `readSeatHandoffNotices`'s owed set, the same ledger the unified inbox's
+ * seats source lists — narrowed to seats the agent denotes, so "which of
+ * my seats' handoff notices never confirmed" is one digest read instead of
+ * a separate `phm comms inbox --source seats` pass. Seat handoffs are
+ * agent work, never owner-blocking, and claims coordinate
  * scope only — this section reports, it never releases or applies.
  * `forum` — the agent's pending fleet-forum posts — is read by
  * `bus-work-mine-forum.ts` through the same `pendingForumPosts` cut the
@@ -36,8 +41,10 @@ import { readBusWorkMineForum } from './bus-work-mine-forum.js';
 import { readBusWorkMinePeerDispatch } from './bus-work-mine-peer-dispatch.js';
 import { readBusWorkMinePeers } from './bus-work-mine-peers.js';
 import { readBusWorkMineTrail } from './bus-work-mine-trail.js';
-import { planSeatHandoffs, seatHandoffFeedCitation, seatHandoffRecordMatch, type SeatHandoffsPlan, type SeatOptions } from '../bots/seats.js';
-import { readBusWorkMine, type BusWorkMineOptions, type BusWorkMineResult, type BusWorkMineSeat, type BusWorkMineSeats } from './bus-work-mine.js';
+import { planSeatHandoffs, readSeatHandoffNotices, seatHandoffFeedCitation, seatHandoffRecordMatch,
+  type SeatHandoffNoticesRead, type SeatHandoffsPlan, type SeatOptions } from '../bots/seats.js';
+import { readBusWorkMine, type BusWorkMineOptions, type BusWorkMineResult, type BusWorkMineSeat,
+  type BusWorkMineSeatNotice, type BusWorkMineSeatNotices, type BusWorkMineSeats } from './bus-work-mine.js';
 
 /** Seats with pending handoffs a digest shows; `matched` keeps the true total. */
 const WORK_MINE_SEATS_MAX = 20;
@@ -82,12 +89,83 @@ export function busWorkMineSeatsFromPlan(
 }
 
 /**
+ * Shape the seat-handoff notice-debt read into the digest's `notices`
+ * sub-section — the same `readSeatHandoffNotices` ledger the unified
+ * inbox's seats source lists fleet-wide, narrowed to records whose seat
+ * the agent denotes through the same `{seatId, participantId}` predicate
+ * the pending plan applies. `plan` supplies each roster seat's participant
+ * label and projected state for the row's routing fields; a journaled
+ * record whose seat left the roster reports `participantId`/`state` null
+ * — the debt is real but the seat's current routing is unprovable — and
+ * only a literal `seatId` ref can still denote it. `job`/`contains`
+ * apply the same `seatHandoffRecordMatch` verdict pending records take —
+ * a notice record carries no branch/pr, so contains reads its work ref
+ * alone — `since`/`before` bound the journaled `createdAt` on the shared
+ * `[since, before)` window (a record carrying no stamp never matches),
+ * and `id` keeps the record whose `handoffId` — the journal dedupe id and
+ * the bus notice's envelope id when posted — equals it exactly. Every
+ * other filter leaves the section whole: a notice record carries no wire
+ * band, room, topic, sender pair, thread label or envelope body citation
+ * the digest can prove. Rows order newest journaled stamp first, unstamped
+ * records last in journal order; `matched` recounts after the filters and
+ * `skipped` passes the read's verified damaged-record count through, so a
+ * partial journal degrades the section rather than under-reporting the
+ * debt.
+ */
+export function busWorkMineSeatNoticesFromRead(
+  read: SeatHandoffNoticesRead,
+  plan: SeatHandoffsPlan | undefined,
+  denotes: (seat: { seatId: string; participantId: string }) => boolean,
+  filters: { job?: string; contains?: string; sinceMs?: number; beforeMs?: number; id?: string } = {},
+  blockedJobIds?: (claimKey: string) => readonly string[],
+): BusWorkMineSeatNotices {
+  if (read.status === 'unavailable') return { status: 'unavailable' };
+  if (read.status === 'missing') {
+    return { status: 'ok', source: 'missing', matched: 0, notices: [], truncated: false, skipped: 0 };
+  }
+  const needle = filters.contains?.toLowerCase().replace(/\s+/g, ' ').trim();
+  const roster = new Map((plan?.seats ?? []).map(entry => [entry.seatId, entry]));
+  const matched: { index: number; notice: BusWorkMineSeatNotice }[] = [];
+  read.owed.forEach((record, index) => {
+    const entry = roster.get(record.seatId);
+    if (!denotes({ seatId: record.seatId, participantId: entry?.participantId ?? '' })) return;
+    if (!seatHandoffRecordMatch(record, filters.job, needle, blockedJobIds)) return;
+    if (filters.id !== undefined && record.handoffId !== filters.id) return;
+    const ms = record.createdAt === null ? null : Date.parse(record.createdAt);
+    if (filters.sinceMs !== undefined && (ms === null || ms < filters.sinceMs)) return;
+    if (filters.beforeMs !== undefined && (ms === null || ms >= filters.beforeMs)) return;
+    matched.push({ index, notice: {
+      handoffId: record.handoffId, seatId: record.seatId,
+      participantId: entry?.participantId ?? null, state: entry?.state ?? null,
+      work: { kind: record.work.kind, ref: record.work.ref }, owed: record.owed,
+      ...(record.bus === undefined ? {} : { bus: record.bus }),
+      ...(record.owner === undefined ? {} : { owner: record.owner }),
+      createdAt: record.createdAt,
+    } });
+  });
+  matched.sort((a, b) => {
+    const am = a.notice.createdAt === null ? null : Date.parse(a.notice.createdAt);
+    const bm = b.notice.createdAt === null ? null : Date.parse(b.notice.createdAt);
+    if (am === null && bm === null) return a.index - b.index;
+    if (am === null) return 1;
+    if (bm === null) return -1;
+    return bm - am || a.index - b.index;
+  });
+  const notices = matched.slice(0, WORK_MINE_SEATS_MAX).map(row => row.notice);
+  return { status: 'ok', source: 'ok', matched: matched.length, notices,
+    truncated: matched.length > notices.length, skipped: read.skipped };
+}
+
+/**
  * The `seats` section alone: resolves the agent's identity labels exactly as
  * the synchronous sections do — the literal ref or any label of the resolved
  * identity, never widened on an unreadable registry — then reads the fleet
  * seat plan under the digest's frozen clock and store roots. A throwing plan
  * read (unreadable roster, coordination table or node store) reports
- * `unavailable`, never an empty plan passed off as fact.
+ * `unavailable`, never an empty plan passed off as fact — but the
+ * notice-debt ledger is independent of the plan, so its proven rows (or its
+ * own read state) still attach, the same degraded-floor rule the unified
+ * inbox's seats source applies: a corrupt roster never hides owed notices.
  */
 export async function readBusWorkMineSeats(agent: string, options: BusWorkMineOptions = {}): Promise<BusWorkMineSeats> {
   const nowMs = (options.now ?? Date.now)();
@@ -97,14 +175,18 @@ export async function readBusWorkMineSeats(agent: string, options: BusWorkMineOp
     runs: options.seats?.runs ?? options.runsRoot,
     now: options.seats?.now ?? (() => nowMs),
   };
-  let plan: SeatHandoffsPlan;
-  try { plan = await planSeatHandoffs(seatOptions); }
-  catch { return { status: 'unavailable', reason: 'seat-handoff-plan-unreadable' }; }
+  let plan: SeatHandoffsPlan | undefined;
+  try { plan = await planSeatHandoffs(seatOptions); } catch { /* the plan side stays unproven */ }
+  let noticesRead: SeatHandoffNoticesRead;
+  try { noticesRead = await readSeatHandoffNotices(seatOptions); }
+  catch { noticesRead = { status: 'unavailable' }; }
 
   const read = readAgentRegistry({ root: options.root });
   const registry = read.status === 'ok' ? read.registry : undefined;
   const identity = registry === undefined ? undefined : resolveAgent(registry, agent);
   const labels = identity === undefined ? [agent] : agentLabels(identity);
+  const denotes = (seat: { seatId: string; participantId: string }) =>
+    seat.seatId === agent || labels.includes(seat.participantId);
   // Under `--job` a `bus-claim` handoff also cites the announced feed jobs
   // its claim key provably blocks — the same overlap verdict `claim list
   // --job` applies: claim-key refs decide on the key text the record
@@ -115,12 +197,20 @@ export async function readBusWorkMineSeats(agent: string, options: BusWorkMineOp
   // fires once, on the first bus-claim ref the filter meets, under the
   // digest's frozen clock, and a feed that cannot complete leaves those
   // citations absent — the same "unproven stays out" rule every other
-  // `--job` section follows.
-  // Without `--job` no citation is needed and no extra store scan runs.
+  // `--job` section follows. Pending records and notice-debt records share
+  // the one citation. Without `--job` no citation is needed and no extra
+  // store scan runs.
   const blockedJobIds = options.job === undefined ? undefined
     : seatHandoffFeedCitation({ root: options.root, now: () => nowMs });
-  return busWorkMineSeatsFromPlan(plan,
-    seat => seat.seatId === agent || labels.includes(seat.participantId), options.job, options.contains, blockedJobIds);
+  const notices = busWorkMineSeatNoticesFromRead(noticesRead, plan, denotes,
+    { job: options.job, contains: options.contains, sinceMs: options.since,
+      beforeMs: options.before, id: options.id }, blockedJobIds);
+  if (plan === undefined) {
+    return { status: 'unavailable', reason: 'seat-handoff-plan-unreadable', notices };
+  }
+  const seats = busWorkMineSeatsFromPlan(plan, denotes, options.job, options.contains, blockedJobIds);
+  if (seats.status !== 'ok') return seats;
+  return { ...seats, notices };
 }
 
 /**

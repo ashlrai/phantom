@@ -573,12 +573,18 @@ Exports:
   with notification receipts on applied seats only. A throwing plan read
   propagates; a partial apply is safely re-run.
 - `seatHandoffContainsMatch(handoff, needle)` is the shared `--contains`
-  verdict for one pending record — the scrubbed, normalized ref+branch+pr
-  haystack `work mine --job/--contains` and the fleet plan filter apply;
-  `needle` arrives already lowercased and whitespace-collapsed.
+  verdict for one seat-handoff record — the scrubbed, normalized
+  ref+branch+pr haystack `work mine --job/--contains`, the fleet plan
+  filter and the notice-debt slice apply; `handoff` is a
+  `SeatHandoffMatchable` (`work` plus optional `branch`/`pr`), which a
+  pending `SeatHandoff` and a journaled `SeatHandoffNoticeOwed` both
+  satisfy — a notice record carries no branch/pr, so its haystack is the
+  work ref alone; `needle` arrives already lowercased and
+  whitespace-collapsed.
 - `seatHandoffRecordMatch(handoff, job, needle, blockedJobIds?)` is the
-  shared per-record `--job`/`--contains` verdict `filterSeatHandoffsPlan`
-  and `work mine`'s seats section both apply — a `node-job` ref matches the
+  shared per-record `--job`/`--contains` verdict `filterSeatHandoffsPlan`,
+  `work mine`'s seats section and its notice-debt slice all apply — a
+  `node-job` ref matches the
   job id by equality, a `bus-claim` ref matches through the caller's
   claim-key citation (absent `blockedJobIds` it cites nothing and never
   matches), and `needle` is the same pre-normalized contains text.
@@ -6383,16 +6389,50 @@ runs, clock, fleet root, quota reader and node store; `fleetRoot`, `runs`
 and `now` default to the digest's `root`, `runsRoot` and frozen clock so
 seat work joins the same coordination table, identity registry and quota
 evidence. A throwing plan read reports `{status:'unavailable',
-reason:'seat-handoff-plan-unreadable'}`, never an empty plan passed off as
-fact; `busWorkMineSeatsFromPlan(plan, denotes, job?, contains?, blockedJobIds?)` is the exported pure
+reason:'seat-handoff-plan-unreadable'}` — with the notice-debt sub-read's
+own state still attached, since that ledger is independent of the plan —
+never an empty plan passed off as fact; `busWorkMineSeatsFromPlan(plan, denotes, job?, contains?, blockedJobIds?)` is the exported pure
 shaping rule — `blockedJobIds` is the caller's claim-key to announced-feed-job
 citation (`busWorkFeedJobIdsBlockedByKey` over an ok `readBusWorkFeed` read,
 built lazily under `--job` only) the `job` filter consults for `bus-claim`
-records. The section takes no `since`/`before`: a pending handoff
+records. The pending plan takes no `since`/`before`: a pending handoff
 record's `createdAt` stamps the plan read instant, not the held work's
 age, so no per-record recency exists to filter on — every listed record
 is current
-evidence and the section stays whole like `channels`. `formatBusWorkMine(result)`
+evidence and the pending list stays whole like `channels`.
+
+The ok-variant also carries an optional `notices` sub-read
+(`BusWorkMineSeatNotices`) — absent only when a caller shaped the section
+from a bare plan without reading the ledger — projecting the same
+`readSeatHandoffNotices` owed set the unified inbox's `seats` source
+lists fleet-wide, narrowed to records whose seat the agent denotes
+through the same `{seatId, participantId}` predicate (a journaled
+record whose seat left the roster reports `participantId`/`state` null
+and only a literal `seatId` ref can still denote it). `{status:'ok',
+source:'ok'|'missing', matched, notices, truncated, skipped}` lists each
+owed `BusWorkMineSeatNotice` — `handoffId` (the journal dedupe id and
+the bus notice's envelope id when posted), `seatId`, roster
+`participantId`/`state`, the held `work`, the `owed` channels, each
+channel's last recorded receipt status and the journaled `createdAt` —
+newest stamp first with unstamped records last in journal order, the
+first 20 shown with `matched` the filtered total, `truncated` definitive
+and `skipped` the read's verified damaged-record count; an absent
+journal reports the verified-empty `source:'missing'` zero shape and an
+ok read with nothing owed reports `source:'ok'` zeros — never an
+invented debt — and `{status:'unavailable'}` means
+the ledger could not be read. `--job`/`--contains` narrow notice records
+through the same `seatHandoffRecordMatch` verdict pending records take
+(a notice record carries no branch/pr, so contains reads its work ref
+alone) under the same lazy `blockedJobIds` citation, `--since`/`--before`
+bound the journaled `createdAt` on the shared `[since, before)` window —
+a real recorded stamp, unlike the pending records' read-instant `createdAt`,
+and a record carrying no stamp never matches — and `--id` keeps the
+record whose `handoffId` equals it; every other filter leaves the debt
+whole. `busWorkMineSeatNoticesFromRead(read, plan, denotes, filters?,
+blockedJobIds?)` is the exported pure shaping rule — `filters` carries
+`job`/`contains`/`sinceMs`/`beforeMs`/`id`, `plan` may be `undefined`
+when the plan read failed (routing fields then report null).
+`formatBusWorkMine(result)`
 renders the shared human lines — titles, the declared dispatch spec and key
 lists scrubbed, single-lined and display-clipped (the same
 `busWorkJobDispatch` tag the feed job line prints); JSON keeps full values.

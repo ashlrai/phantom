@@ -6479,6 +6479,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
         },
+        "key": {
+          "description": "<description>",
+          "type": "string",
+        },
         "kind": {
           "description": "<description>",
           "enum": [

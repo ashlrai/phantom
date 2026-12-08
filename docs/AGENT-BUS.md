@@ -2491,11 +2491,38 @@ config `seatId` (the `--seat` handle
 and its `handoffs` — every live claim key or fenced node job the seat
 still holds as a `bus-claim`/`node-job` record carrying the
 deterministic `handoffId` the apply journal dedupes on plus the claim's
-`branch`/`pr` citations. Seat handoffs are agent work, never
+`branch`/`pr` citations. Beside the pending plan the section carries the
+journaled notice debt — `readSeatHandoffNotices`'s owed set, the same
+ledger the unified inbox's `seats` source lists fleet-wide as
+`seat-notice` items — narrowed to seats the agent denotes through the
+same `{seatId, participantId}` predicate: every `handoffs.jsonl` record
+whose bus or owner notice never reached a confirmed receipt status
+(`posted`/`accepted`/`sent`/`duplicate` on either channel — `failed`,
+`halted`, `refused`, `unavailable`, `unknown`, a non-string receipt or no
+receipt at all all stay owed), capped at the same 20 rows with `matched`
+the filtered total and
+`skipped` the verified damaged-record count. Each notice reports its
+`handoffId` (the journal dedupe id and the bus notice's envelope id when
+posted), `seatId`, the roster's `participantId`/`state` — null when the
+seat left the roster and only a literal `seatId` ref can still denote it —
+the held `work`, the `owed` channels, each channel's last recorded
+receipt status and the journaled `createdAt`. The debt read is
+independent of the plan: a plan failure still attaches the proven rows
+(or the ledger's own `unavailable`), the same degraded-floor rule the
+unified inbox applies, so a corrupt roster never hides owed notices.
+`--job`/`--contains` narrow notice records through the same
+`seatHandoffRecordMatch` verdict pending records take (a notice record
+carries no branch/pr, so contains reads its work ref alone),
+`--since`/`--before` bound the journaled `createdAt` on the shared
+`[since, before)` window — unlike pending records' read-instant stamps a
+journaled `createdAt` is a real recorded time, and a record carrying no
+stamp never matches — and `--id` keeps the record whose `handoffId`
+equals it; every other filter leaves the debt whole. Seat handoffs are agent work, never
 owner-blocking, and the read never releases or applies — the act stays
 `phm bots handoff --seat <id> --apply`. An unreadable seat store,
 coordination table or node store reports `unavailable`, never an empty
-plan passed off as fact. Passing `--no-seats` skips the seat plan read
+plan passed off as fact — with the notice ledger's own read state still
+attached. Passing `--no-seats` skips the seat plan and notice-debt reads
 entirely and leaves `seats` absent — the same shape a read that never ran
 the section returns — for callers that do not need seat-handoff work and
 want to avoid the plan's quota-evidence reads (the custody subprocess a
@@ -3031,7 +3058,8 @@ threads carrying a task whose `itemId` is the job id, with that thread's
 deliveries and rollup riding along; the seats section keeps
 `node-job` handoff records whose ref is the job id plus `bus-claim`
 records whose claim key provably overlaps one of the job's declared
-claim keys — the same overlap verdict `claim list --job` applies:
+claim keys — pending records and notice-debt records alike, the same
+overlap verdict `claim list --job` applies:
 claim-key refs decide on key text alone, while `team:`/`board:` refs
 resolve through the live coordination rows sharing the key so a team
 claim's target scope counts too (a `board:` lease still cites nothing,
@@ -3075,7 +3103,8 @@ the needle — a thread rollup survives on a matching title or a
 surviving member item, per-thread counts measure matching items only,
 and `peers` still reports board membership independent of the text
 filter; seats keep only handoff records whose held-work
-ref/branch/pr carries it, sessions match the checkpoint's
+ref/branch/pr carries it — a notice-debt record's work ref, the only
+text that record kind carries — sessions match the checkpoint's
 lane/model/repo/signal/tier/needs, work-board requests match the
 item's scrubbed state, channel, missing-evidence and blocked-dependency
 text — never the envelope id, routing labels, owner or receipt
@@ -3114,16 +3143,18 @@ while board tasks — which keep no timestamp — never match, sessions
 match the journal's latest revision `at`, coordination bounds each
 ledger record's own `at`, work-board requests bound `receivedAt` on
 the same inclusive `>=` rule, forum posts bound their `createdAt` on
-the same window, peer mail bounds the envelope receipt, and seats
-and peerDispatch receipts stay unfiltered — a pending handoff
+the same window, peer mail bounds the envelope receipt, and seats'
+pending handoffs and peerDispatch receipts stay unfiltered — a pending
+handoff
 record's `createdAt` stamps the
 plan read instant, not the held work's age, and a dispatch receipt's
 `at` stamps when the work was journaled, not the outcome's
 unjournaled last move, so no per-record recency
-exists to filter on. A pending item older than the
+exists for those records to filter on — while a notice-debt record
+bounds its journaled `createdAt` on the same window (a record carrying
+no stamp never matches). A pending item older than the
 cutoff is still pending but is not new; `channels`, `sendGate`,
-`claimDrift`,
-`seats` and `peerDispatch` stay
+`claimDrift` and `peerDispatch` stay
 unfiltered, every count stays the filtered total, the result echoes
 `since` as ISO in JSON and the human header prints it. `--before
 <when>` narrows the whole digest the other way — "what was pending for
@@ -3146,11 +3177,14 @@ record's own `at` the same way, work-board requests bounding
 `receivedAt` on the same exclusive window, forum posts bounding
 their `createdAt` the same way, and peer mail bounding the envelope
 receipt the same way; peerDispatch receipts stay unfiltered on the
-same unjournaled-outcome-move rule `--since` keeps. `wakes` and `inbox` delegate both bounds to their shared reads —
+same unjournaled-outcome-move rule `--since` keeps, and seats'
+pending handoffs likewise keep no per-record recency while notice-debt
+records bound their journaled `createdAt` strictly below the cutoff on
+the same `[since, before)` window. `wakes` and `inbox` delegate both bounds to their shared reads —
 `inbox` matching `receivedAt` and `wakes` the hint's queue time, each the
 same exclusive upper bound every other bus read's `--before` applies —
 so the cutoff reaches them like every other section; `channels`,
-`sendGate`, `claimDrift`, `seats` and `peerDispatch` carry no
+`sendGate`, `claimDrift` and `peerDispatch` carry no
 per-item historical
 timestamp and
 stay unfiltered under
@@ -3382,8 +3416,12 @@ shared `phm bus board pending` digest whole — that read's own
 `--id` envelope filter is not applied to this section — work-board
 requests keep the item whose envelope id equals it, peers keep
 admitted envelopes whose own wire id equals it, peerDispatch keeps
-receipts whose `pw-…` receipt id equals it, and
-`channels`/`sendGate`/`sessions`/`coordination`/`seats`/`forum` carry no
+receipts whose `pw-…` receipt id equals it, seats' notice-debt
+records keep the journaled handoff whose `handoffId` — the journal
+dedupe id and the bus notice's envelope id when posted — equals it
+(a pending handoff record names no retained envelope id and stays
+whole), and
+`channels`/`sendGate`/`sessions`/`coordination`/`forum` carry no
 per-item
 envelope, so all
 stay

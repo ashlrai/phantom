@@ -253,8 +253,11 @@ on the owner thread — suppresses a resend; every other recorded status
 receipt is retried by the next eligible apply, since both sends dedupe on
 the same keys and a retry can never double-post. The unified inbox `seats`
 source lists the still-owed set as `seat-notice` items until a confirmed
-status lands, and `readSeatHandoffNotices` projects the same ledger for
-read-only consumers. Owner notices use the configured owner
+status lands, `readSeatHandoffNotices` projects the same ledger for
+read-only consumers, and `phm agents bus work mine`'s `seats` section
+carries the owed records the agent's own seats denote under its
+`notices` sub-read — the same ledger narrowed per agent, so "which of my
+seats' handoff notices never landed" is one digest read. Owner notices use the configured owner
 thread, honor KILL and comms pause, and are local desktop notices, not proof of
 external-channel delivery. Journal uniqueness does not imply exactly-once
 execution or delivery across independent systems.

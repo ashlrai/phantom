@@ -142,12 +142,13 @@ export interface BusWorkMineOptions {
   seats?: SeatOptions;
   /** When false, `readBusWorkMineWithSeats` leaves `seats` absent — the same
    * shape the synchronous `readBusWorkMine` returns — and skips the seat
-   * plan read entirely: no roster scan, no coordination join and no quota
-   * evidence, so a caller that does not need seat-handoff work avoids the
-   * plan's custody-subprocess quota reads on every digest. Absent or true
-   * keeps the full digest. Consumed only by the async seats read like
-   * `seats`; the synchronous read never reads seats regardless, so the flag
-   * is a no-op there. Seat handoffs stay reachable through `phm bots
+   * plan and notice-debt reads entirely: no roster scan, no coordination
+   * join, no quota evidence and no handoff-ledger scan, so a caller that
+   * does not need seat-handoff work avoids the plan's custody-subprocess
+   * quota reads on every digest. Absent or true keeps the full digest.
+   * Consumed only by the async seats read like `seats`; the synchronous
+   * read never reads seats regardless, so the flag is a no-op there.
+   * Seat handoffs and their notice debt stay reachable through `phm bots
    * handoffs`, `phm comms inbox --source seats` and an unflagged
    * `work mine`. */
   includeSeats?: boolean;
@@ -1432,8 +1433,54 @@ export interface BusWorkMineSeat {
 }
 
 export type BusWorkMineSeats =
-  | { status: 'ok'; matched: number; seats: BusWorkMineSeat[]; truncated: boolean }
-  | { status: 'unavailable'; reason: string };
+  | { status: 'ok'; matched: number; seats: BusWorkMineSeat[]; truncated: boolean;
+      /** The seat-handoff notice debt `readSeatHandoffNotices` projects — journaled
+       * records whose bus or owner notice never confirmed. Absent only when the
+       * caller shaped the section from a bare plan without reading the ledger. */
+      notices?: BusWorkMineSeatNotices }
+  | { status: 'unavailable'; reason: string;
+      /** The notice-debt read is independent of the plan: a plan failure still
+       * attaches the proven debt (or its own read state) so a corrupt roster
+       * never hides owed notices — the same degraded-floor rule the unified
+       * inbox's seats source applies. */
+      notices?: BusWorkMineSeatNotices };
+
+/** One journaled seat handoff whose bus or owner notice never reached a
+ * confirmed receipt — the debt `applySeatHandoff` retries on its next
+ * eligible apply. `handoffId` is both the journal dedupe id and the bus
+ * notice's envelope id when it posted, so `--id` can match it exactly. */
+export interface BusWorkMineSeatNotice {
+  /** Journal dedupe id and the bus notice envelope id when posted. */
+  handoffId: string;
+  /** Seat config id the journaled record belongs to. */
+  seatId: string;
+  /** The bus routing label the seat denotes — null when the seat left the
+   * roster and no participant label is provable. */
+  participantId: string | null;
+  /** Projected lifecycle state of the seat at the plan read instant; null
+   * when the seat is no longer on the roster. */
+  state: SeatState['state'] | null;
+  /** The held work the journaled record cites. */
+  work: { kind: 'node-job' | 'bus-claim'; ref: string };
+  /** Channels still owed a confirmed notice — 'bus', 'owner' or both. */
+  owed: readonly ('bus' | 'owner')[];
+  /** The recorded receipt status per channel; absent when the channel was
+   * never attempted or its receipt is not a clean bounded status string. */
+  bus?: string;
+  owner?: string;
+  /** The journaled record's creation stamp; null when it carried none. */
+  createdAt: string | null;
+}
+
+/** The notice-debt sub-read inside `seats` — the same
+ * `readSeatHandoffNotices` ledger the unified inbox's seats source lists
+ * fleet-wide, narrowed to seats the agent denotes. `skipped` is the
+ * verified damaged-record count; `matched` recounts after the section's
+ * job/contains/time/id filters, so every count stays the filtered total. */
+export type BusWorkMineSeatNotices =
+  | { status: 'ok'; source: 'ok' | 'missing'; matched: number;
+      notices: BusWorkMineSeatNotice[]; truncated: boolean; skipped: number }
+  | { status: 'unavailable' };
 
 /** One fleet-forum post still owed an outcome that denotes the agent — an
  * open/overdue commitment it owns, an open proposal it authored, a
@@ -3346,9 +3393,11 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * or a leased body's job citations, pending work and mail by body
  * citation, threads/wakes/inbox by their own job filters, board work
  * by the job-carrying-thread rule `BusBoard.pendingFor` applies, session
- * checkpoints by journal job id, and forum posts by a commitment payload's
- * `jobId`/`reassignedJobId` citation equalling it (proposals,
- * review-requests and mentions carry no job citation and never match).
+ * checkpoints by journal job id, seat handoffs and their notice debt by
+ * node-job ref equality or bus-claim key citation, and forum posts by a
+ * commitment payload's `jobId`/`reassignedJobId` citation equalling it
+ * (proposals, review-requests and mentions carry no job citation and
+ * never match).
  * `options.contains` applies the text-search rule every `--contains` bus
  * read shares across the same sections: feed jobs and announced jobs match
  * the feed's own job search text, claims match a blocked job's title/detail
@@ -3358,8 +3407,10 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * referent's summary or citing status detail, inbox matches the inbox
  * read's own contains rule, the board matches delivery post text and
  * task/thread titles inside `BusBoard.pendingFor`, seats match the
- * handoff's held-work ref and citations — the only text a seat record
- * carries — work-board items match the classifier's state, channel,
+ * handoff's held-work ref, branch and pr citations — the only text a
+ * pending seat record carries — and a notice-debt record's work ref,
+ * which carries no branch/pr — work-board items match the classifier's
+ * state, channel,
  * missing-evidence and blocked-dependency text, forum posts match their
  * summary, proposal title, review-request subject or mention body excerpt
  * plus commitment
@@ -3375,10 +3426,12 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * board tasks — which keep no timestamp — never match, session
  * checkpoints match the journal's latest revision `at`, work-board
  * requests match the envelope's recorded `receivedAt`, forum posts match
- * their `createdAt`, and seats stay
+ * their `createdAt`, and seats' pending handoffs stay
  * unfiltered — a pending handoff record's `createdAt` stamps the plan
  * read instant, not the held work's age, so no per-record recency exists
- * to filter on; a since-filtered handoff still sees its
+ * to filter on — while a notice-debt record bounds its journaled
+ * `createdAt` on the same window (a record carrying no stamp never
+ * matches); a since-filtered handoff still sees its
  * answer in the shared reply scan, and `channels` and `sendGate` stay
  * unfiltered under all three filters. `options.before` applies the exclusive upper bound
  * every bus read's `--before` shares across the same sections on the same
@@ -3399,8 +3452,11 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * `filter.before` on the hint's queue time — each the same exclusive
  * upper bound every other bus read's `--before` applies, so the cutoff
  * reaches them like every other section; forum bounds each post's
- * `createdAt` on the same window, and `channels`, `sendGate` and `seats`
- * stay unfiltered under every filter as before. `since`/`before`
+ * `createdAt` on the same window, and `channels` and `sendGate` stay
+ * unfiltered under every filter as before — seats' pending handoffs
+ * likewise keep no per-record recency while notice-debt records bound
+ * their journaled `createdAt` strictly below the cutoff on the same
+ * `[since, before)` window. `since`/`before`
  * compose into one `[since, before)` window — the lower bound inclusive,
  * the upper exclusive, an item stamped exactly at either bound excluded
  * from the excluded side — except the wakes section, whose inherited
@@ -4967,6 +5023,22 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
         const refs = seat.handoffs.map(h => `${h.work.kind}:${h.work.ref}`).join(' ');
         lines.push(`  seat=${seat.seatId} participant=${seat.participantId} state=${seat.state} ` +
           `handoffs=${seat.handoffs.length}${refs === '' ? '' : ` ${mineField(refs, 400)}`}`);
+      }
+    }
+    const notices = seats.notices;
+    if (notices !== undefined) {
+      if (notices.status !== 'ok') {
+        lines.push(`seat-notices=unknown ${notices.status}`);
+      } else {
+        lines.push(`seat-notices=${notices.matched} shown=${notices.notices.length}` +
+          `${notices.truncated ? '+truncated' : ''} source=${notices.source}` + mineSkipped(notices.skipped));
+        for (const notice of notices.notices) {
+          lines.push(`  [seat-notice id=${notice.handoffId} seat=${notice.seatId} ` +
+            `participant=${notice.participantId ?? 'unknown'} state=${notice.state ?? 'unknown'} ` +
+            `work=${notice.work.kind}:${mineField(notice.work.ref, 200)} owed=${notice.owed.join(',')} ` +
+            `bus=${notice.bus ?? 'untried'} owner=${notice.owner ?? 'untried'} ` +
+            `created=${notice.createdAt ?? 'unknown'}]`);
+        }
       }
     }
   }
