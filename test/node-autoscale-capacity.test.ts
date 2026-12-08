@@ -1030,12 +1030,33 @@ describe('phm node capacity / route CLI', () => {
     }), prev);
     const text = nodeCapacityText(doc);
     expect(text).toContain('cpu: 8 cores, busy 26.3%, load 5.20, headroom 4.70 cores');
-    expect(text).toContain('swap: used 7.0 GiB, swapouts/min 4.67');
+    // The swap line carries the growth verdict behind every harness's
+    // swap-growth limiter: flat used-bytes reads 0.00 GiB/min and 4.67
+    // swapouts/min is under the 100/min threshold, so growing reads no.
+    expect(text).toContain('swap: used 7.0 GiB, swapouts/min 4.67, growth 0.00 GiB/min, growing no');
     // The document itself is untouched: --json and --out keep full precision.
     expect(doc.cpu.load_1m).toBe(5.20068359375);
     expect(doc.cpu.headroom_cores).toBeCloseTo(4.698874023391813);
     expect(doc.swap.swapouts_per_min).toBeCloseTo(14 / 3);
     const unmeasured = nodeCapacityText(computeNodeCapacity(snap({ cpu: { cores: 8, load: null, busyPercent: null } })));
     expect(unmeasured).toContain('load unknown, headroom unknown cores');
+    // No previous document: the rates and the growing verdict stay unknown
+    // while the measured used-bytes still report — never a guessed 0 or false.
+    expect(unmeasured).toContain('swap: used 7.0 GiB, swapouts/min unknown, growth unknown, growing unknown');
+  });
+
+  it('prints the swap-growth verdict and rate that hold every harness at runnable 0', async () => {
+    const { nodeCapacityText } = await import('../src/cli/node-capacity.js');
+    // Swap used-bytes climbs and swapouts/min clears the 100/min threshold, so
+    // the document marks growing true and every harness's limiter reads
+    // swap-growth — the swap line must show that verdict, not just the rate.
+    const prev = computeNodeCapacity(snap({ measuredAtMs: T0 - 60_000,
+      swap: { usedBytes: 7 * GIB, totalBytes: 8 * GIB, swapoutsTotal: 1_000 } }));
+    const doc = computeNodeCapacity(snap({ measuredAtMs: T0,
+      swap: { usedBytes: 7.5 * GIB, totalBytes: 8 * GIB, swapoutsTotal: 1_000 + MEMORY_GUARD.growingSwapoutsPerMin } }), prev);
+    expect(doc.swap.growing).toBe(true);
+    const text = nodeCapacityText(doc);
+    expect(text).toContain('growth 0.50 GiB/min, growing yes');
+    expect(text).toContain('swap-growth');
   });
 });
