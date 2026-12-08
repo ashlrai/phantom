@@ -45,6 +45,7 @@ import { readReadyRecoveryWaits } from './ready-recovery-wait.js';
 import { readReadyTerminalNoops } from './ready-terminal.js';
 import { readReadyLaunchHolds } from './ready-launch-hold.js';
 import { readReadyParks } from './ready-precheck-park.js';
+import { readReadyRecuts } from './ready-recut.js';
 import { readyHints } from './unfed-capacity.js';
 import { readFleetQueue, readSource, type FleetQueueV1, type Source } from './runs-parked-queue.js';
 import { clampLocalTarget, LOCAL_LANE } from './local-capacity.js';
@@ -363,6 +364,17 @@ export async function readFleetAutopilotState(
     ? await readReadyParks(runsDir, readyMarket.text, routerQueueMd.text || null,
         { now: generatedAt.getTime() })
     : null;
+  // dispatchd's recut admission gate — a phantom-column ready row whose
+  // (pr, headSha) identity already merged is not feedable capacity, and
+  // one whose key a different identity job still holds active defers
+  // every tick; folds queue/recut-loop.jsonl plus the same jobs tail
+  // (merged_jobs) and ACTIVE_LAUNCHES. The process-scan/batch-member
+  // owner legs stay unmodelled, so the defer verdict is a lower bound on
+  // dispatchd's; undefined without a verifiably readable ready pair.
+  const recuts = readyMarket.state === 'healthy'
+    ? await readReadyRecuts(runsDir, readyMarket.text, routerQueueMd.text || null,
+        jobsMarket.state === 'healthy' ? jobsMarket.text : null, activeAttempts)
+    : null;
   // The replay runs only on a verified-complete ready.tsv read: a degraded or
   // missing read would parse as zero supply and could silence real starvation.
   const market: FleetAutopilotMarket | null = readyMarket.state === 'healthy'
@@ -390,10 +402,11 @@ export async function readFleetAutopilotState(
           precheckSkips,
           launchHolds: launchHolds ?? null,
           parks: parks ?? null,
+          recuts: recuts ?? null,
           nowMs: generatedAt.getTime(),
           ...(status.localGates ?? {}),
         },
-        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null, worktrees ?? null, activeAttempts, duplicateRequests ?? null, repoPauses ?? null, recoveryWaits ?? null, terminalNoops ?? null, precheckSkips, launchHolds ?? null, parks ?? null).rows,
+        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null, worktrees ?? null, activeAttempts, duplicateRequests ?? null, repoPauses ?? null, recoveryWaits ?? null, terminalNoops ?? null, precheckSkips, launchHolds ?? null, parks ?? null, recuts ?? null).rows,
         ...(status.healthy !== undefined && status.healthy.size > 0 ? { healthy: status.healthy } : {}),
       }
     : null;

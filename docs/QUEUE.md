@@ -908,6 +908,45 @@ earlier precedence since the recorded decline is the job's terminal
 truth once the worktree clears. `phm fleet lane-starve`, `phm fleet
 launchable`, `phm fleet autopilot` and `phm fleet unfed` feed the same
 evidence into their market replays.
+The derived view also replays dispatchd's recut admission gate — the
+`RecutAdmission.decide` check the launch fill applies to each surviving
+candidate right after `retired()` and before the duplicate-request
+check, and only for the literal `phantom` repo column. The recut loop
+publishes `RQ-PHX-RECUT<pr>L<k>` jobs for stale conflicting PRs and
+appends one `queue/recut-loop.jsonl` row per durable write carrying the
+PR number, the immutable head SHA and, on pre-publication reservations
+only, a `leaseUntil` fence; the gate folds that ledger into job-id ->
+(pr, headSha) identities — the `id` must fullmatch
+`RECUT([1-9][0-9]*)L[1-9][0-9]*`, stay within 64 chars, `pr` must equal
+the RECUT number as an int, `headSha` must be 40 lowercase hex and
+`leaseUntil` must be absent, and a job whose rows disagree on the key
+is dropped entirely since an ambiguous identity can never satisfy new
+work — then asks each phantom-column ready row whether its key already
+merged or is still owned. A key whose last-sorted identity job has a
+`merged_jobs(JOBS)` receipt records `recut_already_merged` — the skip
+leg drops the row like the other dead-supply verdicts — and a key a
+different identity job still holds active records `recut_in_flight`,
+the defer leg that requeues the line every tick until the owner
+finishes (`owner != j`, so a job never defers against itself, like the
+duplicate-request check); a merged verdict outranks a live owner
+exactly like `decide()`. Both codes report instead of
+`deferred_after_selection` on every lane view — after `retired()` and
+before the duplicate-request, RESULT/lease and empty-gate verdicts
+dispatchd evaluates only after the check passes — beside any genuine
+market rejections. The owner set's modelled leg is ACTIVE_LAUNCHES,
+the same jobs-ledger fold the sibling gates read: dispatchd's `alive`
+process scan, the `bundle_member_of`/`recuts.launched` batch-member
+leg and same-tick launches stay unmodelled, so `recut_in_flight` is a
+lower bound on dispatchd's defer set while a stale unreleased launch
+receipt can hold one dispatchd would release — the same
+ledger-vs-process caveat the sibling folds carry — and the skip leg
+needs no liveness at all. `batcher.parse_rows`' fail-open read means a
+missing, unreadable or malformed recut-loop.jsonl yields dispatchd's
+empty ledger and no verdicts, never a guessed admission, and the
+merged fold reads the same bounded jobs tail so an aged-out receipt
+reads unmodelled. `phm fleet lane-starve`, `phm fleet launchable`,
+`phm fleet autopilot` and `phm fleet unfed` feed the same evidence
+into their market replays.
 The derived view also replays dispatchd's duplicate-request deferral —
 the `launch_precheck.request_hash` identity plus the `claimed_requests`
 fold the launch fill builds before the market chooses. Each surviving
@@ -923,8 +962,9 @@ already owns defers every tick (`dispatch_deferred` with reason
 `duplicate-request`, `repeatOf` naming the owner) unless the owner is
 the row's own job, and the replay records `duplicate_request` instead
 of `deferred_after_selection` on every lane view — after the `retired`
-drop and before the RESULT/lease dead-supply codes, exactly dispatchd's
-order — beside any genuine market rejections, so already-claimed
+drop and recut admission check and before the RESULT/lease dead-supply
+codes, exactly dispatchd's order — beside any genuine market
+rejections, so already-claimed
 duplicate work never counts as feedable or launchable. The owner set is
 `alive | ACTIVE_LAUNCHES`; the replay sees only the ledger-evidenced
 half — claims whose job `activeLaunchJobs` still counts in flight — so
@@ -1001,7 +1041,9 @@ row whose work already landed. Only the terminal PR-state reasons fold
 (`already-merged` normalized to `already_merged`, `target_pr_merged`,
 `target_pr_closed`, `source_prs_terminal`); the non-terminal
 `target_pr_conflicts_resolved`/`target_pr_checks_resolved` freshness
-verdicts and `recut-*` codes stay unmodelled, irreversible merge
+verdicts stay unmodelled, and the recut gate's recorded `recut-*`
+skip-leg reasons stay out of this union too — that gate replays from
+`queue/recut-loop.jsonl` directly — irreversible merge
 verdicts (`already_merged`, `target_pr_merged`) stay sticky while
 close-based verdicts (`target_pr_closed`, `source_prs_terminal`) expire
 after 300 s so a historical close never hides reopened work, a later

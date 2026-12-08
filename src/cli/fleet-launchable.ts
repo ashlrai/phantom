@@ -10,6 +10,7 @@ import { readReadyRecoveryWaits } from '../core/fleet/ready-recovery-wait.js';
 import { readReadyTerminalNoops } from '../core/fleet/ready-terminal.js';
 import { readReadyLaunchHolds } from '../core/fleet/ready-launch-hold.js';
 import { readReadyParks } from '../core/fleet/ready-precheck-park.js';
+import { readReadyRecuts } from '../core/fleet/ready-recut.js';
 import { readTail } from '../core/metrics/loop-collect.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
 import { readReadyAdmission } from '../core/fleet/ready-admission.js';
@@ -199,12 +200,19 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   // and prompt cell, undefined without ready text.
   const parks = await readReadyParks(runsDir, ready || null, routerQueue || null,
     { now: Date.now() });
+  // dispatchd's recut admission gate — a phantom-column ready row whose
+  // (pr, headSha) identity already merged is not launchable supply, and
+  // one whose key a different identity job still holds active defers every
+  // tick; folds queue/recut-loop.jsonl plus the same jobs tail
+  // (merged_jobs) and ACTIVE_LAUNCHES, undefined without ready text.
+  const recuts = await readReadyRecuts(runsDir, ready || null, routerQueue || null,
+    jobsRead?.text ?? null, activeAttempts);
   let plan: LaunchablePlan;
   try {
     plan = await planLaunchable(
       {
         statusJson: statusText, readyTsv: ready, routerQueue, skippedEmpty: skipped,
-        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks },
+        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts },
       },
       { fillerHold: hold, promptExists: path => exists(path, true), now: Date.now() },
     );
