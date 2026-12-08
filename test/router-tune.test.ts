@@ -410,6 +410,88 @@ describe('tuneRouterWeights', () => {
     expect(c.status).toBe('proposed');
   });
 
+  it('tallies joined merge-queue evidence per cohort without feeding the weight', async () => {
+    // The outcome fold joins merge_queue from <runs>/metrics/merge-events.jsonl
+    // through each job's standing PR claim — the same join
+    // router.weight-proposals tallies per group. lane-a's three members all
+    // recorded queue evidence; lane-b's j5 recorded one blocked reason while
+    // j4's PR saw no events at all; lane-c's jobs carry no PR claim.
+    const pr = (n: number) => `https://github.com/ashlrai/phantom/pull/${n}`;
+    const jobs = [
+      // j1 merged after real queue friction: two blockers, a conflict, a
+      // required check failure, a retry and a recut.
+      JSON.stringify({ job: 'j1', event: 'claim', lane: 'lane-a', pr_url: pr(101), ts: '2026-11-01T00:00:00Z' }),
+      JSON.stringify({ job: 'j1', lane: 'lane-a', phase: 'MERGED', pr_url: pr(101), ts: '2026-11-01T02:00:00Z', mergedAt: '2026-11-01T03:00:00Z' }),
+      // j2 merged clean through the queue's checks-passed boundary.
+      JSON.stringify({ job: 'j2', event: 'claim', lane: 'lane-a', pr_url: pr(102), ts: '2026-11-01T00:10:00Z' }),
+      JSON.stringify({ job: 'j2', lane: 'lane-a', phase: 'MERGED', pr_url: pr(102), ts: '2026-11-01T02:10:00Z', mergedAt: '2026-11-01T03:10:00Z' }),
+      // j3 closed unmerged after a queue block and an unrelated check failure.
+      JSON.stringify({ job: 'j3', event: 'claim', lane: 'lane-a', pr_url: pr(103), ts: '2026-11-01T00:20:00Z' }),
+      JSON.stringify({ job: 'j3', lane: 'lane-a', phase: 'CLOSED', pr_url: pr(103), ts: '2026-11-01T04:00:00Z' }),
+      // lane-b: j4 merged with no merge-events rows for its PR; j5 blocked on 'other'.
+      JSON.stringify({ job: 'j4', event: 'claim', lane: 'lane-b', pr_url: pr(104), ts: '2026-11-01T00:30:00Z' }),
+      JSON.stringify({ job: 'j4', lane: 'lane-b', phase: 'MERGED', pr_url: pr(104), ts: '2026-11-01T02:30:00Z', mergedAt: '2026-11-01T03:30:00Z' }),
+      JSON.stringify({ job: 'j5', event: 'claim', lane: 'lane-b', pr_url: pr(105), ts: '2026-11-01T00:40:00Z' }),
+      JSON.stringify({ job: 'j5', lane: 'lane-b', phase: 'MERGED', pr_url: pr(105), ts: '2026-11-01T02:40:00Z', mergedAt: '2026-11-01T03:40:00Z' }),
+      // lane-c: merged jobs with no PR claim join no queue evidence.
+      job('c1', 'lane-c', true), job('c2', 'lane-c', true),
+    ].join('\n');
+    const root = mkdtempSync(join(tmpdir(), 'router-tune-'));
+    roots.push(root);
+    mkdirSync(join(root, 'metrics'), { recursive: true });
+    writeFileSync(join(root, 'metrics', 'jobs.jsonl'), jobs);
+    writeFileSync(join(root, 'metrics', 'merge-events.jsonl'), [
+      '{"repo":"ashlrai/phantom","pr":101,"type":"blocked","reason":"required_checks","at":"2026-11-01T00:30:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":101,"type":"blocked","reason":"review","at":"2026-11-01T00:40:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":101,"type":"conflict","at":"2026-11-01T00:45:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":101,"type":"check_observed","conclusion":"failure","required":true,"at":"2026-11-01T00:50:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":101,"type":"retry_requested","head_sha":"abc123","at":"2026-11-01T01:00:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":101,"type":"recut_requested","at":"2026-11-01T01:10:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":102,"type":"checks_passed","at":"2026-11-01T01:30:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":103,"type":"blocked","reason":"queue","at":"2026-11-01T03:30:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":103,"type":"check_observed","conclusion":"failure","required":false,"at":"2026-11-01T03:40:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":105,"type":"blocked","reason":"other","at":"2026-11-01T01:50:00Z"}',
+      // A blocked row for a PR no job claims joins nothing.
+      '{"repo":"ashlrai/phantom","pr":999,"type":"blocked","reason":"conflict","at":"2026-11-01T05:00:00Z"}',
+    ].join('\n'));
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 3, resolved: 3, merged: 2,
+      merge_queue_known: 3,
+      merge_queue: {
+        blocked: 2,
+        // Count ties order on the label: queue < required_checks < review.
+        blocked_reasons: [
+          { reason: 'queue', jobs: 1 },
+          { reason: 'required_checks', jobs: 1 },
+          { reason: 'review', jobs: 1 },
+        ],
+        check_failures: 2,
+        required_check_failures: 1,
+        checks_passed: 1,
+        conflicts: 1,
+        retries: 1,
+        recuts: 1,
+      },
+    });
+    expect(byLane['lane-b']).toMatchObject({
+      merge_queue_known: 1,
+      merge_queue: {
+        blocked: 1,
+        blocked_reasons: [{ reason: 'other', jobs: 1 }],
+        check_failures: 0, required_check_failures: 0, checks_passed: 0,
+        conflicts: 0, retries: 0, recuts: 0,
+      },
+    });
+    // No PR claim and no merge-events rows: honest zero-known, null block.
+    expect(byLane['lane-c']).toMatchObject({ merge_queue_known: 0, merge_queue: null });
+    // Advisory only: weights still rest on held-merge rate alone —
+    // lane-a 2/3 held vs pool 6/7 -> (2/3)/(6/7) = 7/9.
+    expect(byLane['lane-a']!.weight).toBeCloseTo(7 / 9, 5);
+    expect(byLane['lane-a']!.status).toBe('proposed');
+  });
+
   it('reports an all-zero non_held block with null tallies when every outcome held', async () => {
     const root = runsDir(cohortJobs('a', 'lane-a', 6, 6).join('\n'));
     const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW });

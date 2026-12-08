@@ -34,7 +34,13 @@ import {
 // reverted or still unresolved — the same failure/productivity/launch-
 // decision/provider-wall evidence router.weight-proposals' unknown cohort
 // carries, so a weight proposal's merge-rate evidence shows what the rest
-// of the cohort's work actually recorded.
+// of the cohort's work actually recorded. A fourth advisory block,
+// `merge_queue`, tallies the merge-events.jsonl queue evidence the outcome
+// fold already joined — blocked reasons, failed and required-failed check
+// observations, the checks-passed boundary verdict, conflicts, retries and
+// recuts — the same post-publish friction tallies router.weight-proposals
+// carries, so a cohort's held-merge rate resting on queue-blocked or
+// check-failed PRs reads the recorded mix beside it.
 
 export const ROUTER_TUNE_REPORT_SCHEMA = 'router.tune.report.v1';
 export const ROUTER_WEIGHTS_SCHEMA = 'router.weights.v1';
@@ -164,6 +170,43 @@ export interface RouterTuneCohort {
     /** Recorded slot-throttle pool_kind tallies; null when none recorded. */
     pool_kinds: { kind: string; jobs: number }[] | null;
   };
+  /**
+   * Member outcomes carrying recorded merge-queue evidence — the
+   * merge-events.jsonl observations the outcome fold joined as
+   * `merge_queue` for the job's standing PR. `merge_queue` tallies the
+   * cohort's post-publish queue friction: `blocked` counts members whose
+   * PR recorded at least one blocked reason and `blocked_reasons`
+   * tallies the distinct recorded blocker codes over the same cohort —
+   * each member contributes each reason once, largest first — while
+   * `check_failures`, `required_check_failures` (the merge-blocking
+   * `required: true` subset), `checks_passed` (the observer's
+   * all-required-green boundary verdict), `conflicts`, `retries` and
+   * `recuts` count members whose PR recorded at least one of each. The
+   * same advisory context router.weight-proposals carries: a cohort's
+   * held-merge rate resting on queue-blocked or check-failed PRs shows
+   * the recorded mix behind its merge latency — never the weight. The
+   * block is null when no member recorded merge-queue evidence, never
+   * zero-filled.
+   */
+  merge_queue_known: number;
+  merge_queue: {
+    /** Member outcomes whose PR recorded at least one blocked reason. */
+    blocked: number;
+    /** Distinct recorded blocked-reason tallies; null when none recorded. */
+    blocked_reasons: { reason: string; jobs: number }[] | null;
+    /** Member outcomes whose PR recorded at least one failed check observation. */
+    check_failures: number;
+    /** Member outcomes whose PR recorded a merge-blocking (`required: true`) check failure. */
+    required_check_failures: number;
+    /** Member outcomes whose PR recorded the `checks_passed` boundary verdict. */
+    checks_passed: number;
+    /** Member outcomes whose PR recorded at least one merge conflict. */
+    conflicts: number;
+    /** Member outcomes whose PR recorded at least one merge-retry request. */
+    retries: number;
+    /** Member outcomes whose PR recorded at least one recut request. */
+    recuts: number;
+  } | null;
   weight: number | null;
   status: RouterTuneStatus;
 }
@@ -305,6 +348,15 @@ interface CohortAcc {
   nonHeldHandoffTriggers: Map<string, number>;
   nonHeldProviderWallTriggers: Map<string, number>;
   nonHeldPoolKinds: Map<string, number>;
+  mergeQueueKnown: number;
+  mergeQueueBlocked: number;
+  mergeQueueBlockedReasons: Map<string, number>;
+  mergeQueueCheckFailures: number;
+  mergeQueueRequiredCheckFailures: number;
+  mergeQueueChecksPassed: number;
+  mergeQueueConflicts: number;
+  mergeQueueRetries: number;
+  mergeQueueRecuts: number;
 }
 
 const cohortKey = (workClass: string | null, lane: string): string =>
@@ -328,6 +380,10 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     nonHeldTaskOutcomes: new Map(), nonHeldPublishClasses: new Map(),
     nonHeldHandoffTriggers: new Map(), nonHeldProviderWallTriggers: new Map(),
     nonHeldPoolKinds: new Map(),
+    mergeQueueKnown: 0, mergeQueueBlocked: 0, mergeQueueBlockedReasons: new Map(),
+    mergeQueueCheckFailures: 0, mergeQueueRequiredCheckFailures: 0,
+    mergeQueueChecksPassed: 0, mergeQueueConflicts: 0, mergeQueueRetries: 0,
+    mergeQueueRecuts: 0,
   };
   c.attempts++;
   // Decision-fidelity coverage counts ride the same member set: the
@@ -411,6 +467,28 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
       incrementTally(c.nonHeldProviderWallTriggers, o.provider_wall_trigger);
     }
     if (o.pool_kind !== null) incrementTally(c.nonHeldPoolKinds, o.pool_kind);
+  }
+  // Merge-queue evidence: the standing PR's recorded merge-events
+  // observations, joined by the outcome fold. Each member contributes
+  // once per recorded signal — a PR blocked on two reasons counts in
+  // both reason cells — so the tallies describe how much queue friction
+  // the cohort's outcomes rested on, the same fold
+  // router.weight-proposals applies. Advisory only — none of it feeds
+  // the weight.
+  if (o.merge_queue !== null) {
+    c.mergeQueueKnown++;
+    if (o.merge_queue.blocked_reasons.length > 0) {
+      c.mergeQueueBlocked++;
+      for (const reason of o.merge_queue.blocked_reasons) {
+        incrementTally(c.mergeQueueBlockedReasons, reason);
+      }
+    }
+    if (o.merge_queue.check_failures > 0) c.mergeQueueCheckFailures++;
+    if (o.merge_queue.required_check_failures > 0) c.mergeQueueRequiredCheckFailures++;
+    if (o.merge_queue.checks_passed > 0) c.mergeQueueChecksPassed++;
+    if (o.merge_queue.conflicts > 0) c.mergeQueueConflicts++;
+    if (o.merge_queue.retries > 0) c.mergeQueueRetries++;
+    if (o.merge_queue.recuts > 0) c.mergeQueueRecuts++;
   }
   acc.set(key, c);
 }
@@ -546,6 +624,17 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
         handoff_triggers: topJobs(c.nonHeldHandoffTriggers, 'trigger'),
         provider_wall_triggers: topJobs(c.nonHeldProviderWallTriggers, 'trigger'),
         pool_kinds: topJobs(c.nonHeldPoolKinds, 'kind'),
+      },
+      merge_queue_known: c.mergeQueueKnown,
+      merge_queue: c.mergeQueueKnown === 0 ? null : {
+        blocked: c.mergeQueueBlocked,
+        blocked_reasons: topJobs(c.mergeQueueBlockedReasons, 'reason'),
+        check_failures: c.mergeQueueCheckFailures,
+        required_check_failures: c.mergeQueueRequiredCheckFailures,
+        checks_passed: c.mergeQueueChecksPassed,
+        conflicts: c.mergeQueueConflicts,
+        retries: c.mergeQueueRetries,
+        recuts: c.mergeQueueRecuts,
       },
       weight,
       status,
