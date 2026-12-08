@@ -631,6 +631,32 @@ describe('GET /api/verse/agent-bus/edges filters', () => {
     expect(links((await get(handler, `${EDGES}?excludeFrom=c&result=failed`)).wire)).toEqual([]);
   });
 
+  it('serves the claim-key filter before the link projection', async () => {
+    const { seed, handler } = setup();
+    const post = (id: string, from: string, to: string, body: unknown) => {
+      expect(seed(envelope(id, { from, to, body }), 200_000).status, id).toBe('posted');
+    };
+    post('k1', 'a', 'b', { kind: 'work.post', jobId: 'RQ-9', title: 'post',
+      claimKeys: ['repo:ashlrai/phantom', 'path:ashlrai/phantom:src/**'] });
+    post('k2', 'c', 'd', { kind: 'work.result', jobId: 'RQ-9', outcome: 'complete',
+      claimKey: 'repo:ashlrai/phantom' });
+    post('k3', 'e', 'f', { kind: 'note', text: 'repo:ashlrai/phantom is busy' });
+    post('k4', 'g', 'h', { kind: 'work.post', jobId: 'RQ-10', title: 'keyless' });
+    // key keeps only receipts whose body declares an overlapping claim key —
+    // the same busBodyClaimKeyMatch/claimKeysOverlap verdict every bus read's
+    // key filter applies: a repo: query matches declared repo: and path: keys.
+    expect(links((await get(handler, `${EDGES}?key=repo:ashlrai/phantom`)).wire))
+      .toEqual(['a->b', 'c->d']);
+    // A path: glob wider than the printable-label bound still parses.
+    expect(links((await get(handler, `${EDGES}?key=path:ashlrai/phantom:src/my%20dir/**`)).wire))
+      .toEqual(['a->b', 'c->d']);
+    // A key nothing declares is an honest empty list; the note naming a
+    // key-shaped string and the keyless post never match.
+    expect(links((await get(handler, `${EDGES}?key=queue:build`)).wire)).toEqual([]);
+    expect(links((await get(handler, `${EDGES}?key=repo:ashlrai/phantom&from=a`)).wire))
+      .toEqual(['a->b']);
+  });
+
   it('keeps a missing store honest — null edges, never an invented empty list', async () => {
     const { handler } = setup();
     const res = await get(handler, EDGES);
@@ -648,6 +674,9 @@ describe('GET /api/verse/agent-bus/edges filters', () => {
       '?kind=unknown', '?job=has%20space', '?job=', '?contains=',
       '?excludeFrom=has%20space', '?excludeFrom=', '?thread=has%20space', '?thread=',
       '?bodyKind=has%20space', '?bodyKind=', '?result=done', '?result=COMPLETE', '?result=',
+      '?key=', '?key=has%20space', '?key=repo:', '?key=repo:single', '?key=queue:',
+      '?key=path:ashlrai/phantom:/abs', '?key=path:ashlrai/phantom:../escape',
+      '?key=pr:ashlrai/phantom%230',
       '?with=a', '?to=a&with=', '?to=a&with=has%20space', '?to=a&with=x&with=y',
       '?after=0', '?limit=5', '?bogus=1', '?windowMinutes=1&windowMinutes=2',
       '?from=a&from=b',

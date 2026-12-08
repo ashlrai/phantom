@@ -5855,7 +5855,18 @@ links whose receipts are `work.result` bodies whose own outcome strictly
 equals that one `WORK_RESULT_OUTCOMES` code — the same
 `busBodyResultOutcome` own-field match every bus read's `--result`
 shares, every other body kind and a result carrying no outcome never
-matching; and `--contains <text>` keeps only links whose
+matching; `--key <claimKey>` keeps only links whose
+receipts' bodies declare a claim key overlapping the value — the same
+`busBodyClaimKeyMatch`/`claimKeysOverlap` verdict `claim list --key`,
+`work statuses --key`, `work feed --key` and `agents bus inbox --key`
+apply: a `work.post` body's `claimKeys` entry or a
+`work.claim`/`work.release`/`work.result` body's own `claimKey`, a
+`repo:` query also matching declared `path:` keys in that repo, every
+other body kind and a body declaring no key never matching, and a value
+`parseClaimKey` rejects refused — the grammar is deliberately wider than
+the printable-label bound the sibling filters share, since a `path:`
+glob may run to 256 chars and carry spaces; and `--contains <text>`
+keeps only links whose
 receipts' scrubbed one-line summaries carry the needle as a
 case-insensitive substring — the same `busReadContainsMatch` rule every
 bus read's contains filter applies, so a secret-shaped value stays
@@ -5871,7 +5882,7 @@ the traffic the edges aggregate, null when the store could not be read — so th
 links' coverage is stated, never implied. `fleet_agent_edges` (the isolated
 fleet MCP tool) serves the same `readFleetEdges` projection with the same
 `windowMinutes`/`from`/`to`/`with`/`excludeFrom`/`channel`/`topic`/`since`/`before`/`priority`/
-`kind`/`job`/`thread`/`bodyKind`/`result`/`contains` arguments — every other key
+`kind`/`job`/`thread`/`bodyKind`/`result`/`key`/`contains` arguments — every other key
 refused and no caller root, path or working directory accepted, the bus store
 and registry roots staying server-owned — and `GET
 /api/verse/agent-bus/edges` serves it over HTTP (read session required) with

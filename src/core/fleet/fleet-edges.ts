@@ -3,7 +3,7 @@ import { groupAddressTopicOf, isGroupPresenceBody } from './bus-group.js';
 import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry } from '../agents/bus-identity.js';
 import { AGENT_MESSAGE_KINDS, classify, parseSince, type AgentMessageKind } from './agent-messages.js';
 import { busBodyJobMatch, busReadContains, busReadContainsMatch } from '../agents/bus-unified.js';
-import { busBodyKind, busBodyResultOutcome, busBodyThread, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
+import { busBodyClaimKeyMatch, busBodyKind, busBodyResultOutcome, busBodyThread, parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
 import { BUS_PRIORITIES, type BusPriority } from './bus-envelope.js';
 
 export interface FleetEdgeEndpoint { address: string; provider: string | null }
@@ -127,6 +127,16 @@ export interface FleetEdgeSlice {
    * `WORK_RESULT_OUTCOMES` vocabulary every bus read's `--result` applies;
    * every other body kind and a result carrying no outcome never matches. */
   result?: WorkResultOutcome;
+  /** Keep only receipts whose body declares a claim key overlapping this
+   * v2 claim key — the same `busBodyClaimKeyMatch`/`claimKeysOverlap`
+   * verdict `claim list --key`, `work statuses --key`, `work feed --key`,
+   * `agents bus inbox --key` and claim acquire apply: a `work.post` body's
+   * `claimKeys` entry or a `work.claim`/`work.release`/`work.result`
+   * body's own `claimKey`, every other body kind and a body declaring no
+   * key never matching — decided on the raw body before projection like
+   * the other row-level filters, so "which agents exchange traffic under
+   * this claim scope" is one filtered read of the whole link projection. */
+  key?: string;
 }
 
 export interface FleetEdgesOptions extends BusInboxOptions {
@@ -180,7 +190,7 @@ export interface FleetEdgesOptions extends BusInboxOptions {
   topic?: string;
   /**
    * The shared row-slice fields (`--since`/`--before`/`--priority`/`--kind`/
-   * `--job`/`--thread`/`--body-kind`/`--result`/`--contains`) flattened onto
+   * `--job`/`--thread`/`--body-kind`/`--result`/`--key`/`--contains`) flattened onto
    * the options — each narrows the
    * receipt set before aggregation under the same rule its bus-read sibling
    * applies, composing conjunctively with `windowMinutes`, `from`/`to` and
@@ -195,6 +205,7 @@ export interface FleetEdgesOptions extends BusInboxOptions {
   thread?: string;
   bodyKind?: string;
   result?: WorkResultOutcome;
+  key?: string;
 }
 
 /** The transport dead-letter sink (docs/AGENT-BUS.md "Dead letters"): the
@@ -284,6 +295,7 @@ export function projectFleetEdgesAggregate(rows: BusInboxReceipt[], now = Date.n
       (slice.thread === undefined || busBodyThread(envelope.body) === slice.thread) &&
       (slice.bodyKind === undefined || busBodyKind(envelope.body) === slice.bodyKind) &&
       (slice.result === undefined || busBodyResultOutcome(envelope.body) === slice.result) &&
+      (slice.key === undefined || busBodyClaimKeyMatch(envelope.body, slice.key)) &&
       (containsNeedle === undefined || containsNeedle === '' || busReadContainsMatch(envelope.body, containsNeedle)));
   }
   const edges = new Map<string, FleetEdge>();
@@ -340,9 +352,9 @@ function fleetEdgeAddressFilter(options: FleetEdgesOptions): FleetEdgeAddressFil
  * `phm fleet edges` flags and the `fleet_agent_edges` MCP arguments carry:
  * the window, the endpoint and room narrows, and the shared row-slice
  * vocabulary (`since`/`before`/`priority`/`kind`/`job`/`thread`/`bodyKind`/
- * `result`/`contains`) every other bus read applies before its projection. */
+ * `result`/`key`/`contains`) every other bus read applies before its projection. */
 export const FLEET_EDGES_QUERY_PARAMS = ['windowMinutes', 'from', 'to', 'with', 'excludeFrom', 'channel', 'topic',
-  'since', 'before', 'priority', 'kind', 'job', 'contains', 'thread', 'bodyKind', 'result'] as const;
+  'since', 'before', 'priority', 'kind', 'job', 'contains', 'thread', 'bodyKind', 'result', 'key'] as const;
 
 /** String-valued query input — one entry per `FLEET_EDGES_QUERY_PARAMS` key. */
 export interface FleetEdgesQueryInput {
@@ -363,6 +375,7 @@ export interface FleetEdgesQueryInput {
   thread?: string;
   bodyKind?: string;
   result?: string;
+  key?: string;
 }
 
 export type FleetEdgesQuery =
@@ -385,8 +398,10 @@ const EDGE_QUERY_LABEL = /^[\x21-\x7e]{1,128}(?![\s\S])/;
  * `since`/`before` resolve through the shared `parseSince` grammar (anchored
  * on `now` once per read), `priority` stays an exact P0..P3 member, `kind`
  * lowercases into the classified-kind enum, `job` takes the printable job
- * label and `contains` the bounded needle `busReadContains` normalizes. A
- * malformed value is a usage error, never a silently empty edge list.
+ * label and `contains` the bounded needle `busReadContains` normalizes, and
+ * `key` takes the v2 claim-key grammar `parseClaimKey` owns — wider than the
+ * printable-label bound, since a `path:` glob may run to 256 chars and carry
+ * spaces. A malformed value is a usage error, never a silently empty edge list.
  */
 export function parseFleetEdgesQuery(input: FleetEdgesQueryInput, now = Date.now()): FleetEdgesQuery {
   const options: FleetEdgesOptions = {};
@@ -460,6 +475,17 @@ export function parseFleetEdgesQuery(input: FleetEdgesQueryInput, now = Date.now
     }
     options.result = input.result as WorkResultOutcome;
   }
+  if (input.key !== undefined) {
+    // The same claim-key grammar `claim list --key`, `work statuses --key`,
+    // `work feed --key` and every other bus read's key filter validate —
+    // wider than the printable-label bound the label keys share, since a
+    // path: glob may run to 256 chars and carry spaces. A malformed key is
+    // a usage error, never a silently widened or emptied read.
+    if (parseClaimKey(input.key) === undefined) {
+      return { ok: false, error: 'key takes a v2 claim key (repo:, path:, queue: or pr:).' };
+    }
+    options.key = input.key;
+  }
   if (input.contains !== undefined) {
     const needle = busReadContains(input.contains);
     if (needle === null) {
@@ -493,7 +519,8 @@ export function readFleetEdges(options: FleetEdgesOptions = {}): FleetEdges {
   const slice: FleetEdgeSlice | undefined =
     options.since === undefined && options.before === undefined && options.priority === undefined &&
     options.kind === undefined && options.job === undefined && options.contains === undefined &&
-    options.thread === undefined && options.bodyKind === undefined && options.result === undefined ? undefined
+    options.thread === undefined && options.bodyKind === undefined && options.result === undefined &&
+    options.key === undefined ? undefined
       : { ...(options.since === undefined ? {} : { since: options.since }),
           ...(options.before === undefined ? {} : { before: options.before }),
           ...(options.priority === undefined ? {} : { priority: options.priority }),
@@ -502,7 +529,8 @@ export function readFleetEdges(options: FleetEdgesOptions = {}): FleetEdges {
           ...(options.contains === undefined ? {} : { contains: options.contains }),
           ...(options.thread === undefined ? {} : { thread: options.thread }),
           ...(options.bodyKind === undefined ? {} : { bodyKind: options.bodyKind }),
-          ...(options.result === undefined ? {} : { result: options.result }) };
+          ...(options.result === undefined ? {} : { result: options.result }),
+          ...(options.key === undefined ? {} : { key: options.key }) };
   const { edges, messages } = projectFleetEdgesAggregate(scan.rows, now, options.windowMinutes, addressFilter, roomFilter, slice);
   return { schema: 'fleet.edges.v1', source: 'available', edges, messages, skipped: scan.skipped };
 }
