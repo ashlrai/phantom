@@ -58,13 +58,17 @@ it('persists the unified directive lifecycle and makes evidence replay idempoten
     expect(await run(['update', id, '--status', 'not-a-status'], 2)).toMatchObject({ ok: false, error: 'Invalid status.' });
     expect(await readFile(path, 'utf8')).toBe(beforeRefusal);
     await run(link);
+    const replayedLink = (await run(['get', id])).item as IntentItem;
+    expect(replayedLink).toEqual(verified);
     await run(ship);
     const replayed = (await run(['get', id])).item as IntentItem;
     expect(replayed.status).toBe('verified');
     expect(replayed.prs).toEqual(verified.prs);
     expect(replayed.evidence.map(({ kind, ref, note }) => ({ kind, ref, note })))
-      .toEqual(verified.evidence.map(({ kind, ref, note }) => ({ kind, ref, note })));
-    expect(replayed).toEqual(verified);
+      .toEqual([
+        ...verified.evidence.map(({ kind, ref, note }) => ({ kind, ref, note })),
+        { kind: 'release', ref: 'example-v1', note: undefined },
+      ]);
     expect((await run(['get', other.id])).item).toEqual(other);
   } finally {
     log.mockRestore();
