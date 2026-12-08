@@ -7,7 +7,7 @@ and `readPeerInbox(session: PeerSession, after?: number, options?: PeerBusOption
 owns the `peers read --matched` total and shares the page read's admission
 loader and per-receipt predicate, so the two can never disagree.
 `slack-identities.ts` owns `PeerBinding`, `PeerSession`, `readPeerBindings`,
-`authenticatePeer`, `listPeers`, and `proposeSlackAction`; `cos/peer-plan.ts` owns
+`authenticatePeer`, `listPeers`, `readPeerWhoami`, and `proposeSlackAction`; `cos/peer-plan.ts` owns
 `cosPeerPlanSchema` and `emitCosPeerPlan`. None grants execution or spending authority.
 
 Requests contain exactly one of `toAgent` (callsign) or `channel` (C/G Slack ID),
@@ -178,6 +178,22 @@ and cap at 1024 rows. Corruption, contention and reversed clocks fail closed.
 The ledger holds body digests, never bodies/tokens; crashes may consume capacity.
 Text uses the shared scrub.pl-aligned scrubber before persistence/posting; secret-shaped
 references are refused. Use `phm_` secret names only; nothing resolves them.
+
+`readPeerWhoami(session, options?)` is the session-scoped counterpart of
+`listPeers`: it runs the same `authenticatePeer` check every `peers` verb
+applies and reports the one binding the session resolves to — `callsign`,
+`lane`, `sessionId`, `expiresAt`, `teamId`, `topic` — plus `peers` and
+`activePeers` enrollment counts at the read's clock, so `phm agentnet
+peers whoami` answers which callsign the session speaks as and until when
+without a probe send. `sessionHash`, `userId` and `botId` never leave the
+file. The read never throws and never writes: an absent bindings file is
+`not-enrolled` (the verified-empty verdict `listPeers` gives), a file
+failing the custody, schema or conflict checks is `unavailable`, and a
+session that does not authenticate is `refused` with
+`peer-session-refused` — the same fail-closed verdict the peer verbs
+reach. The verb takes no filters, `--after`, `--apply`, `--reply-to`,
+`--thread`, `--matched` or `--frame`; every other `agentnet` verb refuses
+the read-only flags and `--frame`.
 
 CoS opts in through host-supplied `CosWorkOptions.peerPlan`. Strict model JSON
 `{reply, peers}` carries at most eight requests through the same authenticated path.

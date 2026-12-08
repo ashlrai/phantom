@@ -1,6 +1,6 @@
 import { countPeerInboxMatches, readPeerInbox, sendPeerMessage, type PeerBusOptions } from '../core/agentnet/peer-bus.js';
 import { peerInboxMessageMatches, parsePeerInboxFilters, type PeerInboxFilterInput } from '../core/agentnet/peer-inbox.js';
-import { agentnetPaths, listPeers, proposeSlackAction, type PeerSession } from '../core/agentnet/slack-identities.js';
+import { agentnetPaths, listPeers, proposeSlackAction, readPeerWhoami, type PeerSession } from '../core/agentnet/slack-identities.js';
 import { consumePeerWork } from '../core/agentnet/work-dispatch.js';
 import { readEnvironmentCredential } from '../core/integrations/secrets.js';
 import { readPeerFleet } from '../core/agentnet/mesh-read.js';
@@ -12,6 +12,7 @@ import { PROVIDERS, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS } from '../c
 const usage = `phm agentnet peers mesh [--json]
 phm agentnet peers work-feed [--claims] [--open] [--claimable] [--diverged] [--status <${WORK_STATUSES.join('|')}>] [--job <id>] [--repo <owner/name>] [--provider <${PROVIDERS.join('|')}>] [--tier <${WORK_TIERS.join('|')}>] [--to <label>] [--with <peer>] [--owner <agent>] [--exclude-owner <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_FEED_LIMIT_MAX}>] [--frame <cli>] [--json]
 phm agentnet peers list [--json]
+phm agentnet peers whoami [--json]
 phm agentnet peers read [--after <cursor>] [--matched] [--from <callsign>] [--exclude-from <callsign>] [--to <label>] [--with <peer>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains <text>] [--id <id>] [--kind <kind>] [--body-kind <kind>] [--priority P0..P3] [--peer-kind <task|review|handoff|query|social>] [--thread <id>] [--reply-to <id>] [--job <id>] [--result <reserved|admitted|complete|failed>] [--frame <cli>] [--json]
 phm agentnet peers send <to|#channel-id> <task|review|handoff|query|social> <text> [--reply-to <id>] [--thread <id>] [--json]
 phm agentnet peers post <to> <work-json> [--json]
@@ -191,6 +192,7 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
         ...(replyTo ? { replyTo } : {}), ...(threadId ? { threadId } : {}) }, session, options);
     } else if (replyTo || threadId) return 2;
     else if (group === 'peers' && verb === 'list' && positional.length === 2 && !apply) result = listPeers(options.bindings);
+    else if (group === 'peers' && verb === 'whoami' && positional.length === 2 && !apply) result = readPeerWhoami(session, options);
     else if (group === 'channels' && verb === 'propose' && positional.length === 3) result = proposeSlackAction('channel.create', name!, apply);
     else if (group === 'identity' && verb === 'register' && positional.length === 3 && !apply) result = proposeSlackAction('identity.register', name!, true);
     else { console.error(usage); return 2; }

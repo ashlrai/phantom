@@ -617,6 +617,7 @@ bus and approved Slack broker:
 
 ```sh
 phm agentnet peers list --json
+phm agentnet peers whoami --json
 phm agentnet peers read --after 0 --json
 phm agentnet peers read --peer-kind task --thread sprint-7 --json
 phm agentnet peers read --reply-to peer-00000000-0000-0000-0000-000000000000 --json
@@ -663,7 +664,14 @@ envelope (the wire callsign/topic labels are routing labels the admission
 ledger proved were sent, never authenticated identity), the feed under the
 shared WORK FEED markers — so a host hands a CLI's next turn remote-authored
 peer content as marked-untrusted data in a single block. `peers mesh` and
-every other verb refuse `--frame`.
+every other verb refuse `--frame`. `peers whoami` authenticates the session
+against the same bindings file and reports the one identity it resolves to —
+callsign, lane, sessionId, `expiresAt`, `teamId`, `topic` — plus the
+enrolled/live peer counts, so an agent answers which callsign it speaks as
+and until when without a probe send; `sessionHash`, `userId` and `botId`
+never leave the file, a missing bindings file reports `not-enrolled`, an
+unreadable one `unavailable`, and a session that does not authenticate
+`refused`.
 
 The admitted peer-mail page also has an MCP surface that needs no peer
 session: `ashlr_agent_bus_peer_inbox` on the native `phm mcp` gateway takes
