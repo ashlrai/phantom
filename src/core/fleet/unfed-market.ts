@@ -176,6 +176,15 @@ export interface UnfedMarketInputs {
    * id. emptyGateSkips folds them; absent or null keeps the gate unmodelled
    * and rows count exactly like before. */
   emptySkips?: ReadonlyMap<string, string> | null;
+  /** dispatchd's pre-market dead-supply drops — the reason code each job
+   * id carries when the dispatcher removes its ready row before the market
+   * sees it: `retired` (queue/RETIRED or a router-queue.md RETIRED line),
+   * `result_pr` (the job's publish receipt already says RESULT PR),
+   * `result_empty` (a RESULT EMPTY receipt on an RQ-DRAIN job) or
+   * `batch_leased` (a running batch holds the job's .batched lease).
+   * readReadyDeadJobs computes them; absent or null keeps the gate
+   * unmodelled and rows count exactly like before. */
+  deadJobs?: ReadonlyMap<string, string> | null;
   /** Evaluation instant (epoch ms); adaptive signals older than 300 s are ignored, status.json's last_tick freshness is judged against it, and the weekly-quota pacing gate measures each lane's reset_at window from it. */
   nowMs?: number;
   /** status.json admission.local_mid — codex-local mid-tier jobs holding slots at the tick; absent or null stays unknown. */
@@ -255,6 +264,11 @@ export interface ReadyMarketRow extends ReadyMarketFields {
    * `skipped_empty` ledger verdict), or null/absent when the gate has no
    * recorded verdict — unmodelled and clean verdicts read the same. */
   emptySkip?: string | null;
+  /** dispatchd's pre-market dead-supply drop code for this job (`retired`,
+   * `result_pr`, `result_empty` or `batch_leased`), or null/absent when
+   * the dispatcher has no recorded drop — unmodelled and live rows read
+   * the same. */
+  deadCode?: string | null;
 }
 
 const parseJson = (text: string | null | undefined): unknown => {
@@ -458,6 +472,7 @@ export function readyMarketLine(
   admission?: ReadyAdmission | null,
   retryBlocks?: ReadonlyMap<string, ReadonlyMap<string, string>> | null,
   emptySkips?: ReadonlyMap<string, string> | null,
+  deadJobs?: ReadonlyMap<string, string> | null,
 ): ReadyMarketRow | 'invalid' | null {
   if (!line.trim() || line.startsWith('#')) return null;
   const cols = line.split('\t');
@@ -510,6 +525,7 @@ export function readyMarketLine(
     ...row, id: job, prompt: cols[4]!, tier, repoCell: cols[1] ?? '', sizeHint,
     retryBlocks: retryBlocks?.get(job) ?? null,
     emptySkip: emptySkips?.get(job) ?? null,
+    deadCode: deadJobs?.get(job) ?? null,
   };
 }
 
@@ -527,17 +543,20 @@ export function readyMarketLine(
  * the same way (readReadyRetryBlocks); absent keeps that gate unmodelled.
  * `emptySkips` carries dispatchd's job-level empty-gate decline codes the
  * same way (emptyGateSkips); absent keeps that gate unmodelled.
+ * `deadJobs` carries dispatchd's pre-market dead-supply drop codes the
+ * same way (readReadyDeadJobs); absent keeps that gate unmodelled.
  */
 export function parseReadyMarketRows(
   readyTsv: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
   admission?: ReadyAdmission | null,
   retryBlocks?: ReadonlyMap<string, ReadonlyMap<string, string>> | null,
   emptySkips?: ReadonlyMap<string, string> | null,
+  deadJobs?: ReadonlyMap<string, string> | null,
 ): { rows: ReadyMarketRow[]; invalid: number } {
   const rows: ReadyMarketRow[] = [];
   let invalid = 0;
   for (const line of readyTsv.split('\n')) {
-    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips);
+    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs);
     if (row === 'invalid') invalid++;
     else if (row !== null) rows.push(row);
   }
@@ -1041,6 +1060,15 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
     }
   }
   if (unavailable !== null) reasons.push(unavailable);
+  // dispatchd's pre-market dead-supply drops run before the empty gate and
+  // launch admission: a retired, already-published, drained-empty or
+  // batch-leased row is dead supply on every lane. The recorded code
+  // replaces the post-selection deferral — and supersedes any empty-gate
+  // verdict, since dispatchd drops the row before that gate can run —
+  // while genuine market rejections still report beside it.
+  if (row.deadCode != null) {
+    return reasons.length ? [...reasons, row.deadCode] : [row.deadCode];
+  }
   // dispatchd's empty gate is the last per-job check before launch: a ready
   // row whose job the gate already declined is dead supply on every lane.
   // The recorded reason replaces the post-selection deferral — and the

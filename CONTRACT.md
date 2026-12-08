@@ -133,7 +133,7 @@ market's hint resolves to — requirements `preferred_lane`, else the lane
 column — while an explicit `null` or empty lane cell is lane-open shared
 supply reported once as `openRows`, and a row the market would reject is
 dead work, never counted; rows in other ready.tsv dialects keep the
-tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?, admission?, retryBlocks?, emptySkips?)`
+tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?, admission?, retryBlocks?, emptySkips?, deadJobs?)`
 (`src/core/fleet/unfed-market.ts`) is the shared per-line verdict behind
 `parseReadyMarketRows`: `null` when the line is not a dispatcher market row,
 `'invalid'` when the market would reject it, else the resolved row whose
@@ -159,6 +159,15 @@ evidence and when the job has no live verdict; a live verdict makes
 `derivedRowCodes` emit the recorded reason on every lane view instead of
 `deferred_after_selection`, so the row never counts as feedable or
 launchable; absent keeps the gate unmodelled.
+`deadJobs` optionally carries dispatchd's pre-market dead-supply drop
+codes (`readReadyDeadJobs`, keyed by job id to `retired`, `result_pr`,
+`result_empty` or `batch_leased`) onto each row's `deadCode` field —
+null both when the caller supplied no evidence and when the dispatcher
+has no recorded drop for the job; a live code makes `derivedRowCodes`
+emit it on every lane view instead of `deferred_after_selection`,
+superseding even an `emptySkip` verdict since dispatchd drops the row
+before the empty gate can run, so the row never counts as feedable or
+launchable; absent keeps the gate unmodelled.
 `readReadyAdmission(root, ready, routerQueue?, options?)`
 (`src/core/fleet/ready-admission.ts`) computes those verdicts from the live
 filesystem and returns `undefined` off the dispatchd host (no
@@ -176,7 +185,18 @@ text or jobs ledger, or no ~/Projects/ashlrai checkout root); a repo whose
 `origin/HEAD` does not resolve contributes no blocks, matching
 dispatchd's fail-open identity. Its `io` seams (`isDirectory`,
 `readPrompt`, `statFile`, `readTail`, `gitBase`) keep the whole read
-hermetic. `findStarvedLanes` returns
+hermetic. `readReadyDeadJobs(root, ready, routerQueue, runEntries,
+options?)` (`src/core/fleet/ready-dead.ts`) computes the dead-supply
+drops dispatchd applies before the market sees a row — `retired` from
+queue/RETIRED plus `- RETIRED` router-queue.md lines, `result_pr` from a
+publish receipt whose last RESULT line starts `RESULT PR`,
+`result_empty` from a `RESULT EMPTY` receipt on an `RQ-DRAIN-<repo>-<pr>-
+<sha>` job, and `batch_leased` from a `queue/run/<job>.batched` lease —
+in dispatchd's first-match order, reading only runs-root files so it
+evaluates on any host; a missing input degrades only its own leg, but a
+null router-queue returns an empty map because dispatchd's retired()
+fails closed for the whole tick. It returns `undefined` without ready
+text, and its `io.readText` seam keeps the read hermetic. `findStarvedLanes` returns
 `{ lanes, openRows, openFiller, openReal }`, and its lanes plus the
 `fleet.lane-starve.v1` CLI report expose `ready`, `filler`, and `real` as
 nullable counts and `open_rows` split into `open_filler`/`open_real` (report:
@@ -186,7 +206,7 @@ snapshot yields numeric zeroes.
 The optional `market` argument carries the dispatcher's market inputs
 (`slots`, `models`, `budget`, `adaptive`, `hold`, `routerQueue`,
 `batchSessions`, `claudeRecoveries`, `resourceLive`, `promptTexts`,
-`admission`, `retryBlocks`, `emptySkips`, `nowMs`, `localMid`, `localMidCap`, `codexLocalHealthy` —
+`admission`, `retryBlocks`, `emptySkips`, `deadJobs`, `nowMs`, `localMid`, `localMidCap`, `codexLocalHealthy` —
 the same `UnfedMarketInputs` shape `phm fleet unfed` reads); `nowMs` defaults
 to `now` so adaptive.json freshness is judged against the same instant. The
 three gate inputs replay dispatchd's post-`lane_view` per-destination
