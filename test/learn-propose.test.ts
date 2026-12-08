@@ -181,6 +181,69 @@ const TERM_ATTRIBUTION = [
   JSON.stringify({ event: 'task_outcome', job: 'RQ-K4', lane: 'claude', outcome: 'failed', ts: at(1) }),
 ].join('\n');
 
+/**
+ * Jobs-ledger rows exercising the recorded review-reject join: closed
+ * unmerged verdicts whose pull URLs feed the same unambiguous-claim pass
+ * the red-master fold makes, beside the failure shapes that must keep
+ * their own theme or stay merged.
+ */
+const REVIEW_JOBS = [
+  // rv1: a bare close — the review-bounce shape the join names.
+  JSON.stringify({ job: 'rv1', lane: 'claude', tier: 'work', outcome: 'CLOSED', pr_url: 'https://github.com/ashlrai/phantom/pull/101', ts: at(1) }),
+  // rv2: closed but the row's own reason already names a recorded cause.
+  JSON.stringify({ job: 'rv2', lane: 'codex', tier: 'fix', outcome: 'CLOSED', reason: 'ci checks failed', pr_url: 'https://github.com/ashlrai/phantom/pull/102', ts: at(1) }),
+  // rv3: the standing reject verdict postdates this close — never causal.
+  JSON.stringify({ job: 'rv3', lane: 'grok', tier: 'work', outcome: 'CLOSED', pr_url: 'https://github.com/ashlrai/phantom/pull/103', ts: at(1) }),
+  // rv4: merged — review iteration that landed is not a failure.
+  JSON.stringify({ job: 'rv4', lane: 'devin', tier: 'work', outcome: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/104', ts: at(1) }),
+  // rv5: failed on its own recorded cause — a review verdict beside it is PR evidence, not the cause.
+  JSON.stringify({ job: 'rv5', lane: 'local', tier: 'work', outcome: 'FAILED', reason: 'timed out after 40m', pr_url: 'https://github.com/ashlrai/phantom/pull/105', ts: at(1) }),
+  // rv6: closed, but its PR was never rejected — stays 'other'.
+  JSON.stringify({ job: 'rv6', lane: 'claude', tier: 'small', outcome: 'CLOSED', pr_url: 'https://github.com/ashlrai/phantom/pull/106', ts: at(1) }),
+  // rv7/rv8: a contested claim — the publish row names the same PR, so neither resolves.
+  JSON.stringify({ job: 'rv7', lane: 'claude', tier: 'work', outcome: 'CLOSED', pr_url: 'https://github.com/ashlrai/phantom/pull/107', ts: at(1) }),
+  JSON.stringify({ job: 'rv8', lane: 'codex', tier: 'work', event: 'publish', class: 'pr', pr_url: 'https://github.com/ashlrai/phantom/pull/107', ts: at(2) }),
+  // rv9: the verdict row names two PRs — unresolvable.
+  JSON.stringify({ job: 'rv9', lane: 'grok', tier: 'fix', outcome: 'CLOSED', pr_url: 'https://github.com/ashlrai/phantom/pull/109', html_url: 'https://github.com/ashlrai/phantom/pull/110', ts: at(1) }),
+  // rv10/rv11: contested — the close and a publish receipt claim the same rejected PR.
+  JSON.stringify({ job: 'rv10', lane: 'claude', tier: 'work', outcome: 'CLOSED', pr_url: 'https://github.com/ashlrai/phantom/pull/111', ts: at(1) }),
+  JSON.stringify({ job: 'rv11', lane: 'codex', tier: 'work', event: 'publish', class: 'pr', pr_url: 'https://github.com/ashlrai/phantom/pull/111', ts: at(2) }),
+].join('\n');
+
+/**
+ * The standing reject verdicts the fold joins, keyed `owner/repo#n` to the
+ * recorded reject's timestamp — the shape reviewRejectMap resolves from
+ * the cross-review ledger. #103's verdict postdates rv3's close, #999
+ * names a PR no job claims, and #106/#108 carry no reject at all.
+ */
+const REVIEW_REJECTS = new Map<string, number>([
+  ['ashlrai/phantom#101', Date.parse(at(2))],
+  ['ashlrai/phantom#102', Date.parse(at(2))],
+  ['ashlrai/phantom#103', Date.parse(at(0.5))],
+  ['ashlrai/phantom#104', Date.parse(at(2))],
+  ['ashlrai/phantom#105', Date.parse(at(2))],
+  ['ashlrai/phantom#107', Date.parse(at(2))],
+  ['ashlrai/phantom#109', Date.parse(at(2))],
+  ['ashlrai/phantom#110', Date.parse(at(2))],
+  ['ashlrai/phantom#111', Date.parse(at(2))],
+  ['ashlrai/phantom#999', Date.parse(at(2))],
+]);
+
+/**
+ * One cross-review.jsonl row under the producer's CrossReviewRecord
+ * contract — kind:'review' at schemaVersion 1 with the closed outcome
+ * vocabulary; the fold validates repo/pr/outcome/at and ignores the rest.
+ */
+const crossReviewRow = (pr: number, outcome: string, atIso: string | null, repo = 'ashlrai/phantom') =>
+  JSON.stringify({
+    schemaVersion: 1, kind: 'review', at: atIso, repo, pr,
+    prUrl: `https://github.com/${repo}/pull/${pr}`,
+    reviewedHeadSha: 'a'.repeat(40), diffSha256: 'b'.repeat(64),
+    producerPool: 'codex', producerFamily: 'openai',
+    reviewerPool: 'claude', reviewerFamily: 'anthropic',
+    outcome, reasons: [], failure: null, skippedFor: [],
+  });
+
 /** Four failure clusters plus merges and rows that must be ignored. */
 const LEDGER = [
   ...rows({ n: 5, lane: 'claude', tier: 'work', state: 'FAILED', reason: 'timed out after 40m', prefix: 'a' }),
@@ -264,6 +327,40 @@ describe('learn propose: ledger fold and clustering', () => {
     const jobs = foldOutcomes([BREAKAGE_LEDGER], NOW.getTime(), 7 * DAY, new Set(['ashlrai/phantom#999']));
     expect(jobs.get('bk')?.merged).toBe(true);
     expect(jobs.get('bl')?.merged).toBe(true);
+  });
+
+  it('folds recorded review rejects as the review theme on unmerged-close failures only', () => {
+    const jobs = foldOutcomes([REVIEW_JOBS], NOW.getTime(), 7 * DAY, null, REVIEW_REJECTS);
+    expect(jobs.size).toBe(9);
+    // The bare close whose claimed PR's newest verdict is a dated reject
+    // themes 'review' — the failure mode the review overlay addresses.
+    expect(jobs.get('rv1')).toMatchObject({ failed: true, merged: false, theme: 'review', engine: 'claude-cli', tier: 'work', unmergedClose: true });
+    // A recorded cause on the close row always wins over joined evidence.
+    expect(jobs.get('rv2')).toMatchObject({ failed: true, theme: 'checks' });
+    // A reject stamped after the close cannot have caused it.
+    expect(jobs.get('rv3')).toMatchObject({ failed: true, theme: 'other' });
+    // A merged PR is not a failure, whatever its review history.
+    expect(jobs.get('rv4')?.merged).toBe(true);
+    // A non-close failure keeps its recorded theme: the verdict is PR
+    // evidence, never the cause of the timeout.
+    expect(jobs.get('rv5')).toMatchObject({ failed: true, theme: 'timeout' });
+    // A close whose PR was never rejected, a contested claim, a verdict
+    // naming two PRs and a foreign claim all stay 'other'.
+    for (const id of ['rv6', 'rv7', 'rv9', 'rv10']) expect(jobs.get(id)).toMatchObject({ failed: true, theme: 'other' });
+    // Publish-only claimants mint no job fact of their own.
+    expect(jobs.has('rv8')).toBe(false);
+    expect(jobs.has('rv11')).toBe(false);
+    // The review-bounce failures cluster under their own theme.
+    expect(clusterFailures(jobs, null).find((c) => c.key === 'claude-cli/work/review')?.failures).toBe(1);
+  });
+
+  it('changes nothing when the reject map is absent, empty, null or unmatched', () => {
+    for (const rejects of [undefined, null, new Map<string, number>()]) {
+      const jobs = foldOutcomes([REVIEW_JOBS], NOW.getTime(), 7 * DAY, null, rejects);
+      expect(jobs.get('rv1')?.theme).toBe('other');
+    }
+    const jobs = foldOutcomes([REVIEW_JOBS], NOW.getTime(), 7 * DAY, null, new Map([['ashlrai/phantom#999', Date.parse(at(2))]]));
+    expect(jobs.get('rv1')?.theme).toBe('other');
   });
 
   it('ignores machinery-ledger rows the sibling jobs-ledger folds exclude', () => {
@@ -672,7 +769,7 @@ describe('learn propose: ledger fold and clustering', () => {
     expect(clusters.find((c) => c.key === 'local/work/format')).toMatchObject({ failures: 2, engineFailureShare: 1, score: 4 });
     // An engine-null cluster has no share to weight by: raw failures.
     const withNull = new Map(jobs);
-    withNull.set('RQ-N1', { engine: null, tier: 'work', at: NOW.getTime() - DAY, merged: false, failed: true, theme: 'other' });
+    withNull.set('RQ-N1', { engine: null, tier: 'work', at: NOW.getTime() - DAY, merged: false, failed: true, theme: 'other', unmergedClose: false });
     const unknown = clusterFailures(withNull, null).find((c) => c.engine === null);
     expect(unknown).toMatchObject({ failures: 1, laneErrorRate: null, engineFailureShare: null, score: 1 });
   });
@@ -728,6 +825,48 @@ describe('learn propose: hypotheses', () => {
     for (const redMasterText of [null, '', 'not json\n']) {
       const r = await proposeHarnessChanges({ ...seams, redMasterText });
       expect(r.totals).toEqual({ jobs: 1, merged: 1, failed: 0 });
+    }
+  });
+
+  it('honors the crossReviewText seam — recorded rejects theme review-bounce closes end to end', async () => {
+    const close = (job: string, pr: number) =>
+      JSON.stringify({ job, lane: 'claude', tier: 'work', outcome: 'CLOSED', pr_url: `https://github.com/ashlrai/phantom/pull/${pr}`, ts: at(1) });
+    const jobs = [
+      // Three review-bounce closes on claude/work — a real cluster.
+      close('rv-a', 201), close('rv-b', 202), close('rv-c', 203),
+      // Rejected then approved before the close: the standing verdict is approve, never a rejection.
+      close('rv-d', 204),
+      // An undated reject orders nothing against the close stamp.
+      close('rv-e', 205),
+      // A merged job is untouched whatever its review history.
+      JSON.stringify({ job: 'rv-f', lane: 'claude', tier: 'work', outcome: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/206', ts: at(1) }),
+    ].join('\n');
+    const crossReview = [
+      crossReviewRow(201, 'reject', at(2)), crossReviewRow(202, 'reject', at(2)), crossReviewRow(203, 'reject', at(2)),
+      crossReviewRow(204, 'reject', at(3)), crossReviewRow(204, 'approve', at(2)),
+      crossReviewRow(205, 'reject', null),
+      crossReviewRow(206, 'reject', at(2)),
+      // Non-verdicts and off-contract rows never join.
+      crossReviewRow(207, 'failed', at(1)), crossReviewRow(208, 'skipped', at(1)),
+      JSON.stringify({ schemaVersion: 2, kind: 'review', at: at(1), repo: 'ashlrai/phantom', pr: 209, outcome: 'reject' }),
+      JSON.stringify({ schemaVersion: 1, kind: 'decision', at: at(1), repo: 'ashlrai/phantom', pr: 210, outcome: 'reject' }),
+      'not json',
+    ].join('\n');
+    const seams = { now: NOW, jobsText: jobs, eventsText: null, stopsText: null, ghostsText: null, redMasterText: null } as const;
+    const report = await proposeHarnessChanges({ ...seams, crossReviewText: crossReview });
+    expect(report.totals).toEqual({ jobs: 6, merged: 1, failed: 5 });
+    expect(report.clusters).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'claude-cli/work/review', failures: 3 }),
+      expect.objectContaining({ key: 'claude-cli/work/other', failures: 2 }),
+    ]));
+    // The review cluster clears the floor and becomes a prompt-overlay hypothesis.
+    const hyp = report.hypotheses.find((p) => p.clusterKey === 'claude-cli/work/review');
+    expect(hyp?.hypothesis.target).toBe('prompt');
+    expect(hyp?.exercisable).toBe(true);
+    // An absent, empty or malformed journal is absent evidence — every close stays 'other'.
+    for (const crossReviewText of [null, '', 'not json\n']) {
+      const r = await proposeHarnessChanges({ ...seams, crossReviewText });
+      expect(r.clusters).toEqual([expect.objectContaining({ key: 'claude-cli/work/other', failures: 5 })]);
     }
   });
 
