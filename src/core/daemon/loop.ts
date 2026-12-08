@@ -236,6 +236,7 @@ import {
   TICK_PHASE_RUNS_HISTORY_SAMPLE_MS,
   TICK_PHASE_CI_BOUNDARY_SYNC_MS,
   TICK_PHASE_LEARN_PROPOSE_MS,
+  TICK_PHASE_HYPOTHESIS_PROMOTE_MS,
   TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS,
   TICK_PHASE_SCORECARD_SNAPSHOT_MS,
   TICK_PHASE_EVAL_PRS_EXPORT_MS,
@@ -5057,6 +5058,19 @@ export async function tick(
         const { syncHarnessProposals } = await import('../learn/propose-sync.js');
         await syncHarnessProposals({ signal });
       }, { deadlineMs: TICK_PHASE_LEARN_PROPOSE_MS, parentSignal: opts.signal, log: phaseLog });
+      // Harness hypothesis promotion: the OPEN pool the reflection cycle's
+      // tuning derivation and learn-propose feed only becomes experiments
+      // when something calls startExperiment — Leader memos promote their
+      // own hyp-* ids, but loop-*/tuning-*/insight hypotheses had no
+      // automated road to the queue (only the manual `phm learn propose
+      // --apply` or the opt-in weekly automation). This pass promotes the
+      // oldest exercisable OPEN hypotheses as 'daemon' — queue-only,
+      // never adopts, never spends — bounded per pass and by pending
+      // queue depth. launchOffTickJob keeps it single-flight.
+      launchOffTickJob('hypothesis-promote', async signal => {
+        const { promoteOpenHypotheses } = await import('../learn/experiments.js');
+        promoteOpenHypotheses({ signal });
+      }, { deadlineMs: TICK_PHASE_HYPOTHESIS_PROMOTE_MS, parentSignal: opts.signal, log: phaseLog });
       // Fleet scorecard history producer: snapshotScorecardIfDue's only
       // caller was the Verse fleet-history service, which attempts a
       // maintenance pass at most hourly and only while
