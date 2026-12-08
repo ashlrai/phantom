@@ -1946,6 +1946,89 @@ describe('tuneRouterWeights', () => {
       pool_kinds: null,
       skip_reasons: null, defer_reasons: null, noop_reasons: null,
     });
+    // No held member recorded provider-environment evidence either.
+    expect(c.held_environment).toBeNull();
+  });
+
+  it('tallies provider-environment evidence on held merges without overlapping non_held', async () => {
+    // The three families non_held tallies — session-handoff advisory,
+    // autobackoff provider-wall hold, slot-throttle pool detection —
+    // are attempt evidence a later merge verdict never clears, so a
+    // held merge can carry a recorded wall the non_held gate excludes.
+    // held_environment is the held-side complement: same per-family
+    // gates and label tallies, partitioned so no member counts twice.
+    const jobs = [
+      // lane-a held merges: H1 carries all three families, H3 an
+      // out-of-table wall pattern (counts, no trigger cell) plus a
+      // second pool kind, H4 a second handoff trigger.
+      '{"job":"H1","event":"autobackoff_hold","lane":"lane-a","pattern":"claude_usage_limit","ts":"2026-11-01T00:10:00Z"}',
+      '{"schema":"session-failover.v1","event":"session_handoff_advisory","job":"H1","lane":"lane-a","trigger":"rate-limit","target":"lane-b","ts":"2026-11-01T00:11:00Z"}',
+      '{"job":"H1","event":"pool","lane":"lane-a","kind":"rate_limit","ts":"2026-11-01T00:12:00Z"}',
+      job('H1', 'lane-a', true),
+      job('H2', 'lane-a', true),
+      '{"job":"H3","event":"autobackoff_hold","lane":"lane-b","pattern":"custom_provider_wall","ts":"2026-11-01T00:20:00Z"}',
+      '{"job":"H3","event":"pool","lane":"lane-a","kind":"usage_limit","ts":"2026-11-01T00:21:00Z"}',
+      job('H3', 'lane-a', true),
+      '{"schema":"session-failover.v1","event":"session_handoff_advisory","job":"H4","lane":"lane-a","trigger":"quota-exhausted","target":null,"ts":"2026-11-01T00:30:00Z"}',
+      job('H4', 'lane-a', true),
+      // R1 merged then reverted — non-held, so its wall tallies only
+      // under non_held. F1 closed — likewise non-held.
+      '{"job":"R1","event":"autobackoff_hold","lane":"lane-a","pattern":"devin_weekly_quota","ts":"2026-11-01T00:40:00Z"}',
+      '{"job":"R1","lane":"lane-a","phase":"MERGED","ts":"2026-11-01T00:50:00Z","mergedAt":"2026-11-01T01:50:00Z","reverted":true}',
+      '{"job":"F1","event":"autobackoff_hold","lane":"lane-a","pattern":"claude_usage_limit","ts":"2026-11-01T01:00:00Z"}',
+      '{"job":"F1","event":"pool","lane":"lane-a","kind":"model_capacity","ts":"2026-11-01T01:01:00Z"}',
+      '{"job":"F1","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T02:00:00Z"}',
+      // lane-b clean held merges — the null-block control.
+      job('B1', 'lane-b', true),
+      job('B2', 'lane-b', true),
+    ].join('\n');
+    const root = runsDir(jobs);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    const c = byLane['lane-a']!;
+    expect(c).toMatchObject({ attempts: 6, resolved: 6, merged: 4, reverted: 1, pending: 0 });
+    const he = c.held_environment!;
+    expect(he).toMatchObject({
+      handoffs_known: 2, provider_walls_known: 2, pool_throttles_known: 2,
+    });
+    // H1 rate-limit + H4 quota-exhausted; count ties break on the label.
+    expect(he.handoff_triggers).toEqual([
+      { trigger: 'quota-exhausted', jobs: 1 },
+      { trigger: 'rate-limit', jobs: 1 },
+    ]);
+    expect(he.handoff_lanes).toEqual([{ lane: 'lane-a', jobs: 2 }]);
+    expect(he.handoff_targets).toEqual([{ target: 'lane-b', jobs: 1 }]);
+    // H3's out-of-table pattern counts toward provider_walls_known but
+    // contributes no trigger cell — the same gate non_held applies.
+    expect(he.provider_wall_triggers).toEqual([{ trigger: 'usage-limit', jobs: 1 }]);
+    expect(he.provider_wall_patterns).toEqual([
+      { pattern: 'claude_usage_limit', jobs: 1 },
+      { pattern: 'custom_provider_wall', jobs: 1 },
+    ]);
+    expect(he.provider_wall_lanes).toEqual([
+      { lane: 'lane-a', jobs: 1 },
+      { lane: 'lane-b', jobs: 1 },
+    ]);
+    expect(he.pool_kinds).toEqual([
+      { kind: 'rate_limit', jobs: 1 },
+      { kind: 'usage_limit', jobs: 1 },
+    ]);
+    // The partition holds: non_held sees only R1 and F1 — the reverted
+    // merge and the closed run — never the four held merges.
+    expect(c.non_held).toMatchObject({ outcomes: 2, provider_walls: 2 });
+    expect(c.non_held.provider_wall_patterns).toEqual([
+      { pattern: 'claude_usage_limit', jobs: 1 },
+      { pattern: 'devin_weekly_quota', jobs: 1 },
+    ]);
+    expect(c.non_held.provider_wall_triggers).toEqual([{ trigger: 'usage-limit', jobs: 2 }]);
+    expect(c.non_held.pool_kinds).toEqual([{ kind: 'model_capacity', jobs: 1 }]);
+    expect(c.non_held.handoff_triggers).toBeNull();
+    // Advisory only: the weight still rests on held-merge rate alone.
+    expect(c.status).toBe('proposed');
+    // lane-b's clean held merges recorded no provider-environment
+    // evidence — the block is null, never zero-filled.
+    expect(byLane['lane-b']!.held_environment).toBeNull();
+    expect(byLane['lane-b']!.non_held.outcomes).toBe(0);
   });
 
   it('rejects invalid parameters and relative roots', async () => {
