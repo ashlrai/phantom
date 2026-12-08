@@ -157,6 +157,9 @@ describe('tuneRouterWeights', () => {
     expect(report.inputs.work_market.state).toBe('read');
     expect(report.inputs.work_market.truncated).toBe(true);
     expect(report.inputs.work_market.route_decision_rows).toBeGreaterThan(0);
+    // The outcome fold's own market-ledger join reads the same oversized
+    // file: inputs.evidence.market reports that read's cut-tail health.
+    expect(report.inputs.evidence.market).toEqual({ state: 'read', truncated: true });
     expect(report.cohorts).toHaveLength(1);
     expect(report.cohorts[0]).toMatchObject({ lane: 'market-lane', work_class: 'bulk', merged: 1, resolved: 1 });
     expect(report.unattributed_outcomes).toBe(0);
@@ -193,6 +196,37 @@ describe('tuneRouterWeights', () => {
     expect(report.cohorts).toHaveLength(0);
     expect(report.weights).toHaveLength(0);
     expect(report.unattributed_outcomes).toBe(0);
+  });
+
+  it('reports joined-ledger health in inputs.evidence so absent coverage reads honestly', async () => {
+    // jobs.jsonl plus two side ledgers the outcome fold joins; every other
+    // side ledger stays absent under the isolated ASHLR_HOME. The block is
+    // what lets a cohort tally reading 0 be told apart from a ledger that
+    // was missing — the same per-source states the sibling
+    // router.weight-proposals, weight-replay and eval-dataset reports carry.
+    const jobs = [...cohortJobs('a', 'lane-a', 5, 5), ...cohortJobs('b', 'lane-b', 5, 0)].join('\n');
+    const root = mkdtempSync(join(tmpdir(), 'router-tune-'));
+    roots.push(root);
+    mkdirSync(join(root, 'metrics'), { recursive: true });
+    writeFileSync(join(root, 'metrics', 'jobs.jsonl'), jobs);
+    writeFileSync(join(root, 'metrics', 'merge-events.jsonl'), '');
+    writeFileSync(join(root, 'metrics', 'red-master.jsonl'), '');
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW });
+    expect(report.inputs.evidence).toEqual({
+      eval: 'missing',
+      spend: { state: 'missing', truncated: false },
+      market: { state: 'missing', truncated: false },
+      empty_tags: { state: 'missing', truncated: false },
+      merge_events: { state: 'read', truncated: false },
+      red_master: { state: 'read', truncated: false },
+      revert_ledger: 'missing',
+      authority: 'missing',
+      reward: { state: 'missing', truncated: false },
+      launch_cost: { state: 'missing', truncated: false },
+      cross_review: { state: 'missing', truncated: false },
+      review_signal: { state: 'missing', truncated: false },
+      job_cost: { state: 'missing', truncated: false },
+    });
   });
 
   it('passes through fold diagnostics from the jobs ledger', async () => {
