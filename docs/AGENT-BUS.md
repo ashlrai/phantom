@@ -1847,7 +1847,7 @@ invalid clock still answers `unavailable`, never an invented feed.
 
 `phm agents bus work statuses [--job <id>] [--owner <agent>]
 [--exclude-owner <agent>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>]
-[--provider <p>] [--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
+[--provider <p>] [--repo <owner/name>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
 [--contains <text>] [--claims] [--limit <1-512>] [--frame <cli>]` reads the durable
 per-job status registry back — the coordination `statuses` table every
 accepted `work.status` post writes through `setWorkStatus`, one row per
@@ -1861,7 +1861,17 @@ job id breaking ties. `--job` keeps one exact job id, `--status` one
 `WORK_STATUSES` member, `--provider` one `PROVIDERS` member under the
 same closed enum and exact match the feed's `--provider` applies, `--repo`
 the same `owner/name` slug grammar the
-feed's `--repo` applies (case-insensitive against the stored slug), and
+feed's `--repo` applies (case-insensitive against the stored slug), `--key`
+keeps only rows whose declared claim keys overlap that v2 claim key under
+the same `claimKeysOverlap` verdict `claim list --key` and claim acquire
+apply — a `repo:` query matches `repo:`/`path:` declarations in that repo,
+a `path:` query matches overlapping path globs plus the covering whole-repo
+`repo:` claim, and `queue:`/`pr:` queries match same-kind keys only — so
+"which feed-forgotten jobs declare claim scope colliding with mine" is one
+filtered read on the durable registry even after the feed's retained
+receipts roll off (it reads recorded `claimKeys`, never live holds, so it
+needs no `--claims` join; a malformed key is a usage error and a
+well-formed key nothing overlaps is an honest empty match), and
 `--owner`/`--exclude-owner` resolve through the identity registry under
 the same label rule `claim list` applies — a ref matching every label of
 one identity, an unresolvable ref or unreadable registry falling back to
@@ -1893,7 +1903,7 @@ unknown, never an invented empty registry. `fleet_work_statuses` (the
 isolated fleet MCP tool) and `ashlr_agent_bus_work_statuses` (the native
 `phm mcp` gateway, read) serve the same `listBusWorkStatuses` projection
 off one shared parser — `job`/`owner`/`excludeOwner`/`status`/`provider`/
-`repo`/`since`/`before`/`contains`/`claims`/`limit` the same filters under
+`repo`/`key`/`since`/`before`/`contains`/`claims`/`limit` the same filters under
 the same
 validation — so an MCP-connected agent answers "what status did job X
 last report" on either surface after the feed's retained envelopes roll

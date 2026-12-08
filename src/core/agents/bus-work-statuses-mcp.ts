@@ -13,7 +13,7 @@
  * the last recorded status, announcer owner, provider, repo and declared
  * claim keys, narrowed by the same `job` exact-id, `status`
  * WORK_STATUSES-member, `provider` PROVIDERS-member, `repo`
- * owner/name-slug, `owner`/`excludeOwner`
+ * owner/name-slug, `key` claim-key-overlap, `owner`/`excludeOwner`
  * identity-label, `since`/`before` updatedAt window, `contains` row-text
  * search and `limit` honest page the CLI flags apply, with `source`
  * keeping a missing table verified-empty and an unreadable one
@@ -66,7 +66,7 @@ import {
 import { BUS_READ_CONTAINS_MAX } from './bus-unified.js';
 import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
 import { parseSince } from '../fleet/agent-messages.js';
-import { providerSchema, WORK_STATUSES } from './bus-v2-schema.js';
+import { parseClaimKey, providerSchema, WORK_STATUSES } from './bus-v2-schema.js';
 
 /** The claim store's own owner-label bound — printable ASCII, 1–256 chars. */
 const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
@@ -74,7 +74,7 @@ const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
 /** The printable routing-label bound feed job ids share — 1–128 chars. */
 const JOB_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-const WORK_STATUSES_KEYS = new Set(['job', 'owner', 'excludeOwner', 'status', 'provider', 'repo', 'since', 'before', 'contains', 'claims', 'limit']);
+const WORK_STATUSES_KEYS = new Set(['job', 'owner', 'excludeOwner', 'status', 'provider', 'repo', 'key', 'since', 'before', 'contains', 'claims', 'limit']);
 
 export interface AgentBusWorkStatusesArgs {
   /** Keep only the row recorded for this exact job id. */
@@ -89,6 +89,8 @@ export interface AgentBusWorkStatusesArgs {
   provider?: string;
   /** Keep only rows whose recorded repo equals this `owner/name` slug — the same lowercase normalization `work feed --repo` and `claim list --repo` apply. */
   repo?: string;
+  /** Keep only rows whose declared claim keys overlap this v2 claim key under `claimKeysOverlap` — the same overlap verdict `claim list --key` and `claim acquire` apply; the same `phm agents bus work statuses --key` match. */
+  key?: string;
   /** Keep only rows whose `updatedAt` is at or after this cutoff: 15m, 2h, 1d, epoch ms or an ISO time, the same grammar `work statuses --since` takes. */
   since?: number;
   /** Keep only rows whose `updatedAt` is strictly before this cutoff on the same grammar — the exclusive upper bound composing with `since` into one [since, before) window, the same rule `work statuses --before` applies. */
@@ -108,7 +110,10 @@ export interface AgentBusWorkStatusesArgs {
  * and `excludeOwner` the claim store's printable-label bound, `status`
  * the WORK_STATUSES enum, `repo` the same `owner/name` slug grammar the
  * work feed's `repo` filter shares — normalized through
- * `busWorkFeedRepoKey` — `contains` the shared bus `--contains` bound
+ * `busWorkFeedRepoKey` — `key` the same v2 claim-key grammar `claim list
+ * --key` and `claim acquire` validate through `parseClaimKey`, keeping
+ * rows whose declared claim keys overlap it under `claimKeysOverlap` —
+ * `contains` the shared bus `--contains` bound
  * (non-empty, at most `BUS_READ_CONTAINS_MAX`), `since`/`before` the
  * shared bus time grammar resolved through `parseSince` — `since`
  * inclusive and `before` exclusive on the row's `updatedAt`, one
@@ -151,6 +156,11 @@ export function parseAgentBusWorkStatusesArgs(args: Record<string, unknown>): Ag
     const normalized = busWorkFeedRepoKey(repo);
     if (normalized === undefined) return null;
     parsed.repo = normalized;
+  }
+  const key = args.key;
+  if (key !== undefined) {
+    if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
+    parsed.key = key;
   }
   const since = args.since;
   if (since !== undefined) {
@@ -223,6 +233,7 @@ export async function readAgentBusWorkStatuses(
     ...(args.status === undefined ? {} : { status: args.status }),
     ...(args.provider === undefined ? {} : { provider: args.provider }),
     ...(args.repo === undefined ? {} : { repo: args.repo }),
+    ...(args.key === undefined ? {} : { claimKey: args.key }),
     ...(args.since === undefined ? {} : { since: args.since }),
     ...(args.before === undefined ? {} : { before: args.before }),
     ...(args.contains === undefined ? {} : { contains: args.contains }),
