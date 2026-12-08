@@ -4,10 +4,10 @@ import { CONVERSATION_STATES, type ConversationState } from '../core/fleet/agent
 import { AGENT_MESSAGE_KINDS, parseSince, type AgentMessageKind } from '../core/fleet/agent-messages.js';
 import { agentChannelNameSchema } from '../core/agents/bus-identity.js';
 import { BUS_PRIORITIES, type BusPriority } from '../core/fleet/bus-envelope.js';
-import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
+import { WORK_RESULT_OUTCOMES, parseClaimKey, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 
 /** `phm agents conversations`: thin argv adapter for core/fleet/agent-conversations.ts. Exit 0 read, 1 bus unreadable, 2 bad usage. */
-export const AGENTS_CONVERSATIONS_USAGE = `Usage: phm agents conversations [--agent <name>] [--with <name>] [--waiting] [--blocked] [--state <waiting|answered|blocked|done>] [--job <id>] [--waiting-on <name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--in-reply-to <id>] [--id <envelope-id>] [--channel <name>] [--topic <topic>] [--priority <P0|P1|P2|P3>] [--from <name>] [--exclude-from <name>] [--to <name>] [--thread <label>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--kind <ask|reply|handoff|status|blocker>] [--limit <1..1024>] [--frame <cli>] [--json]
+export const AGENTS_CONVERSATIONS_USAGE = `Usage: phm agents conversations [--agent <name>] [--with <name>] [--waiting] [--blocked] [--state <waiting|answered|blocked|done>] [--job <id>] [--waiting-on <name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--in-reply-to <id>] [--id <envelope-id>] [--channel <name>] [--topic <topic>] [--priority <P0|P1|P2|P3>] [--from <name>] [--exclude-from <name>] [--to <name>] [--thread <label>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--kind <ask|reply|handoff|status|blocker>] [--key <claimKey>] [--limit <1..1024>] [--frame <cli>] [--json]
 
 Agent-to-agent messages grouped into threads by reply chain: who is in each
 thread, the latest subject, message count, last activity and one state:
@@ -122,7 +122,18 @@ outcome never matching;
 classified kind is the value — ask, reply, handoff, status or blocker,
 the same vocabulary phm messages --kind filters the flat timeline on —
 so "which threads carry a blocker" is one filtered read of whole
-threads; --limit caps the threads shown, longest-waiting order kept, while matched
+threads; --key keeps only the threads where at least one member
+message's body declares a claim key overlapping that v2 claim key —
+the same busBodyClaimKeyMatch/claimKeysOverlap verdict phm messages
+--key, agents bus inbox --key, channel read --key, agents bus wakes
+--key, comms bus read|watch --key, work statuses --key, claim list
+--key and the work feed's --key apply: a work.post body's claimKeys
+entry or a work.claim/work.release/work.result body's own claimKey
+matches, every other body kind and a body declaring no key never
+does — so "which threads carry traffic touching this repo, path,
+queue or pull request" is one filtered read of whole threads, a
+well-formed key nothing overlaps an honest empty list and a malformed
+key a usage error, never a widened read; --limit caps the threads shown, longest-waiting order kept, while matched
 still reports the full filtered count and omitted the matched threads beyond
 the shown page. --frame <cli> prints the same read
 as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS
@@ -145,7 +156,7 @@ export async function runAgentsConversationsCli(args: string[], out: (text: stri
   let state: ConversationState | undefined, limit: number | undefined, sinceRaw: string | undefined, beforeRaw: string | undefined, contains: string | undefined;
   let inReplyTo: string | undefined, id: string | undefined, channel: string | undefined, topic: string | undefined, priority: BusPriority | undefined, from: string | undefined, excludeFrom: string | undefined, to: string | undefined;
   let withPeer: string | undefined, thread: string | undefined, bodyKind: string | undefined, frame: string | undefined;
-  let kind: AgentMessageKind | undefined, resultOutcome: WorkResultOutcome | undefined;
+  let kind: AgentMessageKind | undefined, resultOutcome: WorkResultOutcome | undefined, claimKey: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!, value = args[i + 1];
     if (arg === '--json' && !json) json = true;
@@ -191,6 +202,13 @@ export async function runAgentsConversationsCli(args: string[], out: (text: stri
       }
       state = value as ConversationState; i++;
     }
+    else if (arg === '--key' && claimKey === undefined && value !== undefined && !value.startsWith('--')) {
+      if (parseClaimKey(value) === undefined) {
+        err('--key must be a v2 claim key (repo:, path:, queue: or pr:).');
+        return 2;
+      }
+      claimKey = value; i++;
+    }
     else if (arg === '--limit' && limit === undefined && value !== undefined && /^[1-9][0-9]*$/.test(value) && Number(value) <= LIMIT_MAX) { limit = Number(value); i++; }
     else if (arg === '--frame' && frame === undefined && value !== undefined && !value.startsWith('--')) { frame = value; i++; }
     else { err(AGENTS_CONVERSATIONS_USAGE); return 2; }
@@ -210,7 +228,7 @@ export async function runAgentsConversationsCli(args: string[], out: (text: stri
   const before = beforeRaw === undefined ? undefined : parseSince(beforeRaw, options.now?.() ?? Date.now());
   if (beforeRaw !== undefined && before === null) { err('--before takes 15m, 2h, 1d, epoch ms or an ISO time.'); return 2; }
   const { formatAgentConversationsText, readAgentConversations } = await import('../core/fleet/agent-conversations.js');
-  const result = readAgentConversations({ agent, waitingOnly, blockedOnly, job, waitingOn, state, since: since ?? undefined, before: before ?? undefined, contains, inReplyTo, id, channel, topic, priority, from, excludeFrom, to, with: withPeer, thread, bodyKind, result: resultOutcome, kind, limit }, options);
+  const result = readAgentConversations({ agent, waitingOnly, blockedOnly, job, waitingOn, state, since: since ?? undefined, before: before ?? undefined, contains, inReplyTo, id, channel, topic, priority, from, excludeFrom, to, with: withPeer, thread, bodyKind, result: resultOutcome, kind, key: claimKey, limit }, options);
   if (adapter !== undefined) {
     const { frameAgentConversations } = await import('../core/agents/bus-cli-adapters.js');
     const framed = frameAgentConversations(adapter.cli, formatAgentConversationsText(result).split('\n'));

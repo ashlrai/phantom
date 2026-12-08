@@ -73,7 +73,7 @@
  */
 import { busReadContains } from './bus-unified.js';
 import { agentChannelNameSchema } from './bus-identity.js';
-import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
+import { WORK_RESULT_OUTCOMES, parseClaimKey, type WorkResultOutcome } from './bus-v2-schema.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import {
   CONVERSATION_STATES, readAgentConversations,
@@ -87,7 +87,7 @@ const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 const CONVERSATION_KEYS = new Set([
   'agent', 'waiting', 'blocked', 'state', 'job', 'waitingOn', 'since', 'before', 'contains',
   'inReplyTo', 'id', 'channel', 'topic', 'priority', 'from', 'excludeFrom', 'to', 'with', 'thread', 'bodyKind',
-  'result', 'kind', 'limit',
+  'result', 'kind', 'key', 'limit',
 ]);
 const LABEL_KEYS = ['agent', 'job', 'waitingOn', 'inReplyTo', 'id', 'from', 'excludeFrom', 'to', 'with', 'thread', 'bodyKind'] as const;
 /** The same page cap `phm agents conversations --limit` and the API param share. */
@@ -138,6 +138,8 @@ export interface AgentBusConversationsArgs {
   result?: WorkResultOutcome;
   /** Keep only threads where at least one member message's classified kind is this — the shared `--kind` rule. */
   kind?: AgentMessageKind;
+  /** Keep only threads where at least one member message's body declares a claim key overlapping this v2 claim key — the shared `--key` rule. */
+  key?: string;
   /** Cap the returned threads, longest-waiting order kept; `matched` still reports the full filtered count. */
   limit?: number;
 }
@@ -223,6 +225,15 @@ export function parseAgentBusConversationsArgs(args: Record<string, unknown>): A
     if (resolved === null || !Number.isSafeInteger(resolved) || resolved < 0) return null;
     parsed.before = resolved;
   }
+  const key = args.key;
+  if (key !== undefined) {
+    // The v2 claim-key grammar `parseClaimKey` owns — deliberately wider
+    // than the printable-label bound every other filter shares, since a
+    // `path:` glob may run to 256 chars and carry spaces; a malformed value
+    // is refused before the store is touched, never a silently emptied page.
+    if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
+    parsed.key = key;
+  }
   const limit = args.limit;
   if (limit !== undefined) {
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > CONVERSATIONS_LIMIT_MAX) return null;
@@ -288,6 +299,7 @@ export async function readAgentBusConversations(
     ...(args.bodyKind === undefined ? {} : { bodyKind: args.bodyKind }),
     ...(args.result === undefined ? {} : { result: args.result }),
     ...(args.kind === undefined ? {} : { kind: args.kind }),
+    ...(args.key === undefined ? {} : { key: args.key }),
     ...(args.limit === undefined ? {} : { limit: args.limit }),
   };
   const result: AgentConversations = read(query);

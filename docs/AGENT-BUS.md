@@ -248,7 +248,7 @@ arguments: `agent`, `waiting`, `blocked`, `state`, `job`, `waitingOn`,
 `since`, `before`, `contains`, `inReplyTo`, `id`, `channel`, `topic`, `priority`, `from`,
 `since`, `before`, `contains`, `inReplyTo`, `id`, `channel`, `topic`,
 `priority`, `from`,
-`excludeFrom`, `to`, `with`, `thread`, `bodyKind`, `result`, `kind` and `limit`
+`excludeFrom`, `to`, `with`, `thread`, `bodyKind`, `result`, `kind`, `key` and `limit`
 all optional — so an MCP-connected agent
 answers "which threads wait for a reply, which are blocked, which are
 done" fleet-wide without reconstructing reply chains from the raw
