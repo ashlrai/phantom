@@ -806,6 +806,87 @@ describe('tuneRouterWeights', () => {
     expect(report.cohorts.every((c) => c.weight === 1 && c.status === 'proposed')).toBe(true);
   });
 
+  it('tallies cohort composition evidence per cohort without feeding the weight', async () => {
+    // The outcome fold joins the bounded repo label, executor model,
+    // queue tier, broker-share sublane, batch-session receipts with
+    // their source-area labels, and the dispatch-stamped (ab, arm)
+    // experiment pair — the same per-group composition tallies
+    // router.weight-proposals carries. lane-a's five members all carry
+    // some of it (j4's overlong model must skip the 128-char bound,
+    // j5 pending still tallies); lane-b's clean merges record none.
+    const claim = (jobId: string, batch: string, area: string): string =>
+      JSON.stringify({ job: jobId, event: 'batch_claim', lane: 'lane-a', batch, area, ts: '2026-11-01T00:00:00Z' });
+    const jobs = [
+      claim('j1', 'RQ-BATCH-aaa', 'src/core'),
+      job('j1', 'lane-a', true, { repo: 'acme/widgets', model: 'gpt-5', tier: 'frontier', sublane: 'fable', ab: 'TERRA-AB-1', arm: 'control' }),
+      claim('j2', 'RQ-BATCH-aaa', 'src/core'),
+      job('j2', 'lane-a', true, { repo: 'acme/widgets', model: 'gpt-5', tier: 'frontier', ab: 'TERRA-AB-1', arm: 'control' }),
+      claim('j3', 'RQ-BATCH-bbb', 'test/core'),
+      job('j3', 'lane-a', true, { repo: 'phantom', model: 'gpt-5-mini', tier: 'work', ab: 'TERRA-AB-1', arm: 'treatment' }),
+      // A resolved non-merge whose model label exceeds the executor bound.
+      job('j4', 'lane-a', false, { repo: 'acme/widgets', model: 'x'.repeat(129), tier: 'frontier' }),
+      // Pending work still tallies its recorded composition.
+      job('j5', 'lane-a', null, { repo: 'lexicon', model: 'gpt-5', tier: 'frontier', sublane: 'fable' }),
+      // lane-b: clean merges carrying no composition evidence at all.
+      job('k1', 'lane-b', true), job('k2', 'lane-b', true),
+      // The batch wrappers' own session rows supply the recorded sizes.
+      '{"job":"RQ-BATCH-aaa","batch_size":4,"ts":"2026-11-01T00:30:00Z"}',
+      '{"job":"RQ-BATCH-bbb","batch_size":2,"ts":"2026-11-01T00:30:00Z"}',
+    ].join('\n');
+    const root = runsDir(jobs);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 5, resolved: 4, merged: 3, pending: 1,
+      repos_known: 5,
+      repos: [
+        { repo: 'acme/widgets', jobs: 3 },
+        { repo: 'lexicon', jobs: 1 },
+        { repo: 'phantom', jobs: 1 },
+      ],
+      // j4's 129-char model is skipped, never truncated into a cell.
+      models_known: 4,
+      models: [
+        { model: 'gpt-5', jobs: 3 },
+        { model: 'gpt-5-mini', jobs: 1 },
+      ],
+      tiers_known: 5,
+      tiers: [
+        { tier: 'frontier', jobs: 4 },
+        { tier: 'work', jobs: 1 },
+      ],
+      sublanes_known: 2,
+      sublanes: [{ sublane: 'fable', jobs: 2 }],
+      batch_members_known: 3,
+      // Session sizes 4, 4 and 2 over the three members whose receipts stood.
+      batch_size_known: 3,
+      batch_size_mean: 3.333333,
+      areas_known: 3,
+      areas: [
+        { area: 'src/core', jobs: 2 },
+        { area: 'test/core', jobs: 1 },
+      ],
+      experiment_arms_known: 3,
+      experiment_arms: [
+        { ab: 'TERRA-AB-1', arm: 'control', jobs: 2 },
+        { ab: 'TERRA-AB-1', arm: 'treatment', jobs: 1 },
+      ],
+    });
+    // No recorded composition evidence: honest zero-known, null tallies.
+    expect(byLane['lane-b']).toMatchObject({
+      repos_known: 0, repos: null,
+      models_known: 0, models: null,
+      tiers_known: 0, tiers: null,
+      sublanes_known: 0, sublanes: null,
+      batch_members_known: 0, batch_size_known: 0, batch_size_mean: null,
+      areas_known: 0, areas: null,
+      experiment_arms_known: 0, experiment_arms: null,
+    });
+    // Advisory only: lane-a 3/4 held vs pool 5/6 -> (3/4)/(5/6) = 0.9.
+    expect(byLane['lane-a']!.weight).toBeCloseTo(0.9, 5);
+    expect(byLane['lane-a']!.status).toBe('proposed');
+  });
+
   it('reports an all-zero non_held block with null tallies when every outcome held', async () => {
     const root = runsDir(cohortJobs('a', 'lane-a', 6, 6).join('\n'));
     const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW });

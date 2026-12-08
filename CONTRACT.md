@@ -2470,7 +2470,20 @@ receipt stands and a later unmeasured launch clears an earlier posture,
 so each block describes the last recorded dispatch or detection
 environment, never an average over attempts. Advisory context never
 folded into the weight, each block null when no member recorded that
-family's evidence. The report also carries the outside-PR community-seat
+family's evidence. Each cohort also tallies the recorded composition
+evidence the outcome fold already joined — the same per-group figures
+`router.weight-proposals` carries, folded over every member outcome:
+`repos_known`/`repos`, `models_known`/`models`, `tiers_known`/`tiers`
+and `sublanes_known`/`sublanes` top-eight label tallies over the
+bounded repo, executor-model (128-char bound), queue-tier (same bound)
+and broker-share sublane words; `batch_members_known` over standing
+`RQ-BATCH-*` session receipts plus `batch_size_known`/`batch_size_mean`
+and `areas_known`/`areas` over the session's recorded member count and
+the claim's source-area labels; and `experiment_arms_known`/
+`experiment_arms` over the recorded `(ab, arm)` cells with a missing
+half null — advisory context never folded into the weight, every
+tally null or zero when no member recorded that evidence. The report
+also carries the outside-PR community-seat
 tallies an optional `communitySeats` read supplies — an
 `OutsidePrCommunitySeatsRead` (`readOutsidePrCommunitySeats` over
 `metrics/outside-pr-outcomes.jsonl`, community-seats.ts), reported as
