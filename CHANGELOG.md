@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 3.30.129 |
-| Latest dated changelog release (2026-12-08) | 3.30.129 |
+| Source package | 3.30.130 |
+| Latest dated changelog release (2026-12-08) | 3.30.130 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -15,28 +15,6 @@ Versions map to milestone series: **2.1.0** = v2.1 "Harden & Prove" (H1–H8),
 hub (M1–M20). Entries below detail each milestone; dates are merge dates into `master`.
 
 ---
-
-## [3.30.130](https://github.com/ashlrai/phantom/compare/v3.30.129...v3.30.130) (2026-12-08)
-
-
-### Fixes
-
-* **verify-changed:** walk relative imports in emptyChangedTests to reject empty or cyclic wrappers ([#12791](https://github.com/ashlrai/phantom/issues/12791)) ([b27e925](https://github.com/ashlrai/phantom/commit/b27e925c6b1ade7d8f522db7dd9efe6340b23595))
-
-
-### Changes
-
-* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796745457-N17:** ([#12783](https://github.com/ashlrai/phantom/issues/12783)) ([7f9aa41](https://github.com/ashlrai/phantom/commit/7f9aa413f8e8dac4edb5930968dd8a81cc9d0643))
-* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796745456-N17:** ([#12785](https://github.com/ashlrai/phantom/issues/12785)) ([971c095](https://github.com/ashlrai/phantom/commit/971c095be5e17355a9536010073da754803ff404))
-* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796747644-N17:** ([#12788](https://github.com/ashlrai/phantom/issues/12788)) ([a17f4d4](https://github.com/ashlrai/phantom/commit/a17f4d45f6da20ab388a5b73a971063b4c420214))
-* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796745520-N17:** ([#12784](https://github.com/ashlrai/phantom/issues/12784)) ([40e0d81](https://github.com/ashlrai/phantom/commit/40e0d814e5eeaa9e88bac0c20f0cad8bad10ca20))
-* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796747314-N17:** ([#12787](https://github.com/ashlrai/phantom/issues/12787)) ([19acdd5](https://github.com/ashlrai/phantom/commit/19acdd5ee86ac8b67d8cba1d4f5e37eb6e6065cc))
-* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796748083-N17:** ([#12790](https://github.com/ashlrai/phantom/issues/12790)) ([fa98aa2](https://github.com/ashlrai/phantom/commit/fa98aa25e1b6d55a2c5f05d220090f7c676cc98d))
-
-
-### Tests
-
-* **m166:** statically import model-racing for export checks to avoid 5s cold-transform timeout ([#12792](https://github.com/ashlrai/phantom/issues/12792)) ([ca36eb0](https://github.com/ashlrai/phantom/commit/ca36eb030f180e8d92f6674f5dc729bdbb463ecd))
 
 ## [Unreleased]
 
@@ -190,6 +168,28 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [3.30.130] - 2026-12-08
+
+
+### Fixes
+
+* **verify-changed:** walk relative imports in emptyChangedTests to reject empty or cyclic wrappers ([#12791](https://github.com/ashlrai/phantom/issues/12791)) ([b27e925](https://github.com/ashlrai/phantom/commit/b27e925c6b1ade7d8f522db7dd9efe6340b23595))
+
+
+### Changes
+
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796745457-N17:** ([#12783](https://github.com/ashlrai/phantom/issues/12783)) ([7f9aa41](https://github.com/ashlrai/phantom/commit/7f9aa413f8e8dac4edb5930968dd8a81cc9d0643))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796745456-N17:** ([#12785](https://github.com/ashlrai/phantom/issues/12785)) ([971c095](https://github.com/ashlrai/phantom/commit/971c095be5e17355a9536010073da754803ff404))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796747644-N17:** ([#12788](https://github.com/ashlrai/phantom/issues/12788)) ([a17f4d4](https://github.com/ashlrai/phantom/commit/a17f4d45f6da20ab388a5b73a971063b4c420214))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796745520-N17:** ([#12784](https://github.com/ashlrai/phantom/issues/12784)) ([40e0d81](https://github.com/ashlrai/phantom/commit/40e0d814e5eeaa9e88bac0c20f0cad8bad10ca20))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796747314-N17:** ([#12787](https://github.com/ashlrai/phantom/issues/12787)) ([19acdd5](https://github.com/ashlrai/phantom/commit/19acdd5ee86ac8b67d8cba1d4f5e37eb6e6065cc))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796748083-N17:** ([#12790](https://github.com/ashlrai/phantom/issues/12790)) ([fa98aa2](https://github.com/ashlrai/phantom/commit/fa98aa25e1b6d55a2c5f05d220090f7c676cc98d))
+
+
+### Tests
+
+* **m166:** statically import model-racing for export checks to avoid 5s cold-transform timeout ([#12792](https://github.com/ashlrai/phantom/issues/12792)) ([ca36eb0](https://github.com/ashlrai/phantom/commit/ca36eb030f180e8d92f6674f5dc729bdbb463ecd))
 
 ## [3.30.129] - 2026-12-08
 
