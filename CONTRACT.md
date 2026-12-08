@@ -4576,7 +4576,7 @@ undefined for non-claim bodies so opaque mail still appends),
 `BusClaimJobRef` claim views share — id, announcer, status, title, newest
 detail and the `postId`/`statusId` receipt citations.
 `listBusClaims(BusClaimsListOptions)` (`root?`, `now?`, `key?`, `owner?`,
-`excludeOwner?`, `contains?`, `since?`, `before?`, `origin?`, `repo?`, `job?`, `jobs?`, `limit?`) is the
+`excludeOwner?`, `contains?`, `since?`, `before?`, `origin?`, `repo?`, `job?`, `jobs?`, `diverged?`, `limit?`) is the
 read-side companion: it returns the live coordination claims as
 `CoordinationView` rows (fencing tokens never leave the store) with `source`
 of `missing` (verified empty), `available` or `unavailable` (holds unknown,
@@ -4627,17 +4627,30 @@ result's `feed` field reports the feed read state; a non-`ok` feed leaves
 feed job — the same `coordinationRowBlocks` overlap the feed's holds join
 and `key` apply, decided over every claim key the job's `work.post`
 announcement declared — and the result's `job` field (`{id, announced,
-claimKeys}`) reports how the id resolved once the feed read completes. The
-same work-feed read serves `job` and `jobs`, so `feed` reports its state
-whenever either is given; a feed that reads ok but names no such job leaves
+claimKeys}`) reports how the id resolved once the feed read completes. A
+set `diverged` keeps only the live claims that block at least one
+DIVERGED feed job — a job whose newest retained `work.result` citation
+reports a terminal outcome (`complete`/`failed`) newer than the job's
+last status move while the job still reads open, the same
+`busWorkJobDivergedResult` verdict `work feed --diverged` and the
+unified inbox's reconciliation items apply — narrowed through the same
+`coordinationRowBlocks` overlap over every claim key every diverged
+job's `work.post` announcement declared, composing conjunctively with
+`job` (a claim must block the named job AND a diverged one); the ok
+result's `divergedJobs` counts how many feed jobs the verdict flagged,
+so an empty page distinguishes "nothing diverged" from "diverged work
+no live claim blocks". The
+same work-feed read serves `job`, `jobs` and `diverged`, so `feed`
+reports its state
+whenever any was given; a feed that reads ok but names no such job leaves
 the list provably empty, a feed that cannot complete while claims remain
 listed answers `unavailable` with `feed` carrying the feed's own state
 (never an unfiltered or invented-empty list), and a claim table already
 empty keeps its proven-empty list under the reported `feed` state.
 Whenever that feed read ran far enough to prove its scan coverage the
 result also carries `feedSkipped` — the tolerant scan's verified
-damaged-row count, 0 on a clean or verified-missing store — so a `job` or
-`jobs` resolution decided on partial coverage (a skipped `work.post` or
+damaged-row count, 0 on a clean or verified-missing store — so a `job`,
+`jobs` or `diverged` resolution decided on partial coverage (a skipped `work.post` or
 `work.status` could have changed the answer) reports how complete its
 verdict was; a feed that never scanned leaves `feedSkipped` absent, never
 an invented zero. A set
@@ -4650,7 +4663,7 @@ beyond the shown page: the same honest-truncation pair `work feed
 --limit` reports, so a cut page never passes a truncated slice off as the
 whole table. `matched`/`omitted` are present only when `limit` was given;
 absent `limit` returns the whole filtered list exactly as before.
-`phm agents bus claim list [--key] [--owner] [--exclude-owner] [--origin] [--contains] [--since] [--before] [--job] [--jobs] [--limit]`
+`phm agents bus claim list [--key] [--owner] [--exclude-owner] [--origin] [--contains] [--since] [--before] [--job] [--jobs] [--diverged] [--limit]`
 prints it.
 `listBusWorkStatuses(BusWorkStatusesOptions)` (`root?`, `now?`, `job?`,
 `owner?`, `excludeOwner?`, `status?`, `repo?`, `since?`, `before?`,

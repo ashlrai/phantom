@@ -4473,6 +4473,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "minLength": 1,
           "type": "string",
         },
+        "diverged": {
+          "description": "<description>",
+          "type": "boolean",
+        },
         "excludeOwner": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,256}$",

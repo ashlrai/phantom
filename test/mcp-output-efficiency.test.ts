@@ -307,8 +307,9 @@ describe('native MCP tool inventory', () => {
     expect(agentBusClaimBytes).toBeLessThanOrEqual(5559);
     const agentBusClaims = addedTools.find(tool => tool.name === 'ashlr_agent_bus_claims')!;
     const agentBusClaimsBytes = Buffer.byteLength(JSON.stringify(agentBusClaims)) + 1;
-    // ashlr_agent_bus_claims measured 6,880 bytes with its comma; no headroom.
-    expect(agentBusClaimsBytes).toBeLessThanOrEqual(6880);
+    // ashlr_agent_bus_claims measures 7,785 bytes with its comma after its
+    // diverged feed-divergence filter joined the argument set; no headroom.
+    expect(agentBusClaimsBytes).toBeLessThanOrEqual(7785);
     const agentBusWorkClaims = addedTools.find(tool => tool.name === 'ashlr_agent_bus_work_claims')!;
     const agentBusWorkClaimsBytes = Buffer.byteLength(JSON.stringify(agentBusWorkClaims)) + 1;
     // ashlr_agent_bus_work_claims measured 4,988 bytes with its comma; no headroom.
