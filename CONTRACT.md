@@ -2700,6 +2700,15 @@ the claim's source-area labels; and `experiment_arms_known`/
 `experiment_arms` over the recorded `(ab, arm)` cells with a missing
 half null — advisory context never folded into the weight, every
 tally null or zero when no member recorded that evidence. Each cohort
+also reports `passk_known`/`passk_mean` — the eval lane-scores
+projection's standing `passPowK` the outcome fold already joined as
+`o.passk`, the (lane, model) pair's pass^k score recorded only when
+both halves resolved under a healthy projection and the pair was not
+ambiguous — folded over every member outcome; the coverage count
+reads exactly the members the eval evidence reached
+(`inputs.evidence.eval` reports the projection's own health) and the
+mean stays null when none recorded, advisory context never folded
+into the weight. Each cohort
 also tallies the recorded execution provenance the outcome fold
 already joined — the same per-group figures `router.weight-proposals`
 carries: `node_outcomes_known`/`node_verdicts` and
