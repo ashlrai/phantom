@@ -72,6 +72,14 @@ export interface ConversationMessage {
    * without the bus read, so it never matches a `topic` filter — the same
    * "unknown stays out" rule every other own-field filter keeps. */
   topic?: string;
+  /** The claim keys the message's body declares, verbatim and unvalidated —
+   * the same `busBodyClaimKeys` read every bus read's `--key` filter
+   * applies: a `work.post` body's `claimKeys` entries, a
+   * `work.claim`/`work.release`/`work.result` body's own `claimKey`, and
+   * nothing for every other body kind and shape. Absent when the body
+   * declares no key, so it never matches a `key` filter — the same
+   * "unknown stays out" rule every other own-field filter keeps. */
+  claimKeys?: readonly string[];
 }
 
 export interface ConversationAgent { name: string; label: string; known: boolean; node: string | null }
@@ -90,6 +98,8 @@ export interface ConversationItem {
   result?: string;
   /** The member's parsed `group:<room>:<topic>` topic component, verbatim — the same field the thread-level `topic` filter reads; absent when the member's `to` label parses to no topic. */
   topic?: string;
+  /** The member's declared claim keys, verbatim — the same `busBodyClaimKeys` field the thread-level `key` filter reads through the caller-supplied overlap predicate; absent when the body declares none. */
+  claimKeys?: readonly string[];
 }
 /** Two agents that exchanged messages in this thread, for the map's line. */
 export interface ConversationLink { a: string; b: string; count: number; lastAt: string }
@@ -287,6 +297,21 @@ export interface ConversationQuery {
    * so "which threads carry a blocker" is one filtered read of whole
    * threads. Whole threads, never partial message lists. */
   kind?: AgentMessageKind;
+  /** Keep only threads where at least one member message's body declares a
+   * claim key overlapping this v2 claim key — the same
+   * `busBodyClaimKeys`/`claimKeysOverlap` verdict every bus read's `--key`
+   * filter applies (`phm messages --key`, `agents bus inbox --key`,
+   * `channel read --key`, `agents bus wakes --key`, `comms bus
+   * read|watch --key`, `work statuses --key`, `claim list --key` and the
+   * work feed's `--key`): a `work.post` body's `claimKeys` entry or a
+   * `work.claim`/`work.release`/`work.result` body's own `claimKey`
+   * matches, every other body kind and a body declaring no key never does,
+   * so "which threads carry traffic touching this repo, path, queue or
+   * pull request" is one filtered read of whole threads — decided through
+   * the caller-supplied `keyMatch` predicate the pure model cannot build
+   * itself, an absent predicate or a member declaring no keys never
+   * matching. Whole threads, never partial message lists. */
+  key?: string;
   /** Cap the returned threads, newest order kept (longest-waiting first,
    * then newest); absent means every matched thread. `matched` still
    * reports the full filtered count. */
@@ -363,7 +388,8 @@ export function groupConversations(messages: readonly ConversationMessage[], now
         ...(m.thread === null || m.thread === undefined ? {} : { thread: m.thread }),
         ...(m.bodyKind === undefined ? {} : { bodyKind: m.bodyKind }),
         ...(m.result === undefined ? {} : { result: m.result }),
-        ...(m.topic === undefined ? {} : { topic: m.topic }) })),
+        ...(m.topic === undefined ? {} : { topic: m.topic }),
+        ...(m.claimKeys === undefined || m.claimKeys.length === 0 ? {} : { claimKeys: m.claimKeys }) })),
     });
   }
   return out.sort((a, b) => (b.waiting?.ms ?? -1) - (a.waiting?.ms ?? -1) || (a.lastAt < b.lastAt ? 1 : a.lastAt > b.lastAt ? -1 : a.id < b.id ? -1 : 1));
@@ -479,7 +505,8 @@ export function waitingRequest(c: Conversation): ConversationItem | undefined {
  */
 export function filterConversations(list: readonly Conversation[], query: ConversationQuery,
   identityOf?: AgentIdentityKeyFor, waitingOnMatch?: (on: string, from: string) => boolean,
-  refKeyFor?: AgentIdentityKeyFor, toMatch?: (value: string) => boolean): Conversation[] {
+  refKeyFor?: AgentIdentityKeyFor, toMatch?: (value: string) => boolean,
+  keyMatch?: (claimKeys: readonly string[]) => boolean): Conversation[] {
   const agent = query.agent?.toLowerCase();
   const keyFor = refKeyFor ?? identityOf;
   const key = agent !== undefined ? keyFor?.(query.agent!) : undefined;
@@ -525,6 +552,7 @@ export function filterConversations(list: readonly Conversation[], query: Conver
     && (query.bodyKind === undefined || c.messages.some(m => m.bodyKind === query.bodyKind))
     && (query.result === undefined || c.messages.some(m => m.result === query.result))
     && (query.kind === undefined || c.messages.some(m => m.kind === query.kind))
+    && (query.key === undefined || c.messages.some(m => keyMatch?.(m.claimKeys ?? []) === true))
     && (channelPrefix === undefined || c.messages.some(m => m.to.startsWith(channelPrefix)))
     && (query.topic === undefined || c.messages.some(m => m.topic === query.topic))
     && (query.to === undefined || c.messages.some(m => toMatch?.(m.to) === true))

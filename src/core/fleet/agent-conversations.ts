@@ -13,7 +13,7 @@
 import { JOB_THREAD_PREFIX, agentName, projectAgentMessages } from './agent-messages.js';
 import { groupAddressTopicOf } from './bus-group.js';
 import { busBodyJobId, labelIdentityOf } from '../agents/bus-unified.js';
-import { busBodyKind, busBodyResultOutcome } from '../agents/bus-v2-schema.js';
+import { busBodyClaimKeys, busBodyKind, busBodyResultOutcome, claimKeysOverlap } from '../agents/bus-v2-schema.js';
 import { agentLabels, agentRefAddressMatcher, readAgentRegistry, resolveAgent,
   type AgentIdentity, type AgentIdentityKeyFor, type AgentRegistry } from '../agents/bus-identity.js';
 import { scanBusInbox, type BusInboxOptions, type BusInboxReceipt } from './bus-inbox.js';
@@ -63,6 +63,11 @@ function conversationMessages(rows: readonly BusInboxReceipt[]): ConversationMes
     // item so the thread-level filter can match it; an agent address, a
     // bare `group:<room>` or a malformed topic stays absent, never guessed.
     const topic = groupAddressTopicOf(addressed.get(m.id) ?? '');
+    // The claim keys the body declares, verbatim — the same `busBodyClaimKeys`
+    // read every bus read's `--key` filter applies, carried to the member item
+    // so the thread-level `key` filter can match it; a body declaring no key
+    // stays absent, never an empty list passed off as declared scope.
+    const claimKeys = busBodyClaimKeys(body);
     return {
       id: m.id, from: m.from.name, to: m.to.name, kind: m.kind, subject: m.summary, at: Date.parse(m.ts),
       replyTo: text(body?.replyTo) ?? text(body?.inReplyTo),
@@ -77,6 +82,7 @@ function conversationMessages(rows: readonly BusInboxReceipt[]): ConversationMes
       // outcome stays absent, never guessed.
       result: busBodyResultOutcome(body) ?? undefined,
       ...(topic === null ? {} : { topic }),
+      ...(claimKeys.length === 0 ? {} : { claimKeys }),
       ...(jobIds.size === 0 ? {} : { jobIds: [...jobIds].sort() }),
       // The message projection's conversation key is the declared thread bucket —
       // a v2 `thread` label, `threadId`, `job:<id>` or origin — the same key
@@ -150,13 +156,13 @@ function waitingOnScope(ref: string, registry: AgentRegistry | undefined): (on: 
 function buildAgentConversations(scan: { source: AgentConversations['source']; rows: readonly BusInboxReceipt[]; skipped?: number },
   query: ConversationQuery, now: number, identityOf?: AgentIdentityKeyFor,
   waitingOnMatch?: (on: string, from: string) => boolean, refKeyFor?: AgentIdentityKeyFor,
-  toMatch?: (value: string) => boolean): AgentConversations {
+  toMatch?: (value: string) => boolean, keyMatch?: (claimKeys: readonly string[]) => boolean): AgentConversations {
   const head = { schema: 'agents.conversations.v1' as const, version: 1 as const, generatedAt: new Date(now).toISOString(), source: scan.source };
   const skipped = scan.skipped ?? 0;
   if (scan.source === 'unavailable') return { ...head, conversations: null, matched: null, omitted: null, waiting: null, skipped };
   const rows = scan.rows.filter(row => agentToAgent(row.envelope) && row.receivedAt <= now);
   const all = buildConversations(conversationMessages(rows), now);
-  const matched = filterConversations(all, query, identityOf, waitingOnMatch, refKeyFor, toMatch);
+  const matched = filterConversations(all, query, identityOf, waitingOnMatch, refKeyFor, toMatch, keyMatch);
   const shown = query.limit === undefined ? matched : matched.slice(0, query.limit);
   return { ...head, conversations: shown,
     matched: matched.length, omitted: matched.length - shown.length, waiting: all.filter(c => c.state === 'waiting').length, skipped };
@@ -185,7 +191,16 @@ export function readAgentConversations(query: ConversationQuery = {}, options: B
   // identity it resolves to — so a missing or unreadable registry degrades
   // to exact-label matching, never a widened one.
   const toMatch = query.to === undefined ? undefined : agentRefAddressMatcher(query.to, registry);
-  return buildAgentConversations(scanBusInbox(options), query, (options.now ?? Date.now)(), identityOf, waitingOnMatch, refKeyFor, toMatch);
+  // `key` keeps the threads where a member message's body declares a claim
+  // key overlapping the query — the same `claimKeysOverlap` verdict every
+  // bus read's `--key` filter applies, decided on each member's declared
+  // `busBodyClaimKeys` list so a `repo:` query also matches declared
+  // `path:` keys in that repo while other kinds never cross. The value is
+  // validated by the callers' `parseClaimKey` grammar; an unparseable key
+  // overlaps nothing, so it is an honest empty list, never a widened one.
+  const keyMatch = query.key === undefined ? undefined
+    : (claimKeys: readonly string[]) => claimKeys.some(declared => claimKeysOverlap(query.key!, declared));
+  return buildAgentConversations(scanBusInbox(options), query, (options.now ?? Date.now)(), identityOf, waitingOnMatch, refKeyFor, toMatch, keyMatch);
 }
 
 /** `phm agents conversations` for people: one line per thread. */

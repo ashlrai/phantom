@@ -616,6 +616,43 @@ describe('v2 work threads', () => {
     expect(ten.messages.map(m => m.result ?? null)).toEqual([null, 'complete', null]);
   });
 
+  it('key keeps the whole threads holding a member whose body declares an overlapping claim key', () => {
+    const root = bus(WORK);
+    const read = (query: Parameters<typeof readAgentConversations>[0]) =>
+      readAgentConversations(query, { root, now: () => NOW }).conversations!.map(c => c.id);
+    // RQ-PEER9's post declares repo:ashlrai/phantom + queue:peer-work-abc and
+    // its result/release siblings cite queue:/repo: keys; RQ-PEER10's post and
+    // result/release declare repo:ashlrai/phantom only — a repo: query matches
+    // both threads through any member's declared key.
+    expect(read({ key: 'repo:ashlrai/phantom' }).sort()).toEqual(['job:RQ-PEER10', 'job:RQ-PEER9']);
+    // queue: matches same-kind keys only — RQ-PEER9's post claimKeys entry and
+    // its work.result's own claimKey both declare it; RQ-PEER10 declares none.
+    expect(read({ key: 'queue:peer-work-abc' })).toEqual(['job:RQ-PEER9']);
+    // A well-formed key nothing overlaps is an honest empty list; an
+    // unparseable key overlaps nothing either — never a widened read.
+    expect(read({ key: 'repo:other/project' })).toEqual([]);
+    expect(read({ key: 'not-a-key' })).toEqual([]);
+    // It composes like every other member-level filter.
+    expect(read({ key: 'repo:ashlrai/phantom', job: 'RQ-PEER9' })).toEqual(['job:RQ-PEER9']);
+    expect(read({ key: 'repo:ashlrai/phantom', job: 'RQ-NOPE' })).toEqual([]);
+    // The member items carry the declared keys the filter reads; a body
+    // declaring none stays absent.
+    const nine = readAgentConversations({ job: 'RQ-PEER9' }, { root, now: () => NOW }).conversations![0]!;
+    expect(nine.messages.map(m => m.claimKeys ?? null)).toEqual([
+      ['repo:ashlrai/phantom', 'queue:peer-work-abc'], null, ['queue:peer-work-abc']]);
+    const ten = readAgentConversations({ job: 'RQ-PEER10' }, { root, now: () => NOW }).conversations![0]!;
+    expect(ten.messages.map(m => m.claimKeys ?? null)).toEqual([['repo:ashlrai/phantom'], ['repo:ashlrai/phantom'], ['repo:ashlrai/phantom']]);
+  });
+
+  it('the CLI --key filters threads and refuses a malformed key', async () => {
+    const root = bus(WORK), lines: string[] = [], errors: string[] = [];
+    const run = (args: string[]) => runAgentsConversationsCli(args, text => lines.push(text), text => errors.push(text), { root, now: () => NOW });
+    expect(await run(['--key', 'queue:peer-work-abc', '--json'])).toBe(0);
+    expect(JSON.parse(lines.pop()!).conversations.map((c: { id: string }) => c.id)).toEqual(['job:RQ-PEER9']);
+    expect(await run(['--key', 'bogus key'])).toBe(2);
+    expect(errors.pop()).toContain('--key must be a v2 claim key');
+  });
+
   it('the CLI --job prints only that job\'s threads and refuses a bad id', async () => {
     const root = bus(WORK), lines: string[] = [], errors: string[] = [];
     const run = (args: string[]) => runAgentsConversationsCli(args, text => lines.push(text), text => errors.push(text), { root, now: () => NOW });
