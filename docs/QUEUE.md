@@ -701,16 +701,23 @@ dispatcher excludes from `claude`, `claude-api` and every metered lane as
 `claude_recovery_lane_excluded`; `bin/batch-sessions.json` scopes Devin, so
 an out-of-scope repo — or a declared `size<=N` over `sm_max_lines` —
 records `devin_scope_unavailable` (a devin-hinted row only while a
-fallback lane stays open); and a codex-local-hinted row whose declared
-`size<=N` over 60 records `local_scope_unavailable`. The size bound
+fallback lane stays open); and a codex-local-hinted row records
+`local_scope_unavailable` when its declared `size<=N` exceeds 60 or —
+for `mid`-tier rows — when the admission block's `local_mid` count
+reaches `local_mid_cap`. The size bound
 resolves exactly like dispatchd's `_size_hint`: the row's
 router-queue.md `(attrs)` envelope first, then — only when no envelope
 matches — the job's prompt body read from its `queue/prompts/` path (or
 the canonical `queue/prompts/<job>.md`, with the runs-root `<job>.prompt`
 serving an empty read), so an envelope-less row with no declaration
-anywhere reads as unbounded, never as a guessed pass. Gates with no
-published reading stay unmodelled: codex-local health and its mid-tier
-concurrency cap, and per-tick fallback evaluation.
+anywhere reads as unbounded, never as a guessed pass. dispatchd probes
+codex-local's loopback before the scope check and publishes the tick's
+verdict as admission `codex_local_healthy` beside `local_mid` and
+`local_mid_cap`: a proven `false` records `local_unhealthy` on
+codex-local-hinted rows instead, matching the dispatcher's elif order,
+while an absent or non-boolean reading stays unknown and leaves the
+scope verdicts standing. Gates with no
+published reading stay unmodelled: per-tick fallback evaluation.
 The derived view reads the same status.json lane records the report already
 trusts, so a published `healthy: false` on omlx — the dispatcher's per-tick
 loopback verdict — records `local_unhealthy` on that lane exactly as the

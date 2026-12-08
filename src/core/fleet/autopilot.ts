@@ -41,7 +41,7 @@ import { laneLaunchTarget } from './lane-launch-target.js';
 import { readLaneTargets, type LaneTargetsV1 } from './runs-lane-targets.js';
 import { readRebaseStatus } from './rebase-status.js';
 import {
-  derivedRowCodes, marketContext, marketLaneView, LOCAL_LANES,
+  admissionLocalGates, derivedRowCodes, marketContext, marketLaneView, LOCAL_LANES,
   type ReadyMarketRow, type UnfedMarketInputs,
 } from './unfed-market.js';
 
@@ -136,12 +136,16 @@ export async function readFleetAutopilotState(
   const runsDir = opts.runsDir ?? join(homedir(), '.ashlr-runs');
   const now = opts.now ?? (() => new Date());
   const [status, queue, slots, rebase, localWorkers, holds, marketFiles] = await Promise.all([
-    (async (): Promise<{ source: Source; report: FleetAdmissionReport | null; tick?: number; healthy?: Map<string, boolean>; quotaDeferredLanes?: Set<string> }> => {
+    (async (): Promise<{ source: Source; report: FleetAdmissionReport | null; tick?: number; healthy?: Map<string, boolean>; quotaDeferredLanes?: Set<string>; localGates?: ReturnType<typeof admissionLocalGates> }> => {
       try {
         const text = await (opts.statusText ?? ((path) => readFile(path, 'utf8')))(join(runsDir, 'queue', 'status.json'));
         const snapshot = JSON.parse(text);
         const tick = typeof snapshot?.last_tick === 'string' ? Date.parse(snapshot.last_tick) : NaN;
         const admission = snapshot?.admission;
+        // dispatchd's codex-local gate verdicts (local_mid, local_mid_cap,
+        // codex_local_healthy) ride the admission block; the replay applies
+        // them to codex-local rows like dispatchd's own market loop.
+        const localGates = admissionLocalGates(admission, snapshot?.last_tick);
         // The dispatcher's per-lane `healthy` flag gates local executors
         // (omlx) in the market replay; absent or non-boolean stays unknown.
         const healthy = new Map<string, boolean>();
@@ -155,7 +159,7 @@ export async function readFleetAutopilotState(
         }
         if (!hasAdmissionDecision(admission?.admit, admission?.decision) ||
             (admission.ts !== undefined && admission.ts !== snapshot.last_tick)) {
-          return { source: 'degraded', report: null, healthy };
+          return { source: 'degraded', report: null, healthy, localGates };
         }
         const report = explainFleetAdmission(snapshot);
         const quotaDeferredLanes = new Set<string>();
@@ -165,7 +169,7 @@ export async function readFleetAutopilotState(
             if (quota?.routine?.admit === false && quota?.critical?.admit === false) quotaDeferredLanes.add(lane);
           }
         }
-        return { source: 'healthy', report, tick, healthy, quotaDeferredLanes };
+        return { source: 'healthy', report, tick, healthy, quotaDeferredLanes, localGates };
       } catch (error) {
         return { source: (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? 'missing' : 'degraded', report: null };
       }
@@ -256,6 +260,7 @@ export async function readFleetAutopilotState(
           resourceLive: resourceLive.text || null,
           admission,
           nowMs: generatedAt.getTime(),
+          ...(status.localGates ?? {}),
         },
         rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission).rows,
         ...(status.healthy !== undefined && status.healthy.size > 0 ? { healthy: status.healthy } : {}),

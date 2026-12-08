@@ -164,6 +164,38 @@ export interface UnfedMarketInputs {
   admission?: ReadyAdmission | null;
   /** Evaluation instant (epoch ms); adaptive signals older than 300 s are ignored, and status.json's last_tick freshness is judged against it. */
   nowMs?: number;
+  /** status.json admission.local_mid — codex-local mid-tier jobs holding slots at the tick; absent or null stays unknown. */
+  localMid?: number | null;
+  /** status.json admission.local_mid_cap — dispatchd's codex-local mid-tier cap (already published); absent or null stays unknown. */
+  localMidCap?: number | null;
+  /** status.json admission.codex_local_healthy — dispatchd's codex-local loopback probe verdict this tick; absent or null stays unknown. */
+  codexLocalHealthy?: boolean | null;
+}
+
+/**
+ * The codex-local gate scalars status.json's admission block publishes for the
+ * market replay: `local_mid` (mid-tier codex-local jobs holding slots) and
+ * `local_mid_cap` beside dispatchd's `codex_local_healthy` loopback verdict.
+ * The admission block is per-tick evidence only while its `ts` still names the
+ * status document's `last_tick` — the same guard fleetStopVerdict applies — so
+ * a stale or foreign block yields unknowns, never guessed counts. Each field
+ * validates independently: a malformed count or flag reads null.
+ */
+export function admissionLocalGates(admission: unknown, lastTick?: unknown): {
+  localMid: number | null;
+  localMidCap: number | null;
+  codexLocalHealthy: boolean | null;
+} {
+  const none = { localMid: null, localMidCap: null, codexLocalHealthy: null };
+  if (!isRecord(admission)) return none;
+  if (admission.ts !== undefined && admission.ts !== lastTick) return none;
+  const int = (value: unknown): number | null =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  return {
+    localMid: int(admission.local_mid),
+    localMidCap: int(admission.local_mid_cap),
+    codexLocalHealthy: typeof admission.codex_local_healthy === 'boolean' ? admission.codex_local_healthy : null,
+  };
 }
 
 /** The market-resolved requirement fields of one runnable ready row. */
@@ -534,6 +566,14 @@ interface MarketContext {
    * devin-hinted rows. "In view" is approximated as a builtin lane or an
    * executor-ready slots.json advertisement. */
   devinFallbackOpen: boolean;
+  /** dispatchd's codex-local gate scalars from status.json's admission block
+   * (admissionLocalGates): the mid-tier holder count, its cap and the
+   * loopback probe verdict. Each stays null when unpublished or malformed. */
+  localGates: {
+    localMid: number | null;
+    localMidCap: number | null;
+    codexLocalHealthy: boolean | null;
+  };
 }
 
 const BATCH_SESSIONS_SCHEMA = 'ashlr.batch-sessions.v1';
@@ -661,11 +701,18 @@ export function marketContext(market: UnfedMarketInputs | undefined): MarketCont
     const slot = isRecord(slots[lane]) ? slots[lane] : {};
     return laneInView(lane, slots) && !(slot.held === true || holds.has(lane));
   });
+  const nonNegInt = (value: unknown): number | null =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
   return {
     slots, modelKeys, quota, signals, holds,
     promos: promoLanes(market.resourceLive, market.nowMs),
     recoveryChildren: recoveryChildIds(market.claudeRecoveries),
     devinRoute, devinFallbackOpen,
+    localGates: {
+      localMid: nonNegInt(market.localMid),
+      localMidCap: nonNegInt(market.localMidCap),
+      codexLocalHealthy: typeof market.codexLocalHealthy === 'boolean' ? market.codexLocalHealthy : null,
+    },
   };
 }
 
@@ -687,12 +734,16 @@ interface MarketLaneView {
    * status.json `healthy`; only a proven false marks the lane unhealthy —
    * missing or non-boolean stays unknown and never blocks. */
   localUnhealthy: boolean;
-  /** Shared per-job gate inputs (recovery children, Devin scope); identical
-   * across lanes, carried on the view so derivedRowCodes keeps its signature. */
+  /** Shared per-job gate inputs (recovery children, Devin scope, codex-local
+   * admission scalars); identical across lanes, carried on the view so
+   * derivedRowCodes keeps its signature. */
   gates: {
     recoveryChildren: ReadonlySet<string>;
     devinRoute: DevinRouteGate | null;
     devinFallbackOpen: boolean;
+    localMid: number | null;
+    localMidCap: number | null;
+    codexLocalHealthy: boolean | null;
   };
 }
 
@@ -777,6 +828,9 @@ export function marketLaneView(
       recoveryChildren: ctx.recoveryChildren,
       devinRoute: ctx.devinRoute,
       devinFallbackOpen: ctx.devinFallbackOpen,
+      localMid: ctx.localGates.localMid,
+      localMidCap: ctx.localGates.localMidCap,
+      codexLocalHealthy: ctx.localGates.codexLocalHealthy,
     },
   };
 }
@@ -832,8 +886,19 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
     unavailable = 'devin_scope_unavailable';
   }
   if (v.localUnhealthy) unavailable = 'local_unhealthy';
-  if (lane === 'codex-local' && row.hint === 'codex-local' && row.sizeHint !== null && row.sizeHint > 60) {
-    unavailable = 'local_scope_unavailable';
+  if (lane === 'codex-local' && row.hint === 'codex-local') {
+    // dispatchd gates codex-local-preferred rows on its loopback probe
+    // (local_unhealthy) before the scope check (local_scope_unavailable): an
+    // oversize prompt always, a mid-tier row once local_mid reaches the cap.
+    // An unpublished probe stays unknown — the oversize leg keeps its
+    // status-quo verdict, the mid-cap leg needs both published counts.
+    if (v.gates.codexLocalHealthy === false) {
+      unavailable = 'local_unhealthy';
+    } else if ((row.sizeHint !== null && row.sizeHint > 60)
+        || (row.tier === 'mid' && v.gates.localMid !== null && v.gates.localMidCap !== null
+          && v.gates.localMid >= v.gates.localMidCap)) {
+      unavailable = 'local_scope_unavailable';
+    }
   }
   if (unavailable !== null) reasons.push(unavailable);
   return reasons.length ? reasons : ['deferred_after_selection'];

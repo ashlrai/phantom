@@ -524,6 +524,36 @@ class AdmissionSnapshotTests(unittest.TestCase):
                 self.assertEqual(len(launched(home)), expected)
                 self.assertEqual(len(ready_left(home)), 5 - expected)
 
+    def test_admission_publishes_codex_local_gate_verdicts(self):
+        # The unfed market replay reads these scalars to name dispatchd's
+        # codex-local per-row gates (local_unhealthy / local_scope_unavailable)
+        # instead of guessing: the mid-tier holder count, its cap, and the
+        # tick's loopback probe verdict (None until a codex-local row needs it).
+        slots = held_lanes()
+        slots['codex-local'] = {'target': 6, 'floor': 0, 'ceiling': 6, 'hard_cap': 6, 'last_change': int(1e15)}
+        tmp = build(slots=slots)
+        self.addCleanup(tmp.cleanup)
+        home = Path(tmp.name).resolve()
+        q = home / '.ashlr-runs' / 'queue'
+        for i in range(3):
+            job = f'RQ-LOC-{i}'
+            (q / 'prompts' / f'{job}.md').write_text('fixture')
+            with (q / 'ready.tsv').open('a') as f:
+                f.write(f'{job}\tphantom\tcodex-local\tmid\t{q}/prompts/{job}.md\n')
+            with (q / 'router-queue.md').open('a') as f:
+                f.write(f'- READY {job} (pool=codex-local, tier=mid, repo=phantom, size<=40): fixture\n')
+        (home / 'sitecustomize.py').write_text(
+            'import urllib.request\n'
+            'class Response:\n status = 200\n def __enter__(self): return self\n def __exit__(self, *args): pass\n'
+            'class Opener:\n def open(self, *args, **kwargs): return Response()\n'
+            'urllib.request.build_opener = lambda *args: Opener()\n')
+        r = tick(home, {'LOADGATE_NCPU': '4', 'LOADGATE_LOADAVG': '1', 'PYTHONPATH': str(home)})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        adm = admission(home)
+        self.assertIs(adm['codex_local_healthy'], True)
+        self.assertEqual(adm['local_mid'], len(launched(home)))
+        self.assertEqual(adm['local_mid_cap'], 4)
+
     def test_install_lock_holder_reported_only_while_pid_alive(self):
         tmp, home = ready_fixture(0)
         self.addCleanup(tmp.cleanup)

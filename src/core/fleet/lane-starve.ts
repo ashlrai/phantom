@@ -26,7 +26,7 @@
 import { KNOWN_STATUSES } from './lane-console.js';
 import { dispatcherAdmissionHeadroom, laneLaunchTarget } from './lane-launch-target.js';
 import {
-  derivedRowCodes, marketContext, marketLaneView, readyMarketLine,
+  admissionLocalGates, derivedRowCodes, marketContext, marketLaneView, readyMarketLine,
   type ReadyMarketRow, type UnfedMarketInputs,
 } from './unfed-market.js';
 
@@ -186,7 +186,8 @@ export function findStarvedLanes(
       throw new StaleDispatcherTickError();
     }
   }
-  const ctx = marketContext(market === undefined ? undefined : { ...market, nowMs: market.nowMs ?? now });
+  const ctx = marketContext(market === undefined ? undefined
+    : { ...market, nowMs: market.nowMs ?? now, ...admissionLocalGates(data.admission, data.last_tick) });
   const split = new Map<string, { filler: number; real: number }>();
   const marketRows = new Map<string, ReadyMarketRow[]>();
   const diskCounts = new Map<string, number>();
