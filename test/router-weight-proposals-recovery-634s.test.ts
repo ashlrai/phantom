@@ -491,6 +491,9 @@ describe('outcome-quality evidence', () => {
       pool_swap_known: 0,
       pool_swap_gb_mean: null,
       pool_pressured: 0,
+      dupcheck_known: 0,
+      dupcheck_actions: null,
+      dupcheck_tags: null,
       red_master_known: 0,
       red_master_unresolved: 0,
       red_master_minutes_to_fix_mean: null,
@@ -498,6 +501,8 @@ describe('outcome-quality evidence', () => {
       merge_queue_blocked_known: 0,
       merge_queue_blocked_reasons: null,
       merge_queue_check_failures_known: 0,
+      merge_queue_required_check_failures_known: 0,
+      merge_queue_checks_passed_known: 0,
       merge_queue_conflicts_known: 0,
       merge_queue_retries_known: 0,
       merge_queue_recuts_known: 0,
@@ -525,6 +530,12 @@ describe('outcome-quality evidence', () => {
       market_view: null,
       experiment_arms_known: 0,
       experiment_arms: null,
+      claimed_known: 0,
+      task_hash_known: 0, task_hash_repeat_jobs: 0,
+      prompt_hash_known: 0, prompt_hash_repeat_jobs: 0,
+      rebase_hash_known: 0, rebase_hash_repeat_jobs: 0,
+      base_sha_known: 0,
+      publish_inferred: 0,
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('evidence ci_first_pass=0.8(10)');
@@ -1211,9 +1222,11 @@ describe('outcome-quality evidence', () => {
       pool_known: 0, pool_kinds: null,
       pool_mem_free_known: 0, pool_mem_free_pct_mean: null,
       pool_swap_known: 0, pool_swap_gb_mean: null, pool_pressured: 0,
+      dupcheck_known: 0, dupcheck_actions: null, dupcheck_tags: null,
       red_master_known: 0, red_master_unresolved: 0, red_master_minutes_to_fix_mean: null,
       merge_queue_known: 0, merge_queue_blocked_known: 0, merge_queue_blocked_reasons: null,
-      merge_queue_check_failures_known: 0, merge_queue_conflicts_known: 0,
+      merge_queue_check_failures_known: 0, merge_queue_required_check_failures_known: 0,
+      merge_queue_checks_passed_known: 0, merge_queue_conflicts_known: 0,
       merge_queue_retries_known: 0, merge_queue_recuts_known: 0,
       repos_known: 0, repos: null,
       node_outcomes_known: 0, node_verdicts: null,
@@ -1226,6 +1239,12 @@ describe('outcome-quality evidence', () => {
       areas_known: 0, areas: null,
       market_view_known: 0, market_view: null,
       experiment_arms_known: 0, experiment_arms: null,
+      claimed_known: 0,
+      task_hash_known: 0, task_hash_repeat_jobs: 0,
+      prompt_hash_known: 0, prompt_hash_repeat_jobs: 0,
+      rebase_hash_known: 0, rebase_hash_repeat_jobs: 0,
+      base_sha_known: 0,
+      publish_inferred: 0,
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).not.toContain('ci_first_pass=');
@@ -3537,6 +3556,140 @@ describe('claim lane-override evidence', () => {
   });
 });
 
+describe('attempt-coverage evidence', () => {
+  const HEX_A = 'a'.repeat(64);
+  const HEX_B = 'b'.repeat(64);
+  const HEX_C = 'c'.repeat(64);
+  const BASE_SHA = 'd'.repeat(40);
+
+  it('tallies claim coverage, identity digests and repeats, and inferred publish verdicts per group', async () => {
+    writeLedger([
+      ...merged(20),
+      // A claimed known-cohort job carrying all four identity digests —
+      // the claim_identity spread dispatchd stamps on claim rows.
+      { job: 'synthetic-att-a', event: 'claim', lane: 'alpha',
+        task_hash: HEX_A, prompt_hash: HEX_B, base_sha: BASE_SHA, rebase_hash: HEX_C },
+      event('synthetic-att-a', 'alpha', 'code', 'MERGED'),
+      // A second job sharing att-a's task identity — the group's merge
+      // evidence counts the same recorded task twice, the repeat share
+      // the per-group tally exists to show.
+      { job: 'synthetic-att-b', event: 'claim', lane: 'alpha', task_hash: HEX_A },
+      event('synthetic-att-b', 'alpha', 'code', 'MERGED'),
+      // A claimed job with no recorded identity digests and a measured
+      // (non-inferred) publish verdict.
+      { job: 'synthetic-att-c', event: 'claim', lane: 'alpha' },
+      event('synthetic-att-c', 'alpha', 'code', 'MERGED'),
+      { job: 'synthetic-att-c', event: 'publish', lane: 'alpha', class: 'pr' },
+      // An unclaimed merged job — no claim row survived the retained
+      // window, so claimed reads false: merge evidence without claim
+      // coverage.
+      event('synthetic-att-d', 'alpha', 'code', 'MERGED'),
+      // A merged job whose standing publish verdict row carried the
+      // reaper's inferred-empty tag — the fold records the flag
+      // verbatim beside the class.
+      event('synthetic-att-e', 'alpha', 'code', 'MERGED'),
+      { job: 'synthetic-att-e', event: 'publish', lane: 'alpha', class: 'empty', inferred: true },
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report.proposals[0]).toMatchObject({ known_n: 25 });
+    expect(report.proposals[0].evidence).toMatchObject({
+      claimed_known: 3,
+      task_hash_known: 2, task_hash_repeat_jobs: 2,
+      prompt_hash_known: 1, prompt_hash_repeat_jobs: 0,
+      rebase_hash_known: 1, rebase_hash_repeat_jobs: 0,
+      base_sha_known: 1,
+      publish_inferred: 1,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('claimed=3');
+    expect(out).toContain('task_hash=2(repeat:2)');
+    expect(out).toContain('prompt_hash=1');
+    expect(out).toContain('rebase_hash=1');
+    expect(out).toContain('base_sha=1');
+    expect(out).toContain('publish_inferred=1');
+  });
+
+  it('tallies unknown-cohort claim coverage, cover cites and inferred publish verdicts without reducing unresolved', async () => {
+    writeLedger([
+      ...merged(20),
+      // A claimed in-flight job — the claim receipt survived the
+      // retained window while its merge verdict stayed unrecorded.
+      { job: 'synthetic-uc-a', event: 'claim', lane: 'alpha' },
+      event('synthetic-uc-a', 'alpha', 'code', 'VERIFIED'),
+      // An unclaimed in-flight job — no claim row in the window.
+      event('synthetic-uc-b', 'alpha', 'code', 'VERIFIED'),
+      // A keep-queued defer citing another attempt as its cover.
+      { job: 'synthetic-uc-c', event: 'dispatch_deferred', lane: 'alpha', reason: 'duplicate-request', repeatOf: 'synthetic-cover-1' },
+      event('synthetic-uc-c', 'alpha', 'code', 'VERIFIED'),
+      // A self-cover defer — the cover names the job's own in-flight
+      // attempt, excluded the same way the cover fold's self_links
+      // rule keeps it out of cover verdicts.
+      { job: 'synthetic-uc-d', event: 'dispatch_deferred', lane: 'alpha', reason: 'active-attempt', repeatOf: 'synthetic-uc-d' },
+      event('synthetic-uc-d', 'alpha', 'code', 'VERIFIED'),
+      // A defer with no recorded cover cite.
+      { job: 'synthetic-uc-e', event: 'dispatch_deferred', lane: 'alpha', reason: 'recut-in-flight' },
+      event('synthetic-uc-e', 'alpha', 'code', 'VERIFIED'),
+      // A terminal no-op citing its covering prior attempt.
+      { job: 'synthetic-uc-f', phase: 'DONE-NOOP', lane: 'alpha', reason: 'already-merged', repeatOf: 'synthetic-prior-9' },
+      event('synthetic-uc-f', 'alpha', 'code', 'VERIFIED'),
+      // An inferred-empty publish verdict — the reaper's heuristic
+      // guess, the weaker evidence class.
+      { job: 'synthetic-uc-g', event: 'publish', lane: 'alpha', class: 'empty', inferred: true },
+      event('synthetic-uc-g', 'alpha', 'code', 'VERIFIED'),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report).toMatchObject({
+      known_outcomes: 20, unknown_outcomes: 7,
+      unknown_claimed: 1,
+      unknown_deferred: 3, unknown_defer_covered: 1,
+      unknown_noop: 1, unknown_noop_covered: 1,
+      unknown_publish_inferred: 1,
+      // Only the two verdict-less jobs stay unresolved: the defers and
+      // the no-op are explained verdicts and the inferred-empty publish
+      // explains its missing merge verdict — the new tallies are
+      // diagnostic context, never a reduction of the remainder.
+      unknown_unresolved: 2,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('unresolved=2');
+    expect(out).toContain('claimed=1');
+    expect(out).toContain('defer_covered=1');
+    expect(out).toContain('noop_covered=1');
+    expect(out).toContain('publish_inferred=1');
+  });
+
+  it('keeps attempt-coverage tallies real whenever the jobs read succeeded and null when it did not', async () => {
+    writeLedger(merged(20));
+    const { report } = await runJson();
+    expect(report).toMatchObject({
+      unknown_claimed: 0, unknown_defer_covered: 0,
+      unknown_noop_covered: 0, unknown_publish_inferred: 0,
+      unknown_unresolved: 0,
+    });
+    expect(report.proposals[0].evidence).toMatchObject({
+      claimed_known: 0, task_hash_known: 0, task_hash_repeat_jobs: 0,
+      prompt_hash_known: 0, prompt_hash_repeat_jobs: 0,
+      rebase_hash_known: 0, rebase_hash_repeat_jobs: 0,
+      base_sha_known: 0, publish_inferred: 0,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).not.toContain('claimed=');
+    expect(out).not.toContain('task_hash=');
+    expect(out).not.toContain('publish_inferred=');
+
+    rmSync(ledgerPath());
+    const missing = await runJson();
+    expect(missing.code).toBe(1);
+    expect(missing.report).toMatchObject({
+      unknown_claimed: null, unknown_defer_covered: null,
+      unknown_noop_covered: null, unknown_publish_inferred: null,
+      unknown_unresolved: null,
+    });
+  });
+});
+
 describe('merge-queue evidence', () => {
   it('tallies merge-events observations per known group as advisory evidence', async () => {
     // Twenty merged jobs each claim a distinct canonical PR; four of those
@@ -3568,8 +3721,10 @@ describe('merge-queue evidence', () => {
       mergeEvent(101, 'auto_merge_disabled'),
       // PR 102: a bare observation joins coverage with zero friction.
       mergeEvent(102, 'opened'),
-      // PR 103: passing checks only — events counted, no friction tallies.
+      // PR 103: passing checks only — events counted, no friction tallies,
+      // plus the observer's checks_passed boundary verdict.
       mergeEvent(103, 'check_observed', { conclusion: 'success', required: true }),
+      mergeEvent(103, 'checks_passed'),
       mergeEvent(103, 'eligible'),
       // Rows that fail the merge-latency validation never join.
       mergeEvent(103, 'blocked'),                                    // missing reason
@@ -3593,13 +3748,16 @@ describe('merge-queue evidence', () => {
         { reason: 'review', jobs: 1 },
       ],
       merge_queue_check_failures_known: 1,
+      merge_queue_required_check_failures_known: 1,
+      merge_queue_checks_passed_known: 1,
       merge_queue_conflicts_known: 1,
       merge_queue_retries_known: 1,
       merge_queue_recuts_known: 1,
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('merge_events=read');
-    expect(out).toContain('merge_queue=4(blocked:2[queue:1,required_checks:1,review:1],check_failures:1,conflicts:1,retries:1,recuts:1)');
+    expect(out).toContain('merge_queue=4(blocked:2[queue:1,required_checks:1,review:1],' +
+      'check_failures:1,required_check_failures:1,checks_passed:1,conflicts:1,retries:1,recuts:1)');
   });
 
   it('tallies unknown-cohort merge-queue diagnostics without reducing unresolved', async () => {
@@ -3620,6 +3778,7 @@ describe('merge-queue evidence', () => {
       mergeEvent(200, 'check_observed', { conclusion: 'failure', required: true }),
       mergeEvent(200, 'retry_requested'),
       mergeEvent(201, 'opened'),
+      mergeEvent(201, 'checks_passed'),
       mergeEvent(201, 'recut_requested'),
     ]);
     const { code, report } = await runJson();
@@ -3631,6 +3790,8 @@ describe('merge-queue evidence', () => {
       unknown_merge_queue_blocked: 1,
       unknown_merge_queue_blocked_reasons: [{ reason: 'conflict', jobs: 1 }],
       unknown_merge_queue_check_failures: 1,
+      unknown_merge_queue_required_check_failures: 1,
+      unknown_merge_queue_checks_passed: 1,
       unknown_merge_queue_conflicts: 0,
       unknown_merge_queue_retries: 1,
       unknown_merge_queue_recuts: 1,
@@ -3639,7 +3800,8 @@ describe('merge-queue evidence', () => {
       unknown_unresolved: 4,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('merge_queue=2(blocked:1[conflict:1],check_failures:1,conflicts:0,retries:1,recuts:1)');
+    expect(out).toContain('merge_queue=2(blocked:1[conflict:1],' +
+      'check_failures:1,required_check_failures:1,checks_passed:1,conflicts:0,retries:1,recuts:1)');
     expect(out).toContain('unresolved=4');
   });
 
@@ -3656,7 +3818,10 @@ describe('merge-queue evidence', () => {
       status: 'proposed', merge_events_state: 'missing', merge_events_truncated: false,
       unknown_merge_queue: null, unknown_merge_queue_blocked: null,
       unknown_merge_queue_blocked_reasons: null,
-      unknown_merge_queue_check_failures: null, unknown_merge_queue_conflicts: null,
+      unknown_merge_queue_check_failures: null,
+      unknown_merge_queue_required_check_failures: null,
+      unknown_merge_queue_checks_passed: null,
+      unknown_merge_queue_conflicts: null,
       unknown_merge_queue_retries: null, unknown_merge_queue_recuts: null,
     });
     expect(report.proposals[0].evidence).toMatchObject({ merge_queue_known: 0, merge_queue_blocked_reasons: null });

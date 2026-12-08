@@ -2243,6 +2243,9 @@ elif not _now_reason and _prev: ev("LOADGATE clear")
 _pw = jload(Q + "/admission.json", {}).get("warnings") or []
 if GATE["warnings"] and _pw != GATE["warnings"]: ev("LOADGATE warn (non-tripping): " + "; ".join(GATE["warnings"]))
 if disk_hard_stop: ev("DISKGUARD hard_stop %.0fG < %.0fG, no launches" % (disk_free_gb, DISK_HARD_STOP_GB))
+# codex-local's loopback probe runs lazily inside the launch phase; admission.json publishes the
+# tick's verdict (None until a codex-local row or launch needs it) for the unfed market replay.
+local_ok = None
 if not pause and not desktop_update_interlock.held(H) and not disk_hard_stop and not GATE["tripped"]:
     cand = []
     for l in lines:
@@ -2305,7 +2308,7 @@ if not pause and not desktop_update_interlock.held(H) and not disk_hard_stop and
         share = repo_shares.get(repo, {}).get("share", 0)
         return (band, bucket, repo_turns[key] / share if share else math.inf)
     cand.sort(key=repo_claim_key)
-    seen = set(); pc_n = 0; local_ok = None; market_rejects = {}
+    seen = set(); pc_n = 0; market_rejects = {}
     claimed_requests = {}
     # A durable reservation survives missing process/worktree evidence. Use the
     # same ownership boundary for re-cut IDs as for retries of the original ID.
@@ -3156,7 +3159,7 @@ _at_cap = "at_cap running %d >= cap %d" % (sum(running.values()), GCAP) if sum(r
 _block = [x for x in (_now_reason, "paused" if pause else None, _at_cap) if x]   # same verdict `phm pool admission` computes
 adm = {"schema": "dispatchd.admission.v2", "ts": st["last_tick"], "admit": not _block, "gate_reason": _now_reason, "warnings": GATE["warnings"], "reason": "; ".join(_block) or None,
        "disabled": GATE["disabled"], "load1": GATE["load1"], "ncpu": GATE["ncpu"], "load_max": GATE["load_max"], "procs": GATE["procs"], "worktrees": GATE["worktrees"],
-       "daemon_tick_age_s": GATE["daemon_tick_age_s"], "local_mid_cap": LOCAL_MID_CAP, "cap": GCAP, "running": sum(running.values()), "hard_cap": slots.get("hard_cap"), "install_lock_holder": _install_holder(),
+       "daemon_tick_age_s": GATE["daemon_tick_age_s"], "local_mid_cap": LOCAL_MID_CAP, "local_mid": local_mid, "codex_local_healthy": local_ok, "cap": GCAP, "running": sum(running.values()), "hard_cap": slots.get("hard_cap"), "install_lock_holder": _install_holder(),
        "concurrency_cap": CONC["cap"], "concurrency_floor": CONC_FLOOR, "concurrency_ceiling": CONC_CEILING, "concurrency_zones": CONC.get("zones"),
        "lanes": lane_admission}
 adm.update({k: v for k, v in GATE.items() if k != "tripped"})

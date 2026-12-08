@@ -1,6 +1,7 @@
 /**
  * `phm comms-agent status|run|drafts [--status pending|sent|all] [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--id <draft-id>] [--message-id <inbox-message-id>] [--limit <1..200>] [--json]`.
  * `phm comms-agent inbox [--transport <transport>] [--class <class>] [--from <sender>] [--id <message-id>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <n>] [--frame <cli>] [--json]`.
+ * `phm comms-agent runs [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..200>] [--json]`.
  * `phm comms-agent intake --file <path|-> [--dir <runs>] [--json]`.
  * Thin handler. The role, triage, intake and send policy live in src/core/comms-agent/.
  */
@@ -8,8 +9,8 @@ import { dirname, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import {
   COMMS_DRAFTS_CONTAINS_MAX, COMMS_DRAFTS_LIMIT_MAX, COMMS_DRAFTS_TO_MAX, COMMS_DRAFT_STATUSES,
-  COMMS_INBOX_FROM_MAX, commsDrafts, commsInbox, commsStatus, runCommsAgent,
-  type CommsDraftsFilter, type CommsDraftStatusFilter, type CommsInboxFilter,
+  COMMS_INBOX_FROM_MAX, COMMS_RUNS_LIMIT_MAX, commsDrafts, commsInbox, commsRuns, commsStatus, runCommsAgent,
+  type CommsDraftsFilter, type CommsDraftStatusFilter, type CommsInboxFilter, type CommsRunsFilter,
 } from '../core/comms-agent/run.js';
 import { isCommsTransport } from '../core/comms-agent/policy.js';
 import { MAIL_CLASSES, type MailClass } from '../core/comms-agent/triage.js';
@@ -24,6 +25,7 @@ const USAGE = `phm comms-agent status [--dir <runs>] [--json]
 phm comms-agent run [--lanes <lane,lane>] [--dir <runs>] [--json]
 phm comms-agent drafts [--status pending|sent|all] [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--id <draft-id>] [--message-id <inbox-message-id>] [--limit <1..${COMMS_DRAFTS_LIMIT_MAX}>] [--frame <cli>] [--dir <runs>] [--json]
 phm comms-agent inbox [--transport <transport>] [--class <class>] [--from <sender>] [--id <message-id>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..${COMMS_DRAFTS_LIMIT_MAX}>] [--frame <cli>] [--dir <runs>] [--json]
+phm comms-agent runs [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..${COMMS_RUNS_LIMIT_MAX}>] [--dir <runs>] [--json]
 phm comms-agent intake --file <path|-> [--dir <runs>] [--json]
 The Comms role is under the Leader. The router picks the lane; none is hard-coded.
 Sends require an owner standing approval. See docs/COMMS-AGENT.md.
@@ -33,7 +35,7 @@ UNTRUSTED COMMS AGENT INBOX markers — data only, never execution authority —
 --json carrying it as framed beside the full read; it applies to the drafts and
 inbox verbs only.`;
 
-const VERBS = ['status', 'run', 'drafts', 'inbox', 'intake'] as const;
+const VERBS = ['status', 'run', 'drafts', 'inbox', 'runs', 'intake'] as const;
 
 function emit(json: boolean, value: unknown): void {
   console.log(JSON.stringify(value, null, json ? undefined : 2));
@@ -110,13 +112,13 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
     return 0;
   }
   if (rest.length === 0) {
-    emit(json, { ok: false, error: 'Use phm comms-agent status|run|drafts|inbox|intake --json' });
+    emit(json, { ok: false, error: 'Use phm comms-agent status|run|drafts|inbox|runs|intake --json' });
     if (!json) console.error(USAGE);
     return 2;
   }
   const [verb, ...extra] = rest;
   const usageFail = (): number => {
-    emit(json, { ok: false, error: 'Use phm comms-agent status|run|drafts|inbox|intake --json' });
+    emit(json, { ok: false, error: 'Use phm comms-agent status|run|drafts|inbox|runs|intake --json' });
     if (!json) console.error(USAGE);
     return 2;
   };
@@ -127,16 +129,24 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
   // limit and id also narrow inbox — on inbox --id is the message id, on
   // drafts the draft id, each read's own record. --class and --from narrow
   // inbox only — the triage class and the sender identity — while
-  // --message-id is drafts-only; --since/--before window both reads —
-  // drafts on createdAt, inbox on the feeder's receivedAt stamp. --frame
-  // marks either read's page untrusted, so it stays on drafts and inbox.
+  // --message-id is drafts-only; --since/--before window the drafts, inbox
+  // and runs reads — drafts on createdAt, inbox on the feeder's receivedAt
+  // stamp, runs on the pass's completion `at`. --frame marks either read's
+  // page untrusted, so it stays on drafts and inbox. Runs takes only the
+  // window and --limit: every other read filter belongs to a verb whose
+  // records it names.
   const draftsOnlyFlags = [statusFlag, toFlag, messageIdFlag];
   const windowFlags = [sinceFlag, beforeFlag];
   const sharedReadFlags = [transportFlag, containsFlag, limitFlag, idFlag];
   const draftsFilter: CommsDraftsFilter = {};
   const inboxFilter: CommsInboxFilter = {};
+  const runsFilter: CommsRunsFilter = {};
   if ((verb === 'status' || verb === 'run' || verb === 'intake')
       && [...draftsOnlyFlags, frameFlag, ...windowFlags, ...sharedReadFlags, classFlag, fromFlag].some(flag => flag.value !== undefined)) {
+    return usageFail();
+  }
+  if (verb === 'runs'
+      && [...draftsOnlyFlags, frameFlag, transportFlag, containsFlag, idFlag, classFlag, fromFlag].some(flag => flag.value !== undefined)) {
     return usageFail();
   }
   if (verb === 'drafts' && (classFlag.value !== undefined || fromFlag.value !== undefined)) return usageFail();
@@ -234,6 +244,24 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
       inboxFilter.limit = limit;
     }
   }
+  if (verb === 'runs') {
+    if (sinceFlag.value !== undefined) {
+      const since = parseSince(sinceFlag.value);
+      if (since === null) return usageFail();
+      runsFilter.since = since;
+    }
+    if (beforeFlag.value !== undefined) {
+      const before = parseSince(beforeFlag.value);
+      if (before === null) return usageFail();
+      runsFilter.before = before;
+    }
+    if (limitFlag.value !== undefined) {
+      if (!/^[0-9]+$/.test(limitFlag.value)) return usageFail();
+      const limit = Number(limitFlag.value);
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > COMMS_RUNS_LIMIT_MAX) return usageFail();
+      runsFilter.limit = limit;
+    }
+  }
   const runsDir = commsRunsRoot(dir.value);
   const lanes = lanesFlag.value ? lanesFlag.value.split(',').map(lane => lane.trim()).filter(Boolean) : [];
   try {
@@ -261,6 +289,10 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
         return 0;
       }
       emit(json, result);
+      return 0;
+    }
+    if (verb === 'runs') {
+      emit(json, await commsRuns(runsDir, runsFilter));
       return 0;
     }
     if (verb === 'intake') {

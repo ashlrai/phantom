@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { listBusWorkStatuses } from '../src/core/agents/bus-statuses.js';
-import { setWorkStatus } from '../src/core/agents/claim-store.js';
+import { acquireCoordination, setWorkStatus } from '../src/core/agents/claim-store.js';
 import { registerAgentIdentity, stableAgentId } from '../src/core/agents/bus-identity.js';
 import { runAgentsBusUnified } from '../src/cli/agents-bus-unified.js';
 
@@ -73,6 +73,61 @@ describe('listBusWorkStatuses', () => {
     expect(listBusWorkStatuses({ root, now: NOW, since: -1 })).toMatchObject({ status: 'invalid' });
   });
 
+  it('filters by provider under the same PROVIDERS enum work feed --provider validates', () => {
+    const root = tempDir('bus-statuses-');
+    status(root, 'RQ-A', { provider: 'devin', updatedAt: NOW - 30_000 });
+    status(root, 'RQ-B', { provider: 'claude', updatedAt: NOW - 20_000 });
+    status(root, 'RQ-C', { provider: 'devin', status: 'done', updatedAt: NOW });
+    const devin = listBusWorkStatuses({ root, now: NOW, provider: 'devin' });
+    expect(devin).toMatchObject({ status: 'ok' });
+    if (devin.status !== 'ok') throw new Error('expected ok');
+    expect(devin.statuses.map(row => row.jobId)).toEqual(['RQ-C', 'RQ-A']);
+    expect(listBusWorkStatuses({ root, now: NOW, provider: 'claude' }))
+      .toMatchObject({ status: 'ok', statuses: [{ jobId: 'RQ-B', provider: 'claude' }] });
+    // Provider composes with the other filters like every bus read's flags do.
+    expect(listBusWorkStatuses({ root, now: NOW, provider: 'devin', status: 'running' }))
+      .toMatchObject({ status: 'ok', statuses: [{ jobId: 'RQ-A' }] });
+    // A provider outside the closed PROVIDERS enum is invalid, never an empty page.
+    expect(listBusWorkStatuses({ root, now: NOW, provider: 'bogus' })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkStatuses({ root, now: NOW, provider: 'Devin' })).toMatchObject({ status: 'invalid' });
+  });
+
+  it('filters by claim-key overlap under the claimKeysOverlap verdict claim list --key shares', () => {
+    const root = tempDir('bus-statuses-');
+    status(root, 'RQ-REPO', { claimKeys: ['repo:AshlrAI/Phantom'], updatedAt: NOW - 50_000 });
+    status(root, 'RQ-PATH', { claimKeys: ['path:ashlrai/phantom:src/**'], updatedAt: NOW - 40_000 });
+    status(root, 'RQ-QUEUE', { claimKeys: ['queue:RQ-QUEUE'], updatedAt: NOW - 30_000 });
+    status(root, 'RQ-PR', { claimKeys: ['pr:ashlrai/phantom#42'], updatedAt: NOW - 20_000 });
+    status(root, 'RQ-OTHER', { claimKeys: ['repo:ashlrai/other'], updatedAt: NOW - 10_000 });
+    status(root, 'RQ-NONE', { claimKeys: [], updatedAt: NOW });
+    // repo: matches repo:/path: declarations in that repo — the stored
+    // repo:AshlrAI/Phantom casing still overlaps the lowercase query.
+    const byRepo = listBusWorkStatuses({ root, now: NOW, claimKey: 'repo:ashlrai/phantom' });
+    if (byRepo.status !== 'ok') throw new Error('expected ok');
+    expect(byRepo.statuses.map(row => row.jobId)).toEqual(['RQ-PATH', 'RQ-REPO']);
+    // path: matches overlapping path globs plus the covering whole-repo claim.
+    const byPath = listBusWorkStatuses({ root, now: NOW, claimKey: 'path:ashlrai/phantom:src/core/**' });
+    if (byPath.status !== 'ok') throw new Error('expected ok');
+    expect(byPath.statuses.map(row => row.jobId)).toEqual(['RQ-PATH', 'RQ-REPO']);
+    // queue:/pr: match same-kind keys only — other kinds never cross.
+    expect(listBusWorkStatuses({ root, now: NOW, claimKey: 'queue:RQ-QUEUE' }))
+      .toMatchObject({ status: 'ok', statuses: [{ jobId: 'RQ-QUEUE' }] });
+    expect(listBusWorkStatuses({ root, now: NOW, claimKey: 'pr:ashlrai/phantom#42' }))
+      .toMatchObject({ status: 'ok', statuses: [{ jobId: 'RQ-PR' }] });
+    // A well-formed key nothing overlaps — and a row declaring no keys —
+    // is an honest empty match, never a widened one.
+    expect(listBusWorkStatuses({ root, now: NOW, claimKey: 'queue:absent' }))
+      .toMatchObject({ status: 'ok', statuses: [] });
+    expect(listBusWorkStatuses({ root, now: NOW, claimKey: 'repo:ashlrai/phantom', job: 'RQ-NONE' }))
+      .toMatchObject({ status: 'ok', statuses: [] });
+    // Malformed keys are invalid, never a silent empty page; the filter
+    // composes with the other registry filters.
+    expect(listBusWorkStatuses({ root, now: NOW, claimKey: 'not a key' })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkStatuses({ root, now: NOW, claimKey: 'repo:bad' })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkStatuses({ root, now: NOW, claimKey: 'repo:ashlrai/phantom', status: 'done' }))
+      .toMatchObject({ status: 'ok', statuses: [] });
+  });
+
   it('filters by owner through the identity registry and excludes one holder', () => {
     const root = tempDir('bus-statuses-');
     expect(registerAgentIdentity({ handle: 'atlas', aliases: ['lane-atlas'] }, { root }).status).toBe('created');
@@ -140,6 +195,78 @@ describe('listBusWorkStatuses', () => {
     expect(listBusWorkStatuses({ root, now: NOW, limit: 513 })).toMatchObject({ status: 'invalid' });
   });
 
+  it('joins live coordination holds under claims and annotates open rows only', () => {
+    const root = tempDir('bus-statuses-');
+    status(root, 'RQ-HELD', { status: 'queued', claimKeys: ['repo:fake/repo'], updatedAt: NOW - 30_000 });
+    status(root, 'RQ-FREE', { status: 'rescheduled', claimKeys: ['repo:fake/repo', 'queue:RQ-FREE'], updatedAt: NOW - 20_000 });
+    status(root, 'RQ-DONE', { status: 'done', claimKeys: ['repo:fake/repo'], updatedAt: NOW - 10_000 });
+    status(root, 'RQ-RUN', { status: 'running', claimKeys: ['queue:RQ-RUN'], updatedAt: NOW });
+    const claim = { root, origin: 'resource' as const, key: 'repo:fake/repo', owner: 'fake-holder',
+      leaseMs: 60_000, leaseUntil: NOW + 60_000, sourceId: 'work:fake-claim', now: NOW };
+    expect(acquireCoordination(claim).status).toBe('acquired');
+
+    const listed = listBusWorkStatuses({ root, now: NOW, claims: true });
+    expect(listed).toMatchObject({ status: 'ok', source: 'available',
+      claims: { source: 'available', truncated: false } });
+    if (listed.status !== 'ok') throw new Error('expected ok');
+    // Every row declaring the held key lists the same live lease once per
+    // job id, in the rows' newest-first order — the hold names the registry
+    // row whose scope it blocks.
+    expect(listed.claims?.holds).toEqual([
+      { jobId: 'RQ-DONE', claimKey: 'repo:fake/repo', owner: 'fake-holder', leaseUntil: NOW + 60_000,
+        origin: 'resource', sourceId: 'work:fake-claim' },
+      { jobId: 'RQ-FREE', claimKey: 'repo:fake/repo', owner: 'fake-holder', leaseUntil: NOW + 60_000,
+        origin: 'resource', sourceId: 'work:fake-claim' },
+      { jobId: 'RQ-HELD', claimKey: 'repo:fake/repo', owner: 'fake-holder', leaseUntil: NOW + 60_000,
+        origin: 'resource', sourceId: 'work:fake-claim' },
+    ]);
+    const byId = new Map(listed.statuses.map(row => [row.jobId, row]));
+    // Every declared key held: provably not claimable.
+    expect(byId.get('RQ-HELD')).toMatchObject({ claimable: false, heldKeys: ['repo:fake/repo'], freeKeys: [] });
+    // One key held, one provably free under complete coverage.
+    expect(byId.get('RQ-FREE')).toMatchObject({ claimable: true, heldKeys: ['repo:fake/repo'],
+      freeKeys: ['queue:RQ-FREE'] });
+    // Non-open rows keep no claim annotation — claimable has no meaning off the open set.
+    for (const jobId of ['RQ-DONE', 'RQ-RUN']) {
+      expect(byId.get(jobId)).not.toHaveProperty('claimable');
+      expect(byId.get(jobId)).not.toHaveProperty('freeKeys');
+      expect(byId.get(jobId)).not.toHaveProperty('heldKeys');
+    }
+    // Without the claims join the fields stay absent entirely.
+    const plain = listBusWorkStatuses({ root, now: NOW });
+    if (plain.status !== 'ok') throw new Error('expected ok');
+    expect(plain.claims).toBeUndefined();
+    expect(plain.statuses.every(row => !('claimable' in row))).toBe(true);
+    // Fencing tokens never leave the store.
+    expect(JSON.stringify(listed)).not.toContain('token');
+  });
+
+  it('reports provably-free keys on an empty claims table and regroups holds under the page', () => {
+    const root = tempDir('bus-statuses-');
+    status(root, 'RQ-NEW', { status: 'queued', claimKeys: ['queue:RQ-NEW'], updatedAt: NOW });
+    status(root, 'RQ-OLD', { status: 'queued', claimKeys: ['repo:fake/repo'], updatedAt: NOW - 10_000 });
+    const claim = { root, origin: 'resource' as const, key: 'repo:fake/repo', owner: 'fake-holder',
+      leaseMs: 60_000, leaseUntil: NOW + 60_000, sourceId: 'work:fake-claim', now: NOW };
+    expect(acquireCoordination(claim).status).toBe('acquired');
+
+    // A page showing only the newest row drops the older row's hold — a hold
+    // never names a row --limit hid — while matched/omitted stay honest.
+    const paged = listBusWorkStatuses({ root, now: NOW, claims: true, limit: 1 });
+    expect(paged).toMatchObject({ status: 'ok', matched: 2, omitted: 1,
+      claims: { source: 'available', truncated: false, holds: [] } });
+    if (paged.status !== 'ok') throw new Error('expected ok');
+    expect(paged.statuses.map(row => row.jobId)).toEqual(['RQ-NEW']);
+    // RQ-NEW's own queue key is free, so its open row reads claimable.
+    expect(paged.statuses[0]).toMatchObject({ claimable: true, heldKeys: [], freeKeys: ['queue:RQ-NEW'] });
+    // The unpaged read keeps the older row's hold.
+    const full = listBusWorkStatuses({ root, now: NOW, claims: true });
+    if (full.status !== 'ok') throw new Error('expected ok');
+    expect(full.claims?.holds).toEqual([
+      { jobId: 'RQ-OLD', claimKey: 'repo:fake/repo', owner: 'fake-holder', leaseUntil: NOW + 60_000,
+        origin: 'resource', sourceId: 'work:fake-claim' },
+    ]);
+  });
+
   it('keeps an unreadable table unavailable rather than zero', () => {
     const root = tempDir('bus-statuses-');
     status(root, 'RQ-1');
@@ -179,6 +306,71 @@ describe('agents bus work statuses', () => {
     expect(human.code).toBe(0);
     expect(human.text).toContain('RQ-CLI status=running owner=dot-main provider=devin repo=ashlrai/phantom');
     expect(human.text).toContain('statuses=1 source=available');
+  });
+
+  it('filters by --provider and refuses values outside the PROVIDERS enum', async () => {
+    status(root, 'RQ-DEVIN', { provider: 'devin', updatedAt: NOW - 10_000 });
+    status(root, 'RQ-CLAUDE', { provider: 'claude', updatedAt: NOW });
+    const listed = await cli(['work', 'statuses', '--provider', 'claude']);
+    expect(listed.code).toBe(0);
+    expect(listed.json).toMatchObject({ status: 'ok',
+      statuses: [{ jobId: 'RQ-CLAUDE', provider: 'claude' }] });
+    expect(listed.json.statuses).toHaveLength(1);
+    expect((await cli(['work', 'statuses', '--provider', 'bogus']))).toMatchObject({ code: 2 });
+    expect((await cli(['work', 'statuses', '--provider', 'Devin']))).toMatchObject({ code: 2 });
+  });
+
+  it('filters by --key claim-key overlap and refuses malformed keys', async () => {
+    status(root, 'RQ-SCOPE', { claimKeys: ['repo:ashlrai/phantom', 'path:ashlrai/phantom:src/**'],
+      updatedAt: NOW - 10_000 });
+    status(root, 'RQ-QUEUE', { claimKeys: ['queue:RQ-QUEUE'], updatedAt: NOW });
+    const listed = await cli(['work', 'statuses', '--key', 'repo:ashlrai/phantom']);
+    expect(listed.code).toBe(0);
+    expect(listed.json).toMatchObject({ status: 'ok', statuses: [{ jobId: 'RQ-SCOPE' }] });
+    expect(listed.json.statuses).toHaveLength(1);
+    // queue: matches same-kind keys only.
+    const queued = await cli(['work', 'statuses', '--key', 'queue:RQ-QUEUE']);
+    expect(queued.json).toMatchObject({ status: 'ok', statuses: [{ jobId: 'RQ-QUEUE' }] });
+    // A well-formed key nothing overlaps is an honest empty page.
+    const empty = await cli(['work', 'statuses', '--key', 'pr:ashlrai/phantom#7']);
+    expect(empty.code).toBe(0);
+    expect(empty.json).toMatchObject({ status: 'ok', statuses: [] });
+    // Malformed keys are usage errors, never a silent empty page.
+    expect(await cli(['work', 'statuses', '--key', 'not a key'])).toMatchObject({ code: 2 });
+    expect(await cli(['work', 'statuses', '--key', 'repo:bad'])).toMatchObject({ code: 2 });
+  });
+
+  it('joins live holds under --claims and prints claimable verdicts and held lines', async () => {
+    status(root, 'RQ-OPEN', { status: 'queued', claimKeys: ['repo:fake/repo'], updatedAt: NOW });
+    status(root, 'RQ-DONE', { status: 'done', claimKeys: ['repo:fake/repo'], updatedAt: NOW - 10_000 });
+    const claim = { root, origin: 'resource' as const, key: 'repo:fake/repo', owner: 'fake-holder',
+      leaseMs: 60_000, leaseUntil: NOW + 60_000, sourceId: 'work:fake-claim', now: NOW };
+    expect(acquireCoordination(claim).status).toBe('acquired');
+
+    const joined = await cli(['work', 'statuses', '--claims']);
+    expect(joined.code).toBe(0);
+    expect(joined.json).toMatchObject({ status: 'ok',
+      claims: { source: 'available', truncated: false },
+      statuses: [{ jobId: 'RQ-OPEN', claimable: false, heldKeys: ['repo:fake/repo'], freeKeys: [] },
+        { jobId: 'RQ-DONE' }] });
+    expect(joined.json.claims.holds).toHaveLength(2);
+
+    const human = await cli(['work', 'statuses', '--claims'], {}, false);
+    expect(human.code).toBe(0);
+    expect(human.text).toContain('RQ-OPEN status=queued');
+    expect(human.text).toContain('claimable=no');
+    // The done row lists but carries no claimable verdict — the open set only.
+    const doneLine = human.text.split('\n').find(line => line.startsWith('RQ-DONE'));
+    expect(doneLine).toBeDefined();
+    expect(doneLine).not.toContain('claimable=');
+    expect(human.text).toContain('held RQ-OPEN repo:fake/repo owner=fake-holder');
+    expect(human.text).toContain('origin=resource');
+    expect(human.text).toContain('claims=available');
+    // Without --claims the summary and rows carry no join at all.
+    const plain = await cli(['work', 'statuses'], {}, false);
+    expect(plain.text).not.toContain('claims=');
+    expect(plain.text).not.toContain('claimable=');
+    expect(plain.text).not.toContain('held ');
   });
 
   it('frames the list as untrusted data and reports usage errors', async () => {

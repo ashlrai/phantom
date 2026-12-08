@@ -32,7 +32,10 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { explainFleetAdmission, type FleetAdmissionReport } from '../../cli/fleet-admission.js';
+import { readTail } from '../metrics/loop-collect.js';
+import { readReadyRetryBlocks } from './empty-retry.js';
 import { readPromptTexts } from './prompt-texts.js';
+import { readReadyAdmission } from './ready-admission.js';
 import { readyHints } from './unfed-capacity.js';
 import { readFleetQueue, readSource, type FleetQueueV1, type Source } from './runs-parked-queue.js';
 import { clampLocalTarget, LOCAL_LANE } from './local-capacity.js';
@@ -40,7 +43,7 @@ import { laneLaunchTarget } from './lane-launch-target.js';
 import { readLaneTargets, type LaneTargetsV1 } from './runs-lane-targets.js';
 import { readRebaseStatus } from './rebase-status.js';
 import {
-  derivedRowCodes, marketContext, marketLaneView, LOCAL_LANES,
+  admissionLocalGates, derivedRowCodes, marketContext, marketLaneView, LOCAL_LANES,
   type ReadyMarketRow, type UnfedMarketInputs,
 } from './unfed-market.js';
 
@@ -52,6 +55,8 @@ const MARKET_READY_MAX_BYTES = 2 * 1024 * 1024;
 const MARKET_ROUTER_QUEUE_MAX_BYTES = 32 * 1024 * 1024;
 /** slots/models/budget/adaptive are small dispatcher projections. */
 const MARKET_FILE_MAX_BYTES = 8 * 1024 * 1024;
+/** The jobs ledger carries every lifecycle event; the retry-evidence fold reads its tail (as `phm fleet unfed` does). */
+const MARKET_JOBS_TAIL_BYTES = 32 * 1024 * 1024;
 
 export const FLEET_AUTOPILOT_SCHEMA = 'fleet.autopilot.v1';
 /** A lane is over-deep (holdable at the cap) when its READY depth exceeds target × this factor. */
@@ -135,12 +140,16 @@ export async function readFleetAutopilotState(
   const runsDir = opts.runsDir ?? join(homedir(), '.ashlr-runs');
   const now = opts.now ?? (() => new Date());
   const [status, queue, slots, rebase, localWorkers, holds, marketFiles] = await Promise.all([
-    (async (): Promise<{ source: Source; report: FleetAdmissionReport | null; tick?: number; healthy?: Map<string, boolean>; quotaDeferredLanes?: Set<string> }> => {
+    (async (): Promise<{ source: Source; report: FleetAdmissionReport | null; tick?: number; healthy?: Map<string, boolean>; quotaDeferredLanes?: Set<string>; localGates?: ReturnType<typeof admissionLocalGates> }> => {
       try {
         const text = await (opts.statusText ?? ((path) => readFile(path, 'utf8')))(join(runsDir, 'queue', 'status.json'));
         const snapshot = JSON.parse(text);
         const tick = typeof snapshot?.last_tick === 'string' ? Date.parse(snapshot.last_tick) : NaN;
         const admission = snapshot?.admission;
+        // dispatchd's codex-local gate verdicts (local_mid, local_mid_cap,
+        // codex_local_healthy) ride the admission block; the replay applies
+        // them to codex-local rows like dispatchd's own market loop.
+        const localGates = admissionLocalGates(admission, snapshot?.last_tick);
         // The dispatcher's per-lane `healthy` flag gates local executors
         // (omlx) in the market replay; absent or non-boolean stays unknown.
         const healthy = new Map<string, boolean>();
@@ -154,7 +163,7 @@ export async function readFleetAutopilotState(
         }
         if (!hasAdmissionDecision(admission?.admit, admission?.decision) ||
             (admission.ts !== undefined && admission.ts !== snapshot.last_tick)) {
-          return { source: 'degraded', report: null, healthy };
+          return { source: 'degraded', report: null, healthy, localGates };
         }
         const report = explainFleetAdmission(snapshot);
         const quotaDeferredLanes = new Set<string>();
@@ -164,7 +173,7 @@ export async function readFleetAutopilotState(
             if (quota?.routine?.admit === false && quota?.critical?.admit === false) quotaDeferredLanes.add(lane);
           }
         }
-        return { source: 'healthy', report, tick, healthy, quotaDeferredLanes };
+        return { source: 'healthy', report, tick, healthy, quotaDeferredLanes, localGates };
       } catch (error) {
         return { source: (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? 'missing' : 'degraded', report: null };
       }
@@ -215,10 +224,16 @@ export async function readFleetAutopilotState(
       readSource(join(runsDir, 'bin', 'batch-sessions.json'), MARKET_FILE_MAX_BYTES, false),
       readSource(join(runsDir, 'queue', 'claude-recoveries.json'), MARKET_FILE_MAX_BYTES, false),
       readSource(join(runsDir, 'state', 'resource-live.json'), MARKET_FILE_MAX_BYTES, false),
+      // dispatchd's empty_retry_blocks reads the same ledger for its
+      // per-job lane blocks; a tail read like `phm fleet unfed`'s claims fold.
+      readTail(join(runsDir, 'metrics', 'jobs.jsonl'), MARKET_JOBS_TAIL_BYTES)
+        .then((read): { state: Source; text: string } => ({
+          state: read === null ? 'missing' : 'healthy', text: read?.text ?? '',
+        })),
     ]),
   ]);
   const generatedAt = now();
-  const [readyMarket, routerQueueMd, slotsMarket, modelsMarket, budgetMarket, adaptiveMarket, batchSessions, claudeRecoveries, resourceLive] = marketFiles;
+  const [readyMarket, routerQueueMd, slotsMarket, modelsMarket, budgetMarket, adaptiveMarket, batchSessions, claudeRecoveries, resourceLive, jobsMarket] = marketFiles;
   const age = generatedAt.getTime() - (status.tick ?? NaN);
   const fresh = age >= 0 && age <= DISPATCHER_MAX_AGE_MS;
   // dispatchd's _size_hint prompt-file leg, the same read `phm fleet unfed`
@@ -232,6 +247,20 @@ export async function readFleetAutopilotState(
           return source.state === 'healthy' ? source.text : null;
         },
       })
+    : null;
+  // dispatchd's candidate gate rejects rows whose repo clone or prompt file
+  // is missing before the market sees them; without the same verdicts dead
+  // rows would read as launchable supply. Undefined off the dispatchd host.
+  const admission = readyMarket.state === 'healthy'
+    ? await readReadyAdmission(runsDir, readyMarket.text, routerQueueMd.text || null)
+    : null;
+  // dispatchd's per-job empty-retry lane blocks — the same jobs-ledger fold
+  // `phm fleet unfed` replays. Undefined off the dispatchd host or without
+  // a verifiably readable ledger/ready pair; those rows then score exactly
+  // like an unmodelled gate.
+  const retryBlocks = readyMarket.state === 'healthy'
+    ? await readReadyRetryBlocks(runsDir, readyMarket.text, routerQueueMd.text || null,
+        jobsMarket.state === 'healthy' ? jobsMarket.text : null, { now: generatedAt.getTime() })
     : null;
   // The replay runs only on a verified-complete ready.tsv read: a degraded or
   // missing read would parse as zero supply and could silence real starvation.
@@ -247,9 +276,12 @@ export async function readFleetAutopilotState(
           batchSessions: batchSessions.text || null,
           claudeRecoveries: claudeRecoveries.text || null,
           resourceLive: resourceLive.text || null,
+          admission,
+          retryBlocks,
           nowMs: generatedAt.getTime(),
+          ...(status.localGates ?? {}),
         },
-        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts).rows,
+        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks).rows,
         ...(status.healthy !== undefined && status.healthy.size > 0 ? { healthy: status.healthy } : {}),
       }
     : null;

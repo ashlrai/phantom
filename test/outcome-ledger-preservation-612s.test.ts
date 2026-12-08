@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   authorityRevertedPrKeys,
+  foldCrossReviewDecisions,
   foldCrossReviews,
   foldEmptyTags,
   foldJobCosts,
@@ -23,6 +24,7 @@ import {
   readLedgerTail,
   readRouterOutcomes,
   ROUTER_OUTCOME_LEDGER_LIMIT,
+  type CrossReviewDecisionEvidence,
   type CrossReviewEvidence,
   type MergeQueueEvidence,
   type ReviewLoadEvidence,
@@ -167,6 +169,15 @@ const crossReview = (pr: number, outcome: string, extra: Record<string, unknown>
   producerPool: 'mac-a', producerFamily: 'openai',
   reviewerPool: 'mac-b', reviewerFamily: 'claude',
   outcome, reasons: [], failure: null, skippedFor: [], ...extra,
+});
+
+/** A cross-review.jsonl kind:'decision' row in the shape cross-review-run.ts appends (src/core/fleet/cross-review.ts). */
+const crossReviewDecision = (pr: number, action: string, codes: string[], extra: Record<string, unknown> = {}): object => ({
+  schemaVersion: 1, kind: 'decision', at: '2026-11-21T00:00:00.000Z',
+  repo: 'ashlrai/phantom', pr,
+  prUrl: `https://github.com/ashlrai/phantom/pull/${pr}`,
+  currentHeadSha: 'a'.repeat(40), reviewedHeadSha: 'a'.repeat(40),
+  action, codes, protectedRules: [], contentFlags: [], matchHeadCommit: null, ...extra,
 });
 
 const reviewSignalLedgerPath = (root: string) => join(root, 'devin', 'review-signals.jsonl');
@@ -382,6 +393,9 @@ describe('router outcome ledger (612S preservation)', () => {
       spawned_recovery: null, spawned_recovery_child: null,
       merge_queue: null, cross_review: null, review_load: null, red_master: null,
       launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
+        dupcheck_action: null,
+        dupcheck_confidence: null,
+        dupcheck_tag: null,
       modeled_cost_usd: null,
       task_hash: null, prompt_hash: null, base_sha: null, rebase_hash: null,
       publish_class: null, publish_inferred: null,
@@ -3024,6 +3038,77 @@ describe('router outcome cross-review join', () => {
     expect(reviews.get('ashlrai/phantom#9')).toEqual({ outcome: 'approve', at });
   });
 
+  it('foldCrossReviewDecisions keeps only kind:decision rows under the schema with a bounded action and codes', () => {
+    const decisions = foldCrossReviewDecisions([
+      // Malformed and non-object rows never count.
+      'not json', '[1,2]', '42', '',
+      // Wrong schema version, review rows and foreign kinds never count.
+      JSON.stringify({ ...crossReviewDecision(1, 'reject', ['verdict-reject']), schemaVersion: 2 }),
+      JSON.stringify(crossReview(2, 'approve')),
+      JSON.stringify({ ...crossReviewDecision(3, 'reject', ['verdict-reject']), kind: 'sideways' }),
+      // Bad repo/pr/action/code shapes skip.
+      JSON.stringify({ ...crossReviewDecision(4, 'reject', ['verdict-reject']), repo: 'no-slash' }),
+      JSON.stringify(crossReviewDecision(0, 'reject', ['verdict-reject'])),
+      JSON.stringify(crossReviewDecision(1.5, 'reject', ['verdict-reject'])),
+      JSON.stringify(crossReviewDecision(5, 'merge-now', ['verdict-reject'])),
+      JSON.stringify({ ...crossReviewDecision(5, 'reject', ['verdict-reject']), codes: 'verdict-reject' }),
+      JSON.stringify(crossReviewDecision(5, 'reject', ['VERDICT-REJECT'])),
+      JSON.stringify(crossReviewDecision(5, 'reject', ['has space'])),
+      JSON.stringify(crossReviewDecision(5, 'reject', [42 as unknown as string])),
+      JSON.stringify(crossReviewDecision(5, 'reject', Array.from({ length: 65 }, (_, i) => `code-${i}`))),
+      // The qualifying rows for PR 7 — repo case canonicalizes to the
+      // prKey pullRequestKey produces, and the newest recorded decision wins.
+      JSON.stringify(crossReviewDecision(7, 'reject', ['verdict-reject'], { repo: 'AshlrAI/Phantom', at: '2026-11-21T01:00:00Z' })),
+      JSON.stringify(crossReviewDecision(7, 'hold', ['checks-missing'], { at: '2026-11-21T02:00:00Z' })),
+      // An unparseable `at` keeps the decision but nulls the timestamp.
+      JSON.stringify(crossReviewDecision(8, 'escalate', ['repo-not-allowed'], { at: 'not a time' })),
+      // A PR no outcome claims joins nothing — the map never creates outcomes.
+      JSON.stringify(crossReviewDecision(99, 'reject', ['verdict-reject'])),
+    ].join('\n'));
+    expect(decisions.get('ashlrai/phantom#7')).toEqual({
+      action: 'hold', codes: ['checks-missing'], at: '2026-11-21T02:00:00Z',
+    } satisfies CrossReviewDecisionEvidence);
+    expect(decisions.get('ashlrai/phantom#8')).toEqual({
+      action: 'escalate', codes: ['repo-not-allowed'], at: null,
+    } satisfies CrossReviewDecisionEvidence);
+    expect(decisions.size).toBe(3);
+  });
+
+  it('foldCrossReviewDecisions orders by recorded time, replays cleanly and withholds same-time conflicts', () => {
+    const older = '2026-11-21T01:00:00Z';
+    const newer = '2026-11-21T02:00:00Z';
+    const later = '2026-11-21T03:00:00Z';
+    const replay = crossReviewDecision(7, 'reject', ['verdict-reject'], { at: older });
+    const decisions = foldCrossReviewDecisions([
+      replay,
+      crossReviewDecision(7, 'hold', ['checks-stale'], { at: newer }),
+      replay,
+      // Undated rows lose to any dated receipt and replay last-appended among themselves.
+      crossReviewDecision(7, 're-review', ['no-review'], { at: null }),
+      // PR 8 ties at the newest time with different actions — withheld.
+      crossReviewDecision(8, 'reject', ['verdict-reject'], { at: newer }),
+      crossReviewDecision(8, 'hold', ['checks-missing'], { at: '2026-11-21T03:00:00+01:00' }),
+      crossReviewDecision(8, 'reject', ['verdict-reject'], { at: newer }),
+      // PR 9's conflicting pair resolves when a later receipt stands.
+      crossReviewDecision(9, 'reject', ['verdict-reject'], { at: newer }),
+      crossReviewDecision(9, 'hold', ['checks-missing'], { at: newer }),
+      crossReviewDecision(9, 'enable-auto-merge', ['verdict-approve'], { at: later }),
+      // PR 10 carries only undated receipts — the last appended stands, at null.
+      crossReviewDecision(10, 'reject', ['verdict-reject'], { at: null }),
+      crossReviewDecision(10, 'hold', ['checks-unreadable'], { at: 'garbage' }),
+    ].map(row => JSON.stringify(row)).join('\n'));
+    expect(decisions.get('ashlrai/phantom#7')).toEqual({
+      action: 'hold', codes: ['checks-stale'], at: newer,
+    } satisfies CrossReviewDecisionEvidence);
+    expect(decisions.has('ashlrai/phantom#8')).toBe(false);
+    expect(decisions.get('ashlrai/phantom#9')).toEqual({
+      action: 'enable-auto-merge', codes: ['verdict-approve'], at: later,
+    } satisfies CrossReviewDecisionEvidence);
+    expect(decisions.get('ashlrai/phantom#10')).toEqual({
+      action: 'hold', codes: ['checks-unreadable'], at: null,
+    } satisfies CrossReviewDecisionEvidence);
+  });
+
   it('joins cross_review through each job\'s newest unambiguous canonical PR claim only', () => {
     const reviews = new Map<string, CrossReviewEvidence>([
       ['ashlrai/phantom#42', { outcome: 'reject', at: '2026-11-21T00:00:00Z' }],
@@ -3708,6 +3793,9 @@ describe('router outcome launch-cost join', () => {
     expect(byId.get('J3')).toMatchObject({
       launch_cost_status: 'unknown', launch_peak_processes: null,
       launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
+        dupcheck_action: null,
+        dupcheck_confidence: null,
+        dupcheck_tag: null,
     });
     expect(byId.has('JX')).toBe(false);
     expect(result.outcomes.map(o => o.job_id)).toEqual(['J1', 'J2', 'J3']);
@@ -3725,6 +3813,9 @@ describe('router outcome launch-cost join', () => {
     expect(result.outcomes[0]).toMatchObject({
       lane: 'beta', launch_cost_status: null, launch_peak_processes: null,
       launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
+        dupcheck_action: null,
+        dupcheck_confidence: null,
+        dupcheck_tag: null,
     });
   });
 
@@ -3872,6 +3963,9 @@ describe('router outcome launch-cost join', () => {
     expect(missing.outcomes[0]).toMatchObject({
       launch_cost_status: null, launch_peak_processes: null,
       launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
+        dupcheck_action: null,
+        dupcheck_confidence: null,
+        dupcheck_tag: null,
     });
 
     const root = runsDir('{"job":"J1","phase":"MERGED","ts":"2026-11-01T00:00:00Z"}\n');

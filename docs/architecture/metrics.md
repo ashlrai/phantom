@@ -257,30 +257,9 @@ model (`agent: 'unknown'` when the record cannot be read). Calls without a
 paired result in the scanned window have unknown `ok` and emit nothing,
 and tool arguments and outputs never leave the log — only the name,
 verdict and duration are recorded. First-write-wins dedup on the emitted
-content keeps the fold idempotent. `pr.rated` remains
-manual or producer-less until its own ingest lands.
-unreadable-journal rule apply. `pr.opened` remains unemitted (the jobs
-ledger records no honest opened timestamp) and the `tool.called` kind
-awaits its own ingest; `pr.rated` rows come from the caller-driven
-`phm metrics rate` verb described below.
-the journal's record time; 'no' and 'unknown' emit none, and
-closed-without-merge rows produce no merge row. First-write-wins
-dedup on `(kind, sessionId, repo#number)` and the same fail-closed
-unreadable-journal rule apply. A fourth off-tick job,
-`pr-opened-telemetry-sync` (`src/core/metrics/pr-opened.ts`), fills the
-last producer-less PR kind from both recorded open-evidence channels:
-the jobs ledger's publish/open receipts — the same `openedAt` evidence
-`jobTimelines` derives for the loop-stage gaps, where a pull-URL row
-whose phase is not a resolution and whose event is `publish` or whose
-phase reads OPEN supplies the stamp, earliest per job — and the
-outside-PR journal's gh `createdAt` on merged and closed rows alike.
-Fleet candidates keep the unambiguous single-job claim rule and carry
-only repo/number (diff, CI and deployment evidence is merge-frozen or
-later); outside candidates use the `outside-pr:<repo>#<n>` pseudo-session
-with the journal's recorded agent or 'unknown' and never a model. The
-same first-write-wins dedup and fail-closed rule apply across both
-channels in one pass. `pr.rated` and `tool.called` remain manual or
-producer-less until their own ingest lands.
+content keeps the fold idempotent. `pr.rated` rows come from the
+caller-driven `phm metrics rate` verb described below — every other
+designed kind now has a wired producer.
 
 Consumers fold the same journal into work: `tool.called` rows feed the
 `toolCalledBacklogItems` improvement-backlog fold
@@ -371,8 +350,12 @@ fetches — and therefore model calls — per run. Each accepted rating is
 appended as a `pr.rated` row under the `pr-rating:<repo>#<n>`
 pseudo-session with the rater's id as agent; `model` stays absent
 because `gradeBatch` does not attribute a completion to a rating under
-concurrency. Nothing runs automatically — schedule the verb (or wire a
-later iteration's daemon job) to keep the family fed.
+concurrency. The daemon's `pr-rating-sync` off-tick job
+(`src/core/metrics/pr-rating-sync.ts`) runs the same producer on the
+self-improvement cadence (`foundry.selfImprove`, every 20th resident
+tick, under a 3-minute phase bound), so the family stays fed without
+anyone running the verb; the verb remains the caller-driven surface
+for on-demand batches.
 
 ## 4. Attribution and allocation
 
@@ -443,18 +426,10 @@ proposals withhold agent identities and measurements from public PR text.
   and outside-agent merges via `outside-pr-telemetry-sync`,
   per-tool call verdicts via `tool-telemetry-sync`, and PR opens via the
   two lifecycle syncs' publish-receipt and `createdAt` folds;
-  `pr.rated`, CI first-pass detail and `gh` coverage
-  remain),
-  outside-agent merges via `outside-pr-telemetry-sync`, and PR opens via
-  `pr-opened-telemetry-sync`; `tool.called`, CI first-pass detail and
-  `gh` coverage remain),
-  LLM-judge rubric job, DuckDB projection, Verse dashboard, team sharing.
-  lifecycle plus the honest token split via `session-telemetry-sync`,
-  and outside-agent merges via `outside-pr-telemetry-sync`;
-  `pr.opened`, `tool.called`, CI first-pass detail and `gh` coverage
-  remain), the caller-driven `phm metrics rate` grading surface for
-  `pr.rated` (automatic scheduling of it is still open),
-  DuckDB projection, Verse dashboard, team sharing.
+  CI first-pass detail and `gh` coverage remain), the caller-driven
+  `phm metrics rate` grading surface for `pr.rated` (kept fed on the self-improvement cadence by the daemon's
+  `pr-rating-sync` off-tick job), LLM-judge rubric job, DuckDB
+  projection, Verse dashboard, team sharing.
   The fleet half landed first: the daemon's `telemetry-sync` off-tick job
   (`src/core/metrics/telemetry-feed.ts`) folds the jobs-ledger tail into
   `session.*`/`usage`/`pr.*` events — merge, close, revert, empty-finish and

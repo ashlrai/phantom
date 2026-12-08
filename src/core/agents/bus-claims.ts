@@ -841,6 +841,20 @@ export interface BusWorkJobNextFilters {
   /** Keep only jobs whose newest retained `work.result` citation carries this outcome — the feed `--result` filter. */
   result?: WorkResultOutcome;
   /**
+   * Keep only jobs whose newest retained `work.result` citation diverges
+   * from the job's last status move — the same `busWorkJobDivergedResult`
+   * verdict `work feed --diverged` and `claim list --diverged` apply: a
+   * terminal outcome reported newer than the job's `updatedAt` while the
+   * job still reads open, so the dispatch already answered and only the
+   * announcer can post the `work.status` that reconciles it. On
+   * claim-next the flag narrows which open jobs the walk sees — a
+   * diverged job stays an ordinary open candidate (a `failed` report is
+   * retryable work, a `complete` one still waits on the announcer's
+   * reconcile), so the claim itself is unchanged; it exists for the
+   * agent deliberately picking up reported-but-unreconciled work.
+   */
+  diverged?: boolean;
+  /**
    * Keep only jobs whose retained envelope citations include this wire id —
    * the feed `--id` filter. On `claim-next` this is the citation filter,
    * never a claim operation id: each call mints its own op id internally.
@@ -1013,7 +1027,8 @@ export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobN
   const view = projectBusWorkFeedView(feed, {
     jobId: options.jobId, repo, provider: options.provider, tier: options.tier,
     since: options.since, before: options.before, contains: options.contains,
-    channel: options.channel, topic: options.topic, result: options.result, id: options.id,
+    channel: options.channel, topic: options.topic, result: options.result,
+    diverged: options.diverged || undefined, id: options.id,
     toMatch: options.to === undefined ? undefined : busWorkFeedPendingToMatcher(options.to, { root: options.root }),
     // `with` swaps the addressed-to predicate for the pairwise exchange the
     // feed `--with` filter builds — the same withMatch the feed CLIs and

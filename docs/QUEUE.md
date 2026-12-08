@@ -701,28 +701,76 @@ dispatcher excludes from `claude`, `claude-api` and every metered lane as
 `claude_recovery_lane_excluded`; `bin/batch-sessions.json` scopes Devin, so
 an out-of-scope repo — or a declared `size<=N` over `sm_max_lines` —
 records `devin_scope_unavailable` (a devin-hinted row only while a
-fallback lane stays open); and a codex-local-hinted row whose declared
-`size<=N` over 60 records `local_scope_unavailable`. The size bound
+fallback lane stays open); and a codex-local-hinted row records
+`local_scope_unavailable` when its declared `size<=N` exceeds 60 or —
+for `mid`-tier rows — when the admission block's `local_mid` count
+reaches `local_mid_cap`. The size bound
 resolves exactly like dispatchd's `_size_hint`: the row's
 router-queue.md `(attrs)` envelope first, then — only when no envelope
 matches — the job's prompt body read from its `queue/prompts/` path (or
 the canonical `queue/prompts/<job>.md`, with the runs-root `<job>.prompt`
 serving an empty read), so an envelope-less row with no declaration
-anywhere reads as unbounded, never as a guessed pass. Gates with no
-published reading stay unmodelled: codex-local health and its mid-tier
-concurrency cap, and per-tick fallback evaluation.
+anywhere reads as unbounded, never as a guessed pass. The derived view also
+replays dispatchd's weekly-quota pacing gate (`usage_verdict` /
+`lane_admission`, RQ-PACE-TO-RESET): once the market passes a row, a lane
+whose `queue/budget-overrides.json` `weekly_used_pct` sits ahead of its
+`reset_at` window records `quota_pacing` instead of
+`deferred_after_selection`. The routine limit is `min(1, elapsed + 0.10)`
+inside a usable seven-day reset window — elapsed being the fraction of
+that window already past at `nowMs` — and a flat 60% when the reset is
+missing,
+expired or beyond the window; jobs whose `- READY <id>` router-queue.md
+line names P0 or critical may instead spend into the lane's 95% reserve.
+Missing or out-of-domain usage readings admit exactly like dispatchd's
+"usage unknown", and a usable reset reading without an evaluation instant
+admits rather than guessing the window. dispatchd probes
+codex-local's loopback before the scope check and publishes the tick's
+verdict as admission `codex_local_healthy` beside `local_mid` and
+`local_mid_cap`: a proven `false` records `local_unhealthy` on
+codex-local-hinted rows instead, matching the dispatcher's elif order,
+while an absent or non-boolean reading stays unknown and leaves the
+scope verdicts standing. Gates with no
+published reading stay unmodelled: per-tick fallback evaluation.
 The derived view reads the same status.json lane records the report already
 trusts, so a published `healthy: false` on omlx — the dispatcher's per-tick
 loopback verdict — records `local_unhealthy` on that lane exactly as the
 dispatcher's per-destination gate does, replacing `invalid_capability_advertisement`
 (the lane keeps one `unavailable` code, last writer wins); a missing or
 non-boolean reading stays unknown and blocks nothing.
+The derived view also replays dispatchd's per-job empty-retry lane blocks.
+`metrics/jobs.jsonl` folds each job's latest claim/finish — a newer claim
+invalidates older finish evidence — and an `empty` finish inside 24 hours
+whose `capability_failure` or `failure_reason` names a typed provider or
+sandbox failure blocks that attempt's lane for the same task
+(`task_hash`) or prompt (`prompt_hash`) until superseded; the identity
+binds through the repo clone's `refs/remotes/origin/HEAD` under
+`~/Projects/ashlrai` and the row's own prompt cell, and a finish row with
+no typed reason can still gain `empty_capability_gh_unavailable` from a
+fresh `<job>.log` tail whose mtime agrees with the finish. On a blocked
+included-cost lane the row records the specific reason
+(`provider_rate_limit`, `provider_authentication`, and the rest of the
+typed set); `provider_authentication` additionally raises
+`auth_failed_or_zero_quota`, and any live block closes every non-included
+lane as `empty_retry_requires_included_capacity` — like the other
+destination gates it never overwrites an earlier `unavailable` verdict,
+so the recovery, Devin-scope and local gates still win when they apply.
+The fold consumes the same bounded jobs-ledger tail the claims fold
+uses; off the dispatchd host, without a readable ledger, or when a repo's
+`origin/HEAD` does not resolve the gate stays unmodelled and rows score
+exactly like before. `phm fleet lane-starve`, `phm fleet launchable` and
+`phm fleet autopilot` feed the same evidence into their market replays.
 Ready rows are validated exactly like the dispatcher's
 `work_market.requirements`: a malformed job id, tier or requirements spec —
 including a spec-less row whose `queue/router-queue.md` `(attrs)` envelope
 fails validation — never reaches the market, so the report counts it in
 `invalidRows` and excludes it from `waiting` and the unfed math, matching the
-dispatcher's `_waiting` set. Tiers, cost classes and data classes must use
+dispatcher's `_waiting` set. dispatchd's candidate gate runs even earlier:
+before requirements it requires the repo clone under
+`~/Projects/ashlrai`, the prompt cell's realpath under the literal
+`queue/prompts/` prefix and the prompt file itself, and rows failing any
+leg join the same `invalidRows` count — the read replays those probes
+through `readReadyAdmission` whenever the checkout root exists, and off
+the dispatchd host the gate stays unmodelled rather than guessed. Tiers, cost classes and data classes must use
 their declared values. On an admission-stopped tick the dispatcher
 counts every JID+tier-valid row by its raw lane column instead, and the
 derived report follows that. Independently of `source`, `fleetStop` names the
@@ -1307,7 +1355,10 @@ runs root — each starved lane also reports `blocked`, a tally of the
 work-market reason codes its own market-hinted ready rows are rejected
 for (the same `derivedRowCodes` rules `phm fleet unfed` replays, including
 the Devin scope, recovery-lane and promo cost-class gates), and
-`scored`, how many ready rows the tally covers. Envelope-less rows also
+`scored`, how many ready rows the tally covers. On the dispatchd host the
+same read also replays dispatchd's candidate gate — the repo clone under
+`~/Projects/ashlrai`, the prompt realpath under `queue/prompts/` and the
+prompt file — so a row missing any of them is dead work, never counted. Envelope-less rows also
 resolve their `size<=` bound from the prompt body exactly like
 `phm fleet unfed` — `queue/prompts/<job>.md` (or the row's own prompt
 path under that directory) with the runs-root `<job>.prompt` fallback —
@@ -1354,6 +1405,10 @@ requirements cell's `preferred_lane` — or the matching `router-queue.md`
 `(attrs)` envelope for a spec-less row — wins over the lane column, an
 explicit `null` — or an empty lane cell — is lane-open, and a row the market
 would reject (bad job id, repo, tier or spec) is dead work, never launchable.
+On the dispatchd host the same candidate gate `phm fleet unfed` replays —
+the repo clone under `~/Projects/ashlrai`, the prompt realpath under
+`queue/prompts/` and the prompt file — rejects those rows before the market
+even sees them.
 Lane-open rows are shared supply for the lanes that accept open work —
 never the local lanes, which need an explicit hint — and are reported once
 as `openRows` (the text output names the count). The first eligible row for each
@@ -1558,11 +1613,16 @@ Usage-journal quota expires at its recorded reset even if the reading's
 freshness deadline is later. Once it expires, remaining quota stays unknown
 unless another source supplies a usable reading, and the expired reading no
 longer suppresses starvation as drained.
-Both ready counts come from a healthy `ready.tsv` read. For dispatcher rows
+Both ready counts come from a `ready.tsv` read whose every dropped row is one
+the market itself rejects (`invalid_requirements`): dead work that is supply
+for no lane, hinted or open, so it leaves the parsed counts exact while still
+marking `sources.queue` degraded — the dead subset reports as `invalid`
+alongside `dropped`. For dispatcher rows
 without a requirements cell, the lane view resolves the hint from the matching
 `router-queue.md` envelope when present. If the envelope file is absent, it uses
-the lane column. A missing or degraded `ready.tsv` read or an unreadable
-`router-queue.md` leaves both counts null and suppresses the starvation verdict. The lane's
+the lane column. A missing or unreadable `ready.tsv` or `router-queue.md`, or a
+row no dialect could parse, leaves both counts null and suppresses the
+starvation verdict. The lane's
 separate queue depth can include parked work from dispatcher totals. A lane
 must be unheld and below its slot target to be starved. A hold from configured
 slots, a fresh dispatcher tick, or the runs root's whitespace-separated `HOLD`

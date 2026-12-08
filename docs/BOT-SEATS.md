@@ -205,16 +205,29 @@ local-store lock serializes apply operations.
 Node jobs return to pending through `DriveNodes.release(claim, true)`; the
 decline excludes the drained node session from receiving that job again, while
 the router can offer it to other eligible nodes. Bus claims use the existing
-claim-store release-by-source path — except `origin:'message'` claims, which
-`mutateBusWorkClaim` dual-writes to the bus work-claims journal
-(`bus-work-claims/claims.json`) beside the coordination row. Those settle
-through the journal's owner-authorized release first, which drops both rows
-under the journal writer lock, so a handed-off message is really claimable
-again and the claim-drift read stays VERIFIED instead of reporting an orphaned
-journal lease. A claim that cannot name a journal row — a foreign `queue:`
-key or unparseable lease coordinates — still takes the by-source path alone.
-This is coordination release, not a promise that another agent has started the
-work, and it does not stop a remote bot.
+claim-store release-by-source path — except claims whose origin dual-writes a
+second store. `origin:'message'` claims are dual-written by `mutateBusWorkClaim`
+to the bus work-claims journal (`bus-work-claims/claims.json`) beside the
+coordination row; those settle through the journal's owner-authorized release
+first, which drops both rows under the journal writer lock, so a handed-off
+message is really claimable again and the claim-drift read stays VERIFIED
+instead of reporting an orphaned journal lease. A claim that cannot name a
+journal row — a foreign `queue:` key or unparseable lease coordinates — still
+takes the by-source path alone.
+
+`origin:'team'` claims are dual-written by `acquireClaim` to the team's event
+log: the fold's `state.claims` — not the coordination table — is what the next
+`acquireClaim` conflict check reads, so dropping only the coordination row
+leaves a ghost claim refusing re-acquire until `expiresAt`. Apply settles both
+halves through `releaseClaimByEventId`: the coordination row's `sourceId` is
+the claim's `claim.acquired` event id, so the release finds which team log
+holds it, checks the fold holder against the coordination owner, then appends
+`claim.released` and drops the coordination row under the team lock — the
+same two writes `releaseClaim` makes. A team row no team log holds (an
+orphaned coordination lease) still takes the by-source path alone, and a fold
+holder that disagrees with the coordination owner refuses the apply rather
+than release half a claim. This is claim-store settlement, not a promise that
+another agent has started the work, and it does not stop a remote bot.
 
 Each record has a bus note and owner-thread notice with stable deduplication
 keys. Private `handoff-notices.json` receipts record each channel's last
@@ -305,6 +318,19 @@ thread store — still prints its status JSON but exits nonzero, the same
 refusal contract `agents bus dm` keeps; only `posted`, `duplicate`,
 `accepted` or `sent` results exit 0. Provider adapter messaging
 is separate.
+
+The same send reaches MCP-connected agents as `ashlr_agent_bus_seat_message`
+on the native `phm mcp` gateway — the one shared adapter in
+`src/core/agents/bus-seat-message-mcp.ts` takes the CLI's exact flag set
+(`from`, `to`, `text`, plus the seat-to-seat `kind`/`thread`/`refs`/
+`replyTo` note fields), resolves every seat, fleet, runs and owner root
+server-side, refuses every `SeatOptions` key and caller path before the
+roster read, and keeps the same honest statuses — `posted`/`duplicate`
+on the bus and `accepted`/`duplicate`/`sent` on the owner thread clean,
+every refusal carrying an `error`. Seat labels stay routing names, never
+authenticated identities, and a seat-to-seat send still needs both
+participantIds registered as bus identities — the same
+unknown-sender/unknown-recipient verdicts `ashlr_agent_bus_send` reports.
 
 The console's `/bots` Seats section reads `GET /api/bots/seats`: display name,
 kind/provider, state, admission, quota evidence, current claims/jobs and recent

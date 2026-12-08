@@ -11,7 +11,11 @@
  * shadow draft card records up to sixteen `sourceJobIds` — the failed
  * jobs whose recurring class (or retry/recut) met the drafting bar plus
  * the latest qualifying merge — in src/core/fleet/skill-nudge.ts. This
- * module reads that same ledger tail, folds it through the same
+ * module reads that same ledger tail plus the termination journals'
+ * synthesized outcome rows (fleet/jobs-ledger-dialect.ts — the
+ * watchdog reap kills and stray-stop reaper audit records jobs.jsonl
+ * never gets, placed ahead of the tail so recorded ledger verdicts stay
+ * authoritative), folds it through the same
  * `skillNudgeJobsFromLedger` (with the same standing revert keys the
  * daemon supplies), and tallies what became of each card's cited jobs:
  * held merges, recorded reverts, failures, empty and cancelled finishes,
@@ -53,6 +57,10 @@ import {
   type LedgerTailRead,
   type LedgerTailState,
 } from '../router/outcomes.js';
+import {
+  DISPATCH_EVENTS_LEDGER, JOB_STOPS_LEDGER, STUCK_JOBS_LEDGER,
+  terminationOutcomeLedgerRows,
+} from './jobs-ledger-dialect.js';
 import { skillNudgeJobsFromLedger, type SkillNudgeJob } from './skill-nudge.js';
 
 /** Per-card jobs-ledger outcome tallies for the ids `sourceJobIds` cited. */
@@ -183,7 +191,29 @@ export async function readSkillJobsEvidence(
       }
     }
     const now = opts.now ?? (() => new Date());
-    const folded = skillNudgeJobsFromLedger(tail.text, keys, now().getTime());
+    const nowMs = now().getTime();
+    // The termination journals' synthesized outcome rows — best-effort
+    // evidence: an unreadable or absent journal folds as no rows, never
+    // as a read failure.
+    const journalText = async (path: string): Promise<string | null> => {
+      try {
+        const read = await readTail(path);
+        return read.state === 'read' ? read.text : null;
+      } catch {
+        return null;
+      }
+    };
+    const [eventsText, stopsText, ghostsText] = await Promise.all([
+      journalText(join(runsDir, DISPATCH_EVENTS_LEDGER)),
+      journalText(join(runsDir, JOB_STOPS_LEDGER)),
+      journalText(join(runsDir, STUCK_JOBS_LEDGER)),
+    ]);
+    const synthesized = terminationOutcomeLedgerRows(tail.text, eventsText, stopsText, ghostsText, nowMs);
+    const folded = skillNudgeJobsFromLedger(
+      synthesized === null ? tail.text : `${synthesized}\n${tail.text}`,
+      keys,
+      nowMs,
+    );
     const jobsById = new Map<string, SkillNudgeJob>();
     for (const job of folded) jobsById.set(job.id, job);
     return { state: 'read', truncated: tail.truncated, jobsById };

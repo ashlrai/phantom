@@ -115,7 +115,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
   app: ['update', 'status', 'steer', '--text', 'restart', '--json', '--help'],
   radar: ['list', 'run', 'diff', '--json', '--help'],
   mason: ['thread', 'digest', '--since', '--post', '--json', '--help'],
-  'comms-agent': ['status', 'run', 'drafts', 'inbox', 'intake', '--json', '--dir', '--lanes', '--file', '--class', '--help'],
+  'comms-agent': ['status', 'run', 'drafts', 'inbox', 'runs', 'intake', '--json', '--dir', '--lanes', '--file', '--class', '--help'],
   claim: ['acquire', 'release', '--lane', '--reason', '--json', '--help'],
   usage: ['sensors', 'pools', 'spend', 'limits', 'live', 'resource-live', 'resource-evidence', 'history', 'validate', '--lane', '--json', '--refresh', '--file', '--watch', '--force', '--show', '--browser', '--headed', '--interval', '--queue-dir', '--bus-dir', '--runs-dir', '--targets', '--help'],
   observe: ['session', '--json', '--human-steps', '--bottlenecks', '--prs', '--days', '--claim-minutes', '--help'],
@@ -183,7 +183,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
     // passes test/cli-help-no-side-effects; a registry verb whose --help still
     // misbehaves stays out until it is fixed.
     'activity', 'admission', 'api-pools', 'apps-follow', 'apps-recovery-state', 'apps-status', 'apps-watch', 'asks',
-    'bin-diff', 'board', 'brains', 'bridge-check', 'brief-send', 'bus-claim', 'bus-hops', 'caps-route', 'channel-health', 'ci-nightly', 'ci-plan',
+    'bin-diff', 'board', 'brains', 'bridge-check', 'brief-send', 'bus-claim', 'bus-hops', 'bus-reply', 'bus-reply-stdin', 'caps-route', 'channel-health', 'ci-nightly', 'ci-plan',
     'claim-bind', 'claim-drift', 'claim-notices', 'config', 'conflict-risk', 'context-drain', 'coordination',
     'cos', 'cos-decline', 'cos-loop', 'cos-reconcile', 'cos-work', 'dead-heads', 'dep-gate', 'dirty-landed', 'disk',
     'disk-forecast', 'disk-sweep', 'done-evaluate', 'done-plan', 'dot-handoff', 'drift', 'edges',

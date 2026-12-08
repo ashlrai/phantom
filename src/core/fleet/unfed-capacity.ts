@@ -10,7 +10,7 @@ import { foldRouterOutcomes } from '../router/outcomes.js';
 import { diskGateReading, type RunsDiskGate } from './disk-gate.js';
 import { laneLaunchTarget, validDispatcherAdmissionDecision } from './lane-launch-target.js';
 import { parsePauseFile } from './pause-state.js';
-import { derivedRowCodes, marketContext, marketLaneView, marketBlockedCodes as codes, MARKET_REASON_CODE as CODE, MARKET_RECORDED_LANE as LANE, MAX_MARKET_CODES as MAX_CODES, unfedTickLanes, parseReadyMarketRows, stoppedReadyHints, type ReadyMarketRow, type UnfedMarketInputs } from './unfed-market.js';
+import { admissionLocalGates, derivedRowCodes, marketContext, marketLaneView, marketBlockedCodes as codes, MARKET_REASON_CODE as CODE, MARKET_RECORDED_LANE as LANE, MAX_MARKET_CODES as MAX_CODES, unfedTickLanes, parseReadyMarketRows, stoppedReadyHints, type ReadyAdmission, type ReadyMarketRow, type UnfedMarketInputs } from './unfed-market.js';
 
 export const FLEET_UNFED_SCHEMA = 'fleet.unfed.v1';
 
@@ -326,11 +326,14 @@ export interface UnfedReport {
   /**
    * Ready rows the work market cannot evaluate — a malformed job id, tier or
    * requirements spec, including a router-queue envelope that fails
-   * validation. They never launch; a market-evaluated tick excludes them from
-   * `waiting`, exactly like the dispatcher's `_waiting` set. On an
-   * admission-stopped tick the dispatcher counts them anyway (its stopped
-   * `_waiting` never parses requirements), so they can appear in `waiting`
-   * while still being listed here.
+   * validation, plus rows dispatchd's candidate gate rejects (missing repo
+   * clone, prompt outside queue/prompts or prompt file absent) when the
+   * caller supplied admission verdicts. They never launch; a
+   * market-evaluated tick excludes them from `waiting`, exactly like the
+   * dispatcher's `_waiting` set. On an admission-stopped tick the
+   * dispatcher counts them anyway (its stopped `_waiting` never parses
+   * requirements), so they can appear in `waiting` while still being listed
+   * here.
    */
   invalidRows: number | null;
   /**
@@ -395,13 +398,15 @@ function utilization(running: number, target: number): number | null {
  * Parked rows are not runnable. The hint is each row's resolved preferred_lane
  * (the requirements column — or the router-queue.md envelope for a spec-less
  * row — may override the lane column), matching the dispatcher's own unfed
- * accounting. Rows the market would reject (bad job id, tier or spec) are
+ * accounting. Rows the market would reject (bad job id, tier, spec or a
+ * dispatchd candidate-gate verdict supplied through `admission`) are
  * counted in `invalid`. Each job contributes once, using its first valid row.
  */
 export function readyHints(readyTsv: string, routerQueue?: string | null,
-  promptTexts?: ReadonlyMap<string, string> | null):
+  promptTexts?: ReadonlyMap<string, string> | null, admission?: ReadyAdmission | null,
+  retryBlocks?: ReadonlyMap<string, ReadonlyMap<string, string>> | null):
   { waiting: number; byLane: Map<string, number>; rows: ReadyMarketRow[]; invalid: number } {
-  const { rows: parsed, invalid } = parseReadyMarketRows(readyTsv, routerQueue, promptTexts);
+  const { rows: parsed, invalid } = parseReadyMarketRows(readyTsv, routerQueue, promptTexts, admission, retryBlocks);
   const jobs = new Set<string>();
   const rows: ReadyMarketRow[] = [];
   const byLane = new Map<string, number>();
@@ -546,13 +551,20 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
   const statusFresh = nowMs === undefined || !Number.isFinite(nowMs) ? null
     : data.schema === 'dispatchd.status.v1' && Number.isFinite(tickMs) && nowMs >= tickMs && nowMs - tickMs <= STATUS_FRESH_MS;
   const published = isRecord(data.unfed_capacity) ? data.unfed_capacity : null;
-  const ctx = published === null ? marketContext(market) : null;
+  // status.json's admission block carries dispatchd's codex-local gate
+  // verdicts (local_mid, local_mid_cap, codex_local_healthy) — the same
+  // scalars its per-row market loop applies, so the replay can name
+  // local_unhealthy/local_scope_unavailable instead of guessing.
+  const ctx = published === null
+    ? marketContext(market === undefined ? undefined
+      : { ...market, ...admissionLocalGates(data.admission, data.last_tick) })
+    : null;
   const operatorHolds = ctx === null
     ? new Set((market?.hold ?? '').split(/\s+/u).filter(Boolean)) : null;
   const stop = fleetStopVerdict(data);
   // An admission-stopped tick never ran the market: the dispatcher's own
   // _waiting then uses the raw lane column from JID+tier-valid rows.
-  const strict = readyTsv === null ? null : readyHints(readyTsv, market?.routerQueue, market?.promptTexts);
+  const strict = readyTsv === null ? null : readyHints(readyTsv, market?.routerQueue, market?.promptTexts, market?.admission, market?.retryBlocks);
   const hints = strict !== null && readyTsv !== null && published === null && stop === 'admission_stopped'
     ? { ...stoppedReadyHints(readyTsv), rows: strict.rows, invalid: strict.invalid }
     : strict;
@@ -1304,7 +1316,7 @@ export function renderUnfed(report: UnfedReport): string[] {
       : `Status snapshot is stale: last dispatcher tick ${report.statusAsOf}; counts above are the last published state, not live.`);
   }
   if (report.invalidRows !== null && report.invalidRows > 0) {
-    lines.push(`${report.invalidRows} ready row(s) fail work-market validation (job id, tier or requirements) and can never launch; fix or drop them.`);
+    lines.push(`${report.invalidRows} ready row(s) fail work-market validation (job id, tier, requirements or dispatchd's repo/prompt candidate gate) and can never launch; fix or drop them.`);
   }
   if (report.fleetStop !== null) {
     const why = report.fleetStopWhy;

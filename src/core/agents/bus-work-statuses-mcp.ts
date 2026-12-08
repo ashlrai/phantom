@@ -12,11 +12,18 @@
  * not. This tool is the registry's own read: one row per job id holding
  * the last recorded status, announcer owner, provider, repo and declared
  * claim keys, narrowed by the same `job` exact-id, `status`
- * WORK_STATUSES-member, `repo` owner/name-slug, `owner`/`excludeOwner`
+ * WORK_STATUSES-member, `provider` PROVIDERS-member, `repo`
+ * owner/name-slug, `key` claim-key-overlap, `owner`/`excludeOwner`
  * identity-label, `since`/`before` updatedAt window, `contains` row-text
  * search and `limit` honest page the CLI flags apply, with `source`
  * keeping a missing table verified-empty and an unreadable one
- * `unavailable` — never an invented empty registry.
+ * `unavailable` — never an invented empty registry. `claims` joins the
+ * same live coordination holds `fleet_work_feed --claims` annotates —
+ * the statuses and claims share the one store read — so a feed-forgotten
+ * job's declared scope still answers who holds it and whether any key
+ * stays provably free: the result then carries `claims:{source,holds,
+ * truncated}` and open-status rows report the feed's `freeKeys`/
+ * `heldKeys`/`claimable` per-key coverage.
  *
  * Served twice off this one implementation: `fleet_work_statuses` on the
  * isolated phantom-fleet server (through the `src/mcp/fleet-work-statuses.ts`
@@ -29,7 +36,8 @@
  * the durable registry the `work.status` send itself writes — without
  * shelling out to `phm` or reaching for the isolated fleet server.
  *
- * `status` is the closed WORK_STATUSES enum, `job` the printable
+ * `status` is the closed WORK_STATUSES enum, `provider` the closed
+ * PROVIDERS enum `work feed`'s provider filter shares, `job` the printable
  * routing-label bound feed job ids share, `owner`/`excludeOwner` the
  * claim store's own printable-label bound resolved through the
  * server-side identity registry with exact-label fallback, `repo` the
@@ -58,7 +66,7 @@ import {
 import { BUS_READ_CONTAINS_MAX } from './bus-unified.js';
 import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
 import { parseSince } from '../fleet/agent-messages.js';
-import { WORK_STATUSES } from './bus-v2-schema.js';
+import { parseClaimKey, providerSchema, WORK_STATUSES } from './bus-v2-schema.js';
 
 /** The claim store's own owner-label bound — printable ASCII, 1–256 chars. */
 const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
@@ -66,7 +74,7 @@ const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
 /** The printable routing-label bound feed job ids share — 1–128 chars. */
 const JOB_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-const WORK_STATUSES_KEYS = new Set(['job', 'owner', 'excludeOwner', 'status', 'repo', 'since', 'before', 'contains', 'limit']);
+const WORK_STATUSES_KEYS = new Set(['job', 'owner', 'excludeOwner', 'status', 'provider', 'repo', 'key', 'since', 'before', 'contains', 'claims', 'limit']);
 
 export interface AgentBusWorkStatusesArgs {
   /** Keep only the row recorded for this exact job id. */
@@ -77,14 +85,20 @@ export interface AgentBusWorkStatusesArgs {
   excludeOwner?: string;
   /** Keep only rows whose recorded status is this `WORK_STATUSES` member. */
   status?: string;
+  /** Keep only rows whose recorded provider is this `PROVIDERS` member — the same closed enum and exact match `work feed`'s provider filter and `phm agents bus work statuses --provider` apply. */
+  provider?: string;
   /** Keep only rows whose recorded repo equals this `owner/name` slug — the same lowercase normalization `work feed --repo` and `claim list --repo` apply. */
   repo?: string;
+  /** Keep only rows whose declared claim keys overlap this v2 claim key under `claimKeysOverlap` — the same overlap verdict `claim list --key` and `claim acquire` apply; the same `phm agents bus work statuses --key` match. */
+  key?: string;
   /** Keep only rows whose `updatedAt` is at or after this cutoff: 15m, 2h, 1d, epoch ms or an ISO time, the same grammar `work statuses --since` takes. */
   since?: number;
   /** Keep only rows whose `updatedAt` is strictly before this cutoff on the same grammar — the exclusive upper bound composing with `since` into one [since, before) window, the same rule `work statuses --before` applies. */
   before?: number;
   /** Keep only rows whose rendered job id, owner, provider, repo, status or claim keys carry this text — the same case-insensitive substring rule every bus read's `--contains` applies. */
   contains?: string;
+  /** Join the live coordination holds blocking listed rows' declared claim keys — the same `work statuses --claims`/`fleet_work_feed --claims` join; open-status rows then report `freeKeys`/`heldKeys`/`claimable`. */
+  claims?: boolean;
   /** Keep only the first rows of the filtered order — newest `updatedAt` first — and report `matched`/`omitted`; the same page bound `work statuses --limit` applies. */
   limit?: number;
 }
@@ -96,7 +110,10 @@ export interface AgentBusWorkStatusesArgs {
  * and `excludeOwner` the claim store's printable-label bound, `status`
  * the WORK_STATUSES enum, `repo` the same `owner/name` slug grammar the
  * work feed's `repo` filter shares — normalized through
- * `busWorkFeedRepoKey` — `contains` the shared bus `--contains` bound
+ * `busWorkFeedRepoKey` — `key` the same v2 claim-key grammar `claim list
+ * --key` and `claim acquire` validate through `parseClaimKey`, keeping
+ * rows whose declared claim keys overlap it under `claimKeysOverlap` —
+ * `contains` the shared bus `--contains` bound
  * (non-empty, at most `BUS_READ_CONTAINS_MAX`), `since`/`before` the
  * shared bus time grammar resolved through `parseSince` — `since`
  * inclusive and `before` exclusive on the row's `updatedAt`, one
@@ -128,12 +145,22 @@ export function parseAgentBusWorkStatusesArgs(args: Record<string, unknown>): Ag
     if (typeof status !== 'string' || !(WORK_STATUSES as readonly string[]).includes(status)) return null;
     parsed.status = status;
   }
+  const provider = args.provider;
+  if (provider !== undefined) {
+    if (typeof provider !== 'string' || !providerSchema.safeParse(provider).success) return null;
+    parsed.provider = provider;
+  }
   const repo = args.repo;
   if (repo !== undefined) {
     if (typeof repo !== 'string') return null;
     const normalized = busWorkFeedRepoKey(repo);
     if (normalized === undefined) return null;
     parsed.repo = normalized;
+  }
+  const key = args.key;
+  if (key !== undefined) {
+    if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
+    parsed.key = key;
   }
   const since = args.since;
   if (since !== undefined) {
@@ -153,6 +180,11 @@ export function parseAgentBusWorkStatusesArgs(args: Record<string, unknown>): Ag
   if (contains !== undefined) {
     if (typeof contains !== 'string' || contains.trim() === '' || contains.length > BUS_READ_CONTAINS_MAX) return null;
     parsed.contains = contains;
+  }
+  const claims = args.claims;
+  if (claims !== undefined) {
+    if (typeof claims !== 'boolean') return null;
+    if (claims) parsed.claims = true;
   }
   const limit = args.limit;
   if (limit !== undefined) {
@@ -199,10 +231,13 @@ export async function readAgentBusWorkStatuses(
     ...(args.owner === undefined ? {} : { owner: args.owner }),
     ...(args.excludeOwner === undefined ? {} : { excludeOwner: args.excludeOwner }),
     ...(args.status === undefined ? {} : { status: args.status }),
+    ...(args.provider === undefined ? {} : { provider: args.provider }),
     ...(args.repo === undefined ? {} : { repo: args.repo }),
+    ...(args.key === undefined ? {} : { claimKey: args.key }),
     ...(args.since === undefined ? {} : { since: args.since }),
     ...(args.before === undefined ? {} : { before: args.before }),
     ...(args.contains === undefined ? {} : { contains: args.contains }),
+    ...(args.claims === undefined ? {} : { claims: args.claims }),
     ...(args.limit === undefined ? {} : { limit: args.limit }),
   });
   return {

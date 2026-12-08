@@ -268,6 +268,13 @@ function evidenceText(e: RouterWeightEvidence): string {
     host.push(`pressured:${e.pool_pressured}`);
     parts.push(`pool_host=${host.join(',')}`);
   }
+  if (e.dupcheck_known > 0) {
+    parts.push(`dupcheck=${e.dupcheck_known}` +
+      (e.dupcheck_actions !== null && e.dupcheck_actions.length > 0
+        ? `(${e.dupcheck_actions.map((r) => `${r.action}:${r.jobs}`).join(',')})` : '') +
+      (e.dupcheck_tags !== null && e.dupcheck_tags.length > 0
+        ? `[${e.dupcheck_tags.map((r) => `${r.tag}:${r.jobs}`).join(',')}]` : ''));
+  }
   if (e.node_outcomes_known > 0) {
     parts.push(`node=${e.node_outcomes_known}` +
       (e.node_verdicts !== null && e.node_verdicts.length > 0
@@ -292,9 +299,11 @@ function evidenceText(e: RouterWeightEvidence): string {
     parts.push(`merge_queue=${e.merge_queue_known}` +
       (e.merge_queue_blocked_reasons !== null && e.merge_queue_blocked_reasons.length > 0
         ? `(blocked:${e.merge_queue_blocked_known}[${e.merge_queue_blocked_reasons.map((r) => `${r.reason}:${r.jobs}`).join(',')}],` +
-          `check_failures:${e.merge_queue_check_failures_known},conflicts:${e.merge_queue_conflicts_known},` +
+          `check_failures:${e.merge_queue_check_failures_known},required_check_failures:${e.merge_queue_required_check_failures_known},` +
+          `checks_passed:${e.merge_queue_checks_passed_known},conflicts:${e.merge_queue_conflicts_known},` +
           `retries:${e.merge_queue_retries_known},recuts:${e.merge_queue_recuts_known})`
-        : `(check_failures:${e.merge_queue_check_failures_known},conflicts:${e.merge_queue_conflicts_known},` +
+        : `(check_failures:${e.merge_queue_check_failures_known},required_check_failures:${e.merge_queue_required_check_failures_known},` +
+          `checks_passed:${e.merge_queue_checks_passed_known},conflicts:${e.merge_queue_conflicts_known},` +
           `retries:${e.merge_queue_retries_known},recuts:${e.merge_queue_recuts_known})`));
   }
   if (e.repos_known > 0 && e.repos !== null) {
@@ -321,6 +330,12 @@ function evidenceText(e: RouterWeightEvidence): string {
     parts.push(`experiment_arms=${e.experiment_arms_known}` +
       `(${e.experiment_arms.map((a) => `${a.ab ?? '-'}/${a.arm ?? '-'}:${a.jobs}`).join(',')})`);
   }
+  if (e.claimed_known > 0) parts.push(`claimed=${e.claimed_known}`);
+  if (e.task_hash_known > 0) parts.push(`task_hash=${e.task_hash_known}${e.task_hash_repeat_jobs > 0 ? `(repeat:${e.task_hash_repeat_jobs})` : ''}`);
+  if (e.prompt_hash_known > 0) parts.push(`prompt_hash=${e.prompt_hash_known}${e.prompt_hash_repeat_jobs > 0 ? `(repeat:${e.prompt_hash_repeat_jobs})` : ''}`);
+  if (e.rebase_hash_known > 0) parts.push(`rebase_hash=${e.rebase_hash_known}${e.rebase_hash_repeat_jobs > 0 ? `(repeat:${e.rebase_hash_repeat_jobs})` : ''}`);
+  if (e.base_sha_known > 0) parts.push(`base_sha=${e.base_sha_known}`);
+  if (e.publish_inferred > 0) parts.push(`publish_inferred=${e.publish_inferred}`);
   return parts.join(', ');
 }
 
@@ -368,6 +383,10 @@ function resolutionText(set: RouterWeightProposalSet, read: RouterOutcomeRead): 
   // recorded" when the fold only knows "unread" — gate the same way.
   if (read.empty_tag_state === 'read') {
     add('empty_tags', tallyText(set.unknown_empty_tags, (r) => r.tag));
+  }
+  if (read.dupcheck_state === 'read') {
+    add('dupcheck', tallyText(set.unknown_dupcheck_actions, (r) => r.action));
+    add('dupcheck_tags', tallyText(set.unknown_dupcheck_tags, (r) => r.tag));
   }
   if (read.market_state === 'read') {
     add('market_reasons', tallyText(set.unknown_market_reasons, (r) => r.reason));
@@ -426,8 +445,18 @@ function resolutionText(set: RouterWeightProposalSet, read: RouterOutcomeRead): 
     const codes = tallyText(set.unknown_lane_blocked_reasons, (r) => r.reason);
     parts.push(`lane_blocked=${set.unknown_lane_blocked}` + (codes === '' ? '' : `(${codes})`));
   }
+  // Claim coverage, cover cites and inferred publish verdicts are
+  // jobs-ledger rows like the lane-override tallies — diagnostic
+  // context that never explains the missing merge verdict.
+  if (set.unknown_claimed > 0) parts.push(`claimed=${set.unknown_claimed}`);
+  if (set.unknown_defer_covered > 0) parts.push(`defer_covered=${set.unknown_defer_covered}`);
+  if (set.unknown_noop_covered > 0) parts.push(`noop_covered=${set.unknown_noop_covered}`);
+  if (set.unknown_publish_inferred > 0) parts.push(`publish_inferred=${set.unknown_publish_inferred}`);
   if (read.merge_events_state === 'read' && set.unknown_merge_queue > 0) {
-    const queue = `check_failures:${set.unknown_merge_queue_check_failures},conflicts:${set.unknown_merge_queue_conflicts},` +
+    const queue = `check_failures:${set.unknown_merge_queue_check_failures},` +
+      `required_check_failures:${set.unknown_merge_queue_required_check_failures},` +
+      `checks_passed:${set.unknown_merge_queue_checks_passed},` +
+      `conflicts:${set.unknown_merge_queue_conflicts},` +
       `retries:${set.unknown_merge_queue_retries},recuts:${set.unknown_merge_queue_recuts}`;
     const blocked = set.unknown_merge_queue_blocked > 0
       ? `blocked:${set.unknown_merge_queue_blocked}` +
@@ -526,6 +555,11 @@ function coverageText(read: RouterOutcomeRead): string {
     parts.push(`the empty-tags ledger is ${read.empty_tag_state}, so empty-tag tallies are unrecorded`);
   } else if (read.empty_tag_truncated) {
     parts.push('the empty-tags read is a bounded newest-bytes tail, so empty-tag joins cover only the newest bytes');
+  }
+  if (read.dupcheck_state !== 'read') {
+    parts.push(`the dupcheck ledger is ${read.dupcheck_state}, so dupcheck-gate tallies are unrecorded`);
+  } else if (read.dupcheck_truncated) {
+    parts.push('the dupcheck read is a bounded newest-bytes tail, so dupcheck joins cover only the newest bytes');
   }
   if (read.merge_events_state !== 'read') {
     parts.push(`the merge-events ledger is ${read.merge_events_state}, so merge-queue tallies are unrecorded`);

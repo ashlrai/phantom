@@ -14,13 +14,19 @@
  * newest `updatedAt` first (job id breaks ties), the recency order a
  * status registry read wants; `source` keeps the store state honest —
  * `missing` is a verified-empty table, `unavailable` means statuses are
- * unknown, not absent.
+ * unknown, not absent. With `claims` the read also joins the live
+ * coordination holds the same store read already carries — the
+ * `work feed --claims` answer applied to the registry rows the feed no
+ * longer projects, so a feed-forgotten job's declared scope still shows
+ * who holds it and whether any key stays provably free.
  */
 import { COORDINATION_STATUS_MAX_ROWS, listCoordination, type WorkStatusView } from './claim-store.js';
 import { readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
 import { busReadContains, busReadContainsMatch } from './bus-unified.js';
-import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
-import { WORK_STATUSES } from './bus-v2-schema.js';
+import { busWorkFeedClaimOverlapIndex, busWorkFeedHoldIndex, busWorkFeedJobHold, busWorkFeedRepoKey,
+  BUS_FEED_OPEN_STATUSES, BUS_WORK_HOLDS_MAX,
+  type BusWorkFeedClaims, type BusWorkFeedHold } from './bus-work-feed-read.js';
+import { claimKeysOverlap, parseClaimKey, providerSchema, WORK_STATUSES, type WorkJob } from './bus-v2-schema.js';
 
 export interface BusWorkStatusesOptions {
   /** Coordination store root; defaults to the shared fleet root. */
@@ -46,12 +52,36 @@ export interface BusWorkStatusesOptions {
   /** When set, only rows whose recorded status is this `WORK_STATUSES` member. */
   status?: string;
   /**
+   * When set, only rows whose recorded provider is this `PROVIDERS` member —
+   * the same closed enum and exact match `work feed --provider` validates
+   * against, so "what status did one provider's jobs last report" is one
+   * filtered read on both surfaces and the flag can never disagree about
+   * what a provider name means.
+   */
+  provider?: string;
+  /**
    * When set, only rows whose recorded repo equals this `owner/name` slug —
    * the same lowercase normalization `work feed --repo` and `claim list
    * --repo` apply; the stored repo is already a validated slug, so the
    * comparison is case-insensitive equality.
    */
   repo?: string;
+  /**
+   * When set, only rows whose declared claim keys overlap this v2 claim key
+   * under `claimKeysOverlap` — the same overlap verdict `claim list --key`,
+   * `claim list --jobs` and `claim acquire` apply, so "which feed-forgotten
+   * jobs declare claim scope colliding with mine" is one filtered read on
+   * the durable registry even after the feed's retained receipts roll off.
+   * A `repo:` query matches rows declaring `repo:`/`path:` keys in that
+   * repo, a `path:` query matches overlapping path globs in that repo plus
+   * the covering whole-repo `repo:` claim, and `queue:`/`pr:` queries match
+   * same-kind keys only — other kinds never cross, exactly the rule an
+   * acquire enforces. The value is a validated claim key (`parseClaimKey`
+   * rejects anything else); a well-formed key no row's declared scope
+   * overlaps is an honest empty match. Needs no claims join: the match
+   * reads each row's recorded `claimKeys`, never live holds.
+   */
+  claimKey?: string;
   /**
    * When set, only rows whose `updatedAt` lands at or after this epoch-ms
    * cutoff — the inclusive lower bound every bus read's `--since` applies.
@@ -80,6 +110,29 @@ export interface BusWorkStatusesOptions {
    * whole registry.
    */
   limit?: number;
+  /**
+   * When true, join the same live coordination holds `work feed --claims`
+   * annotates — the statuses and claims share the one coordination store
+   * read, so the join costs no second store access. The result then
+   * carries `claims` (`{source, holds, truncated}`: every live lease
+   * blocking a listed row's declared claim keys, capped at
+   * `BUS_WORK_HOLDS_MAX` with `truncated` marking the cut) and open-status
+   * rows (`queued`/`rescheduled`, the `BUS_FEED_OPEN_STATUSES` set the
+   * feed shares) report the same `freeKeys`/`heldKeys`/`claimable`
+   * per-key coverage a feed job carries, so "which feed-forgotten jobs
+   * still have claimable scope" — the question this registry exists to
+   * answer after the feed's retained receipts roll off — is one read
+   * instead of a `claim list --key` pass per declared key. Hold coverage
+   * is complete whenever the table reads: `missing` is a verified-empty
+   * claims table and `unavailable` never reaches an ok result (statuses
+   * would be unknown too), so the per-key verdicts are never the
+   * feed's `unknown` state — `truncated` still nulls `freeKeys` and can
+   * null `claimable`. Rows of every other status keep only the raw holds:
+   * `claimable` has no meaning off the open set, the same rule the feed
+   * applies. Holds regroup under the shown page, so a hold never names a
+   * row `--limit` hid.
+   */
+  claims?: boolean;
 }
 
 /** The statuses registry's own row bound — a page can cover the whole table. */
@@ -95,9 +148,25 @@ export interface BusWorkStatusesOwnerMatch {
   registry: 'missing' | 'available' | 'unavailable';
 }
 
+/**
+ * A status-registry row plus the per-key hold coverage a claims-joined
+ * read annotates — the same tri-state fields a `work feed --claims` job
+ * carries, present only on open-status rows (`queued`/`rescheduled`).
+ */
+export interface BusWorkStatusRow extends WorkStatusView {
+  /** Present only on open-status rows when the read joined claims: declared claim keys with no shown live hold — null unless hold coverage is complete. */
+  freeKeys?: string[] | null;
+  /** Present only on open-status rows when the read joined claims: declared claim keys with at least one shown live hold — null when the hold set itself is unknown. */
+  heldKeys?: string[] | null;
+  /** Present only on open-status rows when the read joined claims: true — a declared key is provably free; false — every declared key is provably held; null — coverage cannot prove either way. */
+  claimable?: boolean | null;
+}
+
 export type BusWorkStatusesResult =
-  | { status: 'ok'; source: 'missing' | 'available'; statuses: WorkStatusView[]; asOf: string;
+  | { status: 'ok'; source: 'missing' | 'available'; statuses: BusWorkStatusRow[]; asOf: string;
       owner?: BusWorkStatusesOwnerMatch; excludeOwner?: BusWorkStatusesOwnerMatch;
+      /** Present only when the read joined claims: the live coordination holds blocking listed rows' declared claim keys — `source` is the same store state the statuses report (`missing` verified-empty, `available` rows listed; `unavailable` never reaches an ok result since statuses share the store), `truncated` marks the `BUS_WORK_HOLDS_MAX` cut. */
+      claims?: BusWorkFeedClaims;
       /** Rows the filters kept before a `limit` page — present only when `limit` was given. */
       matched?: number;
       /** Matched rows beyond the shown page — present only when `limit` was given. */
@@ -129,8 +198,12 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
   if (excludeOwner !== undefined && !OWNER_LABEL.test(excludeOwner)) return { status: 'invalid', asOf };
   const status = options.status;
   if (status !== undefined && !(WORK_STATUSES as readonly string[]).includes(status)) return { status: 'invalid', asOf };
+  const provider = options.provider;
+  if (provider !== undefined && !providerSchema.safeParse(provider).success) return { status: 'invalid', asOf };
   const repo = options.repo === undefined ? undefined : busWorkFeedRepoKey(options.repo);
   if (options.repo !== undefined && repo === undefined) return { status: 'invalid', asOf };
+  const claimKey = options.claimKey;
+  if (claimKey !== undefined && parseClaimKey(claimKey) === undefined) return { status: 'invalid', asOf };
   const containsNeedle = busReadContains(options.contains);
   if (containsNeedle === null) return { status: 'invalid', asOf };
   const since = options.since;
@@ -172,7 +245,9 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
   }
   if (job !== undefined) rows = rows.filter(row => row.jobId === job);
   if (status !== undefined) rows = rows.filter(row => row.status === status);
+  if (provider !== undefined) rows = rows.filter(row => row.provider === provider);
   if (repo !== undefined) rows = rows.filter(row => row.repo.toLowerCase() === repo);
+  if (claimKey !== undefined) rows = rows.filter(row => row.claimKeys.some(declared => claimKeysOverlap(claimKey, declared)));
   if (containsNeedle !== undefined) rows = rows.filter(row => busWorkStatusRowContains(row, containsNeedle));
   if (since !== undefined || before !== undefined) {
     rows = rows.filter(row =>
@@ -182,12 +257,62 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
   // wants — with the job id breaking ties so the order is deterministic.
   rows.sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : b.updatedAt < a.updatedAt ? -1 :
     a.jobId < b.jobId ? -1 : a.jobId > b.jobId ? 1 : 0));
+  // The claims join runs over every filtered row before the page slice —
+  // the same hold build `work feed --claims` runs over its jobs — so the
+  // coverage verdicts the annotations report never depend on where a
+  // `--limit` page cut fell. Statuses and claims share this one
+  // `listCoordination` read, so `listed.claims` is already in hand: `missing`
+  // is a verified-empty claims table and `unavailable` returned above, which
+  // is why the join's `source` can never be `unavailable` here the way the
+  // feed's can (its claims live in a different store than its receipts).
+  let claims: BusWorkFeedClaims | undefined;
+  let annotated: BusWorkStatusRow[] = rows;
+  if (options.claims) {
+    const holds: BusWorkFeedHold[] = [];
+    const emitted = new Set<string>();
+    let truncated = false;
+    // The shared overlap index buckets live rows once and memoizes each
+    // distinct claim key's blocking rows — `coordinationRowBlocks` stays
+    // the per-candidate oracle inside it, the same join the feed runs.
+    const blockingRows = busWorkFeedClaimOverlapIndex(listed.claims.filter(row => row.live));
+    outer: for (const row of rows) {
+      for (const claimKey of row.claimKeys) {
+        for (const claim of blockingRows(claimKey)) {
+          // A damaged duplicate job id can list the same declared key twice;
+          // the hold it produces is one live lease, so identical entries
+          // emit once rather than double-counting the same blocker.
+          const dedup = JSON.stringify([row.jobId, claimKey, claim.owner, claim.leaseUntil, claim.origin, claim.sourceId]);
+          if (emitted.has(dedup)) continue;
+          if (holds.length >= BUS_WORK_HOLDS_MAX) { truncated = true; break outer; }
+          emitted.add(dedup);
+          holds.push({ jobId: row.jobId, claimKey, owner: claim.owner, leaseUntil: claim.leaseUntil,
+            origin: claim.origin, sourceId: claim.sourceId });
+        }
+      }
+    }
+    claims = { source: listed.source, holds, truncated };
+    const { coverage, heldByJob } = busWorkFeedHoldIndex(claims);
+    // Open rows carry the same per-key hold coverage a feed job reports;
+    // every other status keeps only the raw holds — claimable has no
+    // meaning there, the rule the feed applies to non-open jobs.
+    annotated = rows.map(row => BUS_FEED_OPEN_STATUSES.has(row.status as WorkJob['status'])
+      ? { ...row, ...busWorkFeedJobHold(row, heldByJob.get(row.jobId), coverage) }
+      : row);
+  }
   // The page bound applies last, over the fully filtered list, so `matched`/
   // `omitted` count exactly what the other filters kept — the same
   // honest-truncation pair `claim list --limit` reports.
-  const page = limit === undefined ? { statuses: rows } :
-    { statuses: rows.slice(0, limit), matched: rows.length, omitted: rows.length - Math.min(limit, rows.length) };
+  const page = limit === undefined ? { statuses: annotated } :
+    { statuses: annotated.slice(0, limit), matched: annotated.length, omitted: annotated.length - Math.min(limit, annotated.length) };
+  // Holds regroup under the shown page like `sliceBusWorkFeedView` does for
+  // the feed: a hold never names a row `--limit` hid. The coverage verdicts
+  // the annotations already carry stay computed over the full join — only
+  // the displayed hold rows narrow.
+  const shown = new Set(page.statuses.map(row => row.jobId));
+  const resultClaims = claims === undefined ? undefined :
+    { ...claims, holds: claims.holds.filter(hold => shown.has(hold.jobId)) };
   return { status: 'ok', source: listed.source, statuses: page.statuses, asOf,
+    ...(resultClaims === undefined ? {} : { claims: resultClaims }),
     ...(page.matched === undefined ? {} : { matched: page.matched, omitted: page.omitted }),
     ...(ownerMatch === undefined ? {} : { owner: ownerMatch }),
     ...(excludeOwnerMatch === undefined ? {} : { excludeOwner: excludeOwnerMatch }) };

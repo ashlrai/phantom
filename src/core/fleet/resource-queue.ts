@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { laneLaunchTarget, validDispatcherAdmissionDecision } from './lane-launch-target.js';
 import { readSource } from './runs-parked-queue.js';
-import { derivedRowCodes, marketContext, marketLaneView, parseReadyMarketRows, readySpecCell, type ReadyMarketRow } from './unfed-market.js';
+import { admissionLocalGates, derivedRowCodes, marketContext, marketLaneView, parseReadyMarketRows, readySpecCell, type ReadyMarketRow } from './unfed-market.js';
 
 const MAX_BYTES = 2 * 1024 * 1024;
 const FRESH_MS = 120_000;
@@ -39,7 +39,9 @@ export async function readResourceQueue(runsDir: string, now: number, status: un
   const healthy = (row: { state: string; text: string }) => row.state === 'healthy' ? row.text : null;
   const ctx = marketContext({
     slots: slots.text, models: models.text, budget: budget.text, adaptive: adaptive.text, hold: hold.text, nowMs: now,
+    routerQueue: router.text,
     batchSessions: healthy(batchSessions), claudeRecoveries: healthy(claudeRecoveries), resourceLive: healthy(resourceLive),
+    ...admissionLocalGates(snapshot.admission, snapshot.last_tick),
   });
   if (!ctx) return null;
   const blockedIds = new Set(retired.text.split(/\s+/));

@@ -14,14 +14,13 @@ import { isAbsolute } from 'node:path';
 import {
   COMMUNITY_SEATS_DEFAULT_WINDOW_DAYS,
   readOutsidePrCommunitySeats,
-  type CommunityAreaOutcome,
-  type CommunitySeatOutcome,
   type OutsidePrCommunitySeatsRead,
 } from '../core/router/community-seats.js';
 import { readControllerQuality, type ControllerQualityRead, type ControllerQualityReceipt } from '../core/router/controller-quality.js';
 import { readRouterOutcomes, type RouterOutcomeRead } from '../core/router/outcomes.js';
 import { readLatestWeightReplay, type WeightReplayJournalRead, type WeightReplayRow } from '../core/router/weight-replay-sync.js';
 import { buildRouterWeightProposalReport, type RouterWeightEvidence, type RouterWeightProposalReport } from '../core/router/weight-proposals.js';
+import { communitySeatLines } from './community-seats-render.js';
 
 export const FLEET_ROUTER_WEIGHTS_USAGE =
   'Usage: phm fleet router-weights [--runs-dir <absolute dir>] [--json]\n' +
@@ -176,6 +175,13 @@ function evidenceSuffix(e: RouterWeightEvidence): string {
     host.push(`pressured:${e.pool_pressured}`);
     parts.push(`pool_host=${host.join(',')}`);
   }
+  if (e.dupcheck_known > 0) {
+    parts.push(`dupcheck=${e.dupcheck_known}` +
+      (e.dupcheck_actions !== null && e.dupcheck_actions.length > 0
+        ? `(${e.dupcheck_actions.map(r => `${r.action}:${r.jobs}`).join(',')})` : '') +
+      (e.dupcheck_tags !== null && e.dupcheck_tags.length > 0
+        ? `[${e.dupcheck_tags.map(r => `${r.tag}:${r.jobs}`).join(',')}]` : ''));
+  }
   if (e.node_outcomes_known > 0) {
     parts.push(`node=${e.node_outcomes_known}` +
       (e.node_verdicts !== null && e.node_verdicts.length > 0
@@ -200,9 +206,11 @@ function evidenceSuffix(e: RouterWeightEvidence): string {
     parts.push(`merge_queue=${e.merge_queue_known}` +
       (e.merge_queue_blocked_reasons !== null && e.merge_queue_blocked_reasons.length > 0
         ? `(blocked:${e.merge_queue_blocked_known}[${e.merge_queue_blocked_reasons.map(r => `${r.reason}:${r.jobs}`).join(',')}],` +
-          `check_failures:${e.merge_queue_check_failures_known},conflicts:${e.merge_queue_conflicts_known},` +
+          `check_failures:${e.merge_queue_check_failures_known},required_check_failures:${e.merge_queue_required_check_failures_known},` +
+          `checks_passed:${e.merge_queue_checks_passed_known},conflicts:${e.merge_queue_conflicts_known},` +
           `retries:${e.merge_queue_retries_known},recuts:${e.merge_queue_recuts_known})`
-        : `(check_failures:${e.merge_queue_check_failures_known},conflicts:${e.merge_queue_conflicts_known},` +
+        : `(check_failures:${e.merge_queue_check_failures_known},required_check_failures:${e.merge_queue_required_check_failures_known},` +
+          `checks_passed:${e.merge_queue_checks_passed_known},conflicts:${e.merge_queue_conflicts_known},` +
           `retries:${e.merge_queue_retries_known},recuts:${e.merge_queue_recuts_known})`));
   }
   if (e.repos_known > 0 && e.repos !== null) {
@@ -229,6 +237,12 @@ function evidenceSuffix(e: RouterWeightEvidence): string {
     parts.push(`experiment_arms=${e.experiment_arms_known}` +
       `(${e.experiment_arms.map(a => `${a.ab ?? '-'}/${a.arm ?? '-'}:${a.jobs}`).join(',')})`);
   }
+  if (e.claimed_known > 0) parts.push(`claimed=${e.claimed_known}`);
+  if (e.task_hash_known > 0) parts.push(`task_hash=${e.task_hash_known}${e.task_hash_repeat_jobs > 0 ? `(repeat:${e.task_hash_repeat_jobs})` : ''}`);
+  if (e.prompt_hash_known > 0) parts.push(`prompt_hash=${e.prompt_hash_known}${e.prompt_hash_repeat_jobs > 0 ? `(repeat:${e.prompt_hash_repeat_jobs})` : ''}`);
+  if (e.rebase_hash_known > 0) parts.push(`rebase_hash=${e.rebase_hash_known}${e.rebase_hash_repeat_jobs > 0 ? `(repeat:${e.rebase_hash_repeat_jobs})` : ''}`);
+  if (e.base_sha_known > 0) parts.push(`base_sha=${e.base_sha_known}`);
+  if (e.publish_inferred > 0) parts.push(`publish_inferred=${e.publish_inferred}`);
   return parts.length === 0 ? '' : ` evidence ${parts.join(' ')}`;
 }
 
@@ -245,100 +259,6 @@ function qualityReceiptLine(r: ControllerQualityReceipt): string {
   if (r.decided_at !== null) parts.push(`decided_at=${r.decided_at}`);
   if (r.target_from !== null || r.target_to !== null) parts.push(`target ${num(r.target_from)}->${num(r.target_to)}`);
   return `  ${r.lane}: ${parts.join(' ')}`;
-}
-
-/**
- * One compact text rendering of a community-seat tally; agent null prints
- * as the unattributed bucket. Latency, review, CI, diff-size and closure
- * latency tallies print 'unknown' when their journaled-evidence
- * denominator is empty — rows written before the fields existed never
- * read as zero reviews, zero CI, zero minutes, empty diffs or zero
- * open→close latency. `closed` counts in-window outside PRs closed
- * without merging (superseded close→reopen→merge closures excluded);
- * cttc and the closure review/CI/diff tallies print only when the seat
- * recorded closures, each 'unknown' when no closure carried the field.
- */
-function seatLine(s: CommunitySeatOutcome): string {
-  const ttm = s.ttm_known === 0 ? 'unknown' : `${s.ttm_minutes_mean}m mean over ${s.ttm_known} merges`;
-  const cttc = s.closed === 0 ? ''
-    : ` cttc=${s.closed_ttc_known === 0 ? 'unknown' : `${s.closed_ttc_minutes_mean}m mean over ${s.closed_ttc_known} closures`}`;
-  const creviews = s.closed === 0 ? ''
-    : ` creviews=${s.closed_reviews_known === 0 ? 'unknown'
-      : `${s.closed_reviewed} reviewed/${s.closed_unreviewed} unreviewed/${s.closed_approved} approved/${s.closed_changes_requested} changes-requested/${s.closed_review_required} review-required over ${s.closed_reviews_known} closures`}`;
-  const cci = s.closed === 0 ? ''
-    : ` cci=${s.closed_ci_known === 0 ? 'unknown'
-      : `${s.closed_ci_passed} green/${s.closed_ci_failed} red/${s.closed_ci_pending} pending/${s.closed_ci_none} no-checks over ${s.closed_ci_known} closures`}`;
-  const cdiff = s.closed === 0 ? ''
-    : ` cdiff=${s.closed_diff_known === 0 ? 'unknown'
-      : `${s.closed_diff_lines_mean} lines/${s.closed_diff_files_mean} files mean over ${s.closed_diff_known} closures`}`;
-  const reviews = s.reviews_known === 0 ? 'unknown'
-    : `${s.reviewed} reviewed/${s.unreviewed} unreviewed/${s.approved} approved/${s.changes_requested} changes-requested/${s.review_required} review-required over ${s.reviews_known} merges`;
-  const ci = s.ci_known === 0 ? 'unknown'
-    : `${s.ci_passed} green/${s.ci_failed} red/${s.ci_pending} pending/${s.ci_none} no-checks over ${s.ci_known} merges`;
-  const diff = s.diff_known === 0 ? 'unknown'
-    : `${s.diff_lines_mean} lines/${s.diff_files_mean} files mean over ${s.diff_known} merges`;
-  const durability = s.durability.rate === null ? 'unknown' : `${(s.durability.rate * 100).toFixed(1)}% over ${s.durability.resolved} resolved`;
-  return `  ${s.agent ?? 'unattributed'}${s.model !== null ? `/${s.model}` : ''}: prs=${s.prs} reverted=${s.reverted} kept=${s.kept} unknown=${s.unknown} durability=${durability} closed=${s.closed}${cttc}${creviews}${cci}${cdiff} repos=${s.repos} ttm=${ttm} reviews=${reviews} ci=${ci} diff=${diff}`;
-}
-
-/**
- * One compact text rendering of a community area tally; the cell
- * aggregates every seat's submissions touching the recorded label, so
- * per-label prs can sum past the seat merge total — the counts are
- * "touching" tallies, not a partition.
- */
-function areaLine(a: CommunityAreaOutcome): string {
-  return `    ${a.area}: prs=${a.prs} kept=${a.kept} reverted=${a.reverted} unknown=${a.unknown} closed=${a.closed} agents=${a.agents}`;
-}
-
-/**
- * The community-seat section: per attributed-agent outside-PR tallies
- * when the journal read, the per-area tallies the same submissions'
- * journaled file-path labels fold into, a coverage line for degraded
- * states, nothing when the caller supplied no read ('unreported').
- */
-function communitySeatLines(report: RouterWeightProposalReport): string[] {
-  if (report.community_seats_state === 'unreported') return [];
-  if (report.community_seats_state !== 'read') {
-    return [`community-seat coverage: outside-pr-outcomes.jsonl ${report.community_seats_state}; no community-seat evidence joined`];
-  }
-  const lines = [
-    `community seats (outside-pr-outcomes.jsonl, ${report.community_seats_window_days}d window; advisory context — outside PRs carry no lane/work_class and never enter the (work_class, lane) proposals; agent is recorded attribution — branch/login convention or the body's declared "Agent used:" line — model/<label> is the seat's single declared model aside, author-declared evidence never a gh-verified claim):`,
-    ...(report.community_seats !== null && report.community_seats.length === 0
-      ? ['  no outside merges or closures journaled inside the window']
-      : (report.community_seats ?? []).map(seatLine)),
-  ];
-  const areas = report.community_seats_areas;
-  if (areas !== null) {
-    if (areas.cells.length > 0) {
-      lines.push('  community areas (journaled file-path labels; a submission touching several areas counts once per label):');
-      for (const a of areas.cells) lines.push(areaLine(a));
-    }
-    const areaUnknown = areas.unknown ?? 0;
-    const areaEmpty = areas.empty ?? 0;
-    if (areas.cells.length > 0 || areaUnknown > 0 || areaEmpty > 0) {
-      lines.push(`  area coverage: ${areaUnknown} submission(s) carried no area evidence, ${areaEmpty} recorded no directory surface`);
-    }
-  }
-  const coverage = report.community_seats_coverage;
-  if (report.community_seats_truncated) {
-    lines.push('  community-seat coverage: retained tail only; seat counts cover the newest bytes');
-  }
-  if ((report.community_seats_ignored ?? 0) > 0) {
-    lines.push(`  community-seat coverage: ${report.community_seats_ignored} journal lines failed validation and were not joined`);
-  }
-  if (coverage !== null) {
-    if (coverage.source_state !== 'healthy') {
-      lines.push(`  community-seat coverage: newest scan row reports sourceState '${coverage.source_state}'`);
-    }
-    if (coverage.revert_ledger !== 'read') {
-      lines.push(`  community-seat coverage: the standing revert ledger read as '${coverage.revert_ledger}' — 'unknown' verdicts never count toward kept or reverted`);
-    }
-    if (coverage.degraded_repos.length > 0) {
-      lines.push(`  community-seat coverage: partial repo reads: ${coverage.degraded_repos.join(', ')}`);
-    }
-  }
-  return lines;
 }
 
 /**
@@ -373,7 +293,7 @@ function replayCoverageLines(read: WeightReplayJournalRead): string[] {
 }
 
 function proposalLines(report: RouterWeightProposalReport): string[] {
-  const header = `router weight proposals status=${report.status} ledger=${report.ledger.state} eval=${report.eval_state} spend=${report.spend_state} market=${report.market_state} empty_tags=${report.empty_tag_state} merge_events=${report.merge_events_state} red_master=${report.red_master_state} reward=${report.reward_state} launch_cost=${report.launch_cost_state} cross_review=${report.cross_review_state} review_signal=${report.review_signal_state} job_cost=${report.job_cost_state} controller_quality=${report.controller_quality_state} community_seats=${report.community_seats_state} truncated=${report.truncated} as_of=${report.as_of} ` +
+  const header = `router weight proposals status=${report.status} ledger=${report.ledger.state} eval=${report.eval_state} spend=${report.spend_state} market=${report.market_state} empty_tags=${report.empty_tag_state} dupcheck=${report.dupcheck_state} merge_events=${report.merge_events_state} red_master=${report.red_master_state} reward=${report.reward_state} launch_cost=${report.launch_cost_state} cross_review=${report.cross_review_state} review_signal=${report.review_signal_state} job_cost=${report.job_cost_state} controller_quality=${report.controller_quality_state} community_seats=${report.community_seats_state} truncated=${report.truncated} as_of=${report.as_of} ` +
     'advisory-only: not applied to routing or weights.json';
   if (report.status === 'unavailable') {
     return [header, `unavailable: ledger state=${report.ledger.state}; no proposals were computed`, `ledger ${report.ledger.path}`, ...communitySeatLines(report)];
@@ -402,6 +322,12 @@ function proposalLines(report: RouterWeightProposalReport): string[] {
         : '') +
       (report.unknown_empty_tags !== null && report.unknown_empty_tags.length > 0
         ? ` empty_tags=${report.unknown_empty_tags.map(c => `${c.tag}:${c.jobs}`).join(',')}`
+        : '') +
+      (report.unknown_dupcheck_actions !== null && report.unknown_dupcheck_actions.length > 0
+        ? ` dupcheck=${report.unknown_dupcheck_actions.map(c => `${c.action}:${c.jobs}`).join(',')}`
+        : '') +
+      (report.unknown_dupcheck_tags !== null && report.unknown_dupcheck_tags.length > 0
+        ? ` dupcheck_tags=${report.unknown_dupcheck_tags.map(c => `${c.tag}:${c.jobs}`).join(',')}`
         : '') +
       (report.unknown_market_reasons !== null && report.unknown_market_reasons.length > 0
         ? ` market_reasons=${report.unknown_market_reasons.map(c => `${c.reason}:${c.jobs}`).join(',')}`
@@ -464,9 +390,15 @@ function proposalLines(report: RouterWeightProposalReport): string[] {
             ? `(blocked:${report.unknown_merge_queue_blocked}` +
               (report.unknown_merge_queue_blocked_reasons !== null && report.unknown_merge_queue_blocked_reasons.length > 0
                 ? `[${report.unknown_merge_queue_blocked_reasons.map(c => `${c.reason}:${c.jobs}`).join(',')}]` : '') +
-              `,check_failures:${report.unknown_merge_queue_check_failures},conflicts:${report.unknown_merge_queue_conflicts},` +
+              `,check_failures:${report.unknown_merge_queue_check_failures},` +
+              `required_check_failures:${report.unknown_merge_queue_required_check_failures},` +
+              `checks_passed:${report.unknown_merge_queue_checks_passed},` +
+              `conflicts:${report.unknown_merge_queue_conflicts},` +
               `retries:${report.unknown_merge_queue_retries},recuts:${report.unknown_merge_queue_recuts})`
-            : `(check_failures:${report.unknown_merge_queue_check_failures},conflicts:${report.unknown_merge_queue_conflicts},` +
+            : `(check_failures:${report.unknown_merge_queue_check_failures},` +
+              `required_check_failures:${report.unknown_merge_queue_required_check_failures},` +
+              `checks_passed:${report.unknown_merge_queue_checks_passed},` +
+              `conflicts:${report.unknown_merge_queue_conflicts},` +
               `retries:${report.unknown_merge_queue_retries},recuts:${report.unknown_merge_queue_recuts})`)
         : '') +
       (report.unknown_red_masters !== null && report.unknown_red_masters > 0
@@ -508,7 +440,15 @@ function proposalLines(report: RouterWeightProposalReport): string[] {
         ? ` lane_blocked=${report.unknown_lane_blocked}` +
           (report.unknown_lane_blocked_reasons !== null && report.unknown_lane_blocked_reasons.length > 0
             ? `(${report.unknown_lane_blocked_reasons.map(c => `${c.reason}:${c.jobs}`).join(',')})` : '')
-        : ''),
+        : '') +
+      (report.unknown_claimed !== null && report.unknown_claimed > 0
+        ? ` claimed=${report.unknown_claimed}` : '') +
+      (report.unknown_defer_covered !== null && report.unknown_defer_covered > 0
+        ? ` defer_covered=${report.unknown_defer_covered}` : '') +
+      (report.unknown_noop_covered !== null && report.unknown_noop_covered > 0
+        ? ` noop_covered=${report.unknown_noop_covered}` : '') +
+      (report.unknown_publish_inferred !== null && report.unknown_publish_inferred > 0
+        ? ` publish_inferred=${report.unknown_publish_inferred}` : ''),
   ];
   const rows = report.proposals.map(p => {
     const reverted = p.reverted_n > 0 ? ` reverted=${p.reverted_n}` : '';
@@ -546,6 +486,11 @@ function proposalLines(report: RouterWeightProposalReport): string[] {
       ? [`empty-tag coverage: empty-tags.jsonl ${report.empty_tag_state}; no empty finish causes joined`]
       : report.empty_tag_truncated
         ? ['empty-tag coverage: retained tail only; empty_tag joins cover the newest bytes']
+        : []),
+    ...(report.dupcheck_state !== 'read'
+      ? [`dupcheck coverage: dupcheck.jsonl ${report.dupcheck_state}; no gate evidence joined`]
+      : report.dupcheck_truncated
+        ? ['dupcheck coverage: retained tail only; dupcheck_* joins cover the newest bytes']
         : []),
     ...(report.merge_events_state !== 'read'
       ? [`merge-event coverage: merge-events.jsonl ${report.merge_events_state}; no merge-queue evidence joined`]

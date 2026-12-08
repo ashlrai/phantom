@@ -125,14 +125,15 @@ Restart the agent to reload MCP servers. For companion setup, see [one connectio
 
 ## Upgrade
 
-- Release directory (`~/.local/share/ashlr/releases/<sha>`): `phm update` verifies SHA-512 and, if `gh` is installed, the npm tarball's attestation.
-  It smoke-tests the candidate, swaps `current`, and pauses and restarts active launchd services. Failure restores links; the prior release stays on disk.
+- Release directory (`~/.local/share/ashlr/releases/<sha>`, macOS `launchd` only): `phm update` verifies SHA-512 and, if `gh` is installed, the npm tarball's attestation.
+  It smoke-tests the candidate, swaps `current`, and pauses and restarts active `launchd` services. Failure restores links; the prior release stays on disk.
   `phm update --json` returns `from`, `to`, `verified`, `rolled_back` and `log_line` (appended to `~/.ashlr-runs/installs.log`).
-  `--check` leaves the install unchanged.
+  `--check` leaves the install unchanged. On Linux, release-directory service recovery is unsupported (`Service recovery requires launchd`); pin or roll back via npm or a reviewed local copy of `scripts/install-release.sh`.
 - Source checkout: `phm update` (alias `phm upgrade`) refuses a dirty tree; otherwise it runs `git pull --ff-only`, `npm install` and `npm run build`,
   then checks the `~/.local/bin` symlink and smoke-tests `help`. `phm update --check` is read-only.
   Equivalent by hand: `git pull --ff-only && npm ci && npm run build && ./install.sh`.
-- npm install: `phm update` checks the registry and prints `npm install -g @ashlr/phantom@latest`; `--yes` runs it.
+- npm install (and Linux rollback): `phm update` checks the registry and prints `npm install -g @ashlr/phantom@latest`; `--yes` runs it.
+  To pin or roll back to a prior release on Linux, run `npm install -g @ashlr/phantom@<version>` (or download and inspect `scripts/install-release.sh` and run `PHANTOM_VERSION=<version> sh ./install-release.sh` with optional `PHANTOM_TARBALL` + `PHANTOM_INTEGRITY` from `npm view @ashlr/phantom@<version> dist.integrity`), then verify with `phm --version` and `phm daemon service-status --json`.
 - A running console picks up the new build on next start; re-open `phm verse`.
 
 ## Uninstall
@@ -140,8 +141,8 @@ Restart the agent to reload MCP servers. For companion setup, see [one connectio
 1. Ctrl-C `phm verse`. Inspect any service with `phm daemon service-status`, stop it with `phm daemon stop`, and remove it with `phm daemon uninstall`.
    On macOS under a standing grant, run `phm authority resident stop` first. `phm onboard --rollback <repo>` reverses guided activation.
 2. Run `codex mcp remove ashlr-hub`; delete the `ashlr-hub` key under `mcpServers` in `~/.claude.json` and `~/.cursor/mcp.json`.
-3. Run `npm uninstall -g @ashlr/phantom` or, for source installs, `rm ~/.local/bin/phm ~/.local/bin/ashlr` and delete the checkout.
-4. Remove all local state (config, enrollments, inbox, sandboxes, audit, and genome): `rm -rf ~/.ashlr`.
+3. Run `npm uninstall -g @ashlr/phantom` (for per-user `scripts/install-release.sh` installs, pass `--prefix "${PHANTOM_PREFIX:-$HOME/.local}"` when `npm prefix -g` differs from `PHANTOM_PREFIX`) or, for source installs, `rm ~/.local/bin/phm ~/.local/bin/ashlr` and delete the checkout.
+4. Package and service uninstall intentionally preserve user state rather than deleting it automatically; when you want to remove all local state (config, enrollments, inbox, sandboxes, audit, and genome), run `rm -rf ~/.ashlr` (and optionally `rm -rf ~/.ashlr-runs`).
 
 ## See also
 

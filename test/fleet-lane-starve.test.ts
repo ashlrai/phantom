@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 import { cmdFleetLaneStarve, findStarvedLanes as cliFindStarvedLanes } from '../src/cli/fleet-lane-starve.js';
 import { DISKGUARD_SUFFIX, FILLER_ID, diskGuardedJobIds, findStarvedLanes, isParkedReadyRow } from '../src/core/fleet/lane-starve.js';
+import { readyAdmissionKey } from '../src/core/fleet/unfed-market.js';
 
 let dir: string;
 const saved = process.env.ASHLR_RUNS_DIR;
@@ -334,6 +335,30 @@ describe('findStarvedLanes', () => {
       { lane: 'claude-api', running: 1, target: 3, queued: 4, ready: 3, filler: 2, real: 1, blocked: {}, scored: 0, diskguarded: null },
     ]);
   });
+  it('drops dispatchd candidate-gate rejections from every tally like the dispatcher', () => {
+    // A row whose (repo, prompt) pair failed dispatchd's filesystem gate never
+    // reaches the market or _waiting there, so it leaves ready/real/scored
+    // here too — the surviving row alone is scored supply.
+    const status = JSON.stringify({
+      last_tick: new Date(NOW).toISOString(),
+      lanes: { claude: { running: 1, target: 3, queued: 2 } },
+    });
+    const ready = [
+      'RQ-OK\tphantom\tclaude\twork\t/prompt-ok',
+      'RQ-DEAD\tphantom\tclaude\twork\t/prompt-dead',
+    ].join('\n');
+    const market = {
+      slots: '{}', nowMs: NOW,
+      admission: new Map([[readyAdmissionKey('phantom', '/prompt-dead'), 'repo_missing' as const]]),
+    };
+    const { lanes } = findStarvedLanes(status, ready, null, NOW, market);
+    expect(lanes).toEqual([
+      {
+        lane: 'claude', running: 1, target: 3, queued: 2, ready: 1, filler: 0, real: 1,
+        blocked: { deferred_after_selection: 1 }, scored: 1, diskguarded: null,
+      },
+    ]);
+  });
   it('keeps blocked null when the market inputs cannot be read', () => {
     for (const market of [{}, { slots: 'not json' }, { slots: null }]) {
       const { lanes } = findStarvedLanes(STATUS, READY, null, NOW, market);
@@ -627,6 +652,35 @@ describe('cmdFleetLaneStarve', () => {
     // so the scope gate still fires — never a guessed pass.
     rmSync(promptPath);
     expect((await lane()).blocked).toEqual({ local_scope_unavailable: 1 });
+  });
+  it('replays dispatchd\'s codex-local mid-cap and loopback verdicts from status admission', async () => {
+    const promptDir = join(dir, 'queue', 'prompts');
+    mkdirSync(promptDir, { recursive: true });
+    const promptPath = join(promptDir, 'RQ-A.md');
+    writeFileSync(promptPath, 'RQ-A (P1, pool=codex-local, size<=40): scoped local work\n');
+    writeFileSync(join(dir, 'queue', 'slots.json'), '{}');
+    writeFileSync(join(dir, 'queue', 'ready.tsv'),
+      ['RQ-A', 'phantom', 'codex-local', 'mid', promptPath].join('\t') + '\n');
+    const lanes = { 'codex-local': { running: 1, target: 4, queued: 1 } };
+    const status = (admission: Record<string, unknown>) => JSON.stringify({
+      last_tick: new Date(NOW).toISOString(), lanes, admission,
+    });
+    const lane = async () => JSON.parse((await run()).lines[0]!).lanes[0];
+
+    // dispatchd publishes local_mid/local_mid_cap/codex_local_healthy beside
+    // the admission verdicts; the replay applies the same per-row gates.
+    writeFileSync(join(dir, 'queue', 'status.json'), status({ local_mid: 4, local_mid_cap: 4, codex_local_healthy: true }));
+    expect((await lane()).blocked).toEqual({ local_scope_unavailable: 1 });
+
+    writeFileSync(join(dir, 'queue', 'status.json'), status({ local_mid: 0, local_mid_cap: 4, codex_local_healthy: false }));
+    expect((await lane()).blocked).toEqual({ local_unhealthy: 1 });
+
+    // A stale admission block (ts != last_tick) is not this tick's evidence.
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      last_tick: new Date(NOW).toISOString(), lanes,
+      admission: { ts: '2000-01-01T00:00:00.000Z', local_mid: 9, local_mid_cap: 1, codex_local_healthy: false },
+    }));
+    expect((await lane()).blocked).toEqual({ deferred_after_selection: 1 });
   });
   it('prints the top blocked codes in plain text', async () => {
     writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({

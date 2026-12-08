@@ -71,7 +71,12 @@ that advertised a `phm-<version>` build differing from this machine's running
 build also earns a `phm <version> <behind|ahead>` tag — the same drift verdict
 `phm node status` annotates and `phm node self-update` plans a rejoin for — and
 `--json` carries `phmVersion`/`drift` on the row; a matching, unreported or
-unmeasurable build adds nothing. A computer whose host has completed node jobs
+unmeasurable build adds nothing. This computer's row also re-checks its
+advertised agent-CLI binaries (`unverified caps <cap>`) and, when it
+advertises local-model caps, the loopback oMLX endpoint (`omlx endpoint
+down` — the same probe `phm node lanes` runs, so advertised caps with
+nothing listening never read as ready); a peer's caps and endpoint are
+checked on that computer by `phm nodes doctor`, never against this machine. A computer whose host has completed node jobs
 in the trailing 24 hours also carries `latency` — the sample count, median
 milliseconds and window — the same measurement the placement ranking uses; a
 host with no measured completion omits it, never a fabricated zero.
@@ -667,6 +672,17 @@ and until when without a probe send; `sessionHash`, `userId` and `botId`
 never leave the file, a missing bindings file reports `not-enrolled`, an
 unreadable one `unavailable`, and a session that does not authenticate
 `refused`.
+
+The admitted peer-mail page also has an MCP surface that needs no peer
+session: `ashlr_agent_bus_peer_inbox` on the native `phm mcp` gateway takes
+a required `agent` ref, resolves the live callsigns the agent's identity
+denotes through the same bindings join `agents bus work mine --peers` and
+`agents bus status` apply, and serves the same admission proofs and full
+`peers read` filter set as a cursor-paged read — `after`/`limit`/`nextCursor`,
+`matched`/`omitted` (null when the count is unproven), per-row `admittedFor`
+and each store's own missing/available/unavailable coverage — so an
+MCP-connected agent reads exactly the peer mail its enrolled callsigns are
+admitted for without holding `PHM_AGENTNET_*`.
 
 Channel proposals preview by default; `--apply` and identity registration record
 local drafts. Actual bot/channel provisioning needs a reviewed provisioner and

@@ -3184,6 +3184,43 @@ recorded `unknown` tag stays distinct from missing evidence.
 The daemon waits for a finish on or after the job's latest recorded launch
 or batch claim before reading its log or recording a duplicate-check outcome.
 When timestamps match, ledger order decides which receipt came first.
+`dupcheck_action`/`dupcheck_confidence`/`dupcheck_tag` join the same
+bound of `metrics/dupcheck.jsonl` — the `queue.dupcheck-event.v1`
+rows the pre-launch duplicate screen records before the dispatcher
+claims a row (`phm queue dupcheck --gate`,
+src/core/queue/dupcheck-gate.ts): the standing skip/warn/launch
+decision with its recorded confidence, and the post-hoc
+`action:"outcome"` confirmations (`already_done` today) the daemon
+appends when a warned or launched job finishes empty. The newest
+recognized decision row stands — a skip later superseded by a warn
+or launch reads as that later verdict, matching the gate's own
+relaunch accounting — and the outcome tag folds independently, so a
+warn decision and an already_done confirmation stand together.
+Decision actions are the gate's closed skip/warn/launch vocabulary;
+confidence joins only in its closed high/medium/low/none vocabulary
+(an unrecognized or absent value leaves `dupcheck_confidence` null
+while the action still stands); outcome tags join as bounded
+lowercase identifiers. Rows stamped after the report's start time
+are excluded; rows without a parseable timestamp keep ledger order
+behind dated evidence, ties resolving to the later append. Only
+rows with the exact schema and a bounded job id count — malformed
+rows, other schemas and unrecognized actions are skipped, never
+guessed — and rows naming jobs outside the jobs window never create
+outcomes. The jobs-ledger `dupcheck_skip` receipt deliberately
+never joins: its paired `skipped_empty` row already carries the
+decline through `skipped`/`skip_reason`/`skip_code`. The read
+degrades independently like the tags and market joins: the report's
+`dupcheck_state` mirrors the jobs `state` vocabulary and
+`dupcheck_truncated` marks a cut dupcheck tail, in which case joined
+evidence covers only the newest bytes; anything but `read` leaves
+every `dupcheck_*` field `null` — unknown, never a guessed gate
+verdict. The weight fold tallies the standing decision words and
+outcome tags per (work_class, lane) evidence group as
+`dupcheck_known`/`dupcheck_actions`/`dupcheck_tags` — advisory
+context, never the weight — and the unknown cohort's
+`unknown_dupcheck_actions`/`unknown_dupcheck_tags` diagnostics name
+which unresolved jobs carry a recorded gate verdict, null under the
+same coverage rule.
 `merge_queue` is the merge queue's recorded per-PR history for the
 job's standing pull request — the `metrics/merge-events.jsonl`
 observations the host merge observer and `phm fleet merge-retry`
@@ -3792,11 +3829,15 @@ recuts for the job's pull request),
 PR at least once with `unknown_merge_queue_blocked_reasons` tallying
 the recorded blocker codes (each job contributes each reason once,
 most jobs first), and `unknown_merge_queue_check_failures`,
-`unknown_merge_queue_conflicts`, `unknown_merge_queue_retries` and
-`unknown_merge_queue_recuts` count the same cohort's jobs whose PR
-recorded at least one of each — queue-side diagnostic context for
-what the merge queue was doing with the PR while its merge verdict
-stayed unrecorded, never a reduction of the remainder —
+`unknown_merge_queue_required_check_failures`,
+`unknown_merge_queue_checks_passed`, `unknown_merge_queue_conflicts`,
+`unknown_merge_queue_retries` and `unknown_merge_queue_recuts` count
+the same cohort's jobs whose PR recorded at least one of each — the
+required-check-failure and checks-passed tallies split the recorded
+check verdicts into merge-blocking (`required: true`) failures and
+the observer's all-required-green boundary — queue-side diagnostic
+context for what the merge queue was doing with the PR while its
+merge verdict stayed unrecorded, never a reduction of the remainder —
 `unknown_red_masters` counts the unknown-cohort jobs whose standing
 pull request was a recorded red-master culprit (joined as
 `red_master` from `metrics/red-master.jsonl` through the same
@@ -3873,7 +3914,32 @@ each job contributing each distinct code once however its list
 overlaps — claim-time routing diagnostics like `unknown_market_reasons`:
 they name how the unexplained jobs were dispatched and what the
 market recorded against the refused lane, never whether a merge
-verdict exists, so they never reduce the remainder — and
+verdict exists, so they never reduce the remainder —
+`unknown_claimed` counts the unknown-cohort jobs whose retained
+window still carries the dispatch claim receipt (`claimed` — the
+claim/batch_claim row the lane-override pair cannot express, since
+an on-hint claim leaves that pair null yet still claims the job),
+splitting the remainder into provably-dispatched work whose terminal
+outcome stayed unrecorded versus jobs no claim row survived for — a
+coverage-floor distinction, never a reduction of the remainder —
+`unknown_defer_covered` counts the subset of `unknown_deferred`
+whose standing keep-queued verdict cited a covering attempt
+(`defer_repeat_of` non-null and naming a job other than the
+outcome's own — an `active-attempt` self-cover is the job's own
+in-flight attempt, excluded the same way the cover fold's
+`self_links` rule keeps it out of cover verdicts) and
+`unknown_noop_covered` counts the same non-self cover cite on the
+`unknown_noop` terminal-verdict side (`noop_repeat_of` — the prior
+attempt the recut/admission machinery resolved against), so the
+explained share resting on recorded covers reads differently than
+verdicts citing nothing — and `unknown_publish_inferred` counts the
+unknown-cohort jobs whose standing publish verdict was a
+reaper-inferred empty (`publish_inferred` — the `inferred: true`
+tag reap-one.sh puts on RESULT EMPTY lines it inferred through the
+12.1 heuristic rather than measuring), splitting the cohort's
+recorded publish verdicts into inferred and measured evidence — all
+jobs-ledger rows like the lane-override tallies, diagnostic context
+that never reduces the remainder — and
 `unknown_unresolved` is
 the remainder with no
 recorded failure signal, no requeue word, no standing skip
@@ -3898,7 +3964,8 @@ ledger itself was not read, `unknown_cross_reviews`/`unknown_cross_review_verdic
 are `null` whenever the review-signal ledger itself was not read
 (`unknown_noop`/`unknown_noop_reasons` and the handoff,
 provider-wall, pool-throttle, node-runner, publish-verdict,
-launch-failure and lane-override tallies read jobs-ledger rows
+launch-failure, lane-override, claim-coverage, cover-cite and
+publish-inferred tallies read jobs-ledger rows
 only, so they are real
 whenever the jobs read succeeded). When the ledger exceeds the retained tail the
 report carries `truncated: true` and every count covers the newest bytes
@@ -4230,9 +4297,13 @@ carried merge-events observations and `merge_queue_blocked_known`/
 PR at least once by recorded blocker code (`required_checks`,
 `review`, `conflict`, `queue`, `other` — each job contributes each
 reason once, most jobs first), while `merge_queue_check_failures_known`,
-`merge_queue_conflicts_known`, `merge_queue_retries_known` and
-`merge_queue_recuts_known` count the same cohort's outcomes whose PR
-recorded at least one failed check observation, merge conflict,
+`merge_queue_required_check_failures_known`,
+`merge_queue_checks_passed_known`, `merge_queue_conflicts_known`,
+`merge_queue_retries_known` and `merge_queue_recuts_known` count the
+same cohort's outcomes whose PR recorded at least one failed check
+observation (the required-check-failure subset counts only
+merge-blocking `required: true` failures, and checks-passed counts
+the observer's all-required-green boundary verdict), merge conflict,
 merge-retry request or recut request — post-publish queue-side
 friction behind a lane's merge latency. The same evidence
 block also tallies the merge pipeline's recorded red-master
@@ -4332,7 +4403,42 @@ as coverage and mean — the retry-depth figure (null when no receipt
 recorded one, never a zeroed depth) — so a group's merges that each
 burned recorded launch deaths read differently than ones built on
 first-try launches, advisory context like every other evidence
-field, never the weight. The weight
+field, never the weight. The same evidence block also tallies the
+recorded attempt coverage — `claimed_known` counts the
+known-cohort outcomes whose retained window still carries the
+dispatch claim receipt (`claimed` — every `claim`/`batch_claim`
+row claims the job, on-hint claims included, the receipt the
+`lane_override` pair cannot express since those join only when the
+launch left its hinted lane; `claimed === false` reads as no claim
+row surviving the retained tail, a coverage floor never counted) —
+and the attempt-identity digests the outcome fold already joined:
+`task_hash_known`/`prompt_hash_known`/`rebase_hash_known`/
+`base_sha_known` count the known-cohort outcomes carrying each
+recorded digest (the claim_identity spread — `task_hash` the
+normalized task text's sha256, stable across recuts, lanes and
+retry bases and the empty gate's `task_empty_repeat_24h` key,
+`prompt_hash` the whole prompt file's, `base_sha` the upstream
+base object id, `rebase_hash` the rebase-request digest recorded
+only on `RQ-DRAIN-PHX-REB-*` jobs; batch members' rows carry no
+identity spread so a batch-claimed job reads null — a recorded
+floor, never a guessed identity), while `task_hash_repeat_jobs`/
+`prompt_hash_repeat_jobs`/`rebase_hash_repeat_jobs` count the
+members whose digest at least one other group member also
+recorded — the same recorded identity carried by two outcomes is
+the fleet's dedupe machinery failing to keep one task to one
+attempt, so a group's merge rate computed over repeat members
+double-counts the same work, the same repeat signal
+`foldAttemptIdentityOutcomes` tallies fleet-wide scoped to the
+group (`base_sha` is a qualifier of the identity, not an identity
+of its own, so it tallies coverage only and never repeats) — and
+`publish_inferred` counts the known-cohort outcomes whose standing
+publish verdict was a reaper-inferred empty (`publish_inferred ===
+true` — the `inferred: true` tag reap-one.sh puts on RESULT EMPTY
+lines it inferred through the 12.1 heuristic rather than
+measuring), the weaker evidence class split from measured verdicts
+— all advisory context like every other evidence field, never the
+weight, every count a real measurement over the retained window.
+The weight
 math
 still moves on
 held-merge rate alone; the evidence is context for whoever applies a

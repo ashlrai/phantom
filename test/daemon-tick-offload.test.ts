@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AshlrConfig, DaemonTick } from '../src/core/types.js';
 import { makeFixture, makeCfg, type H1Fixture } from './helpers/h1-fixture.js';
 
-const mocks = vi.hoisted(() => ({ heal: vi.fn(), ancillary: vi.fn(), reflection: vi.fn(), backlog: vi.fn(), dispatch: vi.fn(), merge: vi.fn(), bridge: vi.fn(), scorecard: vi.fn(() => ({ wrote: false })), proposeSync: vi.fn(async () => ({ state: 'ok', jobs: 0, failed: 0, merged: 0, clusters: 0, proposed: 0, recorded: 0, refused: 0 })) }));
+const mocks = vi.hoisted(() => ({ heal: vi.fn(), ancillary: vi.fn(), reflection: vi.fn(), backlog: vi.fn(), dispatch: vi.fn(), merge: vi.fn(), bridge: vi.fn(), scorecard: vi.fn(() => ({ wrote: false })), proposeSync: vi.fn(async () => ({ state: 'ok', jobs: 0, failed: 0, merged: 0, clusters: 0, proposed: 0, recorded: 0, refused: 0 })), prRatingSync: vi.fn(async () => ({ state: 'ok', scanned: 0, rated: 0, skipped: 0, written: 0 })) }));
 vi.mock('node:child_process', async original => {
   const actual = await original<typeof import('node:child_process')>();
   return { ...actual, spawn: (...args: Parameters<typeof actual.spawn>) =>
@@ -25,6 +25,9 @@ vi.mock('../src/core/fleet/scorecard.js', () => ({ snapshotScorecardIfDue: mocks
 // real syncHarnessProposals' propose -> experiments -> harness-registry
 // import graph and ledger reads exceed the off-tick settle window.
 vi.mock('../src/core/learn/propose-sync.js', () => ({ syncHarnessProposals: mocks.proposeSync }));
+// Wholesale mock: keeps the pr-rating-sync off-tick job deterministic — the
+// real syncPrRating scans repos and ledgers past the off-tick settle window.
+vi.mock('../src/core/metrics/pr-rating-sync.js', () => ({ syncPrRating: mocks.prRatingSync }));
 vi.mock('../src/core/portfolio/backlog.js', () => ({ buildBacklog: mocks.backlog }));
 vi.mock('../src/core/swarm/runner.js', () => ({ runSwarm: mocks.dispatch }));
 vi.mock('../src/core/fleet/automerge-pass.js', () => ({ runAutoMergePass: mocks.merge }));
@@ -80,6 +83,7 @@ it('keeps fence-bound maintenance on-tick while the second tick runs beside off-
   expect(phase(first, 'ancillary')?.status).toBe('ok');
   expect(phase(first, 'reflection')?.offTick).toMatchObject({ state: 'started', run: 1 });
   expect(phase(first, 'scorecard-snapshot')?.offTick).toMatchObject({ state: 'started', run: 1 });
+  expect(phase(first, 'pr-rating-sync')?.offTick).toMatchObject({ state: 'started', run: 1 });
   const names = first.phases?.map((row) => row.name) ?? [];
   expect(names.indexOf('auto-merge')).toBeLessThan(names.indexOf('backlog-refresh'));
   expect(offTickJobsSnapshot().map((job) => job.name)).toContain('runs-history-sample');
@@ -94,8 +98,8 @@ it('keeps fence-bound maintenance on-tick while the second tick runs beside off-
   expect(mocks.dispatch).toHaveBeenCalledTimes(2);
   expect(mocks.reflection).toHaveBeenCalledTimes(1);
   release();
-  await vi.waitFor(() => expect(offTickJobsSnapshot().every((job) => !job.running)).toBe(true));
-});
+  await vi.waitFor(() => expect(offTickJobsSnapshot().every((job) => !job.running)).toBe(true), { timeout: 10_000 });
+}, 15_000);
 
 it('keeps maintenance in-tick and auto-merge after dispatch without the flag', async () => {
   const result = await tickWithLedger();

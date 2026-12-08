@@ -226,6 +226,7 @@ import {
   TICK_PHASE_SESSION_TELEMETRY_SYNC_MS,
   TICK_PHASE_OUTSIDE_PR_TELEMETRY_SYNC_MS,
   TICK_PHASE_TOOL_TELEMETRY_SYNC_MS,
+  TICK_PHASE_PR_RATING_SYNC_MS,
   TICK_PHASE_SKILL_NUDGE_MS,
   TICK_PHASE_EMPTY_TAG_SYNC_MS,
   TICK_PHASE_MODEL_CAP_SYNC_MS,
@@ -241,6 +242,7 @@ import {
   TICK_PHASE_EXPERIMENT_STAMP_MS,
   TICK_PHASE_MODEL_RACE_MS,
   TICK_PHASE_WEIGHT_REPLAY_SYNC_MS,
+  TICK_PHASE_PROMPT_EVAL_SYNC_MS,
   TICK_PHASE_RETRO_SWEEP_SYNC_MS,
   TICK_BUDGET_MS,
 } from './tick-phases.js';
@@ -4972,6 +4974,20 @@ export async function tick(
         const { syncToolCallTelemetry } = await import('../metrics/tool-lifecycle.js');
         await syncToolCallTelemetry({ signal });
       }, { deadlineMs: TICK_PHASE_TOOL_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // PR-rating producer: fold unjudged pr.merged telemetry rows into
+      // sampled pr.rated rows through the llm-judge — the rating blend in
+      // scoring.quality() only moved when `phm metrics rate` ran by hand.
+      // The sync resolves the producer lazily and reports
+      // 'producer-missing' — surfaced here as skipped, never a tick
+      // failure — if the module is absent. Bounded fetch limit,
+      // deterministic sampled() gate, llm-judge dedup; best-effort;
+      // launchOffTickJob keeps it single-flight.
+      launchOffTickJob('pr-rating-sync', async signal => {
+        const { syncPrRating } = await import('../metrics/pr-rating-sync.js');
+        const result = await syncPrRating({ signal });
+        if (result.state === 'producer-missing') return skipTickPhase(result.detail ?? 'pr-rating producer not shipped');
+        if (result.state === 'error') throw new Error(result.detail ?? 'pr-rating sync failed');
+      }, { deadlineMs: TICK_PHASE_PR_RATING_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Shadow skill learning: fold the same jobs-ledger tail into candidate
       // recovery skill cards, with the standing revert set so a merge that
       // did not hold never seeds a "recovery" draft. Best-effort and
@@ -5065,6 +5081,20 @@ export async function tick(
         const { syncWeightReplay } = await import('../router/weight-replay-sync.js');
         await syncWeightReplay({ signal });
       }, { deadlineMs: TICK_PHASE_WEIGHT_REPLAY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Prompt-variant eval refresh: fold stamped trajectory records into a
+      // prompt-arm router-eval dataset, replay the shipped experiment and
+      // merge the gate verdicts into the promotions registry dispatchPrompt-
+      // Variant routes on — the scheduled path prompt-variant-backlog names
+      // as missing, so live per-arm evidence reaches the gate instead of
+      // accumulating unread. Only measured verdicts rewrite covered classes:
+      // trajectory folds carry no counterfactual arms, so a thin live cohort
+      // can only ever produce unmeasured verdicts, which preserve prior
+      // promotions and held rows rather than retiring them. Best-effort;
+      // launchOffTickJob keeps it single-flight.
+      launchOffTickJob('prompt-eval-sync', async signal => {
+        const { syncPromptArmEval } = await import('../eval/prompt-eval-sync.js');
+        await syncPromptArmEval({ signal });
+      }, { deadlineMs: TICK_PHASE_PROMPT_EVAL_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // ACE judge playbook producer: distill the judge-trace ledger's
       // qualified verdict↔outcome record into 'judge' playbook lessons —
       // the channel manager.ts renders into every judgeProposal prompt

@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdFleetLaunchable } from '../src/cli/fleet-launchable.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
+import { planLaunchable } from '../src/core/fleet/launchable.js';
+import { readyAdmissionKey } from '../src/core/fleet/unfed-market.js';
 
 let root: string;
 let queue: string;
@@ -55,6 +57,35 @@ describe('fleet launchable', () => {
     rmSync(join(queue, 'FILLER_HOLD'));
     expect(await cmdFleetLaunchable(['--json'])).toBe(0);
     expect(report().lanes[0].launchable).toBe(4);
+  });
+  it('excludes dispatchd candidate-gate rejections from launchable supply', async () => {
+    // The gate verdicts arrive precomputed (readReadyAdmission probes the
+    // filesystem); a rejected (repo, prompt) pair is dead work here exactly
+    // like a spec the market refuses — never counted, never launchable.
+    const plan = await planLaunchable({
+      statusJson: JSON.stringify({
+        schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(),
+        lanes: { alpha: { running: 0, target: 2 } },
+      }),
+      readyTsv: [
+        row('RQ-OK', 'alpha', '/p/ok.md'),
+        row('RQ-DEAD', 'alpha', '/p/dead.md'),
+      ].join('\n'),
+      market: { admission: new Map([[readyAdmissionKey('repo', '/p/dead.md'), 'repo_missing' as const]]) },
+    }, { promptExists: () => true });
+    expect(plan.lanes).toEqual([
+      expect.objectContaining({ lane: 'alpha', free: 2, launchable: 1 }),
+    ]);
+    // Without verdicts the same dead row counts as supply — the gate stays
+    // unmodelled off the dispatchd host.
+    const unmodelled = await planLaunchable({
+      statusJson: JSON.stringify({
+        schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(),
+        lanes: { alpha: { running: 0, target: 2 } },
+      }),
+      readyTsv: [row('RQ-OK', 'alpha', '/p/ok.md'), row('RQ-DEAD', 'alpha', '/p/dead.md')].join('\n'),
+    }, { promptExists: () => true });
+    expect(unmodelled.lanes[0]).toMatchObject({ launchable: 2 });
   });
   it('resolves the market lane hint and counts lane-open rows as shared supply', async () => {
     const prompt = join(root, 'prompt.md');
@@ -192,6 +223,33 @@ describe('fleet launchable', () => {
     expect(report().lanes[0]).toMatchObject({
       lane: 'codex-local', launchable: 1, blocked: {}, openSupply: 0,
     });
+  });
+  it('replays dispatchd\'s codex-local mid-cap and loopback gates from status admission', async () => {
+    const readyTsv = ['RQ-A', 'repo', 'codex-local', 'mid', '/p/a.md'].join('\t');
+    const statusJson = (admission: Record<string, unknown>, lastTick?: string) => JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: lastTick ?? new Date().toISOString(),
+      lanes: { 'codex-local': { running: 0, target: 2 } },
+      admission,
+    });
+    const plan = (status: string) => planLaunchable({
+      statusJson: status, readyTsv, market: { slots: '{}' },
+    }, { promptExists: () => true });
+
+    // local_mid at local_mid_cap: the mid-tier row hits dispatchd's scope
+    // gate exactly like the oversize leg — named, never silently dropped.
+    expect((await plan(statusJson({ local_mid: 4, local_mid_cap: 4, codex_local_healthy: true }))).lanes[0])
+      .toMatchObject({ lane: 'codex-local', launchable: 0, scored: 1, blocked: { local_scope_unavailable: 1 } });
+    // Below the cap the same row is launchable supply.
+    expect((await plan(statusJson({ local_mid: 3, local_mid_cap: 4, codex_local_healthy: true }))).lanes[0])
+      .toMatchObject({ launchable: 1, blocked: {} });
+    // A failed loopback probe outranks the scope check (dispatchd's elif order).
+    expect((await plan(statusJson({ local_mid: 0, local_mid_cap: 4, codex_local_healthy: false }))).lanes[0])
+      .toMatchObject({ launchable: 0, blocked: { local_unhealthy: 1 } });
+    // A stale admission block (ts != last_tick) is not this tick's evidence.
+    const tick = new Date().toISOString();
+    expect((await plan(statusJson(
+      { ts: '2000-01-01T00:00:00.000Z', local_mid: 9, local_mid_cap: 1, codex_local_healthy: false }, tick,
+    ))).lanes[0]).toMatchObject({ launchable: 1, blocked: {} });
   });
   it('counts lane-open supply per lane through the market', async () => {
     const prompt = join(root, 'prompt.md');

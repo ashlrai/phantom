@@ -17,9 +17,15 @@
  * Rows are validated
  * exactly like work_market.requirements: an invalid job id, tier or spec
  * rejects the row before the market sees it, so it is counted as invalid and
- * never scored. Launch preconditions outside the market (the repo clone under
- * ~/Projects/ashlrai and the prompt file under queue/prompts) are not
- * modelled: a row missing them still counts as waiting here.
+ * never scored. dispatchd's candidate gate also probes the filesystem before
+ * the market runs — the repo clone under ~/Projects/ashlrai, the prompt
+ * cell's realpath under the literal queue/prompts/ prefix and the prompt
+ * file itself (contrib/mac/dispatchd.py launch fill) — and rows failing any
+ * leg are counted invalid there too. This module stays pure, so those
+ * verdicts arrive precomputed through `admission` (readReadyAdmission in
+ * ready-admission.ts): when supplied, a rejected (repo, prompt) pair marks
+ * the row invalid exactly like dispatchd's `bad` count; when absent the
+ * gate stays unmodelled and the row counts as waiting.
  * Pure: text in, codes out. No job ids, task text or credentials.
  */
 
@@ -109,19 +115,35 @@ const rank = (table: Readonly<Record<string, number>>, key: string): number | un
 const known = (table: Readonly<Record<string, number>>, key: unknown): key is string =>
   typeof key === 'string' && rank(table, key) !== undefined;
 
+/** dispatchd's candidate-gate rejection legs, in the dispatcher's `and` order:
+ * the repo clone under ~/Projects/ashlrai, then the prompt cell's realpath
+ * under the literal queue/prompts/ prefix, then the prompt file itself. */
+export type ReadyAdmissionReason = 'repo_missing' | 'prompt_outside_prompts' | 'prompt_missing';
+/** Precomputed candidate-gate verdicts keyed by readyAdmissionKey — only
+ * rejected (repo, prompt) pairs appear; an absent key means the gate
+ * admitted the row or was never evaluated on this host. */
+export type ReadyAdmission = ReadonlyMap<string, ReadyAdmissionReason>;
+/** The (repo, prompt) cell pair dispatchd's candidate gate probes for one row. */
+export function readyAdmissionKey(repo: string, prompt: string): string {
+  return `${repo}\0${prompt}`;
+}
+
 /** Raw text of the dispatcher's market inputs; absent files stay null. */
 export interface UnfedMarketInputs {
   /** queue/slots.json: host executor advertisements. */
   slots?: string | null;
   /** models.json at the runs root: configured model keys filter lane tiers. */
   models?: string | null;
-  /** queue/budget-overrides.json: per-lane quota readings. */
+  /** queue/budget-overrides.json: per-lane quota readings — remainingPct/
+   * creditsRemaining for the market's quota_exhausted check, and the raw
+   * weekly_used_pct/reset_at pair dispatchd's usage_verdict paces routine
+   * claims against. */
   budget?: string | null;
   /** queue/adaptive.json: optional host signals; needs nowMs to prove freshness. */
   adaptive?: string | null;
   /** HOLD at the runs root: operator-held lane names. */
   hold?: string | null;
-  /** queue/router-queue.md: `(attrs)` envelopes resolve spec-less ready rows' requirements. */
+  /** queue/router-queue.md: `(attrs)` envelopes resolve spec-less ready rows' requirements, and its `- READY <id>` P0/critical lines mark the jobs dispatchd's lane_admission lets spend a lane's 95% weekly-quota reserve. */
   routerQueue?: string | null;
   /** bin/batch-sessions.json at the runs root: the dispatcher's Devin routing scope (devin_route). */
   batchSessions?: string | null;
@@ -135,8 +157,54 @@ export interface UnfedMarketInputs {
    * prompt-file leg; a job missing from the map keeps an unmodelled (null)
    * size hint exactly like a caller that never looked. */
   promptTexts?: ReadonlyMap<string, string> | null;
-  /** Evaluation instant (epoch ms); adaptive signals older than 300 s are ignored, and status.json's last_tick freshness is judged against it. */
+  /** dispatchd's candidate-gate verdicts — the repo clone under
+   * ~/Projects/ashlrai, the prompt cell's realpath under the literal
+   * queue/prompts/ prefix and the prompt file itself — keyed by
+   * readyAdmissionKey(repoCell, prompt) with only rejected pairs present.
+   * readReadyAdmission computes them because this replay never touches the
+   * filesystem; absent or null keeps the gate unmodelled and those rows
+   * count as waiting exactly like before. */
+  admission?: ReadyAdmission | null;
+  /** dispatchd's per-job empty-retry lane blocks — the lane -> failure
+   * reason map empty_retry_blocks derives from metrics/jobs.jsonl for this
+   * job's claim identity — keyed by job id with only blocked jobs present.
+   * readReadyRetryBlocks computes them; absent or null keeps the gate
+   * unmodelled and rows count exactly like before. */
+  retryBlocks?: ReadonlyMap<string, ReadonlyMap<string, string>> | null;
+  /** Evaluation instant (epoch ms); adaptive signals older than 300 s are ignored, status.json's last_tick freshness is judged against it, and the weekly-quota pacing gate measures each lane's reset_at window from it. */
   nowMs?: number;
+  /** status.json admission.local_mid — codex-local mid-tier jobs holding slots at the tick; absent or null stays unknown. */
+  localMid?: number | null;
+  /** status.json admission.local_mid_cap — dispatchd's codex-local mid-tier cap (already published); absent or null stays unknown. */
+  localMidCap?: number | null;
+  /** status.json admission.codex_local_healthy — dispatchd's codex-local loopback probe verdict this tick; absent or null stays unknown. */
+  codexLocalHealthy?: boolean | null;
+}
+
+/**
+ * The codex-local gate scalars status.json's admission block publishes for the
+ * market replay: `local_mid` (mid-tier codex-local jobs holding slots) and
+ * `local_mid_cap` beside dispatchd's `codex_local_healthy` loopback verdict.
+ * The admission block is per-tick evidence only while its `ts` still names the
+ * status document's `last_tick` — the same guard fleetStopVerdict applies — so
+ * a stale or foreign block yields unknowns, never guessed counts. Each field
+ * validates independently: a malformed count or flag reads null.
+ */
+export function admissionLocalGates(admission: unknown, lastTick?: unknown): {
+  localMid: number | null;
+  localMidCap: number | null;
+  codexLocalHealthy: boolean | null;
+} {
+  const none = { localMid: null, localMidCap: null, codexLocalHealthy: null };
+  if (!isRecord(admission)) return none;
+  if (admission.ts !== undefined && admission.ts !== lastTick) return none;
+  const int = (value: unknown): number | null =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  return {
+    localMid: int(admission.local_mid),
+    localMidCap: int(admission.local_mid_cap),
+    codexLocalHealthy: typeof admission.codex_local_healthy === 'boolean' ? admission.codex_local_healthy : null,
+  };
 }
 
 /** The market-resolved requirement fields of one runnable ready row. */
@@ -172,6 +240,12 @@ export interface ReadyMarketRow extends ReadyMarketFields {
    * matching line" and "no size<= declaration" alike. Null only when the
    * caller supplied no prompt text for the row — the size stays unmodelled. */
   sizeHint: number | null;
+  /** dispatchd's per-job `retry_blocks`: the lanes this job's latest empty
+   * attempt blocks, lane -> failure reason. Null when the caller supplied
+   * no evidence (unmodelled) or the job has no live blocks — both read the
+   * same in derivedRowCodes, which needs only the lane lookup and the
+   * map's non-emptiness for `empty_retry_requires_included_capacity`. */
+  retryBlocks?: ReadonlyMap<string, string> | null;
 }
 
 const parseJson = (text: string | null | undefined): unknown => {
@@ -364,10 +438,16 @@ export function readySpecCell(cell: string | undefined): Record<string, unknown>
  * market row, whose `hint` is null for lane-open supply. Status-first rows
  * (`READY job lane ...`) share the file but are not dispatcher jobs — the
  * KNOWN_STATUSES check below returns null for them, exactly like countReady's
- * pre-filter.
+ * pre-filter. `admission` optionally carries dispatchd's candidate-gate
+ * verdicts (readReadyAdmission): the repo clone, prompt realpath prefix and
+ * prompt file probes the dispatcher runs before requirements(), so a
+ * rejected (repo, prompt) pair is 'invalid' here exactly like dispatchd's
+ * `bad` count; absent keeps the gate unmodelled.
  */
 export function readyMarketLine(
   line: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
+  admission?: ReadyAdmission | null,
+  retryBlocks?: ReadonlyMap<string, ReadonlyMap<string, string>> | null,
 ): ReadyMarketRow | 'invalid' | null {
   if (!line.trim() || line.startsWith('#')) return null;
   const cols = line.split('\t');
@@ -377,6 +457,10 @@ export function readyMarketLine(
   if (!JOB_ID.test(job) || cols[1]!.includes('/')) return 'invalid';
   const tier = cols[3]!;
   if (!known(MARKET_TIERS, tier)) return 'invalid';
+  // dispatchd's candidate gate probes the filesystem before requirements():
+  // a row whose (repo, prompt) pair the gate rejected never reaches the
+  // market there, so it is invalid here too.
+  if (admission?.has(readyAdmissionKey(cols[1]!, cols[4]!))) return 'invalid';
   let spec: Record<string, unknown> = {};
   if (cols.length > 5) {
     const cell = readySpecCell(cols[5]);
@@ -412,7 +496,10 @@ export function readyMarketLine(
     const promptText = promptTexts?.get(job);
     if (promptText !== undefined) sizeHint = promptSizeHint(job, promptText);
   }
-  return { ...row, id: job, prompt: cols[4]!, tier, repoCell: cols[1] ?? '', sizeHint };
+  return {
+    ...row, id: job, prompt: cols[4]!, tier, repoCell: cols[1] ?? '', sizeHint,
+    retryBlocks: retryBlocks?.get(job) ?? null,
+  };
 }
 
 /**
@@ -423,14 +510,20 @@ export function readyMarketLine(
  * from the matching router-queue.md envelope; dispatchd then re-validates that
  * spec against the row's own fields (market_specs), so the repo column still
  * feeds spec.repo — repo_unserved is scored by the real repo, not dropped.
+ * `admission` carries dispatchd's candidate-gate verdicts through to
+ * readyMarketLine; absent keeps the filesystem legs unmodelled.
+ * `retryBlocks` carries dispatchd's per-job empty-retry lane blocks through
+ * the same way (readReadyRetryBlocks); absent keeps that gate unmodelled.
  */
 export function parseReadyMarketRows(
   readyTsv: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
+  admission?: ReadyAdmission | null,
+  retryBlocks?: ReadonlyMap<string, ReadonlyMap<string, string>> | null,
 ): { rows: ReadyMarketRow[]; invalid: number } {
   const rows: ReadyMarketRow[] = [];
   let invalid = 0;
   for (const line of readyTsv.split('\n')) {
-    const row = readyMarketLine(line, routerQueue, promptTexts);
+    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks);
     if (row === 'invalid') invalid++;
     else if (row !== null) rows.push(row);
   }
@@ -479,11 +572,23 @@ interface DevinRouteGate {
 interface MarketContext {
   slots: Record<string, unknown>;
   modelKeys: ReadonlySet<string>;
-  /** lane -> quota readings, the fleet_controller.lane_quota projection. */
-  quota: ReadonlyMap<string, { remainingPct: number | null; creditsRemaining: number | null }>;
+  /** lane -> quota readings, the fleet_controller.lane_quota projection.
+   * `usedPct`/`resetAt` carry the raw budget-overrides weekly_used_pct
+   * (validated to dispatchd's 0-100 usage_verdict domain, null when the
+   * reading is missing or out of range) and reset_at epoch seconds for the
+   * pacing gate; remainingPct/creditsRemaining stay the market's own
+   * quota_exhausted readings. */
+  quota: ReadonlyMap<string, { remainingPct: number | null; creditsRemaining: number | null;
+    usedPct: number | null; resetAt: number | null }>;
   /** lane -> adaptive signal record; empty unless adaptive.json is fresh. */
   signals: Record<string, unknown>;
   holds: ReadonlySet<string>;
+  /** Job ids heading P0/critical READY lines in router-queue.md — dispatchd's
+   * urgent_jobs, the rows lane_admission lets spend the 95% critical reserve. */
+  urgentJobs: ReadonlySet<string>;
+  /** The evaluation instant in epoch seconds; null when the caller supplied
+   * no nowMs — the reset-window leg of usage_verdict then stays unmodelled. */
+  nowS: number | null;
   /** API lanes with an active promotional window (dispatchd `_PROMOS`). */
   promos: ReadonlySet<string>;
   /** Active claude-recovery child job ids (queue/claude-recoveries.json, done !== true). */
@@ -495,6 +600,14 @@ interface MarketContext {
    * devin-hinted rows. "In view" is approximated as a builtin lane or an
    * executor-ready slots.json advertisement. */
   devinFallbackOpen: boolean;
+  /** dispatchd's codex-local gate scalars from status.json's admission block
+   * (admissionLocalGates): the mid-tier holder count, its cap and the
+   * loopback probe verdict. Each stays null when unpublished or malformed. */
+  localGates: {
+    localMid: number | null;
+    localMidCap: number | null;
+    codexLocalHealthy: boolean | null;
+  };
 }
 
 const BATCH_SESSIONS_SCHEMA = 'ashlr.batch-sessions.v1';
@@ -547,6 +660,41 @@ function epochValue(value: unknown): number | null {
   return Number.isNaN(ms) ? null : ms / 1000;
 }
 
+/** dispatchd's usage_verdict reset parse (contrib/mac/dispatchd.py): a finite
+ * number is the epoch itself; anything else goes through
+ * `datetime.fromisoformat(str(reset).replace("Z", "+00:00")).timestamp()`.
+ * Naive forms read as local time on both sides — Date.parse already treats an
+ * offset-less date-time as local, and a bare `YYYY-MM-DD` gets the local
+ * midnight Date.parse's UTC reading would miss. The ISO-date gate keeps
+ * Date.parse's lenient non-ISO forms out, matching fromisoformat's
+ * strictness; failures read as no reset (the 60% fallback), never a guessed
+ * window. */
+function usageResetEpoch(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value !== 'string' || value.length > 64 || !/^\d{4}-\d{2}-\d{2}/.test(value)) return null;
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  const ms = day !== null
+    ? new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3])).getTime()
+    : Date.parse(value.replace('Z', '+00:00'));
+  return Number.isNaN(ms) ? null : ms / 1000;
+}
+
+/** dispatchd's urgent_jobs scan (contrib/mac/dispatchd.py launch fill): the
+ * job id heading a `- READY <id>` router-queue.md line whose own text names
+ * P0 or critical — the rows allowed to spend a lane's 95% critical reserve
+ * instead of pacing against the routine limit. */
+const URGENT_READY = /^- READY ([A-Za-z0-9][A-Za-z0-9._-]*)/;
+const URGENT_LINE = /\b(?:p0|critical)\b/i;
+export function urgentReadyJobs(routerQueue: string | null | undefined): ReadonlySet<string> {
+  const jobs = new Set<string>();
+  if (routerQueue === null || routerQueue === undefined) return jobs;
+  for (const line of routerQueue.split('\n')) {
+    const match = URGENT_READY.exec(line);
+    if (match !== null && URGENT_LINE.test(line)) jobs.add(match[1]!);
+  }
+  return jobs;
+}
+
 /** dispatchd's live_allowance + promo_window for one API lane: the lane has an
  * active promotional window only when resource-live.json carries a verified,
  * fresh metered-included USD reading with headroom left. */
@@ -596,14 +744,20 @@ export function marketContext(market: UnfedMarketInputs | undefined): MarketCont
   const models = parseJson(market.models);
   const modelKeys = isRecord(models) ? new Set(Object.keys(models)) : new Set<string>();
   const budget = parseJson(market.budget);
-  const quota = new Map<string, { remainingPct: number | null; creditsRemaining: number | null }>();
+  const quota = new Map<string, { remainingPct: number | null; creditsRemaining: number | null;
+    usedPct: number | null; resetAt: number | null }>();
   if (isRecord(budget)) {
     for (const [lane, value] of Object.entries(budget)) {
       const o = isRecord(value) ? value : {};
       const used = finite(o.weekly_used_pct);
+      // usage_verdict's domain check: a finite number inside 0-100 — booleans
+      // and out-of-range readings read as "usage unknown" and admit.
+      const usedPct = used !== null && used >= 0 && used <= 100 ? used : null;
       quota.set(lane, {
         remainingPct: used === null ? null : Math.round(Math.max(0, 100 - used) * 10) / 10,
         creditsRemaining: finite(o.credits_remaining),
+        usedPct,
+        resetAt: usageResetEpoch(o.reset_at),
       });
     }
   }
@@ -622,11 +776,20 @@ export function marketContext(market: UnfedMarketInputs | undefined): MarketCont
     const slot = isRecord(slots[lane]) ? slots[lane] : {};
     return laneInView(lane, slots) && !(slot.held === true || holds.has(lane));
   });
+  const nonNegInt = (value: unknown): number | null =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
   return {
     slots, modelKeys, quota, signals, holds,
+    urgentJobs: urgentReadyJobs(market.routerQueue),
+    nowS: typeof market.nowMs === 'number' && Number.isFinite(market.nowMs) ? market.nowMs / 1000 : null,
     promos: promoLanes(market.resourceLive, market.nowMs),
     recoveryChildren: recoveryChildIds(market.claudeRecoveries),
     devinRoute, devinFallbackOpen,
+    localGates: {
+      localMid: nonNegInt(market.localMid),
+      localMidCap: nonNegInt(market.localMidCap),
+      codexLocalHealthy: typeof market.codexLocalHealthy === 'boolean' ? market.codexLocalHealthy : null,
+    },
   };
 }
 
@@ -648,12 +811,23 @@ interface MarketLaneView {
    * status.json `healthy`; only a proven false marks the lane unhealthy —
    * missing or non-boolean stays unknown and never blocks. */
   localUnhealthy: boolean;
-  /** Shared per-job gate inputs (recovery children, Devin scope); identical
-   * across lanes, carried on the view so derivedRowCodes keeps its signature. */
+  /** dispatchd's lane_admission pacing verdicts (usage_verdict): whether a
+   * routine claim and a P0/critical claim would be admitted on this lane's
+   * weekly_used_pct/reset_at reading. Both admit when the reading is
+   * missing, unusable or the evaluation instant is unknown — the gate
+   * never blocks on unknown usage. */
+  quotaPacing: { routine: boolean; critical: boolean };
+  /** Shared per-job gate inputs (recovery children, Devin scope, urgent
+   * READY ids, codex-local admission scalars); identical across lanes, carried on the view so
+   * derivedRowCodes keeps its signature. */
   gates: {
     recoveryChildren: ReadonlySet<string>;
     devinRoute: DevinRouteGate | null;
     devinFallbackOpen: boolean;
+    localMid: number | null;
+    localMidCap: number | null;
+    codexLocalHealthy: boolean | null;
+    urgentJobs: ReadonlySet<string>;
   };
 }
 
@@ -734,12 +908,39 @@ export function marketLaneView(
     local, repos, dataClass,
     running, target,
     localUnhealthy: lane === 'omlx' && localHealthy === false,
+    quotaPacing: quotaPacingVerdict(ctx, lane),
     gates: {
       recoveryChildren: ctx.recoveryChildren,
       devinRoute: ctx.devinRoute,
       devinFallbackOpen: ctx.devinFallbackOpen,
+      localMid: ctx.localGates.localMid,
+      localMidCap: ctx.localGates.localMidCap,
+      codexLocalHealthy: ctx.localGates.codexLocalHealthy,
+      urgentJobs: ctx.urgentJobs,
     },
   };
+}
+
+/** Port of dispatchd's usage_verdict admit decision for one lane: routine
+ * claims defer while weekly_used_pct is ahead of the reset window —
+ * min(1, elapsed + 0.10) with a usable reset_at, else the flat 60% fallback —
+ * while P0/critical claims may spend into the 95% reserve. Missing or
+ * out-of-domain readings admit ("usage unknown"); a usable reset_at with no
+ * evaluation instant leaves the routine verdict unmodelled and reads admit,
+ * the same never-guess rule the adaptive freshness check applies. */
+function quotaPacingVerdict(ctx: MarketContext, lane: string): { routine: boolean; critical: boolean } {
+  const row = ctx.quota.get(lane);
+  const used = row?.usedPct ?? null;
+  if (used === null) return { routine: true, critical: true };
+  const admit = (limit: number): boolean => used / 100 <= limit;
+  if (ctx.nowS === null) {
+    return { routine: row?.resetAt == null ? admit(0.60) : true, critical: admit(0.95) };
+  }
+  const reset = row?.resetAt ?? null;
+  const elapsed = reset !== null && ctx.nowS < reset && reset <= ctx.nowS + 604800
+    ? Math.max(0, 1 - (reset - ctx.nowS) / 604800) : null;
+  const routineLimit = elapsed === null ? 0.60 : Math.min(1, elapsed + 0.10);
+  return { routine: admit(routineLimit), critical: admit(0.95) };
 }
 
 /**
@@ -771,19 +972,37 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
     reasons.push('cost_class_exceeded');
   }
   if (v.held) reasons.push('held');
-  if (v.authFailed) reasons.push('auth_failed_or_zero_quota');
+  // dispatchd sets view.auth_failed unconditionally when this job's
+  // retry_blocks name the lane provider_authentication — it is not gated
+  // on the lane already being unavailable.
+  if (v.authFailed || row.retryBlocks?.get(lane) === 'provider_authentication') {
+    reasons.push('auth_failed_or_zero_quota');
+  }
   if (v.quota !== null && v.quota <= 0) reasons.push('quota_exhausted');
   if (v.backoff) reasons.push('provider_backoff');
   if (v.running >= v.target) reasons.push('saturated');
   // dispatchd keeps one `unavailable` verdict per lane, last writer wins, in
   // this order: lane_view's invalid_capability_advertisement, the metered-API
-  // opt-in gate, the recovery-lane exclusion, the Devin scope gate, then the
-  // local-executor gates (omlx loopback health, codex-local scope). Each later
-  // writer replaces the earlier code — never both.
+  // opt-in gate, the per-job empty-retry gate (guarded — it never overwrites
+  // an earlier verdict), the recovery-lane exclusion, the Devin scope gate,
+  // then the local-executor gates (omlx loopback health, codex-local scope).
+  // Each later writer replaces the earlier code — never both.
   let unavailable: string | null = null;
   if (v.capabilities === null) unavailable = 'invalid_capability_advertisement';
   if (METERED_API_LANES.has(lane) && v.costClass === 'metered' && row.maxCostClass !== 'metered') {
     unavailable = 'metered_api_opt_in_required';
+  }
+  // dispatchd's empty-retry gate writes only while the lane is still
+  // available: this job's own block names its reason, then any live block
+  // on a non-included lane collapses to empty_retry_requires_included_capacity
+  // — an included lane keeps the specific reason (or stays open when the
+  // block names another lane).
+  if (unavailable === null && row.retryBlocks != null) {
+    const blocked = row.retryBlocks.get(lane);
+    if (blocked !== undefined) unavailable = blocked;
+    if (row.retryBlocks.size > 0 && v.costClass !== 'included') {
+      unavailable = 'empty_retry_requires_included_capacity';
+    }
   }
   if (v.gates.recoveryChildren.has(row.id)
       && (lane === 'claude' || lane === 'claude-api' || v.costClass === 'metered')) {
@@ -793,10 +1012,31 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
     unavailable = 'devin_scope_unavailable';
   }
   if (v.localUnhealthy) unavailable = 'local_unhealthy';
-  if (lane === 'codex-local' && row.hint === 'codex-local' && row.sizeHint !== null && row.sizeHint > 60) {
-    unavailable = 'local_scope_unavailable';
+  if (lane === 'codex-local' && row.hint === 'codex-local') {
+    // dispatchd gates codex-local-preferred rows on its loopback probe
+    // (local_unhealthy) before the scope check (local_scope_unavailable): an
+    // oversize prompt always, a mid-tier row once local_mid reaches the cap.
+    // An unpublished probe stays unknown — the oversize leg keeps its
+    // status-quo verdict, the mid-cap leg needs both published counts.
+    if (v.gates.codexLocalHealthy === false) {
+      unavailable = 'local_unhealthy';
+    } else if ((row.sizeHint !== null && row.sizeHint > 60)
+        || (row.tier === 'mid' && v.gates.localMid !== null && v.gates.localMidCap !== null
+          && v.gates.localMid >= v.gates.localMidCap)) {
+      unavailable = 'local_scope_unavailable';
+    }
   }
   if (unavailable !== null) reasons.push(unavailable);
+  // dispatchd's lane_admission pacing gate runs after the market chooses a
+  // lane: routine claims defer while weekly_used_pct is ahead of its reset
+  // window, and only P0/critical READY lines may spend the 95% reserve. The
+  // gate sees only rows the market passed, so it replaces the
+  // deferred_after_selection verdict alone — a row already carrying
+  // rejection codes never reaches it and keeps them.
+  if (reasons.length === 0) {
+    const admit = v.gates.urgentJobs.has(row.id) ? v.quotaPacing.critical : v.quotaPacing.routine;
+    if (!admit) reasons.push('quota_pacing');
+  }
   return reasons.length ? reasons : ['deferred_after_selection'];
 }
 
