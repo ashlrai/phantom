@@ -6,8 +6,9 @@
  * (metrics/jobs.jsonl plus the dispatch event log, the reaper's
  * termination journals, the merge pipeline's red-master journal, the
  * cross-review ledger's reject verdicts and merge-decision records,
- * the merge-events ledger's recorded check failures, and the
- * standing revert sets every sibling outcome consumer joins)
+ * the merge-events ledger's recorded check failures, the empty-tags
+ * ledger's recorded WHY tags, and the standing revert sets every
+ * sibling outcome consumer joins)
  * into failure clusters
  * and synthesizes bounded HarnessConfigV1 patch hypotheses — but only
  * when a human runs the CLI or the disabled weekly automation fires, so

@@ -371,6 +371,44 @@ const CHECK_JOBS = [
 ].join('\n');
 
 /**
+ * Jobs-ledger rows exercising the recorded empty-tag join: generic
+ * 'empty' failures whose post-hoc WHY tags the fold resolves, beside
+ * the failure shapes that must keep their own theme or stay merged.
+ */
+const EMPTY_TAG_JOBS = [
+  // et1: an empty verdict row — the generic bucket the pool_cap tag refines.
+  JSON.stringify({ job: 'et1', lane: 'claude', tier: 'work', outcome: 'EMPTY', ts: at(1) }),
+  // et2: failed on its own recorded cause — the tag is episode evidence, never the cause.
+  JSON.stringify({ job: 'et2', lane: 'codex', tier: 'fix', outcome: 'FAILED', reason: 'timed out after 40m', ts: at(1) }),
+  // et3/et4/et5: empty finishes whose tags name no theme-vocabulary cause.
+  JSON.stringify({ job: 'et3', lane: 'grok', tier: 'work', outcome: 'EMPTY', ts: at(1) }),
+  JSON.stringify({ job: 'et4', lane: 'devin', tier: 'fix', outcome: 'EMPTY', ts: at(1) }),
+  JSON.stringify({ job: 'et5', lane: 'local', tier: 'work', outcome: 'EMPTY', ts: at(1) }),
+  // et6: merged — a stale tag on a retried-into-merge job is episode evidence, never a verdict.
+  JSON.stringify({ job: 'et6', lane: 'claude', tier: 'work', outcome: 'MERGED', ts: at(1) }),
+  // et7: an unmerged close — the 'other' bucket, never the 'empty' one the tag refines.
+  JSON.stringify({ job: 'et7', lane: 'codex', tier: 'work', outcome: 'CLOSED', ts: at(1) }),
+  // et8: a finish receipt's recorded empty verdict — the other 'empty' shape the tag refines.
+  JSON.stringify({ job: 'et8', lane: 'claude', tier: 'work', event: 'finish', empty: true, exit_code: 0, empty_class: 'error', ts: at(1) }),
+].join('\n');
+
+/**
+ * The standing empty-tag map EMPTY_TAG_JOBS resolves to — the shape
+ * foldEmptyTags hands foldOutcomes (job id -> recorded tag, first
+ * append wins). et5 has no tag row; et6/et7 carry tags that must not
+ * join their verdicts.
+ */
+const EMPTY_TAGS = new Map<string, string>([
+  ['et1', 'pool_cap'],
+  ['et2', 'pool_cap'],
+  ['et3', 'blocked'],
+  ['et4', 'unknown'],
+  ['et6', 'pool_cap'],
+  ['et7', 'pool_cap'],
+  ['et8', 'pool_cap'],
+]);
+
+/**
  * Jobs-ledger rows exercising the recorded merge-decision join: closed
  * unmerged verdicts whose pull URLs feed the same unambiguous-claim pass
  * the red-master, review and merge-queue folds make, beside the failure
@@ -615,6 +653,44 @@ describe('learn propose: ledger fold and clustering', () => {
     const jobs = foldOutcomes([CHECK_JOBS], NOW.getTime(), 7 * DAY, null, null, new Set(['ashlrai/phantom#999']));
     expect(jobs.get('ck1')?.theme).toBe('other');
     expect(jobs.get('ck2')?.theme).toBe('other');
+  });
+
+  it('folds recorded empty tags as the capacity theme on generic empty failures only', () => {
+    const jobs = foldOutcomes([EMPTY_TAG_JOBS], NOW.getTime(), 7 * DAY, null, null, null, null, null, EMPTY_TAGS);
+    expect(jobs.size).toBe(8);
+    // The recorded pool_cap tag names the quota wall a generic 'empty'
+    // bucket cannot — both the EMPTY verdict row and the finish
+    // receipt's empty verdict re-theme to 'capacity', the failure mode
+    // the lambdaPressure routing patch addresses.
+    expect(jobs.get('et1')).toMatchObject({ failed: true, merged: false, theme: 'capacity', engine: 'claude-cli', tier: 'work' });
+    expect(jobs.get('et8')).toMatchObject({ failed: true, merged: false, theme: 'capacity', engine: 'claude-cli', tier: 'work' });
+    // A recorded specific cause always wins: the timeout keeps its theme
+    // and the unmerged close stays 'other' — the tag is episode evidence
+    // beside them, never the cause.
+    expect(jobs.get('et2')).toMatchObject({ failed: true, theme: 'timeout' });
+    expect(jobs.get('et7')).toMatchObject({ failed: true, theme: 'other' });
+    // Tags naming no theme-vocabulary cause and missing tags leave the
+    // recorded 'empty' theme standing.
+    for (const id of ['et3', 'et4', 'et5']) expect(jobs.get(id)).toMatchObject({ failed: true, theme: 'empty' });
+    // A merged job keeps its merge — a stale tag is episode evidence.
+    expect(jobs.get('et6')?.merged).toBe(true);
+    // The re-themed failures cluster under capacity beside the untouched empties.
+    const clusters = clusterFailures(jobs, null);
+    expect(clusters.find((c) => c.key === 'claude-cli/work/capacity')?.failures).toBe(2);
+    expect(clusters.find((c) => c.key === 'grok-cli/work/empty')?.failures).toBe(1);
+  });
+
+  it('changes nothing when the tag map is absent, empty, null or unmatched', () => {
+    for (const tags of [undefined, null, new Map<string, string>()]) {
+      const jobs = foldOutcomes([EMPTY_TAG_JOBS], NOW.getTime(), 7 * DAY, null, null, null, tags);
+      expect(jobs.get('et1')?.theme).toBe('empty');
+      expect(jobs.get('et8')?.theme).toBe('empty');
+    }
+    for (const tags of [new Map([['et1', 'unknown']]), new Map([['et9', 'pool_cap']])]) {
+      const jobs = foldOutcomes([EMPTY_TAG_JOBS], NOW.getTime(), 7 * DAY, null, null, null, tags);
+      expect(jobs.get('et1')?.theme).toBe('empty');
+      expect(jobs.get('et8')?.theme).toBe('empty');
+    }
   });
 
   it('maps recorded merge-decision actions and codes to the themes they evidence', () => {
@@ -1307,6 +1383,81 @@ describe('learn propose: hypotheses', () => {
       const report = await proposeHarnessChanges({ now: NOW, runsDir: dir });
       expect(report.totals).toEqual({ jobs: 1, merged: 0, failed: 1 });
       expect(report.clusters).toEqual([expect.objectContaining({ key: 'claude-cli/work/checks', failures: 1 })]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('honors the emptyTagsText seam — recorded pool_cap tags theme capacity clusters end to end', async () => {
+    const jobs = [
+      // Three generic empty failures on claude/work — a real capacity
+      // cluster once the recorded tags name the quota wall.
+      JSON.stringify({ job: 'et-a', lane: 'claude', tier: 'work', outcome: 'EMPTY', ts: at(1) }),
+      JSON.stringify({ job: 'et-b', lane: 'claude', tier: 'work', outcome: 'EMPTY', ts: at(1) }),
+      JSON.stringify({ job: 'et-c', lane: 'claude', tier: 'work', outcome: 'EMPTY', ts: at(1) }),
+      // A blocked tag and an untagged job keep the 'empty' theme.
+      JSON.stringify({ job: 'et-d', lane: 'claude', tier: 'work', outcome: 'EMPTY', ts: at(1) }),
+      JSON.stringify({ job: 'et-e', lane: 'grok', tier: 'work', outcome: 'EMPTY', ts: at(1) }),
+      // A merged job keeps its merge whatever its tag says.
+      JSON.stringify({ job: 'et-f', lane: 'claude', tier: 'work', outcome: 'MERGED', ts: at(1) }),
+      // A job whose only tag row postdates the fold cutoff joins nothing.
+      JSON.stringify({ job: 'et-g', lane: 'grok', tier: 'work', outcome: 'EMPTY', ts: at(1) }),
+    ].join('\n');
+    const emptyTags = [
+      JSON.stringify({ schema: 'job.empty-tag.v1', job: 'et-a', lane: 'claude', tag: 'pool_cap', ts: at(1) }),
+      JSON.stringify({ schema: 'job.empty-tag.v1', job: 'et-b', lane: 'claude', tag: 'pool_cap', ts: at(1) }),
+      // First append wins: the later blocked row never overwrites pool_cap.
+      JSON.stringify({ schema: 'job.empty-tag.v1', job: 'et-c', lane: 'claude', tag: 'pool_cap', ts: at(1) }),
+      JSON.stringify({ schema: 'job.empty-tag.v1', job: 'et-c', lane: 'claude', tag: 'blocked', ts: at(0.5) }),
+      JSON.stringify({ schema: 'job.empty-tag.v1', job: 'et-d', lane: 'claude', tag: 'blocked', ts: at(1) }),
+      JSON.stringify({ schema: 'job.empty-tag.v1', job: 'et-e', lane: 'grok', tag: 'unknown', ts: at(1) }),
+      JSON.stringify({ schema: 'job.empty-tag.v1', job: 'et-f', lane: 'claude', tag: 'pool_cap', ts: at(1) }),
+      // Off-contract and post-cutoff rows never join.
+      JSON.stringify({ schema: 'job.empty-tag.v1', job: 'et-g', lane: 'grok', tag: 'pool_cap', ts: new Date(NOW.getTime() + DAY).toISOString() }),
+      JSON.stringify({ schema: 'job.empty-tag.v1', job: 'et-h', lane: 'grok', tag: 'bogus', ts: at(1) }),
+      JSON.stringify({ schema: 'other.v9', job: 'et-i', tag: 'pool_cap', ts: at(1) }),
+      'not json',
+    ].join('\n');
+    const seams = { now: NOW, jobsText: jobs, eventsText: null, stopsText: null, ghostsText: null, redMasterText: null, crossReviewText: null, mergeEventsText: null } as const;
+    const report = await proposeHarnessChanges({ ...seams, emptyTagsText: emptyTags });
+    expect(report.totals).toEqual({ jobs: 7, merged: 1, failed: 6 });
+    expect(report.clusters).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'claude-cli/work/capacity', failures: 3 }),
+      expect.objectContaining({ key: 'claude-cli/work/empty', failures: 1 }),
+      expect.objectContaining({ key: 'grok-cli/work/empty', failures: 2 }),
+    ]));
+    expect(report.clusters.some((c) => c.key.endsWith('/capacity') && !c.key.startsWith('claude-cli/'))).toBe(false);
+    // The capacity cluster clears the floor and becomes the routing
+    // hypothesis the lambdaPressure patch exists for — not a prompt overlay.
+    const hyp = report.hypotheses.find((p) => p.clusterKey === 'claude-cli/work/capacity');
+    expect(hyp?.hypothesis.target).toBe('routing');
+    // An absent, empty or malformed ledger is absent evidence — every
+    // empty stays 'empty' and no capacity cluster survives.
+    for (const emptyTagsText of [null, '', 'not json\n']) {
+      const r = await proposeHarnessChanges({ ...seams, emptyTagsText });
+      expect(r.clusters).toEqual(expect.arrayContaining([
+        expect.objectContaining({ key: 'claude-cli/work/empty', failures: 4 }),
+        expect.objectContaining({ key: 'grok-cli/work/empty', failures: 2 }),
+      ]));
+      expect(r.clusters.some((c) => c.key.endsWith('/capacity'))).toBe(false);
+    }
+  });
+
+  it('reads the empty-tags ledger under the runs metrics dir', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'learn-propose-'));
+    try {
+      mkdirSync(join(dir, 'metrics'), { recursive: true });
+      writeFileSync(join(dir, 'metrics', 'jobs.jsonl'), [
+        JSON.stringify({ job: 'et-r1', lane: 'claude', tier: 'work', outcome: 'EMPTY', ts: at(1) }),
+        JSON.stringify({ job: 'et-r2', lane: 'claude', tier: 'work', outcome: 'EMPTY', ts: at(1) }),
+        JSON.stringify({ job: 'et-r3', lane: 'claude', tier: 'work', outcome: 'EMPTY', ts: at(1) }),
+      ].join('\n') + '\n');
+      writeFileSync(join(dir, 'metrics', 'empty-tags.jsonl'), [
+        JSON.stringify({ schema: 'job.empty-tag.v1', job: 'et-r1', tag: 'pool_cap', ts: at(1) }),
+        JSON.stringify({ schema: 'job.empty-tag.v1', job: 'et-r2', tag: 'pool_cap', ts: at(1) }),
+        JSON.stringify({ schema: 'job.empty-tag.v1', job: 'et-r3', tag: 'pool_cap', ts: at(1) }),
+      ].join('\n') + '\n');
+      const report = await proposeHarnessChanges({ now: NOW, runsDir: dir });
+      expect(report.totals).toEqual({ jobs: 3, merged: 0, failed: 3 });
+      expect(report.clusters).toEqual([expect.objectContaining({ key: 'claude-cli/work/capacity', failures: 3 })]);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
