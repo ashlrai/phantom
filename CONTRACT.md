@@ -8638,11 +8638,18 @@ unsafe path or invalid clock still answers `unavailable`/`clock` — and
 `scannedThrough` reports the store's high-water mark. `filters` is the
 shared bus-read filter set `BusThreadFilters` declares — `to`/`from`/
 `excludeFrom`/`with`/`channel`/`topic`/`job`/`priority`/`thread`/`inReplyTo`/
-`bodyKind`/`result`/`since`/`before`/`contains` — applied by `readBusThread` to the
+`bodyKind`/`result`/`key`/`since`/`before`/`contains` — applied by `readBusThread` to the
 projected chain members only under the same matcher rules `followBusStream`
 builds, so the walk, `rootFound` and the scan honesty fields still describe
 the whole chain and a root whose every member a filter excludes reports
-`rootFound: true` with an empty `messages`, never a proven miss. `with` is
+`rootFound: true` with an empty `messages`, never a proven miss. `key` is
+the claim-key overlap filter every other bus read's `--key` shares —
+`parseClaimKey` validates the v2 claim key (wider than the label bound,
+since a `path:` glob may carry spaces) and `busBodyClaimKeyMatch`/
+`claimKeysOverlap` decides each member: a `work.post` body's `claimKeys`
+entry or a `work.claim`/`work.release`/`work.result` body's own
+`claimKey` overlapping it stays, every other body kind and a body
+declaring no key never matches. `with` is
 the pairwise exchange filter the `phm messages --agent --with`, `agents
 conversations --with`, `work mine --with` and v1 claim-scan `--with`
 reads share — one endpoint a label of the `to` identity, the other a

@@ -250,11 +250,79 @@ it('applies the shared bus-read filters to the projected chain members only', as
     ['--to', 'has space'], ['--exclude-from', 'has space'], ['--contains', 'x'.repeat(600)],
     // --with needs the --to anchor and a printable peer label.
     ['--with', 'fake-b'], ['--to', 'fake-a', '--with', 'has space'],
-    ['--to', 'fake-a', '--with'], ['--priority'], ['--from', 'a', '--from', 'b']]) {
+    ['--to', 'fake-a', '--with'], ['--priority'], ['--from', 'a', '--from', 'b'],
+    // --key takes the v2 claim-key grammar parseClaimKey owns — wider
+    // than the printable-label bound, so a path glob's spaces stay legal
+    // while a key outside repo:/path:/queue:/pr: is a usage error.
+    ['--key'], ['--key', 'bogus'], ['--key', 'repo:'], ['--key', 'path:only-one-part'],
+    ['--key', 'has space']]) {
     const refused = await runArgs(bad);
     expect(refused.code, JSON.stringify(bad)).toBe(2);
     expect(refused.result).toBeNull();
   }
+}, 60000);
+
+it('filters chain members by claim-key overlap like every other bus read', async () => {
+  const h = setup();
+  const postAt = (env: Record<string, unknown>, at: number) =>
+    expect(appendBusInbox(env, { root: h.root, now: () => at }).status).toBe('posted');
+  postAt({ id: 'k-root', from: 'fake-a', to: 'fake-b', priority: 'P2', ttl: 60_000,
+    body: { kind: 'note', text: 'root ask' } }, 1000);
+  // A work.post declares claimKeys; work.claim/work.release/work.result
+  // declare their own claimKey — the two shapes busBodyClaimKeys reads.
+  // A note declares nothing and never matches.
+  postAt({ id: 'k-post', from: 'fake-b', to: 'fake-a', priority: 'P2', ttl: 60_000,
+    body: { inReplyTo: 'k-root', kind: 'work.post', text: 'scoped work',
+      claimKeys: ['repo:ashlrai/phantom', 'path:ashlrai/phantom:src/core/**', 'queue:rq-dvl'] } }, 2000);
+  postAt({ id: 'k-claim', from: 'fake-a', to: 'fake-b', priority: 'P2', ttl: 60_000,
+    body: { inReplyTo: 'k-root', kind: 'work.claim', claimKey: 'path:ashlrai/phantom:src/cli/fleet-bus-thread.ts', jobId: 'RQ-1' } }, 3000);
+  postAt({ id: 'k-release', from: 'fake-b', to: 'fake-a', priority: 'P2', ttl: 60_000,
+    body: { inReplyTo: 'k-post', kind: 'work.release', claimKey: 'queue:rq-other', jobId: 'RQ-2' } }, 4000);
+  postAt({ id: 'k-result', from: 'fake-a', to: 'fake-b', priority: 'P2', ttl: 60_000,
+    body: { inReplyTo: 'k-root', kind: 'work.result', outcome: 'done', claimKey: 'queue:rq-dvl', jobId: 'RQ-3' } }, 5000);
+  postAt({ id: 'k-note', from: 'fake-b', to: 'fake-a', priority: 'P2', ttl: 60_000,
+    body: { inReplyTo: 'k-root', kind: 'note', text: 'plain note' } }, 6000);
+  const runArgs = async (args: string[]) => {
+    const output = vi.fn(), error = vi.fn();
+    const code = await cmdFleetBusThread(['--id', 'k-root', '--json', ...args], { root: h.root, now: () => 7000 }, { output, error });
+    return { code, result: JSON.parse(output.mock.lastCall?.[0] ?? 'null'), error: error.mock.calls.flat().join(' ') };
+  };
+  const ids = (result: { messages: BusInboxReceipt[] }) => result.messages.map(row => row.envelope.id);
+  const all = await runArgs([]);
+  expect(all.code).toBe(0);
+  expect(ids(all.result)).toEqual(['k-root', 'k-post', 'k-claim', 'k-release', 'k-result', 'k-note']);
+  expect(all.result.total).toBe(6);
+  // A repo: query matches declared repo: keys and every path: key in
+  // that repo — the work.post's repo:/path: entries keep it and k-claim's
+  // path: claim sits inside the same repo; queue: keys never cross kinds.
+  expect(ids((await runArgs(['--key', 'repo:ashlrai/phantom'])).result))
+    .toEqual(['k-post', 'k-claim']);
+  // path: queries match path: keys in the same repo whose globs
+  // intersect, and a declared repo: key covers every path in its repo —
+  // so k-post stays through its repo: claimKey even when the glob misses,
+  // while k-claim's 'src/cli/fleet-bus-thread.ts' only matches a glob
+  // that reaches it.
+  expect(ids((await runArgs(['--key', 'path:ashlrai/phantom:src/core/fleet/**'])).result))
+    .toEqual(['k-post']);
+  expect(ids((await runArgs(['--key', 'path:ashlrai/phantom:src/cli/*.ts'])).result))
+    .toEqual(['k-post', 'k-claim']);
+  // queue: matches the queue key on the post, release and result.
+  expect(ids((await runArgs(['--key', 'queue:rq-dvl'])).result)).toEqual(['k-post', 'k-result']);
+  expect(ids((await runArgs(['--key', 'queue:rq-other'])).result)).toEqual(['k-release']);
+  // A key nothing declares keeps an honest empty page — rootFound stays
+  // true and total still reports the whole chain.
+  const none = await runArgs(['--key', 'pr:ashlrai/phantom#7']);
+  expect(none.code).toBe(0);
+  expect(none.result).toMatchObject({ rootFound: true, messages: [], total: 6, complete: true });
+  // --key composes conjunctively with the other member filters.
+  expect(ids((await runArgs(['--key', 'queue:rq-dvl', '--from', 'fake-a'])).result))
+    .toEqual(['k-result']);
+  // A path glob's spaces stay legal — the claim-key grammar is wider
+  // than the printable-label bound every other filter keeps, so a spaced
+  // glob parses and answers an honest no-match rather than a usage error.
+  const spaced = await runArgs(['--key', 'path:other/repo:src/my dir/**']);
+  expect(spaced.code).toBe(0);
+  expect(ids(spaced.result)).toEqual([]);
 }, 60000);
 
 it('frames the reply chain as one bounded untrusted block', async () => {

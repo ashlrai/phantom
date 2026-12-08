@@ -109,6 +109,7 @@ describe('ashlr_agent_bus_thread registration', () => {
         inReplyTo: { type: 'string' },
         bodyKind: { type: 'string' },
         result: { enum: ['reserved', 'admitted', 'complete', 'failed'] },
+        key: { type: 'string' },
         since: { type: 'string' },
         before: { type: 'string' },
         contains: { type: 'string' },
@@ -147,6 +148,11 @@ describe('ashlr_agent_bus_thread argument gates', () => {
       { id: 'm-1', from: 'has space' }, { id: 'm-1', to: '' }, { id: 'm-1', excludeFrom: null },
       { id: 'm-1', job: 'has space' }, { id: 'm-1', thread: 'has space' },
       { id: 'm-1', inReplyTo: 'has space' }, { id: 'm-1', bodyKind: 'has space' },
+      // `key` takes the v2 claim-key grammar parseClaimKey owns — wider
+      // than the printable-label bound, so a `path:` glob's spaces stay
+      // legal while a key outside repo:/path:/queue:/pr: is refused.
+      { id: 'm-1', key: 'bogus' }, { id: 'm-1', key: '' }, { id: 'm-1', key: 5 },
+      { id: 'm-1', key: null }, { id: 'm-1', key: 'repo:' }, { id: 'm-1', key: 'path:only-one-part' },
       // `with` pairs the addressed agent into the exchange — with no `to`
       // there is no anchor, the same refusal validBusThreadFilters applies.
       { id: 'm-1', with: 'agent:c' }, { id: 'm-1', with: null },
@@ -246,15 +252,21 @@ describe('ashlr_agent_bus_thread read', () => {
       'agent:nova', 'group:ops:deploys', () => 3_000);
     post('m-job', { inReplyTo: 'm-root', kind: 'work.status', jobId: 'job-7' },
       'agent:nova', 'agent:worker-a', () => 3_500);
-    post('m-result', { inReplyTo: 'm-root', kind: 'work.result', jobId: 'job-8', outcome: 'complete' },
+    post('m-result', { inReplyTo: 'm-root', kind: 'work.result', jobId: 'job-8', outcome: 'complete',
+      claimKey: 'queue:rq-dvl' },
       'agent:nova', 'agent:worker-a', () => 3_800);
     post('m-priority', { inReplyTo: 'm-root', text: 'urgent' },
       'agent:nova', 'agent:worker-a', () => 5_000);
+    // A work.post declares claimKeys; the work.result above declares its
+    // own claimKey — the two shapes busBodyClaimKeys reads.
+    post('m-post', { inReplyTo: 'm-root', kind: 'work.post', text: 'scoped work',
+      claimKeys: ['repo:ashlrai/phantom', 'path:ashlrai/phantom:src/core/**', 'queue:rq-dvl'] },
+      'agent:nova', 'agent:worker-a', () => 3_200);
 
     const byTo = payload(await callNativeTool(NAME, { id: 'm-root', to: 'worker-a' }));
     // `to` keeps members ADDRESSED to the ref — every agent:worker-a post;
     // the group:-addressed room post never matches an agent ref.
-    expect(ids(byTo).sort()).toEqual(['m-job', 'm-priority', 'm-reply', 'm-result', 'm-root'].sort());
+    expect(ids(byTo).sort()).toEqual(['m-job', 'm-post', 'm-priority', 'm-reply', 'm-result', 'm-root'].sort());
 
     const byWith = payload(await callNativeTool(NAME, { id: 'm-root', to: 'worker-a', with: 'worker-b' }));
     // The pairwise exchange replaces the addressed-to narrowing: only the
@@ -278,7 +290,7 @@ describe('ashlr_agent_bus_thread read', () => {
     expect(ids(byThread)).toEqual(['m-root']);
 
     const byInReplyTo = payload(await callNativeTool(NAME, { id: 'm-root', inReplyTo: 'm-root' }));
-    expect(ids(byInReplyTo)).toEqual(['m-reply', 'm-room', 'm-job', 'm-result', 'm-priority']);
+    expect(ids(byInReplyTo)).toEqual(['m-reply', 'm-room', 'm-job', 'm-result', 'm-priority', 'm-post']);
 
     const byJob = payload(await callNativeTool(NAME, { id: 'm-root', job: 'job-7' }));
     expect(ids(byJob)).toEqual(['m-job']);
@@ -297,10 +309,36 @@ describe('ashlr_agent_bus_thread read', () => {
     expect(ids(bySince)).toEqual(['m-priority']);
 
     const byBefore = payload(await callNativeTool(NAME, { id: 'm-root', before: '4000' }));
-    expect(ids(byBefore)).toEqual(['m-root', 'm-reply', 'm-room', 'm-job', 'm-result']);
+    expect(ids(byBefore)).toEqual(['m-root', 'm-reply', 'm-room', 'm-job', 'm-result', 'm-post']);
 
     const byContains = payload(await callNativeTool(NAME, { id: 'm-root', contains: 'urgent' }));
     expect(ids(byContains)).toEqual(['m-priority']);
+
+    // `key` is the claim-key overlap filter every bus read shares:
+    // busBodyClaimKeyMatch/claimKeysOverlap decides each member — a
+    // work.post body's claimKeys entry or a work.claim/work.release/
+    // work.result body's own claimKey overlapping the validated v2 key.
+    const byRepo = payload(await callNativeTool(NAME, { id: 'm-root', key: 'repo:ashlrai/phantom' }));
+    // A repo: query matches declared repo: and path: keys in that repo —
+    // the work.post's repo:/path: entries keep it; the work.result's
+    // queue: key never crosses kinds.
+    expect(ids(byRepo)).toEqual(['m-post']);
+
+    const byPath = payload(await callNativeTool(NAME, { id: 'm-root',
+      key: 'path:ashlrai/phantom:src/core/agents/*.ts' }));
+    // path: queries match path: keys in the same repo whose globs
+    // intersect — 'src/core/**' covers 'src/core/agents/*.ts'.
+    expect(ids(byPath)).toEqual(['m-post']);
+
+    const byQueue = payload(await callNativeTool(NAME, { id: 'm-root', key: 'queue:rq-dvl' }));
+    expect(ids(byQueue).sort()).toEqual(['m-post', 'm-result']);
+
+    // A key nothing declares keeps an honest empty page — rootFound
+    // stays true and total still reports the whole chain.
+    const byKeyMiss = payload(await callNativeTool(NAME, { id: 'm-root', key: 'pr:ashlrai/phantom#7' }));
+    expect(byKeyMiss['rootFound']).toBe(true);
+    expect(byKeyMiss['total']).toBe(7);
+    expect(ids(byKeyMiss)).toEqual([]);
   });
 
   it('reports skipped for a damaged retained row without failing the chain', async () => {
@@ -343,6 +381,12 @@ describe('agent bus thread module parser and reader', () => {
     expect(parseAgentBusThreadArgs({ id: 'm-1', limit: 5 })).toEqual({ id: 'm-1', limit: 5 });
     expect(parseAgentBusThreadArgs({ id: 'm-1', from: 'agent:a', limit: 5 }))
       .toEqual({ id: 'm-1', filters: { from: 'agent:a' }, limit: 5 });
+    // `key` parses on the v2 claim-key grammar, wider than the label
+    // bound — a path glob's spaces stay legal.
+    expect(parseAgentBusThreadArgs({ id: 'm-1', key: 'repo:ashlrai/phantom' }))
+      .toEqual({ id: 'm-1', filters: { key: 'repo:ashlrai/phantom' } });
+    expect(parseAgentBusThreadArgs({ id: 'm-1', key: 'path:ashlrai/phantom:src/my dir/**' }))
+      .toEqual({ id: 'm-1', filters: { key: 'path:ashlrai/phantom:src/my dir/**' } });
   });
 
   it('rejects a missing or malformed id and every caller-root key', () => {
@@ -350,7 +394,9 @@ describe('agent bus thread module parser and reader', () => {
       { id: 'x'.repeat(129) }, { id: null }, { id: true }, { id: 'line\nbreak' },
       { id: 'm-1', extra: 1 }, { id: 'm-1', root: '/tmp/fake' }, { id: 'm-1', path: '/tmp/x' },
       { id: 'm-1', cwd: '/tmp' }, { id: 'm-1', runsDir: '/tmp' }, { id: 'm-1', home: '/tmp' },
-      { id: 'm-1', after: 0 }]) {
+      { id: 'm-1', after: 0 },
+      { id: 'm-1', key: 'bogus' }, { id: 'm-1', key: 'repo:' }, { id: 'm-1', key: 5 },
+      { id: 'm-1', key: null }, { id: 'm-1', key: '' }]) {
       expect(parseAgentBusThreadArgs(bad), JSON.stringify(bad)).toBeNull();
     }
   });

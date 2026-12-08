@@ -106,13 +106,18 @@ describe('fleet_bus_thread argument parsing', () => {
   it('accepts the shared bus-read filters and resolves since/before/contains', () => {
     expect(parseFleetBusThreadArgs({ id: 'm-1', from: 'agent:a', to: 'agent:b',
       excludeFrom: 'agent:c', with: 'agent:d', channel: 'ops', topic: 'general', job: 'RQ-1', priority: 'P1',
-      thread: 'rq-1', inReplyTo: 'm-0', bodyKind: 'note', result: 'failed',
+      thread: 'rq-1', inReplyTo: 'm-0', bodyKind: 'note', result: 'failed', key: 'repo:ashlrai/phantom',
       since: '1700000000000', before: '2h', contains: '  Hello   World ' }))
       .toEqual({ id: 'm-1', filters: {
         from: 'agent:a', to: 'agent:b', excludeFrom: 'agent:c', with: 'agent:d', channel: 'ops', topic: 'general',
         job: 'RQ-1', priority: 'P1', thread: 'rq-1', inReplyTo: 'm-0', bodyKind: 'note',
-        result: 'failed', since: 1_700_000_000_000, before: expect.any(Number), contains: 'hello world',
+        result: 'failed', key: 'repo:ashlrai/phantom',
+        since: 1_700_000_000_000, before: expect.any(Number), contains: 'hello world',
       } });
+    // `key` parses on the v2 claim-key grammar — a path glob's spaces
+    // stay legal where the printable-label bound would refuse them.
+    expect(parseFleetBusThreadArgs({ id: 'm-1', key: 'path:ashlrai/phantom:src/my dir/**' }))
+      .toEqual({ id: 'm-1', filters: { key: 'path:ashlrai/phantom:src/my dir/**' } });
   });
 
   it('rejects malformed filter values before any read', () => {
@@ -126,6 +131,9 @@ describe('fleet_bus_thread argument parsing', () => {
       { id: 'm-1', from: 'has space' }, { id: 'm-1', to: '' }, { id: 'm-1', excludeFrom: null },
       { id: 'm-1', job: 'has space' }, { id: 'm-1', thread: 'has space' },
       { id: 'm-1', inReplyTo: 'has space' }, { id: 'm-1', bodyKind: 'has space' },
+      // `key` takes the v2 claim-key grammar parseClaimKey owns.
+      { id: 'm-1', key: 'bogus' }, { id: 'm-1', key: 'repo:' }, { id: 'm-1', key: 'path:only-one-part' },
+      { id: 'm-1', key: 5 }, { id: 'm-1', key: null },
       // `with` pairs the addressed agent into the exchange — with no `to`
       // there is no anchor, the same refusal validBusThreadFilters applies.
       { id: 'm-1', with: 'agent:c' }, { id: 'm-1', with: null },
@@ -209,7 +217,7 @@ describe('fleet_bus_thread MCP tool', () => {
     expect(tool?.inputSchema.properties?.['id'])
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
     for (const key of ['to', 'from', 'excludeFrom', 'with', 'channel', 'topic', 'job', 'priority', 'thread',
-      'inReplyTo', 'bodyKind', 'result', 'since', 'before', 'contains', 'limit']) {
+      'inReplyTo', 'bodyKind', 'result', 'key', 'since', 'before', 'contains', 'limit']) {
       expect(tool?.inputSchema.properties?.[key], key).toBeDefined();
     }
     expect(tool?.inputSchema.properties?.['priority']).toMatchObject({ enum: ['P0', 'P1', 'P2', 'P3'] });
@@ -278,6 +286,7 @@ describe('fleet_bus_thread MCP tool', () => {
     [{ id: 'm-1', since: 'whenever' }], [{ id: 'm-1', contains: '' }], [{ id: 'm-1', from: 'has space' }],
     [{ id: 'm-1', topic: 'Bad Name' }], [{ id: 'm-1', topic: 'fleet.*' }],
     [{ id: 'm-1', kind: 'note' }], [{ id: 'm-1', id2: 'x' }],
+    [{ id: 'm-1', key: 'bogus' }], [{ id: 'm-1', key: 'repo:' }], [{ id: 'm-1', key: 5 }],
   ])('rejects invalid filter arguments before invoking the reader: %j', async args => {
     const busThread = vi.fn();
     const client = await connect({ status: async () => ({}), loop: async () => ({}), busThread });

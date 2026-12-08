@@ -32,8 +32,8 @@
  * bus-read set every sibling tool already takes — `to`/`from`/
  * `excludeFrom` resolved through the server-side registry with
  * exact-label fallback, `channel`, `topic`, `job`, `priority`, `thread`,
- * `inReplyTo`, `bodyKind`, `result`, the `[since, before)` receivedAt
- * window and `contains` — and `with` keeps only the two-way exchange the
+ * `inReplyTo`, `bodyKind`, `result`, `key`, the `[since, before)`
+ * receivedAt window and `contains` — and `with` keeps only the two-way exchange the
  * `to` agent and one peer name, one endpoint an agent-identity label and
  * the other the peer's in either direction, replacing the `to`
  * addressed-to narrowing so both legs of the dialogue list — the same
@@ -73,7 +73,7 @@ import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { BUS_THREAD_READ_LIMIT_MAX, readBusThread, type BusThreadFilters, type BusThreadResult } from '../fleet/bus-thread-context.js';
 import { agentChannelNameSchema } from './bus-identity.js';
 import { busReadContains } from './bus-unified.js';
-import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
+import { parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
 
 /** The printable routing-label rule `fleet bus-thread --id` applies to the root envelope id. */
 const BUS_ID = /^[\x21-\x7e]{1,128}$/;
@@ -81,7 +81,7 @@ const BUS_ID = /^[\x21-\x7e]{1,128}$/;
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
 const THREAD_KEYS = new Set(['id', 'to', 'from', 'excludeFrom', 'with', 'channel', 'topic', 'job', 'priority',
-  'thread', 'inReplyTo', 'bodyKind', 'result', 'since', 'before', 'contains', 'limit']);
+  'thread', 'inReplyTo', 'bodyKind', 'result', 'key', 'since', 'before', 'contains', 'limit']);
 const LABEL_KEYS = ['to', 'from', 'excludeFrom', 'with', 'job', 'thread', 'inReplyTo', 'bodyKind'] as const;
 
 export interface AgentBusThreadArgs {
@@ -100,7 +100,9 @@ export interface AgentBusThreadArgs {
  * same printable routing-label rule every bus read shares; every filter
  * takes the same value rule the sibling bus tools enforce — the label
  * keys the printable-label grammar, `channel` and `topic` the strict
- * channel-name schema, `priority`/`result` their enums, `since`/`before` the shared
+ * channel-name schema, `priority`/`result` their enums, `key` the v2
+ * claim-key grammar `parseClaimKey` owns (wider than the label bound — a
+ * `path:` glob may carry spaces), `since`/`before` the shared
  * 15m/2h/1d/epoch-ms/ISO grammar resolved through `parseSince` to a safe
  * non-negative epoch-ms integer and `contains` the bounded
  * `busReadContains` needle; `with` additionally requires `to`, the same
@@ -147,6 +149,16 @@ export function parseAgentBusThreadArgs(args: Record<string, unknown>): AgentBus
   if (outcome !== undefined) {
     if (typeof outcome !== 'string' || !(WORK_RESULT_OUTCOMES as readonly string[]).includes(outcome)) return null;
     filters.result = outcome as WorkResultOutcome;
+    any = true;
+  }
+  // `key` takes the v2 claim-key grammar `parseClaimKey` owns — wider than
+  // the printable-label bound the label keys keep, since a `path:` glob
+  // may carry spaces — so it parses on its own rule like every sibling
+  // bus read's `key`, never through LABEL_KEYS.
+  const key = args.key;
+  if (key !== undefined) {
+    if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
+    filters.key = key;
     any = true;
   }
   for (const key of ['since', 'before'] as const) {
