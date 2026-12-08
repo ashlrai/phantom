@@ -147,7 +147,14 @@ import {
 // `experiment_arms` tallies the recorded (ab, arm) experiment cells —
 // so a cohort's merge rate pooling one executor, one repo, batched
 // work or an experiment's mixed arms reads the recorded mix beside
-// it. Advisory context only — none of it feeds the weight. Each
+// it. `passk_known`/`passk_mean` carry the eval lane-scores
+// projection's standing passPowK the outcome fold already joined as
+// `o.passk` — the (lane, model) pair's pass^k score, recorded only
+// when both halves resolved and the projection was healthy — so a
+// cohort's merge rate resting on pairs the offline suite scored high
+// reads the eval context beside it (inputs.evidence.eval reports the
+// projection's own health). Advisory context only — none of it feeds
+// the weight. Each
 // cohort also tallies the recorded execution provenance the outcome
 // fold already joined — the same per-group figures
 // router.weight-proposals carries: `node_outcomes_known`/
@@ -987,6 +994,31 @@ export interface RouterTuneCohort {
     diff_lines_mean: number | null;
   } | null;
   /**
+   * Member outcomes carrying the eval lane-scores projection's
+   * standing pass^k score — `o.passk`, the (lane, model) pair's
+   * `passPowK` from the latest published `eval.lane-scores.v1`
+   * projection the outcome fold joined through `laneScoreLookup`.
+   * The score joins only when the member recorded both a lane and a
+   * model, the projection read healthy, the pair was not ambiguous
+   * and the row's own pass^k was a finite number — a missing or
+   * degraded projection, an unlisted or ambiguous pair and a null
+   * row score all leave `passk` null, so `passk_known` reads the
+   * coverage the eval evidence actually reached and
+   * `inputs.evidence.eval` reports the projection's own health.
+   * `passk_mean` is the mean recorded score over `passk_known`,
+   * null when none recorded — never a zeroed score. The same
+   * per-group figures router.weight-proposals carries as
+   * `passk_known`/`passk_mean`, folded here over every member
+   * outcome (resolved or not, the cohort's attempts): the score is
+   * a standing pair snapshot applied to the whole retained window,
+   * not a per-attempt measurement, so a cohort's merge rate built on
+   * pairs the offline suite scored high reads the eval context
+   * beside it — advisory context that never feeds the weight.
+   */
+  passk_known: number;
+  /** Mean recorded passk over passk_known; null when none recorded. */
+  passk_mean: number | null;
+  /**
    * Member outcomes carrying a recorded `repo` — the bounded repo
    * label the outcome fold joined (a bare fleet name or `owner/repo`
    * pair, newest recognized value wins). `repos` tallies the recorded
@@ -1690,6 +1722,8 @@ interface CohortAcc {
   diffFilesSum: number;
   diffLinesKnown: number;
   diffLinesSum: number;
+  passkKnown: number;
+  passkSum: number;
   reposKnown: number;
   repoLabels: Map<string, number>;
   nodeOutcomes: number;
@@ -1786,6 +1820,7 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     acusKnown: 0, acusSum: 0, poolPctKnown: 0, poolPctSum: 0,
     modeledCostKnown: 0, modeledCostSum: 0, usageMissingKnown: 0,
     diffFilesKnown: 0, diffFilesSum: 0, diffLinesKnown: 0, diffLinesSum: 0,
+    passkKnown: 0, passkSum: 0,
     reposKnown: 0, repoLabels: new Map(),
     nodeOutcomes: 0, nodeVerdicts: new Map(),
     sessionPoolOutcomes: 0, sessionPoolVerdicts: new Map(),
@@ -2162,6 +2197,18 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
   if (o.usage_missing !== null) c.usageMissingKnown++;
   if (o.diff_files !== null) { c.diffFilesKnown++; c.diffFilesSum += o.diff_files; }
   if (o.diff_lines !== null) { c.diffLinesKnown++; c.diffLinesSum += o.diff_lines; }
+  // Eval-score evidence: the (lane, model) pair's standing pass^k the
+  // outcome fold joined from the latest eval.lane-scores.v1 projection
+  // — the same per-group figures router.weight-proposals tallies as
+  // passk_known/passk_mean, folded here per (work_class, lane) cohort
+  // over every member outcome. The score is a snapshot of the pair's
+  // current eval standing applied to the whole retained window, not a
+  // per-attempt measurement, and the fold only sets it when lane and
+  // model both resolved under a healthy projection — so the coverage
+  // count reads exactly the members the eval evidence reached, with
+  // inputs.evidence.eval reporting the projection's own health.
+  // Advisory only — none of it feeds the weight.
+  if (o.passk !== null) { c.passkKnown++; c.passkSum += o.passk; }
   // Composition evidence: the recorded identity and executor mix behind
   // the cohort's outcomes — the same per-group tallies
   // router.weight-proposals carries, folded here over every member
@@ -2555,6 +2602,8 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
         diff_lines_known: c.diffLinesKnown,
         diff_lines_mean: c.diffLinesKnown === 0 ? null : r6(c.diffLinesSum / c.diffLinesKnown),
       },
+      passk_known: c.passkKnown,
+      passk_mean: c.passkKnown === 0 ? null : r6(c.passkSum / c.passkKnown),
       repos_known: c.reposKnown,
       repos: c.reposKnown === 0 ? null : topJobs(c.repoLabels, 'repo'),
       node_outcomes_known: c.nodeOutcomes,

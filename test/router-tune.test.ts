@@ -1816,6 +1816,83 @@ describe('tuneRouterWeights', () => {
     expect(report.cohorts.every((c) => c.status === 'proposed')).toBe(true);
   });
 
+  it('tallies the eval lane-scores pass^k standing scores per cohort without feeding the weight', async () => {
+    // The outcome fold joins o.passk from the ASHLR-home eval/passk/
+    // lane-scores.json projection (eval.lane-scores.v1) through
+    // laneScoreLookup: only members recording both lane and model under
+    // a healthy projection with an unambiguous (lane, model) pair carry
+    // a score — tuneRouterWeights resolves that root through
+    // ashlrHome(), so the test points ASHLR_HOME at a scratch install
+    // carrying the projection.
+    const jobs = [
+      // lane-a: three scored members (one still pending) plus one
+      // model-less member — passk_known 3, mean (0.8+0.4+0.8)/3.
+      job('p1', 'lane-a', true, { model: 'm1' }),
+      job('p2', 'lane-a', true, { model: 'm2' }),
+      job('p3', 'lane-a', null, { model: 'm1' }),
+      job('p4', 'lane-a', true),
+      // lane-b: the recorded model is not in the projection — no score.
+      job('p5', 'lane-b', true, { model: 'm-unlisted' }),
+      // lane-c: the pair exists for another lane only.
+      job('p6', 'lane-c', true, { model: 'm1' }),
+      // lane-d: the (lane, model) pair is duplicated in the projection —
+      // ambiguous, resolves null like an unlisted pair.
+      job('p7', 'lane-d', true, { model: 'm1' }),
+    ].join('\n');
+    const root = runsDir(jobs);
+    const ashlar = join(root, 'ashlr');
+    mkdirSync(join(ashlar, 'eval', 'passk'), { recursive: true });
+    const row = (lane: string, model: string, passPowK: number | null) => ({
+      lane, model, tasks: 4, trials: 12, passes: 8, pass1: 0.5,
+      ci95: null, passAtK: null, passPowK,
+    });
+    writeFileSync(join(ashlar, 'eval', 'passk', 'lane-scores.json'), JSON.stringify({
+      schema: 'eval.lane-scores.v1', generatedAt: '2026-11-17T00:00:00Z',
+      reportId: 'passk-test', k: 3, trials: 24,
+      lanes: [
+        row('lane-a', 'm1', 0.8),
+        row('lane-a', 'm2', 0.4),
+        row('lane-b', 'm9', 0.2),
+        // The duplicated lane-d/m1 pair makes that key ambiguous.
+        row('lane-d', 'm1', 0.9),
+        row('lane-d', 'm1', 0.1),
+      ],
+    }));
+    vi.stubEnv('ASHLR_HOME', ashlar);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, now: NOW });
+    expect(report.inputs.evidence.eval).toBe('healthy');
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 4, resolved: 3, merged: 3, pending: 1,
+      // The pending member's standing pair score counts too — the fold
+      // is over every member outcome, resolved or not.
+      passk_known: 3, passk_mean: 0.666667,               // (0.8+0.4+0.8)/3
+    });
+    // An unlisted pair and a pair recorded for another lane join nothing.
+    expect(byLane['lane-b']).toMatchObject({ passk_known: 0, passk_mean: null });
+    expect(byLane['lane-c']).toMatchObject({ passk_known: 0, passk_mean: null });
+    // An ambiguous (duplicated) pair resolves null, never a guessed score.
+    expect(byLane['lane-d']).toMatchObject({ passk_known: 0, passk_mean: null });
+    // Advisory only: every cohort merged at the pool rate, weights stay 1.
+    expect(report.cohorts.every((c) => c.weight === 1 && c.status === 'proposed')).toBe(true);
+  });
+
+  it('reports passk coverage as honest zero/unknown when the lane-scores projection is absent', async () => {
+    // Under the isolated ASHLR_HOME no eval/passk/lane-scores.json
+    // exists, so eval_state reads 'missing' and every passk stays null —
+    // the cohort's coverage count is a real zero and the mean unknown,
+    // never a fabricated score.
+    const jobs = [
+      job('m1', 'lane-a', true, { model: 'm1' }),
+      job('m2', 'lane-a', true, { model: 'm1' }),
+    ].join('\n');
+    const root = runsDir(jobs);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, now: NOW });
+    expect(report.inputs.evidence.eval).toBe('missing');
+    const cohort = report.cohorts.find((c) => c.lane === 'lane-a');
+    expect(cohort).toMatchObject({ passk_known: 0, passk_mean: null });
+  });
+
   it('reports an all-zero non_held block with null tallies when every outcome held', async () => {
     const root = runsDir(cohortJobs('a', 'lane-a', 6, 6).join('\n'));
     const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW });
