@@ -965,7 +965,15 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
     case 'status': {
       const owners = flags.has('--owner') ? needIdList(flags, '--owner') : defaultOwnerScopes(nodes, verb);
       const view = nodes.view(owners);
-      return { ...view, routes: routesWithJoinWatch(view.routes, opts.rejoinWatch === true) };
+      const watch = opts.rejoinWatch === true;
+      return { ...view,
+        // jobs[].route.fix inlines the same unrouted fix routes[] reports, so
+        // the standalone keep-alive rewrite must reach it too — the contract
+        // pins the two spellings identical, and a pasted per-job join without
+        // --watch names a session that dies 30 s after its last beat.
+        jobs: watch ? view.jobs.map(j => j.route === undefined || j.route.fix === undefined ? j
+          : { ...j, route: { ...j.route, fix: routeFixWithJoinWatch(j.route.fix) } }) : view.jobs,
+        routes: routesWithJoinWatch(view.routes, watch) };
     }
     default: {
       const s = session();
