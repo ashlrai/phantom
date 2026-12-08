@@ -6,11 +6,12 @@ import { sanitizePublicJson } from '../core/util/public-json.js';
 export const LEARN_PROPOSE_USAGE = `Usage: phm learn propose [--json] [--apply]
 Reads the last 7 days of fleet outcomes (metrics/jobs.jsonl, the dispatch event log, the merge pipeline's
 red-master journal, the cross-review ledger's reject verdicts, the merge-events ledger's recorded check
-failures) and lane health,
+failures, the empty-tags ledger's recorded WHY tags) and lane health,
 clusters failures by engine, tier and reason, and proposes at most 3 bounded harness config patches
 (prompt overlay, effort, sampling, routing weights). Merges the red-master journal records as breakage
-culprits count as failed; unmerged closes whose PR drew a recorded review reject theme 'review', and
-unmerged closes whose PR recorded a merge-queue check failure theme 'checks'.
+culprits count as failed; unmerged closes whose PR drew a recorded review reject theme 'review',
+unmerged closes whose PR recorded a merge-queue check failure theme 'checks', and generic 'empty'
+failures whose recorded tag is pool_cap theme 'capacity'.
 Dry run by default: nothing is written.
 --apply queues each patch as a held-out paired A/B experiment. It never adopts a harness and never spends.`;
 

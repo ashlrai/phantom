@@ -401,6 +401,21 @@ authority surface (`src/core/learn/propose.ts`).
    the fold keeps no per-failure timestamp, so the job's own stamp
    stays, merged jobs are untouched, and a contested or foreign claim
    never resolves.
+   The empty-tags ledger (`metrics/empty-tags.jsonl`, the same
+   `foldEmptyTags` collapse the outcome fold's `empty_tag` join reads —
+   the `job.empty-tag.v1` rows the daemon's empty-tag-sync job and
+   `phm jobs empty --record` append) contributes the WHY a bare EMPTY
+   verdict cannot name: a failed job whose theme is still the generic
+   `empty` bucket and whose recorded tag is `pool_cap` — the
+   classifier's usage-out/lane-held verdict, a model limit or quota
+   wall — reads theme `capacity`, the failure mode the `lambdaPressure`
+   routing patch exists for. The tag describes the empty episode,
+   never the standing verdict, so it joins only that generic bucket: a
+   specific recorded cause always wins, merged jobs are untouched (a
+   stale tag on a retried-into-merge job is episode evidence), and the
+   tags that name no theme-vocabulary cause — `blocked`,
+   `already_done`, `no_change_needed` and the classifier's own
+   `unknown` — leave the `empty` theme standing.
 2. **Cluster.** Failed jobs group by engine, tier and reason theme (`timeout`,
    `empty`, `capacity`, `checks`, `format`, `review`, `other`). A cluster needs at least
    3 failures; its score is failures weighted by the lane's error rate (an

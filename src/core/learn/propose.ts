@@ -7,8 +7,8 @@
  * dispatch event log's reap-timeout kill verdicts, the stray-stop
  * reaper's termination journals, the merge pipeline's red-master
  * journal of recorded culprit merges, the cross-review ledger's
- * recorded reject verdicts, and the merge-events ledger's recorded
- * check failures) plus
+ * recorded reject verdicts, the merge-events ledger's recorded
+ * check failures, and the empty-tags ledger's recorded WHY tags) plus
  * `phm lanes health`, clusters the failures by
  * engine / tier / reason theme, and turns the worst clusters into at most
  * MAX_HYPOTHESES bounded HarnessConfigV1 patch hypotheses (prompt overlay,
@@ -36,7 +36,7 @@ import { isNodePoolLedgerRow } from '../fleet/jobs-ledger-dialect.js';
 import { STRAY_ID_PATTERN } from '../fleet/stray-slots.js';
 import { redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from '../improve/merge-bisect-backlog.js';
 import { firstLedgerString, isPlainRecord, LEDGER_EVENT_KEYS, LEDGER_JOB_KEYS, LEDGER_LANE_KEYS, LEDGER_URL_KEYS, parseLedgerTs } from '../metrics/loop.js';
-import { foldCrossReviews, foldMergeEvents, ROUTER_CROSS_REVIEW_LEDGER_RELATIVE, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE } from '../router/outcomes.js';
+import { foldCrossReviews, foldEmptyTags, foldMergeEvents, ROUTER_CROSS_REVIEW_LEDGER_RELATIVE, ROUTER_EMPTY_TAGS_LEDGER_RELATIVE, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE } from '../router/outcomes.js';
 import { LOCAL_EVAL_EXERCISABLE, startExperiment, unexercisableReason } from './experiments.js';
 import {
   activeHarnessConfig,
@@ -345,6 +345,28 @@ const LAUNCH_GAVE_UP_THEMES: Readonly<Record<string, FailureTheme>> = {
 function launchGaveUpTheme(reason: string): FailureTheme {
   return LAUNCH_GAVE_UP_THEMES[reason] ?? failureTheme(reason);
 }
+
+/**
+ * The empty-tags ledger's recorded WHY tag → cluster theme, for the
+ * tags that name a cause the theme vocabulary can act on
+ * (metrics/empty-tags.jsonl `job.empty-tag.v1` rows — the daemon's
+ * empty-tag-sync job and `phm jobs empty --record` classify each
+ * job's log tail into the closed five-tag vocabulary of
+ * src/core/fleet/empty-tags.ts). `pool_cap` — the classifier's
+ * usage-out/lane-held verdict: a model limit, quota wall or held
+ * window — is capacity evidence the `lambdaPressure` routing patch
+ * exists for, so it re-themes a generic 'empty' failure to
+ * 'capacity'. `blocked` (a missing file, tool, permission, repo rule,
+ * sign-in or dependency), `already_done` and `no_change_needed` name
+ * causes no patch target covers — the 'empty' overlay already tells
+ * an already-done run to prove it with file and line — and `unknown`
+ * is the classifier's own could-not-classify bucket, so none of them
+ * join: the recorded theme stands, matching the launch give_up map's
+ * fallback rule.
+ */
+const EMPTY_TAG_THEMES: Readonly<Record<string, FailureTheme>> = {
+  pool_cap: 'capacity',
+};
 
 /**
  * The publish receipt's recorded verdict class. reap-one.sh's RESULT-line
@@ -664,12 +686,33 @@ export function terminationOutcomeRows(
  * because the review join runs first, merged jobs are untouched, and a
  * contested or foreign claim never resolves. Absent, empty or
  * unmatched keys change nothing.
+ *
+ * `emptyTags` is the standing per-job map (`job id` -> recorded tag)
+ * `foldEmptyTags` resolves over <runs>/metrics/empty-tags.jsonl — the
+ * `job.empty-tag.v1` rows the daemon's empty-tag-sync job and
+ * `phm jobs empty --record` append, each the fleet's post-hoc
+ * diagnosis of an empty finish classified from the job's log tail.
+ * The tag is first-write-wins per job and describes the empty
+ * episode, never the standing verdict — a job tagged `pool_cap` that
+ * later retried into a merge still carries it — so the join touches
+ * only a failed job whose recorded theme is still the generic
+ * 'empty' bucket: the fold knows the run produced no publishable diff
+ * but not why, and `pool_cap` — the classifier's usage-out/lane-held
+ * verdict, a model limit or quota wall — names the capacity cause the
+ * lambdaPressure routing patch exists for, re-theming the failure to
+ * 'capacity'. Every other recorded theme — a specific cause, an
+ * 'other' close the standing-verdict joins may still claim, and every
+ * merged job — keeps its verdict, and the tags that name no
+ * theme-vocabulary cause (`blocked`, `already_done`,
+ * `no_change_needed`, `unknown`) never join. Absent, empty or
+ * unmatched tags change nothing.
  */
 export function foldOutcomes(
   texts: readonly (string | null)[], now: number, windowMs: number,
   breakagePrKeys?: ReadonlySet<string> | null,
   reviewRejects?: ReadonlyMap<string, number> | null,
   mergeCheckKeys?: ReadonlySet<string> | null,
+  emptyTags?: ReadonlyMap<string, string> | null,
 ): Map<string, JobFact> {
   const jobs = new Map<string, JobFact>();
   const reverts = new Map<string, { at: number; theme: FailureTheme }>();
@@ -679,6 +722,7 @@ export function foldOutcomes(
   const breakKeys = breakagePrKeys != null && breakagePrKeys.size > 0 ? breakagePrKeys : null;
   const rejectKeys = reviewRejects != null && reviewRejects.size > 0 ? reviewRejects : null;
   const checkKeys = mergeCheckKeys != null && mergeCheckKeys.size > 0 ? mergeCheckKeys : null;
+  const tagMap = emptyTags != null && emptyTags.size > 0 ? emptyTags : null;
   const needsClaims = breakKeys !== null || rejectKeys !== null || checkKeys !== null;
   const claims = needsClaims ? new Map<string, Set<string>>() : null;
   const verdictPrKeys = needsClaims ? new Map<string, string | null>() : null;
@@ -859,6 +903,26 @@ export function foldOutcomes(
       const claimants = claims?.get(prKey);
       if (claimants?.size !== 1 || !claimants.has(id)) continue;
       if (checkKeys.has(prKey)) job.theme = 'checks';
+    }
+  }
+  // The empty-tags ledger is the fleet's recorded WHY for jobs that
+  // ended empty — but the tag describes the empty episode, never the
+  // standing verdict, so it joins only a failed job whose theme is
+  // still the generic 'empty' bucket: the fold knows the run produced
+  // no publishable diff but not why. A recorded `pool_cap` tag — the
+  // classifier's usage-out/lane-held verdict, a model limit or quota
+  // wall — names the capacity cause the lambdaPressure routing patch
+  // exists for and re-themes the failure; every other tag leaves the
+  // recorded theme standing (EMPTY_TAG_THEMES' fallback rule), a
+  // specific recorded cause always wins, and merged jobs are
+  // untouched — a stale tag on a retried-into-merge job is episode
+  // evidence, never a verdict.
+  if (tagMap !== null) {
+    for (const [id, job] of jobs) {
+      if (!job.failed || job.theme !== 'empty') continue;
+      const tag = tagMap.get(id);
+      const theme = tag === undefined ? undefined : EMPTY_TAG_THEMES[tag];
+      if (theme !== undefined) job.theme = theme;
     }
   }
   // A publish-gate refusal is the job's terminal record when no merge or
@@ -1043,6 +1107,13 @@ export interface ProposeOptions {
    * unmerged-close failures.
    */
   mergeEventsText?: string | null;
+  /**
+   * Runs metrics/empty-tags.jsonl text override (tests); absent = read
+   * the ledger under <runsDir>/metrics/. The recorded job.empty-tag.v1
+   * WHY tags join the fold as capacity-theme evidence on generic
+   * 'empty' failures.
+   */
+  emptyTagsText?: string | null;
   /** Base config override (tests); absent = the active harness. */
   base?: HarnessConfigV1;
 }
@@ -1116,7 +1187,7 @@ function mergeQueueCheckKeys(text: string): Set<string> {
 export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<ProposeReport> {
   const now = opts.now ?? new Date();
   const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
-  const [jobsText, eventsText, stopsText, ghostsText, redMasterText, crossReviewText, mergeEventsText] = await Promise.all([
+  const [jobsText, eventsText, stopsText, ghostsText, redMasterText, crossReviewText, mergeEventsText, emptyTagsText] = await Promise.all([
     opts.jobsText !== undefined ? opts.jobsText : readTail(join(runsDir, 'metrics', 'jobs.jsonl')),
     // The job-verdict stream is the runs-ROOT log dispatchd/restock ev() appends to —
     // never queue/dispatch-events.log, the planner's separate stream.
@@ -1134,6 +1205,9 @@ export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<
     // The merge queue's sampled check ledger — the recorded check
     // failures a closed-unmerged PR's 'other' theme cannot name itself.
     opts.mergeEventsText !== undefined ? opts.mergeEventsText : readTail(join(runsDir, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE)),
+    // The empty-job WHY ledger — the recorded tags a generic 'empty'
+    // failure's own rows cannot name (a quota wall reads 'empty').
+    opts.emptyTagsText !== undefined ? opts.emptyTagsText : readTail(join(runsDir, ROUTER_EMPTY_TAGS_LEDGER_RELATIVE)),
   ]);
   const windowMs = PROPOSE_WINDOW_DAYS * DAY_MS;
   const jobs = foldOutcomes(
@@ -1143,6 +1217,7 @@ export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<
     redMasterText === null ? null : redMasterBreakageKeys(redMasterText),
     crossReviewText === null ? null : reviewRejectMap(crossReviewText),
     mergeEventsText === null ? null : mergeQueueCheckKeys(mergeEventsText),
+    emptyTagsText === null ? null : foldEmptyTags(emptyTagsText, now.getTime()),
   );
   const health = opts.laneHealth ?? null;
   const clusters = clusterFailures(jobs, health);

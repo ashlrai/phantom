@@ -5,8 +5,9 @@
  * `phm learn propose` folds the last 7 days of fleet outcomes
  * (metrics/jobs.jsonl plus the dispatch event log, the reaper's
  * termination journals, the merge pipeline's red-master journal, the
- * cross-review ledger's reject verdicts and the merge-events ledger's
- * recorded check failures)
+ * cross-review ledger's reject verdicts, the merge-events ledger's
+ * recorded check failures and the empty-tags ledger's recorded WHY
+ * tags)
  * into failure clusters
  * and synthesizes bounded HarnessConfigV1 patch hypotheses — but only
  * when a human runs the CLI or the disabled weekly automation fires, so
