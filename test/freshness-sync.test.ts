@@ -53,15 +53,27 @@ function runCli(check: boolean, root: string): { status: number; stdout: string 
 describe('freshness managed blocks', () => {
   it.each([
     ['version-badge', 'source-3.0.0-blue'],
-    ['install-snippet', 'npm install -g @ashlr/phantom@2.9.0'],
+    ['install-snippet', 'npm install -g @ashlr/phantom@latest\nphm --version'],
     ['version-table', '| Latest dated changelog release (2026-10-01) | 2.9.0 |'],
-    ['example-version-pin', 'npx --package=@ashlr/phantom@2.9.0 phm --version'],
+    ['example-version-pin', 'npx --package=@ashlr/phantom@latest phm --version'],
   ])('regenerates %s and preserves surrounding content', (name, expected) => {
     const before = `keep\n<!-- fresh:begin ${name} -->\nstale\n<!-- fresh:end -->\nhistory\n`;
     const after = regenerate(before, facts);
     expect(after).toContain(expected);
     expect(after).toBe(`keep\n<!-- fresh:begin ${name} -->\n${renderBlock(name, facts)}\n<!-- fresh:end -->\nhistory\n`);
     expect(regenerate(after, facts)).toBe(after);
+  });
+
+  it('keeps package source version distinct from copyable @latest install commands so unpublished tarballs are never pinned', () => {
+    const candidateFacts = { version: '4.0.0', released: '4.0.0', date: '2026-12-08' };
+    for (const name of ['install-snippet', 'example-version-pin'] as const) {
+      const rendered = renderBlock(name, candidateFacts);
+      expect(rendered).toContain('`4.0.0`');
+      expect(rendered).not.toContain('@ashlr/phantom@4.0.0');
+      expect(rendered).toContain('@ashlr/phantom@latest');
+    }
+    expect(renderBlock('install-snippet', candidateFacts)).toContain('npm install -g @ashlr/phantom@latest\n');
+    expect(renderBlock('example-version-pin', candidateFacts)).toContain('npx --package=@ashlr/phantom@latest phm --version');
   });
 
   it('rejects unknown, nested, unclosed, unmatched and malformed blocks', () => {

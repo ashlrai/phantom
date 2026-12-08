@@ -23,9 +23,9 @@ Managed Markdown blocks use `<!-- fresh:begin NAME -->` and
 | Name | Generated content |
 | --- | --- |
 | `version-badge` | Source candidate badge |
-| `install-snippet` | Exact released npm install and version check |
+| `install-snippet` | Source/changelog version note plus published npm install and version check |
 | `version-table` | Candidate and latest dated changelog release |
-| `example-version-pin` | Exact released npx example |
+| `example-version-pin` | Source/changelog version note plus published npx version check |
 
 Only marked content in README.md, CHANGELOG.md and Markdown files recursively
 under docs/ and examples/ is regenerated. Symlinks, hidden directories and

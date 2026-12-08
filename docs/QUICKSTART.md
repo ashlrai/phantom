@@ -113,10 +113,10 @@ artifacts; the source candidate is not proof of publication. Package
 installation, desktop installation and fleet activation are separate steps.
 
 <!-- fresh:begin install-snippet -->
-Latest dated changelog release (verify promoted package availability before installing):
+Source tree targets `3.30.134` (latest dated changelog entry: `3.30.134`, 2026-12-08; verify promoted package availability before pinning an exact version):
 
 ```sh
-npm install -g @ashlr/phantom@3.30.134
+npm install -g @ashlr/phantom@latest
 phm --version
 ```
 <!-- fresh:end -->
