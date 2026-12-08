@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  AGENT_BUS_V2_VERSION, BODY_KINDS, PROVIDERS, busBodySchema, busV2ContractSummary, claimKeysOverlap,
+  AGENT_BUS_V2_VERSION, BODY_KINDS, PROVIDERS, busBodyClaimKeys, busBodyClaimKeyMatch, busBodySchema,
+  busV2ContractSummary, claimKeysOverlap,
   claimSchema, findClaimConflict, globMatches, literalPrefix, mayMutateClaim, parseClaimKey,
   participantSchema, workJobSchema, type Claim,
 } from '../src/core/agents/bus-v2-schema.js';
@@ -111,6 +112,38 @@ describe('claim keys and overlap', () => {
   ])('%s vs %s -> %s (symmetric)', (a, b, want) => {
     expect(claimKeysOverlap(a, b)).toBe(want);
     expect(claimKeysOverlap(b, a)).toBe(want);
+  });
+  it('reads the claim keys a body declares and matches them under claimKeysOverlap', () => {
+    // work.post declares the claimKeys list; claim/result/release declare
+    // their own claimKey; every other kind and shape declares nothing.
+    expect(busBodyClaimKeys({ kind: 'work.post', claimKeys: ['repo:a/b', 'path:a/b:src/**'] }))
+      .toEqual(['repo:a/b', 'path:a/b:src/**']);
+    expect(busBodyClaimKeys({ kind: 'work.post', claimKeys: 'repo:a/b' })).toEqual([]);
+    expect(busBodyClaimKeys({ kind: 'work.post', claimKeys: ['repo:a/b', 42, null] }))
+      .toEqual(['repo:a/b']);
+    for (const kind of ['work.claim', 'work.release', 'work.result']) {
+      expect(busBodyClaimKeys({ kind, claimKey: 'queue:q1' })).toEqual(['queue:q1']);
+      expect(busBodyClaimKeys({ kind, claimKey: '' })).toEqual([]);
+      expect(busBodyClaimKeys({ kind })).toEqual([]);
+    }
+    for (const body of [
+      { kind: 'work.status', jobId: 'j1', status: 'open' },
+      { kind: 'note', text: 'hi' }, { kind: 'wake', target: 'x', reason: 'r' },
+      { text: 'v1 body' }, 'just text', null, 42, [],
+    ]) expect(busBodyClaimKeys(body)).toEqual([]);
+
+    // The match verdict is claimKeysOverlap over the declared list: a repo:
+    // query covers declared path: keys in that repo, malformed declared keys
+    // never overlap, and a body declaring no key never matches.
+    const post = { kind: 'work.post', claimKeys: ['repo:a/b', 'path:a/c:src/**'] };
+    expect(busBodyClaimKeyMatch(post, 'repo:a/b')).toBe(true);
+    expect(busBodyClaimKeyMatch(post, 'path:a/b:anything/**')).toBe(true);
+    expect(busBodyClaimKeyMatch(post, 'path:a/c:src/x.ts')).toBe(true);
+    expect(busBodyClaimKeyMatch(post, 'queue:q1')).toBe(false);
+    expect(busBodyClaimKeyMatch(post, 'repo:a/c')).toBe(true); // declared path:a/c:src/** overlaps the repo claim
+    expect(busBodyClaimKeyMatch({ kind: 'work.post', claimKeys: ['bogus'] }, 'repo:a/b')).toBe(false);
+    expect(busBodyClaimKeyMatch({ kind: 'work.status', jobId: 'j1' }, 'repo:a/b')).toBe(false);
+    expect(busBodyClaimKeyMatch('not a body', 'repo:a/b')).toBe(false);
   });
 });
 

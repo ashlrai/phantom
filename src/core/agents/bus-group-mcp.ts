@@ -37,7 +37,7 @@
  * authored, wherever that envelope was addressed — the room analog of
  * every other bus read's `--with`, since a subscription has no addressed
  * agent for the pairwise `to`↔peer rule to bind — and `id`, `inReplyTo`,
- * `priority`, `kind`, `thread`, `job`, `bodyKind`, `result`,
+ * `priority`, `kind`, `thread`, `job`, `key`, `bodyKind`, `result`,
  * `since`/`before` and `contains` map onto the same `busPageRowMatch`
  * fields the CLI flags fill. `after` resumes the shared durable cursor
  * (default 0) and `limit` caps scanned live records before filtering
@@ -65,7 +65,7 @@
  */
 import { agentChannelNameSchema } from './bus-identity.js';
 import { busReadContains } from './bus-unified.js';
-import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
+import { parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
 import { parseSince } from '../fleet/agent-messages.js';
 import { BUS_INBOX_MAX_READ, type BusInboxPage, type BusInboxReceipt } from '../fleet/bus-inbox.js';
 import {
@@ -90,7 +90,7 @@ export const AGENT_BUS_GROUP_LIMIT_DEFAULT = 50;
 const GROUP_KEYS = new Set([
   'room', 'topic', 'after', 'limit', 'matched',
   'from', 'excludeFrom', 'with', 'id', 'inReplyTo', 'priority', 'kind',
-  'thread', 'job', 'bodyKind', 'result', 'since', 'before', 'contains',
+  'thread', 'job', 'key', 'bodyKind', 'result', 'since', 'before', 'contains',
 ]);
 /** The printable-label rule `from`, `excludeFrom`, `with`, `id`, `inReplyTo`, `thread`, `job` and `bodyKind` share. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
@@ -173,6 +173,15 @@ export function parseAgentBusGroupArgs(args: Record<string, unknown>): AgentBusG
     if (value === undefined) continue;
     if (typeof value !== 'string' || !BUS_LABEL.test(value)) return null;
     filters[key] = value;
+  }
+  // `key` takes the v2 claim-key grammar `parseClaimKey` owns — wider than
+  // the printable-label bound above (a `path:` glob may run to 256 chars
+  // and carry spaces) — the same validation `comms bus group read --key`
+  // and the shared page query apply.
+  const key = args.key;
+  if (key !== undefined) {
+    if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
+    filters.key = key;
   }
   const priority = args.priority;
   if (priority !== undefined) {

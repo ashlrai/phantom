@@ -397,6 +397,43 @@ export function busBodyResultOutcome(body: unknown): string | null {
 }
 
 /**
+ * The claim keys a body declares — read verbatim and unvalidated like
+ * `busBodyThread`/`busBodyKind`/`busBodyResultOutcome`: a `work.post` body's
+ * `claimKeys` list, a `work.result`/`work.claim`/`work.release` body's own
+ * `claimKey`, and nothing for every other body kind and shape. A declared
+ * value that is not a string is dropped rather than trusted, so a malformed
+ * retained body can never widen a claim-key match — `claimKeysOverlap`
+ * parses both sides anyway and a malformed declared key simply never
+ * overlaps. Bodies naming no key return an empty list: unknown stays out,
+ * never a match.
+ */
+export function busBodyClaimKeys(body: unknown): string[] {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return [];
+  const record = body as Record<string, unknown>;
+  const kind = record['kind'];
+  if (kind === 'work.post') {
+    const keys = record['claimKeys'];
+    return Array.isArray(keys) ? keys.filter((key): key is string => typeof key === 'string') : [];
+  }
+  if (kind === 'work.result' || kind === 'work.claim' || kind === 'work.release') {
+    const key = record['claimKey'];
+    return typeof key === 'string' && key.length > 0 ? [key] : [];
+  }
+  return [];
+}
+
+/**
+ * Whether any claim key the body declares overlaps `key` under the same
+ * `claimKeysOverlap` verdict claim acquire, the work feed's `--key` joins
+ * and every other claim-key filter apply — a `repo:` query matches declared
+ * `repo:`/`path:` keys in that repo, same-kind keys only otherwise, and a
+ * body declaring no key never matches.
+ */
+export function busBodyClaimKeyMatch(body: unknown, key: string): boolean {
+  return busBodyClaimKeys(body).some(declared => claimKeysOverlap(key, declared));
+}
+
+/**
  * The v2 body kinds that are bus operations rather than mail: `work.post`,
  * `work.status` and `work.result` mutate the work-feed projection,
  * `work.claim` and `work.release` execute against the coordination table.

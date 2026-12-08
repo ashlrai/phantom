@@ -85,6 +85,7 @@ describe('ashlr_agent_bus_page registration', () => {
         from: { type: 'string' },
         with: { type: 'string' },
         id: { type: 'string' },
+        key: { type: 'string' },
         priority: { enum: ['P0', 'P1', 'P2', 'P3'] },
         kind: { enum: ['task', 'result', 'review', 'status', 'question'] },
         result: { enum: ['reserved', 'admitted', 'complete', 'failed'] },
@@ -120,6 +121,8 @@ describe('ashlr_agent_bus_page argument gates', () => {
       { priority: 'P9' }, { priority: 'p0' }, { kind: 'bogus' }, { kind: 'dm' },
       { result: 'bogus' }, { result: 'released' },
       { thread: 'has space' }, { thread: '' }, { job: 'has space' }, { bodyKind: 'has space' },
+      { key: 'not a claim key' }, { key: '' }, { key: 'repo:' }, { key: 'path:a/b:../x' },
+      { key: 5 }, { key: null },
       { channel: 'Bad Name' }, { channel: 'a'.repeat(33) }, { groupTopic: 'Bad Name' },
       { since: 'not-a-time' }, { before: 'not-a-time' }, { since: 42 },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 42 },
@@ -240,6 +243,30 @@ describe('ashlr_agent_bus_page read', () => {
 
     const excluded = payload(await callNativeTool(NAME, { excludeFrom: 'agent:nova' }));
     expect(rows(excluded)).toHaveLength(0);
+  });
+
+  it('keeps only rows whose declared claim keys overlap the key filter', async () => {
+    post('k-post', { body: { kind: 'work.post', jobId: 'job-1', title: 't', repo: 'acme/widgets',
+      claimKeys: ['repo:acme/widgets', 'path:acme/other:src/**'] } });
+    post('k-claim', { body: { kind: 'work.claim', op: 'acquire', claimKey: 'queue:deploy', owner: 'alice', leaseMs: 60_000 } });
+    post('k-release', { body: { kind: 'work.release', claimKey: 'pr:acme/widgets#7', token: 'tok', outcome: 'released' } });
+    post('k-result', { body: { kind: 'work.result', jobId: 'job-1', claimKey: 'repo:acme/widgets',
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', receiptId: 'r', outcome: 'failed' } });
+    post('k-status', { body: { kind: 'work.status', jobId: 'job-1', status: 'open' } });
+    post('k-note', { body: { kind: 'note', text: 'no keys' } });
+
+    const ids = async (key: string) =>
+      rows(payload(await callNativeTool(NAME, { key }))).map(row => row.envelope.id);
+    // repo: matches declared repo: and path: keys in that repo — the same
+    // claimKeysOverlap verdict the CLI --key and work feed --key joins apply.
+    expect(await ids('repo:acme/widgets')).toEqual(['k-post', 'k-result']);
+    expect(await ids('path:acme/other:src/deep/**')).toEqual(['k-post']);
+    expect(await ids('queue:deploy')).toEqual(['k-claim']);
+    expect(await ids('pr:acme/widgets#7')).toEqual(['k-release']);
+    expect(await ids('repo:acme/other')).toEqual(['k-post']);
+    expect(await ids('queue:missing')).toEqual([]);
+    // A path: glob may carry spaces — wider than the printable-label bound.
+    expect(await ids('path:acme/widgets:src/my dir/**')).toEqual(['k-post', 'k-result']);
   });
 
   it('keeps only the to↔peer exchange the with filter names', async () => {

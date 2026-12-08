@@ -37,7 +37,7 @@ describe('parseBusPageQuery', () => {
     const parsed = parseBusPageQuery({
       after: '10', limit: '5', matched: 'true', to: 'agent-b', from: 'agent-a', excludeFrom: 'agent-c',
       id: 'm-1', inReplyTo: 'm-0', priority: 'P2', kind: 'task', topic: 'fleet.*',
-      thread: 't-1', job: 'RQ-1', channel: 'eng', groupTopic: 'general', bodyKind: 'work.post',
+      thread: 't-1', job: 'RQ-1', key: 'repo:acme/widgets', channel: 'eng', groupTopic: 'general', bodyKind: 'work.post',
       result: 'failed', since: '60000', before: '120000', contains: 'Deploy  Parser',
     });
     expect(parsed).toEqual({
@@ -45,10 +45,15 @@ describe('parseBusPageQuery', () => {
       refs: { to: 'agent-b', from: 'agent-a', excludeFrom: 'agent-c' },
       filters: {
         id: 'm-1', inReplyTo: 'm-0', priority: 'P2', kind: 'task', topic: 'fleet.*',
-        thread: 't-1', job: 'RQ-1', channel: 'eng', groupTopic: 'general', bodyKind: 'work.post',
+        thread: 't-1', job: 'RQ-1', key: 'repo:acme/widgets', channel: 'eng', groupTopic: 'general', bodyKind: 'work.post',
         result: 'failed', since: 60_000, before: 120_000, contains: 'deploy parser',
       },
     });
+    // A `path:` claim key is wider than the printable-label bound — its glob
+    // may run past 128 chars and carry spaces — and still parses.
+    const wide = parseBusPageQuery({ key: 'path:acme/widgets:src/deep dir/**' });
+    expect(wide).toEqual({ ok: true, after: 0, limit: 50, matched: false, refs: {},
+      filters: { key: 'path:acme/widgets:src/deep dir/**' } });
   });
   it('rejects malformed cursors, limits, matched values and filter values', () => {
     for (const input of [
@@ -59,6 +64,7 @@ describe('parseBusPageQuery', () => {
       { id: 'has space' }, { inReplyTo: 'tab\there' },
       { priority: 'P9' }, { kind: 'bogus' }, { topic: 'not a topic' }, { topic: 'fleet' },
       { thread: 'has space' }, { job: '' }, { bodyKind: 'bad kind' },
+      { key: 'not a claim key' }, { key: '' }, { key: 'repo:' }, { key: 'path:acme/widgets:../escape' },
       { result: 'maybe' }, { channel: 'Bad_Channel' },
       { groupTopic: 'Bad_Channel' }, { groupTopic: 'has space' }, { groupTopic: '' },
       { since: 'garbage' }, { since: '-5' }, { before: 'yesterdayish' },
@@ -138,6 +144,48 @@ describe('busPageRowMatch / filterBusInboxPage', () => {
     expect(ids({ contains: 'parser' })).toEqual(['m-1']);
     expect(ids({ contains: 'fleet.deploy' })).toEqual(['m-3']);
     expect(ids({ contains: 'job thread' })).toEqual(['m-4']);
+  });
+  it('keeps only rows whose declared claim keys overlap the key filter', () => {
+    const claimRows = [
+      receipt(10, 10_000, envelope('k-1', {
+        body: { kind: 'work.post', jobId: 'RQ-1', title: 't', repo: 'acme/widgets',
+          claimKeys: ['repo:acme/widgets', 'path:acme/other:src/**'] },
+      })),
+      receipt(11, 11_000, envelope('k-2', {
+        body: { kind: 'work.claim', op: 'acquire', claimKey: 'queue:deploy', owner: 'alice', leaseMs: 60_000 },
+      })),
+      receipt(12, 12_000, envelope('k-3', {
+        body: { kind: 'work.release', claimKey: 'pr:acme/widgets#7', token: 'tok', outcome: 'released' },
+      })),
+      receipt(13, 13_000, envelope('k-4', {
+        body: { kind: 'work.status', jobId: 'RQ-1', status: 'open' },
+      })),
+      receipt(14, 14_000, envelope('k-5', {
+        body: { kind: 'note', thread: 't-1', text: 'no keys here' },
+      })),
+      receipt(15, 15_000, envelope('k-6', {
+        body: { kind: 'work.post', jobId: 'RQ-2', title: 't', repo: 'acme/widgets',
+          claimKeys: ['not a claim key', 42] },
+      })),
+    ];
+    const ids = (key: string) => {
+      const page = filterBusInboxPage(okPage(claimRows), { key });
+      return page.status === 'ok' ? page.messages.map(r => r.envelope.id) : [];
+    };
+    // repo: matches declared repo: and path: keys in that repo — the same
+    // overlap verdict claim acquire and the work feed's --key joins apply.
+    expect(ids('repo:acme/widgets')).toEqual(['k-1']);
+    expect(ids('path:acme/widgets:src/**')).toEqual(['k-1']);
+    expect(ids('queue:deploy')).toEqual(['k-2']);
+    expect(ids('pr:acme/widgets#7')).toEqual(['k-3']);
+    // A body declaring no key never matches; malformed declared keys stay out.
+    // A repo: declaration overlaps every path: query in that repo — the repo
+    // claim covers all its paths — while a path: query in another repo or
+    // under a disjoint glob of the declared path stays out.
+    expect(ids('repo:acme/other')).toEqual(['k-1']);
+    expect(ids('path:acme/widgets:nope/**')).toEqual(['k-1']);
+    expect(ids('path:acme/other:tests/**')).toEqual([]);
+    expect(ids('queue:missing')).toEqual([]);
   });
   it('applies address matchers to the envelope routing labels', () => {
     expect(ids({}, { to: (v: string) => v === 'dave' })).toEqual(['m-2']);
@@ -346,6 +394,8 @@ describe('GET /api/verse/agent-bus filters', () => {
     expect(ids((await get(`${PATH}?topic=fleet.*`)).wire)).toEqual(['m-3']);
     expect(ids((await get(`${PATH}?bodyKind=work.result`)).wire)).toEqual(['m-2']);
     expect(ids((await get(`${PATH}?result=failed`)).wire)).toEqual(['m-2']);
+    expect(ids((await get(`${PATH}?key=repo:acme/widgets`)).wire)).toEqual([]);
+    expect((await get(`${PATH}?key=not%20a%20key`)).status).toBe(400);
     expect(ids((await get(`${PATH}?contains=parser`)).wire)).toEqual(['m-1']);
     expect(ids((await get(`${PATH}?since=2000`)).wire)).toEqual(['m-2', 'm-3']);
     expect(ids((await get(`${PATH}?before=2000`)).wire)).toEqual(['m-1']);

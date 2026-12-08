@@ -118,6 +118,14 @@ describe('fleet job retained bus context', () => {
       .toEqual(['note', 'result', 'reply', 'room']);
     expect(ids((await run('JOB1', '--bus', '--since', '1001', '--json')).result)).toEqual([]);
     expect(ids((await run('JOB1', '--bus', '--before', '1000', '--json')).result)).toEqual([]);
+    // --key keeps rows whose body declares an overlapping claim key — the
+    // same claimKeysOverlap verdict every other bus read's key filter applies.
+    post('claim', 'mason', 'JOB1', { kind: 'work.post', jobId: 'RQ-9', title: 't', repo: 'o/n', claimKeys: ['repo:o/n', 'path:o/n:src/**'] });
+    post('claimless', 'mason', 'JOB1', { kind: 'work.status', jobId: 'RQ-9', status: 'open' });
+    expect(ids((await run('JOB1', '--bus', '--key', 'repo:o/n', '--json')).result)).toEqual(['claim']);
+    expect(ids((await run('JOB1', '--bus', '--key', 'path:o/n:src/deep/**', '--json')).result)).toEqual(['claim']);
+    expect(ids((await run('JOB1', '--bus', '--key', 'queue:missing', '--json')).result)).toEqual([]);
+    expect(ids((await run('JOB1', '--bus', '--key', 'repo:o/n', '--job', 'RQ-9', '--json')).result)).toEqual(['claim']);
   });
 
   it('counts filtered matches toward --limit and resumes the scan honestly', async () => {
@@ -143,6 +151,8 @@ describe('fleet job retained bus context', () => {
       ['JOB1', '--bus', '--topic', 'not a topic'], ['JOB1', '--bus', '--since', 'junk'],
       ['JOB1', '--bus', '--with', 'mason', '--with', 'other'], ['JOB1', '--bus', '--from', '--to'],
       ['JOB1', '--bus', '--contains', ''], ['JOB1', '--bus', '--id', 'has space'],
+      ['JOB1', '--key', 'repo:o/n'], ['JOB1', '--bus', '--key', 'not a claim key'],
+      ['JOB1', '--bus', '--key', 'repo:'],
     ]) expect((await run(...args)).code).not.toBe(0);
     expect(scan).not.toHaveBeenCalled();
   });

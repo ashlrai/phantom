@@ -15,7 +15,7 @@
  */
 import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry } from '../agents/bus-identity.js';
 import { busBodyInReplyToMatch, busBodyJobMatch, busReadContains, busReadContainsMatch } from '../agents/bus-unified.js';
-import { busBodyKind, busBodyResultOutcome, busBodyThread, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
+import { busBodyClaimKeyMatch, busBodyKind, busBodyResultOutcome, busBodyThread, parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
 import { parseSince } from './agent-messages.js';
 import { groupAddressTopicOf } from './bus-group.js';
 import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, scanBusInboxPage, type BusInboxPage, type BusInboxReceipt } from './bus-inbox.js';
@@ -54,6 +54,10 @@ export interface BusPageFilters {
   thread?: string;
   /** One job id the body must name (the shared `busBodyJobMatch` rule). */
   job?: string;
+  /** One validated v2 claim key; keeps bodies whose declared claim keys
+   * overlap it under `claimKeysOverlap` — the same verdict claim acquire,
+   * the work feed's `--key` joins and `work statuses --key` apply. */
+  key?: string;
   /** Room filter: keeps only envelopes addressed to `group:<channel>:*`. */
   channel?: string;
   /** Exact topic component of a well-formed group address. */
@@ -130,6 +134,7 @@ export function busPageRowMatch(row: BusInboxReceipt, filters: BusPageFilters, m
     (filters.topic === undefined || topicMatches(filters.topic, protocolOf(envelope.body)?.topic ?? '')) &&
     (filters.thread === undefined || busBodyThread(envelope.body) === filters.thread) &&
     (filters.job === undefined || busBodyJobMatch(envelope.body, filters.job)) &&
+    (filters.key === undefined || busBodyClaimKeyMatch(envelope.body, filters.key)) &&
     (filters.bodyKind === undefined || busBodyKind(envelope.body) === filters.bodyKind) &&
     (filters.result === undefined || busBodyResultOutcome(envelope.body) === filters.result) &&
     (filters.since === undefined || receivedAt >= filters.since) &&
@@ -202,7 +207,7 @@ export function countBusPageMatches(
 /** The query keys the raw bus page read accepts, in documentation order. */
 export const BUS_PAGE_QUERY_PARAMS = [
   'after', 'limit', 'matched', 'to', 'from', 'excludeFrom', 'with', 'id', 'inReplyTo',
-  'priority', 'kind', 'topic', 'thread', 'job', 'channel', 'groupTopic', 'bodyKind',
+  'priority', 'kind', 'topic', 'thread', 'job', 'key', 'channel', 'groupTopic', 'bodyKind',
   'result', 'since', 'before', 'contains',
 ] as const;
 
@@ -222,6 +227,7 @@ export interface BusPageQueryInput {
   topic?: string;
   thread?: string;
   job?: string;
+  key?: string;
   channel?: string;
   groupTopic?: string;
   bodyKind?: string;
@@ -306,6 +312,14 @@ export function parseBusPageQuery(input: BusPageQueryInput): BusPageQueryResult 
     if (value === undefined) continue;
     if (!BUS_LABEL.test(value)) return invalid(`Invalid ${key}.`);
     filters[key] = value;
+  }
+  // `key` takes the v2 claim-key grammar `parseClaimKey` owns — wider than
+  // the printable-label bound above (a `path:` glob may run to 256 chars
+  // and carry spaces), and a malformed key is an argument error, never a
+  // silently ignored or widened filter.
+  if (input.key !== undefined) {
+    if (typeof input.key !== 'string' || parseClaimKey(input.key) === undefined) return invalid('Invalid key.');
+    filters.key = input.key;
   }
   if (input.result !== undefined) {
     if (!(WORK_RESULT_OUTCOMES as readonly string[]).includes(input.result)) return invalid('Invalid result.');

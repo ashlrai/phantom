@@ -23,7 +23,7 @@ rule `fleet bus-follow --with`, `agents bus inbox --with` and `phm messages
 exchange to bind — `id` and
 `inReplyTo` are exact own-field matches, `priority` is one P0–P3 band,
 `kind` one protocol kind, `topic` a topic name or `ns.*` prefix, and
-`thread`, `job`, `channel`, `groupTopic`, `bodyKind`, `result`, `since`, `before` and
+`thread`, `job`, `key`, `channel`, `groupTopic`, `bodyKind`, `result`, `since`, `before` and
 `contains` are the same body, address and receipt-time matches
 `phm comms bus read|watch --…`, `fleet bus-follow` and `fleet_bus_inbox`
 apply — all validated by `parseBusPageQuery` and narrowed by
@@ -304,7 +304,7 @@ bus-read filter set every retained-envelope read speaks:
 `--to`/`--from`/`--exclude-from`/`--with` address refs resolved through
 the agent identity registry (exact-label fallback, never a widened page),
 `--id`/`--in-reply-to` citations, `--priority`, `--kind`, `--topic`,
-`--group-topic`, `--thread`, `--job`, `--channel`, `--body-kind`,
+`--group-topic`, `--thread`, `--job`, `--key`, `--channel`, `--body-kind`,
 `--result`, the `[since, before)` `receivedAt` window and `--contains`
 over the scrubbed summary — each narrowing inside the job scope, so
 `--limit` counts filtered matches while `scannedThrough` still resumes

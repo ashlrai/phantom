@@ -4792,7 +4792,13 @@ label a `note`/`context` body carries (null for every other kind and shape),
 `busBodyResultOutcome(body)`, the read-side predicate that returns the
 `outcome` a `work.result` body reports (null for every other kind and
 shape — a `work.release` body's own `released`/`completed` vocabulary stays
-out), `canonClaimPath(path)`, the canonical repo-relative form claim-scope
+out), `busBodyClaimKeys(body)`, the read-side list of claim keys a body
+declares verbatim — a `work.post` body's `claimKeys` entries or a
+`work.result`/`work.claim`/`work.release` body's own `claimKey`, empty for
+every other kind and shape — and `busBodyClaimKeyMatch(body, key)`, the
+predicate that reports whether any declared key overlaps `key` under
+`claimKeysOverlap`, the same verdict claim acquire and every bus read's
+`--key`/`key` filter applies, `canonClaimPath(path)`, the canonical repo-relative form claim-scope
 comparisons share — leading `./`/`/` runs and trailing `/` stripped, `.`
 segments and empty segments dropped so `a/./b` and `a//b` scope like `a/b`,
 `..` kept verbatim for callers' own guards — and the exported
@@ -7555,8 +7561,8 @@ replays that span instead of skipping mail that might have matched.
 `bus-page-filters.ts` (`src/core/fleet/`) owns the one page-filter
 contract the durable-store reads share: `BusPageFilters` (the scalar and
 body dimensions — `id`, `inReplyTo`, `priority`, `kind`, `topic`,
-`thread`, `job`, `channel`, `groupTopic`, `bodyKind`, `result`, `since`,
-`before`, `contains`), `BusPageAddressRefs`/`BusPageMatchers` (the
+`thread`, `job`, `key`, `channel`, `groupTopic`, `bodyKind`, `result`,
+`since`, `before`, `contains`), `BusPageAddressRefs`/`BusPageMatchers` (the
 `to`/`from`/`excludeFrom` labels resolved through
 `busPageAddressMatchers`, the same registry read with exact-label
 fallback), `busPageRowMatch`/

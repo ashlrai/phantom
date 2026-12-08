@@ -37,7 +37,8 @@
  * for the CLI, the verse page and this tool: `id`/`inReplyTo` exact
  * matches, `priority` one P0–P3 band, `kind` one protocol-v1 body kind,
  * `topic` a protocol topic name or namespace prefix, `thread` the v2
- * note/context label, `job` one job id, `bodyKind` the body's own kind
+ * note/context label, `job` one job id, `key` one validated claim key the
+ * body's declared claim keys overlap, `bodyKind` the body's own kind
  * discriminator, `result` one `work.result` outcome, `channel` the
  * `group:<channel>:*` address prefix, `groupTopic` the exact topic
  * component of a well-formed group address, `since`/`before` the shared
@@ -75,7 +76,7 @@ import {
 } from '../fleet/bus-envelope.js';
 import { BUS_PROTOCOL_KINDS, isTopicPattern } from '../fleet/bus-protocol.js';
 import { agentChannelNameSchema } from './bus-identity.js';
-import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
+import { parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
 import { busReadContains } from './bus-unified.js';
 import {
   busPageAddressMatchers, countBusPageMatches, filterBusInboxPage, type BusPageFilters,
@@ -153,7 +154,7 @@ export interface AgentBusPageResult {
 }
 
 const PAGE_KEYS = new Set(['after', 'limit', 'to', 'from', 'with', 'matched',
-  'id', 'inReplyTo', 'excludeFrom', 'priority', 'kind', 'topic', 'thread', 'job', 'bodyKind', 'result', 'channel', 'groupTopic', 'since', 'before', 'contains']);
+  'id', 'inReplyTo', 'excludeFrom', 'priority', 'kind', 'topic', 'thread', 'job', 'key', 'bodyKind', 'result', 'channel', 'groupTopic', 'since', 'before', 'contains']);
 /** The printable-label rule `--thread`, `--job` and the address fields share. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
@@ -216,6 +217,11 @@ export function parseAgentBusPageArgs(args: Record<string, unknown>): AgentBusPa
     if (value === undefined) continue;
     if (typeof value !== 'string' || !BUS_LABEL.test(value)) return null;
     filters[key] = value;
+  }
+  const key = args['key'];
+  if (key !== undefined) {
+    if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
+    filters.key = key;
   }
   const result = args['result'];
   if (result !== undefined) {
