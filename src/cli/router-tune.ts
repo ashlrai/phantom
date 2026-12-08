@@ -6,6 +6,11 @@ import {
   readOutsidePrCommunitySeats,
   type OutsidePrCommunitySeatsRead,
 } from '../core/router/community-seats.js';
+import {
+  readControllerQuality,
+  type ControllerQualityRead,
+  type ControllerQualityReceipt,
+} from '../core/router/controller-quality.js';
 import { tuneRouterWeights, type RouterTuneReport } from '../core/router/tune.js';
 import { communitySeatLines } from './community-seats-render.js';
 
@@ -18,7 +23,9 @@ export const ROUTER_TUNE_USAGE =
   'Cohorts below --min-sample resolved outcomes (default 5) or with an unmeasurable pool are\n' +
   'refused, never guessed. The report also carries the outside-PR outcome journal\n' +
   '(metrics/outside-pr-outcomes.jsonl) as advisory per-agent community-seat tallies — outside\n' +
-  'PRs carry no lane/work_class and never enter the proposals. Unknown evidence stays null.';
+  'PRs carry no lane/work_class and never enter the proposals — and the fleet controller\'s\n' +
+  'recorded lane-quality verdicts in <runs-dir>/queue/fleet-controller.json, joined onto each\n' +
+  'cohort by lane as advisory context that never feeds the weight. Unknown evidence stays null.';
 
 interface Parsed {
   root?: string;
@@ -44,15 +51,55 @@ function parse(args: string[]): Parsed | null {
   return out;
 }
 
+/** One compact text rendering of a validated route.quality.v1 receipt; nulls print as unknown. */
+function qualityLine(r: ControllerQualityReceipt): string {
+  const num = (v: number | null): string => v === null ? 'unknown' : String(v);
+  const parts = [
+    `weight ${num(r.from)}->${num(r.to)}`,
+    `score=${num(r.score)}`,
+    `resolved=${num(r.resolved)}`,
+  ];
+  if (r.ci_adverse_delta !== null) parts.push(`ci_adverse=${r.ci_adverse_delta}`);
+  parts.push(`reason=${r.reason ?? 'unknown'}`, `mode=${r.mode ?? 'unknown'}`);
+  if (r.decided_at !== null) parts.push(`decided_at=${r.decided_at}`);
+  if (r.target_from !== null || r.target_to !== null) parts.push(`target ${num(r.target_from)}->${num(r.target_to)}`);
+  return `  ${r.lane}: ${parts.join(' ')}`;
+}
+
+/**
+ * The controller-quality section: per-lane route.quality.v1 verdicts when
+ * the state file read, a coverage line for degraded states, nothing when
+ * the caller supplied no read ('unreported' — the library default).
+ */
+function controllerQualityLines(report: RouterTuneReport): string[] {
+  const state = report.controller_quality_state;
+  if (state === 'unreported') return [];
+  if (state !== 'read') {
+    return [`controller-quality coverage: fleet-controller.json ${state}; no lane-quality verdicts joined`];
+  }
+  const lines = [
+    'controller quality verdicts (route.quality.v1, newest per lane; advisory — the controller\'s own post-merge quality assessment beside each cohort\'s merge-rate inputs, never the weight):',
+    ...(report.controller_quality !== null && report.controller_quality.length === 0
+      ? ['  no lane-quality verdicts recorded']
+      : (report.controller_quality ?? []).map(qualityLine)),
+  ];
+  if (report.controller_quality_invalid_rows !== null && report.controller_quality_invalid_rows > 0) {
+    lines.push(`controller quality: ${report.controller_quality_invalid_rows} receipt rows failed validation and were not joined`);
+  }
+  return lines;
+}
+
 function textReport(report: RouterTuneReport): string {
   const lines = report.weights.map((w) =>
     `${w.work_class ?? 'unclassified'}\t${w.lane}\t${w.weight}\t${w.evidence_n}`);
   const refused = report.cohorts.filter((c) => c.status !== 'proposed').length;
   const community = communitySeatLines(report);
+  const quality = controllerQualityLines(report);
   return (lines.length ? lines.join('\n') : 'No weight proposals.') +
     `\n${report.cohorts.length} cohorts, ${refused} refused, ${report.unattributed_outcomes} unattributed outcomes` +
     (report.applied ? `; applied ${report.applied.appended} rows (${report.applied.deduplicated} deduplicated)` : '') +
-    (community.length > 0 ? `\n${community.join('\n')}` : '');
+    (community.length > 0 ? `\n${community.join('\n')}` : '') +
+    (quality.length > 0 ? `\n${quality.join('\n')}` : '');
 }
 
 export async function cmdRouterTune(args: string[]): Promise<number> {
@@ -62,23 +109,27 @@ export async function cmdRouterTune(args: string[]): Promise<number> {
   if (parsed.root !== undefined && !isAbsolute(parsed.root)) { console.error(ROUTER_TUNE_USAGE); return 2; }
   try {
     const runsDir = parsed.root ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
-    // The community-seat read is advisory context like the sibling
-    // router-weights report: a journal problem degrades to an
-    // 'unreadable' state on the report, never to a command failure. The
-    // journal is independent of the jobs ledger, so it is read even when
-    // the outcome fold will find no usable jobs ledger.
+    // The community-seat and controller-quality reads are advisory
+    // context like the sibling router-weights report: a journal problem
+    // degrades to an 'unreadable' state on the report, never to a
+    // command failure. Both are independent of the jobs ledger, so they
+    // are read even when the outcome fold will find no usable jobs
+    // ledger.
     const communitySeats = await readOutsidePrCommunitySeats({ runsDir }).catch(
       (): OutsidePrCommunitySeatsRead => ({
         state: 'unreadable', path: '', truncated: false, ignored_rows: null,
         window_days: COMMUNITY_SEATS_DEFAULT_WINDOW_DAYS, since: '', seats: [],
         areas: { cells: [], unknown: null, empty: null }, coverage: null,
       }));
+    const controllerQuality = await readControllerQuality({ runsDir }).catch(
+      (): ControllerQualityRead => ({ state: 'unreadable', path: '', receipts: [], invalid_rows: null }));
     const report = await tuneRouterWeights({
       runsDir,
       minSample: parsed.minSample,
       maxShift: parsed.maxShift,
       apply: parsed.apply,
       communitySeats,
+      controllerQuality,
     });
     console.log(parsed.json ? JSON.stringify(report) : textReport(report));
     return 0;
