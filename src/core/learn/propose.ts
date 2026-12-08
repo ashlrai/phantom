@@ -4,8 +4,9 @@
  * Reads the last 7 days of fleet outcomes (metrics/jobs.jsonl — state rows,
  * empty finishes, dispatchd's finish receipts, launch_failed give_up
  * verdicts and the publish station's recorded verdicts — the runs-root
- * dispatch event log's reap-timeout kill verdicts, and the stray-stop
- * reaper's termination journals) plus
+ * dispatch event log's reap-timeout kill verdicts, the stray-stop
+ * reaper's termination journals, and the merge pipeline's red-master
+ * journal of recorded culprit merges) plus
  * `phm lanes health`, clusters the failures by
  * engine / tier / reason theme, and turns the worst clusters into at most
  * MAX_HYPOTHESES bounded HarnessConfigV1 patch hypotheses (prompt overlay,
@@ -30,7 +31,8 @@ import type { FleetEngine } from '../fleet/fleet-types.js';
 import type { LaneHealthV1 } from '../fleet/lane-health.js';
 import { isNodePoolLedgerRow } from '../fleet/jobs-ledger-dialect.js';
 import { STRAY_ID_PATTERN } from '../fleet/stray-slots.js';
-import { firstLedgerString, isPlainRecord, LEDGER_EVENT_KEYS, LEDGER_JOB_KEYS, LEDGER_LANE_KEYS, parseLedgerTs } from '../metrics/loop.js';
+import { redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from '../improve/merge-bisect-backlog.js';
+import { firstLedgerString, isPlainRecord, LEDGER_EVENT_KEYS, LEDGER_JOB_KEYS, LEDGER_LANE_KEYS, LEDGER_URL_KEYS, parseLedgerTs } from '../metrics/loop.js';
 import { LOCAL_EVAL_EXERCISABLE, startExperiment, unexercisableReason } from './experiments.js';
 import {
   activeHarnessConfig,
@@ -148,6 +150,8 @@ const REVERT_NAMES: ReadonlySet<string> = new Set(['revert', 'reverted']);
 const REVERT_TS_KEYS = ['reverted_at', 'revertedAt'] as const;
 /** Batch session wrappers carry aggregate telemetry; members keep their own job ids. */
 const BATCH_SESSION_PREFIX = 'RQ-BATCH-';
+/** A github.com pull URL in the canonical shape dispatchd and the fleet writers emit. */
+const GITHUB_PULL_URL = /^https:\/\/github\.com\/([^/?#\s]+)\/([^/?#\s]+)\/pull\/([1-9]\d*)\/?$/i;
 /** Job-id / lane shapes the sibling dispatch-events.log folds apply to this journal. */
 const EVENT_JOB_ID = /^[A-Za-z0-9._-]{1,128}$/;
 const EVENT_LANE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$/;
@@ -206,6 +210,24 @@ function revertTsOf(row: Record<string, unknown>, at: number): number | null {
     if (stamp !== null) return stamp;
   }
   return row['reverted'] === true || hasRevertName(row) ? at : null;
+}
+
+/**
+ * The `owner/repo#n` keys a row's pull-URL fields name — the join key the
+ * standing breakage set (`redMasterBreakageKeys` over
+ * metrics/red-master.jsonl) resolves in. The reconciler's terminal rows
+ * copy the publish row wholesale, so a MERGED row carries the same URL
+ * the publish receipt did; the field set and URL shape are the ones
+ * dispatchd's own `_vc_pr` and the sibling outcome folds read.
+ */
+function rowPrKeys(row: Record<string, unknown>): Set<string> {
+  const keys = new Set<string>();
+  for (const field of LEDGER_URL_KEYS) {
+    const url = row[field];
+    const match = typeof url === 'string' ? GITHUB_PULL_URL.exec(url.trim()) : null;
+    if (match !== null) keys.add(`${match[1]!.toLowerCase()}/${match[2]!.toLowerCase()}#${match[3]}`);
+  }
+  return keys;
 }
 
 /**
@@ -570,11 +592,37 @@ export function terminationOutcomeRows(
  * case the merge did not hold and the job reads as failed. A non-terminal row
  * can still carry revert evidence; rows without a job id or a stamp in the
  * window, and torn lines, are skipped.
+ *
+ * `breakagePrKeys` is the standing set (`owner/repo#n`) of PRs a red-master
+ * incident recorded as the culprit — `redMasterBreakageKeys` over
+ * metrics/red-master.jsonl, the same keys `learnFleetOutcomes` joins. The
+ * merge pipeline fixes master forward, so the breakage leaves no revert
+ * row and no REVERTED verdict: without the set a merged-then-broke-master
+ * job reads merged forever and its failure never clusters. When the caller
+ * supplies a non-empty set, every in-window row's pull-URL fields feed a
+ * prKey -> job-id claim pass, and a merged job whose verdict row names
+ * exactly one PR key claimed by that job alone and standing in the set
+ * reads as failed — the same unambiguous-claim rule the sibling outcome
+ * folds apply. The set carries no timestamp, so the merge's own stamp
+ * stays the fact's `at`; the theme is 'checks' — the incident is
+ * default-branch check breakage, the failure mode the checks overlay
+ * addresses. Jobs an inline revert already flipped keep that evidence's
+ * theme, and a contested or foreign claim never resolves. Absent, empty
+ * or unmatched keys change nothing.
  */
-export function foldOutcomes(texts: readonly (string | null)[], now: number, windowMs: number): Map<string, JobFact> {
+export function foldOutcomes(
+  texts: readonly (string | null)[], now: number, windowMs: number,
+  breakagePrKeys?: ReadonlySet<string> | null,
+): Map<string, JobFact> {
   const jobs = new Map<string, JobFact>();
   const reverts = new Map<string, { at: number; theme: FailureTheme }>();
   const publishes = new Map<string, { at: number; cls: string; lane: string | null; tier: string | null }>();
+  // The standing-breakage join runs only when the caller supplies a
+  // non-empty set — absent evidence changes nothing, matching the
+  // sibling folds.
+  const breakKeys = breakagePrKeys != null && breakagePrKeys.size > 0 ? breakagePrKeys : null;
+  const claims = breakKeys === null ? null : new Map<string, Set<string>>();
+  const verdictPrKeys = breakKeys === null ? null : new Map<string, string | null>();
   for (const text of texts) {
     for (const line of (text ?? '').split(/\r?\n/)) {
       if (!line.trim()) continue;
@@ -596,6 +644,18 @@ export function foldOutcomes(texts: readonly (string | null)[], now: number, win
       if (event === 'task_outcome') continue;
       const at = tsOf(raw);
       if (at === null || at > now || at <= now - windowMs) continue;
+      // Every in-window row's pull-URL fields feed the standing-breakage
+      // claim pass — the same breadth the sibling folds collect, so a PR
+      // a job's publish receipt named still counts as claimed when its
+      // verdict row repeats or drops the URL.
+      const prKeys = claims === null ? null : rowPrKeys(raw);
+      if (claims !== null && prKeys !== null) {
+        for (const key of prKeys) {
+          const set = claims.get(key) ?? new Set<string>();
+          set.add(id);
+          claims.set(key, set);
+        }
+      }
       const revertTs = revertTsOf(raw, at);
       if (revertTs !== null && revertTs <= now) {
         const prev = reverts.get(id);
@@ -638,6 +698,12 @@ export function foldOutcomes(texts: readonly (string | null)[], now: number, win
         failed,
         theme: gaveUp ? launchGaveUpTheme(reason) : failureTheme(reason),
       });
+      // The standing verdict row's own single PR key is what the
+      // standing-breakage join binds to — a verdict naming several or no
+      // PRs stays unresolvable, the same rule the sibling folds apply.
+      if (verdictPrKeys !== null) {
+        verdictPrKeys.set(id, prKeys !== null && prKeys.size === 1 ? prKeys.values().next().value ?? null : null);
+      }
     }
   }
   // A merge is final only while it holds: revert evidence stamped at or after
@@ -653,6 +719,30 @@ export function foldOutcomes(texts: readonly (string | null)[], now: number, win
       job.failed = true;
       job.theme = revert.theme;
       job.at = revert.at;
+    }
+  }
+  // The red-master journal is the merge pipeline's own record of merges
+  // that broke the default branch — a fix-forward resolution leaves no
+  // revert row and no REVERTED verdict, so without the standing culprit
+  // set a merged-then-broke-master job reads merged forever. A merged job
+  // whose verdict row's pull URL is claimed by exactly that job and whose
+  // `owner/repo#n` key stands in the set reads as failed, the same
+  // verdict outcome-learning records as breakage:1; the set has no
+  // timestamp, so the merge's own stamp stays `at` and the theme is
+  // 'checks' — default-branch check breakage. Jobs an inline revert
+  // already flipped keep that evidence's theme, and a contested or
+  // foreign claim never resolves — the rule the sibling folds apply.
+  if (breakKeys !== null) {
+    for (const [id, job] of jobs) {
+      if (!job.merged) continue;
+      const prKey = verdictPrKeys?.get(id) ?? null;
+      if (prKey === null) continue;
+      const claimants = claims?.get(prKey);
+      if (claimants?.size === 1 && claimants.has(id) && breakKeys.has(prKey)) {
+        job.merged = false;
+        job.failed = true;
+        job.theme = 'checks';
+      }
     }
   }
   // A publish-gate refusal is the job's terminal record when no merge or
@@ -816,6 +906,12 @@ export interface ProposeOptions {
   stopsText?: string | null;
   /** Runs-queue stuck-jobs.jsonl text override (tests); absent = read <runsDir>/queue/stuck-jobs.jsonl. */
   ghostsText?: string | null;
+  /**
+   * Runs metrics/red-master.jsonl text override (tests); absent = read
+   * <runsDir>/metrics/red-master.jsonl. The merge pipeline's recorded
+   * culprit merges join the fold as failed evidence.
+   */
+  redMasterText?: string | null;
   /** Base config override (tests); absent = the active harness. */
   base?: HarnessConfigV1;
 }
@@ -848,7 +944,7 @@ async function readTail(path: string): Promise<string | null> {
 export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<ProposeReport> {
   const now = opts.now ?? new Date();
   const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
-  const [jobsText, eventsText, stopsText, ghostsText] = await Promise.all([
+  const [jobsText, eventsText, stopsText, ghostsText, redMasterText] = await Promise.all([
     opts.jobsText !== undefined ? opts.jobsText : readTail(join(runsDir, 'metrics', 'jobs.jsonl')),
     // The job-verdict stream is the runs-ROOT log dispatchd/restock ev() appends to —
     // never queue/dispatch-events.log, the planner's separate stream.
@@ -857,12 +953,16 @@ export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<
     // jobs.jsonl never gets for killed and ghost-closed jobs.
     opts.stopsText !== undefined ? opts.stopsText : readTail(join(runsDir, JOB_STOPS_LEDGER)),
     opts.ghostsText !== undefined ? opts.ghostsText : readTail(join(runsDir, STUCK_JOBS_LEDGER)),
+    // The merge pipeline's red-master journal — the standing culprit set
+    // a fix-forward breakage leaves no ledger row for.
+    opts.redMasterText !== undefined ? opts.redMasterText : readTail(join(runsDir, RED_MASTER_JOURNAL_RELATIVE)),
   ]);
   const windowMs = PROPOSE_WINDOW_DAYS * DAY_MS;
   const jobs = foldOutcomes(
     [jobsText, dispatchEventOutcomeRows(eventsText, jobsText, now.getTime()), terminationOutcomeRows(stopsText, ghostsText, jobsText, now.getTime())],
     now.getTime(),
     windowMs,
+    redMasterText === null ? null : redMasterBreakageKeys(redMasterText),
   );
   const health = opts.laneHealth ?? null;
   const clusters = clusterFailures(jobs, health);

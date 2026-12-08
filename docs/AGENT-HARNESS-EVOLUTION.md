@@ -363,7 +363,17 @@ authority surface (`src/core/learn/propose.ts`).
    final — unless revert evidence (`reverted:true`, a `reverted_at`/`revertedAt`
    stamp, or a `revert`/`reverted` event or phase name, the vocabulary the sibling
    outcome folds share) is stamped at or after the merge, in which case the
-   merge did not hold and the job counts as failed.
+   merge did not hold and the job counts as failed. The merge pipeline's
+   red-master journal (`metrics/red-master.jsonl`) contributes the
+   breakage those rows never spell: a fix-forward resolution leaves no
+   revert row and no REVERTED verdict, so the fold joins the standing
+   culprit set (`redMasterBreakageKeys`, resolved under both reviewed
+   repo labels — the same keys `learnFleetOutcomes` joins): a merged job
+   whose verdict row names exactly one `owner/repo#n` pull URL claimed by
+   that job alone and standing in the set counts as failed, theme
+   `checks` — the incident is default-branch check breakage. The set
+   carries no timestamp, so the merge's own stamp stays, and a contested
+   or foreign claim never resolves.
 2. **Cluster.** Failed jobs group by engine, tier and reason theme (`timeout`,
    `empty`, `capacity`, `checks`, `format`, `other`). A cluster needs at least
    3 failures; its score is failures weighted by the lane's error rate (an

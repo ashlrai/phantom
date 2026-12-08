@@ -123,6 +123,53 @@ const REAPER_GHOSTS = [
   'not json',
 ].join('\n');
 
+/**
+ * The merge pipeline's red-master journal rows (merge-bisect-backlog's
+ * redMasterRow contract): detected_et is the writer's ET stamp, culprit_pr
+ * the merged PR the bisect blamed, and the fix fields null together while
+ * the incident is unresolved or set together once fixed forward. Both
+ * resolved and unresolved incidents name their culprit — the breakage
+ * happened either way.
+ */
+const RED_MASTER_JOURNAL = [
+  JSON.stringify({ detected_et: '2026-11-26 09:00:00 EST', culprit_sha: 'abc1234', culprit_pr: 42, fix_pr: null, fixed_et: null, minutes_to_fix: null }),
+  JSON.stringify({ detected_et: '2026-11-25 14:00:00 EDT', culprit_sha: 'def5678', culprit_pr: 43, fix_pr: 99, fixed_et: '2026-11-25 16:30:00 EDT', minutes_to_fix: 150 }),
+  // Off-contract rows contribute no key: a null culprit and a torn line.
+  JSON.stringify({ detected_et: '2026-11-24 09:00:00 EST', culprit_sha: null, culprit_pr: null, fix_pr: null, fixed_et: null, minutes_to_fix: null }),
+  'not json',
+].join('\n');
+
+/**
+ * Merge rows whose pull URLs the standing breakage set resolves — the
+ * red-master journal's recorded culprits under both reviewed repo labels.
+ * Claims, contests and unresolvable verdicts follow the same
+ * unambiguous-claim rule the sibling outcome folds apply.
+ */
+const BREAKAGE_KEYS = new Set([
+  'ashlrai/phantom#42', 'ashlrai/ashlr-hub#43', 'ashlrai/phantom#44',
+  'ashlrai/phantom#45', 'ashlrai/phantom#47', 'ashlrai/phantom#48', 'ashlrai/phantom#49',
+]);
+const BREAKAGE_LEDGER = [
+  // A merge whose verdict row names a recorded culprit, claimed by this job alone — under both repo labels.
+  JSON.stringify({ job: 'bk', lane: 'claude', tier: 'work', outcome: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/42', ts: at(2) }),
+  JSON.stringify({ job: 'bl', lane: 'codex', tier: 'fix', outcome: 'MERGED', url: 'https://github.com/ashlrai/ashlr-hub/pull/43', ts: at(2) }),
+  // A merged PR the journal never recorded stays merged.
+  JSON.stringify({ job: 'bm', lane: 'grok', tier: 'work', outcome: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/77', ts: at(1) }),
+  // A contested claim: another job's publish row names the same culprit — neither resolves.
+  JSON.stringify({ job: 'bc1', lane: 'claude', tier: 'work', outcome: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/44', ts: at(2) }),
+  JSON.stringify({ job: 'bc2', lane: 'codex', tier: 'work', event: 'publish', class: 'pr', pr_url: 'https://github.com/ashlrai/phantom/pull/44', ts: at(1) }),
+  // A verdict naming two PRs is unresolvable even when one is a culprit.
+  JSON.stringify({ job: 'bt', lane: 'devin', tier: 'fix', outcome: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/45', html_url: 'https://github.com/ashlrai/phantom/pull/46', ts: at(1) }),
+  // The publish row claimed the culprit but the verdict row names no PR — the verdict's own key is required.
+  JSON.stringify({ job: 'bn', lane: 'local', tier: 'work', event: 'publish', class: 'pr', pr_url: 'https://github.com/ashlrai/phantom/pull/48', ts: at(3) }),
+  JSON.stringify({ job: 'bn', lane: 'local', tier: 'work', outcome: 'MERGED', ts: at(1) }),
+  // An already-failed job keeps its own theme; the join touches merges only.
+  JSON.stringify({ job: 'bf', lane: 'grok', tier: 'fix', outcome: 'FAILED', reason: 'timed out after 40m', pr_url: 'https://github.com/ashlrai/phantom/pull/47', ts: at(1) }),
+  // Inline revert evidence wins over the standing set: the merge already flipped and keeps the revert row's theme.
+  JSON.stringify({ job: 'br', lane: 'claude', tier: 'work', outcome: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/49', ts: at(3) }),
+  JSON.stringify({ job: 'br', lane: 'claude', tier: 'work', phase: 'publish', reverted: true, reason: 'timed out', ts: at(1) }),
+].join('\n');
+
 /** Launch rows attributing lane and tier to the terminated jobs; excluded row kinds never attribute. */
 const TERM_ATTRIBUTION = [
   JSON.stringify({ event: 'launch', job: 'RQ-K1', lane: 'claude', tier: 'work', ts: at(5) }),
@@ -184,6 +231,39 @@ describe('learn propose: ledger fold and clustering', () => {
     expect(jobs.has('ghost')).toBe(false);
     // The reverted merges feed the same failure clusters a REVERTED verdict would.
     expect(clusterFailures(jobs, null).reduce((n, c) => n + c.failures, 0)).toBe(3);
+  });
+
+  it('folds recorded red-master culprit merges as failed and keeps every unproven claim merged', () => {
+    const jobs = foldOutcomes([BREAKAGE_LEDGER], NOW.getTime(), 7 * DAY, BREAKAGE_KEYS);
+    expect(jobs.size).toBe(8);
+    // The culprit merges flip to failed under the checks theme — the
+    // incident is default-branch check breakage — keeping engine, tier
+    // and the merge's own stamp.
+    expect(jobs.get('bk')).toMatchObject({ merged: false, failed: true, theme: 'checks', engine: 'claude-cli', tier: 'work', at: Date.parse(at(2)) });
+    expect(jobs.get('bl')).toMatchObject({ merged: false, failed: true, theme: 'checks', engine: 'codex', tier: 'fix' });
+    // A PR the journal never recorded, a contested claim, a verdict naming
+    // two PRs and a verdict naming none all stay merged — the same
+    // unambiguous-claim rule the sibling outcome folds apply.
+    for (const id of ['bm', 'bc1', 'bt', 'bn']) expect(jobs.get(id)?.merged).toBe(true);
+    // An already-failed job keeps its own theme; the join touches merges only.
+    expect(jobs.get('bf')).toMatchObject({ failed: true, theme: 'timeout' });
+    // Inline revert evidence wins over the standing set: the merge already
+    // flipped and keeps the revert row's theme, not the breakage read.
+    expect(jobs.get('br')).toMatchObject({ merged: false, failed: true, theme: 'timeout' });
+    // The flipped merges cluster like any other failure evidence.
+    expect(clusterFailures(jobs, null).reduce((n, c) => n + c.failures, 0)).toBe(4);
+    expect(clusterFailures(jobs, null).find((c) => c.key === 'claude-cli/work/checks')?.failures).toBe(1);
+  });
+
+  it('changes nothing when the breakage set is absent, empty, null or unmatched', () => {
+    for (const keys of [undefined, null, new Set<string>()]) {
+      const jobs = foldOutcomes([BREAKAGE_LEDGER], NOW.getTime(), 7 * DAY, keys);
+      expect(jobs.get('bk')?.merged).toBe(true);
+      expect(jobs.get('bl')?.merged).toBe(true);
+    }
+    const jobs = foldOutcomes([BREAKAGE_LEDGER], NOW.getTime(), 7 * DAY, new Set(['ashlrai/phantom#999']));
+    expect(jobs.get('bk')?.merged).toBe(true);
+    expect(jobs.get('bl')?.merged).toBe(true);
   });
 
   it('ignores machinery-ledger rows the sibling jobs-ledger folds exclude', () => {
@@ -619,6 +699,36 @@ describe('learn propose: hypotheses', () => {
   it('counts a merge postdated by revert evidence as failed in the report totals', async () => {
     const report = await proposeHarnessChanges({ now: NOW, jobsText: REVERT_LEDGER, eventsText: null });
     expect(report.totals).toEqual({ jobs: 6, merged: 3, failed: 3 });
+  });
+
+  it('reads the red-master journal under the runs metrics dir and folds recorded culprits as failed', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'learn-propose-'));
+    try {
+      mkdirSync(join(dir, 'metrics'), { recursive: true });
+      writeFileSync(join(dir, 'metrics', 'jobs.jsonl'), [
+        // The journal's culprit_pr 42 resolves under both repo labels; PR 77 was never an incident.
+        JSON.stringify({ job: 'bk', lane: 'claude', tier: 'work', outcome: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/42', ts: at(1) }),
+        JSON.stringify({ job: 'bm', lane: 'claude', tier: 'work', outcome: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/77', ts: at(1) }),
+      ].join('\n') + '\n');
+      writeFileSync(join(dir, 'metrics', 'red-master.jsonl'), RED_MASTER_JOURNAL + '\n');
+      const report = await proposeHarnessChanges({ now: NOW, runsDir: dir });
+      expect(report.totals).toEqual({ jobs: 2, merged: 1, failed: 1 });
+      expect(report.clusters).toEqual([expect.objectContaining({ key: 'claude-cli/work/checks', failures: 1 })]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('honors the redMasterText seam — the legacy repo label resolves and an absent journal adds no evidence', async () => {
+    const jobs = JSON.stringify({ job: 'bl', lane: 'codex', tier: 'fix', outcome: 'MERGED', url: 'https://github.com/ashlrai/ashlr-hub/pull/43', ts: at(1) });
+    const seams = { now: NOW, jobsText: jobs, eventsText: null, stopsText: null, ghostsText: null } as const;
+    // culprit_pr 43 resolves under the pre-rename label the URL carries.
+    const report = await proposeHarnessChanges({ ...seams, redMasterText: RED_MASTER_JOURNAL });
+    expect(report.totals).toEqual({ jobs: 1, merged: 0, failed: 1 });
+    expect(report.clusters).toEqual([expect.objectContaining({ key: 'codex/fix/checks', failures: 1 })]);
+    // A missing (null), empty or malformed journal is absent evidence — the merge stays held.
+    for (const redMasterText of [null, '', 'not json\n']) {
+      const r = await proposeHarnessChanges({ ...seams, redMasterText });
+      expect(r.totals).toEqual({ jobs: 1, merged: 1, failed: 0 });
+    }
   });
 
   it('reads the runs-ROOT dispatch-events.log for kill verdicts, never the planner queue log', async () => {
