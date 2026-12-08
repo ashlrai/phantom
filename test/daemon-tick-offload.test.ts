@@ -26,8 +26,8 @@ vi.mock('../src/core/fleet/scorecard.js', () => ({ snapshotScorecardIfDue: mocks
 // import graph and ledger reads exceed the off-tick settle window.
 vi.mock('../src/core/learn/propose-sync.js', () => ({ syncHarnessProposals: mocks.proposeSync }));
 // Wholesale mock: keeps the pr-rating-sync off-tick job deterministic — the
-// real syncPrRatings scans repos and ledgers past the off-tick settle window.
-vi.mock('../src/core/metrics/pr-rating-sync.js', () => ({ syncPrRatings: mocks.prRatingSync }));
+// real syncPrRating scans repos and ledgers past the off-tick settle window.
+vi.mock('../src/core/metrics/pr-rating-sync.js', () => ({ syncPrRating: mocks.prRatingSync }));
 vi.mock('../src/core/portfolio/backlog.js', () => ({ buildBacklog: mocks.backlog }));
 vi.mock('../src/core/swarm/runner.js', () => ({ runSwarm: mocks.dispatch }));
 vi.mock('../src/core/fleet/automerge-pass.js', () => ({ runAutoMergePass: mocks.merge }));
