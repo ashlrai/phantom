@@ -14,7 +14,7 @@ import {
 } from '../core/agents/bus-cli-adapters.js';
 import { claimNoticeDir, claimNoticePaths } from '../core/fleet/claim-notice-send.js';
 import { appendClaimThreadBinding, validateClaimThreadKey } from '../core/fleet/claim-thread-binding-write.js';
-import { COORDINATION_CLAIM_FLAGS, COORDINATION_CLAIMS_HELP, readFleetCoordinationClaimsCommand } from './fleet-coordination-claims.js';
+import { COORDINATION_CLAIM_FLAGS, COORDINATION_CLAIMS_HELP, readFleetCoordinationClaimsCommand } from './coordination-claims-helper.js';
 
 const USAGE = 'Usage: ashlr fleet coordination <claim|release|return|returns|claims|handoff|board|post|inbox|assign> [options]';
 export const FLEET_COORDINATION_HELP = [
