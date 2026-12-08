@@ -64,7 +64,14 @@ import {
 // `publish_inferred` (reaper-inferred publish verdicts), the
 // `defer_covered`/`noop_covered` non-self cover cites and the
 // `handoff_lanes`/`handoff_targets` tallies completing the advisory's
-// trigger/lane/target triple. A `held_environment` block is the
+// trigger/lane/target triple, plus a nested `market` block carrying the
+// market's recorded routing verdict on the same members — the sibling's
+// unknown_market_* cluster: decision coverage, reason-code and per-lane
+// rejection tallies, the chosen-lane agree/diverge split under the same
+// recorded-lane gate market_decisions applies, declared hints and
+// override codes — queue-side routing-intent context that names where
+// the market sent the cohort's unexplained work, never the weight. A
+// `held_environment` block is the
 // held-side complement for the three provider-environment families
 // non_held tallies — the session-handoff advisory, the confirmed
 // autobackoff provider-wall hold and the slot-throttle pool
@@ -601,8 +608,12 @@ export interface RouterTuneCohort {
    * `provider_wall_patterns`/`provider_wall_lanes` tally the hold
    * receipt's recorded pattern signature and held lane beside
    * `provider_wall_triggers` (the sibling's
-   * `unknown_provider_wall_patterns`/`unknown_provider_wall_lanes`).
-   * Advisory only — none of it feeds the weight.
+   * `unknown_provider_wall_patterns`/`unknown_provider_wall_lanes`),
+   * and `market` carries the market's recorded routing verdict on
+   * the same members — the sibling's `unknown_market_*` cluster:
+   * decision coverage, reason-code and per-lane rejection tallies,
+   * the chosen-lane agree/diverge split, declared hints and override
+   * codes. Advisory only — none of it feeds the weight.
    */
   non_held: {
     /** Member outcomes with no held merge. */
@@ -736,6 +747,72 @@ export interface RouterTuneCohort {
      * no bounded reason. Null when no member recorded a no-op verdict.
      */
     noop_reasons: { reason: string; jobs: number }[] | null;
+    /**
+     * The market's recorded routing verdict on the cohort's non-held
+     * members — the same newest `route_decision` fields the
+     * `market_decisions` block tallies over every member, scoped to
+     * the members that produced no held merge: the sibling
+     * router.weight-proposals `unknown_market_*` cluster folded per
+     * cohort. `decisions_known` counts the members whose newest
+     * decision named the job (any recorded `market_lane`/
+     * `market_preferred`/`market_override`/`market_reasons`/
+     * `market_rejected` field — a decision whose every field failed
+     * to parse stays uncounted, the same gate `market_decisions`
+     * applies). `reasons_known`/`reasons` tally the decision
+     * `reason_codes` over the members that recorded a non-empty list;
+     * `rejected` counts members whose decision recorded a non-empty
+     * per-lane `rejected_lanes` list and `rejected_reasons` tallies
+     * the distinct recorded rejection codes — each member contributes
+     * each code once however many lanes rejected it for it.
+     * `lanes_known`/`lanes` tally the recorded chosen lanes and
+     * `lane_agree`/`lane_diverge` split them against the member's
+     * recorded running lane under the same recorded-lane gate
+     * `market_decisions` applies — members attributed through the
+     * chosen-lane fallback recorded no running lane, so they hold
+     * `lanes_known` coverage without an agree/diverge verdict.
+     * `preferred_known`/`preferred` tally the declared lane hints and
+     * `overrides`/`override_reasons` count the members whose decision
+     * recorded an override verdict and tally its codes. This is
+     * queue-side routing-intent context like the sibling's: it names
+     * where the market sent the cohort's unexplained work and why —
+     * `no_runnable_lane`/`global_admission` read as capacity-blocked,
+     * `preferred_lane`/`healthy_capacity` as routable-and-waiting —
+     * and never feeds the weight. The block is null when no non-held
+     * member recorded a decision, never zero-filled; inside it each
+     * tally stays null when that signal recorded nothing.
+     */
+    market: {
+      /** Non-held members whose newest route_decision named the job. */
+      decisions_known: number;
+      /** Non-held members whose decision recorded a non-empty reason_codes list. */
+      reasons_known: number;
+      /** Recorded decision reason-code tallies; null when none recorded. */
+      reasons: { reason: string; jobs: number }[] | null;
+      /** Non-held members whose decision recorded a non-empty per-lane rejection list. */
+      rejected: number;
+      /** Recorded rejection-code tallies; null when none recorded. */
+      rejected_reasons: { reason: string; jobs: number }[] | null;
+      /** Non-held members whose decision recorded a chosen lane. */
+      lanes_known: number;
+      /** Recorded chosen-lane tallies; null when none recorded. */
+      lanes: { lane: string; jobs: number }[] | null;
+      /**
+       * Of `lanes_known`, members whose recorded running lane equals
+       * the decision's chosen lane — the same recorded-lane gate
+       * `market_decisions`' `lane_agree` applies.
+       */
+      lane_agree: number;
+      /** Of `lanes_known`, members whose recorded running lane differs from the chosen lane. */
+      lane_diverge: number;
+      /** Non-held members whose decision recorded a declared lane hint. */
+      preferred_known: number;
+      /** Recorded preferred-lane tallies; null when none recorded. */
+      preferred: { lane: string; jobs: number }[] | null;
+      /** Non-held members whose decision recorded an override verdict. */
+      overrides: number;
+      /** Recorded override-code tallies; null when none recorded. */
+      override_reasons: { reason: string; jobs: number }[] | null;
+    } | null;
   };
   /**
    * The provider-environment evidence families `non_held` tallies —
@@ -1754,6 +1831,19 @@ interface CohortAcc {
   nonHeldSkipReasons: Map<string, number>;
   nonHeldDeferReasons: Map<string, number>;
   nonHeldNoopReasons: Map<string, number>;
+  nonHeldMarketDecisions: number;
+  nonHeldMarketReasonsKnown: number;
+  nonHeldMarketReasonLabels: Map<string, number>;
+  nonHeldMarketRejected: number;
+  nonHeldMarketRejectedReasons: Map<string, number>;
+  nonHeldMarketLaneKnown: number;
+  nonHeldMarketLaneAgree: number;
+  nonHeldMarketLaneDiverge: number;
+  nonHeldMarketLaneLabels: Map<string, number>;
+  nonHeldMarketPreferredKnown: number;
+  nonHeldMarketPreferredLabels: Map<string, number>;
+  nonHeldMarketOverrides: number;
+  nonHeldMarketOverrideReasons: Map<string, number>;
   heldHandoffs: number;
   heldHandoffTriggers: Map<string, number>;
   heldHandoffLanes: Map<string, number>;
@@ -1904,6 +1994,13 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     nonHeldProviderWallTriggers: new Map(), nonHeldProviderWallPatterns: new Map(),
     nonHeldProviderWallLanes: new Map(), nonHeldPoolKinds: new Map(), nonHeldSkipReasons: new Map(),
     nonHeldDeferReasons: new Map(), nonHeldNoopReasons: new Map(),
+    nonHeldMarketDecisions: 0, nonHeldMarketReasonsKnown: 0,
+    nonHeldMarketReasonLabels: new Map(), nonHeldMarketRejected: 0,
+    nonHeldMarketRejectedReasons: new Map(), nonHeldMarketLaneKnown: 0,
+    nonHeldMarketLaneAgree: 0, nonHeldMarketLaneDiverge: 0,
+    nonHeldMarketLaneLabels: new Map(), nonHeldMarketPreferredKnown: 0,
+    nonHeldMarketPreferredLabels: new Map(), nonHeldMarketOverrides: 0,
+    nonHeldMarketOverrideReasons: new Map(),
     heldHandoffs: 0, heldHandoffTriggers: new Map(), heldHandoffLanes: new Map(),
     heldHandoffTargets: new Map(),
     heldProviderWalls: 0, heldProviderWallTriggers: new Map(), heldProviderWallPatterns: new Map(),
@@ -2169,6 +2266,56 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     if (o.provider_wall_pattern !== null) incrementTally(c.nonHeldProviderWallPatterns, o.provider_wall_pattern);
     if (o.provider_wall_lane !== null) incrementTally(c.nonHeldProviderWallLanes, o.provider_wall_lane);
     if (o.pool_kind !== null) incrementTally(c.nonHeldPoolKinds, o.pool_kind);
+    // The market's recorded routing verdict on the same non-held
+    // members — the newest route_decision's chosen/preferred lanes,
+    // override, reason_codes and per-lane rejections the outcome fold
+    // already joined, the same fields the market_decisions block
+    // tallies over every member scoped here to the members that
+    // produced no held merge: the sibling router.weight-proposals
+    // unknown_market_* cluster per cohort. Queue-side routing-intent
+    // context — it names where the market sent the unexplained work
+    // and why, and never feeds the weight. The decision gate matches
+    // market_decisions (any recorded market_* field means the job's
+    // newest decision row named it); the chosen-lane agree/diverge
+    // split keeps the same recorded-lane gate — a member attributed
+    // through the chosen-lane fallback recorded no running lane, so
+    // it holds lanes_known coverage without an agree/diverge verdict.
+    // Rejected lanes fold under the same gate (a non-empty list
+    // satisfies it) and each member contributes each distinct code
+    // once however many lanes rejected it for it.
+    if (o.market_lane !== null || o.market_preferred !== null || o.market_override !== null ||
+        o.market_reasons !== null || o.market_rejected !== null) {
+      c.nonHeldMarketDecisions++;
+      if (o.market_reasons !== null && o.market_reasons.length > 0) {
+        c.nonHeldMarketReasonsKnown++;
+        for (const code of o.market_reasons) incrementTally(c.nonHeldMarketReasonLabels, code);
+      }
+      if (o.market_rejected !== null && o.market_rejected.length > 0) {
+        c.nonHeldMarketRejected++;
+        const rejectedCodes = new Set<string>();
+        for (const entry of o.market_rejected) {
+          if (entry.reasons === null) continue;
+          for (const code of entry.reasons) rejectedCodes.add(code);
+        }
+        for (const code of rejectedCodes) incrementTally(c.nonHeldMarketRejectedReasons, code);
+      }
+      if (o.market_lane !== null) {
+        c.nonHeldMarketLaneKnown++;
+        if (o.lane !== null) {
+          if (o.market_lane === o.lane) c.nonHeldMarketLaneAgree++;
+          else c.nonHeldMarketLaneDiverge++;
+        }
+        incrementTally(c.nonHeldMarketLaneLabels, o.market_lane);
+      }
+      if (o.market_preferred !== null) {
+        c.nonHeldMarketPreferredKnown++;
+        incrementTally(c.nonHeldMarketPreferredLabels, o.market_preferred);
+      }
+      if (o.market_override !== null) {
+        c.nonHeldMarketOverrides++;
+        incrementTally(c.nonHeldMarketOverrideReasons, o.market_override);
+      }
+    }
   }
   // Provider-environment evidence on held merges: the same three
   // families the non_held block tallies — the session-handoff
@@ -2681,6 +2828,21 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
         skip_reasons: topJobs(c.nonHeldSkipReasons, 'reason'),
         defer_reasons: topJobs(c.nonHeldDeferReasons, 'reason'),
         noop_reasons: topJobs(c.nonHeldNoopReasons, 'reason'),
+        market: c.nonHeldMarketDecisions === 0 ? null : {
+          decisions_known: c.nonHeldMarketDecisions,
+          reasons_known: c.nonHeldMarketReasonsKnown,
+          reasons: topJobs(c.nonHeldMarketReasonLabels, 'reason'),
+          rejected: c.nonHeldMarketRejected,
+          rejected_reasons: topJobs(c.nonHeldMarketRejectedReasons, 'reason'),
+          lanes_known: c.nonHeldMarketLaneKnown,
+          lanes: topJobs(c.nonHeldMarketLaneLabels, 'lane'),
+          lane_agree: c.nonHeldMarketLaneAgree,
+          lane_diverge: c.nonHeldMarketLaneDiverge,
+          preferred_known: c.nonHeldMarketPreferredKnown,
+          preferred: topJobs(c.nonHeldMarketPreferredLabels, 'lane'),
+          overrides: c.nonHeldMarketOverrides,
+          override_reasons: topJobs(c.nonHeldMarketOverrideReasons, 'reason'),
+        },
       },
       held_environment: c.heldHandoffs === 0 && c.heldProviderWalls === 0 && c.heldPoolThrottles === 0 ? null : {
         handoffs_known: c.heldHandoffs,
