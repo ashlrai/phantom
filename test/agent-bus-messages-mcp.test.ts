@@ -120,6 +120,7 @@ describe('ashlr_agent_bus_messages registration', () => {
         excludeFrom: { type: 'string' }, inReplyTo: { type: 'string' },
         id: { type: 'string' }, bodyKind: { type: 'string' },
         to: { type: 'string' }, result: { type: 'string' },
+        key: { type: 'string' },
         limit: { type: 'integer' },
       },
     });
@@ -132,6 +133,7 @@ describe('ashlr_agent_bus_messages argument gates', () => {
       { limit: 0 }, { limit: 1025 }, { limit: 2.5 }, { limit: '5' }, { limit: null },
       { kind: 'bogus' }, { kind: 'ASK' }, { kind: '' }, { kind: 5 },
       { result: 'bogus' }, { result: 'FAILED' }, { result: '' }, { result: 5 },
+      { key: 'not-a-key' }, { key: 'repo:' }, { key: 'has space' }, { key: '' }, { key: 5 },
       { agent: 'has space' }, { agent: '' }, { agent: 5 }, { agent: 'x'.repeat(129) },
       { job: 'has space' }, { thread: 'has space' }, { thread: '' },
       { from: 'has space' }, { excludeFrom: '' }, { to: 5 },
@@ -245,6 +247,19 @@ describe('ashlr_agent_bus_messages read', () => {
     expect(await ids({ bodyKind: 'note' })).toEqual(['msg-6', 'msg-5', 'msg-2']);
     expect(await ids({ result: 'failed' })).toEqual(['msg-4']);
     expect(await ids({ result: 'complete' })).toEqual([]);
+    // key keeps the bodies declaring a claim key overlapping the v2 key —
+    // msg-1's work.post announces repo:ashlrai/phantom, msg-3's queue:q;
+    // every other body declares none and a key-shaped string in free text
+    // is not a declaration.
+    expect(await ids({ key: 'repo:ashlrai/phantom' })).toEqual(['msg-1']);
+    expect(await ids({ key: 'path:ashlrai/phantom:src/**' })).toEqual(['msg-1']);
+    expect(await ids({ key: 'queue:q' })).toEqual(['msg-3']);
+    expect(await ids({ key: 'repo:other/x' })).toEqual([]);
+    // A path glob may carry spaces — the claim-key grammar, not the
+    // printable-label bound, validates this argument.
+    expect(await ids({ key: 'path:ashlrai/phantom:my dir/**' })).toEqual(['msg-1']);
+    expect(await ids({ key: 'repo:ashlrai/phantom', kind: 'reply' })).toEqual([]);
+    expect(await ids({ key: 'repo:ashlrai/phantom', job: 'RQ-MSG1' })).toEqual(['msg-1']);
     // since/before compose into one [since, before) window on receivedAt.
     expect(await ids({ since: new Date(T0 + 2 * MIN).toISOString() }))
       .toEqual(['msg-6', 'msg-5', 'msg-4', 'msg-3']);

@@ -4594,15 +4594,29 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "string",
         },
+        "channel": {
+          "description": "<description>",
+          "type": "string",
+        },
         "contains": {
           "description": "<description>",
           "maxLength": 512,
           "minLength": 1,
           "type": "string",
         },
+        "excludeFrom": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
         "excludeOwner": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,256}$",
+          "type": "string",
+        },
+        "from": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
         },
         "id": {
@@ -4637,6 +4651,20 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
             "completed",
             "expired",
           ],
+          "type": "string",
+        },
+        "to": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "topic": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "with": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
         },
       },
@@ -5943,6 +5971,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
         },
+        "key": {
+          "description": "<description>",
+          "type": "string",
+        },
         "kind": {
           "description": "<description>",
           "enum": [
@@ -6190,6 +6222,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "job": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "key": {
+          "description": "<description>",
           "type": "string",
         },
         "kind": {
@@ -6581,6 +6617,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "job": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "key": {
+          "description": "<description>",
           "type": "string",
         },
         "kind": {

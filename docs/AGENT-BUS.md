@@ -118,10 +118,19 @@ match so a `work.release` body's own `released`/`completed` outcome, every
 other body kind and a result carrying no outcome never match — the
 envelope-level audit trail the feed's per-job newest-result `--result`
 cannot show, since a job that failed then recovered still lists its
-earlier `failed` receipt here — `--limit <n>`)
+earlier `failed` receipt here — `--key <claimKey>` for only the messages
+whose body declares a claim key overlapping that v2 claim key — the same
+`busBodyClaimKeyMatch`/`claimKeysOverlap` verdict `comms bus read|watch
+--key`, `work statuses --key`, `claim list --key`, `work mine --key`,
+`work next --key` and the work feed's `--key` apply: a `work.post` body's
+`claimKeys` entry or a `work.claim`/`work.release`/`work.result` body's
+own `claimKey` matches, every other body kind and a body declaring no key
+never does, so "which of the fleet's traffic touches this repo, path,
+queue or pull request" is one filtered read of the whole fleet timeline —
+`--limit <n>`)
 or GET `/api/verse/agent-bus/messages` with the same
 `since`, `before`, `agent`, `with`, `kind`, `priority`, `job`, `thread`, `channel`,
-`topic`, `contains`, `from`, `excludeFrom`, `inReplyTo`, `id`, `bodyKind`, `to`, `result` and `limit` params. Both return `agent-messages.v1`: newest
+`topic`, `contains`, `from`, `excludeFrom`, `inReplyTo`, `id`, `bodyKind`, `to`, `result`, `key` and `limit` params. Both return `agent-messages.v1`: newest
 first, each with `id`, `ts`, `priority` (the envelope's P0–P3 band, the
 same band `comms bus read --priority` filters on), `from` and `to` (name and lane, lane `null` when
 unknown), `kind` (ask, reply, handoff, status, blocker), a scrubbed one-line

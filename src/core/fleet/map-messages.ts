@@ -7,7 +7,8 @@
  * the shared `phm messages` pipeline (agent-messages.ts) with the map's own
  * agent-to-agent rule and the same filter vocabulary `phm messages` parses —
  * agent/with, kind, priority, job, thread, channel, topic, contains,
- * from/exclude-from, in-reply-to, id, body-kind and to all match exactly the way
+ * from/exclude-from, in-reply-to, id, body-kind, to, key and result all match
+ * exactly the way
  * that read matches them, so a filtered question about the map feed gets the
  * same answer every other bus read gives. Display text and a short summary
  * leave this read, and both are passed through the shared secret scrub again here,
@@ -34,7 +35,7 @@ export interface MapMessagesFlags {
   agent?: string; with?: string; kind?: string; priority?: string; job?: string;
   thread?: string; channel?: string; topic?: string; contains?: string;
   from?: string; excludeFrom?: string; inReplyTo?: string; id?: string; bodyKind?: string; to?: string;
-  result?: string;
+  result?: string; key?: string;
 }
 
 /** Key order is the JSON contract. `fromNode`/`toNode` are map node ids (`leader`, `lane:<name>`, `job:<id>`), null when the map does not draw that agent. */
@@ -125,7 +126,7 @@ export function parseMapMessagesQuery(input: MapMessagesFlags = {}, now = Date.n
     agent: input.agent, with: input.with, kind: input.kind, priority: input.priority, job: input.job,
     thread: input.thread, channel: input.channel, topic: input.topic, contains: input.contains,
     from: input.from, excludeFrom: input.excludeFrom, inReplyTo: input.inReplyTo, id: input.id,
-    bodyKind: input.bodyKind, to: input.to, result: input.result,
+    bodyKind: input.bodyKind, to: input.to, result: input.result, key: input.key,
   }, now);
   if (!shared.ok) return shared;
   return { ok: true, query: { ...shared.query, since, before, limit } };
@@ -159,7 +160,7 @@ export function readMapMessages(input: MapMessagesFlags = {}, options: MapMessag
 /** The query keys the read accepts — the CLI filter dimensions plus `limit`. */
 const MAP_MESSAGES_QUERY_KEYS = ['since', 'before', 'limit', 'agent', 'with', 'kind', 'priority',
   'job', 'thread', 'channel', 'topic', 'contains', 'from', 'excludeFrom', 'inReplyTo', 'id', 'bodyKind', 'to',
-  'result'] as const;
+  'result', 'key'] as const;
 
 /** GET /api/fleet/map/messages[?since=15m&before=1h&limit=20&…]: 200 the messages, 400 a bad query, 503 the typed "unknown" read. */
 export function mapMessagesResponse(url: string, options: BusInboxOptions = {}): { status: 200 | 400 | 503; body: MapMessages | { error: string } } {

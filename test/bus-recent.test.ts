@@ -135,6 +135,34 @@ describe('phm bus recent', () => {
       .toEqual({ ok: false, error: '--result takes one of reserved, admitted, complete, failed.' });
   });
 
+  it('the key filter keeps only bodies declaring a claim key overlapping it', () => {
+    const root = store();
+    const post = (id: string, at: number, body: Record<string, unknown>) =>
+      expect(appendBusInbox({ id, from: 'claude', to: 'leader', priority: 'P2', ttl: 86_400_000, body },
+        { root, now: () => at }).status).toBe('posted');
+    post('k1', T0, { kind: 'work.post', jobId: 'RQ-KEY1', title: 'ship it', repo: 'a/b',
+      claimKeys: ['repo:a/b', 'queue:peer-work-abc'] });
+    post('k2', T0 + 1_000, { kind: 'work.claim', claimKey: 'repo:a/b', token: 'tok-1' });
+    post('k3', T0 + 2_000, { kind: 'work.release', claimKey: 'queue:peer-work-abc', token: 'tok-2', outcome: 'released' });
+    post('k4', T0 + 3_000, { text: 'claim repo:a/b when free' });
+    // repo: overlaps the post's repo: entry and the claim's own claimKey;
+    // queue: overlaps the post's queue: entry and the release's; a path
+    // query overlaps the declared whole-repo key. The kindless note's
+    // key-shaped text is not a declaration and never matches.
+    expect(readBusRecent({ key: 'repo:a/b' }, { root, now: () => NOW }))
+      .toMatchObject({ ok: true, result: { matched: 2 } });
+    expect(readBusRecent({ key: 'queue:peer-work-abc' }, { root, now: () => NOW }))
+      .toMatchObject({ ok: true, result: { matched: 2 } });
+    expect(readBusRecent({ key: 'path:a/b:src/**' }, { root, now: () => NOW }))
+      .toMatchObject({ ok: true, result: { matched: 2 } });
+    expect(readBusRecent({ key: 'repo:other/x' }, { root, now: () => NOW }))
+      .toMatchObject({ ok: true, result: { matched: 0, messages: [] } });
+    // A malformed claim key is a usage error, never a silent empty page —
+    // the same refusal every other bus read's key filter gives.
+    expect(readBusRecent({ key: 'not-a-key' }, { root, now: () => NOW }))
+      .toEqual({ ok: false, error: '--key takes a v2 claim key (repo:, path:, queue: or pr:).' });
+  });
+
   it('reports the true filtered total as matched and counts damaged rows as skipped', () => {
     const root = store([[T0, 'leader', 'claude', 'first'], [T0 + 1_000, 'claude', 'leader', 'second'], [T0 + 2_000, 'codex', 'claude', 'third']]);
     // matched counts every filter-kept row, not only the listed page.

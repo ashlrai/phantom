@@ -2,7 +2,7 @@
 import type { BusCliAdapter } from '../core/agents/bus-cli-adapters.js';
 import type { BusInboxOptions } from '../core/fleet/bus-inbox.js';
 
-export const BUS_RECENT_USAGE = `Usage: phm bus recent [--since 5m] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--frame <cli>] [--json]
+export const BUS_RECENT_USAGE = `Usage: phm bus recent [--since 5m] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--frame <cli>] [--json]
 
 Agent-to-agent messages from the last 5 minutes (or --since 10m, 2h, 1d), newest
 first: time, from, to, kind and a plain summary of at most 100 characters.
@@ -27,7 +27,7 @@ export async function cmdBusRecent(args: string[], out: (text: string) => void =
   if (args.some(arg => arg === '--help' || arg === '-h')) { out(BUS_RECENT_USAGE); return 0; }
   let json = false, frame: string | undefined;
   const values: { since?: string; before?: string; agent?: string; with?: string; kind?: string; priority?: string;
-    job?: string; thread?: string; channel?: string; topic?: string; contains?: string; from?: string; excludeFrom?: string; to?: string; inReplyTo?: string; id?: string; bodyKind?: string; result?: string } = {};
+    job?: string; thread?: string; channel?: string; topic?: string; contains?: string; from?: string; excludeFrom?: string; to?: string; inReplyTo?: string; id?: string; bodyKind?: string; result?: string; key?: string } = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!, value = args[i + 1];
     if (arg === '--json' && !json) { json = true; continue; }
@@ -37,7 +37,7 @@ export async function cmdBusRecent(args: string[], out: (text: string) => void =
       : arg === '--job' ? 'job' : arg === '--thread' ? 'thread' : arg === '--channel' ? 'channel' : arg === '--topic' ? 'topic'
       : arg === '--contains' ? 'contains' : arg === '--from' ? 'from' : arg === '--exclude-from' ? 'excludeFrom'
       : arg === '--to' ? 'to' : arg === '--in-reply-to' ? 'inReplyTo' : arg === '--id' ? 'id' : arg === '--body-kind' ? 'bodyKind'
-      : arg === '--result' ? 'result' : null;
+      : arg === '--result' ? 'result' : arg === '--key' ? 'key' : null;
     if (!key || values[key] !== undefined || value === undefined || value.startsWith('--')) { err(BUS_RECENT_USAGE); return 2; }
     values[key] = value; i++;
   }

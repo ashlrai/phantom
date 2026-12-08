@@ -41,7 +41,9 @@
  * component of a well-formed `group:<room>:<topic>` address — the
  * shared `groupAddressTopicOf` match every other bus read's `topic`
  * filter applies — `contains` the bounded needle `busReadContains`
- * normalizes and `limit` an integer in 1–1024 (the projection's own
+ * normalizes, `key` the v2 claim key `parseClaimKey` validates — wider
+ * than the printable-label bound since a `path:` glob may carry spaces
+ * — and `limit` an integer in 1–1024 (the projection's own
  * default of 50 applies when absent). Unknown keys, wrong types,
  * caller roots and malformed values are all refused before the store
  * is touched.
@@ -63,7 +65,7 @@ import {
   parseSince, readAgentMessages,
   type AgentMessageKind, type AgentMessages, type AgentMessagesQuery,
 } from '../fleet/agent-messages.js';
-import { WORK_RESULT_OUTCOMES } from './bus-v2-schema.js';
+import { WORK_RESULT_OUTCOMES, parseClaimKey } from './bus-v2-schema.js';
 import { agentChannelNameSchema } from './bus-identity.js';
 import { busReadContains } from './bus-unified.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
@@ -73,7 +75,7 @@ const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
 const MESSAGE_KEYS = new Set([
   'since', 'before', 'agent', 'with', 'kind', 'priority', 'job', 'thread',
-  'contains', 'from', 'excludeFrom', 'inReplyTo', 'channel', 'topic', 'id', 'bodyKind', 'to', 'result', 'limit',
+  'contains', 'from', 'excludeFrom', 'inReplyTo', 'channel', 'topic', 'id', 'bodyKind', 'to', 'result', 'key', 'limit',
 ]);
 const LABEL_KEYS = ['job', 'thread', 'from', 'excludeFrom', 'inReplyTo', 'id', 'bodyKind', 'to'] as const;
 
@@ -91,7 +93,9 @@ export type AgentBusMessagesArgs = AgentMessagesQuery;
  * channel-name grammar, `since`/`before` resolve through `parseSince`
  * to a safe non-negative epoch-ms integer (`before` the exclusive
  * upper bound composing with `since` into one [since, before)
- * window), `contains` normalizes through `busReadContains` and `limit`
+ * window), `contains` normalizes through `busReadContains`, `key`
+ * validates through `parseClaimKey` — the v2 claim-key grammar wider
+ * than the printable-label bound — and `limit`
  * stays inside the projection's bound. `with` without `agent` is
  * refused exactly as `--with` without `--agent` is. Unknown keys,
  * wrong types, caller roots and malformed values are all refused
@@ -160,6 +164,17 @@ export function parseAgentBusMessagesArgs(args: Record<string, unknown>): AgentB
   if (result !== undefined) {
     if (typeof result !== 'string' || !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) return null;
     query.result = result as AgentMessagesQuery['result'];
+  }
+  const key = args.key;
+  if (key !== undefined) {
+    // `key` takes the v2 claim-key grammar `parseClaimKey` owns — wider
+    // than the printable-label bound the label keys share, since a
+    // `path:` glob may run to 256 chars and carry spaces; a malformed
+    // value is refused, never a silently widened or emptied page — the
+    // same verdict `parseAgentMessagesQuery` and every other bus read's
+    // key filter apply.
+    if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
+    query.key = key;
   }
   const limit = args.limit;
   if (limit !== undefined) {
