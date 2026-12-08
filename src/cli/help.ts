@@ -1063,6 +1063,10 @@ export function agentDocsText(): string {
   lines.push('Agent bus trail: ashlr_agent_bus_trail — the `phm trail');
   lines.push('list|show|resume` stigmergy-marker reads over MCP; read-only,');
   lines.push('missing-vs-unavailable stays honest, claim tokens never surface.');
+  lines.push('Agent bus peer inbox: ashlr_agent_bus_peer_inbox — the');
+  lines.push('`phm agentnet peers read` admitted peer-mail page over MCP;');
+  lines.push('read-only, required agent ref, the full peers read filter set,');
+  lines.push('matched stays null when unproven, peer labels never identities.');
   lines.push('Agent bus session handoffs: ashlr_agent_bus_session_handoff and');
   lines.push('ashlr_agent_bus_session_handoffs — the `phm checkpoint handoff');
   lines.push('show|list`/`fleet_session_handoff(s)` journal reads over MCP;');

@@ -660,6 +660,17 @@ shared WORK FEED markers — so a host hands a CLI's next turn remote-authored
 peer content as marked-untrusted data in a single block. `peers mesh` and
 every other verb refuse `--frame`.
 
+The admitted peer-mail page also has an MCP surface that needs no peer
+session: `ashlr_agent_bus_peer_inbox` on the native `phm mcp` gateway takes
+a required `agent` ref, resolves the live callsigns the agent's identity
+denotes through the same bindings join `agents bus work mine --peers` and
+`agents bus status` apply, and serves the same admission proofs and full
+`peers read` filter set as a cursor-paged read — `after`/`limit`/`nextCursor`,
+`matched`/`omitted` (null when the count is unproven), per-row `admittedFor`
+and each store's own missing/available/unavailable coverage — so an
+MCP-connected agent reads exactly the peer mail its enrolled callsigns are
+admitted for without holding `PHM_AGENTNET_*`.
+
 Channel proposals preview by default; `--apply` and identity registration record
 local drafts. Actual bot/channel provisioning needs a reviewed provisioner and
 outbound approval. Session bindings come from the trusted host, never a callsign
