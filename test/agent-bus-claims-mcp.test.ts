@@ -29,6 +29,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { callNativeTool, listNativeTools, nativeToolSafety } from '../src/core/mcp-native.js';
 import { acquireCoordination, type CoordinationOrigin } from '../src/core/agents/claim-store.js';
 import { registerAgentIdentity, stableAgentId } from '../src/core/agents/bus-identity.js';
+import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
 
 const NAME = 'ashlr_agent_bus_claims';
 
@@ -110,7 +111,7 @@ describe('ashlr_agent_bus_claims registration', () => {
         key: { type: 'string' }, owner: { type: 'string' }, excludeOwner: { type: 'string' },
         contains: { type: 'string' }, origin: { type: 'string', enum: ['resource', 'message', 'team', 'board'] },
         repo: { type: 'string' }, since: { type: 'string' }, before: { type: 'string' },
-        job: { type: 'string' }, jobs: { type: 'boolean' }, limit: { type: 'integer' },
+        job: { type: 'string' }, jobs: { type: 'boolean' }, diverged: { type: 'boolean' }, limit: { type: 'integer' },
       },
     });
   });
@@ -129,6 +130,7 @@ describe('ashlr_agent_bus_claims argument gates', () => {
       { before: 5 }, { before: 'bogus' }, { before: null }, { before: '' },
       { job: 'has space' }, { job: '' }, { job: 'x'.repeat(129) }, { job: 5 }, { job: null },
       { jobs: 'yes' }, { jobs: 1 }, { jobs: null },
+      { diverged: 'yes' }, { diverged: 1 }, { diverged: null },
       { limit: 0 }, { limit: -1 }, { limit: 1.5 }, { limit: '5' }, { limit: null }, { limit: 1025 },
     ];
     for (const args of bad) {
@@ -261,6 +263,37 @@ describe('ashlr_agent_bus_claims read', () => {
     const scoped = await read({ job: 'RQ-ALPHA' });
     expect(typeof scoped.feed).toBe('string');
     expect(scoped.claims.length).toBeLessThanOrEqual(6);
+  });
+
+  it('keeps only claims blocking a diverged feed job under diverged', async () => {
+    // A work.post announces RQ-DIV and RQ-OK under the server-owned fleet
+    // root; only RQ-DIV's complete result lands after the announcement —
+    // the reported-done-but-unreconciled verdict claim list --diverged
+    // narrows to.
+    const post = (jobId: string, claimKeys: string[]) => ({ kind: 'work.post', jobId, title: 'T',
+      repo: 'a/b', claimKeys, provider: 'devin' });
+    const append = (id: string, body: unknown, at: number) =>
+      appendBusInbox({ id, from: 'agent-1', to: 'leaders', priority: 'P2',
+        ttl: 86_400_000, body }, { root: fleetRoot, now: () => at });
+    expect(append('w-post-div', post('RQ-DIV', ['queue:RQ-DIV']), NOW).status).toBe('posted');
+    expect(append('w-post-ok', post('RQ-OK', ['queue:RQ-OK']), NOW).status).toBe('posted');
+    expect(append('w-result-div', { kind: 'work.result', jobId: 'RQ-DIV', claimKey: 'queue:RQ-DIV',
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', outcome: 'complete' }, NOW + 60_000).status).toBe('posted');
+    claim('queue:RQ-DIV', 'worker');
+    claim('queue:RQ-OK', 'worker');
+    claim('repo:other/repo', 'worker');
+
+    const page = await read({ diverged: true });
+    expect(page['feed']).toBe('ok');
+    expect(page['divergedJobs']).toBe(1);
+    expect(page.claims.map(row => row.key)).toEqual(['queue:RQ-DIV']);
+    // Without the filter the same table lists every live claim and reports
+    // no feed state — the diverged read never ran.
+    const plain = await read({});
+    expect(plain['feed']).toBeUndefined();
+    expect(plain['divergedJobs']).toBeUndefined();
+    expect(plain.claims).toHaveLength(3);
   });
 
   it('keeps unavailable honest — a damaged store never reads as an empty list', async () => {

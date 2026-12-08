@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AshlrConfig, DaemonTick } from '../src/core/types.js';
 import { makeFixture, makeCfg, type H1Fixture } from './helpers/h1-fixture.js';
 
-const mocks = vi.hoisted(() => ({ heal: vi.fn(), ancillary: vi.fn(), reflection: vi.fn(), backlog: vi.fn(), dispatch: vi.fn(), merge: vi.fn(), bridge: vi.fn(), scorecard: vi.fn(() => ({ wrote: false })) }));
+const mocks = vi.hoisted(() => ({ heal: vi.fn(), ancillary: vi.fn(), reflection: vi.fn(), backlog: vi.fn(), dispatch: vi.fn(), merge: vi.fn(), bridge: vi.fn(), scorecard: vi.fn(() => ({ wrote: false })), proposeSync: vi.fn(async () => ({ state: 'ok', jobs: 0, failed: 0, merged: 0, clusters: 0, proposed: 0, recorded: 0, refused: 0 })) }));
 vi.mock('node:child_process', async original => {
   const actual = await original<typeof import('node:child_process')>();
   return { ...actual, spawn: (...args: Parameters<typeof actual.spawn>) =>
@@ -21,6 +21,10 @@ vi.mock('../src/core/learn/reflect.js', () => ({ runReflectionCycle: mocks.refle
 // Wholesale mock: keeps the scorecard-snapshot off-tick job deterministic —
 // the real snapshotScorecardIfDue spawns synchronous history workers.
 vi.mock('../src/core/fleet/scorecard.js', () => ({ snapshotScorecardIfDue: mocks.scorecard }));
+// Wholesale mock: keeps the learn-propose off-tick job deterministic — the
+// real syncHarnessProposals' propose -> experiments -> harness-registry
+// import graph and ledger reads exceed the off-tick settle window.
+vi.mock('../src/core/learn/propose-sync.js', () => ({ syncHarnessProposals: mocks.proposeSync }));
 vi.mock('../src/core/portfolio/backlog.js', () => ({ buildBacklog: mocks.backlog }));
 vi.mock('../src/core/swarm/runner.js', () => ({ runSwarm: mocks.dispatch }));
 vi.mock('../src/core/fleet/automerge-pass.js', () => ({ runAutoMergePass: mocks.merge }));

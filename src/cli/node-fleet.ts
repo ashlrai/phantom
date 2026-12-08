@@ -15,7 +15,7 @@ import { isVersionCap, type SelfUpdatePlan } from '../core/drive/nodes/phm-versi
 import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND, contributorDisk, contributorMemory, contributorProviderSignIn, type ContributorDisk, type ContributorMemory } from '../core/drive/nodes/contributor.js';
 import type { HostHeadroom } from '../core/run/host-headroom.js';
 import { allocatableMemoryHeadroom } from '../core/drive/nodes/capacity.js';
-import type { LocalLaneJoinReport, LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
+import type { LocalLaneJoinReport, LocalLaneProbe, LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import { embeddedTaskFromText, nodeTaskArgs } from '../core/drive/nodes/task.js';
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
@@ -452,6 +452,51 @@ async function statusLaneStale(
   return out.size > 0 ? out : undefined;
 }
 
+/** nodeId -> the advertised local-model caps a live node claims while the
+ * machine's oMLX endpoint probe proved nothing is listening — the
+ * liveness half of the honesty check statusLaneStale runs for plan drift.
+ * The plan staying current says nothing about the server: caps are
+ * join-time state and `omlx serve` can stop (or never have started) long
+ * after the join — including under a transient hold that correctly keeps
+ * the caps — so a node advertising omlx lanes reads ready while jobs
+ * requiring them route to it and fail at run time: the same
+ * dishonest-capacity class unverifiedCaps/signedOutCaps/laneStale name.
+ * The probe is the same loopback GET `phm node lanes`, the join reply and
+ * contributor status's localLanes/localLaneEndpoint reads pay (2 s
+ * ceiling), run once per status/list and only when a live node actually
+ * advertises a local-model cap — a registry with none never pays it, and
+ * 'up'/'unknown' mark nothing: unknown stays unknown, never a guessed
+ * dead lane. Only live sessions annotate, the same skip statusLaneStale
+ * applies — an expired node's recovery re-join refreshes caps regardless.
+ * A standalone registry only ever holds this machine's nodes, so the
+ * loopback verdict is exact for them; the caller skips a pool witness
+ * store the way localLaneNodeReports does, whose member nodes' endpoints
+ * live on their own machines. Returns undefined when the endpoint is not
+ * proven down or nothing advertises local caps, so callers can omit the
+ * annotation entirely. */
+async function statusOmlxEndpoint(
+  nodes: readonly { nodeId?: unknown; live?: unknown; caps?: unknown }[],
+  deps: NodeFleetDeps,
+): Promise<Map<string, string[]> | undefined> {
+  const { isLocalModelCap } = await import('../core/local-runtime/omlx/models.js');
+  const { localLaneCaps, probeOmlxEndpoint } = await import('../core/drive/nodes/local-model-caps.js');
+  const liveLocal = nodes.filter(n => n.live === true && typeof n.nodeId === 'string' && Array.isArray(n.caps)
+    && n.caps.some(c => typeof c === 'string' && isLocalModelCap(c)));
+  if (liveLocal.length === 0) return undefined;
+  // probeOmlxEndpoint is the never-throw read: a failed probe marks
+  // nothing — unknown stays unknown, never a guessed dead lane or a
+  // failed status.
+  let endpoint: Awaited<ReturnType<typeof probeOmlxEndpoint>>;
+  try { endpoint = await probeOmlxEndpoint(deps.localLanes?.endpoint); } catch { return undefined; }
+  if (endpoint !== 'down') return undefined;
+  const out = new Map<string, string[]>();
+  for (const n of liveLocal) {
+    const caps = localLaneCaps((n.caps as unknown[]).filter((c): c is string => typeof c === 'string'));
+    if (caps.length > 0) out.set(n.nodeId as string, caps);
+  }
+  return out.size > 0 ? out : undefined;
+}
+
 /** `--task-file <path>` (`-` reads stdin) is the whole-text spelling of the
  * --task-part/--task-sha256 pair: the source's text becomes the embedded task
  * the store already transports, so an enqueue caller never computes the
@@ -529,6 +574,11 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
    * for a live node whose advertised omlx caps the current lane plan no
    * longer produces — the same read `phm node lanes` prints per node. */
   laneStale?: ReadonlyMap<string, 'differs' | 'stale'>;
+  /** nodeId -> the advertised local-model caps a live node claims while the
+   * machine's oMLX endpoint probe read 'down' — the liveness half of the
+   * local-lane honesty check, independent of the plan-drift laneStale
+   * verdict. */
+  laneEndpoint?: ReadonlyMap<string, readonly string[]>;
   /** nodeId -> the beat --watch command restoring routing for a session-live
    * node whose heartbeat went stale; absent entries still mark heartbeat-stale
    * on the node line, only the command is omitted. */
@@ -594,6 +644,42 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     if (routedJobs > 0) {
       lines.push(`${routedJobs} ${routedJobs === 1 ? 'job routes' : 'jobs route'} to this node — pull the next one:`);
       lines.push(`  phm node pull --node ${String(out['nodeId'])} --session ${String(out['session'])}`);
+    }
+    // routedJobs counts only what routes here, so a join into a scope already
+    // holding routable work the new caps cannot take reads exactly like an
+    // empty queue. `fenced` is the complement an empty pull, a beat and
+    // status already report — the scoped jobs this advertisement cannot take,
+    // broken down by fence kind — so the first command a node runs says work
+    // is waiting on a lane it lacks, not that the queue is empty. The caps a
+    // --caps re-join could advertise get the same leave-then-rejoin command
+    // capSpellSuggestions prints: caps are join-time state, so adding them
+    // takes leave + join with the unioned set. Absent while zero, matching
+    // pull/beat; --json carries the same object.
+    const fenced = out['fenced'] as { jobs?: unknown; caps?: unknown; auth?: unknown; declined?: unknown; capsNeeded?: unknown } | undefined;
+    const fJobs = typeof fenced?.jobs === 'number' ? fenced.jobs : 0;
+    if (fJobs > 0) {
+      const fCaps = typeof fenced?.caps === 'number' ? fenced.caps : 0;
+      const fAuth = typeof fenced?.auth === 'number' ? fenced.auth : 0;
+      const fDeclined = typeof fenced?.declined === 'number' ? fenced.declined : 0;
+      const fNeeded = Array.isArray(fenced?.capsNeeded) ? fenced.capsNeeded.filter((c): c is string => typeof c === 'string') : [];
+      const kinds = [
+        fCaps > 0 ? `${fCaps} need${fCaps === 1 ? 's' : ''} caps this node does not advertise${fNeeded.length ? ` (${fNeeded.join(', ')})` : ''}` : null,
+        fAuth > 0 ? `${fAuth} need${fAuth === 1 ? 's' : ''} gh auth this node has not proven ok` : null,
+        fDeclined > 0 ? `${fDeclined} ${fDeclined === 1 ? 'was' : 'were'} declined by this session` : null,
+      ].filter((c): c is string => c !== null);
+      lines.push(`${fJobs} scoped job${fJobs === 1 ? '' : 's'} cannot run here${kinds.length ? ` — ${kinds.join('; ')}` : ''}.`);
+      if (fNeeded.length > 0) {
+        const all = [...new Set([...caps, ...fNeeded])].sort();
+        // The re-join keeps this join's whole profile — owners, the unioned
+        // caps and the --slots bound — the same merge dropped.restore and the
+        // capsHint re-join apply, so it can never silently drop a bound the
+        // node already served.
+        const joinSlots = out['slots'] as number | undefined;
+        lines.push('To advertise them too, leave and re-join:',
+          `  phm node leave --node ${String(out['nodeId'])} --session ${String(out['session'])}`,
+          `  ${joinHintCommand(String(out['nodeId']), { owners, caps: all,
+            ...(joinSlots === undefined ? {} : { slots: joinSlots }) }, { watch: true })}`);
+      }
     }
     // The local-lanes.json diagnostic has three shapes: 'invalid' (the node
     // joined without its lane caps — name the broken file), 'advertised' (the
@@ -750,6 +836,19 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     if (unverified !== undefined && unverified.length > 0) {
       lines.push(`Advertised caps with no agent CLI found on this machine: ${unverified.join(', ')} — jobs that require them will route here and cannot run until the CLI is installed (or rejoin without the cap).`);
     }
+    // A --caps name that near-misses a known lane advertises a capability no
+    // job requires — the join stands (names are open) but the intended lane
+    // silently takes no work. capSpellSuggestions names each suspect's likely
+    // spelling; the fix is the same leave+rejoin every profile change takes,
+    // with the corrected caps already swapped in.
+    const suggestions = out['capSuggestions'] as Record<string, string> | undefined;
+    if (suggestions !== undefined && Object.keys(suggestions).length > 0) {
+      const pairs = Object.entries(suggestions).map(([typed, fix]) => `'${typed}' looks like '${fix}'`).join(', ');
+      lines.push(`Advertised caps that look like misspellings of known lanes: ${pairs} — a job requiring the corrected name will not route here; if one was meant, leave and re-join with --caps naming it (capability names are open, so the join stands as typed).`);
+      const corrected = caps.map(cap => suggestions[cap] ?? cap);
+      lines.push(`  phm node leave --node ${String(out['nodeId'])} --session ${String(out['session'])}`,
+        `  ${joinHintCommand(String(out['nodeId']), { owners, caps: corrected }, { watch: true })}`);
+    }
     // The join names the other owner scopes this store already knows, minus
     // the ones this node joined: a mistyped --owner is otherwise silent until
     // a later status on the empty scope corrects it, and jobs under the other
@@ -828,8 +927,27 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // reports — so a keep-alive pass names waiting work instead of reading as
     // an idle node; "fit" keeps it eligibility, never a slot reservation.
     const open = typeof out['open'] === 'number' && out['open'] > 0 ? out['open'] : null;
-    const work = open === null ? '' : `; ${open} open job${open === 1 ? '' : 's'} fit this node — phm node pull`;
-    return `Heartbeat recorded for ${String(out['nodeId'])}${out['leader'] === true ? ' (leader)' : ''}${auth}${admission}${work}.`;
+    const session = out['session'];
+    const pullCommand = typeof session === 'number'
+      ? `phm node pull --node ${String(out['nodeId'])} --session ${session}`
+      : 'phm node pull';
+    const work = open === null ? '' : `; ${open} open job${open === 1 ? '' : 's'} fit this node — ${pullCommand}`;
+    // `fenced` is open's complement in the same only-when-it-says-something
+    // rule: scoped routable jobs this node's caps, auth or decline fences
+    // exclude, named by fence kind and the caps a --caps rejoin could add —
+    // so a keep-alive pass reads a fenced queue apart from an empty one
+    // instead of waiting on work a rejoin or a gh login would unblock.
+    const fb = out['fenced'] as { jobs?: unknown; caps?: unknown; auth?: unknown; declined?: unknown; capsNeeded?: unknown } | undefined;
+    const fbJobs = typeof fb?.jobs === 'number' && fb.jobs > 0 ? fb.jobs : 0;
+    const fbKinds = fbJobs === 0 ? [] : [
+      typeof fb?.caps === 'number' && fb.caps > 0 ? 'caps' : null,
+      typeof fb?.auth === 'number' && fb.auth > 0 ? 'auth' : null,
+      typeof fb?.declined === 'number' && fb.declined > 0 ? 'declined' : null,
+    ].filter((c): c is string => c !== null);
+    const fbNeeded = Array.isArray(fb?.capsNeeded) ? fb.capsNeeded.filter((c): c is string => typeof c === 'string') : [];
+    const fenced = fbJobs === 0 ? ''
+      : `; ${fbJobs} job${fbJobs === 1 ? '' : 's'} fenced${fbKinds.length ? ` (${fbKinds.join(', ')})` : ''}${fbNeeded.length ? ` — needs ${fbNeeded.join(',')}` : ''}`;
+    return `Heartbeat recorded for ${String(out['nodeId'])}${out['leader'] === true ? ' (leader)' : ''}${auth}${admission}${work}${fenced}.`;
   }
   if (verb === 'plan') {
     const routes = out['routes'] as { jobId: string; nodeId: string | null; fix?: string }[];
@@ -846,7 +964,8 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   }
   if (verb === 'status' || verb === 'list') {
     const nodes = out['nodes'] as { nodeId: string; live: boolean; routingLive?: boolean; session?: number; usage: number | null; auth: string; caps: string[]; lanes?: string[];
-      slots?: number; capacity?: { held?: string | null }; openJobs?: number }[];
+      slots?: number; capacity?: { held?: string | null }; openJobs?: number;
+      fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[] } }[];
     const jobs = out['jobs'] as { id: string; state: string; claimedBy?: string; completedBy?: string; producerWithdrawn?: true; secrets?: string[]; enqueuedAt?: number; requires?: string[]; pack?: string }[];
     const asOf = out['asOf'];
     const scope = (out['owners'] as string[]).join(',');
@@ -924,6 +1043,19 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       return state === undefined ? ''
         : `, local lanes ${state === 'stale' ? 'the plan no longer produces' : 'differ from the plan'} — \`phm node lanes\` names the re-join`;
     };
+    // A live node advertising local-model caps while the loopback probe
+    // proved no oMLX server listens claims compute it cannot serve — the
+    // plan can be current and the caps still dead, the leg laneFor's
+    // plan-drift verdict cannot see. The clause names the proven-down
+    // endpoint and the `omlx serve` fix `phm node lanes` already prints —
+    // the same verdict contributor status's localLaneEndpoint clause
+    // uses, so the two surfaces never disagree. 'up', 'unknown' and an
+    // unrun probe attach nothing.
+    const endpointFor = (nodeId: string): string => {
+      const caps = notes?.laneEndpoint?.get(nodeId);
+      return caps === undefined || caps.length === 0 ? ''
+        : `, local lanes cannot serve — no oMLX server answered on this machine; jobs requiring ${caps.join(',')} fail until \`omlx serve\` runs`;
+    };
     // A session-live node whose heartbeat aged past the router's freshness
     // window (claim renewals keep expiresAt fresh without beating) reads
     // `live (heartbeat stale)` — the same verdict an empty pull names — and
@@ -960,8 +1092,25 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       const lanes = n.lanes ?? n.caps.filter(c => !isVersionCap(c));
       return lanes.length === 0 ? ' — no work lanes: only jobs with no --requires route here' : '';
     };
+    // The fenced complement of open=: scoped routable jobs this node cannot
+    // take because of a cap, auth or decline fence — the reason an empty pull
+    // can read as a fenced queue rather than an empty one. The clause names
+    // the fence kinds and the caps a --caps rejoin could advertise, the same
+    // breakdown pull's fenced block carries; absent (never zero) on a pool
+    // witness, matching openJobs.
+    const fencedFor = (n: { fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[] } }): string => {
+      const f = n.fenced;
+      if (f === undefined || f.jobs === 0) return '';
+      const kinds = [
+        f.caps > 0 ? 'caps' : null,
+        f.auth > 0 ? 'auth' : null,
+        f.declined > 0 ? 'declined' : null,
+      ].filter((c): c is string => c !== null);
+      const needed = f.capsNeeded !== undefined && f.capsNeeded.length > 0 ? ` needs ${f.capsNeeded.join(',')}` : '';
+      return ` — fenced=${f.jobs}${kinds.length ? ` (${kinds.join(', ')})` : ''}${needed}`;
+    };
     const lines = [`Owner scope: ${scope}`,
-      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${n.usage ?? 'unknown'} auth=${n.auth} slots=${n.slots ?? 'unbounded'}${n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${noLanesFor(n)}${unverifiedFor(n.nodeId)}${signedOutFor(n.nodeId)}${laneFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}`),
+      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${n.usage ?? 'unknown'} auth=${n.auth} slots=${n.slots ?? 'unbounded'}${n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`}${fencedFor(n)} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${noLanesFor(n)}${unverifiedFor(n.nodeId)}${signedOutFor(n.nodeId)}${laneFor(n.nodeId)}${endpointFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}`),
       ...jobs.map(j => {
         // A secrets job awaiting a taker — pending, or running on a claim no
         // live session can act on — completes only through a manual pull, so
@@ -1079,11 +1228,26 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       // leases expire but can never be acted on — the reply names them so the
       // operator knows which jobs are stranded and when they route again.
       const fenced = out['fenced'] as { jobId: string; expiresAt: number }[] | undefined;
+      let text = `Node ${nodeId} left the registry.`;
       if (fenced !== undefined && fenced.length > 0) {
         const latest = new Date(Math.max(...fenced.map(f => f.expiresAt))).toISOString();
-        return `Node ${nodeId} left the registry. ${fenced.length} running job(s) it held (${fenced.map(f => f.jobId).join(', ')}) stay fenced until their leases expire (${latest}); they route again after.`;
+        text += ` ${fenced.length} running job(s) it held (${fenced.map(f => f.jobId).join(', ')}) stay fenced until their leases expire (${latest}); they route again after.`;
       }
-      return `Node ${nodeId} left the registry.`;
+      // leave removes the record, so the join-time dropped report can never
+      // fire on the re-join — the reply names the departed profile and the
+      // restore command here instead, the warning an expired-profile re-join
+      // gets from joinDrops. `departed` rides the standalone reply only; a
+      // pool leave's rejoin is not `phm node join`.
+      const departed = out['departed'] as { owners?: string[]; caps?: string[]; slots?: number; restore?: string } | undefined;
+      if (departed?.restore !== undefined) {
+        const advertised = [
+          departed.owners?.length ? `owner scopes ${departed.owners.join(', ')}` : null,
+          departed.caps?.length ? `caps ${departed.caps.join(', ')}` : null,
+          departed.slots !== undefined ? `the --slots ${departed.slots} bound` : null,
+        ].filter((part): part is string => part !== null);
+        text += ` Its advertised profile${advertised.length ? ` (${advertised.join('; ')})` : ''} left with it — re-join with the same advertisement:\n  ${departed.restore}`;
+      }
+      return text;
     }
     if (typeof out['liveSession'] === 'number') {
       return `Node ${nodeId} was not left; it is live as session ${out['liveSession']}. Run: ${String(out['next'])}`;
@@ -1268,18 +1432,22 @@ async function standaloneNodesStore(deps: NodeFleetDeps): Promise<NodesStore> {
  * `laneReport` is what the reply says once local-lanes.json exists — the
  * advertised model/slots or the held reason — null when there is nothing to
  * say (absent or disabled config, failed probe). */
-async function standaloneJoinCaps(requested: readonly string[], deps: NodeFleetDeps): Promise<{ caps: string[]; laneError: string | null; laneInit: string | null; laneReport: LocalLaneJoinReport | null }> {
+async function standaloneJoinCaps(requested: readonly string[], deps: NodeFleetDeps,
+  laneProbe?: LocalLaneProbe | null): Promise<{ caps: string[]; laneError: string | null; laneInit: string | null; laneReport: LocalLaneJoinReport | null }> {
   const [{ localPhmVersion, versionCap, versionFromCaps }, { probeLocalLanePlan, localLaneInitCommand, localLaneJoinReport }] = await Promise.all([
     import('../core/drive/nodes/phm-version.js'), import('../core/drive/nodes/local-model-caps.js')]);
   const reported = versionCap((deps.phmVersion ?? localPhmVersion)());
   const caps = reported === null ? [...requested]
     : [...requested.filter(c => versionFromCaps([c]) === null), reported];
-  const laneProbe = probeLocalLanePlan(deps.localLanes);
-  const localCaps = laneProbe?.plan.caps ?? [];
+  // The session-expired rejoin passes the probe it already paid so the
+  // keep/drop verdict and the caps merged here read one plan — a second read
+  // could straddle a headroom flip and union a stale set back in.
+  const probe = laneProbe === undefined ? probeLocalLanePlan(deps.localLanes) : laneProbe;
+  const localCaps = probe?.plan.caps ?? [];
   return { caps: localCaps.length ? [...new Set([...caps, ...localCaps])] : caps,
-    laneError: laneProbe?.configError ?? null,
-    laneInit: laneProbe === null ? null : localLaneInitCommand(laneProbe),
-    laneReport: localLaneJoinReport(laneProbe) };
+    laneError: probe?.configError ?? null,
+    laneInit: probe === null ? null : localLaneInitCommand(probe),
+    laneReport: localLaneJoinReport(probe) };
 }
 
 /** The watch keep-alive's session-expired recovery on the standalone registry:
@@ -1294,7 +1462,26 @@ export async function rejoinStandaloneSession(nodeId: string, deps: NodeFleetDep
     const nodes = new DriveNodes(await standaloneNodesStore(deps), deps.now ? { now: deps.now } : {});
     const prior = nodes.nodeProfile(nodeId);
     if (prior === null) return null;
-    const { caps } = await standaloneJoinCaps(prior.caps ?? [], deps);
+    // The record's omlx-* caps are join-time state the lane plan owns, not
+    // profile the operator typed: feeding them back as requested caps kept
+    // whatever the plan produced at the ORIGINAL join — a stale tier after
+    // local-lanes.json, the RAM class or the model pick changed — advertised
+    // until a manual leave+join, the dishonest-capacity gap `phm node lanes`
+    // exists to name. Re-derive like a manual rejoin instead: strip the
+    // plan-owned caps and let standaloneJoinCaps merge the plan's current
+    // set. The keeps mirror localLaneNodeState: 'transient' (memory pressure,
+    // unreadable telemetry) cannot disprove the advertised set, so it rides
+    // forward exactly like a live record's caps do, and a probe that cannot
+    // run is the same unknown — only a stable plan verdict lets the fresh
+    // plan decide.
+    const [{ isLocalModelCap }, { localLaneCaps, localLaneNodeState, probeLocalLanePlan }] = await Promise.all([
+      import('../core/local-runtime/omlx/models.js'), import('../core/drive/nodes/local-model-caps.js')]);
+    const laneProbe = probeLocalLanePlan(deps.localLanes);
+    const advertised = localLaneCaps(prior.caps);
+    const keep = laneProbe === null || localLaneNodeState(advertised, laneProbe.plan) === 'transient'
+      ? advertised : [];
+    const { caps } = await standaloneJoinCaps(
+      [...(prior.caps ?? []).filter(c => !isLocalModelCap(c)), ...keep], deps, laneProbe);
     // auth rides the rejoin like owners/caps/slots: rejoin replaces the whole
     // record, so dropping it would reset a reported gh verdict to unreported —
     // gh jobs fenced 'auth' — until a --probe-auth beat lands, and forever when
@@ -1881,6 +2068,16 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       if (autoCaps === undefined && Array.isArray(caps)) {
         const unverified = unverifiedCliCaps(caps as string[], deps.cliBinaryDeps ?? {});
         if (unverified.length > 0) out['unverifiedCaps'] = unverified;
+        // A --caps name that near-misses a known lane advertises a capability
+        // no job requires: cap names are an open namespace so the join stands,
+        // but the node takes no work for the lane the operator meant — the
+        // same first-run dead end unverifiedCaps names for a missing binary,
+        // one step earlier. capSpellSuggestions names each suspect's likely
+        // spelling; explicit --caps only, where a human typed the names (a
+        // bare join's are machine-detected and cannot be mistyped).
+        const { capSpellSuggestions } = await import('../core/drive/nodes/cap-suggest.js');
+        const capSuggestions = capSpellSuggestions(caps as string[]);
+        if (Object.keys(capSuggestions).length > 0) out['capSuggestions'] = capSuggestions;
       }
       // A join into a scope already holding routable work names it: the
       // keep-alive line says how to stay live, but a first-run node also needs
@@ -2044,6 +2241,19 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const laneStale = laneSnapshot !== null && laneSnapshot.pool === undefined
       ? await statusLaneStale(out['nodes'] as { nodeId?: unknown; live?: unknown; caps?: unknown }[], deps)
       : undefined;
+    // status/list mark a live node whose advertised local-model caps claim
+    // an oMLX endpoint the loopback probe proved is not listening — the
+    // plan-drift verdict above cannot see a stopped (or never-started)
+    // `omlx serve`, and a transient hold correctly keeps the caps while
+    // the server stays down, so the liveness leg gets its own read. The
+    // same snapshot guard applies: a pool witness store's member nodes
+    // advertise caps their own machines serve, so this machine's endpoint
+    // says nothing about them — and the probe is paid once, only when a
+    // live node advertises a local-model cap. Text only, like laneStale:
+    // --json consumers already get caps per node.
+    const laneEndpoint = laneSnapshot !== null && laneSnapshot.pool === undefined
+      ? await statusOmlxEndpoint(out['nodes'] as { nodeId?: unknown; live?: unknown; caps?: unknown }[], deps)
+      : undefined;
     // status/list mark a session-live node whose heartbeat aged past the
     // router's freshness window — `renew --watch` alone keeps expiresAt fresh
     // without beating, so the node reads live while the router offers it
@@ -2063,7 +2273,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const secretsJobs = !json && verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length > 0
       ? secretsJobNames(diagSnapshot)
       : undefined;
-    console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, signedOutCaps, laneStale, staleBeats, authBeats, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
+    console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, signedOutCaps, laneStale, laneEndpoint, staleBeats, authBeats, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
     if (joinWatch !== null) {
       // The join printed its session; now hold it live exactly like
       // `phm node beat --watch` — same loop, same fresh capacity/host-stats

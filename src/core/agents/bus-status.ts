@@ -32,7 +32,14 @@
  * section reports its own real state; a section that cannot be read reports
  * unavailable or null, never zero, and the whole read never throws. Read-only:
  * takes no writer lock, writes nothing, makes no network calls and grants
- * nothing. */
+ * nothing.
+ *
+ * `bus-status-channels.ts` composes this read with the async owner-channel
+ * bridge health projection (`readChannelHealth`) into
+ * `readUnifiedBusStatusWithChannelHealth`, the read the `status` verb and
+ * the bus-status MCP tools serve so the `channelHealth` section — absent
+ * on this synchronous read — reports the real slack/iMessage transport
+ * verdicts the `channels` adapter registry cannot. */
 import { lstatSync, readdirSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
@@ -73,8 +80,10 @@ import { probeLocalWriteGate, type LocalWriteGateProbe } from './send-gate.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { realHome } from '../real-home.js';
 import { readTrailClaims, type TrailClaimsRead } from '../stigmergy.js';
+import type { ChannelHealth as OwnerChannelHealth } from '../fleet/channel-health.js';
 import { orgRunsRoot } from '../org/agent-plane-reader.js';
 import { previewOrgOutbox } from '../org/agent-plane-outbox.js';
+import { readBusMirrorLagSync } from '../fleet/bus-mirror-dispatch.js';
 import type { BusWorkMineBoardOptions } from './bus-work-mine.js';
 
 export interface UnifiedBusStatusOptions {
@@ -692,6 +701,51 @@ export interface UnifiedBusStatus {
      * are a floor; null when the store state is unknown. */
     truncated: boolean | null;
   };
+  /** Dispatch→bus mirror lag (`readBusMirrorLagSync` over
+   * `<runsRoot>/dispatch-events.log` joined against
+   * `<runsRoot>/queue/bus-mirror.cursor` — the same read the unified
+   * inbox's `bus-mirror` source itemizes and whose `bus-mirror-lag` item's
+   * act line names this probe) behind the mirror pass that runs inside the
+   * verse server's bus API: until now a stopped server, a crashed loop or
+   * a host that never armed it left launches, publishes, lane holds,
+   * incidents and inbox arrivals silently absent from the bus with no
+   * surface saying so — this section is the bus-health verdict that says
+   * so. The synchronous read shares `tailFinish`/`projectEvents` with
+   * `readFleetBusFeed` and `busMirrorLagFromFeed` with `readBusMirrorLag`,
+   * so it and the async read the inbox serves can never disagree about
+   * which events are uncovered. Counts and the cursor's own state only —
+   * never event text, job ids, envelope ids or bodies. */
+  busMirror: {
+    /** 'missing' a verified feed with no complete dispatch events (nothing
+     * to mirror), 'unavailable' the feed or its coverage could not be
+     * proven, 'ok' the pending set was counted. */
+    state: 'missing' | 'unavailable' | 'ok';
+    /** Feed events the cursor has not covered inside the scanned window —
+     * the same proven-floor count the inbox reports when coverage was
+     * partial; 0 on a verified-missing feed (nothing to mirror), null when
+     * the pending set could not be proven. */
+    pending: number | null;
+    /** Pending events whose timestamp proves them older than the stale
+     * bound — the debt a live mirror would already have cleared; 0 on a
+     * verified-missing feed, null when the pending set could not be
+     * proven. */
+    stale: number | null;
+    /** The cursor file's state — 'present' a parsed position, 'missing' a
+     * verified-absent file, 'unreadable' present-but-invalid; null unless
+     * ok. */
+    cursor: 'present' | 'missing' | 'unreadable' | null;
+    /** ISO instant the oldest pending event proves — when the unmirrored
+     * debt began; null when nothing pending carries a parseable time or
+     * the read is not ok. */
+    pendingSince: string | null;
+    /** Parsed dispatch events beyond the shown page inside the scanned
+     * tail — the same proven-in-window count the feed reports; null when
+     * the file's coverage was not observed or the read is not ok. */
+    omitted: number | null;
+    /** The events file exceeded its read window, so older events were
+     * never observed; null when unobserved or the read is not ok. */
+    windowed: boolean | null;
+  };
   /** Channel adapter registry (`listChannelRegistry`, the same read
    * `agents bus channels list`, `agents bus channels test` and the
    * comms-agent adapter probe serve) behind every channel-addressed send's
@@ -714,6 +768,32 @@ export interface UnifiedBusStatus {
      * `'unknown'` when nothing can assess it — never collapsed to a
      * boolean and never guessed for an unregistered channel. */
     adapters: Array<{ id: ChannelId; adapterRegistered: boolean; healthy: ChannelHealth }> | null;
+  };
+  /** Owner-channel bridge transport health — the slack/iMessage verdicts
+   * `phm fleet channel-health`, `phm channels`, the unified inbox
+   * `channel-health` source and `ashlr_comms_channel_health` serve through
+   * the same `readChannelHealth` projection, so this probe and those
+   * surfaces can never disagree about whether owner-bound mail lands.
+   * The `channels` section above reports process-local adapter
+   * registration — slack/imessage/email/telegram keep no in-process
+   * adapter by design and read `no-adapter`/`unknown` there permanently;
+   * this section carries the real transport verdict owner-bound sends
+   * depend on. Present only on the async
+   * `readUnifiedBusStatusWithChannelHealth` read the `status` verb and
+   * both bus-status MCP tools serve; the synchronous
+   * `readUnifiedBusStatus` leaves it absent rather than reporting a
+   * section it never read. `source` 'available' carries the per-channel
+   * LIVE/DEGRADED/BLOCKED/UNKNOWN rows verbatim — configured and
+   * processAlive verdicts, unanswered counts, last receipt times,
+   * reply-coverage proof and missing-piece names, never credential
+   * values, handles or bodies; 'unavailable' means the health read
+   * itself could not complete — never an invented healthy report. */
+  channelHealth?: {
+    source: 'available' | 'unavailable';
+    /** One `ChannelHealth` row per probed owner channel exactly as
+     * `readChannelHealth` reports it; null when the read could not
+     * complete. */
+    channels: OwnerChannelHealth[] | null;
   };
   /** Outbound send gate behind every bus write verb — the kill-switch
    * sentinel and the comms soft-pause flag `localWriteGate` consults
@@ -1509,6 +1589,35 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
     trail = { source: 'unavailable', claims: null, live: null, expired: null, unreadable: null, truncated: null };
   }
 
+  // The dispatch→bus mirror lag the unified inbox's `bus-mirror` source
+  // itemizes — `readBusMirrorLagSync` joins the feed's newest dispatch
+  // events against the persisted cursor under the same runs root the wake
+  // and session-handoff probes resolve (`options.runsRoot`, else
+  // `ASHLR_RUNS_DIR` or `~/.ashlr-runs`), through the synchronous events
+  // read and shared verdict the async `readBusMirrorLag` the inbox serves
+  // also runs, so the two surfaces can never disagree about which events
+  // are uncovered. Its own try keeps a throwing read from hiding the
+  // channel verdict or vice versa; counts and cursor state only — never
+  // event text, job ids, envelope ids or bodies.
+  let busMirror: UnifiedBusStatus['busMirror'];
+  try {
+    const lag = readBusMirrorLagSync({ runsDir: options.runsRoot, now });
+    busMirror = lag.status === 'ok'
+      ? { state: 'ok', pending: lag.pending, stale: lag.stale, cursor: lag.cursor,
+          pendingSince: lag.pendingSince, omitted: lag.omitted, windowed: lag.windowed }
+      : lag.status === 'missing'
+        // A verified feed with no complete events proves nothing pends —
+        // real zeros, the same verified-missing convention the sibling
+        // sections keep; the cursor was never evaluated.
+        ? { state: 'missing', pending: 0, stale: 0, cursor: null,
+            pendingSince: null, omitted: null, windowed: null }
+        : { state: 'unavailable', pending: null, stale: null, cursor: null,
+            pendingSince: null, omitted: null, windowed: null };
+  } catch {
+    busMirror = { state: 'unavailable', pending: null, stale: null, cursor: null,
+      pendingSince: null, omitted: null, windowed: null };
+  }
+
   // The channel adapter registry behind every channel-addressed send's
   // delivery decision — `agents bus channels list`/`test` answer it on a
   // separate dispatch path, so the health probe names it here too: which
@@ -1535,5 +1644,5 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   // fail-closed rule the send path itself applies.
   const sendGate = probeLocalWriteGate();
 
-  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, workerHandoffs, contextReplies, sessionHandoffs, fleetCoordination, orgOutbox, forum, subagents, trail, channels, sendGate };
+  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, workerHandoffs, contextReplies, sessionHandoffs, fleetCoordination, orgOutbox, forum, subagents, trail, busMirror, channels, sendGate };
 }

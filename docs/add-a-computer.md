@@ -94,7 +94,15 @@ locations (file presence only; nothing is executed and no sign-in is
 checked). The reply names any cap it cannot find under `unverifiedCaps` in
 `--json` and in a plain-words line in text
 mode: jobs requiring those caps will route here and cannot run until the CLI
-is installed, so install it or rejoin without the cap. `phm node status` and
+is installed, so install it or rejoin without the cap. A `--caps` name that
+near-misses a known lane spelling — `gkemini` for `gemini`, `claud` for
+`claude` — is reported under `capSuggestions` in `--json` as a map from the
+typed name to the likely one, and named in text with the leave+rejoin that
+advertises the corrected caps: a job requiring the corrected name will not
+route to a node still advertising the misspelling. Capability names are
+open, so the join stands as typed — the suggestion is advice for a likely
+typo, never a refusal, and exact known spellings, `phm-<version>` stamps,
+short prefixes and custom names never appear. `phm node status` and
 `phm node list` re-run the same file-presence check on every read and tag the
 node's line `unverified-caps=<cap>` for any advertised agent CLI still missing
 a binary — a cap installed (or removed) after the join reads correctly, and
@@ -114,7 +122,18 @@ the plain caps list there too. `phm nodes` applies the same
 check to this computer's row (`unverified caps <cap>`), including under
 `--can-take`; a peer's caps are checked on that computer by `phm nodes doctor`,
 never against this machine's filesystem. `phm node status` and
-`phm node list` also tag a node whose caps carry only the `phm-<version>`
+`phm node list` also re-run the
+loopback oMLX endpoint probe whenever a live node advertises a local-model
+cap — caps are join-time state and `omlx serve` can stop (or never have
+started) long after the join, so a node whose plan still matches can still
+claim compute nothing can serve — and tag the node's line
+`local lanes cannot serve …` naming the refused caps and the `omlx serve`
+fix when the probe proves nothing is listening; `up`, `unknown` and an
+unrun probe attach nothing, an expired node is skipped (its rejoin
+refreshes caps anyway), and `phm nodes` carries the same verdict as an
+`omlx endpoint down` tag on this computer's row only — a peer's endpoint
+is loopback on that machine, which `phm nodes doctor` owns. The same two
+verbs also tag a node whose caps carry only the `phm-<version>`
 build stamp — or none — with `no work lanes: only jobs with no --requires
 route here`: the stamp is a real requirement a job can name, but it is not a
 lane, so a bare join on a machine with no provider sign-in reads as serving
@@ -242,6 +261,12 @@ a community node is not told to install lanes it never claimed, an installed
 CLI with no Phantom sign-in check (a community harness, `devin`, `gemini`)
 reads ready on its advertised cap with the unverified sign-in kept as a
 caveat, and `caveat:` lines name ready or signed-out lanes left unadvertised.
+On this computer the probe also re-checks the loopback oMLX endpoint whenever
+the row advertises a local-model cap: install and sign-in can both pass while
+`omlx serve` is stopped, so a proven-down read (`down` — nothing listening)
+is a fix line naming `omlx serve`, while `up`, `unknown` and an unrun probe
+mark nothing; a peer's endpoint is loopback on that machine and is never
+probed from here.
 On this computer the probe also lists any community agent CLI it finds
 installed even when the node never advertised the cap — real capacity a
 re-join naming it in `--caps` could claim; once joined it prints as a
@@ -307,7 +332,13 @@ the new node — the same read `pull` makes, so the number is what successive
 pulls hand out — and text mode prints the count with the `phm node pull`
 command that takes the next one. Jobs in an owner the node did not join, or
 whose required caps it does not advertise, never count; an empty scope
-leaves the field absent. Run the whole loop here — enqueue, plan, pull:
+leaves the field absent. The complement rides the same reply as `fenced` —
+the scoped jobs this advertisement cannot take, in the `{ jobs, caps, auth,
+declined, capsNeeded }` shape an empty `pull` reports — so a join into a
+scope already holding work the caps do not cover names the fence kinds and
+the caps a `--caps` re-join could advertise, with the leave-then-rejoin
+command that adds them, instead of reading like an empty queue. Run the
+whole loop here — enqueue, plan, pull:
 
 ```sh
 phm node enqueue --job hello-1 --owner acme --json
@@ -475,7 +506,10 @@ plan (`--json` emits it as one object), `join` exits 1 naming the paths
 that work today — this document's local node, a fork pull request and the
 team pool by invitation — and `status`/`leave` answer truthfully
 (`enrolled:false`, `left:false`) so scripts never mistake the stub for a
-live enrollment. `status` also reports this machine's readiness for those
+live enrollment. Both report this machine's local-registry nodes; `leave`'s
+text names them as nodes it does not touch, with the `phm node leave` that
+retires one — the contributor fleet and this local enrollment are separate.
+`status` also reports this machine's readiness for those
 paths: `runtime` (the Node.js verdict — `supported:false` names the stable
 22.15.0+ floor upgrade before `npm ci`, the test suites or `phm node join`
 assume it), `phm` (this build's version and its drift against the
@@ -491,7 +525,12 @@ live or expired, sorted by node id; each carries `nodeId`, `owners`,
 `session`, `sessionLive` (the session is within its TTL), `routingLive`
 (the heartbeat is fresh enough for the router to send work), `openJobs`
 (routable jobs waiting for the node) and `running` (its live claims), and
-— present only when the read has something to say — `usage` (the live
+— present only when the read has something to say — `fenced` (the fenced
+complement of `openJobs` — the same `{ jobs, caps, auth, declined,
+capsNeeded }` breakdown an empty `pull` reports, present only when at
+least one job waits behind a cap, auth or decline fence, so `openJobs: 0`
+beside it names a fenced queue while `openJobs: 0` without it reads an
+empty queue), `usage` (the live
 load the node last self-reported on a heartbeat, in permille 0-1000 — the
 same `usage` `phm node status`/`list` report and the router's placement
 load seeds with, present only when a beat recorded one so an absent field
@@ -508,7 +547,12 @@ confirmed different build), `unverifiedCaps` (advertised caps with no
 agent binary at an allowlisted install path), `signedOutLanes`
 (provider lanes whose provider CLI now reads `signed-out`),
 `localLaneState` (`differs`/`stale` when the advertised local-model caps
-no longer match the current lane plan) and `recovery` (the command that
+no longer match the current lane plan), `localLaneEndpoint` (`down` when
+the loopback oMLX probe proves nothing is listening while a session-live
+node still advertises local-model caps — the plan can stay current and a
+transient hold correctly keeps the caps, so this liveness leg is the one
+`localLaneState` cannot see; `up`, `unknown` and an unprobed read attach
+nothing) and `recovery` (the command that
 restores routing — the profile-restoring rejoin for an expired session,
 `beat --watch` for a stale heartbeat — absent on a routing-live node)),
 `installedClis`, `localLanes`/`localLaneInit` (the
@@ -699,24 +743,7 @@ guide doc through the `today` list, so the first surface already answers where
 the pickable work is listed, whether this machine is ready to contribute and
 which doc walks the flow; every verb's
 `--json` answer carries them too.
-paths: `localNodes`, `installedClis`, `ghAuth` (the GitHub CLI sign-in
-`gh auth login` provides once), `providerSignIn` (the codex/claude
-sign-in verdicts a bare `phm node join` advertises lanes from — `ok`,
-`signed-out`, `unknown` or `absent` per provider) and `localLanes` (the
-local-model lane verdict — the sign-in-free compute path: `advertised`,
-`held`, `available`, `disabled`, `invalid`, `unsupported` or `unknown`).
 The [node router guide](NODE-ROUTER.md) has the contract.
-To report measured capacity, generate the sample on this computer and pass it to
-each beat: `--capacity "$(phm node measure)"`. When `phm node measure` exits 1
-the node is held; omit `--capacity` on that beat. See the
-[node router guide](NODE-ROUTER.md).
-
-Check that `laptop` appears live with the intended caps and, for GitHub jobs,
-that its auth is `ok`. A join does not start a worker or recurring heartbeat.
-Repeat the heartbeat comfortably within 30 seconds to keep the session live;
-if it expires, join again and use the new session number — `beat` and `pull`
-both answer `session-expired` once it lapses. Omit `--probe-auth` if this node
-does not need GitHub authentication.
 
 ## Run one job
 
@@ -728,16 +755,16 @@ joined here:
 ```sh
 phm node enqueue --job smoke-1 --owner acme --json
 phm node plan --owner acme
-phm node pull --node laptop --session 1 --json
+phm node pull --node <nodeId> --session 1 --json
 ```
 
-`plan` prints `smoke-1 -> laptop` while the node is live and eligible. `pull`
+`plan` prints `smoke-1 -> <nodeId>` while the node is live and eligible. `pull`
 returns the job and a `claim` carrying `token` and `leaderToken`; copy both
 into `complete` (and `renew`, for real work — the lease lives 30 seconds, so
 renew before it lapses or the job can be pulled again):
 
 ```sh
-phm node complete --job smoke-1 --node laptop --session 1 --token <token> --leader-token <leader-token> --result done --json
+phm node complete --job smoke-1 --node <nodeId> --session 1 --token <token> --leader-token <leaderToken> --result done --json
 phm node status --owner acme --json
 ```
 
@@ -746,10 +773,6 @@ capabilities (`--requires gh` also needs a `--probe-auth` heartbeat reporting
 `ok`) and carries secret names, never values; a job no live node can take
 stays pending and `plan` prints the fix. See the
 [node router guide](NODE-ROUTER.md) for routing, leases and fencing.
-live enrollment. Both report this machine's local-registry nodes; `leave`'s
-text names them as nodes it does not touch, with the `phm node leave` that
-retires one — the contributor fleet and this local enrollment are separate.
-The
 
 ## Leave
 
@@ -765,6 +788,14 @@ expired, the reply names that session as `expiredSession` with the `next` leave
 command that clears it — leave matches the record without a liveness check —
 while a node that never joined or already left answers `"left":false` with
 `"noRecord":true`, the same no-record distinction `beat` and `pull` print.
+
+A successful leave also forgets the node's advertised profile — leave removes
+the record, so a later join has nothing to diff against and a narrower
+re-join would drop owner scopes, caps and the `--slots` bound silently. The
+reply names what departed under `departed` (owners, caps and the slot bound,
+minus the join-managed `phm-<version>` marker) with `restore`, the re-join
+that advertises the same profile again — run it, or pass your own
+`--owner`/`--caps`/`--slots` to change the advertisement on purpose.
 
 The current router uses a private local state directory shared by processes on
 one host; joining does not connect separate computers over a network. The

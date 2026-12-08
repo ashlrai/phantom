@@ -145,6 +145,19 @@ it('exits 2 for bad --stuck-after: missing, 0, 1441, 2.5, abc, repeated, --bogus
   expect(r).not.toHaveBeenCalled();
 });
 
+it('prints the usage block on stderr for a refused argument shape, like the sibling lane reports', async () => {
+  const r = fixture({ lanes: {} });
+  const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  for (const args of [['--bogus'], ['--stuck-after'], ['--stuck-after', '15', '--bogus'], ['--json=x']]) {
+    expect(await cmdFleetIdleLanes(args, r)).toBe(2);
+    expect(err).toHaveBeenCalledWith(expect.stringContaining('Usage: ashlr fleet idle-lanes'));
+  }
+  // The refusal happens before any status read and never prints a report.
+  expect(r).not.toHaveBeenCalled();
+  expect(log).not.toHaveBeenCalled();
+});
+
 it('--help still returns 0', async () => {
   const r = fixture({ lanes: {} });
   expect(await cmdFleetIdleLanes(['--help'], r)).toBe(0);

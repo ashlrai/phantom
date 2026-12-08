@@ -441,4 +441,32 @@ describe('multi-Mac worker lifecycle', () => {
     expect(await runNodeWorker(config, '/reviewed/runner')).toMatchObject({ slots: 0, held: 'host-slots-unmeasured' });
     expect(ports.spawn).not.toHaveBeenCalled();
   });
+  it('reports the witness hold on a demoted join instead of a phantom live session', async () => {
+    // pool.ts answers a non-active join {held:'inactive-runner'} without a
+    // session; a live-session refusal throws pool-side and never replies, so
+    // the session-less reply must surface the demotion, not 'node-already-live'.
+    ports.call.mockImplementation((_config, verb: string) => verb === 'join'
+      ? { schemaVersion: 1, active: 'backup', epoch: 9, demoted: true, result: { held: 'inactive-runner' } }
+      : { schemaVersion: 1, active: 'backup', epoch: 9, demoted: true, result: { nodes: [] } });
+    expect(await runNodeWorker(config, '/reviewed/runner')).toEqual({ held: 'inactive-runner', demoted: true, active: 'backup' });
+    expect(ports.call).toHaveBeenCalledWith(config, 'status', []);
+    expect(ports.spawn).not.toHaveBeenCalled();
+    expect(ports.call.mock.calls.some(c => c[1] === 'pull')).toBe(false);
+  });
+  it('keeps node-already-live only when the demoted-safe status read proves this node live', async () => {
+    ports.call.mockImplementation((_config, verb: string) => {
+      if (verb === 'join') return { demoted: true, result: { held: 'inactive-runner' } };
+      if (verb === 'status') return { demoted: true, result: { nodes: [{ nodeId: 'worker', live: true }] } };
+      return { demoted: false, result: {} };
+    });
+    expect(await runNodeWorker(config, '/reviewed/runner')).toEqual({ held: 'node-already-live' });
+    expect(ports.spawn).not.toHaveBeenCalled();
+  });
+  it('names a session-less join carrying no hold reason join-refused', async () => {
+    ports.call.mockImplementation((_config, verb: string) => verb === 'join'
+      ? { schemaVersion: 1, active: 'primary', epoch: 4, demoted: false, result: {} }
+      : { schemaVersion: 1, active: 'primary', epoch: 4, demoted: false, result: { nodes: [] } });
+    expect(await runNodeWorker(config, '/reviewed/runner')).toEqual({ held: 'join-refused', demoted: false, active: 'primary' });
+    expect(ports.spawn).not.toHaveBeenCalled();
+  });
 });

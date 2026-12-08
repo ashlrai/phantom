@@ -79,7 +79,13 @@ describe('fleet idle-slots', () => {
     expect(JSON.parse(log.mock.calls[0]![0] as string)).toMatchObject({ schema: 'fleet.idle-slots.v1', hours: 2, ticks: 2 });
     expect(await cmdFleetIdleSlots(['--hours', '3'], { now })).toBe(0);
     expect(log.mock.calls[1]![0]).toContain('work: average running 1, target 4, idle 0.3 slot-hours');
-    for (const bad of [['--hours'], ['--hours', '0'], ['--hours', 'x'], ['--nope']]) expect(await cmdFleetIdleSlots(bad, { now })).toBe(2);
+    // --hours=<n> spells the same flag — the = form the sibling fleet parsers take.
+    expect(await cmdFleetIdleSlots(['--hours=3'], { now })).toBe(0);
+    expect(await cmdFleetIdleSlots(['--json', '--hours=3'], { now })).toBe(0);
+    for (const bad of [['--hours'], ['--hours', '0'], ['--hours', 'x'], ['--nope'],
+      ['--hours='], ['--hours=0'], ['--hours=x'], ['--hours==3'], ['--hours', '3', '--hours=4'], ['--hours=3', '--hours', '4']]) {
+      expect(await cmdFleetIdleSlots(bad, { now })).toBe(2);
+    }
     expect(err).toHaveBeenCalled();
   });
   it('flags a capped log read and partial window coverage instead of hiding it', async () => {

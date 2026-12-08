@@ -21,7 +21,7 @@ const caps = ['codex', 'agy'];
 const deadline = iso(now + 2 * hr);
 const node: nodesView.NodeRow = { name: 'fixture', isSelf: true, reachable: true, lastSeen: iso(now), heartbeatAgeSeconds: 0,
   phantom: 'running', freeMemoryBytes: 8_000_000_000, freeMemoryPercent: 60, diskFreeBytes: 'unknown', load: 1, cpuHeadroomPercent: 75,
-  lanes: caps, auth: 'unknown', jobsRunning: ['current'], openJobs: 'unknown', freeSlots: 2, stateCode: 'ready', state: 'ready', joined: true, joinCommand: null };
+  lanes: caps, auth: 'unknown', jobsRunning: ['current'], openJobs: 'unknown', fencedJobs: 'unknown', freeSlots: 2, stateCode: 'ready', state: 'ready', joined: true, joinCommand: null };
 const status = (last_tick = iso(now)) => ({ schema: 'dispatchd.status.v1', last_tick, lanes: Object.fromEntries(lanes.map(lane =>
   [lane, { running: 1, ceiling: 3, hard_cap: 2, held: false, queued: 10 }])) });
 const readings = [{ id: 'codex-personal', used: 18 }, { id: 'antigravity', used: 20 }].map(row =>
@@ -212,6 +212,36 @@ describe('fleet resource plan', () => {
       const report = await readUnfedReport({ runsDir: dir, now: () => now, readCapacity: async () => plan });
       expect(report.resourcePlan).toContainEqual({ lane: 'agy', running: 1, target: 2, unfedSlots: 0 });
       expect(report).toMatchObject({ source: 'dispatcher', unfedSlots: 1 });
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it.each([
+    ['open-only', 'open\tphantom\t\twork\tfixture.md'],
+    ['mixed', 'open\tphantom\t\twork\tfixture.md\nhinted\tphantom\tcodex-personal\twork\tfixture.md'],
+  ])('keeps lane-open supply off local lanes in the %s advisory queue', async (_kind, ready) => {
+    const dir = await mkdtemp(join(tmpdir(), 'phantom-unfed-local-'));
+    try {
+      await mkdir(join(dir, 'queue'));
+      const snapshot = status();
+      const plan = buildFleetResourcePlan(live, [node], snapshot, ledger, now);
+      // The plan's own codex-local row never earns additional_slots through
+      // the real read (its allowance measures in models, not jobs), so the
+      // stub gives it the unfilled plan slots a custom included allowance
+      // could produce — the state the advisory credit must still scope.
+      const capacity = { ...plan, lanes: plan.lanes.map(row => row.lane === 'codex-local'
+        ? { ...row, running: 0, target_concurrency: 1, additional_slots: 1 } : row) };
+      await writeFile(join(dir, 'queue/status.json'), JSON.stringify({
+        ...snapshot,
+        lanes: Object.fromEntries(Object.entries(snapshot.lanes).map(([lane, row]) => [lane, { ...row, target: 2 }])),
+      }));
+      await writeFile(join(dir, 'queue/ready.tsv'), ready);
+
+      const report = await readUnfedReport({ runsDir: dir, now: () => now, readCapacity: async () => capacity });
+      // codex-local cannot take lane-open rows (local_opt_in_required), so
+      // the open row leaves its plan slot genuinely unfilled: 1 unfed slot.
+      // agy accepts open supply, so the same row covers its slot: 0.
+      expect(report.resourcePlan).toContainEqual({ lane: 'codex-local', running: 0, target: 1, unfedSlots: 1 });
+      expect(report.resourcePlan).toContainEqual({ lane: 'agy', running: 1, target: 2, unfedSlots: 0 });
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
 

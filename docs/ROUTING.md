@@ -479,6 +479,16 @@ market's `resource_fit`/`unknown_preference`/`preferred_lane_fallback`
 codes or `batch_session` for a member that moved lanes with its
 session; the newest claim stands, so a later on-hint claim clears an
 earlier override, and advisory `failover` receipts never join), the
+recorded dispatch claim itself (`claimed` — true once the retained
+window carries at least one `claim`/`batch_claim` receipt for the
+job, dispatchd's claim metric taking it off the ready line into a
+launch attempt or batch session; sticky-true like `model` since a
+claim is a historical dispatch fact preserved even when the attempt
+was released or requeued, and the evidence the override pair cannot
+express — an on-hint solo claim leaves the pair null and writes no
+`model`/`batch`/`area` label yet still claims the job; it reads false
+when no retained row recorded a claim, the same retained-tail lower
+bound every field carries), the
 dispatch-stamped job labels (`sublane`/`ab`/`arm` — the tags
 dispatchd's `metric()` writes on every jobs row for the job: the
 recorded sublane word, `fable` when the job's `.base.meta` declares
@@ -2790,6 +2800,42 @@ whole retained window, not just the `--limit` page, renders
 one `empty_verdict=` text line per cell before the outcome
 rows, and stays empty when no retained outcome recorded the
 finish verdict.
+The report's `red_masters` block is the same rollup for the
+merge pipeline's recorded red-default-branch incidents:
+`foldRedMasterOutcomes`
+(`src/core/router/red-master-outcomes.ts`) tallies every
+retained-window outcome whose standing PR was a recorded culprit
+in `metrics/red-master.jsonl` — the `red_master` join, proof the
+merge landed and observably broke the default branch — per
+recorded incident state: `unresolved` while the standing record
+carries no fix span at the report cutoff (the fold nulls the
+whole fix triple for a fix that landed after it, so the cell also
+covers incidents fixed later), `fixed` once the journal recorded
+the detection-to-fix span. Each cell reports jobs, resolved,
+held and reverted merges, the held-merge rate, CI first-pass
+rate, mean `cost_usd`, mean `wall_s`, the recorded empty-finish
+rate and the mean recorded `minutes_to_fix` (every `fixed` member
+carries one by construction; `unresolved` cells report the
+coverage count 0 and a null mean, never a zeroed span), each
+figure over its own stated denominator. Until now the incident
+reached only the per-job `red_master=` label, every per-group
+tally's `red_master_known`/`red_master_unresolved`/
+`red_master_minutes_to_fix_mean` diagnostics inside its own
+cohort, and the merge-bisect backlog's outcome-free fix
+queueing: the cohort-level question the evidence exists for — of
+the merges that broke the default branch, what did each
+incident-state cohort realize — had no aggregate answer. Merge
+and outcome evidence lands independently of the incident, so a
+cell's `merge_rate` is the recorded cohort's realized yield,
+correlation never a causal claim that the breakage caused the
+outcome; an outcome whose standing PR was never a recorded
+culprit joins no cell — missing evidence is not an incident.
+Cells sort by jobs descending then state and cap at
+`RED_MASTER_OUTCOMES_MAX_CELLS` (4); the block covers the whole
+retained window, not just the `--limit` page, renders one
+`red_master_state=` text line per cell before the outcome rows,
+and stays empty when no retained outcome carried a recorded
+incident.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
@@ -3200,7 +3246,39 @@ inferred success across the journal. Valid failure receipts and queue
 tallies still join.
 Anything but `read`
 leaves every `merge_queue` `null` — unknown, never a guessed queue
-history. `cost_usd`
+history. `red_master` is the merge pipeline's recorded
+post-merge breakage incident for the job's standing pull request —
+the `metrics/red-master.jsonl` rows the merge-bisect machinery
+appends (`redMasterRow` in `src/core/fleet/merge-bisect.ts`:
+`detected_et`/`culprit_sha`/`culprit_pr`/`fix_pr`/`fixed_et`/
+`minutes_to_fix`, with `*_et` wall-time stamps in EST/EDT and the
+fix triple null together or set together), joined through the same
+unambiguous canonical PR claim the merge-queue, cross-review and
+review-load joins use. `foldRedMasterEvents` keeps only rows passing
+the backlog reader's own validation — a parseable detection stamp,
+the fix triple's all-or-nothing rule, a bounded culprit sha and
+null-or-positive culprit/fix PRs — groups rows by culprit identity
++ detection stamp with the last row per incident standing (a later
+fix record resolves the incident it answers), and keeps each
+culprit PR's newest incident (detection instant descending, ties to
+the later-appended row — a re-break is the current state, not the
+history). The journal carries no repo column — its rows describe
+this install's merge pipeline — so each culprit PR claims under
+both of the hub repository's reviewed labels, the same dual-key
+rule `redMasterBreakageKeys` applies. The evidence records
+`detected_at`, `culprit_sha`, `fix_pr`, `fixed_at` and
+`minutes_to_fix` (the fix fields null while the incident is
+unresolved); incidents detected after the report's start read as
+still-unresolved — a fix stamped later cannot rewrite what the
+window saw. A recorded culprit is proof the merge landed and broke
+the default branch — advisory post-merge evidence that never feeds
+the merge verdict itself, routing, ranking, admission or weight
+math. The read degrades independently like the other side ledgers:
+the report's `red_master_state` mirrors the jobs `state` vocabulary
+and `red_master_truncated` marks a cut red-master tail, in which
+case joined evidence covers only the newest bytes; anything but
+`read` leaves every `red_master` `null` — unknown, never a guessed
+breakage verdict. `cost_usd`
 is an explicit `cost_usd`/`usd`/`cost` field on a jobs row when one is
 recorded; otherwise it is the sum of api-spend call costs naming the job
 (same `job`/`job_id`/`id` attribution and `cost_usd`/`usd`/`cost`
@@ -3463,6 +3541,24 @@ observations cover only the newest bytes; anything but `read` leaves
 every `review_load` `null` — unknown, never a guessed review load —
 while an empty readable ledger means zero recorded joins.
 
+`modeled_cost_usd` joins the ops-side cost projection's
+`ashlr.job-cost-model/v1` journal — `<runs>/metrics/job-cost-model.jsonl`,
+one row per finish pricing the job's recorded token usage
+(`modeledValueUsd` against the model's list price or plan-window
+share on subscription lanes; the metered lane's `realSpendUsd`
+duplicates the api-spend `cost_usd` join and never joins). The fold
+keeps each job's summed modeled value — the producer's own per-job
+aggregate sums the same rows — under a closed check (exact schema,
+bounded job id, finite non-negative modeled value); rows recording
+no modeled value contribute nothing and stay indistinguishable from
+absent rows. The figure is a modeled estimate, never billed spend:
+a different unit than `cost_usd`, `acus` and `pool_pct_used`, never
+summed with them, and it never feeds routing, ranking, admission or
+weight math. `job_cost_state` mirrors the jobs `state`
+vocabulary and `job_cost_truncated` marks a cut tail; anything but
+`read` leaves `modeled_cost_usd` `null` — unknown, never a zeroed
+or guessed cost.
+
 `reverted`
 folds explicit revert evidence — a `reverted` boolean, a revert event name
 or terminal REVERT/REVERTED state, or a parseable `reverted_at`/`revertedAt`
@@ -3696,11 +3792,23 @@ recuts for the job's pull request),
 PR at least once with `unknown_merge_queue_blocked_reasons` tallying
 the recorded blocker codes (each job contributes each reason once,
 most jobs first), and `unknown_merge_queue_check_failures`,
-`unknown_merge_queue_conflicts`, `unknown_merge_queue_retries` and
-`unknown_merge_queue_recuts` count the same cohort's jobs whose PR
-recorded at least one of each — queue-side diagnostic context for
-what the merge queue was doing with the PR while its merge verdict
-stayed unrecorded, never a reduction of the remainder —
+`unknown_merge_queue_required_check_failures`,
+`unknown_merge_queue_checks_passed`, `unknown_merge_queue_conflicts`,
+`unknown_merge_queue_retries` and `unknown_merge_queue_recuts` count
+the same cohort's jobs whose PR recorded at least one of each — the
+required-check-failure and checks-passed tallies split the recorded
+check verdicts into merge-blocking (`required: true`) failures and
+the observer's all-required-green boundary — queue-side diagnostic
+context for what the merge queue was doing with the PR while its
+merge verdict stayed unrecorded, never a reduction of the remainder —
+`unknown_red_masters` counts the unknown-cohort jobs whose standing
+pull request was a recorded red-master culprit (joined as
+`red_master` from `metrics/red-master.jsonl` through the same
+unambiguous canonical PR claim — the merge pipeline's
+post-merge breakage incident journal: the incident's own record
+proves the merge landed and broke the default branch, so it reads
+beside the merge-queue history as queue-side diagnostic context,
+never a merge verdict and never a reduction of the remainder) —
 `unknown_cross_reviews` counts the unknown-cohort jobs whose standing
 PR carried a recorded cross-model review verdict (joined as
 `cross_review` — the review gate's `approve`/`reject`/`failed`/
@@ -3786,7 +3894,8 @@ absent tag journal means tag coverage is unknown rather than zero;
 `unknown_market_rejected_reasons` are `null` the same way whenever the
 market ledger itself was not read, the `unknown_merge_queue*`
 tallies are `null` whenever the merge-events ledger itself was not
-read, `unknown_cross_reviews`/`unknown_cross_review_verdicts` are
+read, `unknown_red_masters` is `null` whenever the red-master
+ledger itself was not read, `unknown_cross_reviews`/`unknown_cross_review_verdicts` are
 `null` whenever the cross-review ledger itself was not read,
 `unknown_review_loads`/`unknown_review_load_states`/
 `unknown_review_load_findings_sum`/`unknown_review_load_findings_known`
@@ -3800,13 +3909,15 @@ report carries `truncated: true` and every count covers the newest bytes
 only; `market_state`/`market_truncated` report the decision journal's
 health, `empty_tag_state`/`empty_tag_truncated` the tags journal's,
 `merge_events_state`/`merge_events_truncated` the merge-events
-journal's, `revert_ledger_state` the scan-detected revert ledger's,
+journal's, `red_master_state`/`red_master_truncated` the
+red-master incident journal's, `revert_ledger_state` the scan-detected revert ledger's,
 `authority_state` the authority ledger's verified-index join health,
 `reward_state`/`reward_truncated` the reward-signal substrate's,
 `launch_cost_state`/`launch_cost_truncated` the launch-cost journal's,
 `cross_review_state`/`cross_review_truncated` the cross-review
-journal's and `review_signal_state`/`review_signal_truncated` the
-Devin review-observation journal's
+journal's, `review_signal_state`/`review_signal_truncated` the
+Devin review-observation journal's and
+`job_cost_state`/`job_cost_truncated` the job-cost-model journal's
 the same way. `eval_state` reports the eval lane-scores projection's
 health (`healthy`/`missing`/`degraded`) behind the per-group `passk`
 evidence — anything but `healthy` means no passk scores joined, so
@@ -3911,6 +4022,23 @@ not `partial`), and `launch_peak_processes_mean`,
 `launch_cpu_pct_mean`/`launch_cpu_pct_peak_mean` report the mean
 recorded first-minute peak process count and mean/peak CPU (percent
 of one core) — a fourth unit never mixed with the cost figures —
+the launch host-posture evidence — `launch_mem_free_known`/
+`launch_swap_known` count the known-cohort outcomes whose standing
+`launch` receipt recorded a usable `mem_free_pct`/`swap_gb` reading
+(the fleet's own `memory_pressure`/`vm.swapusage` sample dispatchd
+stamps on every launch it writes; the newest launch row stands, and
+a launch whose readings came back unmeasured clears an earlier
+launch's figures, so lanes whose work runs off this machine and
+batch members read null rather than a guessed posture),
+`launch_mem_free_pct_mean`/`launch_swap_gb_mean` report the mean
+recorded free-memory percentage and swap figure — a fifth and sixth
+unit, never summed with the cost figures — and `launch_pressured`
+counts the same cohort's outcomes whose recorded vitals crossed a
+severe leg (free below the fleet's `MEMORY_GUARD.lowFreePct` line or
+swap above `MEMORY_GUARD.swapBackstopGb`, the same lines the
+launch-pressure backlog's pressured cohort applies), so a group's
+held-merge rate resting on launches the fleet's own guard called
+severe reads differently than one built on headroom dispatches —
 mean `wall_s`, mean
 recorded `ttm_s` (merge latency), mean recorded `queue_wait_s` (the
 job's queue-admission wait from its arrival stamp to first dispatch —
@@ -4063,7 +4191,16 @@ and `pool_kinds` breaks the count down by recorded class
 so a lane whose outcomes rest partly on provider-throttle-hit runs
 shows the recorded exposure (the `pool` receipts — the per-tick
 `ratelimited()` scan's scan-time detection, covering runs the
-outcome-confirmed hold never sees). The same evidence
+outcome-confirmed hold never sees). The same receipts' recorded host
+vitals fold beside the kind tally — `pool_mem_free_known`/
+`pool_mem_free_pct_mean` and `pool_swap_known`/`pool_swap_gb_mean`
+keep the detection-time `mem_free_pct`/`swap_gb` readings as
+per-signal coverage and means over the same cohort (each null when
+nothing recorded, never zero-filled), and `pool_pressured` counts
+the outcomes whose readings breached the fleet's MEMORY_GUARD severe
+legs — so a group's provider-limit detections resting on a
+memory-pressured host read differently than ones detected into
+headroom. The same evidence
 block also tallies the node runner's recorded execution verdicts —
 `node_outcomes_known` counts the known-cohort outcomes carrying a
 `node_outcome` and `node_verdicts` breaks the count down by recorded
@@ -4097,11 +4234,27 @@ carried merge-events observations and `merge_queue_blocked_known`/
 PR at least once by recorded blocker code (`required_checks`,
 `review`, `conflict`, `queue`, `other` — each job contributes each
 reason once, most jobs first), while `merge_queue_check_failures_known`,
-`merge_queue_conflicts_known`, `merge_queue_retries_known` and
-`merge_queue_recuts_known` count the same cohort's outcomes whose PR
-recorded at least one failed check observation, merge conflict,
+`merge_queue_required_check_failures_known`,
+`merge_queue_checks_passed_known`, `merge_queue_conflicts_known`,
+`merge_queue_retries_known` and `merge_queue_recuts_known` count the
+same cohort's outcomes whose PR recorded at least one failed check
+observation (the required-check-failure subset counts only
+merge-blocking `required: true` failures, and checks-passed counts
+the observer's all-required-green boundary verdict), merge conflict,
 merge-retry request or recut request — post-publish queue-side
 friction behind a lane's merge latency. The same evidence
+block also tallies the merge pipeline's recorded red-master
+incidents — `red_master_known` counts the known-cohort outcomes
+whose standing PR was a recorded culprit in
+`metrics/red-master.jsonl` (the post-merge breakage journal joined
+as `red_master`: proof the group's merge observably broke the
+default branch, beside the clean held-merge tally it still feeds),
+`red_master_unresolved` counts the subset whose incident still
+records no fix at report time, and
+`red_master_minutes_to_fix_mean` the mean recorded detection→fix
+span over the resolved incidents (null when none resolved — never
+a zeroed figure). Advisory context like every other evidence
+field, never the weight. The same evidence
 block also tallies the review gate's recorded cross-model verdicts —
 `cross_review_known` counts the known-cohort outcomes whose standing
 PR carried a joined `cross_review` verdict and `cross_review` breaks
@@ -4134,7 +4287,15 @@ cell). Batch members share one session and end through the member
 group's held-merge rate built partly on batched work reads
 differently than one built on solo dispatches — the batched share
 and session-size dose behind the merge figure, advisory context
-like every other evidence field, never the weight. The same evidence
+like every other evidence field, never the weight. The same
+receipt's source-area label tallies beside it — `areas_known`
+counts the known-cohort outcomes whose standing `batch_claim`
+carried a usable `area` (the batch's `area_of` word: `src/<a>/<b>`,
+`<top>/<a>`, `test/<a>` or `family:<PFX>`, validated through the
+telemetry channel's area-label shape) and `areas` breaks the count
+down by recorded label, most jobs first — the code surface the
+group's batched merges touched, advisory context like every other
+evidence field, never the weight. The same evidence
 block also tallies the market's recorded lane view —
 `market_view_known` counts the known-cohort outcomes whose newest
 `route_decision` recorded a `ranking_inputs` entry for the lane that
@@ -4161,6 +4322,24 @@ keeps its own cell with the missing half null. A group's
 held-merge rate pooling an experiment's control and treatment arms
 reads differently than a single-arm cohort — the arm composition
 behind the merge figure, advisory context like every other evidence
+field, never the weight. The same
+evidence block also tallies the fleet's recorded launch-failure
+receipts — `launch_failures_known` counts the known-cohort outcomes
+carrying a `launch_failed` row (the outcome fold keeps the newest
+recognized receipt and a later successful launch does not supersede
+it, so a resolved job still carries the recorded death of an earlier
+attempt — launch churn the held-merge tally otherwise hides),
+`launch_fail_reasons`/`launch_fail_classes`/`launch_fail_actions`
+break the count down by recorded reason, retryability class
+(`retryable`/`permanent`) and retry/give_up action (most jobs first,
+each joining only inside its closed vocabulary — the same tallies
+the unknown cohort's `unknown_launch_fail_*` fields carry), and
+`launch_fail_attempt_known`/`launch_fail_attempt_mean` keep the
+receipt's recorded cumulative failure count under the job+prompt key
+as coverage and mean — the retry-depth figure (null when no receipt
+recorded one, never a zeroed depth) — so a group's merges that each
+burned recorded launch deaths read differently than ones built on
+first-try launches, advisory context like every other evidence
 field, never the weight. The weight
 math
 still moves on

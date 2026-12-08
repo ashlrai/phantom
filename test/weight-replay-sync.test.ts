@@ -42,7 +42,7 @@ const NOW = Date.parse('2026-11-20T12:00:00.000Z');
 function outcome(over: Partial<RouterOutcome> = {}): RouterOutcome {
   return {
     schema: 'router.outcome.v1', job_id: 'RQ-X', lane: 'alpha', model: null, tier: 'work', work_class: null, repo: null,
-    lane_hint: null, lane_override: null,
+    lane_hint: null, lane_override: null, claimed: false,
     sublane: null, ab: null, arm: null,
     area: null, batch: null, batch_size: null,
     task_hash: null, prompt_hash: null, base_sha: null, rebase_hash: null,
@@ -68,8 +68,9 @@ function outcome(over: Partial<RouterOutcome> = {}): RouterOutcome {
     session_pool_id: null, session_pool_outcome: null,
     recovery_parent: null, recovery_reason: null,
     spawned_recovery: null, spawned_recovery_child: null,
-    merge_queue: null, cross_review: null, review_load: null,
+    merge_queue: null, cross_review: null, review_load: null, red_master: null,
     launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
+    modeled_cost_usd: null,
     passk: null,
     ...over,
   };
@@ -98,12 +99,14 @@ function read(over: Partial<RouterOutcomeRead> = {}): RouterOutcomeRead {
     market_state: 'missing', market_truncated: false,
     empty_tag_state: 'missing', empty_tag_truncated: false,
     merge_events_state: 'missing', merge_events_truncated: false,
+    red_master_state: 'missing', red_master_truncated: false,
     revert_ledger_state: 'missing',
     authority_state: 'skipped',
     reward_state: 'missing', reward_truncated: false,
     launch_cost_state: 'missing', launch_cost_truncated: false,
     cross_review_state: 'missing', cross_review_truncated: false,
     review_signal_state: 'missing', review_signal_truncated: false,
+    job_cost_state: 'missing', job_cost_truncated: false,
     outcomes: fixtureOutcomes(), malformed_rows: 0, unattached_rows: 0, ambiguous_urls: 0, session_rows: 0, truncated: false,
     ...over,
   };
@@ -139,6 +142,7 @@ describe('buildWeightReplayRow', () => {
     expect(row.bootstrap.resamples).toBeGreaterThan(0);
     // Source states are recorded, truncated flags empty on a clean read.
     expect(row.sources['jobs']).toBe('read');
+    expect(row.sources['job_cost']).toBe('missing');
     expect(row.truncated_sources).toEqual([]);
     // Determinism: same evidence + same clock -> byte-identical row.
     expect(buildWeightReplayRow(r, NOW)).toEqual(row);
@@ -154,6 +158,16 @@ describe('buildWeightReplayRow', () => {
     const b = buildWeightReplayRow(grown, NOW);
     expect(b.evidence_sha).not.toBe(a.evidence_sha);
     expect(b.dataset.jobs).toBe(28);
+  });
+
+  it('records a degraded side-ledger join in sources and truncated_sources', () => {
+    const row = buildWeightReplayRow(read({
+      job_cost_state: 'read', job_cost_truncated: true,
+      spend_state: 'unreadable', spend_truncated: false,
+    }), NOW);
+    expect(row.sources['job_cost']).toBe('read');
+    expect(row.sources['spend']).toBe('unreadable');
+    expect(row.truncated_sources).toEqual(['job_cost']);
   });
 });
 

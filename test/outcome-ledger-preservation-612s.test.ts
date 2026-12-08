@@ -6,8 +6,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   authorityRevertedPrKeys,
+  foldCrossReviewDecisions,
   foldCrossReviews,
   foldEmptyTags,
+  foldJobCosts,
   foldLaunchCosts,
   foldMarketHandoffAdvisories,
   foldMergeEvents,
@@ -22,6 +24,7 @@ import {
   readLedgerTail,
   readRouterOutcomes,
   ROUTER_OUTCOME_LEDGER_LIMIT,
+  type CrossReviewDecisionEvidence,
   type CrossReviewEvidence,
   type MergeQueueEvidence,
   type ReviewLoadEvidence,
@@ -80,6 +83,20 @@ function writeLaunchCosts(root: string, rows: object[]): void {
   mkdirSync(join(root, 'metrics'), { recursive: true });
   writeFileSync(launchCostsPath(root), rows.map(r => JSON.stringify(r)).join('\n') + '\n');
 }
+
+const jobCostsPath = (root: string) => join(root, 'metrics', 'job-cost-model.jsonl');
+
+function writeJobCosts(root: string, rows: object[]): void {
+  mkdirSync(join(root, 'metrics'), { recursive: true });
+  writeFileSync(jobCostsPath(root), rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+}
+
+/** An ashlr.job-cost-model/v1 row in the shape growth_exports.py appends (one per finish). */
+const jobCostRow = (job: string, modeledValueUsd: unknown, extra: Record<string, unknown> = {}): object => ({
+  schema: 'ashlr.job-cost-model/v1', job, lane: 'alpha', ts: '2026-11-01T00:00:00Z',
+  realSpendUsd: null, modeledValueUsd, method: modeledValueUsd === null ? 'none' : 'tokens-x-list-price',
+  inputs: {}, source: null, confidence: modeledValueUsd === null ? null : 'medium', reason: null, ...extra,
+});
 
 /** A fleet.launch-cost.v1 row in the shape contrib/mac/launch_cost.py appends (src/core/fleet/launch-cost.ts). */
 const launchCostRow = (launchId: string, status: 'measured' | 'partial' | 'unknown', extra: Record<string, unknown> = {}): object => ({
@@ -152,6 +169,15 @@ const crossReview = (pr: number, outcome: string, extra: Record<string, unknown>
   producerPool: 'mac-a', producerFamily: 'openai',
   reviewerPool: 'mac-b', reviewerFamily: 'claude',
   outcome, reasons: [], failure: null, skippedFor: [], ...extra,
+});
+
+/** A cross-review.jsonl kind:'decision' row in the shape cross-review-run.ts appends (src/core/fleet/cross-review.ts). */
+const crossReviewDecision = (pr: number, action: string, codes: string[], extra: Record<string, unknown> = {}): object => ({
+  schemaVersion: 1, kind: 'decision', at: '2026-11-21T00:00:00.000Z',
+  repo: 'ashlrai/phantom', pr,
+  prUrl: `https://github.com/ashlrai/phantom/pull/${pr}`,
+  currentHeadSha: 'a'.repeat(40), reviewedHeadSha: 'a'.repeat(40),
+  action, codes, protectedRules: [], contentFlags: [], matchHeadCommit: null, ...extra,
 });
 
 const reviewSignalLedgerPath = (root: string) => join(root, 'devin', 'review-signals.jsonl');
@@ -342,7 +368,7 @@ describe('router outcome ledger (612S preservation)', () => {
     const fold = foldRouterOutcomes('{"job":"U1","phase":"VERIFIED","pr_url":"https://github.com/o/r/pull/3","ci_first_pass":"yes","cost_usd":-1}\n');
     expect(fold.outcomes).toEqual([{
       schema: 'router.outcome.v1', job_id: 'U1', lane: null, model: null, tier: null, work_class: null, repo: null, area: null, batch: null, batch_size: null,
-      lane_hint: null, lane_override: null,
+      lane_hint: null, lane_override: null, claimed: false,
       sublane: null, ab: null, arm: null,
       merged: null, reverted: null, ci_first_pass: null, cost_usd: null, wall_s: null,
       tokens_total: null, acus: null, tokens_in: null, tokens_out: null,
@@ -365,8 +391,9 @@ describe('router outcome ledger (612S preservation)', () => {
       session_pool_outcome: null, session_pool_id: null,
       recovery_parent: null, recovery_reason: null,
       spawned_recovery: null, spawned_recovery_child: null,
-      merge_queue: null, cross_review: null, review_load: null,
+      merge_queue: null, cross_review: null, review_load: null, red_master: null,
       launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
+      modeled_cost_usd: null,
       task_hash: null, prompt_hash: null, base_sha: null, rebase_hash: null,
       publish_class: null, publish_inferred: null,
       passk: null,
@@ -3008,6 +3035,77 @@ describe('router outcome cross-review join', () => {
     expect(reviews.get('ashlrai/phantom#9')).toEqual({ outcome: 'approve', at });
   });
 
+  it('foldCrossReviewDecisions keeps only kind:decision rows under the schema with a bounded action and codes', () => {
+    const decisions = foldCrossReviewDecisions([
+      // Malformed and non-object rows never count.
+      'not json', '[1,2]', '42', '',
+      // Wrong schema version, review rows and foreign kinds never count.
+      JSON.stringify({ ...crossReviewDecision(1, 'reject', ['verdict-reject']), schemaVersion: 2 }),
+      JSON.stringify(crossReview(2, 'approve')),
+      JSON.stringify({ ...crossReviewDecision(3, 'reject', ['verdict-reject']), kind: 'sideways' }),
+      // Bad repo/pr/action/code shapes skip.
+      JSON.stringify({ ...crossReviewDecision(4, 'reject', ['verdict-reject']), repo: 'no-slash' }),
+      JSON.stringify(crossReviewDecision(0, 'reject', ['verdict-reject'])),
+      JSON.stringify(crossReviewDecision(1.5, 'reject', ['verdict-reject'])),
+      JSON.stringify(crossReviewDecision(5, 'merge-now', ['verdict-reject'])),
+      JSON.stringify({ ...crossReviewDecision(5, 'reject', ['verdict-reject']), codes: 'verdict-reject' }),
+      JSON.stringify(crossReviewDecision(5, 'reject', ['VERDICT-REJECT'])),
+      JSON.stringify(crossReviewDecision(5, 'reject', ['has space'])),
+      JSON.stringify(crossReviewDecision(5, 'reject', [42 as unknown as string])),
+      JSON.stringify(crossReviewDecision(5, 'reject', Array.from({ length: 65 }, (_, i) => `code-${i}`))),
+      // The qualifying rows for PR 7 — repo case canonicalizes to the
+      // prKey pullRequestKey produces, and the newest recorded decision wins.
+      JSON.stringify(crossReviewDecision(7, 'reject', ['verdict-reject'], { repo: 'AshlrAI/Phantom', at: '2026-11-21T01:00:00Z' })),
+      JSON.stringify(crossReviewDecision(7, 'hold', ['checks-missing'], { at: '2026-11-21T02:00:00Z' })),
+      // An unparseable `at` keeps the decision but nulls the timestamp.
+      JSON.stringify(crossReviewDecision(8, 'escalate', ['repo-not-allowed'], { at: 'not a time' })),
+      // A PR no outcome claims joins nothing — the map never creates outcomes.
+      JSON.stringify(crossReviewDecision(99, 'reject', ['verdict-reject'])),
+    ].join('\n'));
+    expect(decisions.get('ashlrai/phantom#7')).toEqual({
+      action: 'hold', codes: ['checks-missing'], at: '2026-11-21T02:00:00Z',
+    } satisfies CrossReviewDecisionEvidence);
+    expect(decisions.get('ashlrai/phantom#8')).toEqual({
+      action: 'escalate', codes: ['repo-not-allowed'], at: null,
+    } satisfies CrossReviewDecisionEvidence);
+    expect(decisions.size).toBe(3);
+  });
+
+  it('foldCrossReviewDecisions orders by recorded time, replays cleanly and withholds same-time conflicts', () => {
+    const older = '2026-11-21T01:00:00Z';
+    const newer = '2026-11-21T02:00:00Z';
+    const later = '2026-11-21T03:00:00Z';
+    const replay = crossReviewDecision(7, 'reject', ['verdict-reject'], { at: older });
+    const decisions = foldCrossReviewDecisions([
+      replay,
+      crossReviewDecision(7, 'hold', ['checks-stale'], { at: newer }),
+      replay,
+      // Undated rows lose to any dated receipt and replay last-appended among themselves.
+      crossReviewDecision(7, 're-review', ['no-review'], { at: null }),
+      // PR 8 ties at the newest time with different actions — withheld.
+      crossReviewDecision(8, 'reject', ['verdict-reject'], { at: newer }),
+      crossReviewDecision(8, 'hold', ['checks-missing'], { at: '2026-11-21T03:00:00+01:00' }),
+      crossReviewDecision(8, 'reject', ['verdict-reject'], { at: newer }),
+      // PR 9's conflicting pair resolves when a later receipt stands.
+      crossReviewDecision(9, 'reject', ['verdict-reject'], { at: newer }),
+      crossReviewDecision(9, 'hold', ['checks-missing'], { at: newer }),
+      crossReviewDecision(9, 'enable-auto-merge', ['verdict-approve'], { at: later }),
+      // PR 10 carries only undated receipts — the last appended stands, at null.
+      crossReviewDecision(10, 'reject', ['verdict-reject'], { at: null }),
+      crossReviewDecision(10, 'hold', ['checks-unreadable'], { at: 'garbage' }),
+    ].map(row => JSON.stringify(row)).join('\n'));
+    expect(decisions.get('ashlrai/phantom#7')).toEqual({
+      action: 'hold', codes: ['checks-stale'], at: newer,
+    } satisfies CrossReviewDecisionEvidence);
+    expect(decisions.has('ashlrai/phantom#8')).toBe(false);
+    expect(decisions.get('ashlrai/phantom#9')).toEqual({
+      action: 'enable-auto-merge', codes: ['verdict-approve'], at: later,
+    } satisfies CrossReviewDecisionEvidence);
+    expect(decisions.get('ashlrai/phantom#10')).toEqual({
+      action: 'hold', codes: ['checks-unreadable'], at: null,
+    } satisfies CrossReviewDecisionEvidence);
+  });
+
   it('joins cross_review through each job\'s newest unambiguous canonical PR claim only', () => {
     const reviews = new Map<string, CrossReviewEvidence>([
       ['ashlrai/phantom#42', { outcome: 'reject', at: '2026-11-21T00:00:00Z' }],
@@ -3880,6 +3978,80 @@ describe('router outcome launch-cost join', () => {
     const result = await readRouterOutcomes({ runsDir: root });
     expect(result).toMatchObject({ state: 'read', launch_cost_state: 'read', launch_cost_truncated: true });
     expect(result.outcomes[0]).toMatchObject({ launch_cost_status: null, launch_peak_processes: null });
+  });
+});
+
+describe('router outcome job-cost-model join', () => {
+  it('folds only ashlr.job-cost-model/v1 rows carrying a finite non-negative modeledValueUsd', () => {
+    const costs = foldJobCosts([
+      JSON.stringify(jobCostRow('J1', 1.5)),
+      JSON.stringify(jobCostRow('J1', 0.25)),
+      JSON.stringify(jobCostRow('J2', null)),
+      JSON.stringify(jobCostRow('J3', 2)),
+      JSON.stringify({ ...jobCostRow('J4', 9), schema: 'ashlr.job-cost-model/v2' }),
+      JSON.stringify(jobCostRow('bad id!', 9)),
+      JSON.stringify(jobCostRow('J5', -1)),
+      JSON.stringify(jobCostRow('J6', 'expensive')),
+      '{"schema":"ashlr.job-cost-model/v1","job":"J7","modeledValueUsd":1e999}',
+      JSON.stringify(jobCostRow('J8', null, { realSpendUsd: 3.5, method: 'real-spend' })),
+      'not json',
+      '',
+    ].join('\n'));
+    expect([...costs.keys()].sort()).toEqual(['J1', 'J3']);
+    expect(costs.get('J1')).toBeCloseTo(1.75);
+    expect(costs.get('J3')).toBe(2);
+  });
+
+  it('joins each job\'s summed modeled spend and leaves unpriced jobs null', async () => {
+    const root = runsDir([
+      '{"job":"J1","lane":"alpha","phase":"MERGED","ts":"2026-11-01T00:00:00Z"}',
+      '{"job":"J2","lane":"beta","phase":"VERIFIED","ts":"2026-11-01T00:00:00Z"}',
+      '{"job":"J3","lane":"alpha","phase":"CLOSED","ts":"2026-11-01T00:00:00Z"}',
+    ].join('\n'));
+    writeJobCosts(root, [
+      jobCostRow('J1', 1.5),
+      jobCostRow('J1', 0.5),
+      jobCostRow('J2', 0.125),
+      jobCostRow('J3', null, { reason: 'model None has no list price in the table' }),
+      jobCostRow('JX', 9),
+      { ...jobCostRow('J1', 100), schema: 'ashlr.job-cost-model/v2' },
+    ]);
+    const result = await readRouterOutcomes({ runsDir: root });
+    expect(result).toMatchObject({ state: 'read', job_cost_state: 'read', job_cost_truncated: false });
+    const byId = new Map(result.outcomes.map(o => [o.job_id, o]));
+    expect(byId.get('J1')).toMatchObject({ modeled_cost_usd: 2 });
+    expect(byId.get('J2')).toMatchObject({ modeled_cost_usd: 0.125 });
+    expect(byId.get('J3')).toMatchObject({ modeled_cost_usd: null });
+    expect(byId.has('JX')).toBe(false);
+    expect(result.outcomes.map(o => o.job_id)).toEqual(['J1', 'J2', 'J3']);
+  });
+
+  it('keeps modeled_cost_usd null and reports job_cost_state when the ledger is absent, refused or the jobs read failed', async () => {
+    const missing = await readRouterOutcomes({ runsDir: runsDir('{"job":"J1","phase":"MERGED","ts":"2026-11-01T00:00:00Z"}\n') });
+    expect(missing).toMatchObject({ state: 'read', job_cost_state: 'missing', job_cost_truncated: false });
+    expect(missing.outcomes[0]).toMatchObject({ modeled_cost_usd: null });
+
+    const root = runsDir('{"job":"J1","phase":"MERGED","ts":"2026-11-01T00:00:00Z"}\n');
+    const target = join(root, 'real-job-cost-model.jsonl');
+    writeFileSync(target, JSON.stringify(jobCostRow('J1', 1.5)) + '\n');
+    symlinkSync(target, jobCostsPath(root));
+    const linked = await readRouterOutcomes({ runsDir: root });
+    expect(linked).toMatchObject({ state: 'read', job_cost_state: 'unreadable' });
+    expect(linked.outcomes[0]).toMatchObject({ modeled_cost_usd: null });
+
+    const noJobs = runsDir();
+    writeJobCosts(noJobs, [jobCostRow('J1', 1.5)]);
+    const withCosts = await readRouterOutcomes({ runsDir: noJobs });
+    expect(withCosts).toMatchObject({ state: 'missing', job_cost_state: 'read', job_cost_truncated: false, outcomes: [] });
+  });
+
+  it('flags a cut job-cost tail so joined modeled values read as newest-bytes coverage', async () => {
+    const root = runsDir('{"job":"J1","phase":"MERGED","ts":"2026-11-01T00:00:00Z"}\n');
+    writeFileSync(jobCostsPath(root), '');
+    truncateSync(jobCostsPath(root), ROUTER_OUTCOME_LEDGER_LIMIT + 1);
+    const result = await readRouterOutcomes({ runsDir: root });
+    expect(result).toMatchObject({ state: 'read', job_cost_state: 'read', job_cost_truncated: true });
+    expect(result.outcomes[0]).toMatchObject({ modeled_cost_usd: null });
   });
 });
 

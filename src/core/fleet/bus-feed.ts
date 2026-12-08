@@ -1,4 +1,5 @@
 import { open } from 'node:fs/promises';
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createBusHop } from './bus-hoplog.js';
@@ -91,7 +92,25 @@ export function parseDispatchEvents(text: string): BusFeedEvent[] {
   return events.reverse().filter((event) => event.kind !== 'other' || fillers-- > 0).reverse();
 }
 
-async function tail(file: () => string): Promise<{ state: BusFeedSourceState; text: string | null; byteTruncated: boolean }> {
+interface FeedTail { state: BusFeedSourceState; text: string | null; byteTruncated: boolean }
+
+/** The tail's post-read text rule both the async and sync tails share: a
+ * non-empty window with no trailing newline dropped its final partial row
+ * (degraded), and a window that opened mid-file drops its partial first
+ * line. Keeping it in one place is what lets the sync events read and the
+ * async feed read never disagree about coverage. */
+function tailFinish(raw: string, offset: number): FeedTail {
+  let text = raw;
+  const partialFinalRow = text.length > 0 && !text.endsWith('\n');
+  if (partialFinalRow) text = text.slice(0, text.lastIndexOf('\n') + 1);
+  if (offset > 0) text = text.includes('\n') ? text.slice(text.indexOf('\n') + 1) : '';
+  // `text: null` would mean the read failed; a successful tail always
+  // returns the definitive complete rows of its window, even when the
+  // window itself cut the file (`byteTruncated`) or dropped a torn row.
+  return { state: partialFinalRow ? 'degraded' : 'healthy', text, byteTruncated: offset > 0 };
+}
+
+async function tail(file: () => string): Promise<FeedTail> {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     handle = await open(file(), 'r');
@@ -105,15 +124,7 @@ async function tail(file: () => string): Promise<{ state: BusFeedSourceState; te
       if (!result.bytesRead) break;
       bytes += result.bytesRead;
     }
-    let text = buffer.subarray(0, bytes).toString('utf8');
-    const partialFinalRow = text.length > 0 && !text.endsWith('\n');
-    if (partialFinalRow) text = text.slice(0, text.lastIndexOf('\n') + 1);
-    if (offset > 0) text = text.includes('\n') ? text.slice(text.indexOf('\n') + 1) : '';
-    // `text: null` would mean the read failed; a successful tail always
-    // returns the definitive complete rows of its window, even when the
-    // window itself cut the file (`byteTruncated`) or dropped a torn row.
-    return { state: partialFinalRow ? 'degraded' : 'healthy', text,
-      byteTruncated: offset > 0 };
+    return tailFinish(buffer.subarray(0, bytes).toString('utf8'), offset);
   } catch (error) {
     const missing = !handle && (error as NodeJS.ErrnoException).code === 'ENOENT';
     // A missing file is a verified-empty source; any other failure leaves
@@ -122,23 +133,94 @@ async function tail(file: () => string): Promise<{ state: BusFeedSourceState; te
   } finally { await handle?.close().catch(() => undefined); }
 }
 
+/** The synchronous twin of `tail` — the same byte window, the same
+ * `tailFinish` post-processing and the same missing/degraded verdicts, so
+ * a synchronous caller (the bus health probe) observes exactly what the
+ * async feed read would. `openSync` follows links like `open` does, so a
+ * symlinked events file reads through identically on both paths. */
+function tailSync(file: string): FeedTail {
+  let fd: number;
+  try { fd = openSync(file, 'r'); }
+  catch (error) {
+    const missing = (error as NodeJS.ErrnoException).code === 'ENOENT';
+    return { state: missing ? 'missing' : 'degraded', text: missing ? '' : null, byteTruncated: false };
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error('not a regular file');
+    const offset = Math.max(0, stat.size - MAX_READ_BYTES);
+    const buffer = Buffer.alloc(stat.size - offset);
+    let bytes = 0;
+    while (bytes < buffer.length) {
+      const chunk = readSync(fd, buffer, bytes, buffer.length - bytes, offset + bytes);
+      if (chunk <= 0) break;
+      bytes += chunk;
+    }
+    return tailFinish(buffer.subarray(0, bytes).toString('utf8'), offset);
+  } catch { return { state: 'degraded', text: null, byteTruncated: false }; }
+  finally { closeSync(fd); }
+}
+
+/** The events slice and its coverage verdicts — the part of
+ * `readFleetBusFeed` both the async feed and the sync events read share:
+ * parse the definitive tail rows, keep the newest `limit`, and report the
+ * proven omitted/windowed coverage (null when the tail was unobserved). */
+function projectEvents(tailResult: FeedTail, limit: number, kind?: BusFeedEventKind): {
+  events: BusFeedEvent[]; eventsOmitted: number | null; eventsWindowed: boolean | null; source: BusFeedSourceState;
+} {
+  const parsed = tailResult.text === null ? [] : parseDispatchEvents(tailResult.text)
+    .filter((event) => kind === undefined || event.kind === kind);
+  const shown = parsed.slice(-limit);
+  const observed = tailResult.text !== null;
+  return {
+    events: shown,
+    eventsOmitted: observed ? parsed.length - shown.length : null,
+    eventsWindowed: observed ? tailResult.byteTruncated : null,
+    source: tailResult.state,
+  };
+}
+
+function feedLimit(limit: number | undefined): number {
+  return Math.min(500, Math.max(1, Math.floor(Number.isNaN(limit) ? 100 : limit ?? 100)));
+}
+
 export async function readFleetBusFeed(opts: BusFeedOptions = {}): Promise<FleetBusFeedV1> {
-  const limit = Math.min(500, Math.max(1, Math.floor(Number.isNaN(opts.limit) ? 100 : opts.limit ?? 100)));
+  const limit = feedLimit(opts.limit);
   const hops = readBusHopsDetailed({ file: opts.hopsFile, maxBytes: MAX_READ_BYTES, maxRows: limit });
   const events = await tail(() => opts.eventsFile ?? join(opts.runsDir ?? join(homedir(), '.ashlr-runs'), 'dispatch-events.log'));
   const hopState: BusFeedSourceState = hops.status === 'missing' ? 'missing' :
     hops.status === 'unreadable' || hops.invalidRows > 0 || hops.partialFinalRow ||
     hops.byteTruncated || hops.rowTruncated ? 'degraded' : 'healthy';
-  const parsed = events.text === null ? [] : parseDispatchEvents(events.text)
-    .filter((event) => opts.kind === undefined || event.kind === opts.kind);
-  const shown = parsed.slice(-limit);
-  // Coverage is reported only when the tail read produced definitive text —
-  // a verified-missing file counts as observed-empty (0 omitted, no window),
-  // while an unreadable one leaves both fields null rather than inventing 0.
-  const observed = events.text !== null;
+  const projected = projectEvents(events, limit, opts.kind);
   return { v: 1, hops: hops.hops, hopsDropped: hops.invalidRows + Number(hops.partialFinalRow),
-    lastHopAt: null, events: shown,
-    eventsOmitted: observed ? parsed.length - shown.length : null,
-    eventsWindowed: observed ? events.byteTruncated : null,
-    sources: { hops: hopState, events: events.state } };
+    lastHopAt: null, events: projected.events,
+    eventsOmitted: projected.eventsOmitted,
+    eventsWindowed: projected.eventsWindowed,
+    sources: { hops: hopState, events: projected.source } };
+}
+
+/** The events half of `FleetBusFeedV1` — what a caller that never reads
+ * hops (the dispatch→bus mirror lag probe) needs, with the same source
+ * state and coverage fields the full feed reports. */
+export interface FleetBusFeedEventsRead {
+  events: BusFeedEvent[];
+  /** Parsed dispatch events the `limit` slice did not return — the same
+   * proven-in-window count `FleetBusFeedV1.eventsOmitted` carries; null
+   * when the file could not be read. */
+  eventsOmitted: number | null;
+  /** The events file exceeded the read window; null when unobserved. */
+  eventsWindowed: boolean | null;
+  /** The events file's own source state: 'missing' a verified-absent file. */
+  source: BusFeedSourceState;
+}
+
+/** The synchronous events-only feed read — `tailSync` plus the shared
+ * `projectEvents` slice `readFleetBusFeed` applies, so a synchronous probe
+ * observes the same events, omissions and windowing the async feed would.
+ * `kind` narrows exactly like the async read's. */
+export function readFleetBusFeedEventsSync(opts: { runsDir?: string; eventsFile?: string; limit?: number; kind?: BusFeedEventKind } = {}): FleetBusFeedEventsRead {
+  const file = opts.eventsFile ?? join(opts.runsDir ?? join(homedir(), '.ashlr-runs'), 'dispatch-events.log');
+  const projected = projectEvents(tailSync(file), feedLimit(opts.limit), opts.kind);
+  return { events: projected.events, eventsOmitted: projected.eventsOmitted,
+    eventsWindowed: projected.eventsWindowed, source: projected.source };
 }

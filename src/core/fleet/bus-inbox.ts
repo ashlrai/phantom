@@ -19,6 +19,11 @@ export const BUS_INBOX_MAX_MESSAGES = Math.floor(BUS_INBOX_MAX_BYTES / MIN_RECEI
 // existing on-disk safety ceiling, not a second count limit. Live rows are
 // never evicted, and existing stores above this threshold remain readable.
 const ORDINARY_CAPACITY_SHARE = 0.9;
+/** The serialized live-set size past which an ordinary (non-headroom)
+ * `appendBusInbox` post answers 'full' — the writer's own capacity check,
+ * exported so read-only capacity observers measure against the same bound
+ * instead of restating the share. */
+export const BUS_INBOX_ORDINARY_CAPACITY = Math.floor(BUS_INBOX_MAX_BYTES * ORDINARY_CAPACITY_SHARE);
 export const BUS_INBOX_MAX_READ = 100;
 export interface BusInboxOptions { root?: string; now?: () => number; reservedHeadroom?: boolean }
 export interface BusInboxReadOptions extends BusInboxOptions { includeOriginalEnvelope?: boolean }
@@ -69,8 +74,10 @@ function missing(path: string): boolean {
 /** Shared with sibling bus ledgers (bus-transport-file.ts): exact-private path
  * check that throws, and an ENOENT-only absence probe that throws otherwise. */
 export { privatePath as assertPrivateBusPath, missing as busPathMissing };
-/** Snapshot version 2 keeps a monotonic high-water cursor beside sparse rows. */
-const BUS_INBOX_SNAPSHOT_VERSION = 2;
+/** Snapshot version 2 keeps a monotonic high-water cursor beside sparse rows.
+ * Exported so capacity observers reconstruct the exact next-write envelope
+ * shape; the writer stays the only place a version is chosen. */
+export const BUS_INBOX_SNAPSHOT_VERSION = 2;
 interface BusInboxStore {
   source: 'missing' | 'available';
   rows: BusInboxReceipt[];
@@ -236,7 +243,7 @@ export function appendBusInbox(input: unknown, options: BusInboxOptions = {}): B
       if (!Number.isSafeInteger(cursor)) return { status: 'full' };
       rows.push({ cursor, receivedAt, envelope: checked.value });
       const json = JSON.stringify({ version: BUS_INBOX_SNAPSHOT_VERSION, highWater: cursor, rows });
-      const capacity = options.reservedHeadroom ? BUS_INBOX_MAX_BYTES : Math.floor(BUS_INBOX_MAX_BYTES * ORDINARY_CAPACITY_SHARE);
+      const capacity = options.reservedHeadroom ? BUS_INBOX_MAX_BYTES : BUS_INBOX_ORDINARY_CAPACITY;
       if (Buffer.byteLength(json) > capacity) return { status: 'full' };
       writePrivateFileAtomically(join(directory, '.pending'), join(directory, 'messages.json'), json, { anchorPath: root, label: 'Bus inbox' });
       return { status: 'posted', id: checked.value.id, cursor };

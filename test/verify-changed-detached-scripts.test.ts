@@ -93,6 +93,18 @@ describe('runDetachedScriptCheck', () => {
     expect(runDetachedScriptCheck('/repo', ['src/raycast/a.ts'], spawn as never)).toBe(false);
   });
 
+  it('names its own check in the PASS/FAIL lines when a label is given', () => {
+    const logs: string[] = [];
+    const logSpy = vi.spyOn(console, 'log').mockImplementation((line?: unknown) => { logs.push(String(line)); });
+    try {
+      const spawn = () => ({ status: 0, stdout: '', stderr: '' });
+      expect(runDetachedScriptCheck('/repo', ['tools/ts-tool'], spawn as never, 'typescript script syntax check')).toBe(true);
+    } finally {
+      logSpy.mockRestore();
+    }
+    expect(logs).toContain('PASS typescript script syntax check');
+  });
+
   it('parses real scripts across every detached extension and rejects real errors when typescript exists', () => {
     if (!parserPackagePreflight(repoRoot, 'typescript').ok) return;
     const root = mkdtempSync(join(tmpdir(), 'verify-detached-'));

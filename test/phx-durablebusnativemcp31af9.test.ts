@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { callNativeTool, isNativeTool, listNativeTools, nativeToolSafety } from '../src/core/mcp-native.js';
 import * as bus from '../src/core/fleet/bus-inbox.js';
+import { busOperationBodyRefusal } from '../src/core/agents/bus-v2-schema.js';
 
 const gate = vi.hoisted(() => ({ killed: false, audit: vi.fn() }));
 vi.mock('../src/core/config.js', () => ({ loadConfig: () => ({}) }));
@@ -98,6 +99,17 @@ describe('native MCP durable agent bus', () => {
     expect(bus.appendBusInbox).not.toHaveBeenCalled();
     expect(existsSync(join(root, 'bus-inbox'))).toBe(false);
     expect(await call('post', { ...message(), body: null })).toMatchObject({ status: 'posted' });
+  });
+
+  it('refuses v2 work-operation bodies before the append API and keeps mail appendable', async () => {
+    for (const kind of ['work.post', 'work.status', 'work.result', 'work.claim', 'work.release'] as const) {
+      const result = await call('post', { ...message(`fake-op-${kind}`), body: { kind } });
+      expect(result, kind).toEqual(busOperationBodyRefusal(kind));
+    }
+    expect(bus.appendBusInbox).not.toHaveBeenCalled();
+    expect(existsSync(join(root, 'bus-inbox'))).toBe(false);
+    expect(await call('post', { ...message('fake-note'), body: { kind: 'note', text: 'fake mail' } }))
+      .toEqual({ status: 'posted', id: 'fake-note', cursor: 1 });
   });
 
   it('enforces the existing KILL gate for appends while permitting reads', async () => {

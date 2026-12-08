@@ -53,6 +53,8 @@ const writeRewardSignals = (rows: object[]): void => {
 };
 const launchCostsPath = (): string => join(runs, 'metrics', 'launch-cost.jsonl');
 const writeLaunchCosts = (rows: object[]): void => writeFileSync(launchCostsPath(), rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+const jobCostsPath = (): string => join(runs, 'metrics', 'job-cost-model.jsonl');
+const writeJobCosts = (rows: object[]): void => writeFileSync(jobCostsPath(), rows.map(r => JSON.stringify(r)).join('\n') + '\n');
 const crossReviewsPath = (): string => join(root, 'ashlr', 'fleet', 'cross-review.jsonl');
 const writeCrossReviews = (rows: (object | string)[]): void => {
   mkdirSync(join(root, 'ashlr', 'fleet'), { recursive: true });
@@ -439,11 +441,24 @@ describe('outcome-quality evidence', () => {
       acus_mean: null,
       pool_pct_used_known: 0,
       pool_pct_used_mean: null,
+      modeled_cost_known: 0,
+      modeled_cost_usd_mean: null,
       launch_cost_known: 0,
       launch_cost_measured: 0,
       launch_peak_processes_mean: null,
       launch_cpu_pct_mean: null,
       launch_cpu_pct_peak_mean: null,
+      launch_mem_free_known: 0,
+      launch_mem_free_pct_mean: null,
+      launch_swap_known: 0,
+      launch_swap_gb_mean: null,
+      launch_pressured: 0,
+      launch_failures_known: 0,
+      launch_fail_reasons: null,
+      launch_fail_classes: null,
+      launch_fail_actions: null,
+      launch_fail_attempt_known: 0,
+      launch_fail_attempt_mean: null,
       diff_files_known: 0,
       diff_files_mean: null,
       diff_lines_known: 0,
@@ -471,10 +486,20 @@ describe('outcome-quality evidence', () => {
       provider_wall_triggers: null,
       pool_known: 0,
       pool_kinds: null,
+      pool_mem_free_known: 0,
+      pool_mem_free_pct_mean: null,
+      pool_swap_known: 0,
+      pool_swap_gb_mean: null,
+      pool_pressured: 0,
+      red_master_known: 0,
+      red_master_unresolved: 0,
+      red_master_minutes_to_fix_mean: null,
       merge_queue_known: 0,
       merge_queue_blocked_known: 0,
       merge_queue_blocked_reasons: null,
       merge_queue_check_failures_known: 0,
+      merge_queue_required_check_failures_known: 0,
+      merge_queue_checks_passed_known: 0,
       merge_queue_conflicts_known: 0,
       merge_queue_retries_known: 0,
       merge_queue_recuts_known: 0,
@@ -496,6 +521,8 @@ describe('outcome-quality evidence', () => {
       batch_members_known: 0,
       batch_size_known: 0,
       batch_size_mean: null,
+      areas_known: 0,
+      areas: null,
       market_view_known: 0,
       market_view: null,
       experiment_arms_known: 0,
@@ -924,6 +951,58 @@ describe('outcome-quality evidence', () => {
     expect(out).toContain('batch=5(sized:4,size_mean:4)');
   });
 
+  it('tallies the batch claim source-area label into group evidence', async () => {
+    // The member's batch_claim receipt carries the shared batch's
+    // area_of label — the code surface the batch targeted — beside the
+    // session id. The known cohort's area mix is advisory evidence: a
+    // merge rate built on src/core/router batches reads differently
+    // than one spread across the tree. A later solo claim clears the
+    // label like every other claim-scoped receipt, the outcome fold
+    // drops malformed labels before they reach the tally, and an
+    // unknown-cohort member stays out of the known group's count.
+    const BATCH = 'RQ-BATCH-syn0004';
+    const members: Array<[string, string]> = [
+      ['synthetic-area-a', 'src/core/router'],
+      ['synthetic-area-b', 'src/core/router'],
+      ['synthetic-area-c', 'family:FLEET'],
+      ['synthetic-area-d', 'test/core'],
+    ];
+    writeLedger([
+      ...merged(18),
+      ...members.map(([job, area]) => ({ job, event: 'batch_claim', batch: BATCH, area, lane: 'alpha', tier: 'work' })),
+      ...members.map(([job]) => event(job, 'alpha', 'code', 'MERGED')),
+      // A malformed label never survives the outcome fold's area shape:
+      // the claim still counts as batched, the area tally not.
+      { job: 'synthetic-area-bad', event: 'batch_claim', batch: BATCH, area: 'not a label!!', lane: 'alpha', tier: 'work' },
+      event('synthetic-area-bad', 'alpha', 'code', 'MERGED'),
+      // Claimed into a batch then re-dispatched solo: the later claim
+      // clears the label, so the job reads as unlabeled work.
+      { job: 'synthetic-area-cleared', event: 'batch_claim', batch: BATCH, area: 'src/cli', lane: 'alpha', tier: 'work' },
+      { job: 'synthetic-area-cleared', event: 'claim', lane: 'alpha', tier: 'work', work_class: 'code' },
+      event('synthetic-area-cleared', 'alpha', 'code', 'MERGED'),
+      // An unknown-cohort member stays out of the known group's tally.
+      { job: 'synthetic-area-unq', event: 'batch_claim', batch: BATCH, area: 'src/core/improve', lane: 'alpha', tier: 'work' },
+      event('synthetic-area-unq', 'alpha', 'code', 'VERIFIED'),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    const p = report.proposals[0];
+    expect(p).toMatchObject({ work_class: 'code', lane: 'alpha', known_n: 24 });
+    expect(p.evidence).toMatchObject({
+      batch_members_known: 5,
+      areas_known: 4,
+      areas: [
+        { area: 'src/core/router', jobs: 2 },
+        { area: 'family:FLEET', jobs: 1 },
+        { area: 'test/core', jobs: 1 },
+      ],
+    });
+    // Advisory context only: the held-merge weight math never reads it.
+    expect(p.proposed_weight).toBe(0.6);
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('areas=4(src/core/router:2,family:FLEET:1,test/core:1)');
+  });
+
   it('folds the market\'s recorded lane view into group evidence with per-signal coverage', async () => {
     // The newest route_decision's ranking_inputs[lane] is the lane_view()
     // snapshot choose() sorted the eligible lanes on at decision time —
@@ -1020,6 +1099,77 @@ describe('outcome-quality evidence', () => {
     expect(out).toContain('experiment_arms=23(TERRA-AB-1/treatment:12,TERRA-AB-1/control:8,-/treatment:2,TERRA-AB-1/-:1)');
   });
 
+  it('folds recorded launch-failure receipts into resolved-cohort group evidence', async () => {
+    // dispatchd's launch_failed rows are attempt evidence the outcome
+    // fold keeps newest-wins without a later successful launch
+    // superseding them, so a job that merged after burning launch
+    // attempts still carries the recorded death — the launch churn the
+    // group's held-merge tally otherwise hides. The unknown cohort
+    // already tallies the same receipt family; the resolved cohort now
+    // shows which of its merges rest on churned launches, with the
+    // receipt's recorded attempt depth as the retry figure.
+    const launchRow = (job: string, extra: Record<string, unknown>): object =>
+      ({ job, lane: 'alpha', work_class: 'code', event: 'launch_failed', ...extra });
+    writeLedger([
+      // Four merged jobs carrying launch_failed receipts; lf-0's newer
+      // receipt supersedes its earlier one wholesale (attempt 2 stands).
+      ...Array.from({ length: 4 }, (_, i) => event(`synthetic-lf-${i}`, 'alpha', 'code', 'MERGED')),
+      launchRow('synthetic-lf-0', { reason: 'provider_unavailable', class: 'retryable', action: 'retry', attempt: 1 }),
+      launchRow('synthetic-lf-0', { reason: 'provider_unavailable', class: 'retryable', action: 'retry', attempt: 2 }),
+      launchRow('synthetic-lf-1', { reason: 'provider_unavailable', class: 'retryable', action: 'retry', attempt: 1 }),
+      launchRow('synthetic-lf-2', { reason: 'authentication', class: 'permanent', action: 'give_up', attempt: 3 }),
+      // A receipt missing its class word still tallies the job, its
+      // reason and its action — never a guessed class.
+      launchRow('synthetic-lf-3', { reason: 'launch_timeout', action: 'retry', attempt: 1 }),
+      // Clean first-try merges carry no receipt and no churn evidence.
+      ...merged(16),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report.proposals).toHaveLength(1);
+    // Advisory context only: the held-merge weight math never reads it.
+    expect(report.proposals[0]).toMatchObject({ status: 'proposed', proposed_weight: 0.6 });
+    expect(report.proposals[0].evidence).toMatchObject({
+      launch_failures_known: 4,
+      launch_fail_reasons: [
+        { reason: 'provider_unavailable', jobs: 2 },
+        { reason: 'authentication', jobs: 1 },
+        { reason: 'launch_timeout', jobs: 1 },
+      ],
+      launch_fail_classes: [
+        { class: 'retryable', jobs: 2 },
+        { class: 'permanent', jobs: 1 },
+      ],
+      launch_fail_actions: [
+        { action: 'retry', jobs: 3 },
+        { action: 'give_up', jobs: 1 },
+      ],
+      launch_fail_attempt_known: 4,
+      launch_fail_attempt_mean: 1.75,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('launch_fail=4(');
+    expect(out).toContain('reasons:provider_unavailable:2,authentication:1,launch_timeout:1');
+    expect(out).toContain('classes:retryable:2,permanent:1');
+    expect(out).toContain('actions:retry:3,give_up:1');
+    expect(out).toContain('attempt_mean:1.75(4)');
+  });
+
+  it('keeps launch-failure evidence null with zero coverage on a clean cohort', async () => {
+    writeLedger(merged(20));
+    const { report } = await runJson();
+    expect(report.proposals[0].evidence).toMatchObject({
+      launch_failures_known: 0,
+      launch_fail_reasons: null,
+      launch_fail_classes: null,
+      launch_fail_actions: null,
+      launch_fail_attempt_known: 0,
+      launch_fail_attempt_mean: null,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).not.toContain('launch_fail=');
+  });
+
   it('keeps unrecorded signals null with zero coverage, never zero', async () => {
     writeLedger(merged(20));
     const { report } = await runJson();
@@ -1041,8 +1191,13 @@ describe('outcome-quality evidence', () => {
       passk_known: 0, passk_mean: null,
       acus_known: 0, acus_mean: null,
       pool_pct_used_known: 0, pool_pct_used_mean: null,
+      modeled_cost_known: 0, modeled_cost_usd_mean: null,
       launch_cost_known: 0, launch_cost_measured: 0,
       launch_peak_processes_mean: null, launch_cpu_pct_mean: null, launch_cpu_pct_peak_mean: null,
+      launch_mem_free_known: 0, launch_mem_free_pct_mean: null,
+      launch_swap_known: 0, launch_swap_gb_mean: null, launch_pressured: 0,
+      launch_failures_known: 0, launch_fail_reasons: null, launch_fail_classes: null,
+      launch_fail_actions: null, launch_fail_attempt_known: 0, launch_fail_attempt_mean: null,
       diff_files_known: 0, diff_files_mean: null,
       diff_lines_known: 0, diff_lines_mean: null,
       usage_missing_known: 0,
@@ -1056,8 +1211,12 @@ describe('outcome-quality evidence', () => {
       handoff_known: 0, handoff_triggers: null,
       provider_wall_known: 0, provider_wall_triggers: null,
       pool_known: 0, pool_kinds: null,
+      pool_mem_free_known: 0, pool_mem_free_pct_mean: null,
+      pool_swap_known: 0, pool_swap_gb_mean: null, pool_pressured: 0,
+      red_master_known: 0, red_master_unresolved: 0, red_master_minutes_to_fix_mean: null,
       merge_queue_known: 0, merge_queue_blocked_known: 0, merge_queue_blocked_reasons: null,
-      merge_queue_check_failures_known: 0, merge_queue_conflicts_known: 0,
+      merge_queue_check_failures_known: 0, merge_queue_required_check_failures_known: 0,
+      merge_queue_checks_passed_known: 0, merge_queue_conflicts_known: 0,
       merge_queue_retries_known: 0, merge_queue_recuts_known: 0,
       repos_known: 0, repos: null,
       node_outcomes_known: 0, node_verdicts: null,
@@ -1067,6 +1226,7 @@ describe('outcome-quality evidence', () => {
       tiers_known: 20, tiers: [{ tier: 'work', jobs: 20 }],
       sublanes_known: 0, sublanes: null,
       batch_members_known: 0, batch_size_known: 0, batch_size_mean: null,
+      areas_known: 0, areas: null,
       market_view_known: 0, market_view: null,
       experiment_arms_known: 0, experiment_arms: null,
     });
@@ -2607,9 +2767,54 @@ describe('slot-throttle (pool) evidence', () => {
         { kind: 'rate_limit', jobs: 4 },
         { kind: 'credits_exhausted', jobs: 2 },
       ],
+      // Every fixture row carries the producer's default host readings
+      // (mem_free_pct 40, swap_gb 2 — headroom, never pressured).
+      pool_mem_free_known: 6, pool_mem_free_pct_mean: 40,
+      pool_swap_known: 6, pool_swap_gb_mean: 2, pool_pressured: 0,
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('pool=6(rate_limit:4,credits_exhausted:2)');
+    expect(out).toContain('pool_host=free_pct:40(6),swap_gb:2(6),pressured:0');
+  });
+
+  it('folds the pool receipts\' host vitals as per-signal coverage with the pressured count', async () => {
+    // mem_free_pct/swap_gb are the scanning tick's host reading at
+    // detection time — detection-time environment beside the kind
+    // tally, never a verdict. Coverage and means stay per-signal: a
+    // row recording only one reading, a null or malformed value drops
+    // that signal without touching the other, and the pressured count
+    // applies the fleet's MEMORY_GUARD severe legs once per job however
+    // many legs breach.
+    const jobs = Array.from({ length: 20 }, (_, i) => `synthetic-pool-v-${i}`);
+    writeLedger(jobs.flatMap((job, i) => [
+      event(job, 'alpha', 'code', 'MERGED'),
+      ...(i < 2 ? [pool(job, 'rate_limit')] : []),
+      // Both legs breach: free 12 < lowFreePct 25 and swap 60 > backstop 48.
+      ...(i === 2 ? [pool(job, 'rate_limit', 'alpha', { mem_free_pct: 12, swap_gb: 60 })] : []),
+      // Free leg only: 20 < 25 while swap stays unrecorded.
+      ...(i === 3 ? [pool(job, 'usage_limit', 'alpha', { mem_free_pct: 20, swap_gb: null })] : []),
+      // Swap leg only: 70 > 48 while free stays unrecorded.
+      ...(i === 4 ? [pool(job, 'model_capacity', 'alpha', { mem_free_pct: null, swap_gb: 70 })] : []),
+      // No vitals recorded at all — kind still tallies, both denominators skip it.
+      ...(i === 5 ? [pool(job, 'rate_limit', 'alpha', { mem_free_pct: null, swap_gb: null })] : []),
+    ]));
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    const p = report.proposals[0];
+    expect(p).toMatchObject({ work_class: 'code', lane: 'alpha', known_n: 20 });
+    expect(p.evidence).toMatchObject({
+      pool_known: 6,
+      pool_kinds: [
+        { kind: 'rate_limit', jobs: 4 },
+        { kind: 'model_capacity', jobs: 1 },
+        { kind: 'usage_limit', jobs: 1 },
+      ],
+      pool_mem_free_known: 4, pool_mem_free_pct_mean: 28, // (40 + 40 + 12 + 20) / 4
+      pool_swap_known: 4, pool_swap_gb_mean: 33.5, // (2 + 2 + 60 + 70) / 4
+      pool_pressured: 3,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('pool_host=free_pct:28(4),swap_gb:33.5(4),pressured:3');
   });
 
   it('tallies unknown-cohort throttle detections diagnostically without reducing unresolved', async () => {
@@ -3366,8 +3571,10 @@ describe('merge-queue evidence', () => {
       mergeEvent(101, 'auto_merge_disabled'),
       // PR 102: a bare observation joins coverage with zero friction.
       mergeEvent(102, 'opened'),
-      // PR 103: passing checks only — events counted, no friction tallies.
+      // PR 103: passing checks only — events counted, no friction tallies,
+      // plus the observer's checks_passed boundary verdict.
       mergeEvent(103, 'check_observed', { conclusion: 'success', required: true }),
+      mergeEvent(103, 'checks_passed'),
       mergeEvent(103, 'eligible'),
       // Rows that fail the merge-latency validation never join.
       mergeEvent(103, 'blocked'),                                    // missing reason
@@ -3391,13 +3598,16 @@ describe('merge-queue evidence', () => {
         { reason: 'review', jobs: 1 },
       ],
       merge_queue_check_failures_known: 1,
+      merge_queue_required_check_failures_known: 1,
+      merge_queue_checks_passed_known: 1,
       merge_queue_conflicts_known: 1,
       merge_queue_retries_known: 1,
       merge_queue_recuts_known: 1,
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('merge_events=read');
-    expect(out).toContain('merge_queue=4(blocked:2[queue:1,required_checks:1,review:1],check_failures:1,conflicts:1,retries:1,recuts:1)');
+    expect(out).toContain('merge_queue=4(blocked:2[queue:1,required_checks:1,review:1],' +
+      'check_failures:1,required_check_failures:1,checks_passed:1,conflicts:1,retries:1,recuts:1)');
   });
 
   it('tallies unknown-cohort merge-queue diagnostics without reducing unresolved', async () => {
@@ -3418,6 +3628,7 @@ describe('merge-queue evidence', () => {
       mergeEvent(200, 'check_observed', { conclusion: 'failure', required: true }),
       mergeEvent(200, 'retry_requested'),
       mergeEvent(201, 'opened'),
+      mergeEvent(201, 'checks_passed'),
       mergeEvent(201, 'recut_requested'),
     ]);
     const { code, report } = await runJson();
@@ -3429,6 +3640,8 @@ describe('merge-queue evidence', () => {
       unknown_merge_queue_blocked: 1,
       unknown_merge_queue_blocked_reasons: [{ reason: 'conflict', jobs: 1 }],
       unknown_merge_queue_check_failures: 1,
+      unknown_merge_queue_required_check_failures: 1,
+      unknown_merge_queue_checks_passed: 1,
       unknown_merge_queue_conflicts: 0,
       unknown_merge_queue_retries: 1,
       unknown_merge_queue_recuts: 1,
@@ -3437,7 +3650,8 @@ describe('merge-queue evidence', () => {
       unknown_unresolved: 4,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('merge_queue=2(blocked:1[conflict:1],check_failures:1,conflicts:0,retries:1,recuts:1)');
+    expect(out).toContain('merge_queue=2(blocked:1[conflict:1],' +
+      'check_failures:1,required_check_failures:1,checks_passed:1,conflicts:0,retries:1,recuts:1)');
     expect(out).toContain('unresolved=4');
   });
 
@@ -3454,7 +3668,10 @@ describe('merge-queue evidence', () => {
       status: 'proposed', merge_events_state: 'missing', merge_events_truncated: false,
       unknown_merge_queue: null, unknown_merge_queue_blocked: null,
       unknown_merge_queue_blocked_reasons: null,
-      unknown_merge_queue_check_failures: null, unknown_merge_queue_conflicts: null,
+      unknown_merge_queue_check_failures: null,
+      unknown_merge_queue_required_check_failures: null,
+      unknown_merge_queue_checks_passed: null,
+      unknown_merge_queue_conflicts: null,
       unknown_merge_queue_retries: null, unknown_merge_queue_recuts: null,
     });
     expect(report.proposals[0].evidence).toMatchObject({ merge_queue_known: 0, merge_queue_blocked_reasons: null });
@@ -3594,6 +3811,123 @@ describe('launch-cost evidence', () => {
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('launch_cost=missing');
     expect(out).toContain('launch-cost coverage: launch-cost.jsonl missing');
+  });
+});
+
+describe('job-cost-model evidence', () => {
+  /** An ashlr.job-cost-model/v1 row in the shape growth_exports.py appends (one per finish). */
+  const jobCostRow = (job: string, modeledValueUsd: unknown, extra: Record<string, unknown> = {}): object => ({
+    schema: 'ashlr.job-cost-model/v1', job, lane: 'alpha', ts: '2026-11-01T00:00:00Z',
+    realSpendUsd: null, modeledValueUsd, method: modeledValueUsd === null ? 'none' : 'tokens-x-list-price',
+    inputs: {}, source: null, confidence: modeledValueUsd === null ? null : 'medium', reason: null, ...extra,
+  });
+
+  it('folds the summed modeled spend per job into per-group evidence as advisory tallies', async () => {
+    writeLedger(merged(20));
+    writeJobCosts([
+      jobCostRow('synthetic-MERGED-alpha-code-0', 1.5),
+      jobCostRow('synthetic-MERGED-alpha-code-0', 0.5),
+      jobCostRow('synthetic-MERGED-alpha-code-1', 2),
+      jobCostRow('synthetic-MERGED-alpha-code-2', 0.125),
+      jobCostRow('synthetic-MERGED-alpha-code-3', null, { reason: 'model None has no list price in the table' }),
+      jobCostRow('synthetic-MERGED-alpha-code-4', null, { realSpendUsd: 3.5, method: 'real-spend' }),
+      jobCostRow('synthetic-elsewhere', 9),
+      { ...jobCostRow('synthetic-MERGED-alpha-code-5', 100), schema: 'ashlr.job-cost-model/v2' },
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report).toMatchObject({
+      job_cost_state: 'read', job_cost_truncated: false,
+      known_outcomes: 20, unknown_outcomes: 0,
+    });
+    const p = report.proposals[0];
+    expect(p).toMatchObject({ status: 'proposed', proposed_weight: 0.6, known_n: 20 });
+    expect(p.evidence).toMatchObject({
+      modeled_cost_known: 3,
+      modeled_cost_usd_mean: 1.375,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('job_cost=read');
+    expect(out).toContain('modeled_cost_usd=1.375(3)');
+  });
+
+  it('reports job-cost coverage missing and modeled evidence nulls when the ledger was not read', async () => {
+    writeLedger(merged(20));
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report).toMatchObject({ job_cost_state: 'missing', job_cost_truncated: false });
+    expect(report.proposals[0].evidence).toMatchObject({
+      modeled_cost_known: 0, modeled_cost_usd_mean: null,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('job_cost=missing');
+    expect(out).toContain('job-cost coverage: job-cost-model.jsonl missing');
+  });
+});
+
+describe('launch host-posture evidence', () => {
+  /** A jobs.jsonl `launch` receipt row in the shape contrib/mac/dispatchd.py appends. */
+  const launchRow = (job: string, extra: Record<string, unknown> = {}): object => ({
+    job, lane: 'alpha', event: 'launch', ...extra,
+  });
+
+  it('folds the standing launch vitals into per-group evidence with per-signal coverage and severe-leg counts', async () => {
+    // dispatchd stamps mem_free_pct/swap_gb on every launch receipt; the
+    // outcome fold keeps the newest launch row's bounded readings. The
+    // weight report carries the same dispatch environment per
+    // (work_class, lane) group so a merge rate resting on launches the
+    // fleet's own MEMORY_GUARD lines called severe reads differently
+    // than one built on headroom dispatches.
+    const job = (i: number): string => `synthetic-MERGED-alpha-code-${i}`;
+    const ledger: object[] = [...merged(20)];
+    // Headroom launches: free 50..59, swap 1..5.5.
+    for (let i = 0; i < 10; i++) {
+      ledger.push(launchRow(job(i), { mem_free_pct: 50 + i, swap_gb: 1 + i * 0.5 }));
+    }
+    // Severe launches: free 20..15 (below lowFreePct 25) and swap 50..55
+    // (above swapBackstopGb 48) — both legs crossed.
+    for (let i = 0; i < 6; i++) {
+      ledger.push(launchRow(job(10 + i), { mem_free_pct: 20 - i, swap_gb: 50 + i }));
+    }
+    // A swap-only severe launch: mem_free_pct unrecorded, swap 49 over
+    // the backstop — joins swap coverage and the pressured count, never
+    // the free-mean denominator.
+    ledger.push(launchRow(job(16), { swap_gb: 49 }));
+    // A launch whose readings came back unmeasured clears the earlier
+    // launch's figures — both vitals stay null for this job.
+    ledger.push(launchRow(job(17), { mem_free_pct: 80, swap_gb: 10 }));
+    ledger.push(launchRow(job(17)));
+    writeLedger(ledger);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report.proposals).toHaveLength(1);
+    expect(report.proposals[0].evidence).toMatchObject({
+      // Free coverage is the 16 jobs whose standing launch row recorded
+      // mem_free_pct: 10 headroom + 6 severe. Job 16 recorded swap only;
+      // jobs 17-19 stayed unrecorded.
+      launch_mem_free_known: 16,
+      launch_mem_free_pct_mean: 40.625, // (545 + 105) / 16
+      // Swap coverage adds job 16's 49: 17 jobs, mean (32.5 + 315 + 49) / 17.
+      launch_swap_known: 17,
+      launch_swap_gb_mean: 23.323529,
+      // The seven severe-leg outcomes: six with both legs crossed plus
+      // job 16's swap-only crossing.
+      launch_pressured: 7,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('launch_host=free_pct:40.625(16),swap_gb:23.323529(17),pressured:7');
+  });
+
+  it('keeps launch host-posture evidence empty when no launch row recorded vitals', async () => {
+    writeLedger(merged(20));
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report.proposals[0].evidence).toMatchObject({
+      launch_mem_free_known: 0, launch_mem_free_pct_mean: null,
+      launch_swap_known: 0, launch_swap_gb_mean: null, launch_pressured: 0,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).not.toContain('launch_host=');
   });
 });
 

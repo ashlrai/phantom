@@ -2,8 +2,9 @@ import { mkdtemp, mkdir, readdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { filterSeatHandoffsPlan, planSeatHandoffs, type QuotaEvidence, type SeatHandoffsFilter, type SeatOptions } from '../src/core/bots/seats.js';
-import { acquireCoordination } from '../src/core/agents/claim-store.js';
+import { filterSeatHandoffsPlan, planSeatHandoffs, seatHandoffFeedCitation, type QuotaEvidence, type SeatHandoffsFilter, type SeatOptions } from '../src/core/bots/seats.js';
+import { acquireCoordination, teamClaimKey } from '../src/core/agents/claim-store.js';
+import type { BusWorkFeedReadResult } from '../src/core/agents/bus-work-feed-read.js';
 import { runBotsCli } from '../src/cli/bots.js';
 
 const homes: string[] = [];
@@ -153,6 +154,44 @@ it('CLI handoffs honors the read filters and refuses them under --apply', async 
   expect(seatIds(result.body)).toEqual(['helper', 'reviewer', 'idler']);
   expect(result.body.filter).toBeUndefined();
   expect((await readdir(root)).sort()).toEqual(['handoffs.jsonl', 'seat-state.json', 'seats.json']);
+});
+
+it('cites feed jobs a live team claim provably blocks, matching claim list --job', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'bot-seat-cite-')); homes.push(home);
+  const fleetRoot = join(home, '.ashlr', 'fleet');
+  const realNow = Date.now();
+  // A live team lease on path 'src' is a prefix claim covering the announced
+  // job's 'src/**' declaration; a second lease on 'docs' blocks nothing.
+  const teamKey = teamClaimKey({ repo: 'ashlrai/phantom', path: 'src' });
+  const idleKey = teamClaimKey({ repo: 'ashlrai/phantom', path: 'docs' });
+  for (const [key, path, sourceId] of [[teamKey, 'src', 'team-src'], [idleKey, 'docs', 'team-docs']] as const) {
+    expect(acquireCoordination({ root: fleetRoot, origin: 'team', key, owner: 'helper', sourceId,
+      teamTarget: { repo: 'ashlrai/phantom', path },
+      leaseMs: 3_600_000, leaseUntil: realNow + 3_600_000, now: realNow }).status).toBe('acquired');
+  }
+  const feed: BusWorkFeedReadResult = { status: 'ok', receipts: 1, skipped: 0, asOf: iso(realNow),
+    jobs: [{ id: 'job-1', owner: 'planner', to: 'fleet', provider: 'devin', repo: 'ashlrai/phantom',
+      title: 'Ship the thing', claimKeys: ['path:ashlrai/phantom:src/**'], status: 'queued',
+      updatedAt: realNow, postId: 'm-1', statusId: null }] };
+  const cite = seatHandoffFeedCitation({ root: fleetRoot, now: () => realNow,
+    readFeed: () => feed });
+  // The team-scope ref resolves through the live coordination row and cites
+  // the job its target provably blocks — the verdict `claim list --job` gives.
+  expect(cite(teamKey)).toEqual(['job-1']);
+  expect(cite(idleKey)).toEqual([]);
+  // Claim-key refs still decide on key text alone, and a `board:`-shaped ref
+  // with no live row cites nothing.
+  expect(cite('path:ashlrai/phantom:src/**')).toEqual(['job-1']);
+  expect(cite('board:o/r:x')).toEqual([]);
+  // Once the lease expires the same ref proves nothing — unknown stays out.
+  const expired = seatHandoffFeedCitation({ root: fleetRoot, now: () => realNow + 7_200_000,
+    readFeed: () => feed });
+  expect(expired(teamKey)).toEqual([]);
+  // A feed that cannot complete leaves every citation absent, never guessed.
+  const blind = seatHandoffFeedCitation({ root: fleetRoot, now: () => realNow,
+    readFeed: () => ({ status: 'unavailable', asOf: iso(realNow) }) });
+  expect(blind(teamKey)).toEqual([]);
+  expect(blind('path:ashlrai/phantom:src/**')).toEqual([]);
 });
 
 it('keeps the read filters off the other bots verbs', async () => {

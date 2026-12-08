@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { readLedgerLines } from './ledger-lines.js';
 import { jobFamily, yieldTally } from './slot-yield.js';
 import { readSource } from './runs-parked-queue.js';
@@ -10,10 +10,6 @@ import { flockReady } from '../queue/order.js';
 import { appendGuarded } from '../queue/supersede.js';
 import { readyJobs } from './empty-family-apply.js';
 import { LOCAL_LANES } from './unfed-market.js';
-import type { AutofillDraft } from './queue-autofill.js';
-
-/** Job suggestions never declare executable planner runners. */
-export interface SupplyFloorSlate { v: 1; candidates: never[]; rankedJobs: (AutofillDraft & { lane: string })[] }
 
 /** FINISH recovery jobs vary their area prefix; they share one measured family. */
 export const supplyFamily = (id: string) => /FINISH.*S(?:R\d+)?$/.test(id) ? 'FINISH' : jobFamily(id);
@@ -43,7 +39,6 @@ export async function runSupplyFloor(o: AutofillTickOptions, view: LaneSnapshotV
   const { readAutofillOff, runQueueAutofill, LANE_NAME } = await import('./autofill-run.js');
   const pace = await (o.readPace ?? (() => import('./pace-verdict.js').then(m => m.readPaceByPool({ runsDir: o.runsDir, now: o.now }))))();
   const rows: { lane: string; added: number; line: string }[] = [];
-  const slate: SupplyFloorSlate = { v: 1, candidates: [], rankedJobs: [] };
   if (!view || await (o.readOff ?? readAutofillOff)(o.runsDir) !== false) return rows;
   const queue = join(o.runsDir, 'queue');
   const lock = o.apply ? await flockReady(queue) : null;
@@ -68,7 +63,6 @@ export async function runSupplyFloor(o: AutofillTickOptions, view: LaneSnapshotV
         root: o.root, runsDir: o.runsDir, dir: queue, entries: o.entries, now: o.now(),
         existing: [...existing.matchAll(/\bRQ-[A-Za-z0-9._-]+\b/g)].map(m => ({ id: m[0], scope: '' })) });
       if ('error' in result) continue;
-      slate.rankedJobs.push(...result.drafted.map(d => ({ ...d, lane: f.lane })));
       let added = 0; const accepted = new Set<string>();
       if (o.apply) for (const d of result.drafted) {
         if (new RegExp(`\\b${d.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(existing)) continue;
@@ -84,10 +78,10 @@ export async function runSupplyFloor(o: AutofillTickOptions, view: LaneSnapshotV
       const top = result.drafted[0];
       rows.push({ lane: f.lane, added, line: `supply: ${f.lane} +${added} (gap ${gap}, top family ${top?.family ?? 'unknown'} ${top?.yield === undefined || top.yield < 0 ? 'unknown' : top.yield.toFixed(2)})` });
     }
-    slate.rankedJobs = slate.rankedJobs.sort((a, b) => (b.yield ?? -1) - (a.yield ?? -1)).slice(0, 8);
-    while (Buffer.byteLength(JSON.stringify(slate)) > 65536) slate.rankedJobs.pop();
-    if (o.apply) await writeFile(join(queue, 'planner-candidates.json'), JSON.stringify(slate), { flag: 'wx', mode: 0o600 })
-      .catch(error => { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; });
+    // queue/planner-candidates.json is the Security-declared planner slate
+    // (planner-slate-write.ts): this pass never writes it. A foreign document
+    // there is unparseable to the strict slate reader, which would refuse
+    // every later declare.
     return rows;
   } finally { await lock?.release(); }
 }

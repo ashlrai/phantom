@@ -170,12 +170,14 @@ export function buildWeightReplayRow(read: RouterOutcomeRead, nowMs: number): We
     market: read.market_state,
     empty_tags: read.empty_tag_state,
     merge_events: read.merge_events_state,
+    red_master: read.red_master_state,
     revert_ledger: read.revert_ledger_state,
     authority: read.authority_state,
     reward: read.reward_state,
     launch_cost: read.launch_cost_state,
     cross_review: read.cross_review_state,
     review_signal: read.review_signal_state,
+    job_cost: read.job_cost_state,
   };
   const truncatedFlags: Array<[string, boolean]> = [
     ['jobs', read.truncated],
@@ -183,10 +185,12 @@ export function buildWeightReplayRow(read: RouterOutcomeRead, nowMs: number): We
     ['market', read.market_truncated],
     ['empty_tags', read.empty_tag_truncated],
     ['merge_events', read.merge_events_truncated],
+    ['red_master', read.red_master_truncated],
     ['reward', read.reward_truncated],
     ['launch_cost', read.launch_cost_truncated],
     ['cross_review', read.cross_review_truncated],
     ['review_signal', read.review_signal_truncated],
+    ['job_cost', read.job_cost_truncated],
   ];
 
   const evidence = {

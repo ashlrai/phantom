@@ -91,7 +91,6 @@ Outside contributors and their agents follow the same path as the fleet: one foc
 - [Fleet API](FLEET-API.md): Loopback HTTP projections for desktop, phone, and Leader coordination.
 - [Cloud lane](CLOUD.md): Claude Code cloud sessions from chat, Command, or CLI.
 - [Add a computer in 60 seconds](add-a-computer.md): install, join, choose capabilities, verify, run a job, and leave.
-- [Add a computer in 60 seconds](add-a-computer.md): install, join, choose capabilities, verify, run one fenced job, and leave.
 - Node router: `phm node join|pull|plan|status --json`, guide in `docs/NODE-ROUTER.md`. Nodes advertise caps, jobs carry an owner scope and a fenced lease, auth stays local.
 - [Team org](AGENT-NETWORK.md#team-org): `phm org show|join|plan --json`; declarative org.toml of members, agents, machines, lanes and contributed shares; opt-in per lane, plan within contributed limits, nothing private pooled. Join also requires `--member <id> --machine <id>` and the contributed `--lane <lane>[=<share>]` selections.
 - [Team invite, join and remove](TEAM.md#invite-join-and-remove-a-teammate): human-terminal commands `phm team invite <gh-user>`, `phm team join <invite>`, `phm team remove <gh-user> --json`; membership only, no credentials, each node keeps its own local auth, removal drains claims. Agent processes are refused; agents request access through the team MCP tools.
@@ -273,6 +272,7 @@ Every other page under `docs/`. Each is also served as Markdown at `/docs/<path>
 - [Experimental Phantom peer discovery](PHANTOM-DISCOVERY.md): Set ASHLRPHANTOMDISCOVERY=1 when starting the Phantom web server to enable GET /api/phantom/discovery and GET /api/phantom/ping. Both require the server's existing read authorit...
 - [ashlr-plugin Leverage Maximization Plan](PLUGIN-LEVERAGE-PLAN.md): Date: 2026-06-29 Status: Research complete, implementation ready Scope: How to extend ashlr-plugin's token savings from interactive-only to the full autonomous fleet + workbench
 - [Resource-pool Mac bridge evidence v1](POOL-BRIDGE-EVIDENCE.md): This is the metadata contract between a trusted Mac bridge evidence emitter and resource-pool admission. It does not commission or execute a launcher. Only the operator or a Sec...
+- [Pool balances](POOLS-BALANCE.md): phm usage pools reads every router pool and atomically writes pools-balance.v1 for the shared-pool router. The wire format is the contract in pull request 12542, file contrib/ma...
 - [Append-union PR conflict resolver](PR-CONFLICT-RESOLVER.md): Before recutting a PR, run phm pr recut-check 123 --json. Content comparisons and a scratch merge preview report alreadyOnMasterFiles and remainingFiles.
 - [Open-PR triage — 2026-09-22](PR-TRIAGE-2026-09.md): The autonomous fleet opened these over June–August 2026 and none was ever reviewed.
 - [Provider-neutral coordination backlog](PROACTIVE-COORDINATION-BACKLOG.md): Phantom should own durable assignments, routing evidence, verification and the operator notification feed. Users declare accounts, agents, capabilities, preferences and goals; p...

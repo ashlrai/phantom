@@ -83,14 +83,19 @@ without an eligible dispatch and jobs with an undated dispatch receipt, which
 could supersede a dated one. The job is best-effort, never throws, and writes only
 under `~/.ashlr/metrics`. A `pr-telemetry-sync`
 off-tick job on the same cadence folds the same tail into the telemetry
-journal's `pr.merged`/`pr.reverted` rows
+journal's `pr.opened`/`pr.merged`/`pr.reverted` rows
 (`src/core/metrics/pr-lifecycle.ts`) — the PR-lifecycle kinds the scoring,
 quality and capture feeds read but no producer ever wrote. A merge emits
 only on an authoritative MERGED verdict whose pull request is claimed by
 exactly one job; a merge the ledger's revert receipts or the standing
 revert set proves did not hold still records its merge row plus a
 `pr.reverted` row, and `deployedToProduction` is set only because the
-fleet's merge machinery lands on the default branch. First-write-wins
+fleet's merge machinery lands on the default branch. A publish/open
+receipt — a named `publish`/`published` event or a `PUBLISHED`/`OPEN`
+phase on a pull-URL row that is not a resolution — emits a `pr.opened`
+row under the same unambiguous-claim rule, the earliest stamp per claimed
+PR, so an opened PR counts as funnel-top evidence even when its merge
+verdict sits outside the tail or never lands. First-write-wins
 dedup on `(kind, session, repo#n)` keeps appends idempotent, an
 unreadable telemetry journal fails closed rather than risk double-counting,
 and the job is best-effort, never throws, writing only under
@@ -130,7 +135,12 @@ never a gh-verified claim — gh's merge stamp, the recorded diff
 size and `deployedToProduction` under the same fleet-repo convention
 pr-telemetry-sync applies; a newest verdict of 'yes' adds a
 `pr.reverted` row stamped at the journal's record time, while 'no' and
-'unknown' emit none. First-write-wins dedup on
+'unknown' emit none. gh's recorded `createdAt` is the open stamp on both
+row kinds — an outcome row whose `createdAt` parses at or before
+`mergedAt` and a closed-without-merge row whose `createdAt` parses at or
+before `closedAt` each emit a `pr.opened` row under the same
+pseudo-session, so an opened PR that never converted is funnel-top
+evidence the merge-only rows cannot show. First-write-wins dedup on
 `(kind, session, repo#n)`, the same fail-closed unreadable-journal rule
 and the same bounded best-effort posture apply, and the job writes only
 under `~/.ashlr/metrics`. A `pr-rating-sync`
@@ -160,19 +170,6 @@ session record's engine as `agent` ('unknown' when the record cannot be
 read); arguments and outputs never leave the log. First-write-wins dedup
 on the emitted content, the same fail-closed unreadable-journal rule and
 the same bounded best-effort posture apply, and the job writes only under
-under `~/.ashlr/metrics`. A `pr-opened-telemetry-sync`
-off-tick job on the same cadence fills the telemetry journal's
-`pr.opened` rows (`src/core/metrics/pr-opened.ts`) from both recorded
-open-evidence channels in one pass: the jobs ledger's publish/open
-receipts — the same `openedAt` evidence `jobTimelines` feeds the
-loop-stage gaps, where a pull-URL row that is not a resolution and whose
-event is `publish` or whose phase reads OPEN supplies the stamp, earliest
-per job and only under the same unambiguous single-job claim rule — and
-the outside-PR journal's gh `createdAt` on merged and closed rows alike
-under the `outside-pr:<repo>#<n>` pseudo-session. Open-time fields the
-evidence never recorded (diff size, CI, deployment) stay absent; the
-same first-write-wins dedup, fail-closed unreadable-journal rule and
-bounded best-effort posture apply, and the job writes only under
 `~/.ashlr/metrics`. A
 `skill-nudge`
 off-tick job on the same cadence folds the same tail into candidate shadow
@@ -305,16 +302,23 @@ cancelled pass leaves the previous complete export in place.
 `phm fleet eval-prs-export` runs the same producer by hand
 (dry-run default, `--apply` writes).
 A `learn-propose` off-tick job on the same `selfImprove` cadence runs the
-`phm learn propose` dry-run fold — the last 7 days of `metrics/jobs.jsonl`
-plus the dispatch event log clustered by engine / tier / failure theme —
+`phm learn propose` dry-run fold — the last 7 days of `metrics/jobs.jsonl`,
+the dispatch event log, the reaper's termination journals, the merge
+pipeline's `metrics/red-master.jsonl` culprit set, the cross-review
+ledger's recorded reject verdicts, the merge-events ledger's recorded
+check failures and the standing revert sets (`improve/reverted.ts`
+`revertedPrKeys`: outcome ledger, cloud tasks, the revert-outcomes scan
+ledger and post-merge observations) clustered by
+engine / tier / failure theme —
 and records the surviving bounded harness patch hypotheses as OPEN in the
 harness registry (`src/core/learn/propose-sync.ts`), the same DATA-only
 write the reflection cycle's tuning derivation uses. Hypothesis ids are
 content-stable (`loop-<digest>` over cluster key and patch), so a cadence
 re-deriving the same evidence is refused 'already recorded' rather than
 accumulating daily duplicates; no experiment is started, nothing is
-adopted, and cluster scoring runs without lane health (raw failure
-counts, `laneHealthKnown: false`). It is best-effort, never throws, and
+adopted, and cluster scoring runs without lane health — each engine's
+score weights by its in-window failure share instead of raw counts
+(`laneHealthKnown: false`). It is best-effort, never throws, and
 writes only the harness store when the state actually changed.
 A `judge-lessons` off-tick job on the same `selfImprove` cadence —
 launched only when `foundry.acePlaybook` is on, the flag that gates the
@@ -454,7 +458,6 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `session-telemetry-sync` | 1 min    | `TICK_PHASE_SESSION_TELEMETRY_SYNC_MS`; resident off-tick telemetry session/usage feed |
 | `outside-pr-telemetry-sync` | 1 min | `TICK_PHASE_OUTSIDE_PR_TELEMETRY_SYNC_MS`; resident off-tick telemetry outside-PR merge feed |
 | `tool-telemetry-sync` | 1 min   | `TICK_PHASE_TOOL_TELEMETRY_SYNC_MS`; resident off-tick telemetry tool-call feed |
-| `pr-opened-telemetry-sync` | 1 min | `TICK_PHASE_PR_OPENED_TELEMETRY_SYNC_MS`; resident off-tick telemetry PR-open feed (jobs ledger + outside journal) |
 | `pr-rating-sync`  | 3 min            | `TICK_PHASE_PR_RATING_SYNC_MS`; resident off-tick sampled pr.rated feed |
 | `skill-nudge`    | 1 min            | `TICK_PHASE_SKILL_NUDGE_MS`; resident off-tick shadow skill-card feed |
 | `empty-tag-sync` | 1 min            | `TICK_PHASE_EMPTY_TAG_SYNC_MS`; resident off-tick empty-tag/dupcheck evidence feed |

@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates seventy-three local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates seventy-six local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -570,6 +570,34 @@
  *               'missing' (no handoff was ever checkpointed); an
  *               uninspectable one 'unavailable'. Act:
  *               `phm checkpoint handoff show`, `phm checkpoint handoff list`.
+ *   agent-sessions  resumable `agent-session.v1` sessions whose latest
+ *               turn's queue job is BLOCKED — `rescheduling`, the one
+ *               session status that is pending work: `phm sessions resume
+ *               <id>` retries it. Until now the only surfaces were `phm
+ *               sessions list|show`, which an agent had to already know to
+ *               run, so a blocked turn accumulated invisibly beside the
+ *               queue sources that see only the bare job, not the session
+ *               wrapper that owns the retry. The read is
+ *               `inspectAgentSessions` — the same fresh queue-observed
+ *               fold `phm sessions list` applies, minus the log writes —
+ *               so an externally replayed or finished turn never lists as
+ *               pending; `running` turns are in flight and `idle`/
+ *               `terminated` sessions owe nothing, so only `rescheduling`
+ *               lists, one warn, non-blocking item per session — retrying
+ *               blocked work is agent work, never Mason-blocking — with
+ *               `since` the session log's last recorded time, `expiresAt`
+ *               null (a blocked turn waits for resume, never a guessed
+ *               deadline), the last turn's queue job id as its `--job`
+ *               citation and acts `phm sessions resume <id>` /
+ *               `phm sessions show <id>`. A session whose queue cannot be
+ *               read keeps its last observed status and says so in the
+ *               detail; session logs that fail to parse sit in the read's
+ *               `errors` and any `queueError` could hide a rescheduling
+ *               verdict, so either degrades the source — pending stays a
+ *               stated floor, never a complete count passed off as fact.
+ *               An absent store is 'missing' (no session was ever
+ *               created); an untrustworthy one 'unavailable'. Act:
+ *               `phm sessions resume`, `phm sessions show`.
  *   org-outbox  org.membership bus events the org plane still owes the bus —
  *               `<runsDir>/org/agents.json` ledger entries with
  *               `busDelivered:false`, the exact set `previewOrgOutbox`
@@ -931,8 +959,9 @@
  *               reports 'unavailable' with a null pending, never an empty
  *               verdict passed off as fact; VERIFIED with both stores
  *               absent is 'missing' (verified-empty). Act:
- *               `phm fleet claim-drift`, `phm agents bus show`,
- *               `phm agents bus claim list --key`.
+ *               `phm fleet claim-drift --resolve` — the write path that
+ *               heals each reported row and re-reads the verdict —
+ *               `phm agents bus show`, `phm agents bus claim list --key`.
  *   send-gate   the outbound send gate every local bus write, claim and
  *               send passes through — the kill-switch sentinel and the
  *               comms soft-pause flag `localWriteGate`/`localBusHold`
@@ -1952,24 +1981,24 @@ import { dirname, join, resolve } from 'node:path';
 import { busWorkFeedHoldIndex, busWorkJobDivergedResult, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
 import { busBodyFallbackSummary, busBodyForumMention, busBodyInReplyTo, busBodyJobIds, busBodySummary, readAllWakes,
   type AgentWakeRow, type AllWakesPage } from '../agents/bus-unified.js';
-import { coordinationRowBlocks, listCoordination, type WorkStatusView } from '../agents/claim-store.js';
+import { coordinationRowBlocks, listCoordination, COORDINATION_MAX_ROWS, type WorkStatusView } from '../agents/claim-store.js';
 import { readHolds, readPendingProposals, readStagedPins, readTeamApprovals, type HoldItem, type ProposalApprovalItem, type StagedPinItem, type TeamApprovalItem } from '../approvals/surface.js';
 import { listDrafts, type Draft } from '../cos/drafts.js';
 import { cosDir, isCosJobId } from '../cos/intake.js';
 import { commsRunsRoot, listDrafts as listCommsAgentDrafts, readInbox as readCommsAgentInbox, type CommsDraft, type CommsDraftsRead, type InboxRead, readOwnerApprovals, type OwnerApprovals } from '../comms-agent/store.js';
 import { compareRanked, needsYouPriorityHeuristic, type AttentionItem, type NeedsYouPriority, type RankedAttentionItem } from '../decide/needs-you.js';
 import { NEEDS_YOU_PRIORITIES } from '../decide/registry.js';
-import { busPathMissing, scanBusInbox, type BusInboxReceipt, type BusInboxScan } from '../fleet/bus-inbox.js';
+import { busPathMissing, scanBusInbox, BUS_INBOX_ORDINARY_CAPACITY, BUS_INBOX_SNAPSHOT_VERSION, type BusInboxReceipt, type BusInboxScan } from '../fleet/bus-inbox.js';
 import { createBusMailbox, type BusMailboxPendingMessage } from '../fleet/bus-mailbox.js';
 import { readBusBoardPending, type BusBoardPendingRead } from '../fleet/bus-board.js';
 import { busBoardDeliveryText } from '../fleet/bus-delivery.js';
-import { defaultContextReplySpoolDir, listContextReplySpool, type ContextReplySpoolListing } from '../fleet/context-reply-spool-read.js';
+import { defaultContextReplySpoolDir, listContextReplySpool, SPOOL_MAX_RECORDS, type ContextReplySpoolListing } from '../fleet/context-reply-spool-read.js';
 import { BUS_PROTOCOL_KEY, isClaimableWork, type BusPriority } from '../fleet/bus-envelope.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
 import { busReplyCitations, handoffAnswerScope, isWorkerHandoffBody, workerHandoffAnswered, type BusReplyCitation, type HandoffAnswerScope } from '../fleet/handoff-body.js';
 import { agentChannelNameSchema, readAgentRegistry, resolveAgent } from '../agents/bus-identity.js';
 import { ownerChatRoot, ownerReceiptDir, readOwnerChatReceipts, type OwnerChatReceipt } from '../agents/chat-owner-receipts.js';
-import { inspectBusWorkClaims, type BusWorkClaimsInspection } from '../fleet/bus-work-claims.js';
+import { inspectBusWorkClaims, CLAIM_MAX_ROWS, type BusWorkClaimsInspection } from '../fleet/bus-work-claims.js';
 import { readBusMirrorLag, type BusMirrorLagRead } from '../fleet/bus-mirror-dispatch.js';
 import { readNeedsMason, type NeedsMasonItem, type NeedsMasonReadResult } from '../fleet/needs-mason-resolve.js';
 import { readNeedsMasonReplyDeliveries, type NeedsMasonReplyDeliveryReport } from '../fleet/needs-mason-relay.js';
@@ -2012,7 +2041,7 @@ import { classifyTeammateIntent, readTeammateTexts, type TeammateText } from './
 import { listTeammateTasks } from './imessage-teammate-tasks.js';
 import { PATCH_RECEIPT_SCAN_MAX, readPatchReceipts } from './imessage-patch-transfer.js';
 import { CHANNEL_BUS_TTL_MS } from '../fleet/channel-bus-publish.js';
-import { readChannelReceipts, type ChannelReceiptsRead } from '../fleet/channel-dedupe-store.js';
+import { readChannelReceipts, CHANNEL_RECEIPT_LIMIT, type ChannelReceiptsRead } from '../fleet/channel-dedupe-store.js';
 import { CHANNEL_DEDUPE_WINDOW_MS } from '../fleet/channel-envelope.js';
 import { readTeammateResponderReceipts, type TeammateResponderRead } from './imessage-teammate-receipts.js';
 import { imessageStateDir } from '../integrations/imessage.js';
@@ -2024,6 +2053,7 @@ import { readFleetCoordinationPending, readFleetBoard, type FleetCoordinationPen
 import { CLAIM_NOTICE_VIEW_ROWS, readClaimNoticeView, type ClaimNoticeView } from '../fleet/claim-notice-view.js';
 import { readClaimStoreDrift, type ClaimDriftRow, type ClaimStoreDrift } from '../fleet/claim-store-drift.js';
 import { listSessionHandoffs, type SessionHandoffList } from '../agents/session-handoff.js';
+import { inspectAgentSessions, type SessionInspection } from '../agents/session.js';
 import { handoffPressure } from '../agents/session-handoff-schema.js';
 import { ashlrHome } from '../cloud/store.js';
 import { listWorkBoard, WORK_BOARD_MAX_LIMIT, type WorkBoardResult } from './work-board.js';
@@ -2054,8 +2084,9 @@ import {
 import { DEFAULT_STUCK_MIN, type IncidentStatusLine } from '../autofix/types.js';
 import { isAgentId } from '../fleet/forum/canon.js';
 import { pendingForumPosts, unansweredForumMentions, unansweredReviewRequests, type ForumMentionAwaiting } from '../fleet/forum/pending.js';
-import { readState as readForumState } from '../fleet/forum/store.js';
-import { FORUM_CHANNEL_IDS, type ForumPost } from '../fleet/forum/types.js';
+import { inspectForumStore, readState as readForumState, type ForumStoreInspection } from '../fleet/forum/store.js';
+import { FORUM_CHANNEL_IDS, FORUM_POST_MAX, FORUM_THREAD_MAX, type ForumPost } from '../fleet/forum/types.js';
+import { readPeerLedger, type PeerLedgerReport } from '../agentnet/peer-ledger.js';
 import { forumRoot } from '../fleet/forum/view.js';
 import { readTrailClaims, type TrailClaimsRead, type TrailClaimView } from '../stigmergy.js';
 import { readJobControlLedger } from '../fleet/job-control.js';
@@ -2106,17 +2137,21 @@ const ORCHESTRATION_STALE_ADMITTED_MS = 7 * 24 * 60 * 60 * 1000;
  * loop's 'Orchestration receipt capacity reached' throw. Mirrors
  * ORCHESTRATION_CAPACITY_WARN in improve/orchestration-backlog.ts. */
 const ORCHESTRATION_CAPACITY_WARN = 1600;
+/** Every bounded comms-store leg lists its approaching-capacity item at
+ * 80% of the store's own write bound — the same early-warning share the
+ * orchestration journal's capacity item applies. */
+const STORE_CAPACITY_WARN_SHARE = 0.8;
 
 /** Every pending-work source the unified view can report, in display order. */
 export const UNIFIED_INBOX_SOURCES = [
   'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'teammate-responder', 'imessage-patches', 'owner-thread',
   'owner-delivery', 'owner-reply', 'owner-mirror', 'owner-pair', 'owner-chat', 'channel-mirror', 'inbox-acks', 'drafts', 'comms-mail', 'comms-agent', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
-  'peer-dispatch', 'peer-inbox', 'session-handoff', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
+  'peer-dispatch', 'peer-inbox', 'session-handoff', 'agent-sessions', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'slack-replies', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'devin-consumption', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'queue-defects',
   'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
   'job-control', 'orders', 'fleet-live', 'fleet-held', 'main-health', 'autofix-incidents', 'cos-delivery', 'node-pool', 'pins', 'holds', 'work-claims',
-  'orchestration', 'bus-mirror', 'leader-office'
+  'orchestration', 'bus-mirror', 'leader-office', 'store-capacity'
 ] as const;
 export type UnifiedInboxSource = (typeof UNIFIED_INBOX_SOURCES)[number];
 export const isUnifiedInboxSource = (value: string): value is UnifiedInboxSource =>
@@ -2147,7 +2182,7 @@ export const UNIFIED_INBOX_KINDS = [
   'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'teammate-reply', 'teammate-work', 'patch-transfer-failed', 'owner-message',
   'owner-reply-undelivered', 'owner-reply-unconfirmed', 'owner-mirror-pending', 'owner-pair-waiting', 'owner-chat-pending', 'channel-mirror-pending', 'inbox-ack', 'draft-approval', 'comms-mail', 'comms-approvals', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'bus-notice', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
-  'agent-thread', 'wake-hint', 'seat-handoff', 'seat-notice', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'org-membership', 'subagent-plan', 'gmail-over-target',
+  'agent-thread', 'wake-hint', 'seat-handoff', 'seat-notice', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'agent-session-rescheduling', 'org-membership', 'subagent-plan', 'gmail-over-target',
   'linkedin-message', 'comms-request', 'comms-request-undelivered', 'email-inbound', 'email-stuck', 'team-approval',
   'inbox-proposal', 'slack-request', 'slack-send-unconfirmed', 'slack-reply-unanswered', 'slack-reply-uncertain', 'leader-message-undelivered',
   'leader-request', 'leader-request-incomplete', 'leader-reply-unconfirmed', 'leader-digest-unconfirmed',
@@ -2173,6 +2208,7 @@ export const UNIFIED_INBOX_KINDS = [
   'bus-mirror-lag',
   'orchestration-reserved', 'orchestration-stale', 'orchestration-invalid', 'orchestration-capacity',
   'leader-office-escalated', 'leader-office-open',
+  'store-capacity',
 ] as const;
 export type UnifiedInboxKind = (typeof UNIFIED_INBOX_KINDS)[number];
 export const isUnifiedInboxKind = (value: string): value is UnifiedInboxKind =>
@@ -2210,7 +2246,8 @@ export interface UnifiedInboxItem extends AttentionItem {
    * job-control request's own job id, a dispatch-stuck row's own job id,
    * an orchestration receipt's own job id, a cos-delivery claim's own job id, a fleet-held job row's own job
    * id (its idle-lane rows name a lane,
-   * never a job), a node-pool row's own drive.nodes job id, or a leader-office assignment's `rq`.
+   * never a job), a node-pool row's own drive.nodes job id, an agent
+   * session's last-turn queue job id, or a leader-office assignment's `rq`.
    * Absent when the item names no job — unknown stays out of a
    * `--job` match rather than being guessed in.
    */
@@ -2278,8 +2315,8 @@ export interface UnifiedInboxFilter {
    * rule every `--job` bus read shares, joined with the feed-id, board
    * `itemId`, conversation-thread, teammate-task, seat handoff
    * (node-job refs plus the feed jobs each bus-claim ref's key provably
-   * blocks), peer-dispatch `jobId` and session-handoff journal
-   * citations each source already records in `jobIds`. */
+   * blocks), peer-dispatch `jobId`, session-handoff journal and
+   * agent-session turn citations each source already records in `jobIds`. */
   job?: string;
   /** Keep only items whose recorded `since` (ISO appearance time) parses to
    * at or after this epoch-ms cutoff — the same inclusive `>=` match every
@@ -2847,6 +2884,16 @@ export interface UnifiedInboxOptions {
    * through `readChannelReceipts` — the same row contract the dedupe
    * transaction enforces, minus the lock. */
   readChannelReceipts?: (options: { runsDir: string }) => ChannelReceiptsRead;
+  /** Peer-ledger seam; default reads `readPeerLedger` — the same
+   * `agentnet/coordination.json` admission ledger `sendPeerMessage` debits
+   * and refuses 'peer-store-full' at capacity, under `options.busRoot` when
+   * set and the real-home fleet root otherwise (a `busRoot` override
+   * relocates the ledger read exactly as it does the dispatch journal's). */
+  readPeerLedger?: (options: { busRoot?: string; now?: () => number }) => PeerLedgerReport;
+  /** Forum-store seam; default inspects `forum.json` under `forumRoot()`
+   * through `inspectForumStore` — the same bounded file probe
+   * `agents bus status`'s forum section runs, minus the state read. */
+  readForumStore?: () => ForumStoreInspection;
   /** Owner-chat seam; default reads `<busRoot>/owner-chat-receipts/receipts.json`
    * through `readOwnerChatReceipts` — the same ledger `agents bus chat`,
    * `agents bus inbox` and `work mine`'s inbox section consult for
@@ -2879,6 +2926,14 @@ export interface UnifiedInboxOptions {
   readSubagents?: (options: { dir?: string }) => SubagentStoreRead;
   /** Directory override for the default subagent-store read; default `~/.ashlr/subagents`, the path `phm subagent` resolves under the real home. */
   subagentStoreDir?: string;
+  /** Agent-session census seam; default reads `inspectAgentSessions` — the
+   * same fresh queue-observed fold `phm sessions list` applies, minus the
+   * log writes — under `agentSessionsDir`. */
+  readAgentSessions?: (options: { dir?: string }) => Promise<SessionInspection>;
+  /** Directory override for the default agent-session read; default
+   * `<ASHLR_HOME>/agent-sessions`, the path `phm sessions` resolves under
+   * the real home. */
+  agentSessionsDir?: string;
   readRequests?: typeof readCommsRequests;
   /** Test seam: the request TTL `expiresAt` uses; default resolves cfg.comms.requestTtlHours like dispatch. */
   requestTtlMs?: number;
@@ -5432,9 +5487,10 @@ async function seatItems(read: NonNullable<UnifiedInboxOptions['readSeatHandoffs
   let notices: SeatHandoffNoticesRead | null = null;
   try { notices = await readNotices({ now }); } catch { /* the notices side stays unproven */ }
   // A `bus-claim` ref is a coordination claim key; it cites the announced
-  // feed jobs its key provably blocks — the same `claimKeysOverlap` verdict
-  // `claim list --jobs` applies, decided on key text alone (a `team:` or
-  // `board:` key parses to no claim kind and cites nothing). The citation
+  // feed jobs its key provably blocks — the same overlap verdict
+  // `claim list --jobs` applies: claim-key refs decide on key text alone
+  // while `team:`/`board:` refs resolve through the live coordination rows
+  // sharing the key so team targets count too. The citation
   // is the shared `seatHandoffFeedCitation` lazy join `phm bots handoffs`
   // and `work mine`'s seats section run too — the feed read fires once, on
   // the first bus-claim handoff a listed seat carries, through the same
@@ -6291,6 +6347,58 @@ function subagentItems(read: NonNullable<UnifiedInboxOptions['readSubagents']>,
       act: [`phm subagent result ${record.id}`, `phm subagent list --parent ${record.parent_id}`],
     }));
   const degraded = result.truncated || result.unreadable > 0;
+  return { report: { state: degraded ? 'degraded' : 'healthy', pending: items.length }, items };
+}
+
+/**
+ * Resumable agent sessions whose latest turn is BLOCKED — `rescheduling`,
+ * the one `agent-session.v1` status that is pending work. The read is
+ * `inspectAgentSessions`: each log folds against its queue's CURRENT state
+ * in memory — the same observation `syncLocked` performs minus the appends
+ * and locks — so a turn an external `phm queue replay` already adopted, or
+ * one whose job has since ended, never lists as pending; `running` turns
+ * are in flight and `idle`/`terminated` sessions owe nothing. One warn,
+ * non-blocking item per rescheduling session — retrying blocked work is
+ * agent work, never Mason-blocking — with `since` the log's last recorded
+ * time, `expiresAt` null (a blocked turn waits for `phm sessions resume`,
+ * never a guessed deadline), the last turn's queue job id as the `--job`
+ * citation and acts `phm sessions resume <id>` / `phm sessions show <id>`.
+ * A session whose queue cannot be read keeps its last observed status and
+ * the detail says so; session logs that fail to parse land in the read's
+ * `errors` and any `queueError` could hide a rescheduling verdict, so
+ * either degrades the source — pending stays a stated floor, never a
+ * complete count passed off as fact. An absent store is 'missing' (no
+ * session was ever created); an untrustworthy one 'unavailable'.
+ */
+async function agentSessionItems(read: NonNullable<UnifiedInboxOptions['readAgentSessions']>,
+  options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  let result: SessionInspection;
+  try { result = await read({ dir: options.agentSessionsDir }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  const items = result.sessions
+    .filter(session => session.status === 'rescheduling')
+    .map((session): Omit<UnifiedInboxItem, 'priority'> => {
+      const last = session.turns.at(-1);
+      return {
+        id: `agent-sessions:${session.id}`,
+        source: 'agent-sessions',
+        kind: 'agent-session-rescheduling',
+        severity: 'warn',
+        blocking: false,
+        title: oneLine(`Agent session ${session.id}: rescheduling`, TITLE_MAX),
+        detail: oneLine(`${session.agent.id} v${session.agent.version} · env ${session.environmentId}` +
+          `${last ? ` · turn ${last.turn} job ${last.jobId} ${last.queueStatus}` : ''}` +
+          `${session.queueError === undefined ? '' : ' · queue unreadable — last observed state'}` +
+          `${session.skippedLines === 0 ? '' : ` · ${session.skippedLines} skipped log lines`}`, DETAIL_MAX) || null,
+        since: session.updatedAt,
+        expiresAt: null,
+        ...jobIdsField(last === undefined ? [] : [last.jobId]),
+        act: [`phm sessions resume ${session.id}`, `phm sessions show ${session.id}`],
+      };
+    });
+  const degraded = result.errors.length > 0 || result.sessions.some(session => session.queueError !== undefined);
   return { report: { state: degraded ? 'degraded' : 'healthy', pending: items.length }, items };
 }
 
@@ -7261,11 +7369,10 @@ function coordinationItems(read: NonNullable<UnifiedInboxOptions['readFleetCoord
 /**
  * The claim-store drift verdict's (`fleet.claim-drift.v1`) disagreeing rows —
  * the one claim-correctness surface no other source reads: `agents bus
- * status` reports only the verdict's counts, `phm fleet claim-drift` is a
- * verb an agent must already know to run, and the bus/mailbox/board sources
- * each consult ONE of the two claim stores, so a live lease the other store
- * never recorded — or a pair whose owners disagree — is invisible to every
- * pending view until the lease lapses. `mutateBusWorkClaim` writes the bus
+ * status` reports only the verdict's counts and the bus/mailbox/board
+ * sources each consult ONE of the two claim stores, so a live lease the
+ * other store never recorded — or a pair whose owners disagree — is
+ * invisible to every pending view until the lease lapses. `mutateBusWorkClaim` writes the bus
  * claims table and the coordination table one after the other, so a crash
  * or settle failure between the writes leaves them disagreeing: a bus-only
  * row is a lease the coordination overlap check cannot see (a second
@@ -7280,10 +7387,14 @@ function coordinationItems(read: NonNullable<UnifiedInboxOptions['readFleetCoord
  * before the lease expires, never Mason-blocking — `since` the claim
  * coordinate's recorded receipt time (null when a coord row's sourceId
  * tail cannot be parsed — unknown stays unknown) and `expiresAt` the
- * lease deadline that ends the disagreement. Items name the envelope id,
- * owner labels, cursor and stamps only — claim keys beyond `queue:<id>`
- * and fencing material never leave the read, and no job citation is
- * provable from a drift row, so `--job` never matches.
+ * lease deadline that ends the disagreement. The first act is
+ * `phm fleet claim-drift --resolve` — the write path that heals each
+ * reported row through the same owner-authorized store primitives and
+ * re-reads the verdict — while the remaining acts keep the evidence reads
+ * (`agents bus show`, `agents bus claim list`). Items name the envelope
+ * id, owner labels, cursor and stamps only — claim keys beyond
+ * `queue:<id>` and fencing material never leave the read, and no job
+ * citation is provable from a drift row, so `--job` never matches.
  */
 function claimDriftItems(read: NonNullable<UnifiedInboxOptions['readClaimDrift']>,
   options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
@@ -7310,7 +7421,7 @@ function claimDriftItems(read: NonNullable<UnifiedInboxOptions['readClaimDrift']
       detail: oneLine(`bus claims table holds a live lease coordination does not · owner ${row.owner} · cursor ${row.cursor} · lease until ${row.leaseUntil}`, DETAIL_MAX) || null,
       since: sinceOf(row),
       expiresAt: row.leaseUntil,
-      act: ['phm fleet claim-drift --json', `phm agents bus show ${row.id}`],
+      act: ['phm fleet claim-drift --resolve', `phm agents bus show ${row.id}`],
     });
   }
   for (const row of drift.coordOnly) {
@@ -7327,7 +7438,7 @@ function claimDriftItems(read: NonNullable<UnifiedInboxOptions['readClaimDrift']
       detail: oneLine(`coordination table holds a live queue:${row.id} lease the bus claims table does not · owner ${row.owner} · lease until ${row.leaseUntil}`, DETAIL_MAX) || null,
       since: sinceOf(row),
       expiresAt: row.leaseUntil,
-      act: ['phm fleet claim-drift --json', `phm agents bus claim list --key queue:${row.id}`],
+      act: ['phm fleet claim-drift --resolve', `phm agents bus claim list --key queue:${row.id}`],
     });
   }
   for (const row of drift.ownerMismatch) {
@@ -7344,7 +7455,7 @@ function claimDriftItems(read: NonNullable<UnifiedInboxOptions['readClaimDrift']
       detail: oneLine(`bus owner ${row.busOwner ?? row.owner} vs coordination owner ${row.coordOwner ?? 'unknown'} · lease until ${row.leaseUntil}`, DETAIL_MAX) || null,
       since: sinceOf(row),
       expiresAt: row.leaseUntil,
-      act: ['phm fleet claim-drift --json', `phm agents bus show ${row.id}`, `phm agents bus claim list --key queue:${row.id}`],
+      act: ['phm fleet claim-drift --resolve', `phm agents bus show ${row.id}`, `phm agents bus claim list --key queue:${row.id}`],
     });
   }
   // VERIFIED with both claim stores absent is a verified-empty pair — the
@@ -9956,6 +10067,269 @@ async function readOrchestrationSource(options: { runsDir?: string; now?: () => 
   return { journals };
 }
 
+/** Default forum-store seam: `forumRoot()` — `ASHLR_FORUM_ROOT` (absolute
+ * only; a relative override is a server misconfiguration) or
+ * `<ASHLR_HOME>/forum` — then the same bounded `inspectForumStore` file
+ * probe `agents bus status`'s forum section runs. A root that cannot
+ * resolve or a probe that throws reports 'unavailable', never a guessed
+ * store. */
+function readForumStoreDefault(): ForumStoreInspection {
+  try { return inspectForumStore(forumRoot()); }
+  catch {
+    return { source: 'unavailable', posts: null, threads: null, channels: null, wakes: null };
+  }
+}
+
+/**
+ * Bounded comms-store capacity — the write walls every bus and channel verb
+ * hits and no other surface itemizes. Seven durable stores refuse or throw
+ * once they fill, and until now an agent polling this inbox saw a healthy
+ * feed right up until `agents bus send`/`post` answered 'full', every claim
+ * acquire failed, channel receives could not commit a dedupe receipt, peer
+ * sends refused 'peer-store-full', context replies had nowhere to spool and
+ * the forum stopped accepting posts:
+ *
+ * - the bus inbox snapshot (`bus-inbox/messages.json`): `appendBusInbox`
+ *   prunes TTL-expired rows, serializes the live set and answers 'full'
+ *   past `BUS_INBOX_ORDINARY_CAPACITY` for ordinary posts (1 MiB for
+ *   `reservedHeadroom` posts). The live-set byte size is reconstructed
+ *   exactly — the next write's `{version, highWater, rows}` shape minus the
+ *   new row — so a live set already at the bound proves every ordinary post
+ *   refuses while the retained file may look roomier (expired rows are
+ *   excluded from this measure, never counted as free space);
+ * - the coordination claims table (`coordination/claims.json`): `persist`
+ *   keeps only live claims, so the live count IS the row count the next
+ *   mutation writes — one more live claim past `COORDINATION_MAX_ROWS`
+ *   answers 'full'; the table's 512KB serialized bound applies too but no
+ *   read exposes it, so it is named in detail, never measured;
+ * - the bus work-claim journal (`bus-work-claims/claims.json`): rows past
+ *   their receipt TTL sweep before the capacity check, so the retained
+ *   count — rows whose `(id, cursor, receivedAt)` receipt is still live in
+ *   the same tolerant scan — is the exact survivor count when the inbox
+ *   scan reads; `CLAIM_MAX_ROWS` retained rows proves the next acquire on a
+ *   new envelope answers 'full' (existing-row mutations still fit), while
+ *   an unavailable scan leaves only the stored count, which warns without
+ *   proving;
+ * - the shared context-reply spool (`context-replies/`): record files past
+ *   `SPOOL_MAX_RECORDS` make every `savePendingContextReply` for a new
+ *   reply id answer 'full' — failed reply publications then have nowhere
+ *   durable to wait; the 8 MiB total-bytes bound applies too, unmeasured;
+ * - the peer admission ledger (`agentnet/coordination.json`): `liveRows`
+ *   past the ledger's own capacity proves every `sendPeerMessage` refuses
+ *   'peer-store-full' (each send debits at least one target row) until rows
+ *   age out of the 24h window;
+ * - the channel dedupe receipts (`<runsDir>/channel-receipts/receipts.json`):
+ *   receipts never prune — at `CHANNEL_RECEIPT_LIMIT` the next commit
+ *   throws and every inbound channel receive fails its dedupe commit; the
+ *   2 MiB serialized bound can trip first and is named, not measured;
+ * - the fleet forum (`forum.json`): posts and threads are never pruned —
+ *   `FORUM_POST_MAX` posts makes every new post and reply answer 'full'
+ *   permanently, `FORUM_THREAD_MAX` threads refuses only new threads while
+ *   replies to existing ones still land.
+ *
+ * Each leg reads through the same seams its sibling source uses, so this
+ * source and `agents bus status`, `work mine`, the forum/read surfaces and
+ * the dedupe transaction can never disagree about a store's state. A leg
+ * whose store is verified absent counts absent; one whose read fails
+ * degrades the source with the proven items as a floor — never an empty
+ * capacity report passed off as fact; every leg failed is 'unavailable'.
+ * Items are warn approaching the bound and high once the store's own
+ * verdict proves writes refuse now — state snapshots, so `since` and
+ * `expiresAt` stay null (the pressure has no recorded start and lifts
+ * only when the store drains or a bound changes, never a guessed clock).
+ * No item is Mason-blocking: capacity relief is agent or operator work.
+ */
+function storeCapacityItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  const now = (options.now ?? Date.now)();
+  const at = () => now;
+  const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
+  let absent = 0, failed = 0;
+  const push = (leg: string, severity: 'warn' | 'high', title: string, detail: string, act: string[]) => {
+    items.push({
+      id: `store-capacity:${leg}`, source: 'store-capacity', kind: 'store-capacity',
+      severity, blocking: false,
+      title: oneLine(title, TITLE_MAX), detail: oneLine(detail, DETAIL_MAX) || null,
+      since: null, expiresAt: null, act,
+    });
+  };
+  const warnFloor = (cap: number): number => Math.floor(cap * STORE_CAPACITY_WARN_SHARE);
+
+  // One tolerant snapshot scan serves both the bus-inbox byte measure and
+  // the work-claim journal's retained-row join — the same read `busItems`
+  // runs, frozen at the same instant.
+  let scan: BusInboxScan;
+  try { scan = (options.scanBus ?? scanBusInbox)({ root: options.busRoot, now: at }); }
+  catch { scan = { source: 'unavailable', rows: [], skipped: 0, highWater: null }; }
+
+  // Bus inbox: the post-prune live set's serialized size is a proven lower
+  // bound on the next append's snapshot — at the ordinary bound every
+  // ordinary post answers 'full' (headroom posts keep the full ceiling).
+  if (scan.source === 'unavailable') failed += 1;
+  else if (scan.source === 'missing') absent += 1;
+  else {
+    // skipped rows make the strict writer fail 'unavailable' before it ever
+    // reaches the capacity check, so the 'full' bound only holds on a clean
+    // store — a damaged row is the bus source's degraded-read verdict, not
+    // a capacity one.
+    if (scan.highWater !== null && scan.skipped === 0) {
+      const liveBytes = Buffer.byteLength(JSON.stringify({
+        version: BUS_INBOX_SNAPSHOT_VERSION, highWater: scan.highWater + 1, rows: scan.rows,
+      }));
+      if (liveBytes >= BUS_INBOX_ORDINARY_CAPACITY) {
+        push('bus-inbox', 'high', 'Agent bus inbox refuses ordinary posts',
+          `the live receipt set already serializes to ${liveBytes} bytes — appendBusInbox answers 'full' for ordinary posts past ${BUS_INBOX_ORDINARY_CAPACITY} bytes (reserved-headroom posts keep the 1 MiB ceiling); expired rows are excluded from this measure, so the retained file can look roomier while writes still refuse`,
+          ['phm agents bus status --json', 'phm comms inbox --source store-capacity --json']);
+      } else if (liveBytes >= warnFloor(BUS_INBOX_ORDINARY_CAPACITY)) {
+        push('bus-inbox', 'warn', 'Agent bus inbox nearing post capacity',
+          `the live receipt set serializes to ${liveBytes} of ${BUS_INBOX_ORDINARY_CAPACITY} ordinary-post bytes — appendBusInbox answers 'full' past the bound; expired rows are already excluded, so this is the size the next write actually keeps`,
+          ['phm agents bus status --json', 'phm comms inbox --source store-capacity --json']);
+      }
+    }
+  }
+
+  // Coordination claims: persist() keeps only live rows, so the live count
+  // is the exact claim count the next mutation writes.
+  let coordination: ReturnType<typeof listCoordination>;
+  try { coordination = (options.readCoordination ?? listCoordination)(options.busRoot, now); }
+  catch { coordination = { source: 'unavailable', claims: [], statuses: [] }; }
+  if (coordination.source === 'unavailable') failed += 1;
+  else if (coordination.source === 'missing') absent += 1;
+  else {
+    const liveClaims = coordination.claims.reduce((count, row) => count + (row.live ? 1 : 0), 0);
+    if (liveClaims >= COORDINATION_MAX_ROWS) {
+      push('coordination', 'high', 'Coordination claims at capacity — acquires answer full',
+        `${liveClaims} live claims reach the ${COORDINATION_MAX_ROWS}-row bound — every acquireCoordination that adds a live claim answers 'full' until leases lapse; the table's 512KB serialized bound can refuse earlier and is not measured here`,
+        ['phm agents bus status --json', 'phm agents bus claim list --json']);
+    } else if (liveClaims >= warnFloor(COORDINATION_MAX_ROWS)) {
+      push('coordination', 'warn', 'Coordination claim table nearing capacity',
+        `${liveClaims} live claims of ${COORDINATION_MAX_ROWS} — persist() writes only live rows, so the next acquire answers 'full' once the count reaches the bound; the 512KB serialized bound applies too`,
+        ['phm agents bus status --json', 'phm agents bus claim list --json']);
+    }
+  }
+
+  // Bus work-claim journal: retained rows are those whose receipt is still
+  // live — the claim row's stored ttl equals the envelope's, so the same
+  // TTL predicate the mutation sweep applies lands on the same scan rows.
+  let claims: BusWorkClaimsInspection;
+  try { claims = (options.readClaims ?? inspectBusWorkClaims)(options.busRoot); }
+  catch { claims = { source: 'unavailable', claims: [] }; }
+  if (claims.source === 'unavailable') failed += 1;
+  else if (claims.source === 'missing') absent += 1;
+  else {
+    const stored = claims.claims.length;
+    const retained = scan.source === 'available'
+      ? claims.claims.filter(row => scan.rows.some(receipt =>
+          receipt.envelope.id === row.id && receipt.cursor === row.cursor && receipt.receivedAt === row.receivedAt)).length
+      : null;
+    const measured = retained ?? stored;
+    if (retained !== null && retained >= CLAIM_MAX_ROWS) {
+      push('work-claims', 'high', 'Work-claim journal at capacity — new acquires answer full',
+        `${retained} retained claim rows reach the ${CLAIM_MAX_ROWS}-row bound — the next acquire on a new envelope answers 'full' (mutations on existing rows still fit); a 512KB serialized bound can refuse earlier`,
+        ['phm agents bus work claims --json', 'phm agents bus status --json']);
+    } else if (measured >= warnFloor(CLAIM_MAX_ROWS)) {
+      push('work-claims', 'warn', 'Work-claim journal holding many rows',
+        retained === null
+          ? `${stored} stored claim rows of ${CLAIM_MAX_ROWS} — rows past their receipt TTL sweep on the next mutation, so the retained-after-sweep count is unproven while the inbox scan cannot be read`
+          : `${retained} retained claim rows of ${CLAIM_MAX_ROWS} (dead rows already excluded) — the next acquire on a new envelope answers 'full' at the bound; a 512KB serialized bound applies too`,
+        ['phm agents bus work claims --json', 'phm agents bus status --json']);
+    }
+  }
+
+  // Context-reply spool: record files of every verdict (pending, expired,
+  // corrupt) occupy the same save-path count bound.
+  let spool: ContextReplySpoolListing;
+  try { spool = (options.readContextReplies ?? readContextRepliesSource)({ busRoot: options.busRoot, now: at }); }
+  catch {
+    spool = { status: 'unavailable', scanned: null, pending: null, expired: null, corrupt: null, truncated: null, entries: [] };
+  }
+  if (spool.status === 'ok') {
+    const records = (spool.pending ?? 0) + (spool.expired ?? 0) + (spool.corrupt ?? 0);
+    const countsKnown = spool.pending !== null && spool.expired !== null && spool.corrupt !== null;
+    if (countsKnown && records >= SPOOL_MAX_RECORDS) {
+      push('context-replies', 'high', 'Context-reply spool full — new replies cannot spool',
+        `${records} record files reach the ${SPOOL_MAX_RECORDS}-record bound — every savePendingContextReply for a new reply id answers 'full', so failed reply publications have nowhere durable to wait; an 8 MiB total-bytes bound can refuse earlier`,
+        ['phm fleet context-drain --json', 'phm agents bus status --json']);
+    } else if (countsKnown && records >= warnFloor(SPOOL_MAX_RECORDS)) {
+      push('context-replies', 'warn', 'Context-reply spool nearing capacity',
+        `${records} record files of ${SPOOL_MAX_RECORDS} — savePendingContextReply answers 'full' for new reply ids past the bound; an 8 MiB total-bytes bound applies too`,
+        ['phm fleet context-drain --json', 'phm agents bus status --json']);
+    }
+  } else if (spool.status === 'missing') absent += 1;
+  else failed += 1;
+
+  // Peer admission ledger: liveRows is the same 24h-window count
+  // sendPeerMessage's 'peer-store-full' check debits against.
+  let ledger: PeerLedgerReport | null = null;
+  try { ledger = (options.readPeerLedger ?? readPeerLedger)({ busRoot: options.busRoot, now: at }); }
+  catch { ledger = null; }
+  if (ledger === null || ledger.status === 'unavailable') failed += 1;
+  else if (ledger.status === 'empty') absent += 1;
+  else {
+    const cap = ledger.capacity;
+    if (ledger.liveRows >= cap) {
+      push('peer-ledger', 'high', 'Peer admission ledger full — sends refuse peer-store-full',
+        `${ledger.liveRows} live rows reach the ${cap}-row bound — every sendPeerMessage debits at least one target row, so all peer sends refuse until rows age out of the 24h window`,
+        ['phm agentnet peers read --json', 'phm agents bus status --json']);
+    } else if (ledger.liveRows >= warnFloor(cap)) {
+      push('peer-ledger', 'warn', 'Peer admission ledger nearing capacity',
+        `${ledger.liveRows} live rows of ${cap} — sendPeerMessage answers 'peer-store-full' once live rows plus the send's targets pass the bound; rows age out after 24h`,
+        ['phm agentnet peers read --json', 'phm agents bus status --json']);
+    }
+  }
+
+  // Channel dedupe receipts: append-only — the commit throws past the row
+  // bound and every inbound channel receive then fails.
+  const runsDir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let receipts: ChannelReceiptsRead;
+  try { receipts = (options.readChannelReceipts ?? ((o: { runsDir: string }) => readChannelReceipts(o.runsDir)))({ runsDir }); }
+  catch { receipts = { status: 'unavailable' }; }
+  if (receipts.status === 'unavailable') failed += 1;
+  else if (receipts.status === 'missing') absent += 1;
+  else {
+    const count = receipts.receipts.length;
+    if (count >= CHANNEL_RECEIPT_LIMIT) {
+      push('channel-receipts', 'high', 'Channel dedupe receipts at capacity — receives fail',
+        `${count} receipts reach the ${CHANNEL_RECEIPT_LIMIT}-row bound — the next commit of a new receipt throws and every new inbound channel receive fails its dedupe commit (replays of known hashes still fit); receipts never prune and the 2 MiB serialized bound can trip first`,
+        ['phm channels --json', 'phm comms inbox --source channel-mirror --json']);
+    } else if (count >= warnFloor(CHANNEL_RECEIPT_LIMIT)) {
+      push('channel-receipts', 'warn', 'Channel dedupe receipts nearing capacity',
+        `${count} receipts of ${CHANNEL_RECEIPT_LIMIT} — the commit throws past the bound and every new inbound channel receive then fails its dedupe commit; receipts never prune and the 2 MiB serialized bound applies too`,
+        ['phm channels --json', 'phm comms inbox --source channel-mirror --json']);
+    }
+  }
+
+  // Fleet forum: posts and threads are never pruned — the post bound
+  // refuses every new post and reply, the thread bound only new threads.
+  let forum: ForumStoreInspection;
+  try { forum = (options.readForumStore ?? readForumStoreDefault)(); }
+  catch { forum = { source: 'unavailable', posts: null, threads: null, channels: null, wakes: null }; }
+  if (forum.source === 'unavailable') failed += 1;
+  else if (forum.source === 'missing') absent += 1;
+  else {
+    if (forum.posts !== null && forum.posts >= FORUM_POST_MAX) {
+      push('forum-posts', 'high', 'Forum store full — new posts answer full',
+        `${forum.posts} posts reach the ${FORUM_POST_MAX}-post bound — every forumPost and reply refuses 'full' permanently; posts are never pruned, so only a store change or manual cleanup reopens it`,
+        ['phm forum read --json', 'phm agents bus status --json']);
+    } else if (forum.posts !== null && forum.posts >= warnFloor(FORUM_POST_MAX)) {
+      push('forum-posts', 'warn', 'Forum store nearing post capacity',
+        `${forum.posts} posts of ${FORUM_POST_MAX} — forumPost answers 'full' past the bound; posts are never pruned`,
+        ['phm forum read --json', 'phm agents bus status --json']);
+    }
+    if (forum.threads !== null && forum.threads >= FORUM_THREAD_MAX) {
+      push('forum-threads', 'warn', 'Forum store at thread capacity — new threads refuse full',
+        `${forum.threads} threads reach the ${FORUM_THREAD_MAX}-thread bound — new threads answer 'full' while replies to existing threads still land; threads are never pruned`,
+        ['phm forum read --json', 'phm agents bus status --json']);
+    } else if (forum.threads !== null && forum.threads >= warnFloor(FORUM_THREAD_MAX)) {
+      push('forum-threads', 'warn', 'Forum store nearing thread capacity',
+        `${forum.threads} threads of ${FORUM_THREAD_MAX} — new threads answer 'full' at the bound while replies still land; threads are never pruned`,
+        ['phm forum read --json', 'phm agents bus status --json']);
+    }
+  }
+
+  const state: UnifiedInboxSourceState = failed === 7 ? 'unavailable' : failed > 0 ? 'degraded' : absent === 7 ? 'missing' : 'healthy';
+  return { report: { state, pending: pendingCount(state, items.length) }, items };
+}
+
 /**
  * The fleet decisions only Mason can clear — the same `needsYouFrom` fold
  * the Verse fleet-live strip's Needs-you drawer serves, over
@@ -10385,6 +10759,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     o.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs'), { state: 'open' })), options);
   const orgOutbox = orgOutboxItems(options.readOrgOutbox ?? readOrgPlaneOutbox, options);
   const subagents = subagentItems(options.readSubagents ?? readSubagentStoreSource, options);
+  const agentSessions = await agentSessionItems(options.readAgentSessions ?? inspectAgentSessions, options);
   const gmail = gmailItems(options.readGmailPlans ?? readGmailArchivePlanLatest, options.runsDir);
   const linkedin = linkedInItems(options.readLinkedIn ?? readLinkedInDrop, options.runsDir, now);
   const requests = requestItems(options.readRequests ?? readCommsRequests, now, options.requestTtlMs);
@@ -10433,6 +10808,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const busMirror = await busMirrorItems(options.readBusMirrorLag ?? readBusMirrorLag, options);
   const orchestration = await orchestrationItems(options.readOrchestration ?? readOrchestrationSource, options);
   const leaderOffice = leaderOfficeItems(options.readLeaderOffice ?? readLeaderOfficePending);
+  const storeCapacity = storeCapacityItems(options);
 
   const sources: UnifiedInbox['sources'] = {
     'needs-you': needs.report,
@@ -10463,6 +10839,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'peer-dispatch': peerDispatch.report,
     'peer-inbox': peerInbox.report,
     'session-handoff': sessionHandoffs.report,
+    'agent-sessions': agentSessions.report,
     'org-outbox': orgOutbox.report,
     subagents: subagents.report,
     gmail: gmail.report,
@@ -10509,8 +10886,9 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'bus-mirror': busMirror.report,
     orchestration: orchestration.report,
     'leader-office': leaderOffice.report,
+    'store-capacity': storeCapacity.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...slackReplies.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...agentSessions.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...slackReplies.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items, ...storeCapacity.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };
