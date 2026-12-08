@@ -9,12 +9,24 @@ import { dirname, join } from 'node:path';
 import { parse, stringify, TomlError } from 'smol-toml';
 import { z } from 'zod';
 import { ashlrHome } from '../cloud/store.js';
-import { assertMetadata } from '../connectors/profile.js';
+import { assertMetadata, ConnectorError } from '../connectors/profile.js';
 import type { ResourceView } from '../fabric/resource-view.js';
 
 export class OrgError extends Error {}
 export class OrgNotConfiguredError extends OrgError {}
 function fail(message: string): never { throw new OrgError(message); }
+
+/** The shared scrubber refuses with ConnectorError; inside the org model that
+ * is a refusal of the org file, init's --agent specs or the plan queue —
+ * org.error.v1's 'rejected', the code every sibling OrgError refusal carries —
+ * never the operational 'error' a --json consumer would treat as retryable.
+ * The message is unchanged: it already names the repair and echoes no value. */
+function assertOrgMetadata(text: string): void {
+  try { assertMetadata(text); } catch (err) {
+    if (err instanceof ConnectorError) fail(err.message);
+    throw err;
+  }
+}
 
 export const ORG_FILE_MAX_BYTES = 256 * 1024;
 export const orgIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
@@ -143,7 +155,7 @@ export function parseOrgAgentSpecs(args: readonly string[]): { id: string; lane:
 
 export function validateOrg(value: unknown): Org {
   // Inspect before schema errors: diagnostics must never echo rejected values.
-  assertMetadata(JSON.stringify(value));
+  assertOrgMetadata(JSON.stringify(value));
   const parsed = schema.safeParse(value);
   if (!parsed.success) fail(`Invalid org.toml: ${parsed.error.issues.slice(0, 3).map((i) => i.path.join('.')).join(', ')}. See docs/AGENT-NETWORK.md#team-org.`);
   const org = parsed.data;
@@ -230,11 +242,11 @@ export function initOrg(req: { member: string; machine: string; name?: string; l
   // one itself. Refuse here rather than in validateOrg so the message can name
   // the flag that fixes it — validateOrg's "not a contribution" wording fits a
   // hand-edited org.toml, where the repair is an edit, not another flag.
-  // assertMetadata runs first for the same reason validateOrg runs it before
+  // assertOrgMetadata runs first for the same reason validateOrg runs it before
   // schema errors: diagnostics never echo rejected (secret-shaped) values.
   const agents = req.agents ?? [];
   if (agents.length) {
-    assertMetadata(JSON.stringify(agents));
+    assertOrgMetadata(JSON.stringify(agents));
     const declared = new Set(req.lanes.map((l) => l.lane));
     for (const a of agents) {
       if (declared.has(a.lane)) continue;
@@ -492,7 +504,7 @@ export function loadQueue(file: string): QueueJob[] {
   return parseQueue(text);
 }
 export function parseQueue(text: string): QueueJob[] {
-  assertMetadata(text);
+  assertOrgMetadata(text);
   let v: unknown;
   try { v = JSON.parse(text); } catch { fail('Queue must be JSON.'); }
   const parsed = z.array(z.object({
