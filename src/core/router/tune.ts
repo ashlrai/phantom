@@ -573,8 +573,12 @@ export interface RouterTuneCohort {
    * `unknown_defer_covered`/`unknown_noop_covered`), and
    * `handoff_lanes`/`handoff_targets` tally the advisory's recorded
    * lane and target beside `handoff_triggers` (the sibling's
-   * `unknown_handoff_lanes`/`unknown_handoff_targets`). Advisory
-   * only — none of it feeds the weight.
+   * `unknown_handoff_lanes`/`unknown_handoff_targets`), and
+   * `provider_wall_patterns`/`provider_wall_lanes` tally the hold
+   * receipt's recorded pattern signature and held lane beside
+   * `provider_wall_triggers` (the sibling's
+   * `unknown_provider_wall_patterns`/`unknown_provider_wall_lanes`).
+   * Advisory only — none of it feeds the weight.
    */
   non_held: {
     /** Member outcomes with no held merge. */
@@ -661,6 +665,31 @@ export interface RouterTuneCohort {
     handoff_targets: { target: string; jobs: number }[] | null;
     /** Recorded confirmed provider-wall hold triggers; null when none recorded. */
     provider_wall_triggers: { trigger: string; jobs: number }[] | null;
+    /**
+     * Recorded provider-wall pattern tallies — the `autobackoff_hold`
+     * receipt's `pattern` signature verbatim in the bounded label
+     * shape (`claude_usage_limit`, `devin_weekly_quota`,
+     * `codex_auth_failure`, ...): finer than the derived trigger
+     * family, it names which provider wall fired — a
+     * `claude_usage_limit` hold and a `devin_weekly_quota` hold are
+     * different capacity answers under the same `usage-limit`
+     * family — and a producer-side pattern outside the mirrored
+     * trigger tables still tallies here with no trigger cell, the
+     * same `unknown_provider_wall_patterns` tally the sibling
+     * carries. Null when no member recorded a pattern — never
+     * zero-filled.
+     */
+    provider_wall_patterns: { pattern: string; jobs: number }[] | null;
+    /**
+     * Recorded provider-wall lane tallies — the held lane each
+     * `autobackoff_hold` receipt named in the bounded lane-id shape
+     * (`provider_wall_lane`): usually the job's own lane but the
+     * recorded hold lane, which can differ when the job moved lanes —
+     * the same `unknown_provider_wall_lanes` tally the sibling
+     * carries. Null when no member recorded a lane — never
+     * zero-filled.
+     */
+    provider_wall_lanes: { lane: string; jobs: number }[] | null;
     /** Recorded slot-throttle pool_kind tallies; null when none recorded. */
     pool_kinds: { kind: string; jobs: number }[] | null;
     /**
@@ -1594,6 +1623,8 @@ interface CohortAcc {
   nonHeldHandoffLanes: Map<string, number>;
   nonHeldHandoffTargets: Map<string, number>;
   nonHeldProviderWallTriggers: Map<string, number>;
+  nonHeldProviderWallPatterns: Map<string, number>;
+  nonHeldProviderWallLanes: Map<string, number>;
   nonHeldPoolKinds: Map<string, number>;
   nonHeldSkipReasons: Map<string, number>;
   nonHeldDeferReasons: Map<string, number>;
@@ -1731,7 +1762,8 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     nonHeldFailureClasses: new Map(), nonHeldEmptyClasses: new Map(),
     nonHeldEmptyTags: new Map(), nonHeldTaskOutcomes: new Map(), nonHeldPublishClasses: new Map(),
     nonHeldHandoffTriggers: new Map(), nonHeldHandoffLanes: new Map(), nonHeldHandoffTargets: new Map(),
-    nonHeldProviderWallTriggers: new Map(), nonHeldPoolKinds: new Map(), nonHeldSkipReasons: new Map(),
+    nonHeldProviderWallTriggers: new Map(), nonHeldProviderWallPatterns: new Map(),
+    nonHeldProviderWallLanes: new Map(), nonHeldPoolKinds: new Map(), nonHeldSkipReasons: new Map(),
     nonHeldDeferReasons: new Map(), nonHeldNoopReasons: new Map(),
     mergeQueueKnown: 0, mergeQueueBlocked: 0, mergeQueueBlockedReasons: new Map(),
     mergeQueueCheckFailures: 0, mergeQueueRequiredCheckFailures: 0,
@@ -1982,6 +2014,14 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     if (o.provider_wall_pattern !== null && o.provider_wall_trigger !== null) {
       incrementTally(c.nonHeldProviderWallTriggers, o.provider_wall_trigger);
     }
+    // The pattern signature and held lane complete the wall triple the
+    // outcome fold joins — finer than the derived trigger family, the
+    // same detail the sibling's unknown_provider_wall_patterns/lanes
+    // tallies carry: an out-of-table pattern still tallies with no
+    // trigger cell, and a malformed lane dropped to null at the fold
+    // tallies nothing.
+    if (o.provider_wall_pattern !== null) incrementTally(c.nonHeldProviderWallPatterns, o.provider_wall_pattern);
+    if (o.provider_wall_lane !== null) incrementTally(c.nonHeldProviderWallLanes, o.provider_wall_lane);
     if (o.pool_kind !== null) incrementTally(c.nonHeldPoolKinds, o.pool_kind);
   }
   // Merge-queue evidence: the standing PR's recorded merge-events
@@ -2432,6 +2472,8 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
         handoff_lanes: topJobs(c.nonHeldHandoffLanes, 'lane'),
         handoff_targets: topJobs(c.nonHeldHandoffTargets, 'target'),
         provider_wall_triggers: topJobs(c.nonHeldProviderWallTriggers, 'trigger'),
+        provider_wall_patterns: topJobs(c.nonHeldProviderWallPatterns, 'pattern'),
+        provider_wall_lanes: topJobs(c.nonHeldProviderWallLanes, 'lane'),
         pool_kinds: topJobs(c.nonHeldPoolKinds, 'kind'),
         skip_reasons: topJobs(c.nonHeldSkipReasons, 'reason'),
         defer_reasons: topJobs(c.nonHeldDeferReasons, 'reason'),
