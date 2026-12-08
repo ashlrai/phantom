@@ -1,8 +1,10 @@
 # Quickstart — end-to-end walk-through
 
 <!-- fresh:begin example-version-pin -->
+Source tree targets `3.30.133` (latest dated changelog entry: `3.30.133`, 2026-12-08). Run the latest promoted release, or pin a published version from `npm view @ashlr/phantom version`:
+
 ```sh
-npx --package=@ashlr/phantom@3.30.133 phm --version
+npx --package=@ashlr/phantom phm --version
 ```
 <!-- fresh:end -->
 
