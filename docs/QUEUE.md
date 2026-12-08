@@ -991,7 +991,21 @@ records the reason instead of `deferred_after_selection` on every lane
 view, beside any genuine market rejections, so already-landed work
 never counts as feedable or launchable. The fold reads the same
 bounded jobs-ledger tail the sibling gates consume, so it stays
-unmodelled without ready text or a readable ledger.
+unmodelled without ready text or a readable ledger. The same tail's
+recorded DONE-NOOP `outcome` rows — `state:"DONE-NOOP"`,
+`launched:false`, a terminal-work `reason` — union into the verdict:
+the launch fill logs one when the candidate gate, the recut skip leg
+or the repair/land freshness legs (`gh pr view` through the host's
+scoped identity, which the pr_states fold cannot see) refuse a ready
+row whose work already landed. Only the terminal PR-state reasons fold
+(`already-merged` normalized to `already_merged`, `target_pr_merged`,
+`target_pr_closed`, `source_prs_terminal`); the non-terminal
+`target_pr_conflicts_resolved`/`target_pr_checks_resolved` freshness
+verdicts and `recut-*` codes stay unmodelled, a later claim, launch or
+resolution supersedes the decline, and the prediction keeps its reason
+on a conflict — so a live-verified terminal verdict the bounded ledger
+evidence missed still keeps the row out of feedable and launchable
+supply.
 `phm fleet lane-starve`, `phm fleet launchable`, `phm fleet autopilot`
 and `phm fleet unfed` feed the same evidence into their market replays.
 The derived view also replays dispatchd's launch_hold gate — the check

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  foldTerminalLedger, isLandJob, landSources, readReadyTerminalNoops, terminalTarget,
+  foldTerminalLedger, isLandJob, landSources, readReadyTerminalNoops, terminalNoopRecords, terminalTarget,
 } from '../src/core/fleet/ready-terminal.js';
 import { currentUnfed } from '../src/core/fleet/unfed-capacity.js';
 import {
@@ -216,6 +216,119 @@ describe('readReadyTerminalNoops', () => {
     expect(blind?.get('RQ-FIXUP-phantom-42')).toBe('target_pr_merged');
     expect(blind?.has('RQ-LAND-phantom-9')).toBe(false);
     expect(noops?.size).toBe(3);
+  });
+});
+
+describe('terminalNoopRecords', () => {
+  // The recorded DONE-NOOP outcome rows dispatchd's launch fill writes —
+  // candidate gate, recut skip leg and the repair/land freshness legs —
+  // carry terminal PR-state verdicts the pr_states prediction cannot see.
+  // Only the allowlisted reasons fold; non-terminal *_resolved freshness
+  // verdicts and recut-* codes stay unmodelled.
+  it('returns an empty map without a jobs ledger', () => {
+    expect(terminalNoopRecords(null).size).toBe(0);
+  });
+
+  it('folds terminal DONE-NOOP reasons and normalizes the hyphenated leg', () => {
+    const jobs = [
+      line({ event: 'outcome', state: 'DONE-NOOP', job: 'RQ-A', repo: 'phantom', lane: 'claude', reason: 'already-merged', launched: false }),
+      line({ event: 'outcome', state: 'DONE-NOOP', job: 'RQ-B', repo: 'phantom', lane: 'devin', reason: 'target_pr_merged', launched: false }),
+      line({ event: 'outcome', state: 'DONE-NOOP', job: 'RQ-C', repo: 'phantom', lane: 'codex', reason: 'target_pr_closed', launched: false }),
+      line({ event: 'outcome', state: 'DONE-NOOP', job: 'RQ-D', repo: 'phantom', lane: 'claude', reason: 'source_prs_terminal', launched: false }),
+    ].join('\n');
+    const records = terminalNoopRecords(jobs);
+    expect(records.get('RQ-A')).toBe('already_merged');
+    expect(records.get('RQ-B')).toBe('target_pr_merged');
+    expect(records.get('RQ-C')).toBe('target_pr_closed');
+    expect(records.get('RQ-D')).toBe('source_prs_terminal');
+  });
+
+  it('keeps the newest DONE-NOOP verdict and lets a non-terminal reason clear it', () => {
+    const jobs = [
+      line({ event: 'outcome', state: 'DONE-NOOP', job: 'RQ-A', repo: 'phantom', reason: 'target_pr_merged', launched: false }),
+      // A later freshness verdict that is not terminal replaces the standing
+      // one — the newest recorded decline is the verdict, and an unmodelled
+      // reason reports nothing rather than the stale terminal code.
+      line({ event: 'outcome', state: 'DONE-NOOP', job: 'RQ-A', repo: 'phantom', reason: 'target_pr_conflicts_resolved', launched: false }),
+      line({ event: 'outcome', state: 'DONE-NOOP', job: 'RQ-B', repo: 'phantom', reason: 'target_pr_checks_resolved', launched: false }),
+      line({ event: 'outcome', state: 'DONE-NOOP', job: 'RQ-B', repo: 'phantom', reason: 'recut-already-merged', launched: false }),
+    ].join('\n');
+    const records = terminalNoopRecords(jobs);
+    expect(records.has('RQ-A')).toBe(false);
+    expect(records.has('RQ-B')).toBe(false);
+  });
+
+  it('excludes non-terminal freshness and recut reasons outright', () => {
+    const jobs = [
+      line({ event: 'outcome', state: 'DONE-NOOP', job: 'RQ-A', repo: 'phantom', reason: 'target_pr_conflicts_resolved', launched: false }),
+      line({ event: 'outcome', state: 'DONE-NOOP', job: 'RQ-B', repo: 'phantom', reason: 'target_pr_checks_resolved', launched: false }),
+      line({ event: 'outcome', state: 'DONE-NOOP', job: 'RQ-C', repo: 'phantom', reason: 'recut-already-merged', launched: false }),
+      line({ event: 'outcome', state: 'DONE-NOOP', job: 'RQ-D', repo: 'phantom', reason: 'something_else', launched: false }),
+    ].join('\n');
+    expect(terminalNoopRecords(jobs).size).toBe(0);
+  });
+
+  it('ignores DONE-NOOP rows that launched and non-DONE-NOOP outcomes', () => {
+    const jobs = [
+      line({ event: 'outcome', state: 'DONE-NOOP', job: 'RQ-A', repo: 'phantom', reason: 'target_pr_merged', launched: true }),
+      line({ event: 'outcome', state: 'MERGED', job: 'RQ-B', repo: 'phantom', launched: true }),
+      line({ event: 'outcome', state: 'DONE-NOOP', job: 'RQ-C', repo: 'phantom', reason: 'target_pr_merged' }),
+    ].join('\n');
+    expect(terminalNoopRecords(jobs).size).toBe(0);
+  });
+
+  it('supersedes a verdict on dispatch and resolution evidence', () => {
+    const verdict = line({ event: 'outcome', state: 'DONE-NOOP', job: 'RQ-A', repo: 'phantom', reason: 'target_pr_merged', launched: false });
+    for (const after of [
+      line({ event: 'claim', job: 'RQ-A', repo: 'phantom' }),
+      line({ event: 'batch_claim', job: 'RQ-A', repo: 'phantom' }),
+      line({ event: 'launch', job: 'RQ-A', repo: 'phantom' }),
+      line({ event: 'finish', job: 'RQ-A', repo: 'phantom' }),
+      line({ event: 'launch_terminal', job: 'RQ-A', repo: 'phantom' }),
+      line({ event: 'publish', job: 'RQ-A', repo: 'phantom' }),
+      line({ event: 'task_outcome', job: 'RQ-A', repo: 'phantom' }),
+      line({ event: 'outcome', state: 'MERGED', job: 'RQ-A', repo: 'phantom', launched: true }),
+    ]) {
+      expect(terminalNoopRecords(verdict + '\n' + after).has('RQ-A')).toBe(false);
+    }
+    // A DONE-NOOP decline is not a resolution — it re-stamps the verdict.
+    const restated = verdict + '\n' + line({ event: 'outcome', state: 'DONE-NOOP', job: 'RQ-A', repo: 'phantom', reason: 'source_prs_terminal', launched: false });
+    expect(terminalNoopRecords(restated).get('RQ-A')).toBe('source_prs_terminal');
+  });
+});
+
+describe('readReadyTerminalNoops recorded-verdict union', () => {
+  const PROMPTS: Record<string, string> = {
+    '/runs/queue/prompts/RQ-FRESH.md': 'RQ-FRESH (P1): repair work\n',
+    '/runs/queue/prompts/RQ-PRED.md': 'RQ-PRED (P1, pr=77): repair): tail\n',
+  };
+  const io = { readPrompt: async (path: string) => PROMPTS[path] ?? '' };
+  const ready = 'RQ-FRESH\tphantom\tdevin\tmid\t/runs/queue/prompts/RQ-FRESH.md\n'
+    + 'RQ-PRED\tphantom\tclaude\twork\t/runs/queue/prompts/RQ-PRED.md\n'
+    + 'RQ-LIVE\tphantom\tclaude\twork\t/runs/queue/prompts/RQ-LIVE.md\n';
+
+  it('fills a terminal verdict the pr_states prediction cannot see', async () => {
+    // No pr_states evidence for PR 42 — the prediction is silent — but the
+    // launch fill's recorded freshness DONE-NOOP proves the repair landed.
+    const jobs = line({ event: 'outcome', state: 'DONE-NOOP', job: 'RQ-FRESH', repo: 'phantom', lane: 'devin', reason: 'target_pr_merged', launched: false });
+    const noops = await readReadyTerminalNoops(ready, null, jobs, NOW_MS, { io });
+    expect(noops?.get('RQ-FRESH')).toBe('target_pr_merged');
+    expect(noops?.has('RQ-LIVE')).toBe(false);
+  });
+
+  it('keeps the prediction reason on a conflict and ignores non-ready jobs', async () => {
+    // RQ-PRED's pr=77 reads MERGED in pr_states (prediction: target_pr_merged)
+    // while its recorded row says target_pr_closed — the earlier candidate
+    // gate's reason stands. A recorded verdict for a job absent from ready
+    // never enters the map.
+    const jobs = [
+      line({ event: 'outcome', state: 'MERGED', job: 'RQ-OTHER', repo: 'phantom', url: PULL + '77', ts: '2026-11-26T11:00:00+00:00' }),
+      line({ event: 'outcome', state: 'DONE-NOOP', job: 'RQ-PRED', repo: 'phantom', reason: 'target_pr_closed', launched: false }),
+      line({ event: 'outcome', state: 'DONE-NOOP', job: 'RQ-GONE', repo: 'phantom', reason: 'source_prs_terminal', launched: false }),
+    ].join('\n');
+    const noops = await readReadyTerminalNoops(ready, null, jobs, NOW_MS, { io });
+    expect(noops?.get('RQ-PRED')).toBe('target_pr_merged');
+    expect(noops?.has('RQ-GONE')).toBe(false);
   });
 });
 

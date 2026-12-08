@@ -30,9 +30,22 @@
  * sticky, while a CLOSED/OPEN outcome only holds its state for 300 s
  * before decaying to `unknown`, so an old closed PR never retires work
  * the dispatcher would still launch.
+ *
+ * The prediction is only half the verdict: the same launch fill also
+ * *records* DONE-NOOP `outcome`/`launched:false` rows when the candidate
+ * gate, the recut gate's skip leg, or — decisively — the repair/land
+ * freshness legs prove a ready row's work already landed through a live
+ * `gh pr view` the pr_states fold cannot see. `terminalNoopRecords` folds
+ * those logged rows (terminal PR-state reasons only; the non-terminal
+ * `*_resolved` freshness verdicts and `recut-*` codes stay unmodelled) and
+ * `readReadyTerminalNoops` unions them under the prediction, so a
+ * live-verified terminal verdict the bounded ledger evidence missed still
+ * keeps the row out of feedable and launchable supply.
  */
 import { readFile } from 'node:fs/promises';
 import { parseLedgerTs } from '../metrics/loop.js';
+import { ledgerEventName, ledgerJobId } from './empty-cause.js';
+import { isNodePoolLedgerRow } from './jobs-ledger-dialect.js';
 import { parseReadyMarketRows } from './unfed-market.js';
 import { repairTargetIdent } from './duplicate-request.js';
 
@@ -220,6 +233,108 @@ export function foldTerminalLedger(jobsText: string, nowSec: number): TerminalLe
   return { repoJob, anyJob, states };
 }
 
+/** Rows that can carry a recorded DONE-NOOP verdict or supersede one — the
+ * prefilter keeps the fold off JSON.parse for the ledger's unrelated
+ * telemetry. */
+const NOOP_RECORD_ROW =
+  /"(?:event|type|kind)"\s*:\s*"(?:outcome|batch_claim|launch_terminal|launch|claim|finish|publish|published|task_outcome)"/i;
+
+const SAFE_JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/** dispatchd's QUEUE_DISPATCH_EVENTS (src/core/router/outcomes.ts): a later
+ * claim, batch_claim or launch receipt proves the job left the DONE-NOOP
+ * state — re-minted and chosen — so the recorded decline no longer describes
+ * its supply state. */
+const NOOP_DISPATCH_EVENTS: ReadonlySet<string> = new Set([
+  'claim', 'batch_claim', 'launch',
+]);
+
+/** Resolution events that supersede a recorded DONE-NOOP verdict: the job's
+ * attempt finished or it published/merged, so the recorded decline is stale.
+ * `outcome` rows carrying `launched:false` are dispatchd's DONE-NOOP
+ * declines — the job was refused, not resolved — so they update the verdict
+ * instead of clearing it. */
+const NOOP_RESOLVED_EVENTS: ReadonlySet<string> = new Set([
+  'finish', 'launch_terminal', 'publish', 'task_outcome',
+]);
+
+/**
+ * The DONE-NOOP reasons that retire work on terminal PR state, keyed by the
+ * spelling dispatchd writes into the ledger's `reason` cell and valued by the
+ * market reason code the replay reports. The candidate gate's merged_jobs leg
+ * records the hyphenated `already-merged` while terminal_target and the
+ * repair/land freshness legs record the underscore `target_pr_*` /
+ * `source_prs_terminal` codes. Recorded `target_pr_conflicts_resolved` /
+ * `target_pr_checks_resolved` freshness verdicts are non-terminal — the live
+ * check re-verifies them every tick and a resolved repair can regress — and
+ * `recut-*` codes are a different gate's verdict, so neither is folded here:
+ * unknown stays unmodelled, never a guessed retirement.
+ */
+const NOOP_RECORD_REASONS: ReadonlyMap<string, string> = new Map([
+  ['already-merged', TERMINAL_ALREADY_MERGED],
+  ['already_merged', TERMINAL_ALREADY_MERGED],
+  ['target_pr_merged', 'target_pr_merged'],
+  ['target_pr_closed', 'target_pr_closed'],
+  [TERMINAL_SOURCE_PRS, TERMINAL_SOURCE_PRS],
+]);
+
+/**
+ * dispatchd's recorded DONE-NOOP verdicts as the jobs ledger keeps them —
+ * the `outcome` rows carrying `state:"DONE-NOOP"`, `launched:false` and a
+ * terminal-work `reason` that the launch fill writes when the candidate gate
+ * (merged_jobs/terminal_target), the recut gate's skip leg, or the
+ * repair/land freshness legs (`gh pr view` through the host's scoped
+ * identity) refuse a ready row whose work already landed or resolved
+ * (contrib/mac/dispatchd.py's DONE-NOOP branches; launch_precheck
+ * land_freshness/repair_freshness). The pr_states fold the candidate
+ * prediction replays only sees PR states past jobs outcomes recorded, so a
+ * freshness verdict proven by a live read — or a candidate verdict whose
+ * ledger evidence the bounded tail has since rotated past — is invisible to
+ * readReadyTerminalNoops' prediction; the recorded row is the dispatcher's
+ * own logged verdict for exactly that gap.
+ *
+ * Supersession mirrors the sibling skip-gate folds: a later claim,
+ * batch_claim or launch receipt proves the job was re-minted and chosen, a
+ * finish/launch_terminal/publish/task_outcome or a resolved (`launched`
+ * not false) outcome proves the attempt ended, and either way the recorded
+ * decline no longer describes the job's supply state. A newer DONE-NOOP row
+ * always replaces the standing verdict — an allowlisted reason re-stamps it,
+ * any other reason clears it, so the newest recorded decline is the verdict
+ * the fold reports. Verdicts carry no freshness bound of their own: the
+ * caller's bounded tail read is the evidence window — a verdict ages out
+ * only when superseded or truncated. Returns job id -> market reason code;
+ * only jobs holding a live terminal verdict appear.
+ */
+export function terminalNoopRecords(jobsText: string | null): ReadonlyMap<string, string> {
+  const verdicts = new Map<string, string>();
+  if (jobsText === null) return verdicts;
+  for (const line of jobsText.split('\n')) {
+    if (!NOOP_RECORD_ROW.test(line)) continue;
+    let row: Record<string, unknown>;
+    try {
+      const value: unknown = JSON.parse(line);
+      if (!isRecord(value) || isNodePoolLedgerRow(value)) continue;
+      row = value;
+    } catch {
+      continue;
+    }
+    const job = ledgerJobId(row);
+    if (job === null || !SAFE_JOB_ID.test(job)) continue;
+    const event = ledgerEventName(row);
+    if (event === 'outcome' && row['state'] === 'DONE-NOOP' && row['launched'] === false) {
+      const reason = typeof row['reason'] === 'string' ? NOOP_RECORD_REASONS.get(row['reason']) : undefined;
+      if (reason === undefined) verdicts.delete(job);
+      else verdicts.set(job, reason);
+      continue;
+    }
+    if (event !== null && (NOOP_DISPATCH_EVENTS.has(event) || NOOP_RESOLVED_EVENTS.has(event)
+        || (event === 'outcome' && row['launched'] !== false))) {
+      verdicts.delete(job);
+    }
+  }
+  return verdicts;
+}
+
 /** rd() semantics for one prompt cell: strict UTF-8 text, '' on any failure. */
 async function probeReadPrompt(path: string): Promise<string> {
   try {
@@ -287,6 +402,16 @@ export async function readReadyTerminalNoops(
   for (let i = 0; i < rows.length; i++) {
     const reason = reasons[i];
     if (reason !== null) out.set(rows[i]!.id, reason);
+  }
+  // The prediction only sees what the bounded pr_states fold can prove; the
+  // launch fill's own logged DONE-NOOP rows carry the terminal verdicts that
+  // fold misses — above all the repair/land freshness legs' live `gh pr
+  // view` reads. Union them for the ready rows this report can see: the
+  // prediction keeps dispatchd's earlier candidate-gate reason on a conflict
+  // and a recorded verdict only ever fills a gap, never overrides.
+  const readyIds = new Set(rows.map(row => row.id));
+  for (const [job, reason] of terminalNoopRecords(jobsText)) {
+    if (readyIds.has(job) && !out.has(job)) out.set(job, reason);
   }
   return out;
 }
