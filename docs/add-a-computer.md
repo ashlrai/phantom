@@ -760,6 +760,14 @@ command that clears it — leave matches the record without a liveness check —
 while a node that never joined or already left answers `"left":false` with
 `"noRecord":true`, the same no-record distinction `beat` and `pull` print.
 
+A successful leave also forgets the node's advertised profile — leave removes
+the record, so a later join has nothing to diff against and a narrower
+re-join would drop owner scopes, caps and the `--slots` bound silently. The
+reply names what departed under `departed` (owners, caps and the slot bound,
+minus the join-managed `phm-<version>` marker) with `restore`, the re-join
+that advertises the same profile again — run it, or pass your own
+`--owner`/`--caps`/`--slots` to change the advertisement on purpose.
+
 The current router uses a private local state directory shared by processes on
 one host; joining does not connect separate computers over a network. The
 `join` reply says the same — `"registry":"local"` in `--json` and a plain-words

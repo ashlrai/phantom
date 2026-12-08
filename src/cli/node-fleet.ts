@@ -1129,11 +1129,26 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       // leases expire but can never be acted on — the reply names them so the
       // operator knows which jobs are stranded and when they route again.
       const fenced = out['fenced'] as { jobId: string; expiresAt: number }[] | undefined;
+      let text = `Node ${nodeId} left the registry.`;
       if (fenced !== undefined && fenced.length > 0) {
         const latest = new Date(Math.max(...fenced.map(f => f.expiresAt))).toISOString();
-        return `Node ${nodeId} left the registry. ${fenced.length} running job(s) it held (${fenced.map(f => f.jobId).join(', ')}) stay fenced until their leases expire (${latest}); they route again after.`;
+        text += ` ${fenced.length} running job(s) it held (${fenced.map(f => f.jobId).join(', ')}) stay fenced until their leases expire (${latest}); they route again after.`;
       }
-      return `Node ${nodeId} left the registry.`;
+      // leave removes the record, so the join-time dropped report can never
+      // fire on the re-join — the reply names the departed profile and the
+      // restore command here instead, the warning an expired-profile re-join
+      // gets from joinDrops. `departed` rides the standalone reply only; a
+      // pool leave's rejoin is not `phm node join`.
+      const departed = out['departed'] as { owners?: string[]; caps?: string[]; slots?: number; restore?: string } | undefined;
+      if (departed?.restore !== undefined) {
+        const advertised = [
+          departed.owners?.length ? `owner scopes ${departed.owners.join(', ')}` : null,
+          departed.caps?.length ? `caps ${departed.caps.join(', ')}` : null,
+          departed.slots !== undefined ? `the --slots ${departed.slots} bound` : null,
+        ].filter((part): part is string => part !== null);
+        text += ` Its advertised profile${advertised.length ? ` (${advertised.join('; ')})` : ''} left with it — re-join with the same advertisement:\n  ${departed.restore}`;
+      }
+      return text;
     }
     if (typeof out['liveSession'] === 'number') {
       return `Node ${nodeId} was not left; it is live as session ${out['liveSession']}. Run: ${String(out['next'])}`;

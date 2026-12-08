@@ -269,6 +269,24 @@ function joinDrops(prior: NodeProfile | null, next: NodeProfile):
     ...(slots === undefined ? {} : { slots }) };
 }
 
+/** What a successful leave carries away: the departing record's whole
+ * advertised profile plus the standalone re-join that restores it. leave()
+ * removes the record outright, so a later join has no prior for joinDrops to
+ * diff against — a narrower re-join would lose owner scopes, caps and the
+ * slot bound silently unless the leave reply names them here, the same
+ * warning joinDrops gives an expired-profile re-join. The `phm-<version>`
+ * build marker stays out of `caps` for joinDrops' reason — join re-derives
+ * it, so it is never a piece the operator chose to lose — while
+ * `restore` is joinHintCommand's paste-ready command with --watch on the
+ * standalone path, exactly the keep-alive every other rejoin hint names. */
+function departedProfile(nodeId: string, prior: NodeProfile, watch: boolean):
+  { owners: string[]; caps?: string[]; slots?: number; restore: string } {
+  const caps = (prior.caps ?? []).filter(cap => !isVersionCap(cap));
+  return { owners: [...prior.owners], ...(caps.length ? { caps } : {}),
+    ...(prior.slots === undefined ? {} : { slots: prior.slots }),
+    restore: joinHintCommand(nodeId, prior, { watch }) };
+}
+
 /** planRoutes' unrouted-job fix can end in a bare `phm node join`; on the
  * standalone registry the keep-alive is `join --watch` — a bare join's session
  * dies 30 s after its last beat — so the hint must carry it, the same rule
@@ -939,6 +957,18 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // applies. A failed read keeps the bare left:true answer.
       let before: NodesState | undefined;
       try { before = nodes.snapshot(); } catch { /* the leave still proceeds; the annotation is best-effort */ }
+      // The departing record's advertised profile, read before leave removes
+      // it: the reply names it with the re-join that restores it, since a
+      // later join can no longer diff against a record that is gone
+      // (joinDrops needs a prior). Standalone path only — rejoinWatch is the
+      // marker every other hint here follows, and a pool leave's restore is
+      // not `phm node join`, which never reaches the pool registry. A failed
+      // read keeps the bare left:true answer, the same best-effort rule the
+      // fenced read follows.
+      let departedPrior: NodeProfile | null = null;
+      if (opts.rejoinWatch === true) {
+        try { departedPrior = nodes.nodeProfile(s.nodeId); } catch { /* best-effort like the fenced read */ }
+      }
       const left = nodes.leave(s);
       if (left) {
         // The departure fences every claim this session still holds: those
@@ -955,7 +985,8 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
           }).sort((a, b) => (a.jobId < b.jobId ? -1 : a.jobId > b.jobId ? 1 : 0));
           if (held.length > 0) fenced = held;
         }
-        return { nodeId: s.nodeId, left, ...(fenced === undefined ? {} : { fenced }) };
+        return { nodeId: s.nodeId, left, ...(fenced === undefined ? {} : { fenced }),
+          ...(departedPrior === null ? {} : { departed: departedProfile(s.nodeId, departedPrior, true) }) };
       }
       // A refused leave is silent today: name the live session so the operator
       // can retry with it or replace the node, instead of a bare `left:false`.

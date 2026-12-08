@@ -386,7 +386,13 @@ that asks for the next job on the still-live session (its `next` field in
 `--json`) — a refused `leave` names the
 live session and its command, a successful `leave` names the running jobs
 its session still held under `fenced` — they stay fenced until each lease
-expires, then route again — and `release` says the job is pending again —
+expires, then route again — and, on the standalone registry, the advertised
+profile the departure carried away under `departed` (owners, caps and the
+`--slots` bound, minus the join-managed `phm-<version>` marker) with the
+`restore` re-join that advertises it again — leave removes the record, so a
+later join has no prior for the dropped-profile report to diff against and
+this is the only warning a narrower re-join gets — and `release` says the
+job is pending again —
 with `--decline`, that this session is barred from being offered it.
 
 A `beat` answers `Beat <node>; leader` or `Beat <node>; follower`, appending
