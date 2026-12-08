@@ -2593,7 +2593,21 @@ and `areas_known`/`areas` over the session's recorded member count and
 the claim's source-area labels; and `experiment_arms_known`/
 `experiment_arms` over the recorded `(ab, arm)` cells with a missing
 half null — advisory context never folded into the weight, every
-tally null or zero when no member recorded that evidence. The report
+tally null or zero when no member recorded that evidence. Each cohort
+also tallies the recorded attempt-identity evidence the outcome fold
+already joined — the same per-group figures `router.weight-proposals`
+carries: `task_hash_known`/`task_hash_repeat_jobs`,
+`prompt_hash_known`/`prompt_hash_repeat_jobs` and
+`rebase_hash_known`/`rebase_hash_repeat_jobs` count the members
+carrying each launch_precheck digest and the subset whose digest at
+least one other member also recorded — the same recorded identity on
+two members is the dedupe machinery failing to keep one task to one
+attempt, so a `merge_rate` over repeat members double-counts the same
+work — while `base_sha_known` counts members carrying the upstream
+base object id, a qualifier of the identity that tallies coverage
+only and never repeats. Advisory context never folded into the
+weight; every count is a real measurement over the retained window.
+The report
 also carries the outside-PR community-seat
 tallies an optional `communitySeats` read supplies — an
 `OutsidePrCommunitySeatsRead` (`readOutsidePrCommunitySeats` over

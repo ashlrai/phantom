@@ -126,7 +126,26 @@ import {
 // market_reason* and market_rejected* evidence reports, so a cohort's
 // merge rate resting on hinted, overridden or off-market arrivals
 // reads the market's recorded routing intent beside it. Advisory
-// only — none of it feeds the weight.
+// only — none of it feeds the weight. Each cohort also tallies the
+// recorded attempt-identity evidence the outcome fold already joined
+// — the same per-group figures router.weight-proposals carries,
+// folded here over every member outcome: `task_hash_known`/
+// `task_hash_repeat_jobs`, `prompt_hash_known`/`prompt_hash_repeat_jobs`
+// and `rebase_hash_known`/`rebase_hash_repeat_jobs` count the members
+// carrying each launch_precheck digest and the subset whose digest at
+// least one other member also recorded, while `base_sha_known` counts
+// members carrying the upstream base object id — a qualifier of the
+// identity, never an identity of its own, so it tallies coverage only
+// and never repeats. The same recorded identity carried by two
+// members is the fleet's dedupe machinery (the empty gate's
+// task_empty_repeat_24h count, the prompt and rebase-request caps)
+// failing to keep one task to one attempt, so a cohort's merge_rate
+// computed over repeat members double-counts the same work — the
+// same repeat signal foldAttemptIdentityOutcomes tallies fleet-wide,
+// scoped to the cohort. Batch members' batch_claim/task_outcome rows
+// carry no identity spread, so a job claimed only through its batch
+// session reads null — a recorded floor, never a guessed identity.
+// Advisory only — none of it feeds the weight.
 
 export const ROUTER_TUNE_REPORT_SCHEMA = 'router.tune.report.v1';
 export const ROUTER_WEIGHTS_SCHEMA = 'router.weights.v1';
@@ -676,6 +695,45 @@ export interface RouterTuneCohort {
    */
   experiment_arms_known: number;
   experiment_arms: { ab: string | null; arm: string | null; jobs: number }[] | null;
+  /**
+   * Member outcomes carrying each recorded attempt-identity digest —
+   * `task_hash`/`prompt_hash`/`rebase_hash`/`base_sha`, the
+   * launch_precheck digests dispatchd's claim_identity spreads onto
+   * claim and empty-gate skipped_empty rows, joined newest-
+   * recognized-wins in the bounded hex shapes (exactly 64 hex chars
+   * for the sha256 digests, 40-64 for the base object id). The
+   * digests tally per digest so the same recorded identity carried
+   * by two members — a re-cut or retried task the dedupe machinery
+   * failed to keep to one attempt — reads as the repeat share it is:
+   * each `*_known` counts the members carrying that digest and each
+   * `*_repeat_jobs` counts the members whose digest at least one
+   * other member also recorded, the same "identity carried by more
+   * than one outcome" repeat foldAttemptIdentityOutcomes tallies
+   * fleet-wide, scoped to the cohort — so a merge_rate computed over
+   * repeat members visibly double-counts the same work.
+   * `task_hash` names the normalized task text alone (job id, attrs,
+   * case and whitespace excluded) — stable across recuts, lanes and
+   * retry bases, the empty gate's task_empty_repeat_24h key;
+   * `prompt_hash` is the whole prompt file's sha256; `base_sha` is
+   * the upstream base object id the identity was computed against —
+   * a qualifier of the identity, not an identity of its own, so it
+   * tallies coverage only and never repeats. Batch members'
+   * batch_claim/task_outcome rows carry no identity spread, so a job
+   * claimed only through its batch session reads null — a recorded
+   * floor, never a guessed identity. The same per-group figures
+   * router.weight-proposals carries, folded here over every member
+   * outcome (resolved or not, the cohort's attempts). Advisory only
+   * — none of it feeds the weight. Every count is a real measurement
+   * over the retained window — 0 means no member recorded that
+   * digest, not missing evidence.
+   */
+  task_hash_known: number;
+  task_hash_repeat_jobs: number;
+  prompt_hash_known: number;
+  prompt_hash_repeat_jobs: number;
+  rebase_hash_known: number;
+  rebase_hash_repeat_jobs: number;
+  base_sha_known: number;
   weight: number | null;
   status: RouterTuneStatus;
 }
@@ -857,6 +915,25 @@ const topJobs = <K extends string>(
     ? null
     : rankTallyEntries(map, NON_HELD_TALLY_LIMIT, (key, jobs) => ({ [field]: key, jobs }) as Record<K, string> & { jobs: number });
 
+/**
+ * Coverage and repeat figures over one recorded-identity digest map —
+ * `known` is every member carrying the digest (the map's total), and
+ * `repeatJobs` the members whose digest at least one other member
+ * also recorded, the same "identity carried by more than one outcome"
+ * repeat foldAttemptIdentityOutcomes tallies fleet-wide, scoped to
+ * the cohort. The same helper router.weight-proposals applies per
+ * group.
+ */
+const identityCoverage = (counts: ReadonlyMap<string, number>): { known: number; repeatJobs: number } => {
+  let known = 0;
+  let repeatJobs = 0;
+  for (const n of counts.values()) {
+    known += n;
+    if (n >= 2) repeatJobs += n;
+  }
+  return { known, repeatJobs };
+};
+
 interface RouteDecision {
   work_class: string | null;
   chosen_lane: string | null;
@@ -1006,6 +1083,10 @@ interface CohortAcc {
   areaLabels: Map<string, number>;
   experimentArmsKnown: number;
   experimentArmCells: Map<string, ExperimentArmCell>;
+  taskHashes: Map<string, number>;
+  promptHashes: Map<string, number>;
+  rebaseHashes: Map<string, number>;
+  baseShaKnown: number;
 }
 
 const cohortKey = (workClass: string | null, lane: string): string =>
@@ -1063,6 +1144,8 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     batchMembers: 0, batchSizeKnown: 0, batchSizeSum: 0,
     areasKnown: 0, areaLabels: new Map(),
     experimentArmsKnown: 0, experimentArmCells: new Map(),
+    taskHashes: new Map(), promptHashes: new Map(), rebaseHashes: new Map(),
+    baseShaKnown: 0,
   };
   c.attempts++;
   // Decision-fidelity coverage counts ride the same member set: the
@@ -1348,6 +1431,27 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     cell.jobs++;
     c.experimentArmCells.set(cellKey, cell);
   }
+  // Attempt-identity evidence: the recorded launch_precheck digests the
+  // outcome fold joined — task_hash the normalized task text's sha256
+  // (stable across recuts, lanes and retry bases, the empty gate's
+  // task_empty_repeat_24h key), prompt_hash the whole prompt file's,
+  // base_sha the upstream base object id and rebase_hash the
+  // rebase-request digest (RQ-DRAIN-PHX-REB-* only). The digests tally
+  // per digest so a cohort's merge rate computed over the same recorded
+  // identity twice — a re-cut or retried task the dedupe machinery
+  // failed to keep to one attempt — reads as the repeat share it is,
+  // the same repeat signal foldAttemptIdentityOutcomes tallies
+  // fleet-wide scoped to the cohort; base_sha is a qualifier of the
+  // identity, never an identity of its own, so it tallies coverage
+  // only. Batch members' batch_claim/task_outcome rows carry no
+  // identity spread, so a job claimed only through its batch session
+  // reads null — a recorded floor, never a guessed identity. Advisory
+  // only — none of it feeds the weight; the same per-group fold
+  // router.weight-proposals applies.
+  if (o.task_hash !== null) c.taskHashes.set(o.task_hash, (c.taskHashes.get(o.task_hash) ?? 0) + 1);
+  if (o.prompt_hash !== null) c.promptHashes.set(o.prompt_hash, (c.promptHashes.get(o.prompt_hash) ?? 0) + 1);
+  if (o.rebase_hash !== null) c.rebaseHashes.set(o.rebase_hash, (c.rebaseHashes.get(o.rebase_hash) ?? 0) + 1);
+  if (o.base_sha !== null) c.baseShaKnown++;
   acc.set(key, c);
 }
 
@@ -1444,6 +1548,9 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
       weight = r6(Math.min(1 + maxShift, Math.max(1 - maxShift, raw)));
       status = 'proposed';
     }
+    const taskIdentity = identityCoverage(c.taskHashes);
+    const promptIdentity = identityCoverage(c.promptHashes);
+    const rebaseIdentity = identityCoverage(c.rebaseHashes);
     return {
       work_class: c.work_class,
       lane: c.lane,
@@ -1580,6 +1687,13 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
       areas: c.areasKnown === 0 ? null : topJobs(c.areaLabels, 'area'),
       experiment_arms_known: c.experimentArmsKnown,
       experiment_arms: rankArmCells(c.experimentArmCells),
+      task_hash_known: taskIdentity.known,
+      task_hash_repeat_jobs: taskIdentity.repeatJobs,
+      prompt_hash_known: promptIdentity.known,
+      prompt_hash_repeat_jobs: promptIdentity.repeatJobs,
+      rebase_hash_known: rebaseIdentity.known,
+      rebase_hash_repeat_jobs: rebaseIdentity.repeatJobs,
+      base_sha_known: c.baseShaKnown,
       weight,
       status,
     };
