@@ -52,7 +52,7 @@ const NEXT_FILTER_KEYS = [
 /** The feed filters `work-claim-next` shares with `work feed`'s own dims (`to` rides beside them as the addressed agent). */
 const JOB_NEXT_FILTER_KEYS = [
   'job', 'repo', 'provider', 'tier', 'announcer', 'excludeAnnouncer',
-  'with', 'channel', 'topic', 'result', 'id', 'since', 'before', 'contains',
+  'with', 'channel', 'topic', 'result', 'diverged', 'id', 'since', 'before', 'contains',
 ] as const;
 
 /**
@@ -111,6 +111,14 @@ function optEnum<T extends string>(args: Record<string, unknown>, key: string, a
   if (value === undefined) return undefined;
   if (!(allowed as readonly string[]).includes(value)) invalid(`${key} must be one of: ${allowed.join(', ')}.`);
   return value as T;
+}
+
+/** A boolean wire flag — present means the filter applies; a non-boolean value is refused like every other mistyped arg. */
+function optBoolean(args: Record<string, unknown>, key: string): boolean | undefined {
+  const value = args[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') invalid(`${key} must be a boolean.`);
+  return value;
 }
 
 function reqEnum<T extends string>(args: Record<string, unknown>, key: string, allowed: readonly T[]): T {
@@ -301,7 +309,8 @@ export async function handleAgentBusClaimTool(args: Record<string, unknown>): Pr
         provider: optEnum(args, 'provider', PROVIDERS), tier: optEnum(args, 'tier', WORK_TIERS),
         announcer: optString(args, 'announcer'), excludeAnnouncer: optString(args, 'excludeAnnouncer'),
         with: optString(args, 'with'), channel: optChannelName(args, 'channel'), topic: optChannelName(args, 'topic'),
-        result: optEnum(args, 'result', WORK_RESULT_OUTCOMES), id: optString(args, 'id'),
+        result: optEnum(args, 'result', WORK_RESULT_OUTCOMES), diverged: optBoolean(args, 'diverged'),
+        id: optString(args, 'id'),
         since: optTime(args, 'since'), before: optTime(args, 'before'), contains: optString(args, 'contains'),
       });
       return claimResult(claimOp, result as unknown as Record<string, unknown>);

@@ -640,8 +640,12 @@ describe('phm node CLI', () => {
     expect(text.out).toContain('phm node beat --node desktop --session ');
     const again = await cli('join', '--node', 'laptop', '--owner', 'acme', '--json');
     expect(again.code).toBe(1);
-    expect(JSON.parse(again.out).error).toMatchObject({ code: 'node-live',
+    const liveError = JSON.parse(again.out).error;
+    expect(liveError).toMatchObject({ code: 'node-live',
       fix: expect.stringContaining(`phm node leave --node laptop --session ${joined.session}`) });
+    // The printed recovery is leave-then-rejoin, and the rejoin carries --watch
+    // so the restored session holds like the join that created it.
+    expect(liveError.fix).toContain('then rejoin with: phm node join --node laptop --owner acme --watch');
     const stale = await cli('beat', '--node', 'laptop', '--session', '999', '--json');
     expect(stale.code).toBe(1);
     const error = JSON.parse(stale.out).error;

@@ -547,6 +547,21 @@ export interface BusWorkFeedViewFilters {
    */
   result?: WorkResultOutcome;
   /**
+   * Keep only jobs whose newest retained `work.result` citation diverges
+   * from the job's last status move — the `busWorkJobDivergedResult`
+   * verdict the unified inbox's reconciliation items and this filter share:
+   * a terminal outcome (`complete`/`failed`) reported NEWER than the job's
+   * `updatedAt` while the job still reads open, so the dispatch already
+   * answered and only the announcer can post the `work.status` that
+   * reconciles it. A result the last status already reflects or predates,
+   * an in-flight `reserved`/`admitted` outcome and a job already terminal
+   * never match — the same rule every surface applies, so "which announced
+   * jobs are reported-done but unreconciled" is one filtered read instead
+   * of cross-checking `--result` hits against status times by hand. Needs
+   * no claims join: the verdict reads the job's own citations.
+   */
+  diverged?: true;
+  /**
    * Keep only jobs whose retained envelope citations include this wire id —
    * the `work.post` announcement (`postId`), the newest `work.status`
    * receipt (`statusId`) or the newest `work.result` receipt (`result.id`)
@@ -577,7 +592,7 @@ export function busWorkFeedJobCitesEnvelope(job: BusWorkFeedJob, id: string): bo
 
 /**
  * Client-side `--status`/`--job`/`--repo`/`--provider`/`--tier`/`--claimable`/`--since`/`--before`/
- * `--to`/`--with`/`--owner`/`--exclude-owner`/`--contains`/`--channel`/`--topic`/`--result`/`--id` filters and newest-first ordering shared by
+ * `--to`/`--with`/`--owner`/`--exclude-owner`/`--contains`/`--channel`/`--topic`/`--result`/`--diverged`/`--id` filters and newest-first ordering shared by
  * the feed CLIs;
  * the matchers are the `busWorkFeedPendingToMatcher`/`busWorkFeedOwnerMatcher`
  * predicates. `since` keeps jobs whose `updatedAt` — the newest status
@@ -622,6 +637,7 @@ export function projectBusWorkFeedView(result: BusWorkFeedReadResult, filters: B
       && (filters.channel === undefined || job.to.startsWith(`group:${filters.channel}:`))
       && (filters.topic === undefined || groupAddressTopicOf(job.to) === filters.topic)
       && (filters.result === undefined || job.result?.outcome === filters.result)
+      && (filters.diverged !== true || busWorkJobDivergedResult(job) !== undefined)
       && (filters.id === undefined || busWorkFeedJobCitesEnvelope(job, filters.id))
       && (containsNeedle === undefined || busWorkFeedJobSearchText(job).includes(containsNeedle)))
     .sort((a, b) => b.updatedAt - a.updatedAt);

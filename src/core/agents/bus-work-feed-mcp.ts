@@ -35,10 +35,10 @@ export const AGENT_BUS_WORK_FEED_LIMIT_MAX = BUS_WORK_FEED_LIMIT_MAX;
 export const AGENT_BUS_WORK_FEED_LIMIT_DEFAULT = 50;
 
 const FEED_KEYS = new Set([
-  'claims', 'open', 'claimable',
+  'claims', 'open', 'claimable', 'diverged',
   'status', 'job', 'repo', 'provider', 'tier', 'to', 'with', 'owner', 'excludeOwner', 'since', 'before', 'contains', 'channel', 'topic', 'result', 'id', 'limit',
 ]);
-const FLAG_KEYS = ['claims', 'open', 'claimable'] as const;
+const FLAG_KEYS = ['claims', 'open', 'claimable', 'diverged'] as const;
 const STRING_KEYS = ['status', 'job', 'repo', 'provider', 'tier', 'to', 'with', 'owner', 'excludeOwner', 'since', 'before', 'contains', 'channel', 'topic', 'result', 'id'] as const;
 
 export interface AgentBusWorkFeedArgs {
@@ -50,8 +50,9 @@ export interface AgentBusWorkFeedArgs {
 }
 
 /**
- * Validate MCP arguments into the shared feed query. The three hold flags
- * take JSON booleans — `true` maps to the literal `true` the shared parser
+ * Validate MCP arguments into the shared feed query. The hold and verdict
+ * flags (`claims`, `open`, `claimable`, `diverged`) take JSON booleans —
+ * `true` maps to the literal `true` the shared parser
  * accepts, `false` is the same as absent — and every other key takes a
  * string the shared `parseBusWorkFeedQuery` rules then check (status,
  * provider and tier enums, the owner/name repo slug, printable routing

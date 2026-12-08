@@ -305,4 +305,35 @@ describe('ashlr_agent_bus_claim op work-claim-next', () => {
     expect(hit).toMatchObject({ status: 'acquired' });
     expect((hit['job'] as { id: string }).id).toBe('RQ-F1');
   });
+
+  it('honors the diverged filter and refuses a non-boolean value', async () => {
+    postWork('RQ-D1', ['queue:RQ-D1'], 'agent:worker-a');
+    postWork('RQ-D2', ['queue:RQ-D2'], 'agent:worker-a');
+    // A terminal work.result newer than the announcement diverges RQ-D1
+    // while it still reads open — the work feed --diverged verdict.
+    const result = appendBusInbox({
+      id: 'd1-result', from: 'agent-9', to: 'agent:worker-a', priority: 'P2', ttl: 86_400_000,
+      body: { kind: 'work.result', jobId: 'RQ-D1', claimKey: 'queue:RQ-D1',
+        queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', outcome: 'complete' },
+    }, { root: fleetRoot, now: () => Date.now() + 3_600_000 });
+    expect(result.status).toBe('posted');
+
+    const claimed = await adapter({ op: 'work-claim-next', to: 'agent:worker-a', owner: 'w', leaseMs: 600_000, diverged: true });
+    expect(claimed).toMatchObject({ status: 'acquired', op: 'work-claim-next' });
+    expect((claimed['job'] as { id: string }).id).toBe('RQ-D1');
+
+    // RQ-D1's only key is held and RQ-D2 was never diverged — the filtered
+    // well reads its one held candidate honestly.
+    const dry = await adapter({ op: 'work-claim-next', to: 'agent:worker-a', owner: 'w', leaseMs: 1_000, diverged: true });
+    expect(dry).toMatchObject({ status: 'empty', candidates: 1, held: 1 });
+    // diverged:false is the absent filter — the unfiltered walk still sees
+    // the open non-diverged job.
+    const unfiltered = await adapter({ op: 'work-claim-next', to: 'agent:worker-a', owner: 'w', leaseMs: 600_000, diverged: false });
+    expect(unfiltered).toMatchObject({ status: 'acquired' });
+    expect((unfiltered['job'] as { id: string }).id).toBe('RQ-D2');
+
+    await expect(adapter({ op: 'work-claim-next', to: 'agent:worker-a', owner: 'w', leaseMs: 1_000, diverged: 'yes' }))
+      .rejects.toThrow('diverged must be a boolean');
+  });
 });

@@ -1,28 +1,19 @@
 /**
- * ashlr_agent_bus_reply: the unified agent-bus reply write over the
- * native MCP surface — the same `postBusReply` core the `phm fleet
- * bus-reply`, `phm fleet bus-reply-stdin` and `phm fleet work-result`
- * CLIs dispatch to, with the bus store, reply dedupe on `replyId`,
- * request lookup, TTL check and `inReplyTo` citation all resolving
- * server-side under the stubbed ASHLR_HOME exactly as `phm` resolves
- * them, and the `workResultBody` evidence validator `fleet work-result`
- * shares.
+ * Covers the disabled native MCP reply tool and its reply adapter.
+ * The adapter shares `postBusReply` with the fleet CLI reply verbs and
+ * `workResultBody` with `fleet work-result`.
  *
- * Two layers are covered: `callNativeTool` proves the gated pipeline —
- * schema validation, the argument allowlist, KILL refusal and the shared
- * secret scrub every native result passes — while
- * `handleAgentBusReplyTool` is exercised directly for the write
- * lifecycle, because refused replies carry an `error` field that surfaces
- * as an MCP call error by design; the adapter result itself keeps the
- * honest `agent-bus.reply.v1` receipt either way.
+ * `callNativeTool` covers required arguments, KILL and the refusal while
+ * caller authentication is unavailable. Direct adapter tests cover the
+ * remaining argument validation and the write lifecycle.
  *
  * Hermetic: ASHLR_HOME/HOME are stubbed per test into a mkdtemp root;
  * requests are seeded through `appendBusInbox` and replies are read back
  * through `listBusInboxAfter` — the same projections the CLI verbs write
- * into. `now` is injected only for the TTL-expiry case; every other test
- * runs on the real clock like the CLI. No real ~/.ashlr is touched.
+ * into. The expiry test and before/after store comparison inject a clock.
+ * No real ~/.ashlr is touched.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -50,8 +41,6 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-const payload = (result: Awaited<ReturnType<typeof callNativeTool>>) =>
-  JSON.parse(result.content[0]!.text) as Record<string, unknown>;
 // fleetRoot is assigned in beforeEach — resolve it per call, never at module load.
 const options = (): BusInboxOptions => ({ root: fleetRoot });
 const timed = (): BusInboxOptions => ({ root: fleetRoot, now: () => now });
@@ -87,6 +76,23 @@ describe('ashlr_agent_bus_reply registration', () => {
       },
     });
   });
+
+  it('description states the disabled reason and names the working CLI verbs', () => {
+    const tool = listNativeTools().find(candidate => candidate.name === NAME)!;
+    expect(tool.description).toContain('disabled until the caller can be authenticated as the request recipient');
+    for (const verb of ['phm fleet bus-reply', 'phm fleet bus-reply-stdin', 'phm fleet work-result']) {
+      expect(tool.description).toContain(verb);
+    }
+    expect(tool.description).toContain('never a posted receipt');
+  });
+
+  it('docs/MCP-TOOLS.md carries the exact source description (no catalog drift)', () => {
+    const tool = listNativeTools().find(candidate => candidate.name === NAME)!;
+    const md = readFileSync(new URL('../docs/MCP-TOOLS.md', import.meta.url), 'utf8');
+    const row = md.match(/^\| `ashlr_agent_bus_reply` \| (.+) \|$/m);
+    expect(row, 'ashlr_agent_bus_reply catalog row').not.toBeNull();
+    expect(row![1]).toBe(tool.description);
+  });
 });
 
 describe('ashlr_agent_bus_reply argument gates', () => {
@@ -99,26 +105,25 @@ describe('ashlr_agent_bus_reply argument gates', () => {
 
   it('refuses caller roots, paths, cwds and clocks', async () => {
     for (const key of ['root', 'path', 'cwd', 'now', 'runsDir']) {
-      const result = await callNativeTool(NAME, { requestId: 'req-1', replyId: 'rep-1', body: { text: 'x' }, [key]: '/tmp/evil' });
-      expect(result.isError, key).toBe(true);
+      await expect(adapter({ requestId: 'req-1', replyId: 'rep-1', body: { text: 'x' }, [key]: '/tmp/evil' }))
+        .rejects.toThrow(`Unexpected argument(s): ${key}.`);
     }
   });
 
   it('refuses a call with no reply body', async () => {
-    expect((await callNativeTool(NAME, { requestId: 'req-1', replyId: 'rep-1' })).isError).toBe(true);
+    await expect(adapter({ requestId: 'req-1', replyId: 'rep-1' })).rejects.toThrow('one reply body is required');
   });
 
   it('refuses mixing the raw body with the evidence fields', async () => {
     for (const extra of [{ tests: 't' }, { pr: 1, head: 'abc' }, { blocked: 'dep' }]) {
-      const result = await callNativeTool(NAME, { requestId: 'req-1', replyId: 'rep-1', body: { text: 'x' }, ...extra });
-      expect(result.isError, JSON.stringify(extra)).toBe(true);
+      await expect(adapter({ requestId: 'req-1', replyId: 'rep-1', body: { text: 'x' }, ...extra }))
+        .rejects.toThrow('body cannot be combined');
     }
   });
 
   it('refuses a non-object body', async () => {
     for (const body of ['text', 42, true, null, [1, 2]]) {
-      const result = await callNativeTool(NAME, { requestId: 'req-1', replyId: 'rep-1', body });
-      expect(result.isError, JSON.stringify(body)).toBe(true);
+      await expect(adapter({ requestId: 'req-1', replyId: 'rep-1', body })).rejects.toThrow('body must be a JSON object');
     }
   });
 
@@ -132,8 +137,8 @@ describe('ashlr_agent_bus_reply argument gates', () => {
       { blocked: 'unknown' },
       { blocked: '   ' },
     ]) {
-      const result = await callNativeTool(NAME, { requestId: 'req-1', replyId: 'rep-1', ...fields });
-      expect(result.isError, JSON.stringify(fields)).toBe(true);
+      await expect(adapter({ requestId: 'req-1', replyId: 'rep-1', ...fields }))
+        .rejects.toThrow('the evidence fields must form exactly one result');
     }
   });
 
@@ -146,12 +151,25 @@ describe('ashlr_agent_bus_reply argument gates', () => {
     expect(result.content[0]!.text).toContain('kill switch');
     expect(stored('rep-1')).toBeUndefined();
   });
+
+  it('refuses a valid MCP reply before writing to the bus store', async () => {
+    seedRequest();
+    const observedAt = Date.now();
+    const readOptions = { ...options(), now: () => observedAt };
+    const before = listBusInboxAfter(0, 100, readOptions);
+    expect(before.status).toBe('ok');
+    const result = await callNativeTool(NAME, { requestId: 'req-1', replyId: 'rep-1', body: { text: 'done' } });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain('until the caller can be authenticated as the request recipient');
+    expect(result.content[0]!.text).toContain('phm fleet bus-reply');
+    expect(listBusInboxAfter(0, 100, readOptions)).toEqual(before);
+  });
 });
 
 describe('ashlr_agent_bus_reply body form', () => {
   it('posts a kindless reply body addressed from the request recipient to its sender', async () => {
     seedRequest();
-    const result = payload(await callNativeTool(NAME, { requestId: 'req-1', replyId: 'rep-1', body: { text: 'done' } }));
+    const result = await adapter({ requestId: 'req-1', replyId: 'rep-1', body: { text: 'done' } });
     expect(result).toMatchObject({
       schema: 'agent-bus.reply.v1', requestId: 'req-1', replyId: 'rep-1',
       outcome: 'posted', correlation: 'untrusted-routing-only',

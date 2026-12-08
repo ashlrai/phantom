@@ -162,6 +162,8 @@ export interface FleetLaneSnapshot {
   sources: {
     queue: {
       state: FleetLaneSourceState; file: string; rows: number; dropped: number;
+      /** Of `dropped`, the rows the work market rejected outright (invalid_requirements) — dead work: supply for no lane, hinted or open, so their presence leaves the supply counts exact. */
+      invalid: number;
       /** READY rows the market may place anywhere: no lane hint in the row or its requirements. */
       unhinted: number;
     };
@@ -862,7 +864,7 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
   const dispatcherHealthy = currentDispatch && dispatchLanes.size > 0 && dispatchLanes.size === dispatchEntries.length &&
     [...dispatchLanes.values()].every(fields => count(record(fields)?.running) !== null);
   const sources: FleetLaneSnapshot['sources'] = {
-    queue: { state: 'missing', file: 'ready.tsv', rows: 0, dropped: 0, unhinted: 0 },
+    queue: { state: 'missing', file: 'ready.tsv', rows: 0, dropped: 0, invalid: 0, unhinted: 0 },
     queueState: { state: 'missing', file: 'queue.v1.json', jobs: 0 },
     dispatcher: { state: dispatcherHealthy ? 'healthy' : statusText === null ? 'missing' : 'degraded', file: 'status.json' },
     ledger: { state: 'missing', file: 'jobs.jsonl', events: 0, dropped: 0, mergeWindow: 'absent' },
@@ -873,8 +875,10 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
   // ── 1. ready.tsv — queue depth (+ live/merge fallback evidence) ──────────
   let queueRows: FleetLaneQueueRow[] = [];
   // Lane-open READY rows: open market supply any lane that accepts open work
-  // may claim. Null until ready.tsv parses — an unread queue cannot say
-  // whether open work waits.
+  // may claim. Null until ready.tsv parses with no unproven drops — an
+  // unread queue or a row no dialect could read cannot say whether open
+  // work waits; rows the market itself rejected are dead work that proves
+  // nothing either way and leave the count exact.
   let openQueueRows: number | null = null;
   try {
     const text = await readBounded(join(queueDir, 'ready.tsv'), MAX_QUEUE_FILE_BYTES);
@@ -885,10 +889,16 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
       });
       const parsed = parseReadyTsv(text, routerQueue, true);
       queueRows = parsed.rows;
-      openQueueRows = parsed.dropped === 0 ? parsed.unhinted : null;
+      // `invalid` rows are invalid_requirements — the market rejects them
+      // before launch, so they are supply for no lane and cannot make the
+      // parsed counts unproven. Only a drop the market verdict did not
+      // explain (dropped beyond invalid) may hide real supply, and only
+      // then do open rows and per-lane ready stay unknown.
+      openQueueRows = parsed.dropped === parsed.invalid ? parsed.unhinted : null;
       sources.queue = {
         state: parsed.dropped > 0 ? 'degraded' : 'healthy',
         file: 'ready.tsv', rows: parsed.rows.length, dropped: parsed.dropped,
+        invalid: parsed.invalid,
         unhinted: parsed.unhinted,
       };
     }

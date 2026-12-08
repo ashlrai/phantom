@@ -289,7 +289,7 @@ describe('node contributor verbs while the broker is absent', () => {
   it('leave reads the local registry like status and carries localNodes', async () => {
     const { log } = capture();
     const nodes: ContributorLocalNode[] = [
-      { nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build'], session: 7, sessionLive: true, routingLive: true, openJobs: 0 },
+      { nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build'], session: 7, sessionLive: true, routingLive: true, openJobs: 0, running: 0 },
     ];
     const localNodes = vi.fn(async () => nodes);
     expect(await cmdNodeContributor(['leave', '--json'], { localNodes })).toBe(0);
@@ -360,6 +360,30 @@ describe('node contributor verbs while the broker is absent', () => {
     expect(out).toContain('session 2 expired — the compute path');
   });
 
+  it('status text names the fenced work an openJobs of zero cannot tell from an empty queue', async () => {
+    const { log } = capture();
+    const nodes: ContributorLocalNode[] = [
+      // openJobs 0 beside a fenced complement: work waits in scope behind a
+      // cap, a gh-auth miss and this session's own decline — the clause names
+      // the fence kinds and the caps a --caps rejoin could advertise.
+      { nodeId: 'fenced-box', owners: ['mason'], lanes: ['build'], session: 5,
+        sessionLive: true, routingLive: true, openJobs: 0, running: 0,
+        fenced: { jobs: 3, caps: 1, auth: 1, declined: 1, capsNeeded: ['codex', 'gh'] } },
+      // No fenced field: the standalone registry always computes the count,
+      // so absence reads a verified empty queue and the row stays one clause.
+      { nodeId: 'empty-box', owners: ['mason'], lanes: ['build'], session: 2,
+        sessionLive: true, routingLive: true, openJobs: 0, running: 0 },
+    ];
+    expect(await cmdNodeContributor(['status'], { localNodes: async () => nodes })).toBe(0);
+    const out = log.mock.calls.map(([line]) => line).join('\n');
+    expect(out).toContain('fenced-box');
+    expect(out).toContain('3 fenced (caps, auth, declined) needs codex,gh');
+    expect(out).toContain('empty-box');
+    // empty-box earns no fenced clause — its live session runs straight into
+    // the sentence's own tail, the same all-clear the absent field reads.
+    expect(out).toContain('session 2 live — the compute path');
+  });
+
   it('status text says plainly when the machine holds no local-registry nodes', async () => {
     const { log } = capture();
     expect(await cmdNodeContributor(['status'], { localNodes: async () => [] })).toBe(0);
@@ -392,7 +416,7 @@ describe('node contributor verbs while the broker is absent', () => {
       // caps carried only the version stamp: the same verdict join's reply
       // gives for a node no capability job can route to.
       { nodeId: 'bare-box', owners: ['mason'], lanes: [], session: 2,
-        sessionLive: true, routingLive: true, openJobs: 0 },
+        sessionLive: true, routingLive: true, openJobs: 0, running: 0 },
     ];
     expect(await cmdNodeContributor(['status'], { localNodes: async () => nodes })).toBe(0);
     const out = log.mock.calls.map(([line]) => line).join('\n');
@@ -414,8 +438,8 @@ describe('node contributor verbs while the broker is absent', () => {
   it('leave text names the local-registry nodes it does not touch and how to retire them', async () => {
     const { log } = capture();
     const nodes: ContributorLocalNode[] = [
-      { nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build'], session: 7, sessionLive: true, routingLive: true, openJobs: 0 },
-      { nodeId: 'old-box', owners: [], lanes: [], session: 3, sessionLive: false, routingLive: false, openJobs: 0 },
+      { nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build'], session: 7, sessionLive: true, routingLive: true, openJobs: 0, running: 0 },
+      { nodeId: 'old-box', owners: [], lanes: [], session: 3, sessionLive: false, routingLive: false, openJobs: 0, running: 0 },
     ];
     expect(await cmdNodeContributor(['leave'], { localNodes: async () => nodes })).toBe(0);
     const out = log.mock.calls.map(([line]) => line).join('\n');
@@ -434,7 +458,7 @@ describe('node contributor verbs while the broker is absent', () => {
   it('leave text gives the exact retire command when the machine holds one local node', async () => {
     const { log } = capture();
     const nodes: ContributorLocalNode[] = [
-      { nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build'], session: 7, sessionLive: true, routingLive: true, openJobs: 0 },
+      { nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build'], session: 7, sessionLive: true, routingLive: true, openJobs: 0, running: 0 },
     ];
     expect(await cmdNodeContributor(['leave'], { localNodes: async () => nodes })).toBe(0);
     const out = log.mock.calls.map(([line]) => line).join('\n');
