@@ -333,11 +333,12 @@ async function probeReadText(path: string, maxBytes: number): Promise<string | n
   }
 }
 
-/** rd() semantics: text mode, strict decode, \r\n and \r collapse to \n,
+/** rd() semantics: text mode, strict decode, UTF-8 BOM retained (matching
+ * Python's open(..., encoding='utf-8')), \r\n and \r collapse to \n,
  * whole file, '' on any failure — the same probe launch-hold applies. */
 async function probeReadPrompt(path: string): Promise<string> {
   try {
-    const decoder = new TextDecoder('utf-8', { fatal: true });
+    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
     return decoder.decode(await readFile(path)).replace(/\r\n?/g, '\n');
   } catch {
     return '';

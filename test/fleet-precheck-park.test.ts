@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   PRECHECK_PARKED, parkKey, readReadyParks, specDumpJson,
@@ -316,5 +319,31 @@ describe('precheck_parked through currentUnfed', () => {
     // there — the park holds only the lane its key was minted under.
     expect(devin.feedable).toBe(1);
     expect(claude.feedable).toBe(0);
+  });
+
+  it('retains a leading UTF-8 BOM when hashing prompt files on disk to match dispatchd rd()', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'phantom-precheck-bom-'));
+    try {
+      await mkdir(join(dir, 'queue'), { recursive: true });
+      const promptPath = join(dir, 'RQ-BOM-1.md');
+      const body = 'RQ-BOM-1 (P1): prompt with leading UTF-8 BOM\n';
+      await writeFile(promptPath, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(body, 'utf8')]));
+      const readyLine = `RQ-BOM-1\tphantom\tclaude\twork\t${promptPath}\n`;
+      const normLine = `RQ-BOM-1\tphantom\tclaude\twork\t${promptPath}\t{"preferred_lane":"claude","needs":[],"repo":"phantom"}`;
+      // Python's open(..., encoding='utf-8').read() retains '\uFEFF' in the hashed text.
+      const bomKey = parkKey(normLine, `\uFEFF${body}`);
+      const noBomKey = parkKey(normLine, body);
+      expect(bomKey).not.toBe(noBomKey);
+
+      await writeFile(join(dir, 'queue', 'precheck-parked.json'), stateWith({ 'RQ-BOM-1': parkEntry(bomKey) }));
+      const parks = await readReadyParks(dir, readyLine, null, { now: NOW_MS });
+      expect(parks?.get('RQ-BOM-1')).toBe('claude');
+      // A park keyed without the BOM must not match a BOM-prefixed prompt file.
+      await writeFile(join(dir, 'queue', 'precheck-parked.json'), stateWith({ 'RQ-BOM-1': parkEntry(noBomKey) }));
+      const mismatched = await readReadyParks(dir, readyLine, null, { now: NOW_MS });
+      expect(mismatched?.has('RQ-BOM-1')).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
