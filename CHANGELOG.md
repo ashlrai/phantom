@@ -16,6 +16,30 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ---
 
+## [3.30.120](https://github.com/ashlrai/phantom/compare/v3.30.119...v3.30.120) (2026-12-08)
+
+
+### Changes
+
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796696281-N17:** ([#12691](https://github.com/ashlrai/phantom/issues/12691)) ([4b85afd](https://github.com/ashlrai/phantom/commit/4b85afd92b4379557ef384f27abe510196195909))
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796699228-N17:** ([#12696](https://github.com/ashlrai/phantom/issues/12696)) ([12a7997](https://github.com/ashlrai/phantom/commit/12a7997f188cefc464d7a18607c03e5f7d889295))
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796700840-N17:** ([#12699](https://github.com/ashlrai/phantom/issues/12699)) ([785f022](https://github.com/ashlrai/phantom/commit/785f022ff6d5432479636022e73b36ede7c69f38))
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796702217-N17:** ([#12704](https://github.com/ashlrai/phantom/issues/12704)) ([7632c33](https://github.com/ashlrai/phantom/commit/7632c336f003c133b1fdac64e08ad803d6dcd148))
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796704457-N17:** ([#12706](https://github.com/ashlrai/phantom/issues/12706)) ([323e382](https://github.com/ashlrai/phantom/commit/323e38287d937d3c0e5fc694ba3d4724f747a9e1))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796694617-N17:** ([#12686](https://github.com/ashlrai/phantom/issues/12686)) ([d1ca8df](https://github.com/ashlrai/phantom/commit/d1ca8df6edc66a1c11303d7364e58bc2759742f3))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796696519-N17:** ([#12693](https://github.com/ashlrai/phantom/issues/12693)) ([9c90a8d](https://github.com/ashlrai/phantom/commit/9c90a8d33ff38572cf2e991d993a9d3159866945))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796699162-N17:** ([#12695](https://github.com/ashlrai/phantom/issues/12695)) ([282219b](https://github.com/ashlrai/phantom/commit/282219b35dbf9d11c2e832d4a53ba73ab84b8db3))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796694947-N17:** ([#12682](https://github.com/ashlrai/phantom/issues/12682)) ([94be02c](https://github.com/ashlrai/phantom/commit/94be02c337a89f0ce300132691d9d825d0184430))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796695833-N17:** ([#12685](https://github.com/ashlrai/phantom/issues/12685)) ([7a53a99](https://github.com/ashlrai/phantom/commit/7a53a99baa16306cdb07ad2993b78e8225bede34))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796696334-N17:** ([#12688](https://github.com/ashlrai/phantom/issues/12688)) ([2159b1b](https://github.com/ashlrai/phantom/commit/2159b1bb16312dfb7163a6e44add932e7659d0de))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796697945-N17:** ([#12692](https://github.com/ashlrai/phantom/issues/12692)) ([389bc1d](https://github.com/ashlrai/phantom/commit/389bc1d5cca45eaeb4295a0c5a89aa206d9cec68))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796699901-N17:** ([#12697](https://github.com/ashlrai/phantom/issues/12697)) ([9d87e98](https://github.com/ashlrai/phantom/commit/9d87e981e4e881c29a8426131f9801fdf442d233))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796701230-N17:** ([#12698](https://github.com/ashlrai/phantom/issues/12698)) ([64b1089](https://github.com/ashlrai/phantom/commit/64b10890ce2ef154c049a3b859c655b9dc8767b5))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796702516-N17:** ([#12703](https://github.com/ashlrai/phantom/issues/12703)) ([bcc8e81](https://github.com/ashlrai/phantom/commit/bcc8e81233f5a2b7cc13f6bcd9fffca366fd9531))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796704948-N17:** ([#12705](https://github.com/ashlrai/phantom/issues/12705)) ([0656339](https://github.com/ashlrai/phantom/commit/0656339461072d397de4e8ce764089d8a6837a01))
+* **RQ-DOT-PHX-DESKTOP-SERDE-AUDIT-1208:** Bump desktop serde_json to 1.0.157 ([#12683](https://github.com/ashlrai/phantom/issues/12683)) ([56c7f4c](https://github.com/ashlrai/phantom/commit/56c7f4ca62fb2c23364e14caddcb2e835a217ebf))
+* **RQ-DOT-PHX-DOCS-BRAND-EXACT-1208:** Repair telemetry docs, index duplicates, and README link ass ([#12689](https://github.com/ashlrai/phantom/issues/12689)) ([54c19d4](https://github.com/ashlrai/phantom/commit/54c19d4ec37d53a1fdda7547d9610d2613bdf734))
+
 ## [Unreleased]
 
 ### Since v3.30.40
