@@ -226,6 +226,16 @@ export interface UnfedMarketInputs {
    * never a guessed wait. Absent or null keeps the gate unmodelled and
    * rows count exactly like before. */
   recoveryWaits?: ReadonlySet<string> | null;
+  /** dispatchd's DONE-NOOP candidate verdicts — the job id -> reason code
+   * (`already_merged`, `target_pr_merged`, `target_pr_closed`,
+   * `source_prs_terminal`) the launch fill records when a ready row's work
+   * already landed: a merged_jobs receipt or a terminal_target source/target
+   * PR (readReadyTerminalNoops). dispatchd removes these rows before the
+   * market ranks them — ahead of the repo-priority pause and every later
+   * per-row gate — so a live verdict makes derivedRowCodes emit the reason
+   * alone on every lane. Absent or null keeps the gate unmodelled and rows
+   * count exactly like before. */
+  terminalNoops?: ReadonlyMap<string, string> | null;
   /** Evaluation instant (epoch ms); adaptive signals older than 300 s are ignored, status.json's last_tick freshness is judged against it, and the weekly-quota pacing gate measures each lane's reset_at window from it. */
   nowMs?: number;
   /** status.json admission.local_mid — codex-local mid-tier jobs holding slots at the tick; absent or null stays unknown. */
@@ -343,6 +353,16 @@ export interface ReadyMarketRow extends ReadyMarketFields {
    * the caller supplied no evidence or no modelled leg holds the parent —
    * unmodelled and clean read the same. */
   parentActive?: boolean | null;
+  /** dispatchd's DONE-NOOP candidate verdict for this job — the reason code
+   * the launch fill records when the row's work already landed
+   * (`already_merged`, `target_pr_merged`, `target_pr_closed` or
+   * `source_prs_terminal`; readReadyTerminalNoops). dispatchd removes these
+   * rows before the market ranks them — ahead of the repo-priority pause and
+   * every later per-row gate — so a live verdict makes derivedRowCodes emit
+   * the reason alone on every lane. Null/absent when the caller supplied no
+   * evidence or the job is not terminal — unmodelled and clean read the
+   * same. */
+  terminalCode?: string | null;
 }
 
 const parseJson = (text: string | null | undefined): unknown => {
@@ -552,6 +572,7 @@ export function readyMarketLine(
   duplicateRequests?: ReadonlyMap<string, string> | null,
   repoPauses?: ReadonlySet<string> | null,
   recoveryWaits?: ReadonlySet<string> | null,
+  terminalNoops?: ReadonlyMap<string, string> | null,
 ): ReadyMarketRow | 'invalid' | null {
   if (!line.trim() || line.startsWith('#')) return null;
   const cols = line.split('\t');
@@ -610,6 +631,7 @@ export function readyMarketLine(
     duplicateOwner: duplicateRequests?.get(job) ?? null,
     repoPaused: repoPauses?.has(job) === true ? true : null,
     parentActive: recoveryWaits?.has(job) === true ? true : null,
+    terminalCode: terminalNoops?.get(job) ?? null,
   };
 }
 
@@ -643,6 +665,9 @@ export function readyMarketLine(
  * same way (readReadyRecoveryWaits) — the job ids of undone recovery
  * children whose parent is provably still active; absent keeps that gate
  * unmodelled.
+ * `terminalNoops` carries dispatchd's DONE-NOOP candidate verdicts the
+ * same way (readReadyTerminalNoops) — the job id -> reason code for rows
+ * whose work already landed; absent keeps that gate unmodelled.
  */
 export function parseReadyMarketRows(
   readyTsv: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
@@ -655,11 +680,12 @@ export function parseReadyMarketRows(
   duplicateRequests?: ReadonlyMap<string, string> | null,
   repoPauses?: ReadonlySet<string> | null,
   recoveryWaits?: ReadonlySet<string> | null,
+  terminalNoops?: ReadonlyMap<string, string> | null,
 ): { rows: ReadyMarketRow[]; invalid: number } {
   const rows: ReadyMarketRow[] = [];
   let invalid = 0;
   for (const line of readyTsv.split('\n')) {
-    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits);
+    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops);
     if (row === 'invalid') invalid++;
     else if (row !== null) rows.push(row);
   }
@@ -1163,6 +1189,17 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
     }
   }
   if (unavailable !== null) reasons.push(unavailable);
+  // dispatchd's DONE-NOOP candidate gate runs before the market ranks the
+  // ready rows — ahead of the repo-priority pause and every later per-row
+  // gate: a row whose work already landed (a merged_jobs receipt or a
+  // terminal_target source/target PR) is removed from the candidate set
+  // before choose() ever sees it, so it reports the recorded reason alone
+  // on every lane and never counts as feedable or launchable supply. Like
+  // the other pre-market verdicts it keeps genuine market rejections
+  // beside it and supersedes deferred_after_selection.
+  if (row.terminalCode != null) {
+    return reasons.length ? [...reasons, row.terminalCode] : [row.terminalCode];
+  }
   // dispatchd's repo-priority pause is the FIRST per-row gate in the launch
   // fill's claim loop — before the claude-recovery drop, ACTIVE_LAUNCHES,
   // retired(), the recut/duplicate/RESULT/lease checks, the empty gate and

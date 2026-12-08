@@ -42,6 +42,7 @@ import { activeLaunchJobs } from './active-attempts.js';
 import { readReadyDuplicateRequests } from './duplicate-request.js';
 import { readReadyRepoPauses } from './ready-repo-pause.js';
 import { readReadyRecoveryWaits } from './ready-recovery-wait.js';
+import { readReadyTerminalNoops } from './ready-terminal.js';
 import { readyHints } from './unfed-capacity.js';
 import { readFleetQueue, readSource, type FleetQueueV1, type Source } from './runs-parked-queue.js';
 import { clampLocalTarget, LOCAL_LANE } from './local-capacity.js';
@@ -320,6 +321,16 @@ export async function readFleetAutopilotState(
     ? await readReadyRecoveryWaits(runsDir, readyMarket.text, routerQueueMd.text || null,
         runEntries, activeAttempts)
     : null;
+  // dispatchd's DONE-NOOP candidate gate — a ready row whose work already
+  // landed (a merged_jobs receipt or a terminal_target source/target PR
+  // fresh in admission_history's pr_states fold) is removed from the
+  // candidate set before the market ranks it, so it is not feedable
+  // capacity. Same jobs tail plus each surviving row's prompt cell;
+  // undefined without a verifiably readable ledger pair, like the other
+  // ledger gates.
+  const terminalNoops = readyMarket.state === 'healthy' && jobsMarket.state === 'healthy'
+    ? await readReadyTerminalNoops(readyMarket.text, routerQueueMd.text || null, jobsMarket.text, generatedAt.getTime())
+    : null;
   // The replay runs only on a verified-complete ready.tsv read: a degraded or
   // missing read would parse as zero supply and could silence real starvation.
   const market: FleetAutopilotMarket | null = readyMarket.state === 'healthy'
@@ -343,10 +354,11 @@ export async function readFleetAutopilotState(
           duplicateRequests: duplicateRequests ?? null,
           repoPauses: repoPauses ?? null,
           recoveryWaits: recoveryWaits ?? null,
+          terminalNoops: terminalNoops ?? null,
           nowMs: generatedAt.getTime(),
           ...(status.localGates ?? {}),
         },
-        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null, worktrees ?? null, activeAttempts, duplicateRequests ?? null, repoPauses ?? null, recoveryWaits ?? null).rows,
+        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null, worktrees ?? null, activeAttempts, duplicateRequests ?? null, repoPauses ?? null, recoveryWaits ?? null, terminalNoops ?? null).rows,
         ...(status.healthy !== undefined && status.healthy.size > 0 ? { healthy: status.healthy } : {}),
       }
     : null;

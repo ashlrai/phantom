@@ -7,6 +7,7 @@ import { activeLaunchJobs } from '../core/fleet/active-attempts.js';
 import { readReadyDuplicateRequests } from '../core/fleet/duplicate-request.js';
 import { readReadyRepoPauses } from '../core/fleet/ready-repo-pause.js';
 import { readReadyRecoveryWaits } from '../core/fleet/ready-recovery-wait.js';
+import { readReadyTerminalNoops } from '../core/fleet/ready-terminal.js';
 import { readTail } from '../core/metrics/loop-collect.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
 import { readReadyAdmission } from '../core/fleet/ready-admission.js';
@@ -168,12 +169,20 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
     : null;
   const recoveryWaits = await readReadyRecoveryWaits(runsDir, ready || null, routerQueue || null,
     runEntries, activeAttempts);
+  // dispatchd's DONE-NOOP candidate gate — a ready row whose work already
+  // landed (a merged_jobs receipt or a terminal_target source/target PR
+  // fresh in admission_history's pr_states fold) is removed from the
+  // candidate set before the market ranks it, so it is not launchable
+  // supply. Same jobs tail plus each surviving row's prompt cell; undefined
+  // without a readable ledger.
+  const terminalNoops = await readReadyTerminalNoops(ready || null, routerQueue || null,
+    jobsRead?.text ?? null, Date.now());
   let plan: LaunchablePlan;
   try {
     plan = await planLaunchable(
       {
         statusJson: statusText, readyTsv: ready, routerQueue, skippedEmpty: skipped,
-        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits },
+        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops },
       },
       { fillerHold: hold, promptExists: path => exists(path, true), now: Date.now() },
     );
