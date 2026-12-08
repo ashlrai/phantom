@@ -9,8 +9,10 @@ import { readSlackStatusReceipt } from '../src/core/comms/slack-status-receipt.j
 const ID = 'fake-request';
 const START = Date.parse('2026-11-22T12:00:00Z');
 let root: string, now: number;
-const envelope = (id: string, ttl: number, body: Record<string, unknown>): BusEnvelope =>
-  ({ id, from: 'fake-peer', to: 'fake-lane', priority: 'P1', ttl, body });
+const envelope = (id: string, ttl: number, body: Record<string, unknown>): BusEnvelope => ({
+  id, ...(body.inReplyTo ? { from: 'fake-lane', to: 'fake-peer' } : { from: 'fake-peer', to: 'fake-lane' }),
+  priority: 'P1', ttl, body,
+});
 const post = (id: string, ttl: number, body: Record<string, unknown>) =>
   expect(appendBusInbox(envelope(id, ttl, body), { root, now: () => now }).status).toBe('posted');
 const read = () => readSlackStatusReceipt(ID, { root, now });
