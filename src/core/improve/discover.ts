@@ -4581,6 +4581,7 @@ import { autofillBacklogItems } from './autofill-backlog.js';
 import { queueSteerBacklogItems } from './queue-steer-backlog.js';
 import { restockRunBacklogItems } from './restock-run-backlog.js';
 import { researchIntakeBacklogItems } from './research-intake-backlog.js';
+import { testSupplyBacklogItems } from './test-supply-backlog.js';
 import { goalDriftBacklogItems } from './goal-drift-backlog.js';
 
 export interface DiscoverDeps {
@@ -10095,6 +10096,18 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the corpus describes this
   // install's phantom checkout.
   await feed('researchIntakeBacklogItems', () => researchIntakeBacklogItems({ repo }));
+
+  // Regression-test supply starvation: the DRIVER-3 test-supply seam
+  // (restockTestQueue/generateTestSupply) has no production caller and
+  // no candidate producer — candidates are caller-supplied {repo, file,
+  // title} triples no journal records — so the designed supply of
+  // missing-case regression tests can sit unwired forever. The feed
+  // censuses RQ-TESTSUPPLY- ids in the retained router-queue.md
+  // window: zero means the seam never queued work. Degraded queues
+  // yield no items, truncated tails are stated as lower bounds, and
+  // only the fleet's own repository inherits the item since the runs
+  // dir describes this install's phantom checkout.
+  await feed('testSupplyBacklogItems', () => testSupplyBacklogItems({ repo }));
 
   // Conductor-goal drift: the fleet's own declared objectives bound to
   // measured numbers (bindGoalMetrics, the same binding the Verse goals

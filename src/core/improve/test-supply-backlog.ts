@@ -1,0 +1,152 @@
+/**
+ * Test-supply starvation → self-improvement backlog items.
+ *
+ * WHY THIS FEED. Phantom's regression-test supply is a DRIVER-3 seam:
+ * src/core/driver/test-supply.ts generateTestSupply mints
+ * RQ-TESTSUPPLY-<digest> P1 queue lines — batches of 4-8 missing test
+ * cases for one .test.* file ("Add tests to <file> for: <titles>") —
+ * and src/core/driver/restock.ts restockTestQueue wraps it, returning
+ * the appended queue for the caller to persist under the queue lock.
+ * Neither symbol has a production caller: no production module reaches
+ * them (test/test-supply.test.ts is the only consumer), and no candidate
+ * producer exists — the seam's candidates are caller-supplied
+ * {repo, file, title} triples, and no journal records missing-case
+ * evidence (review-signals.jsonl journals finding counts only, never
+ * bodies or paths; the CI flake journals name tests that already
+ * exist). Until now nothing read the gap, so a
+ * designed work supply — regression tests minted from real evidence —
+ * could starve forever without a signal. testSupplyBacklogItems carries
+ * the reading into discoverBacklog, so `phm improve discover` and the
+ * scheduler's autoDiscover queue it like every sibling evidence feed.
+ *
+ * Honesty rules, same as every other backlog source:
+ *  - Read-only. The runs dir's queue/router-queue.md is read through a
+ *    bounded tail; nothing is written, no queue lock is taken and no
+ *    network is touched.
+ *  - Degraded evidence yields no items. An unreadable
+ *    router-queue.md is unknown — never a guessed starvation tally.
+ *  - The recorded window is stated. router-queue.md is read through
+ *    readLedgerTail's bounded window; when it truncates, the item says
+ *    the census covers the retained window only — a lower bound, not a
+ *    full history.
+ *  - Dedup is downstream. The item id is fixed, so a refresh re-derives
+ *    the same id and appendUserBacklogItems adds only what is new;
+ *    shifting counts do not spawn twin items, and a restored supply
+ *    simply stops re-adding.
+ *  - Emitted only for the fleet's own repository. The runs dir's queue
+ *    describes this install's phantom checkout — self-improvement
+ *    pointed at another repository never inherits evidence it cannot
+ *    attribute (the same fleetRepoName rule the sibling feeds apply).
+ */
+import { createHash } from 'node:crypto';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import type { CloudBacklogItem } from '../cloud/types.js';
+import { readLedgerTail } from '../router/outcomes.js';
+
+/** router-queue.md retained window — the RQ-TESTSUPPLY census shares it. */
+export const TEST_SUPPLY_QUEUE_TAIL_BYTES = 8 * 1024 * 1024;
+/** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
+const MAX_TITLE_CHARS = 200;
+/** The fleet's own repository label: the queue corpus is this repo's supply. */
+const FLEET_REPO_NAME = 'phantom';
+
+const TESTSUPPLY_JOB_ID = /\bRQ-TESTSUPPLY-[A-Z0-9][A-Z0-9-]*/g;
+
+export interface TestSupplyItemsOptions {
+  /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
+  repo: string;
+  /** Runs dir holding queue/router-queue.md; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
+  runsDir?: string;
+  /** Home for the default runs dir (default: os.homedir()). */
+  homeDir?: string;
+  /** Queue markdown path override (default: <runsDir>/queue/router-queue.md). */
+  queuePath?: string;
+}
+
+/** The repository name both vocabularies record: the last path segment, lowercased. */
+function fleetRepoName(repo: string): string {
+  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
+}
+
+interface SupplyEvidence {
+  /** Distinct RQ-TESTSUPPLY- ids inside the retained queue window. */
+  testSupplyIds: number;
+  /** The bounded tail truncated — the census then covers the retained window only. */
+  truncated: boolean;
+}
+
+/**
+ * Gather the supply evidence. Returns null when the queue corpus is
+ * unreadable — the feed then emits nothing rather than guessing.
+ */
+async function gatherSupplyEvidence(queuePath: string): Promise<SupplyEvidence | null> {
+  const queue = await readLedgerTail(queuePath, TEST_SUPPLY_QUEUE_TAIL_BYTES);
+  if (queue.state !== 'read') return null;
+  return {
+    testSupplyIds: new Set(queue.text.match(TESTSUPPLY_JOB_ID) ?? []).size,
+    truncated: queue.truncated,
+  };
+}
+
+const EVIDENCE = 'The evidence is the runs dir\'s queue/router-queue.md (~/.ashlr-runs or $ASHLR_RUNS_DIR) read through a bounded tail, read together with the seam\'s own source: src/core/driver/test-supply.ts generateTestSupply is a pure planner and src/core/driver/restock.ts restockTestQueue is its only wrapper — no production module reaches either symbol (test/test-supply.test.ts is the only consumer), so no production caller and no scheduled consumer exist. A minted RQ-TESTSUPPLY- id persists on its queue row (READY, then CLAIMED/DONE/DROPPED) inside the retained window, so the census is the starvation reading.';
+
+const NO_CHANGE = 'If the supply has since been wired — a production caller now invokes restockTestQueue under the queue lock, RQ-TESTSUPPLY- lines appear in router-queue.md, or a candidate producer and cadence are recorded — this checkout is not the fleet install the runs dir describes, or queueing regression-test work needs an owner decision this session cannot make — report no-change and name the evidence.';
+
+function boundNote(truncated: boolean): string {
+  return truncated
+    ? ' The queue ledger was read through a bounded tail, so this census covers only the retained window — a lower bound, not the full history.'
+    : '';
+}
+
+function dormantPrompt(evidence: SupplyEvidence): string {
+  return [
+    'Phantom\'s regression-test supply is dormant: src/core/driver/test-supply.ts generateTestSupply mints RQ-TESTSUPPLY-<digest> P1 lines — batches of 4-8 missing test cases for one .test.* file ("Add tests to <file> for: <titles>", pool=codex-personal, tier=work, src=leader) — and src/core/driver/restock.ts restockTestQueue wraps it for the caller to persist under the queue lock, but neither has a production caller, and the retained queue/router-queue.md window holds no RQ-TESTSUPPLY- job id — the designed supply has never queued work.',
+    '',
+    'generateTestSupply(input) takes caller-supplied candidates ({repo, file, title} triples naming cases that should exist), the repository\'s existing cases, files targeted by other active jobs, and a fresh full-queue snapshot; it dedups against existing cases and the queue, groups at most one batch per file, skips files any READY/CLAIMED/RUNNING row already targets, requires at least 4 remaining cases per file, and returns - READY lines of at most 8 cases each. restockTestQueue returns { queue, added } — the caller holds the queue lock and persists once, the same caller-owned contract restockQueue documents for the research seam. Two gaps keep the supply dark: no scheduled or CLI consumer calls restockTestQueue, and no candidate producer exists — no journal records missing-case {file, title} evidence (review-signals.jsonl journals finding counts only, never bodies or paths; the CI flake journals name tests that already exist and flake).',
+    '',
+    EVIDENCE,
+    '',
+    'The seam is pure and caller-owned by design: wiring it needs two honest halves — a candidate producer that derives {repo, file, title} triples from evidence the fleet actually records (a declared corpus in the TOPICS.md style, bounded scan output a reviewer approves, or per-file judgment an agent writes against a named evidence file — never invented titles), and a consumer that calls restockTestQueue under the queue lock and persists once (the research-digest lock precedent, or the queue driver\'s restock tick where one exists). Minted rows are P1 dispatch work, so if unattended supply queueing needs an owner decision, surface that decision rather than silently spending; recording why the supply stays dormant is also a valid resolution — name it where the next audit reads it so this item stops re-asserting.',
+    '',
+    NO_CHANGE,
+    '',
+    boundNote(evidence.truncated),
+  ].join('\n');
+}
+
+function supplyItem(title: string, prompt: string, repo: string): CloudBacklogItem {
+  const id = `test-supply-${createHash('sha256').update('test-supply-dormant').digest('hex').slice(0, 16)}`;
+  return {
+    id,
+    title: title.slice(0, MAX_TITLE_CHARS),
+    prompt,
+    area: 'test-supply',
+    priority: 3,
+    ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+  };
+}
+
+/**
+ * Backlog items for the dormant regression-test supply seam. Total: any
+ * read failure yields no items rather than throwing into discovery.
+ */
+export async function testSupplyBacklogItems(opts: TestSupplyItemsOptions): Promise<CloudBacklogItem[]> {
+  try {
+    const repo = opts.repo.trim();
+    if (repo === '' || fleetRepoName(repo) !== FLEET_REPO_NAME) return [];
+    const home = opts.homeDir ?? homedir();
+    const runsDir = opts.runsDir ?? (() => {
+      const env = process.env['ASHLR_RUNS_DIR'];
+      return env !== undefined && env.startsWith('/') ? env : join(home, '.ashlr-runs');
+    })();
+    const queuePath = opts.queuePath ?? join(runsDir, 'queue', 'router-queue.md');
+    const evidence = await gatherSupplyEvidence(queuePath);
+    if (evidence === null || evidence.testSupplyIds > 0) return [];
+    return [supplyItem('Regression-test supply seam has never queued a job', dormantPrompt(evidence), repo)];
+  } catch {
+    return [];
+  }
+}
