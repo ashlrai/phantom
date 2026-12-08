@@ -2272,6 +2272,37 @@ describe('text output names outcomes in plain words', () => {
         next: `phm node pull --node box --session ${session}` });
     } finally { vi.restoreAllMocks(); }
   });
+  it('a declined release names the pull for the next job; a plain release does not', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
+      for (const id of ['j1', 'j2', 'j3', 'j4']) executeNodeFleet('enqueue', ['--job', id, '--owner', 'acme'], nodes());
+      const claim = () => executeNodeFleet('pull', ['--node', 'box', '--session', session], nodes())['claim'] as
+        { jobId: string; token: number; leaderToken: number };
+      const lease = (c: { jobId: string; token: number; leaderToken: number }) =>
+        ['--job', c.jobId, '--node', 'box', '--session', session,
+          '--token', String(c.token), '--leader-token', String(c.leaderToken)];
+      // A declined release fences this session from the job, so the pull it
+      // names can only return different work — the same guarantee complete's
+      // next relies on. The --json reply carries it like complete's does.
+      const declinedJson = claim();
+      expect(await cmdNodeFleet('release', [...lease(declinedJson), '--decline', '--json'], deps)).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ command: 'release', jobId: declinedJson.jobId,
+        released: true, declined: true, next: `phm node pull --node box --session ${session}` });
+      // The text line names the same pull.
+      const declinedText = claim();
+      expect(await cmdNodeFleet('release', [...lease(declinedText), '--decline'], deps)).toBe(0);
+      expect(last(lines)).toBe(`Released ${declinedText.jobId}; it is pending again and this session will not be offered it. Run: phm node pull --node box --session ${session} for the next job.`);
+      // A plain release leaves its job routable to this session — a pull could
+      // hand the same job straight back — so it names no next, json or text.
+      const plainJson = claim();
+      expect(await cmdNodeFleet('release', [...lease(plainJson), '--json'], deps)).toBe(0);
+      expect(JSON.parse(lines.at(-1)!).next).toBeUndefined();
+      const plainText = claim();
+      expect(await cmdNodeFleet('release', lease(plainText), deps)).toBe(0);
+      expect(last(lines)).toBe(`Released ${plainText.jobId}; it is pending again.`);
+    } finally { vi.restoreAllMocks(); }
+  });
   it('withdraw --json names the live claim holder and lease expiry on held', async () => {
     const { deps, nodes, lines } = harness();
     try {
@@ -2783,9 +2814,11 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).toContain('job j1 pending');
       const second = pullLease();
       expect(second[1]).toBe('j1');
-      // --decline keeps the job pending but bars this session from it again.
+      // --decline keeps the job pending but bars this session from it again,
+      // and names the pull for the next job — the declined job is fenced from
+      // this session, so that pull can only return different work.
       expect(await cmdNodeFleet('release', [...second, '--decline'], deps)).toBe(0);
-      expect(last(lines)).toBe('Released j1; it is pending again and this session will not be offered it.');
+      expect(last(lines)).toBe(`Released j1; it is pending again and this session will not be offered it. Run: phm node pull --node box --session ${session} for the next job.`);
       expect(await cmdNodeFleet('plan', ['--owner', 'acme', '--json'], deps)).toBe(0);
       const routes = (JSON.parse(last(lines)) as { routes: { jobId: string; nodeId: string | null; fix?: string }[] }).routes;
       expect(routes.find(r => r.jobId === 'j1')).toMatchObject({ nodeId: null });
