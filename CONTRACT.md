@@ -133,14 +133,25 @@ market's hint resolves to — requirements `preferred_lane`, else the lane
 column — while an explicit `null` or empty lane cell is lane-open shared
 supply reported once as `openRows`, and a row the market would reject is
 dead work, never counted; rows in other ready.tsv dialects keep the
-tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?)`
+tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?, admission?)`
 (`src/core/fleet/unfed-market.ts`) is the shared per-line verdict behind
 `parseReadyMarketRows`: `null` when the line is not a dispatcher market row,
 `'invalid'` when the market would reject it, else the resolved row whose
 `hint` is `null` for lane-open supply. `promptTexts` optionally maps job ids
 to their prompt bodies so an envelope-less row's `sizeHint` resolves through
 dispatchd's `_size_hint` prompt-file leg (`promptSizeHint`); a job absent
-from the map keeps an unmodelled null size hint. `findStarvedLanes` returns
+from the map keeps an unmodelled null size hint. `admission` optionally
+carries dispatchd's candidate-gate verdicts (`ReadyAdmission`, keyed by
+`readyAdmissionKey(repo, prompt)`) — the repo clone under
+~/Projects/ashlrai, the prompt cell's realpath under the literal
+queue/prompts/ prefix and the prompt file itself that the dispatcher probes
+before requirements() — so a rejected pair is `'invalid'` here exactly
+like dispatchd's `bad` count; absent keeps the gate unmodelled.
+`readReadyAdmission(root, ready, routerQueue?, options?)`
+(`src/core/fleet/ready-admission.ts`) computes those verdicts from the live
+filesystem and returns `undefined` off the dispatchd host (no
+~/Projects/ashlrai checkout root) or without ready text, which every
+consumer reads as unmodelled. `findStarvedLanes` returns
 `{ lanes, openRows, openFiller, openReal }`, and its lanes plus the
 `fleet.lane-starve.v1` CLI report expose `ready`, `filler`, and `real` as
 nullable counts and `open_rows` split into `open_filler`/`open_real` (report:
@@ -149,7 +160,8 @@ counts filler and real work separately, never a guessed zero. An empty
 snapshot yields numeric zeroes.
 The optional `market` argument carries the dispatcher's market inputs
 (`slots`, `models`, `budget`, `adaptive`, `hold`, `routerQueue`,
-`batchSessions`, `claudeRecoveries`, `resourceLive`, `promptTexts`, `nowMs` —
+`batchSessions`, `claudeRecoveries`, `resourceLive`, `promptTexts`,
+`admission`, `nowMs` —
 the same `UnfedMarketInputs` shape `phm fleet unfed` reads); `nowMs` defaults
 to `now` so adaptive.json freshness is judged against the same instant. The
 three gate inputs replay dispatchd's post-`lane_view` per-destination
@@ -2640,7 +2652,10 @@ count or timestamp fields — are skipped rather than guessed. The optional
 `market` carries the
 dispatcher's own input files (slots.json, models.json, budget-overrides.json,
 adaptive.json, HOLD, router-queue.md, the envelope-less rows' prompt bodies
-under queue/prompts/ with the runs-root <job>.prompt fallback, plus the
+under queue/prompts/ with the runs-root <job>.prompt fallback, the
+candidate-gate verdicts `readReadyAdmission` probes — the repo clone under
+~/Projects/ashlrai, the prompt realpath under the literal queue/prompts/
+prefix and the prompt file — plus the
 per-job gate files
 bin/batch-sessions.json, queue/claude-recoveries.json and
 state/resource-live.json); when slots.json parses, a derived
@@ -2651,7 +2666,12 @@ Ready rows are validated exactly like `work_market.requirements` — a malformed
 job id, tier or requirements spec (including a spec-less row whose
 router-queue.md `(attrs)` envelope fails `from_envelope`) is rejected before
 the market sees it, so it is counted in the report's `invalidRows` and left
-out of the normal `waiting`/unfed calculation. Ready-file counts and derived
+out of the normal `waiting`/unfed calculation. dispatchd's candidate gate
+rejections — a missing repo clone, a prompt cell whose realpath escapes
+queue/prompts/ or a prompt file that is not there — join the same count
+when the read supplies admission verdicts, matching the dispatcher's `bad`
+tally; off the dispatchd host (no ~/Projects/ashlrai checkout root) the
+gate stays unmodelled and those rows keep counting as waiting. Ready-file counts and derived
 blockers use the first valid row per job ID. For a derived admission-stopped
 tick, the first row per job with a valid ID and tier supplies the raw lane
 hint without validating requirements. Published tick counts retain the
@@ -8147,7 +8167,8 @@ no additional hold evidence. The `fleet.autopilot.v1` report shape is unchanged.
 — the same bounded market inputs `phm fleet unfed` replays (queue/slots.json,
 models.json, queue/budget-overrides.json, queue/adaptive.json, HOLD,
 queue/router-queue.md, bin/batch-sessions.json, queue/claude-recoveries.json,
-state/resource-live.json) plus the deduped runnable ready rows — whenever
+state/resource-live.json, the candidate-gate verdicts `readReadyAdmission`
+probes) plus the deduped runnable ready rows — whenever
 queue/ready.tsv reads healthy. Each lane row then carries `launchable`: the
 count of its hinted ready rows the shared work market would not reject there
 (`derivedRowCodes` returns only `deferred_after_selection`), or null when the

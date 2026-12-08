@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { diskGateReading, readRunsDiskGate, type RunsDiskGate } from '../core/fleet/disk-gate.js';
 import { DISPATCHER_MAX_AGE_MS, StaleDispatcherTickError, diskGuardedJobIds, findStarvedLanes, type StarvedLane } from '../core/fleet/lane-starve.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
+import { readReadyAdmission } from '../core/fleet/ready-admission.js';
 import { queueStatusFailureMessage } from '../core/fleet/queue-status-read.js';
 
 export { DISKGUARD_SUFFIX, FILLER_ID, diskGuardedJobIds, findStarvedLanes, type StarvedLane, type StarvedLanes } from '../core/fleet/lane-starve.js';
@@ -178,11 +179,15 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
   const promptTexts = await readPromptTexts(root, ready, routerQueue, {
     read: path => io.read(path).catch(() => null),
   });
+  // dispatchd's candidate gate rejects rows whose repo clone or prompt file
+  // is missing before the market sees them; without the same verdicts dead
+  // rows would count as lane supply. Undefined off the dispatchd host.
+  const admission = await readReadyAdmission(root, ready, routerQueue);
   let report: LaneStarveReport;
   try {
     const { lanes, openRows, openFiller, openReal, diskGuardedRows } = findStarvedLanes(status, ready, routerQueue, Date.now(), {
       slots, models, budget, adaptive, hold: operatorHold,
-      batchSessions, claudeRecoveries, resourceLive, promptTexts,
+      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission,
     }, runEntries === null ? null : diskGuardedJobIds(runEntries));
     report = {
       schema: FLEET_LANE_STARVE_SCHEMA,

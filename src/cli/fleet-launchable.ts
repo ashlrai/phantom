@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { launchableExitCode, planLaunchable, type LaunchableLane, type LaunchablePlan } from '../core/fleet/launchable.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
+import { readReadyAdmission } from '../core/fleet/ready-admission.js';
 import { queueStatusFailureMessage } from '../core/fleet/queue-status-read.js';
 
 const SCHEMA = 'fleet.launchable.v1';
@@ -110,12 +111,16 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   // pays: an envelope-less row's size<= bound lives in its prompt body, and
   // the local/devin scope gates only fire when the market sees it.
   const promptTexts = await readPromptTexts(runsDir, ready || null, routerQueue || null, { read: soft });
+  // dispatchd's candidate gate rejects rows whose repo clone or prompt file
+  // is missing before the market sees them; without the same verdicts dead
+  // rows would count as launchable supply. Undefined off the dispatchd host.
+  const admission = await readReadyAdmission(runsDir, ready || null, routerQueue || null);
   let plan: LaunchablePlan;
   try {
     plan = await planLaunchable(
       {
         statusJson: statusText, readyTsv: ready, routerQueue, skippedEmpty: skipped,
-        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts },
+        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission },
       },
       { fillerHold: hold, promptExists: path => exists(path, true), now: Date.now() },
     );

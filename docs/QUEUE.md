@@ -722,7 +722,13 @@ Ready rows are validated exactly like the dispatcher's
 including a spec-less row whose `queue/router-queue.md` `(attrs)` envelope
 fails validation — never reaches the market, so the report counts it in
 `invalidRows` and excludes it from `waiting` and the unfed math, matching the
-dispatcher's `_waiting` set. Tiers, cost classes and data classes must use
+dispatcher's `_waiting` set. dispatchd's candidate gate runs even earlier:
+before requirements it requires the repo clone under
+`~/Projects/ashlrai`, the prompt cell's realpath under the literal
+`queue/prompts/` prefix and the prompt file itself, and rows failing any
+leg join the same `invalidRows` count — the read replays those probes
+through `readReadyAdmission` whenever the checkout root exists, and off
+the dispatchd host the gate stays unmodelled rather than guessed. Tiers, cost classes and data classes must use
 their declared values. On an admission-stopped tick the dispatcher
 counts every JID+tier-valid row by its raw lane column instead, and the
 derived report follows that. Independently of `source`, `fleetStop` names the
@@ -1307,7 +1313,10 @@ runs root — each starved lane also reports `blocked`, a tally of the
 work-market reason codes its own market-hinted ready rows are rejected
 for (the same `derivedRowCodes` rules `phm fleet unfed` replays, including
 the Devin scope, recovery-lane and promo cost-class gates), and
-`scored`, how many ready rows the tally covers. Envelope-less rows also
+`scored`, how many ready rows the tally covers. On the dispatchd host the
+same read also replays dispatchd's candidate gate — the repo clone under
+`~/Projects/ashlrai`, the prompt realpath under `queue/prompts/` and the
+prompt file — so a row missing any of them is dead work, never counted. Envelope-less rows also
 resolve their `size<=` bound from the prompt body exactly like
 `phm fleet unfed` — `queue/prompts/<job>.md` (or the row's own prompt
 path under that directory) with the runs-root `<job>.prompt` fallback —
@@ -1354,6 +1363,10 @@ requirements cell's `preferred_lane` — or the matching `router-queue.md`
 `(attrs)` envelope for a spec-less row — wins over the lane column, an
 explicit `null` — or an empty lane cell — is lane-open, and a row the market
 would reject (bad job id, repo, tier or spec) is dead work, never launchable.
+On the dispatchd host the same candidate gate `phm fleet unfed` replays —
+the repo clone under `~/Projects/ashlrai`, the prompt realpath under
+`queue/prompts/` and the prompt file — rejects those rows before the market
+even sees them.
 Lane-open rows are shared supply for the lanes that accept open work —
 never the local lanes, which need an explicit hint — and are reported once
 as `openRows` (the text output names the count). The first eligible row for each
