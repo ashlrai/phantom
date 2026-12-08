@@ -1168,6 +1168,9 @@ export function agentDocsText(): string {
   lines.push('agent-bus work board (`phm agents bus board`/`fleet_bus_board_read`)');
   lines.push('over MCP; read-only, unknown stays unknown. ashlr_agent_bus_board_write');
   lines.push('records bounded board updates with explicit scope, never granting merge authority.');
+  lines.push('Agent bus seat message: ashlr_agent_bus_seat_message — send a seat-to-seat');
+  lines.push('bus DM or seat-to-owner notice (`phm bots message`) over MCP; append-only,');
+  lines.push('refused under KILL, resolves seats against the configured roster.');
   lines.push('Comms claim notices: ashlr_comms_claim_notices — the Slack');
   lines.push('claim-notice delivery evidence (`phm fleet claim-notices`/');
   lines.push('`fleet_claim_notices`) over MCP; read-only, no arguments, joins');
