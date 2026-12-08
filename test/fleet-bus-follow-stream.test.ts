@@ -1036,6 +1036,99 @@ it('filters the CLI stream by --result', async () => {
   expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
+it('delivers only envelopes whose body declares a claim key overlapping --key', async () => {
+  post('post-repo', 'worker-a', { body: { kind: 'work.post', jobId: 'RQ-K', title: 'x', claimKeys: ['repo:org/repo', 'queue:q1'] } });
+  post('result-path', 'worker-a', { body: { kind: 'work.result', jobId: 'RQ-K', claimKey: 'path:org/repo:src/**', outcome: 'complete' } });
+  post('result-queue', 'worker-a', { body: { kind: 'work.result', jobId: 'RQ-K', claimKey: 'queue:q1', outcome: 'failed' } });
+  post('post-other', 'worker-a', { body: { kind: 'work.post', jobId: 'RQ-O', title: 'y', claimKeys: ['repo:other/repo'] } });
+  post('note', 'worker-a', { body: { kind: 'note', text: 'x' } });
+  for (const [key, expected] of [
+    // A repo: query matches declared repo: and path: keys in that repo.
+    ['repo:org/repo', ['post-repo', 'result-path']],
+    // A path: query matches overlapping path globs plus the covering
+    // whole-repo repo: claim in that repo — never another repo or kind.
+    ['path:org/repo:src/**', ['post-repo', 'result-path']],
+    ['path:org/repo:docs/**', ['post-repo']],
+    ['queue:q1', ['post-repo', 'result-queue']],
+    // Well-formed keys nothing overlaps are an honest empty match.
+    ['pr:org/repo#7', []],
+    ['repo:org/absent', []],
+  ] as const) {
+    const { records, pending, expire } = follow({ key });
+    expire();
+    const result = await pending;
+    expect(result.status).toBe('expired');
+    expect(messages(records).map(row => row.envelope.id)).toEqual([...expected]);
+    expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 5, skipped: 0 });
+  }
+});
+
+it('accepts claim keys wider than the printable-label bound — path globs may carry spaces', async () => {
+  const key = 'path:org/repo:src/my dir/**';
+  post('hit', 'worker-a', { body: { kind: 'work.post', jobId: 'RQ-SP', title: 'x', claimKeys: [key] } });
+  const { records, pending, expire } = follow({ key });
+  expire();
+  const result = await pending;
+  expect(result.status).toBe('expired');
+  expect(messages(records).map(row => row.envelope.id)).toEqual(['hit']);
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 1, skipped: 0 });
+});
+
+it('rejects a malformed --key as an invalid request before touching the store', async () => {
+  const list = vi.fn(listBusInboxAfter);
+  for (const key of ['bogus', 'repo:bad', 'has space', 'path:org/repo:/abs', 'queue:', 'x'.repeat(300)]) {
+    const { records, pending } = follow({ key }, { list });
+    const result = await pending;
+    expect(result.status).toBe('invalid');
+    expect(messages(records)).toEqual([]);
+  }
+  expect(list).not.toHaveBeenCalled();
+});
+
+it('composes --key with the other bus-follow filters', async () => {
+  post('hit', 'worker-a', { priority: 'P0', body: { kind: 'work.post', jobId: 'RQ-KC', title: 'x', claimKeys: ['repo:org/repo'] } });
+  post('wrong-key', 'worker-a', { priority: 'P0', body: { kind: 'work.post', jobId: 'RQ-KC', title: 'x', claimKeys: ['repo:other/repo'] } });
+  post('wrong-job', 'worker-a', { priority: 'P0', body: { kind: 'work.post', jobId: 'RQ-OTHER', title: 'x', claimKeys: ['repo:org/repo'] } });
+  post('wrong-priority', 'worker-a', { priority: 'P2', body: { kind: 'work.post', jobId: 'RQ-KC', title: 'x', claimKeys: ['repo:org/repo'] } });
+  const { records, pending, expire } = follow({ key: 'repo:org/repo', job: 'RQ-KC', priority: 'P0' });
+  expire();
+  const result = await pending;
+  expect(result.status).toBe('expired');
+  expect(messages(records).map(row => row.envelope.id)).toEqual(['hit']);
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 4, skipped: 0 });
+});
+
+it('filters the CLI stream by --key', async () => {
+  post('noise');
+  post('hit', 'worker-a', { body: { kind: 'work.post', jobId: 'RQ-K-CLI', title: 'x', claimKeys: ['repo:org/repo'] } });
+  post('miss', 'worker-a', { body: { kind: 'work.post', jobId: 'RQ-K-CLI', title: 'x', claimKeys: ['repo:other/repo'] } });
+  const emitted: string[] = [];
+  const code = await cmdFleetBusFollow(['--after', '0', '--duration-ms', '250', '--interval-ms', '100',
+    '--key', 'repo:org/repo', '--root', root, '--json'],
+    { emit: (json: string) => { emitted.push(json); } });
+  expect(code).toBe(0);
+  const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
+  expect(messages(rows).map(row => row.envelope.id)).toEqual(['hit']);
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
+});
+
+it('rejects invalid --key values on the CLI before touching the store', async () => {
+  const emitted: string[] = [], list = vi.fn(listBusInboxAfter);
+  const emit = (json: string) => { emitted.push(json); };
+  for (const args of [
+    ['--after', '0', '--duration-ms', '100', '--key', 'bogus', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--key=', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--key', 'repo:bad', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--key', 'x'.repeat(300), '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--key', 'repo:a/b', '--key', 'repo:c/d', '--root', root, '--json'],
+  ]) {
+    expect(await cmdFleetBusFollow(args, { emit, list })).toBe(2);
+    expect(JSON.parse(emitted.at(-1)!)).toEqual({ status: 'invalid' });
+  }
+  expect(list).not.toHaveBeenCalled();
+  expect(existsSync(join(root, 'bus-inbox'))).toBe(false);
+});
+
 it('composes --id, --in-reply-to, --kind and --topic with the other filters', async () => {
   post('noise', 'worker-a', { body: { kind: 'note' } });
   post('hit', 'fleet.deploy', { body: {

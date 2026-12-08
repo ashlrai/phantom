@@ -3,7 +3,7 @@ import { parseSince } from '../core/fleet/agent-messages.js';
 import { followBusStream, validBusFollowRequest, type BusFollowRecord, type BusFollowRequest } from '../core/fleet/bus-follow-stream.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
-const usage = 'Usage: ashlr fleet bus-follow --after <nonnegative-safe-cursor> --duration-ms <1..3600000> [--id <id>] [--in-reply-to <id>] [--until-reply] [--to <agent-or-topic>] [--with <agent-or-label>] [--channel <name>] [--group-topic <topic>] [--job <id>] [--from <agent-or-label>] [--exclude-from <agent-or-label>] [--priority P0..P3] [--kind <task|result|review|status|question>] [--topic <name|ns.*>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--interval-ms <100..60000>] [--root <absolute>] --json';
+const usage = 'Usage: ashlr fleet bus-follow --after <nonnegative-safe-cursor> --duration-ms <1..3600000> [--id <id>] [--in-reply-to <id>] [--until-reply] [--to <agent-or-topic>] [--with <agent-or-label>] [--channel <name>] [--group-topic <topic>] [--job <id>] [--key <claim-key>] [--from <agent-or-label>] [--exclude-from <agent-or-label>] [--priority P0..P3] [--kind <task|result|review|status|question>] [--topic <name|ns.*>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--interval-ms <100..60000>] [--root <absolute>] --json';
 
 interface Dependencies {
   /** Receives one scrubbed JSON line per record; resolves when the line is accepted. */
@@ -64,6 +64,12 @@ export async function cmdFleetBusFollow(args: string[], deps: Dependencies = {})
       'alone streams) and its from must match the peer\'s registered labels; --with requires --to, ' +
       'and an unresolvable ref keeps exact-label matching. ' +
       '--job keeps only envelopes naming that job — the same citation rule agents bus inbox --job applies. ' +
+      '--key keeps only envelopes whose body declares a claim key overlapping the value — the same ' +
+      'claimKeysOverlap verdict comms bus read --key, fleet job --bus --key, agents bus inbox --key, ' +
+      'work statuses --key and the work feed\'s --key apply: a work.post body\'s claimKeys list or a ' +
+      'work.claim/work.release/work.result body\'s own claimKey, so a repo: query also matches ' +
+      'declared path: keys in that repo while other kinds never cross; every other body kind and a ' +
+      'body declaring no key never match, and a value parseClaimKey rejects is an invalid request. ' +
       '--channel keeps only envelopes addressed to group:<name>:* — the room\'s whole traffic under every ' +
       'topic, the same raw address prefix phm messages --channel, agents bus wakes --channel, ' +
       'channel read and the work feed\'s --channel match (the addressed agents bus inbox --channel ' +
@@ -103,7 +109,7 @@ export async function cmdFleetBusFollow(args: string[], deps: Dependencies = {})
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--json' && !json) { json = true; continue; }
     if (args[i] === '--until-reply' && !untilReply) { untilReply = true; continue; }
-    const match = /^(--after|--duration-ms|--id|--in-reply-to|--to|--with|--channel|--group-topic|--job|--from|--exclude-from|--priority|--kind|--topic|--body-kind|--result|--thread|--since|--before|--contains|--interval-ms|--root)(?:=(.*))?$/.exec(args[i]!);
+    const match = /^(--after|--duration-ms|--id|--in-reply-to|--to|--with|--channel|--group-topic|--job|--key|--from|--exclude-from|--priority|--kind|--topic|--body-kind|--result|--thread|--since|--before|--contains|--interval-ms|--root)(?:=(.*))?$/.exec(args[i]!);
     if (!match || Object.hasOwn(values, match[1]!)) return invalid();
     const value = match[2] ?? args[++i];
     if (value === undefined || value === '' || value.startsWith('--')) return invalid();
@@ -123,7 +129,7 @@ export async function cmdFleetBusFollow(args: string[], deps: Dependencies = {})
     after: number('--after'), durationMs: number('--duration-ms'),
     intervalMs: values['--interval-ms'] === undefined ? undefined : number('--interval-ms'),
     to: values['--to'], with: values['--with'], channel: values['--channel'], groupTopic: values['--group-topic'],
-    job: values['--job'], from: values['--from'], excludeFrom: values['--exclude-from'],
+    job: values['--job'], key: values['--key'], from: values['--from'], excludeFrom: values['--exclude-from'],
     priority: values['--priority'] as BusFollowRequest['priority'],
     kind: values['--kind'] as BusFollowRequest['kind'], topic: values['--topic'], bodyKind: values['--body-kind'],
     result: values['--result'] as BusFollowRequest['result'],
