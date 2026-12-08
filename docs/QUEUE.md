@@ -881,6 +881,34 @@ bounded jobs tail plus those cells, so it stays unmodelled without
 ready text or a readable ledger. `phm fleet lane-starve`, `phm fleet
 launchable`, `phm fleet autopilot` and `phm fleet unfed` feed the same
 evidence into their market replays.
+The derived view also replays dispatchd's repo-priority pause — the
+first per-row gate in the launch fill's claim loop, ahead of the
+claude-recovery drop, ACTIVE_LAUNCHES, retired(), the recut and
+duplicate-request checks, the RESULT/lease drops, the empty gate,
+market selection, quota pacing, the finished-worktree mark,
+launch_hold, the parked/repair freshness checks and the batch and
+desktop-interlock legs. The owner steers per-repo throughput through
+`~/.ashlr/repo-priority/<owner>@<repo>` (`boost`, `normal` or `pause`,
+promoted from `repo-priority-requests/` each tick), and dispatchd
+publishes the verdict it used as `queue/repo-shares.json` — one
+`repo_share` row per `repo_key()` of a surviving candidate whose
+`priority` is the same nudge `work_market.repo_priority` returned. A
+ready row whose repo column `repo_key()`s to a `pause` repo defers
+every tick on every lane until the owner unpauses, and the replay
+records `repo_paused` instead of `deferred_after_selection` on every
+lane view — ahead of every other per-row gate verdict, even the
+`recovery_superseded`/`recovery_done` dead codes dispatchd evaluates
+only after the pause check passes — beside any genuine market
+rejections, so a paused repo's rows never count as feedable or
+launchable. `repo_key` is ported exactly (lowercase, prepend
+`ashlrai/` to a slash-free label, keep only a fullmatching
+owner/name), each job's first valid ready row decides like
+dispatchd's `seen` dedup, and the shares file is a runs-root read so
+the gate evaluates on any host with a runs directory — an absent,
+over-bound or shapeless snapshot stays unmodelled rather than
+guessed. `phm fleet lane-starve`, `phm fleet launchable`, `phm fleet
+autopilot` and `phm fleet unfed` feed the same evidence into their
+market replays.
 Ready rows are validated exactly like the dispatcher's
 `work_market.requirements`: a malformed job id, tier or requirements spec —
 including a spec-less row whose `queue/router-queue.md` `(attrs)` envelope

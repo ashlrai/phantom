@@ -5,6 +5,7 @@ import { diskGateReading, readRunsDiskGate, type RunsDiskGate } from '../core/fl
 import { emptyGateSkips, readReadyRetryBlocks } from '../core/fleet/empty-retry.js';
 import { activeLaunchJobs } from '../core/fleet/active-attempts.js';
 import { readReadyDuplicateRequests } from '../core/fleet/duplicate-request.js';
+import { readReadyRepoPauses } from '../core/fleet/ready-repo-pause.js';
 import { DISPATCHER_MAX_AGE_MS, StaleDispatcherTickError, diskGuardedJobIds, findStarvedLanes, type StarvedLane } from '../core/fleet/lane-starve.js';
 import { readTail } from '../core/metrics/loop-collect.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
@@ -221,11 +222,17 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
   // marks exempted by queue/keep.txt and supervisor publish receipts — is
   // dispatchd-host state like the candidate gate; undefined off that host.
   const worktrees = await readReadyWorktrees(root, ready, routerQueue);
+  // dispatchd's repo-priority pause — queue/repo-shares.json's per-repo
+  // `priority` verdict folded onto the ready rows whose repo_key() the owner
+  // paused — is a runs-root read like the dead-supply inputs, so it
+  // evaluates on any host with a runs directory; undefined without ready
+  // text or share evidence.
+  const repoPauses = await readReadyRepoPauses(root, ready, routerQueue);
   let report: LaneStarveReport;
   try {
     const { lanes, openRows, openFiller, openReal, diskGuardedRows } = findStarvedLanes(status, ready, routerQueue, Date.now(), {
       slots, models, budget, adaptive, hold: operatorHold,
-      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests,
+      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses,
     }, runEntries === null ? null : diskGuardedJobIds(runEntries));
     report = {
       schema: FLEET_LANE_STARVE_SCHEMA,
