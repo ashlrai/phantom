@@ -5,17 +5,16 @@
  * pin the source-side fixes so none can silently return. All checks are
  * hermetic: they read repository sources only — no network, no gh, no HOME.
  *
- * Drift note (RQ-LANDFIXTESTSQ8, from PR 2558): three pinned repairs never
- * landed on master — fleet-guardian-verify.ts shipped without a registry
- * loader regeneration, `lane-models` sits in FLEET_VERB_OPTIONS (which skips
- * convention dispatch) with no switch case, and a tsbuildinfo artifact is
- * checked in under src/web-ui. Each assertion is kept verbatim and marked
- * `it.fails`: the suite reports them as expected failures today, and vitest
- * flips each to a hard failure ("expected test to fail") the moment the fix
- * lands — the marker must then be removed. The dead-verb audit additionally
- * catches fleet-bus-reply.ts, a convention-named module whose sync
- * `export function` never matches the generator's `export async function`
- * filter, so no loader exists for it either.
+ * Drift note (RQ-LANDFIXTESTSQ8, from PR 2558): the pinned repairs landed
+ * one by one — fleet-guardian-verify.ts gained its registry loader,
+ * fleet-bus-reply.ts's export went async, and `lane-models` dropped its
+ * FLEET_VERB_OPTIONS entry so the convention loader dispatches it. Two
+ * expected failures remain: a tsbuildinfo artifact is still checked in
+ * under src/web-ui, and the dead-verb audit still counts helper modules
+ * (fleet-map-messages.ts, fleet-retry-empty.ts, fleet-tick-cost.ts) whose
+ * `export function cmdFleet*` names match the verb shape without being
+ * dispatchable `fleet <name>` verbs — the generator emits no loader for a
+ * sync export, so they read dead to the scan.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -87,14 +86,18 @@ describe('RQ-PHX-DAILYCIFIX01 daily-CI regressions', () => {
     }
   });
 
-  // TRIPWIRE: expected to fail while `guardian-verify` has no loader — the
-  // registry was generated before src/cli/fleet-guardian-verify.ts landed
-  // (#2792). `node scripts/gen-fleet-registry.mjs` emits exactly that entry;
-  // when it runs this flips to "expected test to fail" and .fails goes.
+  // TRIPWIRE: still expected to fail — this scan's generatedNames only
+  // counts `export async function` modules, but the generator also emits
+  // loaders for `export const cmdFleet* = async` modules, so the four
+  // guardian-* const-arrow verbs (compact, continue, loop,
+  // stream-continue) sit in the registry outside the expected set. The
+  // registry itself is in sync (`gen-fleet-registry.mjs --check` passes);
+  // widening this filter to the generator's shape flips the test.
   it.fails('the generated registry covers every async fleet verb module', () => {
-    // scripts/gen-fleet-registry.mjs emits one loader per
-    // `export async function cmdFleet*` module — regardless of whether the
-    // verb dispatches by convention, an explicit case, or verb options.
+    // scripts/gen-fleet-registry.mjs emits one loader per async
+    // `cmdFleet*` module — `export async function` or
+    // `export const ... = async` — regardless of whether the verb
+    // dispatches by convention, an explicit case, or verb options.
     const generatedNames = fleetVerbModules()
       .filter(name => new RegExp(`\\bexport\\s+async\\s+function\\s+${resolveFleetSubcommand(name)!.exportName}\\s*\\(`)
         .test(readFileSync(join(CLI_DIR, `fleet-${name}.ts`), 'utf8')))
@@ -103,13 +106,13 @@ describe('RQ-PHX-DAILYCIFIX01 daily-CI regressions', () => {
       'registry must cover exactly the generated fleet verb set').toEqual(generatedNames);
   });
 
-  // TRIPWIRE: expected to fail on three dead verbs — bus-reply (sync export
-  // never matches the generator filter), guardian-verify (loader missing),
-  // lane-models (verb-options entry skips convention dispatch, and no switch
-  // case). Fixes: regenerate the registry for guardian-verify; for
-  // lane-models drop its FLEET_VERB_OPTIONS entry or restore a switch case;
-  // for bus-reply make the export async or widen the generator. When all
-  // dispatch, the unexpected pass forces removal of this .fails marker.
+  // TRIPWIRE: still expected to fail — the verb-module scan also counts
+  // helper modules that export a sync `cmdFleet*` without being dispatchable
+  // verbs: fleet-map-messages.ts, fleet-retry-empty.ts and fleet-tick-cost.ts
+  // serve fleet map/messages and internal callers, and the generator emits
+  // no loader for a sync export, so they read dead here. The dead verbs this
+  // once pinned — bus-reply, guardian-verify and lane-models — all dispatch
+  // now; when the scan stops counting helpers this flips and .fails goes.
   it.fails('every shipped fleet verb actually dispatches', () => {
     const { optionVerbs, reservedVerbs, caseVerbs } = fleetDispatchShape();
     // `fleet queue|runs|journal|parked|job|merge-throughput` dispatch via
@@ -159,12 +162,9 @@ describe('RQ-PHX-DAILYCIFIX01 daily-CI regressions', () => {
     expect(typeof FLEET_SUBCOMMAND_LOADERS['lane-models']).toBe('function');
   });
 
-  // TRIPWIRE: expected to fail — lane-models sits in FLEET_VERB_OPTIONS,
-  // which skips convention dispatch, and the switch carries no
-  // `case 'lane-models':`, so `ashlr fleet lane-models` answers "unknown
-  // fleet subcommand". Drop the verb-options entry (the existing registry
-  // loader then dispatches it) or restore the case; either fix flips this.
-  it.fails('fleet lane-models actually dispatches', () => {
+  // lane-models dropped its FLEET_VERB_OPTIONS entry: the generated registry
+  // loader now dispatches it — the fix this tripwire pinned.
+  it('fleet lane-models actually dispatches', () => {
     const { optionVerbs } = fleetDispatchShape();
     const dispatches = optionVerbs.has('lane-models')
       ? fleetSource.includes("case 'lane-models':")

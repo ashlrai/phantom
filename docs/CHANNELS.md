@@ -202,6 +202,16 @@ for `pendingOutbound` — `phm imessage doctor` is its next step when not
 ready. `phm channels add imessage` refuses: iMessage setup needs macOS Full
 Disk Access and handle detection a config write cannot grant.
 
+The same `ChannelsStatus` rollup is served to MCP-connected agents as
+`ashlr_comms_channels_status` on the native `phm mcp` gateway and as
+`fleet_channels_status` on the isolated fleet server — one shared
+`buildChannelsStatus` read through `src/core/comms/channels-status-mcp.ts`,
+no arguments, `unknown` stays `unknown`. Each row's `credential` enum
+serves as `credentialLocation` — the only key form both surfaces'
+wire scrubbers pass identically — and `next`/`lastSeenAt` are
+home/IP-sanitized with any remaining absolute-path token reduced to
+its basename, so a path or address never leaves.
+
 ## Where to watch it
 
 - **Desktop console** — the Channels pane (one card per channel), the
@@ -796,6 +806,27 @@ scan could hide a held plan, so `unreadable`/`truncated` degrade the
 source — pending stays a stated floor, never a complete count passed off
 as fact; an absent store is `missing` and an uninspectable or
 non-private one `unavailable`) — plus
+resumable `agent-session.v1` sessions (`<ASHLR_HOME>/agent-sessions/*.jsonl`,
+the `phm sessions` store) whose latest turn's queue job is BLOCKED —
+`rescheduling`, the one session status that is pending work; until now the
+only surfaces were `phm sessions list|show`, which an agent had to already
+know to run, so a blocked turn waiting on `phm sessions resume <id>`
+accumulated invisibly beside the queue sources that see only the bare job,
+not the session wrapper that owns the retry. The read is
+`inspectAgentSessions` — each log folded against its queue's CURRENT state
+in memory, the same observation `phm sessions list` applies minus the log
+writes — so an externally replayed or finished turn never lists as
+pending; each rescheduling session lists one warn, non-blocking
+`agent-session-rescheduling` item with `since` the log's last recorded
+time, `expiresAt` null (a blocked turn waits for resume, never a guessed
+deadline), the last turn's queue job id as its `--job` citation and acts
+`phm sessions resume <id>` / `phm sessions show <id>`; `running` turns
+are in flight and `idle`/`terminated` sessions owe nothing. A session
+whose queue cannot be read keeps its last observed status and the detail
+says so, and unreadable session logs or any `queueError` degrade the
+source — pending stays a stated floor, never a complete count passed off
+as fact; an absent store is `missing` and an untrustworthy one
+`unavailable`) — plus
 Gmail archive-plan overages, LinkedIn messages saved as
 JSON files under `<runsDir>/comms/linkedin/inbox/` (answered when a file of the
 same id exists in `.../linkedin/answered/`; replies stay drafts) and live
@@ -1004,8 +1035,9 @@ items naming envelope id, owner labels, cursor and lease deadline,
 expiry that ends the disagreement; `UNKNOWN` — a claim store that could
 not be read — reports `unavailable` with a null pending, never an empty
 verdict passed off as fact, and VERIFIED with both stores absent is
-`missing`; deep links `phm fleet claim-drift`, `phm agents bus show`,
-`phm agents bus claim list --key`) — and the Slack claim-transition
+`missing`; deep links `phm fleet claim-drift --resolve` — the write path
+that heals each reported row and re-reads the verdict — `phm agents bus
+show`, `phm agents bus claim list --key`) — and the Slack claim-transition
 notices the claim-notice pass still owes or can never deliver (the same
 `readClaimNoticeView` projection `ashlr_comms_claim_notices`, `phm fleet
 claim-notices`, the fleet-claim-notices API and the Verse
@@ -1776,7 +1808,8 @@ that provably name that job — a bus, mailbox or peer-mail body's
 delivery on a
 job-carrying thread, a conversation thread's jobs, a teammate task's job, a
 seat's `node-job` handoff (a `bus-claim` ref is a claim key, never a job), a
-peer-dispatch receipt's job, a session-handoff journal's job id, a
+peer-dispatch receipt's job, a session-handoff journal's job id, an
+agent session's last-turn queue job id, a
 router-queue row's own READY id, a jobs-stuck marker's own job id, a
 queue-parked row's own job id, one of the gate ids its detail names, or
 one of a parked group's listed job ids, a queue-defect row's own job id

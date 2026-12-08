@@ -28,7 +28,7 @@ describe('README top-half brand contract', () => {
   });
 
   it('links the in-repo guided onboarding doc', () => {
-    expect(readme).toContain('](docs/ECOSYSTEM-ONBOARDING.md)');
+    expect(topHalf).toContain('[Guided onboarding](https://github.com/ashlrai/phantom/blob/master/docs/ECOSYSTEM-ONBOARDING.md)');
   });
 
   it('keeps the candidate-version honesty line exactly once', () => {
@@ -61,12 +61,12 @@ describe('README top-half brand contract', () => {
 
   it('ships the fleet overview with sample data distinct from the current-source capture', () => {
     const path = 'docs/images/phantom-fleet-overview.png';
-    expect(readme).toMatch(/!\[[^\]]*resource balances[^\]]*\]\(docs\/images\/phantom-fleet-overview\.png\)/);
+    expect(readme).toMatch(/!\[[^\]]*resource balances[^\]]*\]\(https:\/\/github\.com\/ashlrai\/phantom\/blob\/master\/docs\/images\/phantom-fleet-overview\.png\?raw=true\)/);
     expect(readme).toContain('Phantom Fleet overview with sample data.');
     expect(readme).toContain('362 merges in 24 hours');
     expect(readme).toContain('Leader inbox with dictation');
     expect(readme).toContain('separate Devin Cloud and Local rows');
-    expect(readme).toContain('[See the current Fleet capture with demo data](docs/images/phantom-fleet-demo.png)');
+    expect(readme).toContain('[See the current Fleet capture with demo data](https://github.com/ashlrai/phantom/blob/master/docs/images/phantom-fleet-demo.png)');
     const png = readFileSync(join(ROOT, path));
     expect(png.subarray(1, 4).toString()).toBe('PNG');
     expect(png.readUInt32BE(16)).toBe(1920);

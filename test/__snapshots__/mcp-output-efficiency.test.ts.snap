@@ -409,11 +409,19 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_comms_mason_inbox",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_comms_diagnose",
       "safety": "read",
     },
     {
       "name": "ashlr_comms_channels",
+      "safety": "read",
+    },
+    {
+      "name": "ashlr_comms_channels_status",
       "safety": "read",
     },
     {
@@ -450,6 +458,14 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
     },
     {
       "name": "ashlr_comms_slack_status",
+      "safety": "read",
+    },
+    {
+      "name": "ashlr_comms_slack_map",
+      "safety": "read",
+    },
+    {
+      "name": "ashlr_comms_slack_trace",
       "safety": "read",
     },
     {
@@ -545,6 +561,14 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "append",
     },
     {
+      "name": "ashlr_agent_bus_reply",
+      "safety": "append",
+    },
+    {
+      "name": "ashlr_agent_bus_join",
+      "safety": "append",
+    },
+    {
       "name": "ashlr_agent_bus_work_feed",
       "safety": "read",
     },
@@ -553,7 +577,15 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_agent_bus_peer_inbox",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_agent_bus_follow",
+      "safety": "read",
+    },
+    {
+      "name": "ashlr_agent_bus_stream",
       "safety": "read",
     },
     {
@@ -593,6 +625,14 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_agent_bus_board_read",
+      "safety": "read",
+    },
+    {
+      "name": "ashlr_agent_bus_board_write",
+      "safety": "append",
+    },
+    {
       "name": "ashlr_agent_bus_identity",
       "safety": "read",
     },
@@ -622,6 +662,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
     },
     {
       "name": "ashlr_agent_bus_thread",
+      "safety": "read",
+    },
+    {
+      "name": "ashlr_agent_bus_trail",
       "safety": "read",
     },
     {
@@ -3473,6 +3517,51 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
   {
     "inputSchema": {
       "additionalProperties": false,
+      "properties": {
+        "after": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string",
+        },
+        "limit": {
+          "default": 50,
+          "description": "<description>",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "priority": {
+          "description": "<description>",
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3",
+          ],
+          "type": "string",
+        },
+        "source": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9 ._-]{1,40}$",
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "ashlr_comms_mason_inbox",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
       "properties": {},
       "type": "object",
     },
@@ -3485,6 +3574,14 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_comms_channels",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object",
+    },
+    "name": "ashlr_comms_channels_status",
   },
   {
     "inputSchema": {
@@ -3647,6 +3744,52 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_comms_slack_status",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "snapshot": {
+          "description": "<description>",
+          "type": "object",
+        },
+        "topic": {
+          "description": "<description>",
+          "minLength": 1,
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "ashlr_comms_slack_map",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "channelId": {
+          "description": "<description>",
+          "pattern": "^[CDG][A-Z0-9]{2,32}$",
+          "type": "string",
+        },
+        "messageTs": {
+          "description": "<description>",
+          "pattern": "^\\d{1,20}\\.\\d{1,10}$",
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "pattern": "^\\d{1,20}\\.\\d{1,10}$",
+          "type": "string",
+        },
+        "workState": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+      },
+      "type": "object",
+    },
+    "name": "ashlr_comms_slack_trace",
   },
   {
     "inputSchema": {
@@ -4231,6 +4374,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "string",
         },
+        "diverged": {
+          "description": "<description>",
+          "type": "boolean",
+        },
         "excludeAnnouncer": {
           "description": "<description>",
           "type": "string",
@@ -4378,6 +4525,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "minLength": 1,
           "type": "string",
         },
+        "diverged": {
+          "description": "<description>",
+          "type": "boolean",
+        },
         "excludeOwner": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,256}$",
@@ -4455,11 +4606,6 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
         },
-        "job": {
-          "description": "<description>",
-          "pattern": "^[\\x21-\\x7e]{1,128}$",
-          "type": "string",
-        },
         "limit": {
           "description": "<description>",
           "maximum": 1024,
@@ -4523,6 +4669,22 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "owner": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,256}$",
+          "type": "string",
+        },
+        "provider": {
+          "description": "<description>",
+          "enum": [
+            "grokbot",
+            "openai-dot",
+            "codex-cmp",
+            "codex-personal",
+            "devin",
+            "cursor-cloud",
+            "claude",
+            "glm",
+            "stacksync",
+            "local",
+          ],
           "type": "string",
         },
         "repo": {
@@ -4813,6 +4975,7 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
             "dm",
             "post",
             "channel-post",
+            "channel-heartbeat",
             "handoff",
             "wake",
           ],
@@ -4845,6 +5008,14 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         },
         "replyTo": {
           "description": "<description>",
+          "type": "string",
+        },
+        "state": {
+          "description": "<description>",
+          "enum": [
+            "online",
+            "offline",
+          ],
           "type": "string",
         },
         "task": {
@@ -4887,6 +5058,138 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "artifact": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "blocked": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "body": {
+          "description": "<description>",
+          "type": "object",
+        },
+        "head": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "pr": {
+          "description": "<description>",
+          "type": "integer",
+        },
+        "replyId": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "requestId": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "tests": {
+          "description": "<description>",
+          "type": "string",
+        },
+      },
+      "required": [
+        "requestId",
+        "replyId",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_reply",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "aliases": {
+          "description": "<description>",
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "channel": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "cli": {
+          "description": "<description>",
+          "enum": [
+            "claude",
+            "codex",
+            "devin",
+            "cursor",
+            "grok",
+          ],
+          "type": "string",
+        },
+        "displayName": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "from": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "handle": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "members": {
+          "description": "<description>",
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "model": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "op": {
+          "description": "<description>",
+          "enum": [
+            "register",
+            "channel-create",
+            "channel-join",
+            "channel-leave",
+          ],
+          "type": "string",
+        },
+        "provider": {
+          "description": "<description>",
+          "enum": [
+            "grokbot",
+            "openai-dot",
+            "codex-cmp",
+            "codex-personal",
+            "devin",
+            "cursor-cloud",
+            "claude",
+            "glm",
+            "stacksync",
+            "local",
+          ],
+          "type": "string",
+        },
+      },
+      "required": [
+        "op",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_join",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
         "before": {
           "description": "<description>",
           "type": "string",
@@ -4909,6 +5212,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "maxLength": 512,
           "minLength": 1,
           "type": "string",
+        },
+        "diverged": {
+          "description": "<description>",
+          "type": "boolean",
         },
         "excludeOwner": {
           "description": "<description>",
@@ -5172,6 +5479,135 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
         },
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string",
+        },
+        "excludeFrom": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "from": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "job": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "kind": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "limit": {
+          "default": 50,
+          "description": "<description>",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "matched": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+        "peerKind": {
+          "description": "<description>",
+          "enum": [
+            "task",
+            "review",
+            "handoff",
+            "query",
+            "social",
+          ],
+          "type": "string",
+        },
+        "priority": {
+          "description": "<description>",
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3",
+          ],
+          "type": "string",
+        },
+        "replyTo": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "result": {
+          "description": "<description>",
+          "enum": [
+            "reserved",
+            "admitted",
+            "complete",
+            "failed",
+          ],
+          "type": "string",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "to": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "with": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+      },
+      "required": [
+        "agent",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_peer_inbox",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "default": 0,
+          "description": "<description>",
+          "minimum": 0,
+          "type": "integer",
+        },
+        "agent": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "bodyKind": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
         "channel": {
           "description": "<description>",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
@@ -5281,6 +5717,144 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_follow",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "default": 0,
+          "description": "<description>",
+          "minimum": 0,
+          "type": "integer",
+        },
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "bodyKind": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "channel": {
+          "description": "<description>",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string",
+        },
+        "durationMs": {
+          "description": "<description>",
+          "maximum": 60000,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "excludeFrom": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "from": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "groupTopic": {
+          "description": "<description>",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "inReplyTo": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "intervalMs": {
+          "description": "<description>",
+          "maximum": 60000,
+          "minimum": 100,
+          "type": "integer",
+        },
+        "job": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "kind": {
+          "description": "<description>",
+          "enum": [
+            "task",
+            "result",
+            "review",
+            "status",
+            "question",
+          ],
+          "type": "string",
+        },
+        "priority": {
+          "description": "<description>",
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3",
+          ],
+          "type": "string",
+        },
+        "result": {
+          "description": "<description>",
+          "enum": [
+            "reserved",
+            "admitted",
+            "complete",
+            "failed",
+          ],
+          "type": "string",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "to": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "topic": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "untilReply": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+        "with": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+      },
+      "required": [
+        "durationMs",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_stream",
   },
   {
     "inputSchema": {
@@ -6097,6 +6671,146 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string",
+        },
+        "excludeFrom": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "type": "string",
+        },
+        "from": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "job": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "limit": {
+          "description": "<description>",
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "op": {
+          "description": "<description>",
+          "enum": [
+            "pending",
+            "threads",
+            "thread",
+            "thread-pending",
+            "thread-hops",
+            "thread-receipts",
+            "tasks",
+          ],
+          "type": "string",
+        },
+        "peer": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "type": "string",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "type": "string",
+        },
+      },
+      "required": [
+        "op",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_board_read",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "deliveryId": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "type": "string",
+        },
+        "itemId": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "type": "string",
+        },
+        "op": {
+          "description": "<description>",
+          "enum": [
+            "thread-create",
+            "thread-join",
+            "thread-post",
+            "thread-ack",
+            "task-create",
+            "task-claim",
+            "task-handoff",
+            "task-renew",
+            "task-release",
+          ],
+          "type": "string",
+        },
+        "peer": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "type": "string",
+        },
+        "recipient": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "type": "string",
+        },
+        "task": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "type": "string",
+        },
+        "title": {
+          "description": "<description>",
+          "type": "string",
+        },
+      },
+      "required": [
+        "op",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_board_write",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
         "agent": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,128}$",
@@ -6488,6 +7202,37 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_thread",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "claimKey": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "limit": {
+          "description": "<description>",
+          "maximum": 1024,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "op": {
+          "description": "<description>",
+          "enum": [
+            "list",
+            "show",
+            "resume",
+          ],
+          "type": "string",
+        },
+      },
+      "required": [
+        "op",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_trail",
   },
   {
     "inputSchema": {

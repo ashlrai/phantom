@@ -292,9 +292,11 @@ function evidenceText(e: RouterWeightEvidence): string {
     parts.push(`merge_queue=${e.merge_queue_known}` +
       (e.merge_queue_blocked_reasons !== null && e.merge_queue_blocked_reasons.length > 0
         ? `(blocked:${e.merge_queue_blocked_known}[${e.merge_queue_blocked_reasons.map((r) => `${r.reason}:${r.jobs}`).join(',')}],` +
-          `check_failures:${e.merge_queue_check_failures_known},conflicts:${e.merge_queue_conflicts_known},` +
+          `check_failures:${e.merge_queue_check_failures_known},required_check_failures:${e.merge_queue_required_check_failures_known},` +
+          `checks_passed:${e.merge_queue_checks_passed_known},conflicts:${e.merge_queue_conflicts_known},` +
           `retries:${e.merge_queue_retries_known},recuts:${e.merge_queue_recuts_known})`
-        : `(check_failures:${e.merge_queue_check_failures_known},conflicts:${e.merge_queue_conflicts_known},` +
+        : `(check_failures:${e.merge_queue_check_failures_known},required_check_failures:${e.merge_queue_required_check_failures_known},` +
+          `checks_passed:${e.merge_queue_checks_passed_known},conflicts:${e.merge_queue_conflicts_known},` +
           `retries:${e.merge_queue_retries_known},recuts:${e.merge_queue_recuts_known})`));
   }
   if (e.repos_known > 0 && e.repos !== null) {
@@ -313,6 +315,9 @@ function evidenceText(e: RouterWeightEvidence): string {
     parts.push(`batch=${e.batch_members_known}` +
       `(sized:${e.batch_size_known}` +
       (e.batch_size_mean !== null ? `,size_mean:${round(e.batch_size_mean)}` : '') + ')');
+  }
+  if (e.areas_known > 0 && e.areas !== null) {
+    parts.push(`areas=${e.areas_known}(${e.areas.map((a) => `${a.area}:${a.jobs}`).join(',')})`);
   }
   if (e.experiment_arms_known > 0 && e.experiment_arms !== null) {
     parts.push(`experiment_arms=${e.experiment_arms_known}` +
@@ -424,7 +429,10 @@ function resolutionText(set: RouterWeightProposalSet, read: RouterOutcomeRead): 
     parts.push(`lane_blocked=${set.unknown_lane_blocked}` + (codes === '' ? '' : `(${codes})`));
   }
   if (read.merge_events_state === 'read' && set.unknown_merge_queue > 0) {
-    const queue = `check_failures:${set.unknown_merge_queue_check_failures},conflicts:${set.unknown_merge_queue_conflicts},` +
+    const queue = `check_failures:${set.unknown_merge_queue_check_failures},` +
+      `required_check_failures:${set.unknown_merge_queue_required_check_failures},` +
+      `checks_passed:${set.unknown_merge_queue_checks_passed},` +
+      `conflicts:${set.unknown_merge_queue_conflicts},` +
       `retries:${set.unknown_merge_queue_retries},recuts:${set.unknown_merge_queue_recuts}`;
     const blocked = set.unknown_merge_queue_blocked > 0
       ? `blocked:${set.unknown_merge_queue_blocked}` +

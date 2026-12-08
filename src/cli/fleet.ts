@@ -2579,7 +2579,6 @@ const FLEET_VERB_OPTIONS: Record<string, { allowed: AllowedOptions; usage: strin
   graph:          { allowed: { flags: ['--json'], values: ['--queue-dir'] }, usage: 'phantom fleet graph [--json] [--queue-dir <abs>]' },
   lanes:          { allowed: { flags: ['--json'], values: ['--queue-dir'] }, usage: 'ashlr fleet lanes [--json] [--queue-dir <abs>]' },
   'usage-audit':  { allowed: { flags: ['--json'], values: ['--queue-dir'] }, usage: 'ashlr fleet usage-audit [--json] [--queue-dir <abs>]' },
-  'lane-models':  { allowed: { flags: ['--json'], values: ['--runs-dir', '--models'] }, usage: 'ashlr fleet lane-models [--json] [--runs-dir <abs>] [--models <abs>]' },
   direction:      { allowed: { flags: ['--json'] }, usage: 'ashlr fleet direction [--json]' },
   init:           { allowed: { flags: ['--write'] }, usage: 'ashlr fleet init [--write]' },
   doctor:         { allowed: { flags: ['--json'] }, usage: 'ashlr fleet doctor [--json]' },

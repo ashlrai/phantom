@@ -8,6 +8,15 @@
  * default). Lane limits come only from the queue's slots.json `target` — an
  * absent or unreadable source reads as `unknown`, never a guess.
  *
+ * Rows fold through the fleet's jobs-ledger dialect — the same field sets
+ * lane-yield, visit-sync, agent-activity, throughput and the router outcome
+ * fold accept: lane aliases lane|pool|arm (account kept as a trailing
+ * fallback), phase spellings state|outcome|status|phase|result|conclusion
+ * beside the transition words dispatchd writes, terminal stamps mergedAt|
+ * landedAt|closedAt and html_url links. RQ-BATCH-* session ids and the
+ * node-pool producer schemas are machinery, never lane work — every sibling
+ * reader skips them, so this fold does too.
+ *
  * Never writes, never routes, never touches merge or dispatch authority.
  */
 import { constants } from 'node:fs';
@@ -15,6 +24,8 @@ import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { readJobsTail } from '../core/fleet/report-ledger.js';
+import { isNodePoolLedgerRow } from '../core/fleet/jobs-ledger-dialect.js';
+import { parseLedgerTs } from '../core/metrics/loop.js';
 
 const usage = 'Usage: ashlr fleet lane-merges [--root <dir>] [--hours <1..168>] [--json]';
 const MAX_JOBS_BYTES = 32 * 1024 * 1024;
@@ -24,9 +35,11 @@ const LANE_ID = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$/;
 const LAUNCH_WORDS = new Set(['launch', 'launched', 'start', 'started', 'dispatch', 'dispatched', 'claim', 'claimed', 'running']);
 const MERGE_WORDS = new Set(['land', 'landed', 'merge', 'merged', 'pr-merge', 'pr-merged', 'auto-merge', 'automerge', 'auto-merged']);
 const EVENT_KEYS = ['event', 'type', 'transition', 'action', 'verb', 'kind'] as const;
-const PHASE_KEYS = ['outcome', 'to', 'status', 'state', 'next', 'newStatus'] as const;
-const EVENT_TS_KEYS = ['ts', 'at', 'time', 'timestamp', 'recordedAt', 'updatedAt', 'completedAt', 'landedAt', 'mergedAt'] as const;
-const MERGE_TS_KEYS = ['mergedAt', 'landedAt', 'completedAt', 'ts', 'at', 'time', 'timestamp', 'recordedAt', 'updatedAt'] as const;
+const PHASE_KEYS = ['outcome', 'to', 'status', 'state', 'next', 'newStatus', 'phase', 'result', 'conclusion'] as const;
+const EVENT_TS_KEYS = ['ts', 'at', 'time', 'timestamp', 'recordedAt', 'updatedAt', 'completedAt', 'landedAt', 'mergedAt', 'closedAt'] as const;
+const MERGE_TS_KEYS = ['mergedAt', 'landedAt', 'closedAt', 'completedAt', 'ts', 'at', 'time', 'timestamp', 'recordedAt', 'updatedAt'] as const;
+/** RQ-BATCH-* ids are batch-session infrastructure, not jobs: dispatchd runs related ready lines as one session whose own launch/finish rows carry session-aggregate evidence no lane job owns. Every sibling ledger reader skips the prefix. */
+const BATCH_SESSION_PREFIX = 'RQ-BATCH-';
 
 type Row = Record<string, unknown>;
 const record = (value: unknown): Row | null =>
@@ -41,11 +54,14 @@ const pickString = (row: Row, names: readonly string[]): string | null => {
 const bounded = (value: string | null, re: RegExp): string | null =>
   value !== null && re.test(value) ? value : null;
 const jobOf = (row: Row): string | null => bounded(pickString(row, ['job', 'job_id', 'jobId', 'id']), JOB_ID);
-const laneOf = (row: Row): string | null => bounded(pickString(row, ['lane', 'pool', 'account']), LANE_ID);
+const laneOf = (row: Row): string | null => bounded(pickString(row, ['lane', 'pool', 'arm', 'account']), LANE_ID);
 const msOf = (row: Row, keys: readonly string[]): number | null => {
   for (const key of keys) {
-    const ms = Date.parse(pickString(row, [key]) ?? '');
-    if (Number.isFinite(ms)) return ms;
+    // The canonical ledger stamp reader every sibling fold uses: it
+    // normalizes dispatchd's %z offsets and space separators before
+    // Date.parse, so this fold cannot drift on timestamp spelling.
+    const ms = parseLedgerTs(pickString(row, [key]));
+    if (ms !== null) return ms;
   }
   return null;
 };
@@ -56,7 +72,7 @@ const isMerge = (row: Row): boolean => hasWord(row, EVENT_KEYS, MERGE_WORDS) || 
   || row['landed'] === true || row['merged'] === true;
 /** GitHub pull urls fold to owner/repo#n; other spellings keep their own text. */
 const prOf = (row: Row): string | null => {
-  const value = pickString(row, ['url', 'pr_url', 'prUrl', 'pr']);
+  const value = pickString(row, ['url', 'pr_url', 'prUrl', 'pr', 'html_url']);
   if (value === null || value.length > 512) return null;
   const match = /^https:\/\/github\.com\/([a-z\d_.-]+)\/([a-z\d_.-]+)\/pull\/([1-9]\d*)\/?$/i.exec(value);
   return match ? `${match[1]!.toLowerCase()}/${match[2]!.toLowerCase()}#${match[3]}` : value;
@@ -149,10 +165,12 @@ export function foldLaneMerges(text: string, hours: number, nowMs: number): { la
     else rows.push({ row, index: rows.length });
   }
   // job→lane from every row that honestly carries both; last observation wins.
+  // Machinery rows (node-pool producers, batch sessions) never donate a lane.
   const jobLane = new Map<string, string>();
   for (const { row } of rows) {
+    if (isNodePoolLedgerRow(row)) continue;
     const job = jobOf(row), lane = laneOf(row);
-    if (job !== null && lane !== null) jobLane.set(job, lane);
+    if (job !== null && lane !== null && !job.startsWith(BATCH_SESSION_PREFIX)) jobLane.set(job, lane);
   }
   const cutoff = nowMs - hours * 3_600_000;
   const inWindow = (ms: number | null): ms is number => ms !== null && ms >= cutoff && ms <= nowMs;
@@ -169,7 +187,9 @@ export function foldLaneMerges(text: string, hours: number, nowMs: number): { la
     return created;
   };
   for (const { row, index } of rows) {
+    if (isNodePoolLedgerRow(row)) continue;
     const job = jobOf(row);
+    if (job !== null && job.startsWith(BATCH_SESSION_PREFIX)) continue;
     const lane = laneOf(row) ?? (job !== null ? jobLane.get(job) ?? null : null);
     if (lane === null) continue;
     const eventMs = msOf(row, EVENT_TS_KEYS);
