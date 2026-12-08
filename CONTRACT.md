@@ -2372,7 +2372,14 @@ decision-fidelity coverage counts over its members — `hinted` (standing
 route_decision recorded a `preferred_lane`), `overridden` (recorded an
 `override.reason`) and `diverged` (running lane differs from the decision's
 `chosen_lane`, both recorded) — counts, not rates, honest zero when no member
-carried the evidence. Proposed weights are the cohort
+carried the evidence. Each cohort also tallies the review evidence the
+outcome fold already joined — `cross_review_known`/`cross_review`
+(approve/reject/failed/skipped counts of the standing PR's newest recorded
+cross-model verdict) and `review_load_known`/`review_load`
+(triggered/refused gate-state counts plus `findings_mean` over the
+observations that recorded a findings count, null when none did) — advisory
+context beside the weight inputs, never folded into the weight. Proposed
+weights are the cohort
 merge rate over the work-class pool merge rate clamped
 to `1 ± maxShift` (defaults 5 and 0.1). `apply` appends deduplicated
 `router.weights.v1` rows to `metrics/router-weights.jsonl` (0600); the journal

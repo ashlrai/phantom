@@ -21,7 +21,13 @@ import {
 // held merge, so merge_rate, the pool rate, cost_per_merged_usd and every
 // emitted weight rest on held merges only. The work-market join reads the
 // same bounded newest-bytes tail readRouterOutcomes applies, reporting
-// truncated coverage instead of refusing an oversized ledger whole.
+// truncated coverage instead of refusing an oversized ledger whole. Each
+// cohort also tallies the review evidence the outcome fold already joined —
+// the standing PR's newest cross-model verdict (cross_review) and newest
+// Devin review-gate observation (review_load) — as advisory context beside
+// the weight inputs, the same tallies router.weight-proposals carries; they
+// describe how much review the cohort's PRs attracted and never feed the
+// weight.
 
 export const ROUTER_TUNE_REPORT_SCHEMA = 'router.tune.report.v1';
 export const ROUTER_WEIGHTS_SCHEMA = 'router.weights.v1';
@@ -85,6 +91,28 @@ export interface RouterTuneCohort {
   /** Mean recorded cost over held-merge outcomes with a known cost; null when none. */
   cost_per_merged_usd: number | null;
   mean_wall_s: number | null;
+  /**
+   * Member outcomes carrying a joined cross_review verdict — the standing
+   * PR's newest recorded cross-model review verdict the outcome fold
+   * joined. Advisory context like router.weight-proposals' evidence
+   * block: the verdict mix describes the review the cohort's PRs drew,
+   * never the weight.
+   */
+  cross_review_known: number;
+  /** Newest recorded cross-review verdict counts across those outcomes; null when none recorded. */
+  cross_review: { approve: number; reject: number; failed: number; skipped: number } | null;
+  /** Member outcomes carrying a joined review_load observation. */
+  review_load_known: number;
+  /**
+   * Newest recorded Devin review-gate observation tallies across those
+   * outcomes — `triggered`/`refused` gate-state counts plus the mean
+   * journaled devin-bot findings count over the observations that
+   * recorded one (`findings_mean` null when every joined observation's
+   * fetch failed or refused). Advisory producer-side load context like
+   * cross_review: how much automated review the cohort's PRs attracted,
+   * never what became of the findings and never the weight.
+   */
+  review_load: { triggered: number; refused: number; findings_mean: number | null } | null;
   weight: number | null;
   status: RouterTuneStatus;
 }
@@ -186,6 +214,16 @@ interface CohortAcc {
   mergedCostN: number;
   wallSum: number;
   wallN: number;
+  crossReviewKnown: number;
+  crossApprove: number;
+  crossReject: number;
+  crossFailed: number;
+  crossSkipped: number;
+  reviewLoadKnown: number;
+  reviewLoadTriggered: number;
+  reviewLoadRefused: number;
+  reviewLoadFindingsKnown: number;
+  reviewLoadFindingsSum: number;
 }
 
 const cohortKey = (workClass: string | null, lane: string): string =>
@@ -200,6 +238,9 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     work_class: workClass, lane, attempts: 0, resolved: 0, merged: 0, reverted: 0,
     hinted: 0, overridden: 0, diverged: 0,
     ciKnown: 0, ciTrue: 0, mergedCostSum: 0, mergedCostN: 0, wallSum: 0, wallN: 0,
+    crossReviewKnown: 0, crossApprove: 0, crossReject: 0, crossFailed: 0, crossSkipped: 0,
+    reviewLoadKnown: 0, reviewLoadTriggered: 0, reviewLoadRefused: 0,
+    reviewLoadFindingsKnown: 0, reviewLoadFindingsSum: 0,
   };
   c.attempts++;
   // Decision-fidelity coverage counts ride the same member set: the
@@ -226,6 +267,34 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
   }
   if (o.ci_first_pass !== null) { c.ciKnown++; if (o.ci_first_pass) c.ciTrue++; }
   if (o.wall_s !== null) { c.wallSum += o.wall_s; c.wallN++; }
+  // The cross-review join is the standing PR's newest recorded
+  // cross-model verdict — approve/reject are the reviewer's answers,
+  // failed/skipped the recorded non-verdicts. Advisory context: it
+  // tallies the verdict mix, never the weight — the same fold
+  // router.weight-proposals applies.
+  if (o.cross_review !== null) {
+    c.crossReviewKnown++;
+    if (o.cross_review.outcome === 'approve') c.crossApprove++;
+    else if (o.cross_review.outcome === 'reject') c.crossReject++;
+    else if (o.cross_review.outcome === 'failed') c.crossFailed++;
+    else c.crossSkipped++;
+  }
+  // The review-signal join is producer-side load evidence like
+  // cross_review: the standing PR's newest recorded Devin review-gate
+  // observation — how much automated review the head attracted —
+  // tallied as advisory context, never the weight. A 'refused'
+  // observation carries no findings by contract and counts toward the
+  // state tally only; a null findings count (fetch failed) is unknown,
+  // never a zero.
+  if (o.review_load !== null) {
+    c.reviewLoadKnown++;
+    if (o.review_load.state === 'triggered') c.reviewLoadTriggered++;
+    else c.reviewLoadRefused++;
+    if (o.review_load.findings !== null) {
+      c.reviewLoadFindingsKnown++;
+      c.reviewLoadFindingsSum += o.review_load.findings;
+    }
+  }
   acc.set(key, c);
 }
 
@@ -338,6 +407,13 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
       ci_first_pass_rate: c.ciKnown > 0 ? r6(c.ciTrue / c.ciKnown) : null,
       cost_per_merged_usd: c.mergedCostN > 0 ? r6(c.mergedCostSum / c.mergedCostN) : null,
       mean_wall_s: c.wallN > 0 ? r6(c.wallSum / c.wallN) : null,
+      cross_review_known: c.crossReviewKnown,
+      cross_review: c.crossReviewKnown === 0 ? null
+        : { approve: c.crossApprove, reject: c.crossReject, failed: c.crossFailed, skipped: c.crossSkipped },
+      review_load_known: c.reviewLoadKnown,
+      review_load: c.reviewLoadKnown === 0 ? null
+        : { triggered: c.reviewLoadTriggered, refused: c.reviewLoadRefused,
+            findings_mean: c.reviewLoadFindingsKnown === 0 ? null : r6(c.reviewLoadFindingsSum / c.reviewLoadFindingsKnown) },
       weight,
       status,
     };
