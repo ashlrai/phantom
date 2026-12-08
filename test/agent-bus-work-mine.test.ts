@@ -6192,6 +6192,129 @@ describe('sessions section', () => {
   });
 });
 
+describe('subagents section', () => {
+  const AT = '2026-11-20T10:00:00.000Z';
+  const AT_MS = Date.parse(AT);
+
+  function subagentRecord(id: string, extra: Record<string, unknown> = {}) {
+    return {
+      schema: 'subagent.v1', id, parent_id: 'session-1', depth: 1, tier: 'fast',
+      lane: 'local-1', model: 'model-x', tools_allowed: ['read', 'search'],
+      write_scope: ['src/'], max_tokens: 16000, max_cost_class: 'local',
+      state: 'held', result_ref: null, created_at: AT,
+      reason_codes: ['apply-inert-no-scoped-live-path'], task_digest: 'a'.repeat(64),
+      ...extra,
+    };
+  }
+
+  function writeSubagentStore(dir: string, records: object[]): void {
+    mkdirSync(dir, { recursive: true });
+    for (const record of records) {
+      const id = (record as { id: string }).id;
+      writeFileSync(join(dir, `${id}.json`), JSON.stringify(record) + '\n');
+    }
+  }
+
+  it('lists unsettled records newest-first and excludes settled states', () => {
+    const options = setup();
+    register(options, 'atlas');
+    const dir = join(options.runsRoot, 'subagents');
+    writeSubagentStore(dir, [
+      subagentRecord('sa-00000000000000aa'),
+      subagentRecord('sa-00000000000000bb', { state: 'running', created_at: '2026-11-20T11:00:00.000Z' }),
+      subagentRecord('sa-00000000000000cc', { state: 'completed' }),
+      subagentRecord('sa-00000000000000dd', { state: 'refused' }),
+      subagentRecord('sa-00000000000000ee', { state: 'failed' }),
+    ]);
+    const opts = { ...options, subagents: { dir } };
+
+    const result = readBusWorkMine('atlas', opts);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.subagents).toMatchObject({ status: 'ok', source: 'available',
+      matched: 2, unreadable: 0, truncated: false });
+    if (result.subagents.status !== 'ok') throw new Error('unreachable');
+    expect(result.subagents.subagents.map(row => row.id)).toEqual(
+      ['sa-00000000000000bb', 'sa-00000000000000aa']);
+    expect(result.subagents.subagents[0]).toEqual({
+      id: 'sa-00000000000000bb', parentId: 'session-1', depth: 1, tier: 'fast',
+      lane: 'local-1', model: 'model-x', state: 'running',
+      createdAt: '2026-11-20T11:00:00.000Z',
+      reasonCodes: ['apply-inert-no-scoped-live-path'], writeScope: ['src/'], resultRef: null });
+  });
+
+  it('reports missing/unreadable stores honestly and applies contains/since/before while job never matches', () => {
+    const options = setup();
+    register(options, 'atlas');
+    const dir = join(options.runsRoot, 'subagents');
+    const missing = readBusWorkMine('atlas', { ...options, subagents: { dir } });
+    expect(missing.status).toBe('ok');
+    if (missing.status !== 'ok') throw new Error('unreachable');
+    expect(missing.subagents).toEqual({ status: 'ok', source: 'missing', matched: 0,
+      subagents: [], unreadable: 0, truncated: false });
+
+    writeSubagentStore(dir, [
+      subagentRecord('sa-00000000000000aa'),
+      subagentRecord('sa-00000000000000bb', { state: 'planned', lane: null, model: null,
+        created_at: '2026-11-19T10:00:00.000Z' }),
+    ]);
+    writeFileSync(join(dir, 'sa-ffffffffffffffff.json'), 'not json\n');
+    const opts = { ...options, subagents: { dir } };
+    const sectionOf = (over: BusWorkMineOptions) => {
+      const result = readBusWorkMine('atlas', { ...opts, ...over });
+      expect(result.status).toBe('ok');
+      if (result.status !== 'ok') throw new Error('unreachable');
+      if (result.subagents.status !== 'ok') throw new Error('unreachable');
+      return result.subagents;
+    };
+
+    expect(sectionOf({}).matched).toBe(2);
+    expect(sectionOf({}).unreadable).toBe(1);
+    // contains: the scrubbed rendered fields — parent, tier, lane, model,
+    // state, reasons and scope — never the record id.
+    expect(sectionOf({ contains: 'local-1' }).matched).toBe(1);
+    expect(sectionOf({ contains: 'apply-inert' }).matched).toBe(2);
+    expect(sectionOf({ contains: 'sa-00000000000000aa' }).matched).toBe(0);
+    // since/before: the [since, before) window on created_at.
+    expect(sectionOf({ since: AT_MS }).matched).toBe(1);
+    expect(sectionOf({ since: AT_MS + 1 }).matched).toBe(0);
+    expect(sectionOf({ before: AT_MS + 1 }).matched).toBe(2);
+    expect(sectionOf({ before: AT_MS }).matched).toBe(1);
+    // job never matches — a record carries no job citation.
+    expect(sectionOf({ job: 'session-1' }).matched).toBe(0);
+    // Every other filter leaves the section whole: a record carries no
+    // envelope, band, room, sender, body kind, result or thread label.
+    for (const filter of [
+      { priority: 'P0' as const }, { channel: 'eng' }, { topic: 'ops' },
+      { from: 'agent:nova' }, { excludeFrom: 'agent:nova' },
+      { id: 'env-1' }, { inReplyTo: 'env-1' }, { bodyKind: 'work' },
+      { result: 'failed' as const }, { thread: 'conv-1' }, { with: 'agent:nova' },
+    ]) {
+      expect(sectionOf(filter).matched, JSON.stringify(filter)).toBe(2);
+    }
+    // An uninspectable store is unavailable, never an empty list.
+    const file = join(options.runsRoot, 'not-a-dir');
+    writeFileSync(file, 'x');
+    const bad = readBusWorkMine('atlas', { ...options, subagents: { dir: file } });
+    expect(bad.status).toBe('ok');
+    if (bad.status !== 'ok') throw new Error('unreachable');
+    expect(bad.subagents).toEqual({ status: 'unavailable', reason: 'subagents-unreadable' });
+  });
+
+  it('renders the subagents section in the human digest', () => {
+    const options = setup();
+    register(options, 'atlas');
+    const dir = join(options.runsRoot, 'subagents');
+    writeSubagentStore(dir, [subagentRecord('sa-00000000000000aa')]);
+    const lines = formatBusWorkMine(readBusWorkMine('atlas', { ...options, subagents: { dir } }));
+    expect(lines).toContain('subagents=1 shown=1 source=available unreadable=0');
+    const row = lines.find(line => line.includes('sa-00000000000000aa'));
+    expect(row).toContain('parent=session-1 depth=1 tier=fast state=held');
+    expect(row).toContain('lane=local-1 model=model-x');
+    expect(row).toContain('scope=src/');
+  });
+});
+
 describe('orgOutbox section', () => {
   const STORE_ID = '123e4567-e89b-42d3-a456-426614174000';
   const role = (id: string, over: Record<string, unknown> = {}) => ({

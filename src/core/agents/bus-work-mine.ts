@@ -104,6 +104,7 @@ import { handoffPressure } from './session-handoff-schema.js';
 import { readFleetCoordinationPending, type FleetAssignment, type FleetCoordinationPending, type FleetMessage, type FleetPendingReturn } from '../fleet/coordination.js';
 import { listWorkBoard, WORK_BOARD_MAX_LIMIT, type WorkBoardItem, type WorkBoardResult } from '../comms/work-board.js';
 import type { WorkItemState } from '../comms/work-item-state.js';
+import { readSubagentStoreSource, SUBAGENT_UNSETTLED_STATES, type SubagentStoreRecord } from '../comms/unified-inbox.js';
 import type { SeatOptions, SeatState } from '../bots/seats.js';
 import { probeLocalWriteGate, type LocalWriteGateProbe } from './send-gate.js';
 import { orgPlanePaths, orgRunsRoot, readAgentPlane, undeliveredLedgerEntries } from '../org/agent-plane-reader.js';
@@ -176,6 +177,17 @@ export interface BusWorkMineOptions {
    * trail read like `forum`; the synchronous read never reads trail
    * regardless, so the option is a no-op there. */
   trail?: { dir?: string };
+  /** Subagent record store overrides for the `subagents` section. `dir`
+   * defaults to the store's own locator — `<home>/.ashlr/subagents` under
+   * `homedir()`, the path `phm subagent` and `fleet live-sessions` resolve —
+   * so the section reads the same `subagent.v1` records those surfaces and
+   * the unified inbox's subagents source serve; the digest's frozen `now`
+   * is not the records' clock (`created_at` stamps plan time). The store is
+   * host-enrolled like the peer plane and is never relocated by the
+   * digest's `root` override — `dir` is the scratch-root seam tests and
+   * callers use, the same resolution `agents bus status`'s `subagents`
+   * probe applies. */
+  subagents?: { dir?: string };
   /** Keep only work that names this job id — the same citation rule
    * `agents bus inbox --job` applies (`busBodyJobMatch`: feed `jobId`
    * bodies, worker-handoff `taskId`s, `job:<id>` thread buckets) joined
@@ -1595,6 +1607,70 @@ export type BusWorkMineSessions =
       sessions: BusWorkMineSession[]; truncated: boolean; unreadable: number }
   | { status: 'unavailable'; reason: string };
 
+/** One unsettled `subagent.v1` record — a held child plan `phm subagent spawn --apply` persisted, awaiting the scoped-dispatch path. */
+export interface BusWorkMineSubagent {
+  /** Record id (`sa-<16 hex>`) — the `phm subagent result <id>` argument. */
+  id: string;
+  /** Parent session/job label the spawn named — a routing label, never a proven bus identity or job citation. */
+  parentId: string;
+  /** Depth under the spawn root (1..3). */
+  depth: number;
+  /** Router tier the child was planned at. */
+  tier: SubagentStoreRecord['tier'];
+  /** Lane the router picked; null while unrouted. */
+  lane: string | null;
+  /** Model the router picked; null while unrouted. */
+  model: string | null;
+  /** Lifecycle state — only the unsettled states (`planned`/`held`/`running`) list. */
+  state: SubagentStoreRecord['state'];
+  /** ISO plan time — the timestamp `since`/`before` bound. */
+  createdAt: string;
+  /** Router/scope reason codes recorded at plan time. */
+  reasonCodes: string[];
+  /** Repo-relative write scope the child may touch. */
+  writeScope: string[];
+  /** Settlement reference a recorded result carries; null while the record is unsettled. */
+  resultRef: string | null;
+}
+
+/**
+ * The fleet's unsettled subagent records — the held child plans
+ * `phm subagent spawn --apply` persists under `~/.ashlr/subagents/` —
+ * folded into the digest through the same `readSubagentStoreSource` scan
+ * the unified inbox's `subagents` source and `agents bus status`'s
+ * `subagents` probe serve, so "what child work is still owed" lists beside
+ * feed jobs, session checkpoints and seat handoffs instead of behind
+ * `phm subagent list --parent` (which needs the parent id up front) or
+ * `phm comms inbox --source subagents` (the owner-facing view). The slice
+ * is fleet-wide like `sessions`/`orgOutbox`: `parent_id` is a free-form
+ * session-or-job label with no provable join to a bus identity, so no
+ * per-agent narrowing is honest — every unsettled record lists and the
+ * row's own `parentId` says who spawned it. Only `planned`/`held`/
+ * `running` records are pending work; `completed`/`failed`/`refused` are
+ * settled and never list. `source` follows the store read: `missing` a
+ * verified-absent directory, `available` the bounded scan;
+ * `unavailable` means the record set is unknown, never an empty list.
+ * `matched` is the filtered total of unsettled records, `subagents` the
+ * newest `WORK_MINE_SUBAGENTS_MAX` by `created_at` (id breaks ties) and
+ * `truncated` marks both the row cap and the scan's own file/byte bounds.
+ * `unreadable` counts `sa-*.json` files that failed the shared
+ * `subagent.v1` mirror — torn or hostile writes could hide a held plan,
+ * so they surface as a count, never as rows with invented fields.
+ * `contains` matches the row's scrubbed rendered fields, `since`/`before`
+ * bound `created_at` as the `[since, before)` window every bus read
+ * applies, and `job` never matches — a record carries no job citation the
+ * digest could prove (`parent_id` is a session label, the same rule the
+ * unified inbox's subagents source documents), so the section comes back
+ * honestly empty under it. Every other filter leaves the section whole:
+ * a record carries no envelope, band, room, sender, body kind, result or
+ * thread label the digest could prove, the same "unknown stays
+ * unfiltered" rule `sessions`/`channels`/`seats` follow.
+ */
+export type BusWorkMineSubagents =
+  | { status: 'ok'; source: 'missing' | 'available'; matched: number;
+      subagents: BusWorkMineSubagent[]; truncated: boolean; unreadable: number }
+  | { status: 'unavailable'; reason: string };
+
 /** One live coordination-ledger message pending for the agent — a `post` addressed to its labels or `all`. */
 export interface BusWorkMineCoordinationMessage {
   /** Ledger record id. */
@@ -1820,6 +1896,7 @@ export type BusWorkMineResult =
       wakes: BusWorkMineWakes; inbox: BusWorkMineInbox; mailbox: BusWorkMineMailbox;
       board: BusWorkMineBoard; workBoard: BusWorkMineWorkBoard;
       sessions: BusWorkMineSessions;
+      subagents: BusWorkMineSubagents;
       coordination: BusWorkMineCoordination;
       channels: BusWorkMineChannels;
       /** Outbound send-gate verdict — fleet-wide context like `channels`,
@@ -1866,6 +1943,8 @@ const WORK_MINE_INBOX_MAX = 20;
 const WORK_MINE_MAILBOX_MAX = 20;
 /** Open session-handoff checkpoints a digest shows, newest revision first; `matched` keeps the true total. */
 const WORK_MINE_SESSIONS_MAX = 20;
+/** Unsettled subagent records a digest shows, newest plan first; `matched` keeps the true total. */
+const WORK_MINE_SUBAGENTS_MAX = 20;
 /** Pending coordination-ledger records a digest shows per class, newest first; each class's `matched` keeps the true total. */
 const WORK_MINE_COORDINATION_MAX = 20;
 /** Undelivered org.membership bus events a digest shows, ledger replay order; `matched` keeps the true total. */
@@ -3785,6 +3864,11 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
   // any agent may plan a resume or failover — so the section needs no
   // agent scoping, only the shared job/contains/since/before filters.
   const sessions = sessionsSection(options, contains, sinceMs, beforeMs);
+  // Unsettled subagent plans are fleet-wide pending work like the session
+  // checkpoints — any agent's spawn --apply could have written them — so
+  // the section needs no agent scoping either, only the shared
+  // contains/since/before filters (`job` never matches, documented above).
+  const subagents = subagentsSection(options, contains, sinceMs, beforeMs);
   // The coordination ledger's pending surface is per-agent like the
   // mailbox/board sections — messages, proposals and return intents
   // addressed to or owed by the agent's labels — so it scopes through the
@@ -3838,7 +3922,7 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
     ...(options.with === undefined ? {} : { with: options.with }),
     claims, claimDrift, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies,
     threads, awaiting, blocked, wakes, inbox, mailbox, board,
-    workBoard, sessions, coordination, channels, sendGate, orgOutbox };
+    workBoard, sessions, subagents, coordination, channels, sendGate, orgOutbox };
 }
 
 /**
@@ -4019,6 +4103,68 @@ function sessionsSection(options: BusWorkMineOptions, contains: string | undefin
       head: entry.head,
       resumeBy: new Date(Date.parse(entry.at) + SESSION_RESUME_WINDOW_MS).toISOString(),
     })) };
+}
+
+/** The `subagents` section's `--contains` haystack: the record's scrubbed
+ * descriptive fields — parent label, tier, lane, model, state, reason codes
+ * and write scope — joined and normalized like every other bus `--contains`
+ * haystack. The record id is an identifier, never search text; it keeps its
+ * own field. */
+function subagentSearchText(record: SubagentStoreRecord): string {
+  return scrubSecrets([record.parent_id, record.tier, record.lane ?? '', record.model ?? '',
+    record.state, record.reason_codes.join(' '), record.write_scope.join(' ')].join(' '))
+    .toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * The `subagents` digest section: the fleet's unsettled `subagent.v1`
+ * records through the same `readSubagentStoreSource` bounded scan the
+ * unified inbox's `subagents` source and `agents bus status`'s `subagents`
+ * probe serve, so held child plans awaiting the scoped-dispatch path list
+ * beside feed jobs and session checkpoints instead of behind
+ * `phm subagent list --parent`. The slice is fleet-wide like `sessions` —
+ * `parent_id` is a session-or-job label with no provable bus-identity join,
+ * so no per-agent narrowing is honest. `job` never matches: a record
+ * carries no job citation (`parent_id` is a session label, the same rule
+ * the inbox source documents), so the section reports an honest empty
+ * match under it while still reporting the store's real `source`.
+ * `contains` matches the row's scrubbed rendered fields and
+ * `since`/`before` bound `created_at` as `[since, before)`; every other
+ * filter leaves the section whole — a record carries no envelope, band,
+ * room, sender, body kind, result or thread label. An uninspectable or
+ * unsafe store is `unavailable`, never an empty list.
+ */
+function subagentsSection(options: BusWorkMineOptions, contains: string | undefined,
+  sinceMs: number | undefined, beforeMs: number | undefined): BusWorkMineSubagents {
+  let read: ReturnType<typeof readSubagentStoreSource>;
+  try { read = readSubagentStoreSource({ dir: options.subagents?.dir }); }
+  catch { return { status: 'unavailable', reason: 'subagents-unreadable' }; }
+  if (read.state === 'unavailable') return { status: 'unavailable', reason: 'subagents-unreadable' };
+  const source = read.state === 'missing' ? 'missing' as const : 'available' as const;
+  const unsettled = read.records.filter(record => SUBAGENT_UNSETTLED_STATES.has(record.state));
+  const filtered = unsettled.filter(record => {
+    if (options.job !== undefined) return false;
+    if (contains !== undefined && !subagentSearchText(record).includes(contains)) return false;
+    if (sinceMs !== undefined || beforeMs !== undefined) {
+      const at = Date.parse(record.created_at);
+      if (!Number.isFinite(at) || (sinceMs !== undefined && at < sinceMs) ||
+          (beforeMs !== undefined && at >= beforeMs)) return false;
+    }
+    return true;
+  });
+  // Newest plan first — the recency order a pending-work digest wants —
+  // with the record id breaking ties so the order is deterministic.
+  filtered.sort((a, b) => (b.created_at > a.created_at ? 1 : b.created_at < a.created_at ? -1 :
+    a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const matched = filtered.length;
+  return { status: 'ok', source, matched,
+    unreadable: read.unreadable,
+    truncated: read.truncated || matched > WORK_MINE_SUBAGENTS_MAX,
+    subagents: filtered.slice(0, WORK_MINE_SUBAGENTS_MAX).map(record => ({
+      id: record.id, parentId: record.parent_id, depth: record.depth, tier: record.tier,
+      lane: record.lane, model: record.model, state: record.state, createdAt: record.created_at,
+      reasonCodes: [...record.reason_codes], writeScope: [...record.write_scope],
+      resultRef: record.result_ref })) };
 }
 
 /**
@@ -4741,6 +4887,21 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
         `lane=${session.lane} model=${session.model} tier=${session.minTier} repo=${session.repo} ` +
         `signal=${session.signal}${session.pressure ? ' pressure' : ''} needs=${needs} ` +
         `head=${session.head} resumeBy=${session.resumeBy}`);
+    }
+  }
+
+  const subagents = result.subagents;
+  if (subagents.status !== 'ok') {
+    lines.push(`subagents=unknown ${subagents.status}`);
+  } else {
+    lines.push(`subagents=${subagents.matched} shown=${subagents.subagents.length}` +
+      `${subagents.truncated ? '+truncated' : ''} source=${subagents.source} unreadable=${subagents.unreadable}`);
+    for (const sub of subagents.subagents) {
+      const reasons = sub.reasonCodes.length === 0 ? '' : ` reasons=${mineField(sub.reasonCodes.join(','), 200)}`;
+      const scope = sub.writeScope.length === 0 ? '' : ` scope=${mineField(sub.writeScope.join(' '), 200)}`;
+      lines.push(`  ${sub.id} parent=${mineField(sub.parentId, 128)} depth=${sub.depth} tier=${sub.tier} ` +
+        `state=${sub.state} lane=${sub.lane ?? 'unrouted'} model=${sub.model ?? 'unknown'} at=${sub.createdAt}` +
+        `${reasons}${scope}`);
     }
   }
 
