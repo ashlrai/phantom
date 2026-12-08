@@ -6,8 +6,9 @@
  * verdicts and the publish station's recorded verdicts — the runs-root
  * dispatch event log's reap-timeout kill verdicts, the stray-stop
  * reaper's termination journals, the merge pipeline's red-master
- * journal of recorded culprit merges, and the cross-review ledger's
- * recorded reject verdicts) plus
+ * journal of recorded culprit merges, the cross-review ledger's
+ * recorded reject verdicts, and the merge-events ledger's recorded
+ * check failures) plus
  * `phm lanes health`, clusters the failures by
  * engine / tier / reason theme, and turns the worst clusters into at most
  * MAX_HYPOTHESES bounded HarnessConfigV1 patch hypotheses (prompt overlay,
@@ -35,7 +36,7 @@ import { isNodePoolLedgerRow } from '../fleet/jobs-ledger-dialect.js';
 import { STRAY_ID_PATTERN } from '../fleet/stray-slots.js';
 import { redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from '../improve/merge-bisect-backlog.js';
 import { firstLedgerString, isPlainRecord, LEDGER_EVENT_KEYS, LEDGER_JOB_KEYS, LEDGER_LANE_KEYS, LEDGER_URL_KEYS, parseLedgerTs } from '../metrics/loop.js';
-import { foldCrossReviews, ROUTER_CROSS_REVIEW_LEDGER_RELATIVE } from '../router/outcomes.js';
+import { foldCrossReviews, foldMergeEvents, ROUTER_CROSS_REVIEW_LEDGER_RELATIVE, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE } from '../router/outcomes.js';
 import { LOCAL_EVAL_EXERCISABLE, startExperiment, unexercisableReason } from './experiments.js';
 import {
   activeHarnessConfig,
@@ -110,10 +111,11 @@ interface JobFact {
   theme: FailureTheme;
   /**
    * The standing terminal verdict was an unmerged close/reject — the only
-   * failure shape the recorded cross-review reject join may re-theme.
-   * Timeout, empty, capacity and every other recorded failure keeps its own
-   * theme: a review verdict beside them is evidence about the PR, never the
-   * cause of the recorded failure.
+   * failure shape the recorded cross-review reject and merge-queue
+   * check-failure joins may re-theme. Timeout, empty, capacity and every
+   * other recorded failure keeps its own theme: standing PR evidence
+   * beside them is evidence about the PR, never the cause of the
+   * recorded failure.
    */
   unmergedClose: boolean;
 }
@@ -642,11 +644,32 @@ export function terminationOutcomeRows(
  * PR that landed after review iteration is not a failure — and a
  * contested or foreign claim never resolves. Absent, empty or unmatched
  * keys change nothing.
+ *
+ * `mergeCheckKeys` is the standing per-PR set (`owner/repo#n`) of PRs
+ * whose merge-events ledger rows recorded at least one `check_observed`
+ * failure conclusion — `mergeQueueCheckKeys` over
+ * <runs>/metrics/merge-events.jsonl, the same `foldMergeEvents` collapse
+ * the outcome fold's `merge_queue` join reads. A PR the merge queue's
+ * sampler watched go red and that was then closed unmerged is the
+ * fleet's checks-bounce failure: without the join it reads `other`
+ * beside every unexplained close, and the cluster's prompt overlay
+ * cannot tell a red-CI close from an operator close. The same claim
+ * rule applies: a failed job whose standing terminal verdict was an
+ * unmerged close/reject (`unmergedClose`), whose own theme is still
+ * 'other' — a recorded cause always wins — whose verdict row names
+ * exactly one PR key claimed by that job alone, and whose claimed PR
+ * stands in the set reads theme 'checks'. The evidence carries no
+ * per-failure timestamp, so like the breakage set the job's own stamp
+ * stays `at`; a recorded review reject keeps its 'review' theme
+ * because the review join runs first, merged jobs are untouched, and a
+ * contested or foreign claim never resolves. Absent, empty or
+ * unmatched keys change nothing.
  */
 export function foldOutcomes(
   texts: readonly (string | null)[], now: number, windowMs: number,
   breakagePrKeys?: ReadonlySet<string> | null,
   reviewRejects?: ReadonlyMap<string, number> | null,
+  mergeCheckKeys?: ReadonlySet<string> | null,
 ): Map<string, JobFact> {
   const jobs = new Map<string, JobFact>();
   const reverts = new Map<string, { at: number; theme: FailureTheme }>();
@@ -655,7 +678,8 @@ export function foldOutcomes(
   // evidence — absent evidence changes nothing, matching the sibling folds.
   const breakKeys = breakagePrKeys != null && breakagePrKeys.size > 0 ? breakagePrKeys : null;
   const rejectKeys = reviewRejects != null && reviewRejects.size > 0 ? reviewRejects : null;
-  const needsClaims = breakKeys !== null || rejectKeys !== null;
+  const checkKeys = mergeCheckKeys != null && mergeCheckKeys.size > 0 ? mergeCheckKeys : null;
+  const needsClaims = breakKeys !== null || rejectKeys !== null || checkKeys !== null;
   const claims = needsClaims ? new Map<string, Set<string>>() : null;
   const verdictPrKeys = needsClaims ? new Map<string, string | null>() : null;
   for (const text of texts) {
@@ -810,6 +834,31 @@ export function foldOutcomes(
       const rejectedAt = rejectKeys.get(prKey);
       if (rejectedAt === undefined || rejectedAt > job.at) continue;
       job.theme = 'review';
+    }
+  }
+  // The merge-events ledger is the merge pipeline's own record of the
+  // PRs it sampled: a `check_observed` failure conclusion is the head
+  // rollup going red inside the queue's required-check gate. A PR that
+  // went red there and was then closed unmerged is a checks-bounce
+  // failure the terminal row alone cannot name — its state reads
+  // CLOSED and its reason is usually the bare word, so the fold would
+  // theme it 'other' beside every unexplained close. A failed job
+  // whose standing verdict was an unmerged close/reject, whose theme
+  // is still 'other' (a recorded cause always wins, and a review
+  // reject already claimed 'review' above), whose verdict row's pull
+  // URL is claimed by exactly that job, and whose claimed PR recorded
+  // a check failure reads theme 'checks' — the failure mode the checks
+  // overlay addresses. The fold keeps no per-failure timestamp, so the
+  // job's own stamp stays `at`; merged jobs are untouched, and a
+  // contested or foreign claim never resolves.
+  if (checkKeys !== null) {
+    for (const [id, job] of jobs) {
+      if (!job.failed || !job.unmergedClose || job.theme !== 'other') continue;
+      const prKey = verdictPrKeys?.get(id) ?? null;
+      if (prKey === null) continue;
+      const claimants = claims?.get(prKey);
+      if (claimants?.size !== 1 || !claimants.has(id)) continue;
+      if (checkKeys.has(prKey)) job.theme = 'checks';
     }
   }
   // A publish-gate refusal is the job's terminal record when no merge or
@@ -987,6 +1036,13 @@ export interface ProposeOptions {
    * fold as review-theme evidence on unmerged-close failures.
    */
   crossReviewText?: string | null;
+  /**
+   * Runs metrics/merge-events.jsonl text override (tests); absent = read
+   * the ledger under <runsDir>/metrics/. The recorded check_observed
+   * failure conclusions join the fold as checks-theme evidence on
+   * unmerged-close failures.
+   */
+  mergeEventsText?: string | null;
   /** Base config override (tests); absent = the active harness. */
   base?: HarnessConfigV1;
 }
@@ -1033,6 +1089,26 @@ function reviewRejectMap(text: string): Map<string, number> {
 }
 
 /**
+ * The standing merge-blocking check verdicts one merge-events ledger
+ * text resolves: `owner/repo#n` keys whose recorded rows include at
+ * least one `check_observed` failure conclusion — the merge queue's
+ * sampled head-rollup going red, the same `check_failures` count the
+ * outcome fold's `merge_queue` evidence and `ci_first_pass` verdict
+ * read through `foldMergeEvents`. Pending and success observations,
+ * blocked reasons that fire on an in-flight wait, conflicts, retries
+ * and recuts are not check failures and never join; a PR whose checks
+ * only ever passed or stayed pending is absent — unknown stays
+ * unknown.
+ */
+function mergeQueueCheckKeys(text: string): Set<string> {
+  const keys = new Set<string>();
+  for (const [key, evidence] of foldMergeEvents(text)) {
+    if (evidence.check_failures > 0) keys.add(key);
+  }
+  return keys;
+}
+
+/**
  * Build the proposal report. Dry run (default) reads the ledgers and the
  * active harness and writes nothing; `apply` additionally queues each
  * accepted hypothesis through startExperiment().
@@ -1040,7 +1116,7 @@ function reviewRejectMap(text: string): Map<string, number> {
 export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<ProposeReport> {
   const now = opts.now ?? new Date();
   const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
-  const [jobsText, eventsText, stopsText, ghostsText, redMasterText, crossReviewText] = await Promise.all([
+  const [jobsText, eventsText, stopsText, ghostsText, redMasterText, crossReviewText, mergeEventsText] = await Promise.all([
     opts.jobsText !== undefined ? opts.jobsText : readTail(join(runsDir, 'metrics', 'jobs.jsonl')),
     // The job-verdict stream is the runs-ROOT log dispatchd/restock ev() appends to —
     // never queue/dispatch-events.log, the planner's separate stream.
@@ -1055,6 +1131,9 @@ export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<
     // The cross-review ledger under the ASHLR home — the recorded reject
     // verdicts a closed-unmerged PR's 'other' theme cannot name itself.
     opts.crossReviewText !== undefined ? opts.crossReviewText : readTail(join(ashlrHome(), ROUTER_CROSS_REVIEW_LEDGER_RELATIVE)),
+    // The merge queue's sampled check ledger — the recorded check
+    // failures a closed-unmerged PR's 'other' theme cannot name itself.
+    opts.mergeEventsText !== undefined ? opts.mergeEventsText : readTail(join(runsDir, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE)),
   ]);
   const windowMs = PROPOSE_WINDOW_DAYS * DAY_MS;
   const jobs = foldOutcomes(
@@ -1063,6 +1142,7 @@ export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<
     windowMs,
     redMasterText === null ? null : redMasterBreakageKeys(redMasterText),
     crossReviewText === null ? null : reviewRejectMap(crossReviewText),
+    mergeEventsText === null ? null : mergeQueueCheckKeys(mergeEventsText),
   );
   const health = opts.laneHealth ?? null;
   const clusters = clusterFailures(jobs, health);
