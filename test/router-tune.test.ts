@@ -259,6 +259,92 @@ describe('tuneRouterWeights', () => {
     expect(byLane['lane-b']).toMatchObject({ attempts: 1, hinted: 0, overridden: 0, diverged: 0 });
   });
 
+  it('tallies joined cross-review verdicts and review-load observations per cohort without feeding the weight', async () => {
+    // The outcome fold joins cross_review/review_load from the ASHLR-home
+    // side ledgers (fleet/cross-review.jsonl, devin/review-signals.jsonl);
+    // tuneRouterWeights resolves that root through ashlrHome(), so the
+    // test points ASHLR_HOME at a scratch install carrying both journals.
+    const root = mkdtempSync(join(tmpdir(), 'router-tune-'));
+    roots.push(root);
+    const ashlar = join(root, 'ashlr');
+    mkdirSync(join(root, 'metrics'), { recursive: true });
+    mkdirSync(join(ashlar, 'fleet'), { recursive: true });
+    mkdirSync(join(ashlar, 'devin'), { recursive: true });
+    const pr = (n: number) => `https://github.com/ashlrai/phantom/pull/${n}`;
+    const jobs = [
+      // lane-a: approve + triggered(2 findings), reject + refused, no review rows.
+      JSON.stringify({ job: 'j1', event: 'claim', lane: 'lane-a', pr_url: pr(101), ts: '2026-11-17T00:00:00Z' }),
+      JSON.stringify({ job: 'j1', lane: 'lane-a', phase: 'MERGED', pr_url: pr(101), ts: '2026-11-17T01:00:00Z', mergedAt: '2026-11-17T02:00:00Z' }),
+      JSON.stringify({ job: 'j2', event: 'claim', lane: 'lane-a', pr_url: pr(102), ts: '2026-11-17T00:10:00Z' }),
+      JSON.stringify({ job: 'j2', lane: 'lane-a', phase: 'MERGED', pr_url: pr(102), ts: '2026-11-17T01:10:00Z', mergedAt: '2026-11-17T02:10:00Z' }),
+      JSON.stringify({ job: 'j3', event: 'claim', lane: 'lane-a', pr_url: pr(103), ts: '2026-11-17T00:20:00Z' }),
+      JSON.stringify({ job: 'j3', lane: 'lane-a', phase: 'MERGED', pr_url: pr(103), ts: '2026-11-17T01:20:00Z', mergedAt: '2026-11-17T02:20:00Z' }),
+      // lane-b: failed verdict + triggered observation whose findings fetch failed.
+      JSON.stringify({ job: 'j4', event: 'claim', lane: 'lane-b', pr_url: pr(104), ts: '2026-11-17T00:30:00Z' }),
+      JSON.stringify({ job: 'j4', lane: 'lane-b', phase: 'MERGED', pr_url: pr(104), ts: '2026-11-17T01:30:00Z', mergedAt: '2026-11-17T02:30:00Z' }),
+      // lane-c: merged with no PR claim — joins no review evidence at all.
+      job('j5', 'lane-c', true),
+    ].join('\n');
+    writeFileSync(join(root, 'metrics', 'jobs.jsonl'), jobs);
+    const review = (n: number, outcome: string, at: string) => JSON.stringify({
+      schemaVersion: 1, kind: 'review', at,
+      repo: 'ashlrai/phantom', pr: n, prUrl: pr(n),
+      reviewedHeadSha: 'a'.repeat(40), diffSha256: 'b'.repeat(64),
+      producerPool: 'mac-a', producerFamily: 'openai',
+      reviewerPool: 'mac-b', reviewerFamily: 'claude',
+      outcome, reasons: [], failure: null, skippedFor: [],
+    });
+    writeFileSync(join(ashlar, 'fleet', 'cross-review.jsonl'), [
+      review(101, 'approve', '2026-11-17T00:40:00Z'),
+      review(102, 'reject', '2026-11-17T00:50:00Z'),
+      review(104, 'failed', '2026-11-17T01:00:00Z'),
+    ].join('\n'));
+    const head = 'a'.repeat(40);
+    const signal = (n: number, state: 'triggered' | 'refused', findingsCount: number | null, findingsSampled: number, at: string, reason?: string) => JSON.stringify({
+      v: 1, at, repo: 'ashlrai/phantom', number: n, headSha: head,
+      key: `ashlrai/phantom#${n}@${head}`,
+      state, ...(reason !== undefined ? { reason } : {}),
+      findingsCount, findingsSampled,
+      engine: 'devin', model: 'devin-review', family: 'cognition', seatId: 'seat-1',
+    });
+    writeFileSync(join(ashlar, 'devin', 'review-signals.jsonl'), [
+      signal(101, 'triggered', 2, 2, '2026-11-17T00:45:00Z'),
+      signal(102, 'refused', null, 0, '2026-11-17T00:55:00Z', 'head-moved'),
+      signal(104, 'triggered', null, 0, '2026-11-17T01:05:00Z'),
+    ].join('\n'));
+    const priorAshlrHome = process.env['ASHLR_HOME'];
+    process.env['ASHLR_HOME'] = ashlar;
+    try {
+      const report = await tuneRouterWeights({ runsDir: root, minSample: 1, now: NOW });
+      const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+      expect(byLane['lane-a']).toMatchObject({
+        attempts: 3, resolved: 3, merged: 3,
+        cross_review_known: 2,
+        cross_review: { approve: 1, reject: 1, failed: 0, skipped: 0 },
+        review_load_known: 2,
+        review_load: { triggered: 1, refused: 1, findings_mean: 2 },
+      });
+      expect(byLane['lane-b']).toMatchObject({
+        cross_review_known: 1,
+        cross_review: { approve: 0, reject: 0, failed: 1, skipped: 0 },
+        review_load_known: 1,
+        // The failed findings fetch is unknown, never a zero mean.
+        review_load: { triggered: 1, refused: 0, findings_mean: null },
+      });
+      // No PR claim and no review rows: honest zero-known, null tallies.
+      expect(byLane['lane-c']).toMatchObject({
+        cross_review_known: 0, cross_review: null,
+        review_load_known: 0, review_load: null,
+      });
+      // Advisory context never feeds the weight: every cohort merged 100%
+      // of the pool's held merges, so each weight stays the pool rate.
+      expect(report.cohorts.every((c) => c.weight === 1 && c.status === 'proposed')).toBe(true);
+    } finally {
+      if (priorAshlrHome === undefined) delete process.env['ASHLR_HOME'];
+      else process.env['ASHLR_HOME'] = priorAshlrHome;
+    }
+  });
+
   it('rejects invalid parameters and relative roots', async () => {
     const root = runsDir();
     await expect(tuneRouterWeights({ runsDir: root, minSample: 0 })).rejects.toThrow(RangeError);
