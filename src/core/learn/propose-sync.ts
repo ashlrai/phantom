@@ -3,7 +3,9 @@
  * proposals.
  *
  * `phm learn propose` folds the last 7 days of fleet outcomes
- * (metrics/jobs.jsonl plus the dispatch event log) into failure clusters
+ * (metrics/jobs.jsonl plus the dispatch event log, the reaper's
+ * termination journals and the merge pipeline's red-master journal)
+ * into failure clusters
  * and synthesizes bounded HarnessConfigV1 patch hypotheses — but only
  * when a human runs the CLI or the disabled weekly automation fires, so
  * on a fleet where nobody does the dispatch-outcome evidence never
