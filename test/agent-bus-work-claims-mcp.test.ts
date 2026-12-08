@@ -99,7 +99,8 @@ interface ClaimsPage {
   status?: string;
   source: string;
   claims: { id: string; owner: string; state: string; cursor: number; receivedAt: number;
-    leaseUntil: number; completedAt: number | null }[];
+    leaseUntil: number; completedAt: number | null;
+    message?: { status: string; claimKeys?: string[] } }[];
   matched?: number;
   omitted?: number;
   owner?: { ref: string; identity: string | null; registry: string };
@@ -139,6 +140,7 @@ describe('ashlr_agent_bus_work_claims registration', () => {
         owner: { type: 'string' }, excludeOwner: { type: 'string' },
         id: { type: 'string' }, since: { type: 'string' }, before: { type: 'string' },
         contains: { type: 'string' }, limit: { type: 'integer' },
+        job: { type: 'string' }, key: { type: 'string' },
         from: { type: 'string' }, excludeFrom: { type: 'string' },
         to: { type: 'string' }, with: { type: 'string' },
         channel: { type: 'string' }, topic: { type: 'string' },
@@ -167,6 +169,9 @@ describe('ashlr_agent_bus_work_claims argument gates', () => {
       { with: 'peer' }, { with: 'peer', to: 'has space' },
       { channel: 'Bad Channel' }, { channel: 'has space' }, { channel: '' }, { channel: 5 }, { channel: null },
       { topic: 'has space' }, { topic: 'Bad Topic' }, { topic: '' }, { topic: 5 }, { topic: null },
+      // `key` takes the wider v2 claim-key grammar — wider than the
+      // printable routing-label bound `id`/`job` validate under.
+      { key: 'bogus' }, { key: 'has space' }, { key: 'repo:bad' }, { key: '' }, { key: 5 }, { key: null },
     ];
     for (const args of bad) {
       const result = await callNativeTool(NAME, args);
@@ -286,6 +291,26 @@ describe('ashlr_agent_bus_work_claims read', () => {
     expect((await read({ topic: 'deploys' })).claims.map(row => row.id)).toEqual(['env-room']);
     expect((await read({ channel: 'releases', topic: 'deploys' })).claims.map(row => row.id)).toEqual(['env-room']);
     expect((await read({ channel: 'other' })).claims).toEqual([]);
+  });
+
+  it('filters by key on the leased body\'s declared claim keys', async () => {
+    const posted = appendBusInbox({ id: 'env-key', from: 'planner', to: 'worker', priority: 'P1',
+      ttl: 3_600_000, body: { kind: 'work.post', jobId: 'job-key', title: 'Ship', repo: 'ashlrai/phantom',
+        claimKeys: ['repo:ashlrai/phantom', 'queue:lane-mcp'] } },
+      { root: fleetRoot, now: () => NOW - 5_000 });
+    expect(posted.status).toBe('posted');
+    acquire('env-key', 'worker');
+    seedClaim('env-plain', 'worker', { receivedAt: NOW - 4_000 });
+    // A repo: query overlaps the declared repo: key — the plain claim's
+    // body names no provable keys and stays out.
+    const byRepo = await read({ key: 'repo:ashlrai/phantom' });
+    expect(byRepo.claims.map(row => row.id)).toEqual(['env-key']);
+    expect(byRepo.claims[0]!.message).toMatchObject({ status: 'resolved',
+      claimKeys: ['queue:lane-mcp', 'repo:ashlrai/phantom'] });
+    const byQueue = await read({ key: 'queue:lane-mcp' });
+    expect(byQueue.claims.map(row => row.id)).toEqual(['env-key']);
+    // A well-formed key nothing declares is an honest empty match.
+    expect((await read({ key: 'queue:absent' })).claims).toEqual([]);
   });
 
   it('keeps unavailable honest — a damaged journal never reads as an empty list', async () => {
