@@ -24,6 +24,7 @@ function fixture() {
   mkdirSync(join(root, 'desktop/src-tauri'), { recursive: true });
   mkdirSync(join(root, '.github/workflows'), { recursive: true });
   mkdirSync(join(root, 'docs'), { recursive: true });
+  mkdirSync(join(root, 'examples'), { recursive: true });
   const putJson = (path: string, value: unknown) => writeFileSync(join(root, path), `${JSON.stringify(value, null, 2)}\n`);
   putJson('package.json', { name: '@ashlr/phantom', version: '3.27.0', dependencies: { unrelated: '3.27.0' } });
   putJson('package-lock.json', { name: '@ashlr/phantom', version: '3.27.0', lockfileVersion: 3, packages: {
@@ -71,10 +72,18 @@ describe('candidate version synchronization', () => {
     const beforeProse = ['index.html', 'ecosystem.html'].map(file => prose(read(root, `site/${file}`)));
     const future = '## [3.28.0] — 2026-11-06\n\nThis future source release verifies that notes, candidate metadata and managed site facts stay coherent.\n\n';
     writeFileSync(join(root, 'CHANGELOG.md'), baseline.replace('## [Unreleased]', `${future}## [Unreleased]`));
+    // A stale managed freshness block proves the release sync regenerates
+    // the markdown surface, not only the site/*.html one it always ran.
+    writeFileSync(join(root, 'docs/QUICKSTART.md'), `${read(root, 'docs/QUICKSTART.md')}\n<!-- fresh:begin install-snippet -->\nstale\n<!-- fresh:end -->\n`);
     syncReleaseNotes(root, '3.28.0');
     expect(syncCandidateVersion(root, '3.28.0', { check: true }).matches).toBe(true);
     expect(json(root, '.release-please-manifest.json')).toEqual({ '.': '3.28.0' });
     expect(synchronize(root, { check: true })).toEqual([]);
+    // The release sync also regenerated the markdown fresh: block and the
+    // site/llms*.txt surface from the new release facts — the drift every
+    // release commit used to leave for verify-changed's docs-sync gate.
+    expect(read(root, 'docs/QUICKSTART.md')).toContain('npm install -g @ashlr/phantom@3.28.0');
+    expect(read(root, 'site/llms-full.txt')).toContain('3.28.0');
     const notes = read(root, 'CHANGELOG.md');
     expect(notes.indexOf('## [Unreleased]')).toBeLessThan(notes.indexOf('## [3.28.0]'));
     expect(notes.endsWith(historical)).toBe(true);
