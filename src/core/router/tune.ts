@@ -106,7 +106,28 @@ import {
 // `pressured` count under the fleet's own MEMORY_GUARD severe legs, so a
 // cohort whose merge evidence was produced under recorded host pressure
 // reads differently than one built on headroom. All advisory — none of it
-// feeds the weight. The report also carries the outside-PR community-seat
+// feeds the weight. Each cohort also reports `usage_known` and a `usage`
+// block over the recorded resource-consumption evidence the outcome fold
+// already joined — the same per-group figures router.weight-proposals
+// carries as its tokens/token-mix/acus/pool_pct_used/modeled_cost/
+// usage_missing/diff evidence, folded here over every member outcome:
+// the finish row's `tokens_total` and its `tokens_in`/`tokens_out`/
+// `tokens_cache_read`/`tokens_cache_write` breakdown (the four share
+// means under the sibling fold's validity rule — fresh input is
+// tokens_in minus the cache figures), the Devin lane's `acus` spend,
+// the reward ledger's `pool_pct_used` subscription percentage points,
+// the job-cost-model ledger's `modeled_cost_usd` estimate, the
+// `usage_missing` capture-gap coverage count and the finish row's
+// `diff_files`/`diff_lines`. Every figure keeps its own unit and
+// coverage — tokens, ACU, percentage points, modeled USD, files and
+// lines never sum or average together — so a cohort's merge rate
+// built on subscription lanes reads the consumption evidence
+// `cost_per_merged_usd` cannot show (that figure covers only
+// cost_usd-recording lanes), and a cohort whose merges were cheap
+// token-wise but heavy on modeled spend reads the recorded mix beside
+// it. Advisory only — none of it feeds the weight; the block is null
+// when no member recorded a consumption signal, never zero-filled.
+// The report also carries the outside-PR community-seat
 // tallies the caller supplies through `communitySeats` — the same
 // metrics/outside-pr-outcomes.jsonl fold router.weight-proposals reports:
 // per-attributed-agent merge/closure verdicts plus the journaled
@@ -823,6 +844,102 @@ export interface RouterTuneCohort {
   pool_vitals_known: number;
   pool_vitals: RouterTuneHostVitals | null;
   /**
+   * Member outcomes carrying at least one recorded resource-consumption
+   * signal — the finish row's usage block (`tokens_total` and its
+   * `tokens_in`/`tokens_out`/`tokens_cache_read`/`tokens_cache_write`
+   * breakdown, `acus`, the `usage_missing` capture-gap label), the
+   * cost-projection joins (`pool_pct_used`, `modeled_cost_usd`) and
+   * the finish row's diff metrics (`diff_files`/`diff_lines`) the
+   * outcome fold already carries. `usage` keeps each signal's own
+   * coverage and mean in its own unit — tokens, ACU, subscription
+   * percentage points, modeled USD, files and lines never sum or
+   * average together — plus the token mix's share means under the
+   * sibling fold's validity rule. This is the per-cohort "what the
+   * work consumed and produced" evidence `cost_per_merged_usd`
+   * cannot show: that figure covers only `cost_usd`-recording lanes,
+   * while subscription lanes' consumption evidence is exactly these
+   * fields. The same per-group figures router.weight-proposals
+   * carries, folded here over every member outcome (resolved or
+   * not). Advisory only — none of it feeds the weight. The block is
+   * null when no member recorded a consumption signal, never
+   * zero-filled.
+   */
+  usage_known: number;
+  usage: {
+    /** Member outcomes whose finish row recorded a tokens_total. */
+    tokens_known: number;
+    /** Mean recorded tokens_total; null when none recorded. */
+    tokens_total_mean: number | null;
+    /**
+     * Member outcomes carrying a complete recorded token breakdown —
+     * all four of tokens_in/out/cache_read/cache_write non-null and
+     * non-negative against a positive tokens_total with
+     * cache_read + cache_write <= tokens_in, the same validity rule
+     * the token-mix outcome fold applies. The four share means each
+     * divide by this count: fresh input is tokens_in minus the cache
+     * figures, so cache reads bill at a fraction of fresh input on
+     * the metered lanes and two cohorts' equal token totals can be
+     * very different effective costs — a group whose jobs recorded
+     * only tokens_total contributes tokens_known coverage but no mix
+     * evidence.
+     */
+    token_mix_known: number;
+    /** Mean fresh-input share over token_mix_known; null when none recorded. */
+    token_fresh_input_share_mean: number | null;
+    /** Mean cache-read share over token_mix_known; null when none recorded. */
+    token_cache_read_share_mean: number | null;
+    /** Mean cache-write share over token_mix_known; null when none recorded. */
+    token_cache_write_share_mean: number | null;
+    /** Mean output share over token_mix_known; null when none recorded. */
+    token_output_share_mean: number | null;
+    /**
+     * Member outcomes whose finish row recorded `acus` — the Devin
+     * lane's billed ACU spend, the only cost evidence subscription
+     * lanes record. A different unit than every other figure in the
+     * block: the means never mix.
+     */
+    acus_known: number;
+    /** Mean recorded acus; null when none recorded. */
+    acus_mean: number | null;
+    /**
+     * Member outcomes whose reward-signal row recorded
+     * `cost.pctUsedDelta` — the subscription-pool percentage points
+     * the job consumed, bounded to [0, 100]. The only per-job
+     * subscription-quota cost figure: subscription lanes record no
+     * cost_usd and acus covers only the Devin lane.
+     */
+    pool_pct_used_known: number;
+    /** Mean recorded pool_pct_used; null when none recorded. */
+    pool_pct_used_mean: number | null;
+    /**
+     * Member outcomes whose job-cost-model.jsonl rows summed a
+     * modeled USD estimate — the ops-side cost projection's per-job
+     * figure, subscription lanes' only per-job dollar estimate (the
+     * metered lane's realSpendUsd duplicates cost_usd and is never
+     * joined). A modeled estimate, never billed spend.
+     */
+    modeled_cost_known: number;
+    /** Mean recorded modeled_cost_usd; null when none recorded. */
+    modeled_cost_usd_mean: number | null;
+    /**
+     * Member outcomes whose finish row recorded a `usage_missing`
+     * capture-gap label — finishes whose usage stayed unknowable,
+     * with the ledger's own devin-/claude-/tokens-line- reason. A
+     * coverage count only: it marks how much of the cohort's usage
+     * evidence is absent by record, and the reason tally lives at
+     * set level like the sibling's.
+     */
+    usage_missing_known: number;
+    /** Member outcomes whose finish row recorded a diff_files count. */
+    diff_files_known: number;
+    /** Mean recorded diff_files; null when none recorded — untracked files leave the total unmeasurable. */
+    diff_files_mean: number | null;
+    /** Member outcomes whose finish row recorded a diff_lines count. */
+    diff_lines_known: number;
+    /** Mean recorded diff_lines; null when none recorded. */
+    diff_lines_mean: number | null;
+  } | null;
+  /**
    * Member outcomes carrying a recorded `repo` — the bounded repo
    * label the outcome fold joined (a bare fleet name or `owner/repo`
    * pair, newest recognized value wins). `repos` tallies the recorded
@@ -1442,6 +1559,25 @@ interface CohortAcc {
   poolSwapKnown: number;
   poolSwapSum: number;
   poolPressured: number;
+  usageKnown: number;
+  tokensKnown: number;
+  tokensSum: number;
+  tokenMixKnown: number;
+  tokenFreshSum: number;
+  tokenReadSum: number;
+  tokenWriteSum: number;
+  tokenOutSum: number;
+  acusKnown: number;
+  acusSum: number;
+  poolPctKnown: number;
+  poolPctSum: number;
+  modeledCostKnown: number;
+  modeledCostSum: number;
+  usageMissingKnown: number;
+  diffFilesKnown: number;
+  diffFilesSum: number;
+  diffLinesKnown: number;
+  diffLinesSum: number;
   reposKnown: number;
   repoLabels: Map<string, number>;
   modelsKnown: number;
@@ -1525,6 +1661,11 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     launchSwapKnown: 0, launchSwapSum: 0, launchPressured: 0,
     poolVitalsKnown: 0, poolMemFreeKnown: 0, poolMemFreeSum: 0,
     poolSwapKnown: 0, poolSwapSum: 0, poolPressured: 0,
+    usageKnown: 0, tokensKnown: 0, tokensSum: 0,
+    tokenMixKnown: 0, tokenFreshSum: 0, tokenReadSum: 0, tokenWriteSum: 0, tokenOutSum: 0,
+    acusKnown: 0, acusSum: 0, poolPctKnown: 0, poolPctSum: 0,
+    modeledCostKnown: 0, modeledCostSum: 0, usageMissingKnown: 0,
+    diffFilesKnown: 0, diffFilesSum: 0, diffLinesKnown: 0, diffLinesSum: 0,
     reposKnown: 0, repoLabels: new Map(),
     modelsKnown: 0, modelLabels: new Map(),
     tiersKnown: 0, tierLabels: new Map(),
@@ -1851,6 +1992,45 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
   if (o.pool_swap_gb !== null) { c.poolSwapKnown++; c.poolSwapSum += o.pool_swap_gb; }
   if ((o.pool_mem_free_pct !== null && o.pool_mem_free_pct < MEMORY_GUARD.lowFreePct)
       || (o.pool_swap_gb !== null && o.pool_swap_gb > MEMORY_GUARD.swapBackstopGb)) c.poolPressured++;
+  // Recorded resource-consumption evidence: the finish row's usage
+  // block and diff metrics plus the cost-projection joins the outcome
+  // fold already carries — tokens_total and its in/out/cache breakdown,
+  // acus (the Devin lane's billed ACU spend), pool_pct_used (the
+  // reward-signals ledger's subscription-pool percentage points),
+  // modeled_cost_usd (the job-cost-model ledger's summed modeled
+  // estimate), the usage_missing capture-gap label and the finish
+  // row's diff_files/diff_lines. Each figure keeps its own unit and
+  // coverage — the means never mix across units — and the token mix
+  // tallies only under the sibling fold's validity rule (all four
+  // breakdown figures recorded, non-negative, a positive tokens_total
+  // and cache_read + cache_write <= tokens_in so fresh input cannot
+  // go negative). usageKnown counts members carrying at least one
+  // recorded signal, the same umbrella coverage phase_times_known
+  // keeps. This is the per-cohort "what the work consumed and
+  // produced" evidence cost_per_merged_usd cannot show — that figure
+  // covers only cost_usd-recording lanes, while subscription lanes'
+  // consumption evidence is exactly these fields. Advisory only —
+  // none of it feeds the weight; the same per-group fold
+  // router.weight-proposals applies.
+  if (o.tokens_total !== null || o.acus !== null || o.pool_pct_used !== null
+      || o.modeled_cost_usd !== null || o.usage_missing !== null
+      || o.diff_files !== null || o.diff_lines !== null) c.usageKnown++;
+  if (o.tokens_total !== null) { c.tokensKnown++; c.tokensSum += o.tokens_total; }
+  if (o.tokens_in !== null && o.tokens_out !== null && o.tokens_cache_read !== null && o.tokens_cache_write !== null
+      && o.tokens_in >= 0 && o.tokens_out >= 0 && o.tokens_cache_read >= 0 && o.tokens_cache_write >= 0
+      && o.tokens_total !== null && o.tokens_total > 0 && o.tokens_cache_read + o.tokens_cache_write <= o.tokens_in) {
+    c.tokenMixKnown++;
+    c.tokenFreshSum += (o.tokens_in - o.tokens_cache_read - o.tokens_cache_write) / o.tokens_total;
+    c.tokenReadSum += o.tokens_cache_read / o.tokens_total;
+    c.tokenWriteSum += o.tokens_cache_write / o.tokens_total;
+    c.tokenOutSum += o.tokens_out / o.tokens_total;
+  }
+  if (o.acus !== null) { c.acusKnown++; c.acusSum += o.acus; }
+  if (o.pool_pct_used !== null) { c.poolPctKnown++; c.poolPctSum += o.pool_pct_used; }
+  if (o.modeled_cost_usd !== null) { c.modeledCostKnown++; c.modeledCostSum += o.modeled_cost_usd; }
+  if (o.usage_missing !== null) c.usageMissingKnown++;
+  if (o.diff_files !== null) { c.diffFilesKnown++; c.diffFilesSum += o.diff_files; }
+  if (o.diff_lines !== null) { c.diffLinesKnown++; c.diffLinesSum += o.diff_lines; }
   // Composition evidence: the recorded identity and executor mix behind
   // the cohort's outcomes — the same per-group tallies
   // router.weight-proposals carries, folded here over every member
@@ -2189,6 +2369,27 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
         swap_known: c.poolSwapKnown,
         swap_gb_mean: c.poolSwapKnown === 0 ? null : r6(c.poolSwapSum / c.poolSwapKnown),
         pressured: c.poolPressured,
+      },
+      usage_known: c.usageKnown,
+      usage: c.usageKnown === 0 ? null : {
+        tokens_known: c.tokensKnown,
+        tokens_total_mean: c.tokensKnown === 0 ? null : r6(c.tokensSum / c.tokensKnown),
+        token_mix_known: c.tokenMixKnown,
+        token_fresh_input_share_mean: c.tokenMixKnown === 0 ? null : r6(c.tokenFreshSum / c.tokenMixKnown),
+        token_cache_read_share_mean: c.tokenMixKnown === 0 ? null : r6(c.tokenReadSum / c.tokenMixKnown),
+        token_cache_write_share_mean: c.tokenMixKnown === 0 ? null : r6(c.tokenWriteSum / c.tokenMixKnown),
+        token_output_share_mean: c.tokenMixKnown === 0 ? null : r6(c.tokenOutSum / c.tokenMixKnown),
+        acus_known: c.acusKnown,
+        acus_mean: c.acusKnown === 0 ? null : r6(c.acusSum / c.acusKnown),
+        pool_pct_used_known: c.poolPctKnown,
+        pool_pct_used_mean: c.poolPctKnown === 0 ? null : r6(c.poolPctSum / c.poolPctKnown),
+        modeled_cost_known: c.modeledCostKnown,
+        modeled_cost_usd_mean: c.modeledCostKnown === 0 ? null : r6(c.modeledCostSum / c.modeledCostKnown),
+        usage_missing_known: c.usageMissingKnown,
+        diff_files_known: c.diffFilesKnown,
+        diff_files_mean: c.diffFilesKnown === 0 ? null : r6(c.diffFilesSum / c.diffFilesKnown),
+        diff_lines_known: c.diffLinesKnown,
+        diff_lines_mean: c.diffLinesKnown === 0 ? null : r6(c.diffLinesSum / c.diffLinesKnown),
       },
       repos_known: c.reposKnown,
       repos: c.reposKnown === 0 ? null : topJobs(c.repoLabels, 'repo'),
