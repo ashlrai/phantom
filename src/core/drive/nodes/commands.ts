@@ -567,17 +567,35 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // sets it — a pool join's auth stays self-reported on worker beats.
       const profile: NodeProfile = { owners, caps, ...(slots === undefined ? {} : { slots }),
         ...(opts.joinAuth === undefined ? {} : { auth: opts.joinAuth }) };
-      // The profile this join replaces is still readable before join swaps it
-      // (a live record makes join refuse below, so `prior` only ever describes
-      // an expired predecessor or nothing). The read is advisory like
-      // liveSession's: a racing join can leave it one profile stale.
+      // Read before join runs: on success this is the expired profile being
+      // replaced (or nothing); on a live-record refusal it is the live
+      // profile the printed rejoin must preserve. Advisory like
+      // liveSession's — a racing join can leave it one profile stale.
       const prior = nodes.nodeProfile(nodeId);
       const joined = nodes.join(nodeId, profile);
       if (!joined) {
         const live = liveSession(nodes, nodeId);
+        // The recovery is leave-then-rejoin, and the rejoin keeps this node's
+        // whole advertisement: its live owners, caps and slot bound unioned
+        // with the ones this join asked for — the same merge a successful
+        // re-join's dropped.restore applies, so the printed command can never
+        // silently drop a scope, cap or bound the node already served.
+        // joinHintCommand strips the version-report caps join re-derives and
+        // adds --watch only where the caller's registry holds sessions live.
+        let rejoin: string | undefined;
+        if (live !== null && prior !== null) {
+          const bound = slots ?? prior.slots;
+          rejoin = joinHintCommand(nodeId, {
+            owners: [...new Set([...prior.owners, ...owners])].sort(),
+            caps: [...new Set([...(prior.caps ?? []), ...caps])].sort(),
+            ...(bound === undefined ? {} : { slots: bound }),
+          }, { watch: opts.rejoinWatch === true });
+        }
         throw new UsageError('node-live', 'A live node already uses that ID.',
           live === null ? 'Pick another --node, wait for its lease to expire, or run phm node leave from that node.'
-            : `It is live as session ${live}: keep it with --session ${live} on beat, pull and leave, or run phm node leave --node ${nodeId} --session ${live} to replace it.`, 1);
+            : `It is live as session ${live}: keep it with --session ${live} on beat, pull and leave, or ${rejoin === undefined
+              ? `run phm node leave --node ${nodeId} --session ${live} to replace it`
+              : `leave and rejoin — phm node leave --node ${nodeId} --session ${live}; then rejoin with: ${rejoin}`}.`, 1);
       }
       const dropped = joinDrops(prior, profile);
       // The restore command keeps the new profile and adds back what it

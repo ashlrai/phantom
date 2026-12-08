@@ -1008,6 +1008,16 @@ describe('live-session recovery hints', () => {
     expect(err.code).toBe('node-live');
     expect(err.fix).toContain(`session ${session}`);
     expect(err.fix).toContain(`phm node leave --node laptop --session ${session}`);
+    expect(err.fix).toContain('then rejoin with: phm node join --node laptop --owner acme');
+  });
+  it('join refusal\'s rejoin keeps the live profile the refused join would drop', () => {
+    const f = fixture();
+    executeNodeFleet('join', ['--node', 'laptop', '--owner', 'acme,ops', '--caps', 'build,codex', '--slots', '4'], f.a);
+    const err = failure(() => executeNodeFleet('join', joinArgs('laptop'), f.a));
+    expect(err.code).toBe('node-live');
+    // The refused join asked for owner acme alone; the printed rejoin unions
+    // it with the live record so ops, build, codex and the slot bound survive.
+    expect(err.fix).toContain('then rejoin with: phm node join --node laptop --owner acme,ops --caps build,codex --slots 4');
   });
   it('beat and pull under a replaced session name the live one', () => {
     const f = fixture();
