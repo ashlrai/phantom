@@ -185,6 +185,12 @@ export interface UnfedMarketInputs {
    * readReadyDeadJobs computes them; absent or null keeps the gate
    * unmodelled and rows count exactly like before. */
   deadJobs?: ReadonlyMap<string, string> | null;
+  /** dispatchd's finished-worktree deferrals — the reason code each job
+   * id carries while its ~/Projects/ashlrai/wt/<job> directory still
+   * awaits reap without a queue/keep.txt or supervisor-receipt exemption.
+   * readReadyWorktrees computes them; absent or null keeps the gate
+   * unmodelled and rows count exactly like before. */
+  worktrees?: ReadonlyMap<string, string> | null;
   /** Evaluation instant (epoch ms); adaptive signals older than 300 s are ignored, status.json's last_tick freshness is judged against it, and the weekly-quota pacing gate measures each lane's reset_at window from it. */
   nowMs?: number;
   /** status.json admission.local_mid — codex-local mid-tier jobs holding slots at the tick; absent or null stays unknown. */
@@ -269,6 +275,10 @@ export interface ReadyMarketRow extends ReadyMarketFields {
    * the dispatcher has no recorded drop — unmodelled and live rows read
    * the same. */
   deadCode?: string | null;
+  /** dispatchd's finished-worktree deferral code for this job
+   * (`worktree_pending_reap`), or null/absent when the gate has no
+   * verdict — unmodelled and clean read the same. */
+  worktreeCode?: string | null;
 }
 
 const parseJson = (text: string | null | undefined): unknown => {
@@ -473,6 +483,7 @@ export function readyMarketLine(
   retryBlocks?: ReadonlyMap<string, ReadonlyMap<string, string>> | null,
   emptySkips?: ReadonlyMap<string, string> | null,
   deadJobs?: ReadonlyMap<string, string> | null,
+  worktrees?: ReadonlyMap<string, string> | null,
 ): ReadyMarketRow | 'invalid' | null {
   if (!line.trim() || line.startsWith('#')) return null;
   const cols = line.split('\t');
@@ -526,6 +537,7 @@ export function readyMarketLine(
     retryBlocks: retryBlocks?.get(job) ?? null,
     emptySkip: emptySkips?.get(job) ?? null,
     deadCode: deadJobs?.get(job) ?? null,
+    worktreeCode: worktrees?.get(job) ?? null,
   };
 }
 
@@ -545,6 +557,8 @@ export function readyMarketLine(
  * same way (emptyGateSkips); absent keeps that gate unmodelled.
  * `deadJobs` carries dispatchd's pre-market dead-supply drop codes the
  * same way (readReadyDeadJobs); absent keeps that gate unmodelled.
+ * `worktrees` carries dispatchd's finished-worktree deferral codes the
+ * same way (readReadyWorktrees); absent keeps that gate unmodelled.
  */
 export function parseReadyMarketRows(
   readyTsv: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
@@ -552,11 +566,12 @@ export function parseReadyMarketRows(
   retryBlocks?: ReadonlyMap<string, ReadonlyMap<string, string>> | null,
   emptySkips?: ReadonlyMap<string, string> | null,
   deadJobs?: ReadonlyMap<string, string> | null,
+  worktrees?: ReadonlyMap<string, string> | null,
 ): { rows: ReadyMarketRow[]; invalid: number } {
   const rows: ReadyMarketRow[] = [];
   let invalid = 0;
   for (const line of readyTsv.split('\n')) {
-    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs);
+    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees);
     if (row === 'invalid') invalid++;
     else if (row !== null) rows.push(row);
   }
@@ -1086,6 +1101,19 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
   if (reasons.length === 0) {
     const admit = v.gates.urgentJobs.has(row.id) ? v.quotaPacing.critical : v.quotaPacing.routine;
     if (!admit) reasons.push('quota_pacing');
+  }
+  // dispatchd's finished-worktree check runs after pacing and the
+  // codex-local scope gates, before launch_hold, the parked/repair
+  // freshness checks and the empty gate: a market-chosen row whose job's
+  // worktree still awaits reap defers on every lane — "never double up".
+  // Like pacing it only sees rows the market passed, so it replaces
+  // deferred_after_selection alone — a pacing-blocked row keeps
+  // quota_pacing since dispatchd consults the mark only after pacing
+  // admits, and a row carrying rejections was never chosen. An emptySkip
+  // verdict keeps its dead-supply precedence: the gate's recorded decline
+  // is the job's terminal truth once the worktree clears.
+  if (reasons.length === 0 && row.worktreeCode != null) {
+    reasons.push(row.worktreeCode);
   }
   return reasons.length ? reasons : ['deferred_after_selection'];
 }

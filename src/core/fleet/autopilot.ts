@@ -37,6 +37,7 @@ import { emptyGateSkips, readReadyRetryBlocks } from './empty-retry.js';
 import { readPromptTexts } from './prompt-texts.js';
 import { readReadyAdmission } from './ready-admission.js';
 import { readReadyDeadJobs } from './ready-dead.js';
+import { readReadyWorktrees } from './ready-worktree.js';
 import { readyHints } from './unfed-capacity.js';
 import { readFleetQueue, readSource, type FleetQueueV1, type Source } from './runs-parked-queue.js';
 import { clampLocalTarget, LOCAL_LANE } from './local-capacity.js';
@@ -276,6 +277,12 @@ export async function readFleetAutopilotState(
     ? await readReadyDeadJobs(runsDir, readyMarket.text, routerQueueMd.text || null,
         await readdir(join(runsDir, 'queue', 'run')).catch(() => null))
     : null;
+  // dispatchd's finished-worktree deferral — ~/Projects/ashlrai/wt/<job>
+  // marks exempted by queue/keep.txt and supervisor publish receipts — is
+  // dispatchd-host state like the candidate gate: undefined off that host.
+  const worktrees = readyMarket.state === 'healthy'
+    ? await readReadyWorktrees(runsDir, readyMarket.text, routerQueueMd.text || null)
+    : null;
   // The replay runs only on a verified-complete ready.tsv read: a degraded or
   // missing read would parse as zero supply and could silence real starvation.
   const market: FleetAutopilotMarket | null = readyMarket.state === 'healthy'
@@ -294,10 +301,11 @@ export async function readFleetAutopilotState(
           retryBlocks,
           emptySkips,
           deadJobs: deadJobs ?? null,
+          worktrees: worktrees ?? null,
           nowMs: generatedAt.getTime(),
           ...(status.localGates ?? {}),
         },
-        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null).rows,
+        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null, worktrees ?? null).rows,
         ...(status.healthy !== undefined && status.healthy.size > 0 ? { healthy: status.healthy } : {}),
       }
     : null;
