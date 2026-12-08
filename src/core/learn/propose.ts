@@ -338,7 +338,7 @@ function publishRefused(cls: string): boolean {
  * no publish). The `REAP TIMEOUT <job> lane=<lane> age=<age>s limit=<limit>s`
  * verdict line is the fleet's own terminal record of that failure; each
  * becomes one synthetic ledger row (`state:'TIMEOUT'`, `reason:'reap_timeout'`
- * → the timeout theme, `lane` → engine, no tier → 'unknown') and flows through
+ * → the timeout theme, `lane` → engine) and flows through
  * the same window, newest-wins, merge-final and revert rules as a jobs.jsonl
  * row.
  *
@@ -348,10 +348,25 @@ function publishRefused(cls: string): boolean {
  * can fix. The kill's SIGTERM/SIGKILL/escalation lines are the same decision's
  * sub-steps, not new jobs, and fail the verdict-body contract. Rows without a
  * parseable stamp or a contract-shaped job/lane are skipped.
+ *
+ * The verdict names the lane that timed out but never a tier, and a `lane=?`
+ * verdict names no lane at all — the kill's finish row can still age out of
+ * the retained jobs tail while its launch/claim rows stay inside the window.
+ * When `jobsText` is supplied the row joins lane (only to fill a `?` verdict)
+ * and tier from the job's newest stamped jobs.jsonl row — the same
+ * terminationJobEvidence join the reaper journals make — so a watchdog kill
+ * clusters under its real tier beside the finish-row timeouts instead of
+ * minting an `unknown`-tier cluster of its own. A missing or clipped jobs
+ * ledger degrades attribution to absent, never blocks the kill row; without
+ * `jobsText` the rows are byte-identical to the verdict-only fold.
  */
-export function dispatchEventOutcomeRows(text: string | null): string | null {
+export function dispatchEventOutcomeRows(
+  text: string | null,
+  jobsText?: string | null,
+  nowMs?: number,
+): string | null {
   if (text === null) return null;
-  const rows: string[] = [];
+  const kills: { at: string; job: string; lane: string }[] = [];
   for (const line of text.split(/\r?\n/)) {
     const parsed = parseDispatchEventLine(line);
     if (!parsed.ok || parsed.event.kind !== 'REAP') continue;
@@ -360,9 +375,20 @@ export function dispatchEventOutcomeRows(text: string | null): string | null {
     const job = kill[1]!;
     const lane = kill[2]!;
     if (!EVENT_JOB_ID.test(job) || (lane !== '?' && !EVENT_LANE.test(lane))) continue;
-    rows.push(JSON.stringify({ ts: parsed.event.at, job, lane, state: 'TIMEOUT', reason: 'reap_timeout' }));
+    kills.push({ at: parsed.event.at, job, lane });
   }
-  return rows.length === 0 ? null : rows.join('\n');
+  if (kills.length === 0) return null;
+  const evidence = jobsText == null ? null : terminationJobEvidence(jobsText, nowMs ?? Number.POSITIVE_INFINITY);
+  const rows = kills.map((k) => {
+    const ev = evidence?.get(k.job);
+    const row: Record<string, unknown> = {
+      ts: k.at, job: k.job, state: 'TIMEOUT', reason: 'reap_timeout',
+      lane: k.lane !== '?' ? k.lane : (ev?.lane ?? k.lane),
+    };
+    if (ev?.tier != null) row['tier'] = ev.tier;
+    return JSON.stringify(row);
+  });
+  return rows.join('\n');
 }
 
 /**
@@ -803,7 +829,7 @@ export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<
   ]);
   const windowMs = PROPOSE_WINDOW_DAYS * DAY_MS;
   const jobs = foldOutcomes(
-    [jobsText, dispatchEventOutcomeRows(eventsText), terminationOutcomeRows(stopsText, ghostsText, jobsText, now.getTime())],
+    [jobsText, dispatchEventOutcomeRows(eventsText, jobsText, now.getTime()), terminationOutcomeRows(stopsText, ghostsText, jobsText, now.getTime())],
     now.getTime(),
     windowMs,
   );
