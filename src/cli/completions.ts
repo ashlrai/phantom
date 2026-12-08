@@ -157,6 +157,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
   wire: ['claude', 'codex', 'cursor', 'gemini', 'all', 'status'],
   notify: ['test', 'session', 'route', 'rules'],
   telemetry: ['status', 'test', 'routing', 'merge-throughput'],
+  tune: ['prepare', 'evaluate', 'drills', 'grade'],
   node: ['bootstrap', 'join', 'beat', 'enqueue', 'plan', 'pull', 'renew', 'complete', 'release', 'withdraw', 'result', 'bridge', 'list', 'status', 'leave', 'pool', 'watch', 'worker', 'run-once', 'rpc', 'lanes', 'capacity', 'route', 'measure', 'task-digest', 'self-update', 'light', 'replica', '--leader', 'contributor'],
   pool: ['runway', 'admission', 'gate', 'why', 'help', '--json', '--runs-dir', '--help'],
   worktrees: ['report', 'prune', '--json', '--reap', '--dry-run', '--apply', '--plan', '--status', '--stale-hours', '--dir', '--help'],
