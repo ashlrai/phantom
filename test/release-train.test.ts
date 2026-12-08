@@ -915,6 +915,57 @@ describe('release train', () => {
     expect(publishRunFromAttestation({ attestations: [{ bundle: { dsseEnvelope: { payload: wrong } } }] })).toBeNull();
   });
 
+  it('refuses finalize when any required desktop asset is missing or candidate version/SHA mismatches', () => {
+    const integrity = 'sha512-Z9STmExvd1DbX+gD466UJ2pxrpTAJ5KioHOtO2r5UlOPOFrAgqoM92gjl6hugOQmoX2N9KaFU9sY38OAA76bBA==';
+    const fullAssetNames = [
+      'ashlr-phantom-4.0.0.tgz',
+      'ashlr-phantom-4.0.0.tgz.sig',
+      'Phantom_4.0.0_aarch64.app.tar.gz',
+      'Phantom_4.0.0_aarch64.app.tar.gz.sig',
+      'manifest.json',
+      'manifest.json.sig',
+      'latest.json',
+    ];
+    const releaseMsg = 'chore(master): release 4.0.0 (#9999)\n\n* chore(release): sync candidate version carriers to 4.0.0\n';
+    const base400 = (assets: { name: string; created_at: string }[], tagName = 'v4.0.0') => observation({
+      masterVersion: '4.0.0',
+      tags: [{ name: 'v4.0.0', sha: head }],
+      head: { tag: 'v4.0.0', sha: head, message: releaseMsg, ancestry: 'ancestor', committedAt: '2026-12-08T18:00:00.000Z' },
+      build: { runId: 11, attempt: 2, artifactId: 101, completedAt: '2026-12-08T18:05:00.000Z' },
+      attest: { runId: 22, attempt: 1, artifactId: 202, completedAt: '2026-12-08T18:10:00.000Z' },
+      audit: { runId: 33, attempt: 1 },
+      npmPublished: true,
+      npmPublish: { runId: 44, attempt: 1, integrity },
+      releases: [{ id: 400, tag_name: tagName, draft: true, name: 'Phantom 4.0.0', body: 'notes', created_at: '2026-12-08T18:12:00Z', assets }],
+    });
+
+    // Omitting any single required desktop/CLI/manifest/feed asset blocks finalization.
+    for (const omitted of fullAssetNames) {
+      const partial = fullAssetNames
+        .filter((name) => name !== omitted)
+        .map((name) => ({ name, created_at: '2026-12-08T18:15:00.000Z' }));
+      const plan = buildTrain(base400(partial));
+      expect(plan.writes.some((write) => write.path.includes('finalize-github-release'))).toBe(false);
+    }
+
+    // A stocked draft for an older version (e.g. v3.30.132) never authorizes finalizing v4.0.0.
+    const fullAssets = fullAssetNames.map((name) => ({ name, created_at: '2026-12-08T18:15:00.000Z' }));
+    const wrongTagPlan = buildTrain(base400(fullAssets, 'v3.30.132'));
+    expect(wrongTagPlan.writes.some((write) => write.path.includes('finalize-github-release'))).toBe(false);
+
+    // CI evidence from a different commit SHA or mismatched updater feed version is rejected.
+    const wrongSha = 'f'.repeat(40);
+    expect(admitCiRun({
+      head_sha: wrongSha,
+      path: '.github/workflows/ci.yml',
+      event: 'workflow_dispatch',
+      repository: { full_name: 'ashlrai/phantom' },
+      head_repository: { full_name: 'ashlrai/phantom' },
+      head_branch: 'v4.0.0',
+    }, head, 'v4.0.0')).toBe(false);
+    expect(updaterFeedMatches('3.30.132', '4.0.0')).toBe(false);
+  });
+
   it('caps finalize retries for one version and sha', () => {
     const integrity = 'sha512-Z9STmExvd1DbX+gD466UJ2pxrpTAJ5KioHOtO2r5UlOPOFrAgqoM92gjl6hugOQmoX2N9KaFU9sY38OAA76bBA==';
     const assets = [
