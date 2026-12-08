@@ -457,3 +457,77 @@ export function emptyGateSkips(jobsText: string | null): Map<string, string> {
   }
   return verdicts;
 }
+
+/** Rows that can carry a coded decline, veto one or supersede one — the
+ * prefilter keeps the fold off JSON.parse for the ledger's unrelated
+ * telemetry. Wider than SKIP_ROW: the dispatch events join the resolution
+ * set and `precheck_skip` is the staged candidate dialect's spelling of
+ * the same decline (jobs-ledger-dialect.isPrecheckSkipRow). */
+const SKIP_GATE_ROW =
+  /"(?:event|type|kind)"\s*:\s*"(?:skipped_empty|precheck_skip|claim|batch_claim|launch|finish|launch_terminal|publish|published|task_outcome|outcome)"/i;
+
+/** dispatchd's QUEUE_DISPATCH_EVENTS (src/core/router/outcomes.ts): a later
+ * claim, batch_claim or launch receipt proves the candidate passed the
+ * precheck/dupcheck gate — or was batched past it — so the recorded
+ * decline no longer describes the job's supply state. */
+const SKIP_GATE_DISPATCH_EVENTS: ReadonlySet<string> = new Set([
+  'claim', 'batch_claim', 'launch',
+]);
+
+/**
+ * dispatchd's coded precheck/dupcheck DONE-NOOP declines as the jobs ledger
+ * records them — the `skipped_empty` rows carrying a finite numeric `code`
+ * (or `precheck_code`) that the launch fill writes when `precheck()` or
+ * `dupcheck_gate()` refuses a candidate (contrib/mac/dispatchd.py's
+ * DONE-NOOP branch; `precheck_skip` is the same decline under the staged
+ * candidate dialect, jobs-ledger-dialect.isPrecheckSkipRow). Reason-flavor
+ * `skipped_empty` rows are the empty gate's declines — emptyGateSkips owns
+ * those — and code 13 parks as `precheck_parked`, a defer that never
+ * reaches this fold.
+ *
+ * Supersession is wider than the empty gate's: a later claim, batch_claim
+ * or launch receipt proves the candidate passed the gate (or was batched
+ * past it), and a finish, launch_terminal, publish, task_outcome or
+ * resolved outcome proves the attempt ended — either way the recorded
+ * decline no longer describes the job's supply state. An `applied:false`
+ * row on either skip-gate spelling is the gate's dry run — the job still
+ * launched — and vetoes the verdict. Verdicts carry no freshness bound of
+ * their own: dispatchd re-emits one per candidate evaluation and the
+ * caller's bounded tail read is the evidence window — a verdict ages out
+ * only when superseded or truncated. Returns the job ids holding a live
+ * decline; every verdict reports the same `precheck_skip` reason code.
+ */
+export function precheckGateSkips(jobsText: string | null): ReadonlySet<string> {
+  const declined = new Set<string>();
+  if (jobsText === null) return declined;
+  for (const line of jobsText.split('\n')) {
+    if (!SKIP_GATE_ROW.test(line)) continue;
+    let row: Record<string, unknown>;
+    try {
+      const value: unknown = JSON.parse(line);
+      if (!isRecord(value) || isNodePoolLedgerRow(value)) continue;
+      row = value;
+    } catch {
+      continue;
+    }
+    const job = ledgerJobId(row);
+    if (job === null || !SAFE_JOB_ID.test(job)) continue;
+    const event = ledgerEventName(row);
+    if (event === 'skipped_empty' || event === 'precheck_skip') {
+      if (row['applied'] === false) {
+        declined.delete(job);
+        continue;
+      }
+      const coded = event === 'precheck_skip'
+        || (typeof row['code'] === 'number' && Number.isFinite(row['code']))
+        || (typeof row['precheck_code'] === 'number' && Number.isFinite(row['precheck_code']));
+      if (coded) declined.add(job);
+      continue;
+    }
+    if (event !== null && (SKIP_GATE_DISPATCH_EVENTS.has(event) || SKIP_RESOLVED_EVENTS.has(event)
+        || (event === 'outcome' && row['launched'] !== false))) {
+      declined.delete(job);
+    }
+  }
+  return declined;
+}

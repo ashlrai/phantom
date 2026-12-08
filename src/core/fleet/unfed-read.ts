@@ -18,7 +18,7 @@ import { diskGuardedJobIds } from './lane-starve.js';
 import { LOCAL_LANES } from './unfed-market.js';
 import { readPromptTexts } from './prompt-texts.js';
 import { readReadyAdmission } from './ready-admission.js';
-import { emptyGateSkips, readReadyRetryBlocks } from './empty-retry.js';
+import { emptyGateSkips, precheckGateSkips, readReadyRetryBlocks } from './empty-retry.js';
 import { readReadyDeadJobs } from './ready-dead.js';
 import { readReadyWorktrees } from './ready-worktree.js';
 import { activeLaunchJobs } from './active-attempts.js';
@@ -173,6 +173,12 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
   // jobs tail — no probes — so it costs nothing extra on the derived view
   // and stays unmodelled when the ledger could not be read.
   const emptySkips = publishedUnfed || jobsText === null ? undefined : emptyGateSkips(jobsText);
+  // dispatchd's coded precheck/dupcheck DONE-NOOP declines are a pure fold
+  // over the same jobs tail — the coded skipped_empty/precheck_skip rows
+  // the empty-gate fold deliberately excludes — so they cost nothing
+  // extra on the derived view and stay unmodelled when the ledger could
+  // not be read.
+  const precheckSkips = publishedUnfed || jobsText === null ? undefined : precheckGateSkips(jobsText);
   // dispatchd's ACTIVE_LAUNCHES membership is a pure ledger fold over the
   // same jobs tail — no probes — so it costs nothing extra on the derived
   // view and stays unmodelled when the ledger could not be read.
@@ -234,7 +240,7 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
   try {
     current = currentUnfed(status, ready, {
       slots, models, budget, adaptive, hold, routerQueue,
-      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, nowMs,
+      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, nowMs,
     },
       runEntries === null ? null : diskGuardedJobIds(runEntries), diskGate);
   } catch (error) {
@@ -246,7 +252,7 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
     if (message === 'invalid status' || message === 'invalid lane') throw new Error('unfed-status-invalid');
     throw error;
   }
-  const advisory = capacity && ready !== null && current.statusFresh ? readyHints(ready, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops) : null;
+  const advisory = capacity && ready !== null && current.statusFresh ? readyHints(ready, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips) : null;
   const readyOpen = advisory?.byLane.get('') ?? 0;
   return {
     ...current,

@@ -133,7 +133,7 @@ market's hint resolves to — requirements `preferred_lane`, else the lane
 column — while an explicit `null` or empty lane cell is lane-open shared
 supply reported once as `openRows`, and a row the market would reject is
 dead work, never counted; rows in other ready.tsv dialects keep the
-tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?, admission?, retryBlocks?, emptySkips?, deadJobs?, worktrees?, activeAttempts?, duplicateRequests?, repoPauses?, recoveryWaits?, terminalNoops?)`
+tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?, admission?, retryBlocks?, emptySkips?, deadJobs?, worktrees?, activeAttempts?, duplicateRequests?, repoPauses?, recoveryWaits?, terminalNoops?, precheckSkips?)`
 (`src/core/fleet/unfed-market.ts`) is the shared per-line verdict behind
 `parseReadyMarketRows`: `null` when the line is not a dispatcher market row,
 `'invalid'` when the market would reject it, else the resolved row whose
@@ -242,6 +242,19 @@ verdict since dispatchd removes DONE-NOOP rows from the candidate set
 before the market ranks them, ahead of the repo-priority pause in its
 claim loop, so already-landed work never counts as feedable or
 launchable; absent keeps the gate unmodelled.
+`precheckSkips` optionally carries dispatchd's coded precheck/dupcheck
+DONE-NOOP declines (`precheckGateSkips`, a ReadonlySet of job ids whose
+newest live skip-gate ledger verdict is a coded `skipped_empty`/
+`precheck_skip` row — the decline dispatchd's launch fill records after
+the empty gate and batch formation, the last per-job gate before claim)
+onto each row's `precheckSkip` field — null both when the caller
+supplied no evidence and when the job holds no live decline; a live
+verdict makes `derivedRowCodes` emit `precheck_skip` on every lane view
+instead of `deferred_after_selection`, after the empty gate's earlier
+verdict when both stand and before the pacing/worktree verdicts the row
+never meaningfully reaches, beside any genuine market rejections, so
+dispatcher-declined work never counts as feedable or launchable; absent
+keeps the gate unmodelled.
 `readReadyAdmission(root, ready, routerQueue?, options?)`
 (`src/core/fleet/ready-admission.ts`) computes those verdicts from the live
 filesystem and returns `undefined` off the dispatchd host (no
@@ -365,7 +378,7 @@ The optional `market` argument carries the dispatcher's market inputs
 (`slots`, `models`, `budget`, `adaptive`, `hold`, `routerQueue`,
 `batchSessions`, `claudeRecoveries`, `resourceLive`, `promptTexts`,
 `admission`, `retryBlocks`, `emptySkips`, `deadJobs`, `worktrees`,
-`activeAttempts`, `duplicateRequests`, `repoPauses`, `recoveryWaits`, `terminalNoops`, `nowMs`, `localMid`, `localMidCap`, `codexLocalHealthy` —
+`activeAttempts`, `duplicateRequests`, `repoPauses`, `recoveryWaits`, `terminalNoops`, `precheckSkips`, `nowMs`, `localMid`, `localMidCap`, `codexLocalHealthy` —
 the same `UnfedMarketInputs` shape `phm fleet unfed` reads); `nowMs` defaults
 to `now` so adaptive.json freshness is judged against the same instant. The
 three gate inputs replay dispatchd's post-`lane_view` per-destination

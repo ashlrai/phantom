@@ -33,7 +33,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { explainFleetAdmission, type FleetAdmissionReport } from '../../cli/fleet-admission.js';
 import { readTail } from '../metrics/loop-collect.js';
-import { emptyGateSkips, readReadyRetryBlocks } from './empty-retry.js';
+import { emptyGateSkips, precheckGateSkips, readReadyRetryBlocks } from './empty-retry.js';
 import { readPromptTexts } from './prompt-texts.js';
 import { readReadyAdmission } from './ready-admission.js';
 import { readReadyDeadJobs } from './ready-dead.js';
@@ -275,6 +275,14 @@ export async function readFleetAutopilotState(
   const emptySkips = readyMarket.state === 'healthy' && jobsMarket.state === 'healthy'
     ? emptyGateSkips(jobsMarket.text)
     : null;
+  // dispatchd's coded precheck/dupcheck DONE-NOOP declines are a pure fold
+  // over the same jobs tail — the coded skipped_empty/precheck_skip rows
+  // the empty-gate fold deliberately excludes — so a ready row whose job
+  // the gate already declined is dead supply, not feedable capacity.
+  // Undefined without a verifiably readable ledger.
+  const precheckSkips = readyMarket.state === 'healthy' && jobsMarket.state === 'healthy'
+    ? precheckGateSkips(jobsMarket.text)
+    : null;
   // dispatchd's ACTIVE_LAUNCHES membership is a pure fold over the same
   // jobs tail — no probes — so a ready row naming an in-flight job reads
   // active-attempt instead of feedable supply. Undefined without a
@@ -355,10 +363,11 @@ export async function readFleetAutopilotState(
           repoPauses: repoPauses ?? null,
           recoveryWaits: recoveryWaits ?? null,
           terminalNoops: terminalNoops ?? null,
+          precheckSkips,
           nowMs: generatedAt.getTime(),
           ...(status.localGates ?? {}),
         },
-        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null, worktrees ?? null, activeAttempts, duplicateRequests ?? null, repoPauses ?? null, recoveryWaits ?? null, terminalNoops ?? null).rows,
+        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null, worktrees ?? null, activeAttempts, duplicateRequests ?? null, repoPauses ?? null, recoveryWaits ?? null, terminalNoops ?? null, precheckSkips).rows,
         ...(status.healthy !== undefined && status.healthy.size > 0 ? { healthy: status.healthy } : {}),
       }
     : null;
