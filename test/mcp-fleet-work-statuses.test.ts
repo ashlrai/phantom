@@ -60,15 +60,20 @@ describe('fleet_work_statuses argument parsing', () => {
       job: 'RQ-9', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'blocked',
       provider: 'claude',
       repo: 'AshlrAI/Phantom', since: '1800000000000', before: '2026-01-02T00:00:00.000Z',
-      contains: 'worker', limit: 25,
+      contains: 'worker', limit: 25, claims: true,
     })).toEqual({
       job: 'RQ-9', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'blocked',
       provider: 'claude',
       repo: 'ashlrai/phantom', since: 1_800_000_000_000, before: Date.parse('2026-01-02T00:00:00.000Z'),
-      contains: 'worker', limit: 25,
+      contains: 'worker', limit: 25, claims: true,
     });
     expect(parseFleetWorkStatusesArgs({ job: 'RQ-1', status: 'done', limit: 1 }))
       .toEqual({ job: 'RQ-1', status: 'done', limit: 1 });
+    // claims is a join switch, not a filter: only literal true joins — false
+    // and absent are the same unjoined read.
+    expect(parseFleetWorkStatusesArgs({ claims: false })).toEqual({});
+    expect(parseFleetWorkStatusesArgs({ claims: true, job: 'RQ-1' }))
+      .toEqual({ claims: true, job: 'RQ-1' });
   });
 
   it('rejects unknown keys, caller roots and malformed values before any read', () => {
@@ -84,6 +89,7 @@ describe('fleet_work_statuses argument parsing', () => {
       { since: 5 }, { since: 'bogus' }, { since: null }, { since: '' },
       { before: 5 }, { before: 'bogus' }, { before: null }, { before: '' },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 5 }, { contains: null },
+      { claims: 'yes' }, { claims: 1 }, { claims: 0 }, { claims: null }, { claims: {} },
       { limit: 0 }, { limit: -1 }, { limit: 1.5 }, { limit: '5' }, { limit: null }, { limit: 513 },
     ]) expect(parseFleetWorkStatusesArgs(bad)).toBeNull();
   });
@@ -113,14 +119,14 @@ describe('fleet_work_statuses reader', () => {
       { job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'running',
         provider: 'devin',
         repo: 'ashlrai/phantom', since: 1_700_000_000_000, before: 1_900_000_000_000,
-        contains: 'worker', limit: 10 },
+        contains: 'worker', limit: 10, claims: true },
       { list },
     );
     expect(seen).toEqual([{
       job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'running',
       provider: 'devin',
       repo: 'ashlrai/phantom', since: 1_700_000_000_000, before: 1_900_000_000_000,
-      contains: 'worker', limit: 10,
+      contains: 'worker', limit: 10, claims: true,
     }]);
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
@@ -169,6 +175,7 @@ describe('fleet_work_statuses MCP tool', () => {
         since: { type: 'string' },
         before: { type: 'string' },
         contains: { type: 'string' },
+        claims: { type: 'boolean' },
         limit: { type: 'integer', minimum: 1, maximum: 512 },
       },
       additionalProperties: false,
@@ -182,6 +189,7 @@ describe('fleet_work_statuses MCP tool', () => {
     [{ provider: 'bogus' }], [{ provider: 'Devin' }], [{ provider: 5 }],
     [{ repo: 'not a slug' }], [{ repo: 'has space/x' }], [{ repo: 5 }],
     [{ since: 'bogus' }], [{ before: 5 }], [{ contains: '' }], [{ contains: 'x'.repeat(513) }],
+    [{ claims: 'yes' }], [{ claims: 1 }], [{ claims: 0 }], [{ claims: null }], [{ claims: {} }],
     [{ limit: 0 }], [{ limit: 1.5 }], [{ limit: '5' }], [{ limit: 513 }],
     [{ extra: 1 }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
@@ -203,12 +211,12 @@ describe('fleet_work_statuses MCP tool', () => {
     const { parsed } = await callWorkStatuses(client, {
       job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'running',
       repo: 'AshlrAI/Phantom', since: '1800000000000', before: '2026-06-01T00:00:00.000Z',
-      contains: 'worker', limit: 7,
+      contains: 'worker', limit: 7, claims: true,
     });
     expect(workStatuses).toHaveBeenCalledWith({
       job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'running',
       repo: 'ashlrai/phantom', since: 1_800_000_000_000,
-      before: Date.parse('2026-06-01T00:00:00.000Z'), contains: 'worker', limit: 7,
+      before: Date.parse('2026-06-01T00:00:00.000Z'), contains: 'worker', limit: 7, claims: true,
     });
     expect(parsed).toEqual(payload);
     expect((parsed.statuses as unknown[]).length).toBe(0);
