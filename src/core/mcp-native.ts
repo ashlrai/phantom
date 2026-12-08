@@ -2524,7 +2524,7 @@ const TOOLS: NativeToolImpl[] = [
         leaseMs: { type: 'number', description: 'Lease length in milliseconds, 1..3600000 (required by every op).' },
         id: { type: 'string', description: 'Envelope id filter (op next), claim journal envelope id (op message), claim operation id (op claim, op work-claim) or work-feed citation filter (op work-claim-next).' },
         claimKey: { type: 'string', description: 'V2 claim key — repo:, path:, queue: or pr: (op claim).' },
-        key: { type: 'string', description: 'Declared claim key to take from the job; defaults to queue:<job> then the first declared key (op work-claim).' },
+        key: { type: 'string', description: 'V2 claim key — repo:, path:, queue: or pr:. op work-claim leases this declared key (default queue:<job>, then the first declared); op work-claim-next keeps only jobs declaring an overlapping key and leases only the overlapping declared keys.' },
         job: { type: 'string', description: 'Work-feed job id to claim (op work-claim) or keep only this job id (op work-claim-next).' },
         token: { type: 'string', description: 'Fencing token from the acquire — required by every non-acquire action.' },
         outcome: { type: 'string', enum: ['released', 'completed'], description: 'How a released v2 claim settles (op claim action release).' },

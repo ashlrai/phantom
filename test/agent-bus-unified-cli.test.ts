@@ -2361,6 +2361,46 @@ describe('phm agents bus (unified)', () => {
     expect(text.join('\n')).toContain('empty candidates=');
   });
 
+  it('filters claim-next by claim-key overlap and leases only overlapping keys', async () => {
+    expect((await run(['id', 'register', 'atlas', '--cli', 'claude'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['work', 'post', '--from', 'atlas', '--job', 'RQ-KEY-A', '--title', 'Repo job',
+      '--repo', 'ashlrai/phantom', '--claim', 'queue:RQ-KEY-A', '--claim', 'repo:ashlrai/phantom',
+      '--to', 'agent:atlas', '--id', 'ck-a'])).json).toMatchObject({ status: 'posted' });
+    expect((await run(['work', 'post', '--from', 'atlas', '--job', 'RQ-KEY-B', '--title', 'Other job',
+      '--repo', 'other/repo', '--claim', 'queue:RQ-KEY-B', '--claim', 'repo:other/repo',
+      '--to', 'agent:atlas', '--id', 'ck-b'])).json).toMatchObject({ status: 'posted' });
+
+    // repo:ashlrai/phantom overlaps only RQ-KEY-A's declaration; the lease
+    // lands on the overlapping declared key even though the default order
+    // would prefer the non-overlapping queue slot.
+    const claimed = await run(['work', 'claim-next', 'agent:atlas', '--lease-ms', '600000',
+      '--key', 'repo:ashlrai/phantom'], { PHM_AGENT_ID: 'atlas' });
+    expect(claimed.code).toBe(0);
+    expect(claimed.json).toMatchObject({ status: 'acquired', job: { id: 'RQ-KEY-A' },
+      claim: { claimKey: 'repo:ashlrai/phantom' } });
+
+    // A path query inside the repo matches the covering repo: declaration —
+    // but that key is now held, so the walk counts the candidate held and
+    // never falls back to the free queue slot outside the requested scope.
+    const held = await run(['work', 'claim-next', 'agent:atlas', '--lease-ms', '60000',
+      '--key', 'path:ashlrai/phantom:src/**'], { PHM_AGENT_ID: 'atlas' });
+    expect(held.json).toMatchObject({ status: 'empty', candidates: 1, held: 1, attempted: 0 });
+
+    // The other repo's job is unaffected and claims through its own scope.
+    const other = await run(['work', 'claim-next', 'agent:atlas', '--lease-ms', '60000',
+      '--key', 'repo:other/repo'], { PHM_AGENT_ID: 'atlas' });
+    expect(other.json).toMatchObject({ status: 'acquired', job: { id: 'RQ-KEY-B' },
+      claim: { claimKey: 'repo:other/repo' } });
+
+    // A well-formed key nothing overlaps is an honest empty; a malformed
+    // one is a usage error before any store read.
+    expect(await run(['work', 'claim-next', 'agent:atlas', '--lease-ms', '60000',
+      '--key', 'repo:z/z'], { PHM_AGENT_ID: 'atlas' }))
+      .toMatchObject({ code: 0, json: { status: 'empty', candidates: 0 } });
+    expect(await run(['work', 'claim-next', 'agent:atlas', '--lease-ms', '60000',
+      '--key', 'bogus'], { PHM_AGENT_ID: 'atlas' })).toMatchObject({ code: 2 });
+  });
+
   it('reports skipped damaged rows on work claim and work claim-next', async () => {
     expect((await run(['id', 'register', 'atlas', '--cli', 'claude'])).json).toMatchObject({ status: 'created' });
     expect((await run(['work', 'post', '--from', 'atlas', '--job', 'RQ-SKIP-1', '--title', 'Coverage job',

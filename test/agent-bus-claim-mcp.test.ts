@@ -325,6 +325,24 @@ describe('ashlr_agent_bus_claim op work-claim-next', () => {
       .rejects.toThrow('priority must be one of');
   });
 
+  it('honors the claim-key overlap filter and refuses a malformed key', async () => {
+    postWork('RQ-K1', ['queue:RQ-K1', 'repo:a/b'], 'agent:worker-a');
+    postWork('RQ-K2', ['queue:RQ-K2', 'repo:c/d'], 'agent:worker-a');
+    // repo:a/b overlaps only RQ-K1's declaration; the lease lands on the
+    // overlapping declared key, never the non-overlapping queue slot the
+    // default order would prefer.
+    const claimed = await adapter({ op: 'work-claim-next', to: 'agent:worker-a', owner: 'w', leaseMs: 600_000, key: 'repo:a/b' });
+    expect(claimed).toMatchObject({ status: 'acquired', op: 'work-claim-next' });
+    expect((claimed['job'] as { id: string }).id).toBe('RQ-K1');
+    expect((claimed['claim'] as { claimKey: string }).claimKey).toBe('repo:a/b');
+    // A well-formed key nothing overlaps drains honestly; a malformed one
+    // is refused before the feed read.
+    expect(await adapter({ op: 'work-claim-next', to: 'agent:worker-a', owner: 'w', leaseMs: 1_000, key: 'repo:z/z' }))
+      .toMatchObject({ status: 'empty', candidates: 0 });
+    await expect(adapter({ op: 'work-claim-next', to: 'agent:worker-a', owner: 'w', leaseMs: 1_000, key: 'bogus' }))
+      .rejects.toThrow('key must be a v2 claim key');
+  });
+
   it('honors the diverged filter and refuses a non-boolean value', async () => {
     postWork('RQ-D1', ['queue:RQ-D1'], 'agent:worker-a');
     postWork('RQ-D2', ['queue:RQ-D2'], 'agent:worker-a');

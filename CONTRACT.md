@@ -5334,14 +5334,23 @@ stay out of the block and outcomes carrying no job frame nothing.
 `claimNextBusWorkJob(BusWorkJobNextOptions)` (`owner`, `leaseMs`, the
 `BusClaimOptions` `root?`/`now?`, and the `BusWorkJobNextFilters` dims
 `jobId?`/`repo?`/`provider?`/`priority?`/`tier?`/`to?`/`announcer?`/`excludeAnnouncer?`/
-`channel?`/`topic?`/`with?`/`result?`/`diverged?`/`id?`/`since?`/`before?`/`contains?`) is the job-level companion
+`channel?`/`topic?`/`with?`/`result?`/`diverged?`/`id?`/`since?`/`before?`/`contains?`/`claimKey?`) is the job-level companion
 to `claimNextBusWork`: it reads the claims-joined work feed once, keeps the
 filtered open jobs with declared claim keys — the feed `--open` rule minus
 its complete-coverage exclusion, so a fully held job still counts as a held
 candidate — and walks them newest-first, running the same `claimBusWorkJob`
 path per candidate key (`queue:<jobId>` preferred, then the provably-free
 set the claims join computed, else every declared key under unknown
-coverage). A candidate whose `claimable` is provably false counts `held`
+coverage). `claimKey` is the one dim applied post-view rather than through
+`projectBusWorkFeedView`: it keeps only jobs declaring a claim key
+overlapping the query under `claimKeysOverlap` — the same verdict `claim
+list --key`, the work feed `--key` filter and `claim acquire` apply — and
+restricts each candidate's tried keys to the overlapping declared ones, so
+the lease always lands inside the requested scope and a non-overlapping
+sibling (`queue:` included, which never crosses kinds) is never leased in
+its place; a job whose overlapping keys are all held counts `held` while
+its other declared keys stay out of the walk. A candidate whose
+`claimable` is provably false counts `held`
 with no attempt spent; `acquired` returns the `claimBusWorkJob` acquired
 shape plus `attempted` (key-level acquire calls made); `empty` reports
 `{candidates, held, attempted}` — candidates the filtered open keyed jobs,
@@ -5362,7 +5371,7 @@ damaged-row count, so a picked "next" job or a proven dry well says how
 complete the candidate set was: a skipped `work.post` could have
 announced work the scan never saw.
 `phm agents bus work claim-next [<agent>] --lease-ms <ms> [--owner]
-[--job] [--repo] [--provider] [--priority P0..P3] [--tier] [--announcer] [--exclude-announcer]
+[--job] [--key <claimKey>] [--repo] [--provider] [--priority P0..P3] [--tier] [--announcer] [--exclude-announcer]
 [--channel] [--topic] [--with <peer>]
 [--result] [--diverged] [--id <envelope-id>] [--since] [--before] [--contains]
 [--wait-ms <1..300000>] [--frame <cli>]` prints

@@ -79,7 +79,7 @@ ashlr agents bus work feed [--status <${WORK_STATUSES.join('|')}>] [--job <id>] 
 ashlr agents bus work statuses [--job <id>] [--owner <agent>] [--exclude-owner <agent>] [--status <${WORK_STATUSES.join('|')}>] [--provider <p>] [--repo <owner/name>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--claims] [--limit <1-${BUS_WORK_STATUSES_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus work claims [--state <${BUS_WORK_CLAIM_STATES.join('|')}>] [--id <envelope-id>] [--owner <agent>] [--exclude-owner <agent>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_CLAIMS_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus work claim --job <id> --lease-ms <1..3600000> [--key <claimKey>] [--owner <label>] [--id <opId>] [--frame <cli>]
-ashlr agents bus work claim-next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--priority P0..P3] [--tier <fast|mid|work|frontier>] [--announcer <agent>] [--exclude-announcer <agent>] [--with <peer>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--diverged] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--wait-ms <1..300000>] [--frame <cli>]
+ashlr agents bus work claim-next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--job <id>] [--key <claimKey>] [--repo <owner/name>] [--provider <p>] [--priority P0..P3] [--tier <fast|mid|work|frontier>] [--announcer <agent>] [--exclude-announcer <agent>] [--with <peer>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--diverged] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--wait-ms <1..300000>] [--frame <cli>]
 ashlr agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--thread <t>] [--no-seats] [--frame <cli>]
 ashlr agents bus work next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--id <envelope-id>] [--in-reply-to <id>] [--body-kind <kind>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--wait-ms <1..300000>] [--frame <cli>]
 ashlr agents bus status [--frame <cli>]
@@ -2135,6 +2135,10 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       const jobId = labelArg('--job'), announcer = labelArg('--announcer'),
         excludeAnnouncer = labelArg('--exclude-announcer'), withPeer = labelArg('--with'),
         envelopeId = labelArg('--id');
+      const claimKey = one('--key');
+      if (claimKey !== undefined && parseClaimKey(claimKey) === undefined) {
+        throw new UsageError('--key must be a v2 claim key (repo:, path:, queue: or pr:).');
+      }
       const repoRaw = one('--repo');
       const repo = repoRaw === undefined ? undefined : busWorkFeedRepoKey(repoRaw);
       if (repoRaw !== undefined && repo === undefined) {
@@ -2169,7 +2173,8 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       const claim = { owner, leaseMs, root: options.root,
         jobId, repo, provider: providerRaw as WorkJob['provider'] | undefined, priority: priorityArg(), tier,
         channel, topic, result: resultOutcome, diverged, id: envelopeId, contains,
-        since: sinceArg(), before: beforeArg(), to: agent, announcer, excludeAnnouncer, with: withPeer };
+        since: sinceArg(), before: beforeArg(), to: agent, announcer, excludeAnnouncer, with: withPeer,
+        ...(claimKey === undefined ? {} : { claimKey }) };
       let result: BusWorkJobNextWaitResult;
       if (waitMs === undefined) {
         result = claimNextBusWorkJob(claim);

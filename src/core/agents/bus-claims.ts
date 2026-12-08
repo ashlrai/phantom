@@ -11,7 +11,7 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { z } from 'zod';
 import { acquireCoordination, COORDINATION_MAX_ROWS, COORDINATION_ORIGINS, coordinationRowBlocks, listCoordination, renewCoordination, settleCoordination, type CoordinationOrigin, type CoordinationView } from './claim-store.js';
-import { CLAIM_MAX_LEASE_MS, parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES, WORK_TIERS,
+import { CLAIM_MAX_LEASE_MS, claimKeysOverlap, parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES, WORK_TIERS,
   workClaimBodySchema, workReleaseBodySchema,
   type Participant, type WorkDispatch, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
 import { agentChannelNameSchema, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
@@ -781,8 +781,11 @@ export function claimBusWorkJob(options: BusWorkJobClaimOptions): BusWorkJobClai
  * `excludeOwnerMatch`, so the negative announcer filter narrows inside the
  * shared projection exactly like every other feed consumer's exclusion;
  * `id` is the retained-envelope citation wire id `busWorkFeedJobCitesEnvelope`
- * matches. Every dim therefore applies through the one `projectBusWorkFeedView`
- * filter set, never a parallel post-view predicate.
+ * matches. Every dim except `claimKey` therefore applies through the one
+ * `projectBusWorkFeedView` filter set, never a parallel post-view predicate;
+ * `claimKey` reads declared claim keys the view projection does not model —
+ * and must also pick which declared key the lease takes — so it narrows the
+ * candidate set itself, post-view, under the same `claimKeysOverlap` verdict.
  */
 export interface BusWorkJobNextFilters {
   /** Keep only the job with this exact id — the feed `--job` filter. */
@@ -876,6 +879,27 @@ export interface BusWorkJobNextFilters {
   before?: number;
   /** Keep only jobs whose descriptive text carries this needle — the feed `--contains` filter. */
   contains?: string;
+  /**
+   * Keep only jobs declaring a claim key overlapping this v2 claim key under
+   * `claimKeysOverlap` — the same overlap verdict `claim list --key`, the
+   * work feed `--key` filter and `claim acquire` apply, so "claim the next
+   * job whose announced scope collides with mine" is one step instead of a
+   * filtered read followed by a manual skip. The match reads each job's
+   * announced `claimKeys`, never live holds: a `repo:` query matches
+   * `repo:`/`path:` declarations in that repo, a `path:` query matches
+   * overlapping path globs in that repo plus the covering whole-repo
+   * `repo:` claim, and `queue:`/`pr:` queries match same-kind keys only —
+   * other kinds never cross, exactly the rule an acquire enforces. The
+   * value must parse as a claim key; a well-formed key nothing overlaps is
+   * an honest `empty`, never a widened claim. Unlike the read surfaces'
+   * `--key`, the filter also picks the lease: each candidate tries only its
+   * declared keys overlapping the query, so the acquired claim always lands
+   * inside the requested scope — a non-overlapping sibling key (`queue:`
+   * included, which never crosses kinds) is never leased in its place, and
+   * a job whose overlapping keys are all held counts `held` while its
+   * other declared keys stay out of the walk.
+   */
+  claimKey?: string;
 }
 
 export interface BusWorkJobNextOptions extends BusClaimOptions, BusWorkJobNextFilters {
@@ -905,7 +929,11 @@ export const BUS_WORK_JOB_NEXT_MAX_ATTEMPTS = 32;
  * made across all candidates before the successful one. `empty` means no
  * candidate could be claimed this pass: `candidates` counts the filtered
  * open jobs with declared claim keys the claims-joined feed showed —
- * `held` counts the candidates whose declared keys are all held, either
+ * `held` counts the candidates whose in-scope declared keys are all held
+ * (every declared key, or under `claimKey` only the keys overlapping the
+ * query — a job whose overlapping keys are all held while a
+ * non-overlapping sibling stays free still counts held, since the walk
+ * never leases out-of-scope), either
  * proven by complete hold coverage at scan time or observed when every
  * tried key answered `conflict` — a live claim on that key, possibly the
  * requester's own — and `attempted` the total key attempts, so
@@ -970,7 +998,11 @@ function nextJobClaimKeys(job: BusWorkFeedJob): string[] {
  * narrowed to open jobs (`queued`/`rescheduled`) with declared claim keys —
  * the feed `--open` rule minus its complete-coverage exclusion, so a job
  * whose every key is provably held still counts as a held candidate rather
- * than vanishing from the scan. Candidates keep the feed view's
+ * than vanishing from the scan. `claimKey` narrows that set post-view to
+ * jobs declaring a key overlapping the query under `claimKeysOverlap`, and
+ * restricts each candidate's tried keys to the overlapping declared ones —
+ * the one dim that also picks the lease, so "claim the next job in this
+ * claim scope" lands a lease inside it. Candidates keep the feed view's
  * newest-first `updatedAt` order.
  *
  * Each candidate then runs the same `claimBusWorkJob` path — a fresh feed
@@ -1022,6 +1054,9 @@ export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobN
       (options.contains.trim() === '' || options.contains.length > BUS_WORK_FEED_CONTAINS_MAX)) {
     return invalid('invalid-contains');
   }
+  if (options.claimKey !== undefined && parseClaimKey(options.claimKey) === undefined) {
+    return invalid('invalid-key');
+  }
   const now = options.now ?? Date.now();
   let feed: BusWorkFeedReadResult;
   try { feed = readBusWorkFeed({ root: options.root, now: () => now, claims: true }); }
@@ -1057,16 +1092,32 @@ export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobN
   // whose every key is provably held still counts as a held candidate the
   // way `work next`'s drained `empty` reports held work rather than a dry
   // well. Non-open jobs and keyless jobs can never be claimed, so they are
-  // not candidates at all.
-  const candidates = view.jobs.filter(job => BUS_FEED_OPEN_STATUSES.has(job.status) && job.claimKeys.length > 0);
+  // not candidates at all. `claimKey` narrows candidates post-view to jobs
+  // declaring a key overlapping the query — the same `claimKeysOverlap`
+  // verdict every `--key` read and `claim acquire` apply.
+  const claimKey = options.claimKey;
+  const candidates = view.jobs.filter(job => BUS_FEED_OPEN_STATUSES.has(job.status) && job.claimKeys.length > 0
+    && (claimKey === undefined || job.claimKeys.some(declared => claimKeysOverlap(claimKey, declared))));
   const opId = newBusClaimOpId();
   let attempted = 0, held = 0;
   for (const job of candidates) {
     // Complete hold coverage already proved every declared key held: the
     // candidate counts as held with no attempt spent re-learning it.
     if (job.claimable === false) { held += 1; continue; }
+    // `claimKey` narrows the lease as well as the candidate set: only
+    // declared keys overlapping the query are tried, in the same
+    // queue-first/free-first order `nextJobClaimKeys` computes, so the
+    // claim lands inside the requested scope and a non-overlapping sibling
+    // is never leased in its place. An empty overlap set means complete
+    // hold coverage already proved every in-scope key held (the only way
+    // `nextJobClaimKeys` can drop every overlapping key is its freeKeys
+    // path) — the candidate counts held with no attempt spent, the same
+    // accounting `claimable === false` gives.
+    const keys = claimKey === undefined ? nextJobClaimKeys(job)
+      : nextJobClaimKeys(job).filter(key => claimKeysOverlap(claimKey, key));
+    if (keys.length === 0) { held += 1; continue; }
     let conflicted = false, stale = false;
-    for (const key of nextJobClaimKeys(job)) {
+    for (const key of keys) {
       // The attempt budget bounds the whole walk: each try re-reads the
       // feed and coordination stores, so a backlog deeper than the budget
       // answers capped — never a proven-dry empty over untried candidates.

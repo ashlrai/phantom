@@ -51,7 +51,7 @@ const NEXT_FILTER_KEYS = [
 ] as const;
 /** The feed filters `work-claim-next` shares with `work feed`'s own dims (`to` rides beside them as the addressed agent). */
 const JOB_NEXT_FILTER_KEYS = [
-  'job', 'repo', 'provider', 'priority', 'tier', 'announcer', 'excludeAnnouncer',
+  'job', 'key', 'repo', 'provider', 'priority', 'tier', 'announcer', 'excludeAnnouncer',
   'with', 'channel', 'topic', 'result', 'diverged', 'id', 'since', 'before', 'contains',
 ] as const;
 
@@ -303,9 +303,17 @@ export async function handleAgentBusClaimTool(args: Record<string, unknown>): Pr
       if (to === undefined) invalid('to is required when PHM_AGENT_ID is not set.');
       const owner = ownerLabel(args, to);
       if (owner === undefined) invalid('owner is required when PHM_AGENT_ID is not set.');
+      // `key` is the claim-key overlap filter the CLI's --key flag applies:
+      // candidates are jobs declaring a key overlapping it, and only the
+      // overlapping declared keys are leased — never a non-overlapping
+      // sibling standing in for the requested scope.
+      const claimKey = optString(args, 'key');
+      if (claimKey !== undefined && parseClaimKey(claimKey) === undefined) {
+        invalid('key must be a v2 claim key (repo:, path:, queue: or pr:).');
+      }
       const result = claimNextBusWorkJob({
         owner, leaseMs: reqInteger(args, 'leaseMs'), to,
-        jobId: optString(args, 'job'), repo: optRepo(args),
+        jobId: optString(args, 'job'), claimKey, repo: optRepo(args),
         provider: optEnum(args, 'provider', PROVIDERS), priority: optEnum(args, 'priority', BUS_PRIORITIES),
         tier: optEnum(args, 'tier', WORK_TIERS),
         announcer: optString(args, 'announcer'), excludeAnnouncer: optString(args, 'excludeAnnouncer'),

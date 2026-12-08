@@ -1573,6 +1573,55 @@ describe('claimNextBusWorkJob', () => {
     expect(near).toMatchObject({ status: 'acquired', job: { id: 'RQ-EX-OLD', owner: 'agent-10' } });
   });
 
+  it('narrows candidates and the leased key by claim-key overlap', () => {
+    const root = tempDir('v2jobnext-');
+    // Each job pairs a queue slot with one repo/path scope; the queue key
+    // never crosses kinds, so --key decides both which jobs are candidates
+    // and which declared key the lease lands on.
+    postWork(root, 'RQ-KEY-A', ['queue:RQ-KEY-A', 'repo:a/b'], 'a/b', 'leaders', NOW - 3_000);
+    postWork(root, 'RQ-KEY-B', ['queue:RQ-KEY-B', 'repo:c/d'], 'c/d', 'leaders', NOW - 2_000);
+    postWork(root, 'RQ-KEY-C', ['queue:RQ-KEY-C', 'path:e/f:src/**'], 'e/f', 'leaders', NOW - 1_000);
+
+    // repo:a/b overlaps only RQ-KEY-A's repo:a/b declaration — the newest
+    // job RQ-KEY-C is not a candidate, and the lease lands on repo:a/b even
+    // though the default order would prefer the non-overlapping queue slot.
+    expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000, claimKey: 'repo:a/b' }))
+      .toMatchObject({ status: 'acquired', attempted: 1,
+        job: { id: 'RQ-KEY-A' }, claim: { claimKey: 'repo:a/b', owner: 'w' } });
+
+    // A path query matches the overlapping path glob in the same repo —
+    // RQ-KEY-C's lease lands on its path key, never the queue slot.
+    expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000, claimKey: 'path:e/f:src/deep/**' }))
+      .toMatchObject({ status: 'acquired', job: { id: 'RQ-KEY-C' }, claim: { claimKey: 'path:e/f:src/**' } });
+
+    // queue: queries match same-kind keys only: RQ-KEY-B is the sole
+    // candidate and its queue slot is the only overlapping declared key.
+    expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000, claimKey: 'queue:RQ-KEY-B' }))
+      .toMatchObject({ status: 'acquired', job: { id: 'RQ-KEY-B' }, claim: { claimKey: 'queue:RQ-KEY-B' } });
+
+    // A well-formed key nothing declares is an honest dry well.
+    expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000, claimKey: 'repo:z/z' }))
+      .toEqual({ status: 'empty', candidates: 0, held: 0, attempted: 0, skipped: 0 });
+  });
+
+  it('counts a job held when its overlapping keys are held and never leases a non-overlapping sibling', () => {
+    const root = tempDir('v2jobnext-');
+    postWork(root, 'RQ-KEY-H', ['queue:RQ-KEY-H', 'repo:a/b'], 'a/b', 'leaders', NOW - 1_000);
+    // repo:a/b — the only key overlapping the query — is leased to someone
+    // else; the queue slot stays free but is out of scope, so the walk
+    // counts the candidate held with no attempt and never leases it.
+    acquire('repo:a/b', 'other-owner', 600_000, 'op-key-hold', root);
+    expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000, claimKey: 'repo:a/b' }))
+      .toEqual({ status: 'empty', candidates: 1, held: 1, attempted: 0, skipped: 0 });
+    expect(listCoordination(root, NOW).claims).toEqual([
+      expect.objectContaining({ key: 'repo:a/b', owner: 'other-owner' })]);
+
+    // The same job is still claimable unfiltered — the queue slot is free —
+    // proving the held verdict was the in-scope accounting, not a dry well.
+    expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000, jobId: 'RQ-KEY-H' }))
+      .toMatchObject({ status: 'acquired', attempted: 1, claim: { claimKey: 'queue:RQ-KEY-H' } });
+  });
+
   it('refuses malformed input before touching the feed', () => {
     const root = tempDir('v2jobnext-');
     postWork(root, 'RQ-I', ['queue:RQ-I']);
@@ -1599,6 +1648,8 @@ describe('claimNextBusWorkJob', () => {
       { owner: 'w', leaseMs: 1_000, before: 1.5 },
       { owner: 'w', leaseMs: 1_000, contains: '   ' },
       { owner: 'w', leaseMs: 1_000, contains: 'x'.repeat(513) },
+      { owner: 'w', leaseMs: 1_000, claimKey: 'bogus' },
+      { owner: 'w', leaseMs: 1_000, claimKey: 'path:' },
     ]) {
       expect(claimNextBusWorkJob({ root, now: NOW, ...bad })).toMatchObject({ status: 'invalid', attempted: 0 });
     }
