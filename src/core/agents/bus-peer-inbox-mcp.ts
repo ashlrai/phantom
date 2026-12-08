@@ -75,7 +75,12 @@
  * a widened read); `priority` one exact P0..P3 band; `peerKind` one of
  * the closed `task|review|handoff|query|social` inner kinds a
  * `peer.message` payload carries; `result` one `WORK_RESULT_OUTCOMES`
- * code; `since`/`before` the shared `15m|2h|1d|epoch-ms|ISO` grammar
+ * code; `key` one validated v2 claim key under the shared
+ * `parseClaimKey` grammar — wider than the printable label bound since
+ * path globs carry `*`/`?`/spaces — keeping bodies whose declared claim
+ * keys overlap it under the same `claimKeysOverlap` verdict every other
+ * bus read's `--key` applies; `since`/`before` the shared
+ * `15m|2h|1d|epoch-ms|ISO` grammar
  * resolved against the read's frozen clock into one `[since, before)`
  * window on `receivedAt`; and `contains` the bounded needle
  * `busReadContains` normalizes, matched against the shared scrubbed
@@ -121,14 +126,15 @@ const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
 const PEER_INBOX_KEYS = new Set(['agent', 'after', 'limit', 'matched',
   'from', 'excludeFrom', 'to', 'with', 'since', 'before', 'contains', 'id',
-  'kind', 'bodyKind', 'priority', 'peerKind', 'thread', 'replyTo', 'job', 'result']);
+  'kind', 'bodyKind', 'priority', 'peerKind', 'thread', 'replyTo', 'job',
+  'result', 'key']);
 
 /** The `PeerInboxFilterInput` fields the flat arguments collect — the same
  * names `phm agentnet peers read` flags fill, carried as strings until the
  * read resolves them against its frozen clock. */
 const FILTER_KEYS = ['from', 'excludeFrom', 'to', 'with', 'since', 'before',
   'contains', 'id', 'kind', 'bodyKind', 'priority', 'peerKind', 'thread',
-  'replyTo', 'job', 'result'] as const;
+  'replyTo', 'job', 'result', 'key'] as const;
 
 export interface AgentBusPeerInboxArgs {
   /** Agent ref — handle, `agent:<handle>`, stable `agt_` id or alias — whose denoted live peer callsigns the page admits for. */
@@ -153,7 +159,8 @@ export interface AgentBusPeerInboxArgs {
  * field a string carried verbatim into `PeerInboxFilterInput` — the
  * label bounds, the closed `priority`/`peerKind`/`result` vocabularies,
  * the `kind`/`bodyKind` agreement rule, the `with`-requires-`to`
- * pairwise refusal and the `since`/`before`/`contains` grammars all live
+ * pairwise refusal, the `parseClaimKey` claim-key grammar and the
+ * `since`/`before`/`contains` grammars all live
  * in the one shared `parsePeerInboxFilters` grammar this gate runs
  * against the wall clock, so a malformed value is an argument error
  * before any store read and the read can never disagree with
@@ -185,7 +192,8 @@ export function parseAgentBusPeerInboxArgs(args: Record<string, unknown>): Agent
   // so `15m` binds to the snapshot instant, never to call time. Every
   // grammar refusal — the printable-label bounds, the `with`-requires-`to`
   // pairwise rule, `kind`/`bodyKind` agreement, the closed
-  // priority/peerKind/result vocabularies and the since/before/contains
+  // priority/peerKind/result vocabularies, the `parseClaimKey` claim-key
+  // grammar and the since/before/contains
   // grammars — is an argument error before any store read, never a
   // silently empty page or a deferred status verdict.
   if (!parsePeerInboxFilters(filters, Date.now()).ok) return null;

@@ -5546,7 +5546,7 @@ imply it; without a claims parameter the response omits `claims`.
 through the existing authenticated peer broker. `phm agentnet peers dispatch
 [--after <cursor>] [--from <callsign>] [--exclude-from <callsign>]
 [--to <label>] [--since <when>] [--before <when>] [--contains <text>]
-[--id <id>] [--priority P0..P3] [--job <id>] [--apply] [--json]` consumes at most
+[--id <id>] [--priority P0..P3] [--job <id>] [--key <claimKey>] [--apply] [--json]` consumes at most
 eight proposals per pass; omit `--apply` to preview with no queue, journal or bus
 writes. Advance with the returned `nextCursor`. This claims work for existing
 queue workers; it does not launch an executor or change dispatchd.
@@ -5554,7 +5554,10 @@ queue workers; it does not launch an executor or change dispatchd.
 The read-filter flags are the `peers read` subset that can match a `work.post`
 proposal — the same `parsePeerInboxFilters`/`peerInboxMessageMatches` rule that
 read applies, so a filtered dispatch never disagrees with it about what a filter
-means. They narrow which admitted proposals are candidates on both the preview
+means. `--key` joins the subset because a `work.post` body declares `claimKeys`:
+it keeps only proposals whose declared keys overlap the query under the shared
+`claimKeysOverlap` verdict, so a claim-scoped consumer dispatches only the work
+touching its claim scope. They narrow which admitted proposals are candidates on both the preview
 and `--apply` pass: a proposal the filters drop is never claimed this call and
 stays pending on the bus for a later read, while journal reconciliation and the
 unpublished-result flush still cover every receipt. The result's `admitted`
@@ -5666,8 +5669,11 @@ note/context body's `thread`), `--reply-to` (a `peer.message` payload's own
 `replyTo` — the parent envelope id `peers send --reply-to` validates against
 the coordination ledger and stamps on the wire, so "who answered envelope X"
 is one filtered read of the admitted page), `--job` (the shared
-job-citation rule) and
-`--result` (the `work.result` outcome) — applied to the admitted page only:
+job-citation rule), `--result` (the `work.result` outcome) and `--key` (the
+shared claim-key overlap — a `work.post` body's `claimKeys` entry or a
+`work.result`/`work.claim`/`work.release` body's own `claimKey` matching the
+query under `claimKeysOverlap`, validated by the same `parseClaimKey` grammar
+every other bus read's `--key` shares) — applied to the admitted page only:
 they narrow what the caller sees and never admit an envelope the ledger or
 journal refused, and `nextCursor` still advances over every scanned row, so a
 filtered read is a view of the page rather than a subscription. An ok page

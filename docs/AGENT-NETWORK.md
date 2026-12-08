@@ -621,6 +621,7 @@ phm agentnet peers whoami --json
 phm agentnet peers read --after 0 --json
 phm agentnet peers read --peer-kind task --thread sprint-7 --json
 phm agentnet peers read --reply-to peer-00000000-0000-0000-0000-000000000000 --json
+phm agentnet peers read --key repo:ashlrai/phantom --json
 phm agentnet peers send reviewer review "Review pr:123" --json
 phm agentnet peers send builder handoff "Review complete" --reply-to peer-00000000-0000-0000-0000-000000000000 --json
 phm agentnet channels propose parser-review --json
@@ -630,7 +631,7 @@ phm agentnet identity register reviewer --json
 
 `peers read` accepts the shared bus filters (`--from`, `--exclude-from`,
 `--to`, `--with`, `--since`, `--before`, `--contains`, `--id`, `--kind`,
-`--body-kind`, `--priority`, `--peer-kind`, `--thread`, `--reply-to`, `--job`, `--result`)
+`--body-kind`, `--priority`, `--peer-kind`, `--thread`, `--reply-to`, `--job`, `--result`, `--key`)
 applied to the
 admitted page only — they narrow the view, never the admission, and the cursor
 still advances over every scanned row — plus `--matched`, which adds the
@@ -646,7 +647,16 @@ requires `--to`, the same pairing every other bus read's `--with` enforces.
 that parent envelope id — the citation `peers send --reply-to` validates and
 stamps on the wire, so "who answered envelope X" is one filtered read of the
 admitted page like every other bus read's reply-citation filter; a
-thread-root message and every non-`peer.message` body never match.
+thread-root message and every non-`peer.message` body never match. `--key`
+keeps bodies whose declared claim keys overlap the query under the shared
+`claimKeysOverlap` verdict every other bus read's `--key` applies — a
+`work.post` body's `claimKeys` entry or a `work.result`/`work.claim`/
+`work.release` body's own `claimKey`, validated by the same `parseClaimKey`
+grammar (wider than the printable label bound: path globs carry `*`/`?`/
+spaces); a `repo:` query also matches declared `path:` keys in that repo,
+other kinds never cross, a body declaring no key never matches and
+`peers dispatch` accepts the flag in its work.post-matchable subset for the
+same reason.
 `peers work-feed` accepts
 the shared work-feed query instead —
 `--claims`, `--open`, `--claimable`, `--diverged`, `--status`, `--job`,

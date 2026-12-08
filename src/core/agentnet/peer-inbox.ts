@@ -11,8 +11,8 @@
  * not a subscription — an unfiltered poll sees everything.
  */
 import { busBodyJobMatch, busReadContains, busReadContainsMatch } from '../agents/bus-unified.js';
-import { busBodyKind, busBodyResultOutcome, busBodyThread,
-  WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
+import { busBodyClaimKeyMatch, busBodyKind, busBodyResultOutcome, busBodyThread,
+  parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
 import { BUS_PRIORITIES, type BusEnvelope, type BusPriority } from '../fleet/bus-envelope.js';
 import { parseSince } from '../fleet/agent-messages.js';
 
@@ -56,6 +56,10 @@ export interface PeerInboxFilterInput {
   replyTo?: string;
   job?: string;
   result?: string;
+  /** One v2 claim key (`repo:`/`path:`/`queue:`/`pr:`) — the shared
+   * `parseClaimKey` grammar every other bus read's `--key` enforces,
+   * wider than the printable label bound since path globs carry spaces. */
+  key?: string;
 }
 
 export interface PeerInboxFilters {
@@ -84,6 +88,8 @@ export interface PeerInboxFilters {
   replyTo?: string;
   job?: string;
   result?: WorkResultOutcome;
+  /** The validated claim key `busBodyClaimKeyMatch` overlaps declared body keys against. */
+  key?: string;
 }
 
 export type PeerInboxQuery = { ok: true; filters: PeerInboxFilters } | { ok: false };
@@ -137,6 +143,13 @@ export function parsePeerInboxFilters(input: PeerInboxFilterInput, now = Date.no
     // work.result body can report.
     if (!(WORK_RESULT_OUTCOMES as readonly string[]).includes(input.result)) return { ok: false };
     filters.result = input.result as WorkResultOutcome;
+  }
+  if (input.key !== undefined) {
+    // The same claim-key grammar every other bus read's --key validates
+    // through parseClaimKey — repo:/path:/queue:/pr: keys only; a value
+    // outside it is a usage error, never a silently empty page.
+    if (typeof input.key !== 'string' || parseClaimKey(input.key) === undefined) return { ok: false };
+    filters.key = input.key;
   }
   if (input.since !== undefined) {
     const since = parseSince(input.since, now);
@@ -215,7 +228,12 @@ function peerBodyReplyTo(body: unknown): string | null {
  * read share, decided on the envelope's own verbatim `to`/`from` labels
  * and consuming `to` into the pair so either direction lists. The parser
  * refuses `with` without `to`; a hand-built filter that still reaches here
- * matches nothing, never a widened page.
+ * matches nothing, never a widened page. `key` keeps bodies whose declared
+ * claim keys overlap the query under the shared `claimKeysOverlap` verdict
+ * every other bus read's `--key` applies — a `work.post` body's `claimKeys`
+ * entry or a `work.result`/`work.claim`/`work.release` body's own
+ * `claimKey`; a `repo:` query also matches declared `path:` keys in that
+ * repo, every other body kind and a body declaring no key never match.
  */
 export function peerInboxMessageMatches(message: PeerInboxMessage, filters: PeerInboxFilters): boolean {
   const { envelope } = message;
@@ -240,5 +258,6 @@ export function peerInboxMessageMatches(message: PeerInboxMessage, filters: Peer
   if (filters.replyTo !== undefined && peerBodyReplyTo(body) !== filters.replyTo) return false;
   if (filters.job !== undefined && !busBodyJobMatch(body, filters.job)) return false;
   if (filters.result !== undefined && busBodyResultOutcome(body) !== filters.result) return false;
+  if (filters.key !== undefined && !busBodyClaimKeyMatch(body, filters.key)) return false;
   return true;
 }

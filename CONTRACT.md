@@ -3126,7 +3126,8 @@ bindings supplies enabled state, peer allowlist, repository allowlist, tier ceil
 and exact permitted paths. See [Agent Bus dispatch](docs/AGENT-BUS.md#bounded-peer-dispatch).
 `filters` is the optional `peers read` filter subset that can match a `work.post`
 proposal (`from`, `excludeFrom`, `to`, `since`, `before`, `contains`, `id`,
-`priority`, `job`), parsed by the same `parsePeerInboxFilters` and applied by the
+`priority`, `job`, `key` — a `work.post` body declares `claimKeys`, so the
+claim-key overlap can match it), parsed by the same `parsePeerInboxFilters` and applied by the
 same `peerInboxMessageMatches` `peers read` uses; it only narrows which admitted
 proposals are consume candidates — admission stays ledger/journal-proven, journal
 reconciliation and the unpublished-result flush still cover every receipt, and a
@@ -4030,9 +4031,14 @@ the approval-gated broker and bounded chief-of-staff delegation.
 (`--from`, `--exclude-from`, `--to`, `--with`, `--since`, `--before`,
 `--contains`,
 `--id`, `--kind`, `--body-kind`, `--priority`, `--peer-kind`, `--thread`,
-`--job`, `--result`) owned by
+`--reply-to`, `--job`, `--result`, `--key`) owned by
 `agentnet/peer-inbox.ts`; they narrow the admitted page only and never affect
-admission or cursor semantics. `--matched` adds the session's true filtered
+admission or cursor semantics. `--key` keeps bodies whose declared claim keys
+overlap the query under the shared `claimKeysOverlap` verdict every other bus
+read's `--key` applies — a `work.post` body's `claimKeys` entry or a
+`work.result`/`work.claim`/`work.release` body's own `claimKey`, validated by
+the same `parseClaimKey` grammar; `peers dispatch` accepts it in its
+work.post-matchable filter subset for the same reason. `--matched` adds the session's true filtered
 total — `countPeerInboxMatches` walks every live retained receipt after the
 page's cursor under the identical admission proofs and filters, reporting
 `null` when the count cannot be proven (an unreadable dispatch journal leaves

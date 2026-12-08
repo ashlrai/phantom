@@ -62,6 +62,22 @@ describe('parsePeerInboxFilters', () => {
     expect(parsePeerInboxFilters({ to: 'mesh', with: 'agent0', from: 'agent1', priority: 'P2' }, 0))
       .toEqual({ ok: true, filters: { to: 'mesh', with: 'agent0', from: 'agent1', priority: 'P2' } });
   });
+  it('resolves --key through the shared claim-key grammar', () => {
+    // The value passes through verbatim — parseClaimKey owns the grammar and
+    // the match layer owns the overlap verdict, so the parser never rewrites.
+    for (const key of ['repo:AshlrAI/Phantom', 'path:ashlrai/phantom:src/**',
+      'path:ashlrai/phantom:docs/my guide/**', 'queue:RQ-1', 'pr:ashlrai/phantom#42']) {
+      expect(parsePeerInboxFilters({ key }, 0)).toEqual({ ok: true, filters: { key } });
+    }
+    // The claim-key grammar is wider than the printable label bound — path
+    // globs carry `*`/`?`/spaces — and a value outside it is a usage error,
+    // never a silently empty page.
+    for (const key of ['not-a-key', 'repo:', 'repo:ashlrai', 'queue:', 'PR:ashlrai/phantom#1',
+      'path:ashlrai/phantom:/abs', 'path:ashlrai/phantom:../up', 'repo:ashlrai/phantom extra']) {
+      expect(parsePeerInboxFilters({ key }, 0)).toEqual({ ok: false });
+    }
+    expect(parsePeerInboxFilters({ key: 42 as unknown as string }, 0)).toEqual({ ok: false });
+  });
   it.each([
     [{ from: 'has space' }], [{ to: 'tab\there' }], [{ to: 'agent1', with: 'has space' }], [{ id: '' }], [{ kind: 'a'.repeat(129) }],
     [{ bodyKind: 'two words' }], [{ priority: 'P4' }], [{ priority: 'p2' }], [{ priority: '' }],
@@ -134,6 +150,40 @@ describe('peerInboxMessageMatches', () => {
     expect(peerInboxMessageMatches(workPost, filters({ result: 'complete' }))).toBe(false);
     expect(peerInboxMessageMatches(review, filters({ peerKind: 'review' }))).toBe(true);
     expect(peerInboxMessageMatches(review, filters({ peerKind: 'task' }))).toBe(false);
+  });
+  it('keeps bodies whose declared claim keys overlap --key', () => {
+    const keyed = message({ kind: 'work.post', jobId: 'RQ-KEYS', title: 'Keyed work', repo: 'fake/repo',
+      claimKeys: ['repo:fake/repo', 'path:fake/repo:src/**'] });
+    const pathOnly = message({ kind: 'work.post', jobId: 'RQ-PATH', title: 'Path work', repo: 'fake/repo',
+      claimKeys: ['path:fake/repo:src/**'] });
+    // A repo: query matches declared repo: and path: keys in that repo —
+    // repo names compare case-insensitively — the same claimKeysOverlap
+    // verdict every other bus read's --key applies.
+    expect(peerInboxMessageMatches(keyed, filters({ key: 'repo:fake/repo' }))).toBe(true);
+    expect(peerInboxMessageMatches(keyed, filters({ key: 'repo:FAKE/repo' }))).toBe(true);
+    expect(peerInboxMessageMatches(pathOnly, filters({ key: 'repo:fake/repo' }))).toBe(true);
+    // A path: query overlaps a declared path: glob in the same repo, and a
+    // declared repo: key answers any path: query in that repo — the shared
+    // repo↔path cross every claim-key read applies.
+    expect(peerInboxMessageMatches(keyed, filters({ key: 'path:fake/repo:src/a.ts' }))).toBe(true);
+    expect(peerInboxMessageMatches(pathOnly, filters({ key: 'path:fake/repo:src/deep/x.ts' }))).toBe(true);
+    expect(peerInboxMessageMatches(pathOnly, filters({ key: 'path:fake/repo:docs/**' }))).toBe(false);
+    // Other kinds never cross: queue:/pr: queries and foreign repos match nothing.
+    expect(peerInboxMessageMatches(keyed, filters({ key: 'queue:RQ-KEYS' }))).toBe(false);
+    expect(peerInboxMessageMatches(keyed, filters({ key: 'pr:fake/repo#7' }))).toBe(false);
+    expect(peerInboxMessageMatches(keyed, filters({ key: 'repo:other/repo' }))).toBe(false);
+    expect(peerInboxMessageMatches(keyed, filters({ key: 'path:other/repo:src/**' }))).toBe(false);
+    // work.result's own claimKey matches the same way; a work.post declaring
+    // no keys and every peer.message body never match — unknown stays out.
+    expect(peerInboxMessageMatches(workResult, filters({ key: 'queue:peer-work-abc' }))).toBe(true);
+    expect(peerInboxMessageMatches(workResult, filters({ key: 'repo:fake/repo' }))).toBe(false);
+    expect(peerInboxMessageMatches(workPost, filters({ key: 'repo:fake/repo' }))).toBe(false);
+    expect(peerInboxMessageMatches(task, filters({ key: 'repo:fake/repo' }))).toBe(false);
+    expect(peerInboxMessageMatches(note, filters({ key: 'repo:fake/repo' }))).toBe(false);
+    // --key composes with the rest of the filter set like every other read.
+    expect(peerInboxMessageMatches(keyed, filters({ key: 'repo:fake/repo', kind: 'work.post' }))).toBe(true);
+    expect(peerInboxMessageMatches(keyed, filters({ key: 'repo:fake/repo', kind: 'peer.message' }))).toBe(false);
+    expect(peerInboxMessageMatches(keyed, filters({ key: 'repo:fake/repo', from: 'agent2' }))).toBe(false);
   });
   it('keeps only the two-way exchange --to and --with name, either direction', () => {
     const leg = (from: string, to: string) => ({ cursor: 7, receivedAt: 1_000,
@@ -308,6 +358,40 @@ describe('phm agentnet peers read filters', () => {
     expect((await read(0, ['--matched'])).matched).toBe(1);
     expect((await read(0, ['--matched', '--thread', 'sprint-7'])).matched).toBe(1);
     expect((await read(2, ['--matched'])).matched).toBe(2);
+  }, 120_000);
+
+  it('narrows the admitted page by claim-key overlap like every other bus read', async () => {
+    const keyed = await sendPeerMessage({ toAgent: 'agent1', kind: 'task', text: 'Keyed proposal',
+      work: { kind: 'work.post', jobId: 'RQ-KEYS', title: 'Keyed work', repo: 'fake/repo',
+        claimKeys: ['repo:fake/repo', 'path:fake/repo:src/**'], provider: 'codex-cmp' } },
+      session(0), options(0));
+    expect(keyed).toMatchObject({ status: 'posted' });
+    const plain = await sendPeerMessage({ toAgent: 'agent1', kind: 'task', text: 'Plain note' },
+      session(0), options(0));
+    expect(plain).toMatchObject({ status: 'posted' });
+
+    const all = await read(1);
+    expect(all.messages.map(m => m.envelope.id).sort()).toEqual([keyed.id, plain.id].sort());
+    // repo: keeps the proposal whose declared repo:/path: keys sit in that
+    // repo; the peer.message body declares no claim key and never matches.
+    expect((await read(1, ['--key', 'repo:fake/repo'])).messages.map(m => m.envelope.id)).toEqual([keyed.id]);
+    expect((await read(1, ['--key', 'repo:FAKE/repo'])).messages.map(m => m.envelope.id)).toEqual([keyed.id]);
+    // A path: query overlaps the declared path: glob — and the declared
+    // repo: key answers any path: query in that repo, the shared verdict.
+    expect((await read(1, ['--key', 'path:fake/repo:src/a.ts'])).messages.map(m => m.envelope.id)).toEqual([keyed.id]);
+    expect((await read(1, ['--key', 'path:fake/repo:docs/**'])).messages.map(m => m.envelope.id)).toEqual([keyed.id]);
+    // Other kinds never cross and a foreign repo matches nothing.
+    expect((await read(1, ['--key', 'queue:RQ-KEYS'])).messages).toEqual([]);
+    expect((await read(1, ['--key', 'repo:other/repo'])).messages).toEqual([]);
+    // --key composes with the rest of the filter set and never widens admission.
+    expect((await read(1, ['--key', 'repo:fake/repo', '--kind', 'work.post'])).messages.map(m => m.envelope.id))
+      .toEqual([keyed.id]);
+    expect((await read(1, ['--key', 'repo:fake/repo', '--kind', 'peer.message'])).messages).toEqual([]);
+    expect((await read(1, ['--key', 'repo:fake/repo', '--from', 'agent2'])).messages).toEqual([]);
+    // --matched counts the same filtered set across the whole retained scan.
+    expect((await read(1, ['--matched', '--key', 'repo:fake/repo'])).matched).toBe(1);
+    expect((await read(1, ['--matched', '--key', 'repo:other/repo'])).matched).toBe(0);
+    expect((await read(1, ['--matched'])).matched).toBe(2);
   }, 120_000);
 
   it('reports the whole-store matched total for --matched reads', async () => {
@@ -487,6 +571,20 @@ describe('phm agentnet peers read filters', () => {
     expect(await cmdAgentnet(['peers', 'read', '--kind', 'peer.message', '--body-kind', 'work.post'], options(1), session(1))).toBe(2);
     expect(await cmdAgentnet(['peers', 'read', '--reply-to', 'has space'], options(1), session(1))).toBe(2);
     expect(await cmdAgentnet(['peers', 'read', '--from'], options(1), session(1))).toBe(2);
+    // --key is a read filter now: it takes the shared claim-key grammar —
+    // a value parseClaimKey rejects or a missing value is a usage error —
+    // and stays refused on send/list/mesh like every other read-only flag.
+    expect(await cmdAgentnet(['peers', 'read', '--key', 'not-a-key'], options(1), session(1))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'read', '--key', 'repo:'], options(1), session(1))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'read', '--key'], options(1), session(1))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'send', 'agent1', 'query', 'Status?', '--key', 'repo:a/b'], options(0), session(0))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'list', '--key', 'repo:a/b'], options(0), session(0))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'mesh', '--key', 'repo:a/b'], options(0), session(0))).toBe(2);
+    // dispatch's work.post-matchable subset now includes --key — a missing
+    // value is still a usage error there (its accepted --key reads are
+    // covered by the work-dispatch suite), while work-feed keeps its own
+    // --key query spelling untouched.
+    expect(await cmdAgentnet(['peers', 'dispatch', '--key'], options(0), session(0))).toBe(2);
     // --with is a read filter now: it still requires --to, still refuses a
     // malformed peer label, and stays refused on every other verb —
     // dispatch's work.post subset and send/post/mesh/list included.
@@ -504,7 +602,9 @@ describe('phm agentnet peers read filters', () => {
     // The new read-only filters stay refused on every other verb, work-feed included.
     expect(await cmdAgentnet(['peers', 'list', '--priority', 'P2'], options(0), session(0))).toBe(2);
     expect(await cmdAgentnet(['peers', 'send', 'agent1', 'query', 'Status?', '--body-kind', 'peer.message'], options(0), session(0))).toBe(2);
-    expect(await cmdAgentnet(['peers', 'work-feed', '--priority', 'P2'], options(0), session(0))).toBe(2);
+    // --priority is no longer read-only: peers work-feed's own query maps it,
+    // so the flag is accepted there — the read-only dimensions stay refused.
+    expect(await cmdAgentnet(['peers', 'work-feed', '--peer-kind', 'task'], options(0), session(0))).toBe(2);
     expect(await cmdAgentnet(['peers', 'work-feed', '--body-kind', 'peer.message'], options(0), session(0))).toBe(2);
     // --matched is a read-only flag: peers read accepts it, work-feed (whose
     // own matched/omitted come from --limit) and every other verb refuse it.
