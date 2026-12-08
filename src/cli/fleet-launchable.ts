@@ -8,6 +8,7 @@ import { readReadyDuplicateRequests } from '../core/fleet/duplicate-request.js';
 import { readReadyRepoPauses } from '../core/fleet/ready-repo-pause.js';
 import { readReadyRecoveryWaits } from '../core/fleet/ready-recovery-wait.js';
 import { readReadyTerminalNoops } from '../core/fleet/ready-terminal.js';
+import { readReadyLaunchHolds } from '../core/fleet/ready-launch-hold.js';
 import { readTail } from '../core/metrics/loop-collect.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
 import { readReadyAdmission } from '../core/fleet/ready-admission.js';
@@ -182,12 +183,20 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   // without a readable ledger.
   const terminalNoops = await readReadyTerminalNoops(ready || null, routerQueue || null,
     jobsRead?.text ?? null, Date.now());
+  // dispatchd's launch_hold gate — a ready row whose job still owes
+  // launch-failure backoff defers every tick until retry_at, and a row
+  // whose bounded launch budget is spent drops out of ready.tsv — folds
+  // queue/launch-retries.json keyed by launch_retry_key(job, prompt), a
+  // runs-root read plus each row's own prompt cell like the
+  // duplicate-request gate; undefined without ready text.
+  const launchHolds = await readReadyLaunchHolds(runsDir, ready || null, routerQueue || null,
+    { now: Date.now() });
   let plan: LaunchablePlan;
   try {
     plan = await planLaunchable(
       {
         statusJson: statusText, readyTsv: ready, routerQueue, skippedEmpty: skipped,
-        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips },
+        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds },
       },
       { fillerHold: hold, promptExists: path => exists(path, true), now: Date.now() },
     );

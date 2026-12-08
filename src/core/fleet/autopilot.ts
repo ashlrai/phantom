@@ -43,6 +43,7 @@ import { readReadyDuplicateRequests } from './duplicate-request.js';
 import { readReadyRepoPauses } from './ready-repo-pause.js';
 import { readReadyRecoveryWaits } from './ready-recovery-wait.js';
 import { readReadyTerminalNoops } from './ready-terminal.js';
+import { readReadyLaunchHolds } from './ready-launch-hold.js';
 import { readyHints } from './unfed-capacity.js';
 import { readFleetQueue, readSource, type FleetQueueV1, type Source } from './runs-parked-queue.js';
 import { clampLocalTarget, LOCAL_LANE } from './local-capacity.js';
@@ -339,6 +340,17 @@ export async function readFleetAutopilotState(
   const terminalNoops = readyMarket.state === 'healthy' && jobsMarket.state === 'healthy'
     ? await readReadyTerminalNoops(readyMarket.text, routerQueueMd.text || null, jobsMarket.text, generatedAt.getTime())
     : null;
+  // dispatchd's launch_hold gate — a ready row whose job still owes
+  // launch-failure backoff defers every tick until retry_at, and a row
+  // whose bounded launch budget is spent drops out of ready.tsv — folds
+  // queue/launch-retries.json keyed by launch_retry_key(job, prompt), a
+  // runs-root read plus each surviving row's own prompt cell like the
+  // duplicate-request gate; undefined without a verifiably readable ready
+  // pair, like the other per-row gates.
+  const launchHolds = readyMarket.state === 'healthy'
+    ? await readReadyLaunchHolds(runsDir, readyMarket.text, routerQueueMd.text || null,
+        { now: generatedAt.getTime() })
+    : null;
   // The replay runs only on a verified-complete ready.tsv read: a degraded or
   // missing read would parse as zero supply and could silence real starvation.
   const market: FleetAutopilotMarket | null = readyMarket.state === 'healthy'
@@ -364,10 +376,11 @@ export async function readFleetAutopilotState(
           recoveryWaits: recoveryWaits ?? null,
           terminalNoops: terminalNoops ?? null,
           precheckSkips,
+          launchHolds: launchHolds ?? null,
           nowMs: generatedAt.getTime(),
           ...(status.localGates ?? {}),
         },
-        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null, worktrees ?? null, activeAttempts, duplicateRequests ?? null, repoPauses ?? null, recoveryWaits ?? null, terminalNoops ?? null, precheckSkips).rows,
+        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null, worktrees ?? null, activeAttempts, duplicateRequests ?? null, repoPauses ?? null, recoveryWaits ?? null, terminalNoops ?? null, precheckSkips, launchHolds ?? null).rows,
         ...(status.healthy !== undefined && status.healthy.size > 0 ? { healthy: status.healthy } : {}),
       }
     : null;

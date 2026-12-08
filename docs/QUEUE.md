@@ -994,6 +994,39 @@ bounded jobs-ledger tail the sibling gates consume, so it stays
 unmodelled without ready text or a readable ledger.
 `phm fleet lane-starve`, `phm fleet launchable`, `phm fleet autopilot`
 and `phm fleet unfed` feed the same evidence into their market replays.
+The derived view also replays dispatchd's launch_hold gate — the check
+the launch fill applies right after the finished-worktree mark and
+before the parked and repair-freshness checks, so only market-chosen,
+pacing-admitted, worktree-clear rows ever reach it. A failed launch is
+not dropped: `launch_failure` records the attempt in
+`queue/launch-retries.json` and requeues the ready line while the
+bounded budget lasts — at most `LAUNCH_MAX_ATTEMPTS` (3) tries with
+doubling `LAUNCH_BACKOFF_S` (120s) backoff, then a permanent `gave_up`
+receipt — and only a change to the queue input resets the count, since
+the state's `key` is `launch_retry_key(job, prompt)`:
+`park_key`'s sha256 of the job id, a NUL and the prompt cell's text
+(`rd(f[4])` semantics — strict UTF-8, universal newlines, `''` on
+failure), so a lane move or reroute keeps the same attempt history
+while an edited prompt starts it over. A `wait` verdict requeues the
+line until `retry_at`; a `gave_up` verdict drops it from ready.tsv
+entirely — dead supply on every lane until the line or prompt changes.
+The replay records `launch_retry_wait` and `launch_gave_up` instead of
+`deferred_after_selection` on every lane view where the row would
+otherwise defer, exactly like pacing and the worktree mark — a
+pacing-blocked or worktree-marked row keeps its earlier verdict since
+dispatchd consults the hold only after those checks clear, and a row
+carrying rejections was never chosen — while every recorded
+dead-supply, empty-gate and precheck verdict keeps its precedence, the
+same terminal-truth rule the sibling post-selection gates follow. The
+state file is a runs-root read so the gate evaluates on any host with
+a runs directory; `jload`'s fail-open semantics carry over — a
+missing, unreadable, malformed or non-object file reads as the empty
+hold table and every absent input degrades to no verdicts, never a
+guessed hold — and only jobs the ledger actually tracks pay one
+prompt-cell read, with each job's first valid ready row deciding like
+dispatchd's `seen` dedup. `phm fleet lane-starve`, `phm fleet
+launchable`, `phm fleet autopilot` and `phm fleet unfed` feed the same
+evidence into their market replays.
 Ready rows are validated exactly like the dispatcher's
 `work_market.requirements`: a malformed job id, tier or requirements spec —
 including a spec-less row whose `queue/router-queue.md` `(attrs)` envelope

@@ -207,7 +207,7 @@ export async function planLaunchable(
   const fillerHold = options.fillerHold === true;
   const countedJobs = new Set<string>();
   const surviving: ReadyMarketRow[] = [];
-  for (const row of parseReadyMarketRows(inputs.readyTsv, inputs.routerQueue, market?.promptTexts, market?.admission, market?.retryBlocks, market?.emptySkips, market?.deadJobs, market?.worktrees, market?.activeAttempts, market?.duplicateRequests, market?.repoPauses, market?.recoveryWaits, market?.terminalNoops, market?.precheckSkips).rows) {
+  for (const row of parseReadyMarketRows(inputs.readyTsv, inputs.routerQueue, market?.promptTexts, market?.admission, market?.retryBlocks, market?.emptySkips, market?.deadJobs, market?.worktrees, market?.activeAttempts, market?.duplicateRequests, market?.repoPauses, market?.recoveryWaits, market?.terminalNoops, market?.precheckSkips, market?.launchHolds).rows) {
     if (countedJobs.has(row.id) || excluded.has(row.id) || (fillerHold && FILLER_ID.test(row.id))) continue;
     if (!(await options.promptExists(row.prompt))) continue;
     countedJobs.add(row.id);

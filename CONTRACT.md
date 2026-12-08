@@ -255,6 +255,21 @@ verdict when both stand and before the pacing/worktree verdicts the row
 never meaningfully reaches, beside any genuine market rejections, so
 dispatcher-declined work never counts as feedable or launchable; absent
 keeps the gate unmodelled.
+`launchHolds` optionally carries dispatchd's launch_hold verdicts
+(`readReadyLaunchHolds`, a job id -> `launch_retry_wait`/
+`launch_gave_up` map) onto each row's `launchHold` field — null both
+when the caller supplied no evidence and when the job carries no live
+hold. dispatchd checks the hold right after the finished-worktree mark
+and before the parked and repair-freshness checks, so only
+market-chosen, pacing-admitted, worktree-clear rows reach it: a live
+verdict makes `derivedRowCodes` emit the recorded code instead of
+`deferred_after_selection` on every lane view where the row would
+otherwise defer — `launch_retry_wait` while the job's
+queue/launch-retries.json entry still backs off toward `retry_at`,
+`launch_gave_up` once its bounded attempt budget is spent and the row
+drops out of ready.tsv — and the row never counts as feedable or
+launchable there, while pacing, worktree and every earlier verdict keep
+their precedence; absent keeps the gate unmodelled.
 `readReadyAdmission(root, ready, routerQueue?, options?)`
 (`src/core/fleet/ready-admission.ts`) computes those verdicts from the live
 filesystem and returns `undefined` off the dispatchd host (no
