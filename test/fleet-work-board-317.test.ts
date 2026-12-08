@@ -302,6 +302,44 @@ describe('listWorkBoard on real durable stores', { timeout: 60_000 }, () => {
     expect(scoped.state).toBe('RECEIVED');
   });
 
+  it('filters by the shared claim-key overlap rule with a true matched total', () => {
+    // work.post bodies carry a claimKeys list; work.claim/work.release/
+    // work.result bodies carry their own claimKey — every other body kind
+    // declares no key and never matches.
+    post(filterRequest('req-key-post', { body: { kind: 'work.post', claimKeys: ['repo:fake-org/fake-repo'] } }));
+    now += 1_000;
+    post(filterRequest('req-key-path', { body: { kind: 'work.post', claimKeys: ['path:fake-org/other-repo:docs/**'] } }));
+    now += 1_000;
+    post(filterRequest('req-key-result', { body: { kind: 'work.result', outcome: 'complete', claimKey: 'queue:fake-q-7' } }));
+    now += 1_000;
+    post(filterRequest('req-key-claim', { body: { kind: 'work.claim', claimKey: 'pr:fake-org/fake-repo#42' } }));
+    now += 1_000;
+    post(filterRequest('req-key-none', { body: { kind: 'work' } }));
+    now += 1_000;
+    const ids = (result: ReturnType<typeof listWorkBoard>) => result.items.map(item => item.id);
+    // A repo: query overlaps declared repo: and path: keys in that repo —
+    // req-key-path names another repo and the queue:/pr: keys never do.
+    expect(ids(listWorkBoard({ root, now, key: 'repo:fake-org/fake-repo' }))).toEqual(['req-key-post']);
+    expect(listWorkBoard({ root, now, key: 'repo:fake-org/fake-repo' }).matched).toBe(1);
+    expect(ids(listWorkBoard({ root, now, key: 'repo:fake-org/other-repo' }))).toEqual(['req-key-path']);
+    // A path: query overlaps the declared repo: key in the same repo.
+    expect(ids(listWorkBoard({ root, now, key: 'path:fake-org/fake-repo:src/**' }))).toEqual(['req-key-post']);
+    // Same-kind keys only otherwise: queue: and pr: match their own kind.
+    expect(ids(listWorkBoard({ root, now, key: 'queue:fake-q-7' }))).toEqual(['req-key-result']);
+    expect(ids(listWorkBoard({ root, now, key: 'pr:fake-org/fake-repo#42' }))).toEqual(['req-key-claim']);
+    // A well-formed key nothing overlaps is an honest empty match, and a
+    // value parseClaimKey rejects simply never overlaps — never an error.
+    expect(listWorkBoard({ root, now, key: 'queue:fake-q-8' })).toMatchObject({ items: [], matched: 0 });
+    expect(listWorkBoard({ root, now, key: 'bogus' })).toMatchObject({ items: [], matched: 0 });
+    // The filter composes with the other own-field rules into one narrowed
+    // read: req-key-claim is a work.claim, so bodyKind drops it.
+    const scoped = listWorkBoard({ root, now, key: 'repo:fake-org/fake-repo', bodyKind: 'work.post' });
+    expect(ids(scoped)).toEqual(['req-key-post']);
+    expect(scoped.matched).toBe(1);
+    // An unfiltered read keeps the legacy shape: no matched token.
+    expect(listWorkBoard({ root, now }).matched).toBeUndefined();
+  });
+
   it('filters by the shared --with exchange: both legs of the to-agent and peer pair', () => {
     const exchangeReq = (id: string, from: string, to: string): BusEnvelope =>
       ({ ...busRequest(id), from, to });
@@ -511,6 +549,31 @@ describe('cmdFleetWorkBoard', { timeout: 60_000 }, () => {
     const exchange = JSON.parse(String(log.mock.calls.at(-1)![0]));
     expect(exchange).toMatchObject({ matched: 1, inbox: 'ok' });
     expect(exchange.items.map((i: { id: string }) => i.id)).toEqual(['req-beta']);
+  });
+
+  it('--key keeps requests whose body declares an overlapping claim key', async () => {
+    post(filterRequest('req-key-post', { body: { kind: 'work.post', claimKeys: ['repo:fake-org/fake-repo'] } }));
+    now += 1_000;
+    post(filterRequest('req-key-result', { body: { kind: 'work.result', outcome: 'complete', claimKey: 'queue:fake-q-7' } }));
+    now += 1_000;
+    post(filterRequest('req-key-none', { body: { kind: 'work' } }));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    expect(await cmdFleetWorkBoard(['--root', root, '--key', 'repo:fake-org/fake-repo'])).toBe(0);
+    const lines = log.mock.calls.map(call => String(call[0]));
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain('req-key-post RECEIVED');
+    expect(lines[1]).toContain('items=1 matched=1');
+    expect(await cmdFleetWorkBoard(['--root', root, '--key', 'queue:fake-q-7', '--json'])).toBe(0);
+    const parsed = JSON.parse(String(log.mock.calls.at(-1)![0]));
+    expect(parsed).toMatchObject({ items: [expect.objectContaining({ id: 'req-key-result' })], matched: 1, inbox: 'ok' });
+    expect(await cmdFleetWorkBoard(['--root', root, '--key', 'pr:fake-org/fake-repo#1'])).toBe(0);
+    expect(String(log.mock.calls.at(-1)![0])).toContain('items=0 matched=0');
+    // --key takes the v2 claim-key grammar parseClaimKey owns — anything
+    // else, a repeat, or a missing value is a usage error before any read.
+    expect(await cmdFleetWorkBoard(['--root', root, '--key', 'bogus'])).toBe(2);
+    expect(await cmdFleetWorkBoard(['--root', root, '--key', 'has space'])).toBe(2);
+    expect(await cmdFleetWorkBoard(['--root', root, '--key'])).toBe(2);
+    expect(await cmdFleetWorkBoard(['--root', root, '--key', 'repo:a/b', '--key', 'queue:q'])).toBe(2);
   });
 
   it('exits 2 on bad or duplicate flags and prints nothing on stdout', async () => {

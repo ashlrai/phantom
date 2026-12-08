@@ -10,12 +10,12 @@ import { scrubSecrets } from '../core/util/scrub.js';
 import { WORK_ITEM_STATES, type WorkItemState } from '../core/comms/work-item-state.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
 import { BUS_PRIORITIES, type BusPriority } from '../core/fleet/bus-envelope.js';
-import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
+import { WORK_RESULT_OUTCOMES, parseClaimKey, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 import { busReadContains } from '../core/agents/bus-unified.js';
 import { agentChannelNameSchema } from '../core/agents/bus-identity.js';
 import { frameFleetWorkBoard, getBusCliAdapter } from '../core/agents/bus-cli-adapters.js';
 
-const usage = 'Usage: ashlr fleet work-board [--root <absolute>] [--thread <channel_ref>] [--state <RECEIVED|ASSIGNED|RUNNING|BLOCKED|VERIFIED>] [--since <15m|2h|1d|epoch-ms|ISO>] [--before <15m|2h|1d|epoch-ms|ISO>] [--channel <name>] [--topic <topic>] [--id <envelope-id>] [--to <ref>] [--with <ref>] [--from <ref>] [--exclude-from <ref>] [--priority P0..P3] [--job <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--contains <text>] [--limit <1..100>] [--frame <cli>] [--json]\n'
+const usage = 'Usage: ashlr fleet work-board [--root <absolute>] [--thread <channel_ref>] [--state <RECEIVED|ASSIGNED|RUNNING|BLOCKED|VERIFIED>] [--since <15m|2h|1d|epoch-ms|ISO>] [--before <15m|2h|1d|epoch-ms|ISO>] [--channel <name>] [--topic <topic>] [--id <envelope-id>] [--to <ref>] [--with <ref>] [--from <ref>] [--exclude-from <ref>] [--priority P0..P3] [--job <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--contains <text>] [--limit <1..100>] [--frame <cli>] [--json]\n'
   + 'Prints one line per request: ID STATE as-of=... source=... owner-missing=... owner=... claim=... channel=... ref=...,\n'
   + 'BLOCKED and VERIFIED rows append their available dependency or proof fields.\n'
   + 'then a footer: items=N truncated=yes|no inbox=ok|unavailable as-of=<now>, plus claims=missing|unavailable\n'
@@ -33,8 +33,10 @@ const usage = 'Usage: ashlr fleet work-board [--root <absolute>] [--thread <chan
   + 'bus next claims by, --with keeps only the two-way exchange the --to agent and one peer name — either\n'
   + 'direction on the request\'s to/from labels, the same pairwise rule every bus --with read applies, and it\n'
   + 'requires --to — while --from/--exclude-from keep or drop one sender identity, --priority one P0..P3 band,\n'
-  + '--job requests naming one job, --body-kind one exact body discriminator, --result one work.result outcome\n'
-  + 'and --contains a case-insensitive substring of the scrubbed one-line summary — the same shared bus-read\n'
+  + '--job requests naming one job, --body-kind one exact body discriminator, --result one work.result outcome,\n'
+  + '--key requests whose body declares a claim key overlapping that v2 claim key — the same claimKeysOverlap\n'
+  + 'verdict every other bus read\'s key filter applies, a body declaring no key never matching — and\n'
+  + '--contains a case-insensitive substring of the scrubbed one-line summary — the same shared bus-read\n'
   + 'filters every other bus read applies, decided on each request envelope\'s own fields. The board lists\n'
   + 'requests only, so the reply-citation filter never applies — every listed request is by definition not a\n'
   + 'reply — and --thread here is the channel_ref scope, not the v2 body thread label the flag name carries\n'
@@ -70,14 +72,14 @@ export async function cmdFleetWorkBoard(args: string[]): Promise<number> {
     since: number | undefined, before: number | undefined, channel: string | undefined, topic: string | undefined,
     id: string | undefined, to: string | undefined, withPeer: string | undefined, from: string | undefined, excludeFrom: string | undefined,
     priority: BusPriority | undefined, job: string | undefined, bodyKind: string | undefined,
-    result: WorkResultOutcome | undefined, contains: string | undefined, frame: string | undefined, json = false;
+    result: WorkResultOutcome | undefined, claimKey: string | undefined, contains: string | undefined, frame: string | undefined, json = false;
   for (let i = 0; i < args.length; i++) {
     const key = args[i]!;
     if (key === '--json' && !json) { json = true; continue; }
     if (key !== '--root' && key !== '--thread' && key !== '--limit' && key !== '--state'
       && key !== '--since' && key !== '--before' && key !== '--channel' && key !== '--topic' && key !== '--id'
       && key !== '--to' && key !== '--with' && key !== '--from' && key !== '--exclude-from' && key !== '--priority'
-      && key !== '--job' && key !== '--body-kind' && key !== '--result' && key !== '--contains' && key !== '--frame') {
+      && key !== '--job' && key !== '--body-kind' && key !== '--result' && key !== '--key' && key !== '--contains' && key !== '--frame') {
       console.error(usage); return 2;
     }
     const value = args[++i];
@@ -95,6 +97,7 @@ export async function cmdFleetWorkBoard(args: string[]): Promise<number> {
     else if (key === '--body-kind' && bodyKind === undefined && /^[\x21-\x7e]{1,128}$/.test(value)) bodyKind = value;
     else if (key === '--priority' && priority === undefined && (BUS_PRIORITIES as readonly string[]).includes(value)) priority = value as BusPriority;
     else if (key === '--result' && result === undefined && (WORK_RESULT_OUTCOMES as readonly string[]).includes(value)) result = value as WorkResultOutcome;
+    else if (key === '--key' && claimKey === undefined && parseClaimKey(value) !== undefined) claimKey = value;
     else if (key === '--contains' && contains === undefined && busReadContains(value) !== null) contains = value;
     else if (key === '--frame' && frame === undefined) frame = value;
     else if (key === '--state' && state === undefined && (WORK_ITEM_STATES as readonly string[]).includes(value)) state = value as WorkItemState;
@@ -128,6 +131,7 @@ export async function cmdFleetWorkBoard(args: string[]): Promise<number> {
     ...(from === undefined ? {} : { from }), ...(excludeFrom === undefined ? {} : { excludeFrom }),
     ...(priority === undefined ? {} : { priority }), ...(job === undefined ? {} : { job }),
     ...(bodyKind === undefined ? {} : { bodyKind }), ...(result === undefined ? {} : { result }),
+    ...(claimKey === undefined ? {} : { key: claimKey }),
     ...(contains === undefined ? {} : { contains }) });
   const asOf = new Date(now).toISOString();
   if (adapter !== undefined) {

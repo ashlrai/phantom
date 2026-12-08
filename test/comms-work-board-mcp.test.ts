@@ -88,7 +88,7 @@ const claim = (id: string, leaseMs: number) =>
   expect(mutateBusWorkClaim({ action: 'acquire', id, owner: 'fake-owner', leaseMs, root: fleetRoot }).status).toBe('acquired');
 
 describe('ashlr_comms_work_board registration', () => {
-  it('is a read-class native tool with the shared seventeen-key argument set', () => {
+  it('is a read-class native tool with the shared eighteen-key argument set', () => {
     expect(nativeToolSafety(TOOL_NAME)).toBe('read');
     const tool = listNativeTools().find(candidate => candidate.name === TOOL_NAME);
     expect(tool).toBeDefined();
@@ -111,6 +111,7 @@ describe('ashlr_comms_work_board registration', () => {
         job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: expect.any(String) },
         bodyKind: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: expect.any(String) },
         result: { type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'], description: expect.any(String) },
+        key: { type: 'string', description: expect.any(String) },
         contains: { type: 'string', minLength: 1, maxLength: 512, description: expect.any(String) },
       },
       additionalProperties: false,
@@ -124,7 +125,7 @@ describe('adapter argument parsing', () => {
       limit: 5, thread: REF, state: 'BLOCKED', since: '15m', before: String(now + 60_000),
       channel: 'ops', topic: 'deploy', id: 'req-1', to: 'fake-lane', with: 'fake-peer',
       from: 'fake-sender', excludeFrom: 'fake-other', priority: 'P1', job: 'fake-job-7',
-      bodyKind: 'note', result: 'failed', contains: '  Fake   Needle  ',
+      bodyKind: 'note', result: 'failed', key: 'repo:fake-org/fake-repo', contains: '  Fake   Needle  ',
     };
     const comms = parseCommsWorkBoardArgs(args);
     const fleet = parseFleetWorkBoardArgs(args);
@@ -134,7 +135,7 @@ describe('adapter argument parsing', () => {
       limit: 5, thread: REF, state: 'BLOCKED', channel: 'ops', topic: 'deploy',
       id: 'req-1', to: 'fake-lane', with: 'fake-peer', from: 'fake-sender',
       excludeFrom: 'fake-other', priority: 'P1', job: 'fake-job-7',
-      bodyKind: 'note', result: 'failed', contains: 'fake needle',
+      bodyKind: 'note', result: 'failed', key: 'repo:fake-org/fake-repo', contains: 'fake needle',
     });
     expect(comms!.since).toBe(now - 900_000);
     expect(comms!.before).toBe(now + 60_000);
@@ -164,6 +165,7 @@ describe('adapter argument parsing', () => {
       { priority: 'P9' }, { priority: 'p1' }, { priority: null },
       { job: 'has space' }, { job: null }, { bodyKind: 'has space' }, { bodyKind: null },
       { result: 'bogus' }, { result: 'FAILED' }, { result: 5 }, { result: null },
+      { key: 'bogus' }, { key: 'has space' }, { key: 5 }, { key: null },
       { contains: 5 }, { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: null },
       { extra: 1 }, { root: '/tmp/fake-root' }, { path: '/tmp/x' }, { cwd: '/tmp' },
       { runsDir: '/tmp' }, { fleetRoot: '/tmp' }, { home: '/tmp' }, { now: 0 },
@@ -184,14 +186,14 @@ describe('adapter readers', () => {
     };
     const stamp = Date.parse('2026-06-01T12:00:00.000Z');
     const result = await readCommsWorkBoard(
-      parseCommsWorkBoardArgs({ limit: 5, state: 'BLOCKED', since: '1h', contains: 'needle' })!,
+      parseCommsWorkBoardArgs({ limit: 5, state: 'BLOCKED', since: '1h', key: 'queue:fake-q-1', contains: 'needle' })!,
       { list, now: () => stamp });
     expect(seen).toHaveLength(1);
     // `since` resolves at parse time on the mocked wall clock; the read's
     // own stamps come from the injected `now` dep.
     expect(seen[0]).toMatchObject({
       limit: 5, channelRef: undefined, state: 'BLOCKED',
-      since: now - 3_600_000, contains: 'needle',
+      since: now - 3_600_000, key: 'queue:fake-q-1', contains: 'needle',
     });
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
@@ -234,7 +236,7 @@ describe('ashlr_comms_work_board argument gates', () => {
       { since: 'bogus' }, { before: 5 }, { channel: 'Bad Channel' }, { topic: '-x' },
       { id: 'has space' }, { to: 'has space' }, { with: 'peer-only' },
       { from: 'has space' }, { excludeFrom: null }, { priority: 'P9' },
-      { job: 'has space' }, { bodyKind: null }, { result: 'bogus' },
+      { job: 'has space' }, { bodyKind: null }, { result: 'bogus' }, { key: 'bogus' },
       { contains: '' }, { contains: 'x'.repeat(513) },
       { root: '/tmp/fake-root' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { runsDir: '/tmp' },
       { extra: 1 }, { limit: 1, fleetRoot: '/tmp' },
@@ -327,6 +329,21 @@ describe('ashlr_comms_work_board read', () => {
     const items = page['items'] as Array<Record<string, unknown>>;
     expect(items.map(item => item['id'])).toEqual(['req-alpha']);
     expect(page['matched']).toBe(1);
+  });
+
+  it('keeps requests whose body declares an overlapping claim key', async () => {
+    post(request('req-post', { body: { kind: 'work.post', claimKeys: ['repo:fake-org/fake-repo'] } }));
+    post(request('req-result', { body: { kind: 'work.result', outcome: 'complete', claimKey: 'queue:fake-q-7' } }));
+    post(request('req-plain'));
+    const page = payload(await callNativeTool(TOOL_NAME, { key: 'repo:fake-org/fake-repo' }));
+    const items = page['items'] as Array<Record<string, unknown>>;
+    expect(items.map(item => item['id'])).toEqual(['req-post']);
+    expect(page['matched']).toBe(1);
+    const queue = payload(await callNativeTool(TOOL_NAME, { key: 'queue:fake-q-7' }));
+    expect((queue['items'] as Array<Record<string, unknown>>).map(item => item['id'])).toEqual(['req-result']);
+    const none = payload(await callNativeTool(TOOL_NAME, { key: 'pr:fake-org/fake-repo#1' }));
+    expect(none['items']).toEqual([]);
+    expect(none['matched']).toBe(0);
   });
 
   it('never includes body text: a sentinel body stays out of the response', async () => {

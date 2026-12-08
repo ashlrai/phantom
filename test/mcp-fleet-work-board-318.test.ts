@@ -103,6 +103,10 @@ describe('RQ-PHX-WORKBOARDMCP318 fleet_work_board MCP tool', () => {
       .toMatchObject({ type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] });
     expect(tool?.inputSchema.properties?.['result'])
       .toMatchObject({ type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] });
+    // `key` takes the wider v2 claim-key grammar parseClaimKey owns, so the
+    // schema carries no printable-label pattern — the parser enforces it.
+    expect(tool?.inputSchema.properties?.['key']).toMatchObject({ type: 'string' });
+    expect(tool?.inputSchema.properties?.['key']).not.toHaveProperty('pattern');
     expect(tool?.inputSchema.properties?.['contains'])
       .toMatchObject({ type: 'string', minLength: 1, maxLength: 512 });
   });
@@ -123,6 +127,7 @@ describe('RQ-PHX-WORKBOARDMCP318 fleet_work_board MCP tool', () => {
     [{ priority: 'P9' }], [{ priority: 'p1' }], [{ priority: 5 }], [{ priority: null }],
     [{ job: 'has space' }], [{ job: null }], [{ bodyKind: 'has space' }], [{ bodyKind: null }],
     [{ result: 'bogus' }], [{ result: 'FAILED' }], [{ result: 5 }], [{ result: null }],
+    [{ key: 'bogus' }], [{ key: 'has space' }], [{ key: 5 }], [{ key: null }],
     [{ contains: 5 }], [{ contains: '' }], [{ contains: '   ' }], [{ contains: null }],
     [{ contains: 'x'.repeat(513) }],
     [{ extra: 1 }], [{ limit: 1, root: '/tmp/fake-root' }],
@@ -155,12 +160,12 @@ describe('RQ-PHX-WORKBOARDMCP318 fleet_work_board MCP tool', () => {
     // The shared bus-read filters reach the reader under their own names;
     // contains arrives normalized by the shared busReadContains rule.
     await callBoard(client, { to: 'fake-lane', with: 'fake-peer', from: 'fake-sender', excludeFrom: 'fake-other',
-      priority: 'P1', job: 'fake-job-7', bodyKind: 'note', result: 'failed',
+      priority: 'P1', job: 'fake-job-7', bodyKind: 'note', result: 'failed', key: 'repo:fake-org/fake-repo',
       contains: '  Fake   Needle  ' });
     expect(workBoard).toHaveBeenLastCalledWith({ limit: 20, thread: undefined, state: undefined,
       since: undefined, before: undefined, channel: undefined, topic: undefined, id: undefined,
       to: 'fake-lane', with: 'fake-peer', from: 'fake-sender', excludeFrom: 'fake-other', priority: 'P1',
-      job: 'fake-job-7', bodyKind: 'note', result: 'failed', contains: 'fake needle' });
+      job: 'fake-job-7', bodyKind: 'note', result: 'failed', key: 'repo:fake-org/fake-repo', contains: 'fake needle' });
   });
 
   it('filters real board items by classified state with a true matched total', async () => {
@@ -202,9 +207,11 @@ describe('RQ-PHX-WORKBOARDMCP318 fleet_work_board MCP tool', () => {
     post(custom('req-alpha', { from: 'fake-alpha', priority: 'P0',
       body: { kind: 'work.status', jobId: 'fake-job-7', detail: 'deploy step' } }));
     post(custom('req-beta', { from: 'fake-beta', to: 'agent:lane-bot', priority: 'P3',
-      body: { kind: 'work.result', outcome: 'failed' } }));
+      body: { kind: 'work.result', outcome: 'failed', claimKey: 'queue:fake-q-9' } }));
     post(custom('req-gamma', { from: 'fake-gamma', to: 'group:ops:deploy', priority: 'P1',
       body: { kind: 'note', thread: 'job:fake-job-7', text: 'gamma note' } }));
+    post(custom('req-delta', { to: 'agent:lane-bot',
+      body: { kind: 'work.post', claimKeys: ['repo:fake-org/fake-repo'] } }));
     const client = await connect();
     const byJob = await callBoard(client, { job: 'fake-job-7' });
     expect(byJob.parsed['matched']).toBe(2);
@@ -222,6 +229,20 @@ describe('RQ-PHX-WORKBOARDMCP318 fleet_work_board MCP tool', () => {
     const byTo = await callBoard(client, { to: 'fake-lane' });
     expect((byTo.parsed['items'] as Array<Record<string, unknown>>).map(item => item['id']))
       .toEqual(['req-alpha']);
+    // `key` keeps requests whose body declares a claim key overlapping the
+    // query under the shared claimKeysOverlap verdict — the work.post
+    // claimKeys entry and the work.result claimKey — decided on each
+    // request envelope's own body, a body declaring no key never matching.
+    const byKey = await callBoard(client, { key: 'repo:fake-org/fake-repo' });
+    expect((byKey.parsed['items'] as Array<Record<string, unknown>>).map(item => item['id']))
+      .toEqual(['req-delta']);
+    expect(byKey.parsed['matched']).toBe(1);
+    const byQueue = await callBoard(client, { key: 'queue:fake-q-9' });
+    expect((byQueue.parsed['items'] as Array<Record<string, unknown>>).map(item => item['id']))
+      .toEqual(['req-beta']);
+    const noKey = await callBoard(client, { key: 'pr:fake-org/fake-repo#1' });
+    expect(noKey.parsed['items']).toEqual([]);
+    expect(noKey.parsed['matched']).toBe(0);
   });
 
   it('reports an empty board on an empty store, never inventing items', async () => {

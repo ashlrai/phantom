@@ -46,7 +46,13 @@
  * `?bodyKind=` requests whose body carries that exact kind discriminator
  * through the shared `busBodyKind` own-field match (case-sensitive),
  * `?result=` requests whose body is a `work.result` receipt reporting that
- * one outcome, and `?contains=` requests whose scrubbed one-line summary
+ * one outcome, `?key=` requests whose body declares a claim key overlapping
+ * that v2 claim key under the shared `busBodyClaimKeyMatch`/`claimKeysOverlap`
+ * verdict every bus read's key filter applies — a `work.post` body's
+ * `claimKeys` entry or a `work.claim`/`work.release`/`work.result` body's
+ * own `claimKey`, decided on each request envelope's own body with no feed
+ * join and a body declaring no key never matching — and `?contains=`
+ * requests whose scrubbed one-line summary
  * carries the needle as a case-insensitive substring — the same shared
  * bus-read filters `ashlr fleet work-board` and `fleet_work_board` apply.
  * The board lists requests only, so the reply-citation filter never
@@ -68,7 +74,7 @@ import {
 import { WORK_ITEM_STATES, type WorkItemState } from '../comms/work-item-state.js';
 import { parseSince } from '../fleet/agent-messages.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
-import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
+import { parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
 import { busReadContains } from '../agents/bus-unified.js';
 import { agentChannelNameSchema } from '../agents/bus-identity.js';
 import { workResultBody, type WorkResultBody } from '../comms/work-result-body.js';
@@ -91,7 +97,7 @@ export interface FleetWorkBoardApiDeps {
   read?: (opts: { root: string; now: number; limit?: number; channelRef?: string; state?: WorkItemState;
     since?: number; before?: number; channel?: string; topic?: string; id?: string;
     to?: string; with?: string; from?: string; excludeFrom?: string; priority?: BusPriority;
-    job?: string; bodyKind?: string; result?: WorkResultOutcome; contains?: string }) => WorkBoardResult;
+    job?: string; bodyKind?: string; result?: WorkResultOutcome; key?: string; contains?: string }) => WorkBoardResult;
   /** Clock seam for tests; stamps asOf and feeds the classifier. */
   now?: () => Date;
   /** Poster seam for tests. Default: postBusReply() at the default fleet root, as the CLI. */
@@ -285,6 +291,15 @@ export function createFleetWorkBoardApi(deps: FleetWorkBoardApiDeps = {}): ApiMo
       sendJson(res, 400, { error: 'result must be one of reserved, admitted, complete, failed.' });
       return true;
     }
+    // `key` takes the wider v2 claim-key grammar `parseClaimKey` owns — the
+    // same validation every other bus read's `key` filter and query param
+    // applies, wider than the printable routing-label bound the address refs
+    // share since a claim key may carry a `:`-qualified scope.
+    const key = params.get('key');
+    if (key !== null && parseClaimKey(key) === undefined) {
+      sendJson(res, 400, { error: 'key takes a v2 claim key (repo:, path:, queue: or pr:).' });
+      return true;
+    }
     const containsRaw = params.get('contains');
     const contains = containsRaw === null ? undefined : busReadContains(containsRaw);
     if (contains === null) {
@@ -312,6 +327,7 @@ export function createFleetWorkBoardApi(deps: FleetWorkBoardApiDeps = {}): ApiMo
         ...(job === null ? {} : { job }),
         ...(bodyKind === null ? {} : { bodyKind }),
         ...(result === null ? {} : { result: result as WorkResultOutcome }),
+        ...(key === null ? {} : { key }),
         ...(contains === undefined ? {} : { contains }),
       });
     } catch {
