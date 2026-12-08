@@ -2,6 +2,13 @@ import { appendFile, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { MEMORY_GUARD } from '../resources/lane-autopilot.js';
+import type {
+  CommunityAreaTally,
+  CommunitySeatOutcome,
+  CommunitySeatsCoverage,
+  CommunitySeatsState,
+  OutsidePrCommunitySeatsRead,
+} from './community-seats.js';
 import {
   incrementTally,
   rankTallyEntries,
@@ -65,7 +72,16 @@ import {
 // `pressured` count under the fleet's own MEMORY_GUARD severe legs, so a
 // cohort whose merge evidence was produced under recorded host pressure
 // reads differently than one built on headroom. All advisory — none of it
-// feeds the weight.
+// feeds the weight. The report also carries the outside-PR community-seat
+// tallies the caller supplies through `communitySeats` — the same
+// metrics/outside-pr-outcomes.jsonl fold router.weight-proposals reports:
+// per-attributed-agent merge/closure verdicts plus the journaled
+// latency, review, CI, diff-size and per-area evidence for non-fleet PRs.
+// That journal is independent of the jobs ledger — the seats report
+// whenever a read was supplied, even when the outcome fold found no
+// usable jobs ledger — and outside PRs carry no lane or work_class, so
+// the tallies are advisory context beside the proposals, never folded
+// into a cohort or its weight.
 
 export const ROUTER_TUNE_REPORT_SCHEMA = 'router.tune.report.v1';
 export const ROUTER_WEIGHTS_SCHEMA = 'router.weights.v1';
@@ -443,6 +459,46 @@ export interface RouterTuneReport {
   cohorts: RouterTuneCohort[];
   weights: RouterWeightProposal[];
   applied: RouterTuneApplied | null;
+  /**
+   * Health of the outside-PR outcome journal tail behind the community-
+   * seat tallies — non-fleet PR outcomes per attributed agent
+   * (community-seats.ts). 'unreported' means the caller supplied no read —
+   * distinct from 'missing' (no journal yet) and the degraded states.
+   * Outside PRs carry no lane or work_class, so the tallies are advisory
+   * context that never enters a cohort or its weight — the same section
+   * router.weight-proposals reports beside its own proposals.
+   */
+  community_seats_state: CommunitySeatsState | 'unreported';
+  /** True when the journal tail was cut; seat counts cover the newest bytes only. */
+  community_seats_truncated: boolean;
+  /** Journal lines rejected by the parser; null unless state==='read'. */
+  community_seats_ignored: number | null;
+  /** Evidence window the seat tallies were folded under, in days; null unless state==='read'. */
+  community_seats_window_days: number | null;
+  /**
+   * Per attributed-agent outside-PR tallies — merge verdicts, closure
+   * counts and the journaled latency/review/CI/diff evidence
+   * community-seats.ts folds (community_seats_coverage carries the newest
+   * scan receipt's source/revert-ledger state). Null unless
+   * community_seats_state==='read'; an empty array then means no outside
+   * merges or closures were journaled inside the window, a real
+   * measurement.
+   */
+  community_seats: CommunitySeatOutcome[] | null;
+  /**
+   * Per-area community outcome tallies over the same in-window
+   * submission cohort — the journaled `areas` labels folded by
+   * `foldCommunityAreas`. Null unless community_seats_state==='read';
+   * advisory context only — outside PRs carry no lane or work_class, so
+   * area cells never enter a cohort or its weight.
+   */
+  community_seats_areas: CommunityAreaTally | null;
+  /**
+   * Newest scan receipt's coverage fields — gh source state, revert-ledger
+   * state and degraded/partial repo reads. Null when no scan row parsed or
+   * the journal was not read; the tallies then carry no coverage context.
+   */
+  community_seats_coverage: CommunitySeatsCoverage | null;
 }
 
 export interface RouterTuneOptions {
@@ -452,6 +508,17 @@ export interface RouterTuneOptions {
   /** Append deduplicated router.weights.v1 rows to metrics/router-weights.jsonl. */
   apply?: boolean;
   now?: Date;
+  /**
+   * Outside-PR community-seat read (`metrics/outside-pr-outcomes.jsonl`,
+   * see community-seats.ts). Absent or null leaves community_seats_state
+   * 'unreported' — distinct from 'missing' (no journal yet) — and the
+   * seat tallies null. Advisory context only: outside PRs carry no lane
+   * or work_class, so the tallies never enter a (work_class, lane)
+   * cohort or its weight. The journal is independent of the jobs ledger:
+   * the seats report whenever a read was supplied, even when the outcome
+   * fold found no usable jobs ledger.
+   */
+  communitySeats?: OutsidePrCommunitySeatsRead | null;
 }
 
 const r6 = (v: number): number => Math.round(v * 1e6) / 1e6;
@@ -840,6 +907,7 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
   if (!Number.isFinite(maxShift) || maxShift <= 0 || maxShift > 1) throw new RangeError('maxShift must be in (0, 1]');
   const now = opts.now ?? new Date();
   const generatedAt = now.toISOString();
+  const seats = opts.communitySeats ?? null;
 
   const [outcomeRead, market] = await Promise.all([
     readRouterOutcomes({ runsDir }),
@@ -1047,5 +1115,16 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
     cohorts: rows,
     weights,
     applied,
+    // Community seats are an independent journal, not a jobs-ledger join:
+    // they report whenever the caller supplied a read, even when the jobs
+    // ledger itself was unavailable — the same rule
+    // router.weight-proposals applies.
+    community_seats_state: (seats?.state ?? 'unreported') as RouterTuneReport['community_seats_state'],
+    community_seats_truncated: seats?.state === 'read' ? seats.truncated : false,
+    community_seats_ignored: seats?.state === 'read' ? seats.ignored_rows : null,
+    community_seats_window_days: seats?.state === 'read' ? seats.window_days : null,
+    community_seats: seats?.state === 'read' ? seats.seats : null,
+    community_seats_areas: seats?.state === 'read' ? seats.areas : null,
+    community_seats_coverage: seats?.state === 'read' ? seats.coverage : null,
   };
 }
