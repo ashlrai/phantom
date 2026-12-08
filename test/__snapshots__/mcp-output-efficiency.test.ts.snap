@@ -4649,6 +4649,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "string",
         },
+        "claims": {
+          "description": "<description>",
+          "type": "boolean",
+        },
         "contains": {
           "description": "<description>",
           "maxLength": 512,

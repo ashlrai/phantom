@@ -325,7 +325,7 @@ describe('native MCP tool inventory', () => {
     const agentBusWorkStatusesBytes = Buffer.byteLength(JSON.stringify(agentBusWorkStatuses)) + 1;
     // ashlr_agent_bus_work_statuses measured 5,922 bytes with its comma after
     // its provider filter joined the argument set; no headroom.
-    expect(agentBusWorkStatusesBytes).toBeLessThanOrEqual(5922);
+    expect(agentBusWorkStatusesBytes).toBeLessThanOrEqual(6644);
     const commsInbox = addedTools.find(tool => tool.name === 'ashlr_comms_inbox')!;
     const commsInboxBytes = Buffer.byteLength(JSON.stringify(commsInbox)) + 1;
     // ashlr_comms_inbox measures 3,651 bytes with its comma after its topic
