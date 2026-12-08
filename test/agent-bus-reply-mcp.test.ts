@@ -13,7 +13,7 @@
  * into. The expiry test and before/after store comparison inject a clock.
  * No real ~/.ashlr is touched.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -75,6 +75,23 @@ describe('ashlr_agent_bus_reply registration', () => {
         artifact: { type: 'string' }, blocked: { type: 'string' },
       },
     });
+  });
+
+  it('description states the disabled reason and names the working CLI verbs', () => {
+    const tool = listNativeTools().find(candidate => candidate.name === NAME)!;
+    expect(tool.description).toContain('disabled until the caller can be authenticated as the request recipient');
+    for (const verb of ['phm fleet bus-reply', 'phm fleet bus-reply-stdin', 'phm fleet work-result']) {
+      expect(tool.description).toContain(verb);
+    }
+    expect(tool.description).toContain('never a posted receipt');
+  });
+
+  it('docs/MCP-TOOLS.md carries the exact source description (no catalog drift)', () => {
+    const tool = listNativeTools().find(candidate => candidate.name === NAME)!;
+    const md = readFileSync(new URL('../docs/MCP-TOOLS.md', import.meta.url), 'utf8');
+    const row = md.match(/^\| `ashlr_agent_bus_reply` \| (.+) \|$/m);
+    expect(row, 'ashlr_agent_bus_reply catalog row').not.toBeNull();
+    expect(row![1]).toBe(tool.description);
   });
 });
 
@@ -144,6 +161,7 @@ describe('ashlr_agent_bus_reply argument gates', () => {
     const result = await callNativeTool(NAME, { requestId: 'req-1', replyId: 'rep-1', body: { text: 'done' } });
     expect(result.isError).toBe(true);
     expect(result.content[0]!.text).toContain('until the caller can be authenticated as the request recipient');
+    expect(result.content[0]!.text).toContain('phm fleet bus-reply');
     expect(listBusInboxAfter(0, 100, readOptions)).toEqual(before);
   });
 });
