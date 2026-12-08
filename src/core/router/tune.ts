@@ -125,8 +125,15 @@ import {
 // `cost_per_merged_usd` cannot show (that figure covers only
 // cost_usd-recording lanes), and a cohort whose merges were cheap
 // token-wise but heavy on modeled spend reads the recorded mix beside
-// it. Advisory only — none of it feeds the weight; the block is null
-// when no member recorded a consumption signal, never zero-filled.
+// it. `usage_sources_known`/`usage_sources` tally the finish row's
+// `usage_source` measurement-path label — which recorded path
+// (devin-sessions-db, claude-result-json, tokens-line) supplied the
+// cohort's usage figures — the same per-group top-labels
+// router.weight-proposals carries, so a cohort whose consumption
+// evidence arrived mostly through the fallback path reads
+// differently than one measured first-hand. Advisory only — none of
+// it feeds the weight; the block is null when no member recorded a
+// consumption signal, never zero-filled.
 // The report also carries the outside-PR community-seat
 // tallies the caller supplies through `communitySeats` — the same
 // metrics/outside-pr-outcomes.jsonl fold router.weight-proposals reports:
@@ -994,6 +1001,25 @@ export interface RouterTuneCohort {
     diff_lines_mean: number | null;
   } | null;
   /**
+   * Member outcomes carrying a recorded `usage_source` — the finish
+   * row's usage measurement-path label the outcome fold joined
+   * (`devin-sessions-db`, `claude-result-json`, `tokens-line`): which
+   * recorded path supplied the job's usage figures. `usage_sources`
+   * tallies the recorded labels over the same members, largest first,
+   * capped at eight — the same per-group figures
+   * router.weight-proposals carries as `usage_sources`, folded here
+   * per (work_class, lane) cohort over every member outcome (resolved
+   * or not, the cohort's attempts), so a cohort whose consumption
+   * evidence arrived mostly through the fallback path reads
+   * differently than one measured first-hand. Independent of
+   * `usage_missing_known`: the source names where the fleet looked,
+   * the missing label names why a total stayed unknowable, and one
+   * outcome can carry both. Null when no member recorded a source —
+   * never zero-filled. Advisory only — never the weight.
+   */
+  usage_sources_known: number;
+  usage_sources: { usage_source: string; jobs: number }[] | null;
+  /**
    * Member outcomes carrying the eval lane-scores projection's
    * standing pass^k score — `o.passk`, the (lane, model) pair's
    * `passPowK` from the latest published `eval.lane-scores.v1`
@@ -1718,6 +1744,8 @@ interface CohortAcc {
   modeledCostKnown: number;
   modeledCostSum: number;
   usageMissingKnown: number;
+  usageSourcesKnown: number;
+  usageSourceLabels: Map<string, number>;
   diffFilesKnown: number;
   diffFilesSum: number;
   diffLinesKnown: number;
@@ -1819,6 +1847,7 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     tokenMixKnown: 0, tokenFreshSum: 0, tokenReadSum: 0, tokenWriteSum: 0, tokenOutSum: 0,
     acusKnown: 0, acusSum: 0, poolPctKnown: 0, poolPctSum: 0,
     modeledCostKnown: 0, modeledCostSum: 0, usageMissingKnown: 0,
+    usageSourcesKnown: 0, usageSourceLabels: new Map(),
     diffFilesKnown: 0, diffFilesSum: 0, diffLinesKnown: 0, diffLinesSum: 0,
     passkKnown: 0, passkSum: 0,
     reposKnown: 0, repoLabels: new Map(),
@@ -2164,22 +2193,22 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
   // acus (the Devin lane's billed ACU spend), pool_pct_used (the
   // reward-signals ledger's subscription-pool percentage points),
   // modeled_cost_usd (the job-cost-model ledger's summed modeled
-  // estimate), the usage_missing capture-gap label and the finish
-  // row's diff_files/diff_lines. Each figure keeps its own unit and
-  // coverage — the means never mix across units — and the token mix
-  // tallies only under the sibling fold's validity rule (all four
-  // breakdown figures recorded, non-negative, a positive tokens_total
-  // and cache_read + cache_write <= tokens_in so fresh input cannot
-  // go negative). usageKnown counts members carrying at least one
-  // recorded signal, the same umbrella coverage phase_times_known
-  // keeps. This is the per-cohort "what the work consumed and
-  // produced" evidence cost_per_merged_usd cannot show — that figure
-  // covers only cost_usd-recording lanes, while subscription lanes'
-  // consumption evidence is exactly these fields. Advisory only —
-  // none of it feeds the weight; the same per-group fold
-  // router.weight-proposals applies.
+  // estimate), the usage_missing capture-gap label, the usage_source
+  // measurement-path label and the finish row's diff_files/diff_lines.
+  // Each figure keeps its own unit and coverage — the means never mix
+  // across units — and the token mix tallies only under the sibling
+  // fold's validity rule (all four breakdown figures recorded,
+  // non-negative, a positive tokens_total and cache_read + cache_write
+  // <= tokens_in so fresh input cannot go negative). usageKnown counts
+  // members carrying at least one recorded signal, the same umbrella
+  // coverage phase_times_known keeps. This is the per-cohort "what the
+  // work consumed and produced" evidence cost_per_merged_usd cannot
+  // show — that figure covers only cost_usd-recording lanes, while
+  // subscription lanes' consumption evidence is exactly these fields.
+  // Advisory only — none of it feeds the weight; the same per-group
+  // fold router.weight-proposals applies.
   if (o.tokens_total !== null || o.acus !== null || o.pool_pct_used !== null
-      || o.modeled_cost_usd !== null || o.usage_missing !== null
+      || o.modeled_cost_usd !== null || o.usage_missing !== null || o.usage_source !== null
       || o.diff_files !== null || o.diff_lines !== null) c.usageKnown++;
   if (o.tokens_total !== null) { c.tokensKnown++; c.tokensSum += o.tokens_total; }
   if (o.tokens_in !== null && o.tokens_out !== null && o.tokens_cache_read !== null && o.tokens_cache_write !== null
@@ -2195,6 +2224,14 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
   if (o.pool_pct_used !== null) { c.poolPctKnown++; c.poolPctSum += o.pool_pct_used; }
   if (o.modeled_cost_usd !== null) { c.modeledCostKnown++; c.modeledCostSum += o.modeled_cost_usd; }
   if (o.usage_missing !== null) c.usageMissingKnown++;
+  // The usage_source measurement-path label tallies per cohort like the
+  // sibling's usage_sources top-labels — which recorded path supplied
+  // the cohort's usage figures (devin-sessions-db, claude-result-json,
+  // tokens-line), so a cohort whose consumption evidence arrived mostly
+  // through the fallback path reads differently than one measured
+  // first-hand. The bounded identifier label the outcome fold already
+  // joined needs no length guard here.
+  if (o.usage_source !== null) { c.usageSourcesKnown++; incrementTally(c.usageSourceLabels, o.usage_source); }
   if (o.diff_files !== null) { c.diffFilesKnown++; c.diffFilesSum += o.diff_files; }
   if (o.diff_lines !== null) { c.diffLinesKnown++; c.diffLinesSum += o.diff_lines; }
   // Eval-score evidence: the (lane, model) pair's standing pass^k the
@@ -2602,6 +2639,8 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
         diff_lines_known: c.diffLinesKnown,
         diff_lines_mean: c.diffLinesKnown === 0 ? null : r6(c.diffLinesSum / c.diffLinesKnown),
       },
+      usage_sources_known: c.usageSourcesKnown,
+      usage_sources: c.usageSourcesKnown === 0 ? null : topJobs(c.usageSourceLabels, 'usage_source'),
       passk_known: c.passkKnown,
       passk_mean: c.passkKnown === 0 ? null : r6(c.passkSum / c.passkKnown),
       repos_known: c.reposKnown,
