@@ -30,6 +30,7 @@ import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import * as modelRacing from '../src/core/fleet/model-racing.js';
 
 // ---------------------------------------------------------------------------
 // Shared fixtures
@@ -170,16 +171,12 @@ function mockInboxStore(diffs?: { local: string; frontier: string }) {
 // ---------------------------------------------------------------------------
 
 describe('M166 — EXPORT', () => {
-  it('raceTask is exported from src/core/fleet/model-racing.ts', async () => {
-    // Export checks do not need a cache-busted import. A unique query string
-    // re-transforms the whole module graph and timed out the 5s default on CI.
-    const mod = await import('../src/core/fleet/model-racing.js');
-    expect(typeof mod.raceTask).toBe('function');
+  it('raceTask is exported from src/core/fleet/model-racing.ts', () => {
+    expect(typeof modelRacing.raceTask).toBe('function');
   });
 
-  it('racingStats is exported from src/core/fleet/model-racing.ts', async () => {
-    const mod = await import('../src/core/fleet/model-racing.js');
-    expect(typeof mod.racingStats).toBe('function');
+  it('racingStats is exported from src/core/fleet/model-racing.ts', () => {
+    expect(typeof modelRacing.racingStats).toBe('function');
   });
 });
 
