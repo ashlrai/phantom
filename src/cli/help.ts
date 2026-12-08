@@ -1069,6 +1069,10 @@ export function agentDocsText(): string {
   lines.push('Agent bus trail: ashlr_agent_bus_trail — the `phm trail');
   lines.push('list|show|resume` stigmergy-marker reads over MCP; read-only,');
   lines.push('missing-vs-unavailable stays honest, claim tokens never surface.');
+  lines.push('ashlr_agent_bus_trail_write runs the `phm trail');
+  lines.push('claim|beat|release|save|sweep` writes over MCP; append-class,');
+  lines.push('KILL-gated, fencing tokens scrubbed in transit like');
+  lines.push('ashlr_agent_bus_claim, server-owned marker/coordination roots.');
   lines.push('Agent bus peer inbox: ashlr_agent_bus_peer_inbox — the');
   lines.push('`phm agentnet peers read` admitted peer-mail page over MCP;');
   lines.push('read-only, required agent ref, the full peers read filter set,');

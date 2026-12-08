@@ -141,7 +141,15 @@ are served to MCP-connected agents as `ashlr_agent_bus_trail` on the native
 verbs, with `resume` returning the parsed checkpoint — so an agent that only
 speaks MCP sees the same marker views, the same missing/available/unavailable
 store honesty and the same `unreadable`/`truncated` coverage qualifiers
-without shelling out. `resume` on an
+without shelling out. The write half is served beside it as
+`ashlr_agent_bus_trail_write` — `op` `claim`, `beat`, `release`, `save` or
+`sweep` mirroring the five CLI verbs against the same server-owned marker,
+checkpoint and coordination stores — so an MCP-only agent can hold a claim,
+heartbeat it, save its checkpoint and release it without leaving the
+gateway; the fencing token a `claim` returns passes the shared secret scrub
+like every native result, so `beat`/`release`/`save` may need the token from
+the CLI path that printed it unscrubbed, exactly as `ashlr_agent_bus_claim`
+documents for its own tokens. `resume` on an
 expired key returns the last saved goal, done/next lists and evidence —
 including the worktree path and its recorded Git state — so the agent
 inspects the tree and continues instead of restarting. Expired markers
