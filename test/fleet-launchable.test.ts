@@ -224,6 +224,33 @@ describe('fleet launchable', () => {
       lane: 'codex-local', launchable: 1, blocked: {}, openSupply: 0,
     });
   });
+  it('replays dispatchd\'s codex-local mid-cap and loopback gates from status admission', async () => {
+    const readyTsv = ['RQ-A', 'repo', 'codex-local', 'mid', '/p/a.md'].join('\t');
+    const statusJson = (admission: Record<string, unknown>, lastTick?: string) => JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: lastTick ?? new Date().toISOString(),
+      lanes: { 'codex-local': { running: 0, target: 2 } },
+      admission,
+    });
+    const plan = (status: string) => planLaunchable({
+      statusJson: status, readyTsv, market: { slots: '{}' },
+    }, { promptExists: () => true });
+
+    // local_mid at local_mid_cap: the mid-tier row hits dispatchd's scope
+    // gate exactly like the oversize leg — named, never silently dropped.
+    expect((await plan(statusJson({ local_mid: 4, local_mid_cap: 4, codex_local_healthy: true }))).lanes[0])
+      .toMatchObject({ lane: 'codex-local', launchable: 0, scored: 1, blocked: { local_scope_unavailable: 1 } });
+    // Below the cap the same row is launchable supply.
+    expect((await plan(statusJson({ local_mid: 3, local_mid_cap: 4, codex_local_healthy: true }))).lanes[0])
+      .toMatchObject({ launchable: 1, blocked: {} });
+    // A failed loopback probe outranks the scope check (dispatchd's elif order).
+    expect((await plan(statusJson({ local_mid: 0, local_mid_cap: 4, codex_local_healthy: false }))).lanes[0])
+      .toMatchObject({ launchable: 0, blocked: { local_unhealthy: 1 } });
+    // A stale admission block (ts != last_tick) is not this tick's evidence.
+    const tick = new Date().toISOString();
+    expect((await plan(statusJson(
+      { ts: '2000-01-01T00:00:00.000Z', local_mid: 9, local_mid_cap: 1, codex_local_healthy: false }, tick,
+    ))).lanes[0]).toMatchObject({ launchable: 1, blocked: {} });
+  });
   it('counts lane-open supply per lane through the market', async () => {
     const prompt = join(root, 'prompt.md');
     writeFileSync(prompt, 'task');

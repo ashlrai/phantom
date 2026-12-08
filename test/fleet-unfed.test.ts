@@ -345,6 +345,45 @@ describe('derived per-job market gates', () => {
     expect(rows.find(r => r.id === 'RQ-B')?.sizeHint).toBeNull();
   });
 
+  it('replays dispatchd\'s codex-local mid-cap and loopback gates from status admission', () => {
+    const lanes = { 'codex-local': { running: 1, target: 4, held: false }, claude: { running: 0, target: 2, held: false } };
+    const midRow = ['RQ-A', 'phantom', 'codex-local', 'mid', '/q/prompts/RQ-A.md'].join('\t');
+    const fastRow = ['RQ-B', 'phantom', 'codex-local', 'fast', '/q/prompts/RQ-B.md'].join('\t');
+    const status = (admission: Record<string, unknown>) => JSON.stringify({ lanes, admission });
+    const hinted = (statusJson: string, tsv: string) => currentUnfed(statusJson, tsv + '\n', {
+      slots: '{}', nowMs: NOW,
+    }).resources.find(r => r.lane === 'codex-local')!.hintedBlocked ?? {};
+
+    // local_mid at local_mid_cap: dispatchd's per-row scope gate names
+    // local_scope_unavailable for mid-tier rows only — a fast row still fits.
+    const capped = status({ local_mid: 4, local_mid_cap: 4, codex_local_healthy: true });
+    expect(hinted(capped, midRow)['local_scope_unavailable']).toBe(1);
+    expect(hinted(capped, fastRow)['local_scope_unavailable']).toBeUndefined();
+    expect(hinted(capped, fastRow)['deferred_after_selection']).toBe(1);
+
+    // Below the cap the mid row passes the gate entirely.
+    const room = status({ local_mid: 3, local_mid_cap: 4, codex_local_healthy: true });
+    expect(hinted(room, midRow)['deferred_after_selection']).toBe(1);
+
+    // A failed loopback probe outranks the scope check (dispatchd's elif order).
+    const sick = status({ local_mid: 0, local_mid_cap: 4, codex_local_healthy: false });
+    expect(hinted(sick, midRow)['local_unhealthy']).toBe(1);
+    expect(hinted(sick, midRow)['local_scope_unavailable']).toBeUndefined();
+
+    // An unpublished probe stays unknown: the mid-cap leg still applies —
+    // both counts are published evidence — but local_unhealthy never is.
+    const unprobed = status({ local_mid: 4, local_mid_cap: 4 });
+    expect(hinted(unprobed, midRow)['local_scope_unavailable']).toBe(1);
+    expect(hinted(unprobed, midRow)['local_unhealthy']).toBeUndefined();
+
+    // A stale admission block is not this tick's evidence.
+    const stale = JSON.stringify({
+      lanes, last_tick: '2026-01-01T00:00:00.000Z',
+      admission: { ts: '2025-12-31T23:59:00.000Z', local_mid: 9, local_mid_cap: 1, codex_local_healthy: false },
+    });
+    expect(hinted(stale, midRow)['deferred_after_selection']).toBe(1);
+  });
+
   const specRow = (job: string, lane: string) => [job, 'phantom', lane, 'work', `/q/prompts/${job}.md`,
     JSON.stringify({ preferred_lane: lane })].join('\t');
   const pacingBudget = (lane: string, used: number, resetAt?: number) =>

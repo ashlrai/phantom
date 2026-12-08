@@ -115,6 +115,7 @@ describe('native MCP tool surface lock', () => {
       'ashlr_agent_bus_presence:read',
       'ashlr_agent_bus_reply:append',
       'ashlr_agent_bus_seat_handoffs:read',
+      'ashlr_agent_bus_seat_message:append',
       'ashlr_agent_bus_send:append',
       'ashlr_agent_bus_session_handoff:read',
       'ashlr_agent_bus_session_handoffs:read',

@@ -41,8 +41,8 @@
 import { dispatcherAdmissionHeadroom, laneLaunchTarget } from './lane-launch-target.js';
 import { FILLER_ID } from './lane-starve.js';
 import {
-  derivedRowCodes, LOCAL_LANES, marketContext, marketLaneView, parseReadyMarketRows,
-  type ReadyMarketRow, type UnfedMarketInputs,
+  admissionLocalGates, derivedRowCodes, LOCAL_LANES, marketContext, marketLaneView,
+  parseReadyMarketRows, type ReadyMarketRow, type UnfedMarketInputs,
 } from './unfed-market.js';
 
 export interface LaunchableLane {
@@ -170,7 +170,10 @@ export async function planLaunchable(
   const sharedFree = paused ? 0 : dispatcherAdmissionHeadroom(data.admission, data.last_tick);
   const market = inputs.market ?? null;
   const ctx = market === null ? null
-    : marketContext({ ...market, nowMs: market.nowMs ?? nowMs, routerQueue: inputs.routerQueue ?? market.routerQueue });
+    : marketContext({
+      ...market, nowMs: market.nowMs ?? nowMs, routerQueue: inputs.routerQueue ?? market.routerQueue,
+      ...admissionLocalGates(data.admission, data.last_tick),
+    });
   const lanes = new Map<string, LaunchableLane>();
   const statusHeld = new Map<string, boolean>();
   const laneHealthy = new Map<string, boolean>();
