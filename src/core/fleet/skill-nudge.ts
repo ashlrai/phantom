@@ -86,16 +86,72 @@ function hasKnownLane(lane: string): boolean {
   return validId(lane) && lane.toLowerCase() !== 'unknown';
 }
 
-/** Append candidates to the existing ledger; never attest or promote them. */
+/**
+ * The newest recorded revision per skill id — the same recency rule
+ * skill-list applies (higher revision wins, timestamp breaks ties). The
+ * corpus read returns every retained revision as its own row.
+ */
+function newestCardRevisions(cards: readonly SkillCard[]): Map<string, SkillCard> {
+  const latest = new Map<string, SkillCard>();
+  for (const card of cards) {
+    const old = latest.get(card.skillId);
+    if (!old || (card.revision !== old.revision ? card.revision > old.revision : card.ts > old.ts)) {
+      latest.set(card.skillId, card);
+    }
+  }
+  return latest;
+}
+
+/**
+ * A stored card this module may refresh: still the shadow candidate it wrote
+ * — candidate status, imported source, the skill-nudge tag — and untouched by
+ * verification, hashing or attestation. Anything else (verified, deprecated,
+ * revoked, manual, foreign or already attested) is left alone.
+ */
+function isRefreshableNudgeCard(card: SkillCard): boolean {
+  return card.status === 'candidate'
+    && card.source === 'imported'
+    && card.tags?.includes('skill-nudge') === true
+    && card.verification?.passed !== true
+    && card.contentHash === undefined
+    && card.attestation === undefined;
+}
+
+function sameJobIdSet(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  const left = new Set(a ?? []);
+  const right = new Set(b ?? []);
+  return left.size === right.size && [...left].every(id => right.has(id));
+}
+
+/**
+ * Append candidates to the existing ledger; never attest or promote them.
+ * A draft whose skill id already has a card is not new — but its recorded
+ * evidence is not frozen either: draftSkillNudges re-derives sourceJobIds
+ * from the whole retained job history on every pass, so when the stored
+ * newest revision is still the shadow candidate this module wrote and the
+ * job set moved, the moved set persists as the next revision instead of
+ * being dropped. `phm skills list --jobs` folds the newest revision, so the
+ * per-draft outcome check keeps covering the pattern's full evidence base
+ * rather than only the first drafting cohort.
+ */
 export function nudgeSkillsFromJobs(jobs: readonly SkillNudgeJob[], ts = new Date().toISOString()): SkillCard[] {
   const corpus = readSkillCardCorpus();
   if (corpus.sourceState === 'degraded') return [];
-  const existing = new Set(corpus.cards.map(card => card.skillId));
-  const drafts = draftSkillNudges(jobs, ts).filter(card => !existing.has(card.skillId));
-  recordSkillCard(drafts);
+  const latest = newestCardRevisions(corpus.cards);
+  const writes: SkillCard[] = [];
+  for (const draft of draftSkillNudges(jobs, ts)) {
+    const stored = latest.get(draft.skillId);
+    if (stored === undefined) {
+      writes.push(draft);
+    } else if (isRefreshableNudgeCard(stored) && !sameJobIdSet(stored.sourceJobIds, draft.sourceJobIds)) {
+      writes.push({ ...draft, revision: stored.revision + 1 });
+    }
+  }
+  if (writes.length === 0) return [];
+  recordSkillCard(writes);
   // The writer is best-effort: report only candidates actually persisted.
-  const persisted = new Set(readSkillCardCorpus().cards.map(card => card.skillId));
-  return drafts.filter(card => persisted.has(card.skillId));
+  const persisted = new Set(readSkillCardCorpus().cards.map(card => `${card.skillId}#${card.revision}`));
+  return writes.filter(card => persisted.has(`${card.skillId}#${card.revision}`));
 }
 
 // ---------------------------------------------------------------------------

@@ -4990,8 +4990,10 @@ export async function tick(
       }, { deadlineMs: TICK_PHASE_PR_RATING_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Shadow skill learning: fold the same jobs-ledger tail into candidate
       // recovery skill cards, with the standing revert set so a merge that
-      // did not hold never seeds a "recovery" draft. Best-effort and
-      // deduplicated by skill id; launchOffTickJob keeps it single-flight.
+      // did not hold never seeds a "recovery" draft. Best-effort,
+      // deduplicated by skill id — a recurring pattern's moved source-job
+      // evidence persists as the card's next revision; launchOffTickJob
+      // keeps it single-flight.
       launchOffTickJob('skill-nudge', async signal => {
         const { syncSkillNudgesFromJobsLedger } = await import('../fleet/skill-nudge.js');
         await syncSkillNudgesFromJobsLedger({ signal, revertedPrKeys: revertedKeys() });
