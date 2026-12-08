@@ -433,6 +433,32 @@ describe('hypotheses', () => {
     const fresh = harnessHypothesesFromTuning(suggestions, activeHarnessConfig().prompts, T0);
     expect(startExperiment({ hypothesis: fresh[0]!, requestedBy: 'daemon' }).ok).toBe(true);
   });
+
+  it('a chronically-failing-category suggestion becomes a valid prompt hypothesis naming the category', () => {
+    const suggestions: TuningProposal[] = [
+      { key: 'playbook.category.bugfix', area: 'playbook', title: 'Add a playbook for chronically-failing "bugfix" work', rationale: 'r', confidence: 0.7 },
+      { key: 'policy.budget.docs', area: 'policy', title: 'Flag over-budget goal category: "docs"', rationale: 'r', confidence: 0.9 },
+    ];
+    const out = harnessHypothesesFromTuning(suggestions, { producer: 'Be careful.' }, T0);
+    expect(out).toHaveLength(1);
+    const h = out[0]!;
+    expect(validateHarnessHypothesis(h).ok).toBe(true);
+    // The category label comes from the key suffix, scrubbed like a failure label.
+    expect(h.patch.prompts!.producer).toContain('Be careful.');
+    expect(h.patch.prompts!.producer).toContain('"bugfix" category keeps failing');
+    expect(h.patch.prompts!.producer).toMatch(/run the check the task or project provides/);
+    expect(h.statement).toContain('bugfix');
+    expect(h.statement).toContain('chronically-failing');
+    expect(h.source).toMatchObject({ kind: 'insight', ref: 'playbook.category.bugfix' });
+    // Deterministic id, distinct from any failure-mode hypothesis on the same label.
+    expect(h.id).toMatch(/^tuning-[0-9a-f]{16}$/);
+    expect(harnessHypothesesFromTuning(suggestions, {}, T0)[0]!.id).toBe(h.id);
+    // A category key with an empty suffix yields no hypothesis.
+    expect(harnessHypothesesFromTuning(
+      [{ key: 'playbook.category.', area: 'playbook', title: 't', rationale: 'r', confidence: 0.5 }],
+      {}, T0,
+    )).toHaveLength(0);
+  });
 });
 
 // ---------------------------------------------------------------------------

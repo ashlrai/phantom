@@ -21,16 +21,19 @@
  * report's week-over-week delta) and the test suite. deriveTuning
  * sees ONE report at a time: it emits a playbook suggestion for a
  * failure cluster at count >= 2 inside that report's window, a
- * retry-cap suggestion only for categories that succeed ~every time,
- * a budget suggestion only for categories costing >= 1.75x the fleet
- * average, and a regression suggestion only when effectiveness drops
- * >= 10 points versus the prior snapshot. A failure mode that keeps
+ * playbook.category suggestion for a goal category under half success
+ * (harnessHypothesesFromTuning turns it into a generic re-check prompt
+ * hypothesis), a retry-cap suggestion only for categories that succeed
+ * ~every time, a budget suggestion only for categories costing >= 1.75x
+ * the fleet average, and a regression suggestion only when effectiveness
+ * drops >= 10 points versus the prior snapshot. What a single snapshot
+ * cannot name still produced no work: a failure mode that keeps
  * reappearing across snapshots — the per-report suggestion firing
- * again and again without fixing anything — a goal category that
- * chronically fails (no deriveTuning heuristic covers a losing
- * category at all), a fleet whose success rate sits low with a flat
- * delta, and a reflection pipeline that stopped persisting entirely
- * all produced no work.
+ * again and again without fixing anything — a goal category that stays
+ * under the floor across many snapshots after its generic prompt
+ * hypothesis already ran, a fleet whose success rate sits low with a
+ * flat delta, and a reflection pipeline that stopped persisting
+ * entirely.
  *
  * reflectionReportBacklogItems carries the snapshot stream into
  * discoverBacklog:
@@ -49,8 +52,8 @@
  *  - struggling goal categories: a goalCategories category recurring
  *    on the same bars whose LATEST snapshot still shows at least
  *    REFLECTION_CATEGORY_MIN_SWARMS swarms and a successRate under
- *    REFLECTION_CATEGORY_SUCCESS_FLOOR — the state deriveTuning has
- *    no suggestion for;
+ *    REFLECTION_CATEGORY_SUCCESS_FLOOR — sustained failure the
+ *    per-snapshot playbook.category prompt hypothesis cannot resolve;
  *  - low fleet success: the newest in-window snapshot's terminal
  *    success rate under REFLECTION_SUCCESS_FLOOR at the
  *    REFLECTION_SUCCESS_MIN_TERMINAL sample floor — chronic badness a
@@ -407,7 +410,7 @@ interface Signal {
   prompt: string;
 }
 
-const EVIDENCE = 'The evidence is ~/.ashlr/learn/reports/<generatedAt-ms>.json — one ReflectionReport snapshot per runReflectionCycle (src/core/learn/reflect.ts), persisted by saveReport (src/core/learn/store.ts). The daemon schedules the cycle as the \'reflection\' off-tick job (src/core/daemon/loop.ts) every twentieth tick whenever foundry.selfImprove === true — roughly one snapshot every hundred minutes on the default 5-minute tick — and `ashlr reflect` writes the same shape on demand. learnDir() resolves under os.homedir(), NOT $ASHLR_HOME. Each snapshot scores the org\'s own past swarms deterministically: successRate over terminal swarms, per-goal-category cost/token/success aggregates (classifyGoal buckets), topFailures clustered by normalized error signature or phase (clusterFailures, capped at 8 modes), a week-over-week delta versus the prior snapshot, and a genome-health summary. deriveTuning (src/core/learn/tuning.ts) converts single-report heuristics into harness hypotheses via harnessHypothesesFromTuning + recordHypotheses — but it sees one snapshot at a time and has no heuristic for a chronically-failing goal category or a fleet stuck at a low success rate with a flat delta.';
+const EVIDENCE = 'The evidence is ~/.ashlr/learn/reports/<generatedAt-ms>.json — one ReflectionReport snapshot per runReflectionCycle (src/core/learn/reflect.ts), persisted by saveReport (src/core/learn/store.ts). The daemon schedules the cycle as the \'reflection\' off-tick job (src/core/daemon/loop.ts) every twentieth tick whenever foundry.selfImprove === true — roughly one snapshot every hundred minutes on the default 5-minute tick — and `ashlr reflect` writes the same shape on demand. learnDir() resolves under os.homedir(), NOT $ASHLR_HOME. Each snapshot scores the org\'s own past swarms deterministically: successRate over terminal swarms, per-goal-category cost/token/success aggregates (classifyGoal buckets), topFailures clustered by normalized error signature or phase (clusterFailures, capped at 8 modes), a week-over-week delta versus the prior snapshot, and a genome-health summary. deriveTuning (src/core/learn/tuning.ts) converts single-report heuristics into harness hypotheses via harnessHypothesesFromTuning + recordHypotheses — it sees one snapshot at a time, so a chronically-failing goal category earns a per-snapshot re-check prompt hypothesis while a fleet stuck at a low success rate with a flat delta still has no heuristic.';
 
 const NO_CHANGE = 'If the stream has refreshed to healthy snapshots (the newest generatedAt and cells are the current state), the flag was turned off, the window has rolled forward past the recorded evidence, the recurring cells trace to work that has since shipped or been retired, or the only missing piece is owner-side — report no-change and name the evidence.';
 
@@ -577,7 +580,7 @@ function categoryStrugglingSignal(agg: {
     prompt: [
       `Phantom's reflection snapshots keep bucketing work into goal category '${agg.category}' — ${bound}${agg.reports.length} of ${groupSize} retained in-window snapshot(s) across ${days.size} distinct UTC day(s) (${windowText}) — and the latest snapshot still shows ${agg.latest.swarms} swarm(s) at a ${pct}% success rate (avg ${costText}/swarm, avg ${tokenText} tokens).`,
       '',
-      `summarizeGoalCategories (src/core/learn/reflect.ts) buckets each analyzed swarm by classifyGoal — a keyword heuristic primed by Jev task-class labels — and records swarms, avgCostUsd, avgTokens and successRate per category. deriveTuning has no heuristic for a losing category: it suggests a lower retry cap only for categories succeeding ~every time and an over-budget flag only for categories costing >= 1.75x the fleet average, so chronically-failing work like this produces no hypothesis and never became work.`,
+      `summarizeGoalCategories (src/core/learn/reflect.ts) buckets each analyzed swarm by classifyGoal — a keyword heuristic primed by Jev task-class labels — and records swarms, avgCostUsd, avgTokens and successRate per category. deriveTuning now emits a playbook.category.* suggestion for a losing category in a single snapshot, which harnessHypothesesFromTuning turns into a re-check prompt hypothesis — but that hypothesis is generic (it cannot see WHY the bucket fails), and this cell only fires after the category has stayed under the floor across ${REFLECTION_MIN_REPORTS}+ snapshots and ${REFLECTION_MIN_DAYS}+ days. A prompt overlay that has already had its held-out experiment — or that keeps failing to move a category this consistently — points at a defect a prompt cannot reach: routing, scope or a real bug in the work itself.`,
       '',
       'What is in scope: check what classifyGoal maps into this category (the keyword table in src/core/learn/reflect.ts plus the Jev-primed labels) and whether the bucket mixes heterogeneous work whose failures have different causes; cross-reference the same snapshots\' topFailures for the modes this category\'s swarms produce; check routing/tier assignment for this class of work (a category that needs frontier reasoning routed to a fast seat fails honestly); and check whether the category\'s scope or prompt contract sets it up to fail. If the newest snapshot shows the category recovered or the bucket was redefined — report no-change and name the evidence.',
       '',

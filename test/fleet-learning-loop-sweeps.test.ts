@@ -23,13 +23,18 @@ let tmpHome: string;
 let origHome: string | undefined;
 let origAshlrHome: string | undefined;
 
-function makeCfg(overrides: Partial<NonNullable<AshlrConfig['foundry']>> = {}): AshlrConfig {
+function makeCfg(
+  // selfImprove is a deliberately-untyped foundry key (reflect.ts reads it via
+  // a Record cast, like foundry.kimi / foundry.edvVerify), so the override bag
+  // names it explicitly rather than widening to a bare Record.
+  overrides: Partial<NonNullable<AshlrConfig['foundry']>> & { selfImprove?: boolean } = {},
+): AshlrConfig {
   return {
     version: 1,
     daemon: { dailyBudgetUsd: 10, perTickItems: 3, parallel: 2, intervalMs: 100, cooldownMs: 1000 },
     foundry: { selfImprove: true, allowedBackends: ['claude', 'codex', 'builtin'], ...overrides },
     genome: { maxRecall: 20, injectOnRun: true },
-  } as AshlrConfig;
+  } as unknown as AshlrConfig;
 }
 
 function readHubEntries(): Array<Record<string, unknown>> {
@@ -309,6 +314,32 @@ describe('runReflectionCycle', () => {
       expect(id).toMatch(/^tuning-[0-9a-f]{16}$/);
       expect(openIds).toContain(id);
     }
+  });
+
+  it('records a chronically-failing-category suggestion as an OPEN harness hypothesis', async () => {
+    const cfg = makeCfg();
+    // Three failed bugfix swarms with DISTINCT errors -> no recurring failure
+    // cluster (each signature count 1) -> the only tuning signal is the
+    // goal-category bucket: bugfix 0/3 -> playbook.category.bugfix -> a
+    // re-check prompt hypothesis, the same held-out path a failure mode takes.
+    seedFailedSwarm('s-cat-1', 'Error: alpha path missing');
+    seedFailedSwarm('s-cat-2', 'Error: beta timeout diverged');
+    seedFailedSwarm('s-cat-3', 'Error: gamma assertion blew up');
+
+    const result = await runReflectionCycle(cfg, {});
+
+    expect(result.tuning).toBeDefined();
+    expect(result.tuning!.suggestions).toBeGreaterThanOrEqual(1);
+    expect(result.tuning!.hypothesesAccepted.length).toBeGreaterThanOrEqual(1);
+
+    // Exactly the category hypothesis is OPEN — its source.ref is the
+    // playbook.category.* suggestion key, proving the new path fired.
+    const statePath = path.join(tmpHome, '.ashlr', 'learn', 'harness', 'state.json');
+    const state = JSON.parse(fs.readFileSync(statePath, 'utf8')) as {
+      hypotheses?: Array<{ id: string; source?: { ref?: string | null } }>;
+    };
+    const refs = (state.hypotheses ?? []).map((h) => h.source?.ref ?? null);
+    expect(refs).toContain('playbook.category.bugfix');
   });
 
   it('a repeat cycle accepts no duplicate hypotheses (deterministic ids dedupe)', async () => {

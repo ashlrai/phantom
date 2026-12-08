@@ -60,6 +60,13 @@ const RECURRING_FAILURE_MIN = 2;
  *  over-provisioned => flag as over-budget. */
 const OVER_BUDGET_MULTIPLE = 1.75;
 
+/** A goal category whose success rate sits under this floor — with enough
+ *  swarms to mean something — is chronically failing. Matches the floor the
+ *  reflection-report backlog applies to the same GoalCategoryStat.successRate
+ *  field (improve/reflection-report-backlog.ts REFLECTION_CATEGORY_SUCCESS_FLOOR);
+ *  kept local because learn/ must not import improve/. */
+const CATEGORY_FAIL_FLOOR = 0.5;
+
 // ---------------------------------------------------------------------------
 // Pure derivation (exported for testing) — NO I/O, NO LLM, NO MUTATION
 // ---------------------------------------------------------------------------
@@ -81,6 +88,10 @@ function clampConfidence(n: number): number {
  *  - A recurring failure cluster            -> "add a playbook for failure Y".
  *  - A category succeeding ~every time      -> "lower retry cap for category X".
  *  - A category far costlier than the fleet -> "flag over-budget category X".
+ *  - A category under half success           -> "add a playbook for chronically-
+ *    failing category X" (a playbook.category.* suggestion the hypothesis
+ *    converter turns into a re-check prompt overlay, the same held-out path a
+ *    recurring failure mode takes).
  *  - Effectiveness regressed vs prior        -> "review recent routing/policy".
  *
  * NOTE: every suggestion only DESCRIBES a possible change. Nothing here applies
@@ -134,7 +145,7 @@ export function deriveTuning(report: ReflectionReport): TuningProposal[] {
       });
     }
 
-    // -- 3/4. Per-category retry + budget heuristics. ------------------------
+    // -- 3/4/5. Per-category retry, budget and failing-category heuristics. ---
     const cats = report.goalCategories ?? [];
     const fleetAvgCost = report.avgCostUsd;
     for (const cat of cats) {
@@ -174,9 +185,38 @@ export function deriveTuning(report: ReflectionReport): TuningProposal[] {
           confidence: clampConfidence(0.4 + (Math.min(x - 1, 3) / 3) * 0.4),
         });
       }
+
+      // 5. A category under half success with enough swarms to mean something
+      //    => chronically-failing work the heuristics above cannot see: the
+      //    retry-cap wants ~100%, the budget flag wants cost, and the
+      //    playbook.failure clusters key on error signatures, not goal
+      //    buckets. Emitting it as a playbook.category.* suggestion lets
+      //    harnessHypothesesFromTuning give it the same held-out prompt-overlay
+      //    form a recurring failure mode takes — the only config-only,
+      //    locally testable response a losing category has.
+      if (cat.swarms >= MIN_SAMPLE && cat.successRate < CATEGORY_FAIL_FLOOR) {
+        const pct = Math.round(cat.successRate * 100);
+        out.push({
+          key: `playbook.category.${cat.category}`,
+          area: 'playbook',
+          title: `Add a playbook for chronically-failing "${cat.category}" work`,
+          rationale:
+            `"${cat.category}" work succeeded on only ${pct}% of ${cat.swarms} ` +
+            `swarm(s) this window — under half. A goal bucket failing this ` +
+            `consistently usually means the work is mis-scoped, mis-routed or ` +
+            `missing a verification step; a prompt hypothesis requiring a ` +
+            `re-check before claiming success is the bounded, testable ` +
+            `response. (Suggestion only.)`,
+          confidence: clampConfidence(
+            0.45 +
+              (Math.min(cat.swarms, 12) / 12) * 0.3 +
+              (CATEGORY_FAIL_FLOOR - cat.successRate) * 0.25,
+          ),
+        });
+      }
     }
 
-    // -- 5. Regression watch: effectiveness dropped week-over-week. ----------
+    // -- 6. Regression watch: effectiveness dropped week-over-week. ----------
     const eff = report.delta?.effectivenessPct;
     if (analyzed >= MIN_SAMPLE && typeof eff === 'number' && eff <= -10) {
       out.push({
@@ -269,9 +309,11 @@ const TUNING_HYPOTHESIS_TARGET_LIFT_PP = 10;
 
 /**
  * Turn recurring-failure suggestions (area 'playbook', key
- * `playbook.failure.*`) into prompt hypotheses for the producer role: a fixed,
- * reviewed instruction that names the failure and requires the agent to
- * re-run the task's own check before claiming success. Pure: no I/O, no model.
+ * `playbook.failure.*`) and chronically-failing-category suggestions
+ * (`playbook.category.*`) into prompt hypotheses for the producer role: a
+ * fixed, reviewed instruction that names the failure or losing work
+ * category and requires the agent to re-run the task's own check before
+ * claiming success. Pure: no I/O, no model.
  *
  * `basePrompts` is the ACTIVE harness's prompt overlays. A patch replaces the
  * whole `prompts` field, so the other roles' overlays are carried over and the
@@ -292,18 +334,32 @@ export function harnessHypothesesFromTuning(
   try {
     for (const s of suggestions ?? []) {
       if (out.length >= MAX_TUNING_HYPOTHESES) break;
-      if (s.area !== 'playbook' || !s.key.startsWith('playbook.failure.')) continue;
-      const label = scrubSecrets(String(s.title).replace(/^Add a playbook for recurring failure:\s*/i, ''))
+      if (s.area !== 'playbook') continue;
+      const failure = s.key.startsWith('playbook.failure.');
+      const category = s.key.startsWith('playbook.category.');
+      if (!failure && !category) continue;
+      // The discriminating label: a failure mode's display label lives in the
+      // suggestion title (its key is a normalized signature); a goal
+      // category's label IS its key suffix. Both are scrubbed and bounded
+      // before they can reach a prompt overlay.
+      const label = scrubSecrets(
+        failure
+          ? String(s.title).replace(/^Add a playbook for recurring failure:\s*/i, '')
+          : s.key.slice('playbook.category.'.length),
+      )
         // eslint-disable-next-line no-control-regex -- stripping control characters is the point
         .replace(/[\u0000-\u001f\u007f"`]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, MAX_LABEL_CHARS);
       if (label.length === 0) continue;
-      const instruction =
-        `A failure that keeps recurring in this fleet: "${label}". Before you report the task as done, `
-        + 'run the check the task or project provides (its tests or the command it names) and confirm that '
-        + 'failure did not happen. If you cannot confirm it, say so plainly instead of claiming success.';
+      const instruction = failure
+        ? `A failure that keeps recurring in this fleet: "${label}". Before you report the task as done, `
+          + 'run the check the task or project provides (its tests or the command it names) and confirm that '
+          + 'failure did not happen. If you cannot confirm it, say so plainly instead of claiming success.'
+        : `Work in the "${label}" category keeps failing in this fleet. Before you report such a task as done, `
+          + 'run the check the task or project provides (its tests or the command it names) and confirm the '
+          + 'work actually succeeded. If you cannot confirm it, say so plainly instead of claiming success.';
       const existing = basePrompts.producer ?? '';
       const producer = existing.length > 0 ? `${existing}\n\n${instruction}` : instruction;
       if (Buffer.byteLength(producer, 'utf8') > MAX_OVERLAY_BYTES) continue;
@@ -315,7 +371,9 @@ export function harnessHypothesesFromTuning(
         target: 'prompt',
         patch: { prompts: { ...basePrompts, producer } },
         statement:
-          `Naming the recurring failure "${label}" in the producer prompt and requiring a re-check before `
+          (failure
+            ? `Naming the recurring failure "${label}" in the producer prompt and requiring a re-check before `
+            : `Naming the chronically-failing "${label}" work category in the producer prompt and requiring a re-check before `)
           + `claiming success raises the held-out pass rate (target: +${TUNING_HYPOTHESIS_TARGET_LIFT_PP} pp; `
           + 'the reflection heuristic gives no effect-size estimate).',
         metric: 'local-eval.heldout.pass-rate',
