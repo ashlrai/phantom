@@ -7,8 +7,8 @@ import { BUS_PRIORITIES, BUS_PROTOCOL_KINDS, isTopicPattern, protocolOf, topicMa
   type BusEnvelope, type BusPriority, type BusProtocolKind } from './bus-envelope.js';
 import { agentChannelNameSchema, agentPendingAddressMatcher, agentRefAddressMatcher, readAgentRegistry } from '../agents/bus-identity.js';
 import { busBodyInReplyToMatch, busBodyJobMatch, busReadContains, busReadContainsMatch } from '../agents/bus-unified.js';
-import { busBodyKind, busBodyResultOutcome, busBodyThread, WORK_RESULT_OUTCOMES,
-  type WorkResultOutcome } from '../agents/bus-v2-schema.js';
+import { busBodyClaimKeyMatch, busBodyKind, busBodyResultOutcome, busBodyThread, parseClaimKey,
+  WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
 
 export const BUS_FOLLOW_MAX_DURATION_MS = 3_600_000;
 export const BUS_FOLLOW_MIN_INTERVAL_MS = 100;
@@ -61,6 +61,21 @@ export interface BusFollowRequest {
    * so checkpoints still advance past these filtered rows and a job-scoped
    * stream resumes on the same cursor. */
   job?: string;
+  /** Optional claim-key filter: only envelopes whose body declares a claim
+   * key overlapping this validated v2 claim key emit — the same
+   * `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict `comms bus
+   * read|watch --key`, `fleet job --bus --key`, `fleet_bus_inbox`'s `key`,
+   * `agents bus inbox --key`, `work statuses --key` and the work feed's
+   * `--key` apply: a `work.post` body's `claimKeys` entry or a
+   * `work.claim`/`work.release`/`work.result` body's own `claimKey`, a
+   * `repo:` query also matching declared `path:` keys in that repo,
+   * every other body kind and a body declaring no key never matching.
+   * The value takes the v2 claim-key grammar `parseClaimKey` owns —
+   * deliberately wider than the printable `label` bound, since a `path:`
+   * glob may run to 256 chars and carry spaces — so a malformed key is
+   * an invalid request, never a silently widened match; checkpoints still
+   * advance past filtered rows exactly like every other filter. */
+  key?: string;
   /** Optional sender filter: the same `agentRefAddressMatcher` rule
    * `agents bus inbox --from` and `comms bus read --from` apply — a handle,
    * `agent:` address, stable id or alias resolves through the registry to
@@ -201,6 +216,11 @@ export function validBusFollowRequest(request: BusFollowRequest): boolean {
     (request.to === undefined || label(request.to)) &&
     (request.channel === undefined || agentChannelNameSchema.safeParse(request.channel).success) &&
     (request.job === undefined || label(request.job)) &&
+    // `key` takes the v2 claim-key grammar `parseClaimKey` owns — wider
+    // than `label` (a path: glob may run to 256 chars and carry spaces) —
+    // and a malformed key is an invalid request, never a widened match.
+    (request.key === undefined ||
+      (typeof request.key === 'string' && parseClaimKey(request.key) !== undefined)) &&
     (request.from === undefined || label(request.from)) &&
     (request.excludeFrom === undefined || label(request.excludeFrom)) &&
     (request.with === undefined || label(request.with)) &&
@@ -364,6 +384,7 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
         if (request.id !== undefined && row.envelope.id !== request.id) continue;
         if (request.inReplyTo !== undefined && !busBodyInReplyToMatch(row.envelope.body, request.inReplyTo)) continue;
         if (request.job !== undefined && !busBodyJobMatch(row.envelope.body, request.job)) continue;
+        if (request.key !== undefined && !busBodyClaimKeyMatch(row.envelope.body, request.key)) continue;
         if (request.priority !== undefined && row.envelope.priority !== request.priority) continue;
         if (request.kind !== undefined && protocolOf(row.envelope.body)?.kind !== request.kind) continue;
         if (request.topic !== undefined && !topicMatches(request.topic, protocolOf(row.envelope.body)?.topic ?? '')) continue;

@@ -7696,7 +7696,16 @@ messages --result`, `fleet messages`, `bus recent`, `phm bus inbox
 (only `work.result` bodies whose own `outcome` strictly equals the code
 emit; a `work.release` body's own `released`/`completed` outcome, every
 other body kind and a result carrying no outcome never match, and a value
-outside the vocabulary is an invalid request) — and
+outside the vocabulary is an invalid request) — `key`, the
+`busBodyClaimKeyMatch`/`claimKeysOverlap` claim-key overlap match every
+raw bus read's `key` filter shares (`comms bus read|watch --key`,
+`fleet job --bus --key`, `fleet_bus_inbox`'s `key`, `agents bus inbox
+--key`, `work statuses --key`, the work feed's `--key`): a `work.post`
+body's `claimKeys` entry or a `work.claim`/`work.release`/`work.result`
+body's own `claimKey`, a `repo:` query also matching declared `path:`
+keys in that repo, every other body kind and a body declaring no key
+never matching, and a value `parseClaimKey` rejects an invalid request —
+and
 `channel`, the raw `group:<channel>:` `to`-prefix the unaddressed bus reads
 share (`comms bus read|watch --channel`, `fleet bus-follow --channel`,
 `fleet_bus_inbox`'s `channel`, `wakes --channel`, `phm messages --channel`,

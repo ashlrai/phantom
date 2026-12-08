@@ -1213,7 +1213,7 @@ call — there is no `agent` argument because the stream is fleet-wide by
 default and an addressed watch is `ashlr_agent_bus_follow`'s job; a
 required `durationMs` capped at 60000, optional `intervalMs` and
 `untilReply`, `after` resuming at a persisted cursor, and the full
-raw-page filter set (`to`, `channel`, `groupTopic`, `job`,
+raw-page filter set (`to`, `channel`, `groupTopic`, `job`, `key`,
 `from`/`excludeFrom`, `with`, `priority`, `thread`, the `[since, before)`
 window, `contains`, `id`, `inReplyTo`, `kind`, `topic`, `bodyKind` and
 `result`) — collecting the emitted `{cursor, receivedAt, envelope}`
@@ -5138,7 +5138,20 @@ apply, so a raw label read (the `leaders` sink that work announcements
 default to included) answers one job's traffic without paging the whole
 stream. On `bus-follow` only citing envelopes emit message records while
 checkpoints still advance past the rest, so a job-scoped stream resumes on
-the same cursor an unfiltered one would. `fleet bus-follow` also narrows on
+the same cursor an unfiltered one would. `--key <claimKey>` narrows
+`fleet bus-follow` and `ashlr_agent_bus_stream`'s `key` to envelopes whose
+body declares a claim key overlapping that validated v2 claim key — the
+same `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict `comms bus
+read|watch --key`, `fleet job --bus --key`, `fleet_bus_inbox`'s `key`,
+`agents bus inbox --key`, `work statuses --key` and the work feed's `--key`
+apply: a `work.post` body's `claimKeys` entry or a
+`work.claim`/`work.release`/`work.result` body's own `claimKey`, a `repo:`
+query also matching declared `path:` keys in that repo, every other body
+kind and a body declaring no key never matching; the value takes the
+`parseClaimKey` grammar — wider than the printable-label bound, since a
+`path:` glob may run to 256 chars and carry spaces — so a malformed key is
+an invalid request, never a silently widened match, and filtered rows
+still advance checkpoints exactly like every other filter. `fleet bus-follow` also narrows on
 the fields the inbox reads filter by: `--from` keeps envelopes sent under any
 registered spelling of one identity — the same `agentRefAddressMatcher` rule
 `agents bus inbox --from` applies, resolved once at stream start, with an

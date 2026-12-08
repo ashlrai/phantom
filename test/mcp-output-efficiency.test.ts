@@ -379,8 +379,9 @@ describe('native MCP tool inventory', () => {
     expect(agentBusFollowBytes).toBeLessThanOrEqual(9720);
     const agentBusStream = addedTools.find(tool => tool.name === 'ashlr_agent_bus_stream')!;
     const agentBusStreamBytes = Buffer.byteLength(JSON.stringify(agentBusStream)) + 1;
-    // ashlr_agent_bus_stream measured 9,275 bytes with its comma; no headroom.
-    expect(agentBusStreamBytes).toBeLessThanOrEqual(9275);
+    // ashlr_agent_bus_stream measures 9,837 bytes with its comma after its
+    // key claim-overlap filter joined the argument set; no headroom.
+    expect(agentBusStreamBytes).toBeLessThanOrEqual(9837);
     const agentBusPage = addedTools.find(tool => tool.name === 'ashlr_agent_bus_page')!;
     const agentBusPageBytes = Buffer.byteLength(JSON.stringify(agentBusPage)) + 1;
     // ashlr_agent_bus_page measured 8,967 bytes with its comma; no headroom.
