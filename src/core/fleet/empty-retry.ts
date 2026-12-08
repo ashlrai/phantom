@@ -28,7 +28,9 @@ import { open, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { parseReadyMarketRows } from './unfed-market.js';
+import { ledgerEventName, ledgerJobId } from './empty-cause.js';
+import { isNodePoolLedgerRow } from './jobs-ledger-dialect.js';
+import { MARKET_REASON_CODE, parseReadyMarketRows } from './unfed-market.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -373,4 +375,85 @@ export async function readReadyRetryBlocks(
     if (blocks.size > 0) out.set(id, blocks);
   }
   return out;
+}
+
+/** Rows that can carry a verdict or supersede one — the prefilter keeps the
+ * fold off JSON.parse for the ledger's unrelated telemetry. */
+const SKIP_ROW =
+  /"(?:event|type|kind)"\s*:\s*"(?:skipped_empty|finish|launch_terminal|publish|published|task_outcome|outcome)"/i;
+
+const SAFE_JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/**
+ * Resolution events that supersede an empty-gate skip verdict: the job's
+ * attempt finished or the job published/merged, so the recorded decline no
+ * longer describes its state and the gate re-decides on the next candidate
+ * pass. `outcome` rows carrying `launched:false` are dispatchd's DONE-NOOP
+ * declines — the job was refused, not resolved — so they do not supersede.
+ * Claims and launches deliberately do not supersede: an in-flight attempt
+ * has produced no new finish evidence, and the gate's own verdict for that
+ * window (e.g. rebase_claim_in_flight) is still a decline.
+ */
+const SKIP_RESOLVED_EVENTS: ReadonlySet<string> = new Set([
+  'finish', 'launch_terminal', 'publish', 'task_outcome',
+]);
+
+/**
+ * dispatchd's job-level empty gate as the jobs ledger records it
+ * (launch_precheck.empty_reason via dispatchd's per-candidate empty_gate and
+ * restock's pick pass): a ready row whose job the gate already declined is
+ * dead supply on every lane — dispatchd drops the line from ready.tsv and
+ * each re-minted candidate re-emits a `skipped_empty` row naming the
+ * standing reason, so the newest such row per job in the append-ordered
+ * tail is the dispatcher's own current verdict (the same fold
+ * `phm fleet dead-heads` applies, plus the resolution supersession a
+ * supply count needs — dead-heads' last-skip-wins read can call a since-
+ * resolved job dead).
+ *
+ * A row carrying a finite numeric `code` or `precheck_code` is a precheck
+ * DONE-NOOP decline, not the empty gate, and `applied:false` is the gate's
+ * dry run — the job still launched, so it vetoes the skip. Verdicts carry
+ * no freshness bound of their own: the gate re-emits one per candidate
+ * evaluation, unbounded reasons (upkeep_empty_same_base, the rebase
+ * verdicts) have no 24h evidence horizon to expire against, and the
+ * caller's bounded tail read is the evidence window — a verdict ages out
+ * only when superseded or truncated. Returns job id -> blocked reason
+ * code; reasons that are not MARKET_REASON_CODE-safe collapse to
+ * 'skipped_empty'.
+ */
+export function emptyGateSkips(jobsText: string | null): Map<string, string> {
+  const verdicts = new Map<string, string>();
+  if (jobsText === null) return verdicts;
+  for (const line of jobsText.split('\n')) {
+    if (!SKIP_ROW.test(line)) continue;
+    let row: Record<string, unknown>;
+    try {
+      const value: unknown = JSON.parse(line);
+      if (!isRecord(value) || isNodePoolLedgerRow(value)) continue;
+      row = value;
+    } catch {
+      continue;
+    }
+    const job = ledgerJobId(row);
+    if (job === null || !SAFE_JOB_ID.test(job)) continue;
+    const event = ledgerEventName(row);
+    if (event === 'skipped_empty') {
+      const code = row['code'];
+      const precheckCode = row['precheck_code'];
+      if ((typeof code === 'number' && Number.isFinite(code))
+          || (typeof precheckCode === 'number' && Number.isFinite(precheckCode))) continue;
+      if (row['applied'] === false) {
+        verdicts.delete(job);
+        continue;
+      }
+      const reason = row['reason'];
+      verdicts.set(job, typeof reason === 'string' && MARKET_REASON_CODE.test(reason) ? reason : 'skipped_empty');
+      continue;
+    }
+    if (event !== null && (SKIP_RESOLVED_EVENTS.has(event)
+        || (event === 'outcome' && row['launched'] !== false))) {
+      verdicts.delete(job);
+    }
+  }
+  return verdicts;
 }

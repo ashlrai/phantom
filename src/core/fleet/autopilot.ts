@@ -33,7 +33,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { explainFleetAdmission, type FleetAdmissionReport } from '../../cli/fleet-admission.js';
 import { readTail } from '../metrics/loop-collect.js';
-import { readReadyRetryBlocks } from './empty-retry.js';
+import { emptyGateSkips, readReadyRetryBlocks } from './empty-retry.js';
 import { readPromptTexts } from './prompt-texts.js';
 import { readReadyAdmission } from './ready-admission.js';
 import { readyHints } from './unfed-capacity.js';
@@ -262,6 +262,12 @@ export async function readFleetAutopilotState(
     ? await readReadyRetryBlocks(runsDir, readyMarket.text, routerQueueMd.text || null,
         jobsMarket.state === 'healthy' ? jobsMarket.text : null, { now: generatedAt.getTime() })
     : null;
+  // dispatchd's job-level empty gate is a pure fold over the same jobs tail:
+  // a ready row whose job the gate already declined is dead supply, not
+  // feedable capacity. Undefined without a verifiably readable ledger.
+  const emptySkips = readyMarket.state === 'healthy' && jobsMarket.state === 'healthy'
+    ? emptyGateSkips(jobsMarket.text)
+    : null;
   // The replay runs only on a verified-complete ready.tsv read: a degraded or
   // missing read would parse as zero supply and could silence real starvation.
   const market: FleetAutopilotMarket | null = readyMarket.state === 'healthy'
@@ -278,10 +284,11 @@ export async function readFleetAutopilotState(
           resourceLive: resourceLive.text || null,
           admission,
           retryBlocks,
+          emptySkips,
           nowMs: generatedAt.getTime(),
           ...(status.localGates ?? {}),
         },
-        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks).rows,
+        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips).rows,
         ...(status.healthy !== undefined && status.healthy.size > 0 ? { healthy: status.healthy } : {}),
       }
     : null;

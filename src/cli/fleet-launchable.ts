@@ -2,7 +2,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { launchableExitCode, planLaunchable, type LaunchableLane, type LaunchablePlan } from '../core/fleet/launchable.js';
-import { readReadyRetryBlocks } from '../core/fleet/empty-retry.js';
+import { emptyGateSkips, readReadyRetryBlocks } from '../core/fleet/empty-retry.js';
 import { readTail } from '../core/metrics/loop-collect.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
 import { readReadyAdmission } from '../core/fleet/ready-admission.js';
@@ -127,12 +127,16 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   const jobsRead = ready ? await readTail(join(runsDir, 'metrics', 'jobs.jsonl'), JOBS_TAIL_BYTES).catch(() => null) : null;
   const retryBlocks = await readReadyRetryBlocks(runsDir, ready || null, routerQueue || null,
     jobsRead?.text ?? null, { now: Date.now() });
+  // dispatchd's job-level empty gate is a pure fold over the same jobs tail:
+  // a ready row whose job the gate already declined is dead supply, not a
+  // launchable slot — the market replay names the recorded reason instead.
+  const emptySkips = jobsRead?.text == null ? undefined : emptyGateSkips(jobsRead.text);
   let plan: LaunchablePlan;
   try {
     plan = await planLaunchable(
       {
         statusJson: statusText, readyTsv: ready, routerQueue, skippedEmpty: skipped,
-        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks },
+        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips },
       },
       { fillerHold: hold, promptExists: path => exists(path, true), now: Date.now() },
     );
