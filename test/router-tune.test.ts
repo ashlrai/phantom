@@ -15,7 +15,7 @@ import {
 import { tuneRouterWeights } from '../src/core/router/tune.js';
 
 const roots: string[] = [];
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); vi.restoreAllMocks(); });
+afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 function runsDir(jobs?: string, market?: string): string {
   const root = mkdtempSync(join(tmpdir(), 'router-tune-'));
@@ -1567,6 +1567,119 @@ describe('tuneRouterWeights', () => {
     expect(byLane['lane-b']).toMatchObject({ phase_times_known: 0, phase_times: null });
     // Advisory only: the weight math never reads the phase record.
     expect(byLane['lane-a']!.weight).not.toBeNull();
+  });
+
+  it('tallies recorded usage and diff-size evidence per cohort without feeding the weight', async () => {
+    // The outcome fold joins the finish row's usage block (tokens_total
+    // plus the in/out/cache_read/cache_write breakdown, acus and the
+    // usage_missing capture-gap label), the cost-projection joins
+    // (pool_pct_used from reward-signals.jsonl, modeled_cost_usd from
+    // job-cost-model.jsonl) and the finish row's diff_files/diff_lines.
+    // The cohort keeps each signal's own coverage and mean in its own
+    // unit — the same per-group figures router.weight-proposals
+    // carries — over every member outcome. lane-a exercises every
+    // gate: valid and invalid token mixes, a totals-only member, an
+    // acus/diff-only member and a usage_missing-only member; lane-b
+    // records none of it.
+    const jobs = [
+      // u1: complete valid mix — cache_read+cache_write (400) <=
+      // tokens_in (800); fresh input share (800-400)/1000 = 0.4.
+      job('u1', 'lane-a', true, {
+        tokens_total: 1000, tokens_in: 800, tokens_out: 200,
+        tokens_cache_read: 300, tokens_cache_write: 100,
+        acus: 2.5, diff_files: 3, diff_lines: 120,
+      }),
+      // u2: second valid mix — (1000-300)/2000 = 0.35 fresh share.
+      job('u2', 'lane-a', true, {
+        tokens_total: 2000, tokens_in: 1000, tokens_out: 500,
+        tokens_cache_read: 200, tokens_cache_write: 100,
+        acus: 1.5, diff_files: 5, diff_lines: 300,
+      }),
+      // u3: tokens_total only — coverage without mix evidence — plus
+      // a recorded capture-gap label and a small diff.
+      job('u3', 'lane-a', false, {
+        tokens_total: 500, usage_missing: 'tokens_line_gap',
+        diff_files: 1, diff_lines: 10,
+      }),
+      // u4: no tokens at all — acus and diff size only.
+      job('u4', 'lane-a', true, { acus: 4, diff_files: 7, diff_lines: 50 }),
+      // u5: usage_missing alone still counts toward usage_known.
+      job('u5', 'lane-a', null, { usage_missing: 'devin_sessions_gap' }),
+      // lane-b: clean verdicts carrying no consumption evidence.
+      job('v1', 'lane-b', true), job('v2', 'lane-b', true),
+    ].join('\n');
+    const root = mkdtempSync(join(tmpdir(), 'router-tune-'));
+    roots.push(root);
+    mkdirSync(join(root, 'metrics'), { recursive: true });
+    writeFileSync(join(root, 'metrics', 'jobs.jsonl'), jobs);
+    // The cost-projection side ledgers: modeled_cost_usd sums
+    // modeledValueUsd per job under runs/metrics; pool_pct_used joins
+    // cost.pctUsedDelta from <ashlr>/metrics/reward-signals.jsonl.
+    writeFileSync(join(root, 'metrics', 'job-cost-model.jsonl'), [
+      JSON.stringify({ schema: 'ashlr.job-cost-model/v1', job: 'u1', modeledValueUsd: 0.5 }),
+      JSON.stringify({ schema: 'ashlr.job-cost-model/v1', job: 'u2', modeledValueUsd: 0.25 }),
+      // A null modeled value contributes nothing — unknown stays unknown.
+      JSON.stringify({ schema: 'ashlr.job-cost-model/v1', job: 'u3', modeledValueUsd: null }),
+      JSON.stringify({ schema: 'other.v9', job: 'u1', modeledValueUsd: 9 }),
+    ].join('\n') + '\n');
+    const ashlar = join(root, 'ashlr');
+    mkdirSync(join(ashlar, 'metrics'), { recursive: true });
+    vi.stubEnv('ASHLR_HOME', ashlar);
+    writeFileSync(join(ashlar, 'metrics', 'reward-signals.jsonl'), [
+      JSON.stringify({
+        v: 1, jobId: 'u1', pool: 'claude-cmp', repo: 'ashlrai/phantom', merged: true,
+        dispatchedAt: '2026-11-17T00:00:00.000Z', mergedAt: '2026-11-17T01:00:00.000Z',
+        timeToMergeMs: 3_600_000, ciWallMs: 600_000,
+        cost: { pool: 'claude-cmp', pctUsedStart: 10, pctUsedEnd: 20, pctUsedDelta: 10, costUsd: null },
+        recordedAt: '2026-11-17T02:00:00.000Z',
+      }),
+      JSON.stringify({
+        v: 1, jobId: 'u2', pool: 'claude-cmp', repo: 'ashlrai/phantom', merged: true,
+        dispatchedAt: '2026-11-17T00:00:00.000Z', mergedAt: '2026-11-17T01:00:00.000Z',
+        timeToMergeMs: 3_600_000, ciWallMs: 600_000,
+        cost: { pool: 'claude-cmp', pctUsedStart: 30, pctUsedEnd: 50, pctUsedDelta: 20, costUsd: null },
+        recordedAt: '2026-11-17T02:00:00.000Z',
+      }),
+    ].join('\n') + '\n');
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(report.inputs.evidence.job_cost).toEqual({ state: 'read', truncated: false });
+    expect(report.inputs.evidence.reward).toEqual({ state: 'read', truncated: false });
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 5, resolved: 4, merged: 3, pending: 1,
+      // Every member carries at least one consumption signal — u5's
+      // usage_missing label alone counts.
+      usage_known: 5,
+      usage: {
+        // u1+u2+u3 recorded totals; u4/u5 none.
+        tokens_known: 3, tokens_total_mean: 1166.666667,       // (1000+2000+500)/3
+        // Only u1/u2 recorded a complete valid breakdown.
+        token_mix_known: 2,
+        token_fresh_input_share_mean: 0.375,                    // (0.4+0.35)/2
+        token_cache_read_share_mean: 0.2,                       // (0.3+0.1)/2
+        token_cache_write_share_mean: 0.075,                    // (0.1+0.05)/2
+        token_output_share_mean: 0.225,                         // (0.2+0.25)/2
+        // u1+u2+u4 recorded acus.
+        acus_known: 3, acus_mean: 2.666667,                     // (2.5+1.5+4)/3
+        // u1+u2 reward rows recorded pool percentage points.
+        pool_pct_used_known: 2, pool_pct_used_mean: 15,         // (10+20)/2
+        // u1+u2 job-cost rows summed modeled spend; u3's null and the
+        // foreign-schema row join nothing.
+        modeled_cost_known: 2, modeled_cost_usd_mean: 0.375,    // (0.5+0.25)/2
+        // u3+u5 recorded capture-gap labels.
+        usage_missing_known: 2,
+        // u1+u2+u3+u4 recorded diff sizes; u5 none.
+        diff_files_known: 4, diff_files_mean: 4,                // (3+5+1+7)/4
+        diff_lines_known: 4, diff_lines_mean: 120,              // (120+300+10+50)/4
+      },
+    });
+    // No recorded consumption evidence: honest zero-known, null block.
+    expect(byLane['lane-b']).toMatchObject({ usage_known: 0, usage: null });
+    // Advisory only: the weight math never reads the consumption record —
+    // lane-a 3/4 held vs lane-b 2/2 over pool 5/6 -> 0.9 and 1.2.
+    expect(byLane['lane-a']!.weight).toBe(0.9);
+    expect(byLane['lane-b']!.weight).toBe(1.2);
+    expect(report.cohorts.every((c) => c.status === 'proposed')).toBe(true);
   });
 
   it('reports an all-zero non_held block with null tallies when every outcome held', async () => {

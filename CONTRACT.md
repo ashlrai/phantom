@@ -2720,7 +2720,31 @@ recorded opened-to-merged seconds (kept only on a merge verdict, so
 its coverage is the merged subset). Each mean stays null when
 nothing recorded that figure — never a zeroed duration and never
 another phase's seconds — advisory context never folded into the
-weight, the block null when no member recorded a phase figure. The
+weight, the block null when no member recorded a phase figure. Each
+cohort also reports `usage_known` and a `usage` block over the
+recorded resource-consumption evidence the outcome fold already
+joined — the same per-group figures `router.weight-proposals`
+carries, folded over every member outcome: `tokens_known`/
+`tokens_total_mean` over the finish row's `tokens_total`,
+`token_mix_known` plus the four share means
+(`token_fresh_input_share_mean`/`token_cache_read_share_mean`/
+`token_cache_write_share_mean`/`token_output_share_mean`) under the
+sibling fold's validity rule (all four breakdown figures recorded,
+non-negative, a positive `tokens_total` and `cache_read +
+cache_write <= tokens_in`), `acus_known`/`acus_mean` over the Devin
+lane's billed ACU spend, `pool_pct_used_known`/`pool_pct_used_mean`
+over the reward ledger's subscription percentage points,
+`modeled_cost_known`/`modeled_cost_usd_mean` over the job-cost-model
+ledger's modeled estimate, `usage_missing_known` over finishes whose
+usage stayed unknowable with a recorded capture-gap label, and
+`diff_files_known`/`diff_files_mean`/`diff_lines_known`/
+`diff_lines_mean` over the finish row's recorded diff size. Every
+figure keeps its own unit and coverage — tokens, ACU, percentage
+points, modeled USD, files and lines never sum or average together —
+advisory context never folded into the weight (`cost_per_merged_usd`
+covers only `cost_usd`-recording lanes; these are the subscription
+lanes' consumption evidence), the block null when no member
+recorded a consumption signal. The
 report
 also carries the outside-PR community-seat
 tallies an optional `communitySeats` read supplies — an
