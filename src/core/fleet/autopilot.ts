@@ -40,6 +40,7 @@ import { readReadyDeadJobs } from './ready-dead.js';
 import { readReadyWorktrees } from './ready-worktree.js';
 import { activeLaunchJobs } from './active-attempts.js';
 import { readReadyDuplicateRequests } from './duplicate-request.js';
+import { readReadyRepoPauses } from './ready-repo-pause.js';
 import { readyHints } from './unfed-capacity.js';
 import { readFleetQueue, readSource, type FleetQueueV1, type Source } from './runs-parked-queue.js';
 import { clampLocalTarget, LOCAL_LANE } from './local-capacity.js';
@@ -299,6 +300,13 @@ export async function readFleetAutopilotState(
   const worktrees = readyMarket.state === 'healthy'
     ? await readReadyWorktrees(runsDir, readyMarket.text, routerQueueMd.text || null)
     : null;
+  // dispatchd's repo-priority pause — queue/repo-shares.json's per-repo
+  // `priority` verdict folded onto the ready rows whose repo_key() the owner
+  // paused — is a runs-root read like the dead-supply inputs; undefined off
+  // a verifiably readable ready pair or shares file.
+  const repoPauses = readyMarket.state === 'healthy'
+    ? await readReadyRepoPauses(runsDir, readyMarket.text, routerQueueMd.text || null)
+    : null;
   // The replay runs only on a verified-complete ready.tsv read: a degraded or
   // missing read would parse as zero supply and could silence real starvation.
   const market: FleetAutopilotMarket | null = readyMarket.state === 'healthy'
@@ -320,10 +328,11 @@ export async function readFleetAutopilotState(
           worktrees: worktrees ?? null,
           activeAttempts,
           duplicateRequests: duplicateRequests ?? null,
+          repoPauses: repoPauses ?? null,
           nowMs: generatedAt.getTime(),
           ...(status.localGates ?? {}),
         },
-        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null, worktrees ?? null, activeAttempts, duplicateRequests ?? null).rows,
+        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null, worktrees ?? null, activeAttempts, duplicateRequests ?? null, repoPauses ?? null).rows,
         ...(status.healthy !== undefined && status.healthy.size > 0 ? { healthy: status.healthy } : {}),
       }
     : null;

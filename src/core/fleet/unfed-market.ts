@@ -205,6 +205,15 @@ export interface UnfedMarketInputs {
    * drops, deferring a match as `duplicate-request` on every lane; absent
    * or null keeps the gate unmodelled and rows count exactly like before. */
   duplicateRequests?: ReadonlyMap<string, string> | null;
+  /** dispatchd's repo-priority pause verdicts — the job ids whose repo
+   * column repo_key()s to a repo the published queue/repo-shares.json marks
+   * `pause` (readReadyRepoPauses). dispatchd checks repo_priority FIRST in
+   * the launch fill's per-row gate order — before the claude-recovery drop,
+   * ACTIVE_LAUNCHES, retired(), the recut/duplicate/RESULT/lease checks,
+   * the empty gate and market selection — deferring a paused repo's rows
+   * every tick on every lane; absent or null keeps the gate unmodelled and
+   * rows count exactly like before. */
+  repoPauses?: ReadonlySet<string> | null;
   /** Evaluation instant (epoch ms); adaptive signals older than 300 s are ignored, status.json's last_tick freshness is judged against it, and the weekly-quota pacing gate measures each lane's reset_at window from it. */
   nowMs?: number;
   /** status.json admission.local_mid — codex-local mid-tier jobs holding slots at the tick; absent or null stays unknown. */
@@ -306,6 +315,14 @@ export interface ReadyMarketRow extends ReadyMarketFields {
    * evidence or the job's request is unclaimed — unmodelled and clean
    * read the same. */
   duplicateOwner?: string | null;
+  /** dispatchd's repo-priority pause verdict for this job — true while the
+   * row's repo column repo_key()s to a repo the published repo_shares marks
+   * `pause` (readReadyRepoPauses). dispatchd checks the pause before every
+   * other per-row gate, so a live verdict makes derivedRowCodes emit
+   * `repo_paused` ahead of all of them. Null/absent when the caller
+   * supplied no evidence or the repo is not paused — unmodelled and clean
+   * read the same. */
+  repoPaused?: boolean | null;
 }
 
 const parseJson = (text: string | null | undefined): unknown => {
@@ -513,6 +530,7 @@ export function readyMarketLine(
   worktrees?: ReadonlyMap<string, string> | null,
   activeAttempts?: ReadonlySet<string> | null,
   duplicateRequests?: ReadonlyMap<string, string> | null,
+  repoPauses?: ReadonlySet<string> | null,
 ): ReadyMarketRow | 'invalid' | null {
   if (!line.trim() || line.startsWith('#')) return null;
   const cols = line.split('\t');
@@ -569,6 +587,7 @@ export function readyMarketLine(
     worktreeCode: worktrees?.get(job) ?? null,
     activeAttempt: activeAttempts?.has(job) === true ? true : null,
     duplicateOwner: duplicateRequests?.get(job) ?? null,
+    repoPaused: repoPauses?.has(job) === true ? true : null,
   };
 }
 
@@ -595,6 +614,9 @@ export function readyMarketLine(
  * `duplicateRequests` carries dispatchd's duplicate-request owners the
  * same way (readReadyDuplicateRequests); absent keeps that gate
  * unmodelled.
+ * `repoPauses` carries dispatchd's repo-priority pause verdicts the same
+ * way (readReadyRepoPauses) — the job ids whose repo the owner paused;
+ * absent keeps that gate unmodelled.
  */
 export function parseReadyMarketRows(
   readyTsv: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
@@ -605,11 +627,12 @@ export function parseReadyMarketRows(
   worktrees?: ReadonlyMap<string, string> | null,
   activeAttempts?: ReadonlySet<string> | null,
   duplicateRequests?: ReadonlyMap<string, string> | null,
+  repoPauses?: ReadonlySet<string> | null,
 ): { rows: ReadyMarketRow[]; invalid: number } {
   const rows: ReadyMarketRow[] = [];
   let invalid = 0;
   for (const line of readyTsv.split('\n')) {
-    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests);
+    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses);
     if (row === 'invalid') invalid++;
     else if (row !== null) rows.push(row);
   }
@@ -1113,6 +1136,18 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
     }
   }
   if (unavailable !== null) reasons.push(unavailable);
+  // dispatchd's repo-priority pause is the FIRST per-row gate in the launch
+  // fill's claim loop — before the claude-recovery drop, ACTIVE_LAUNCHES,
+  // retired(), the recut/duplicate/RESULT/lease checks, the empty gate and
+  // market selection: a ready row whose repo_key the owner paused defers
+  // (`rest.append`) on every lane until the pause lifts. Like the other
+  // pre-market verdicts it keeps genuine market rejections beside it and
+  // supersedes deferred_after_selection — and it precedes even the
+  // recovery_superseded/recovery_done dead codes, which dispatchd evaluates
+  // only after the pause check passes.
+  if (row.repoPaused === true) {
+    return reasons.length ? [...reasons, 'repo_paused'] : ['repo_paused'];
+  }
   // dispatchd's claude-recovery drop runs before ACTIVE_LAUNCHES and every
   // later candidate gate: a ready row that is a recovery parent superseded
   // by its -CR1 child, or a -CR1 child whose recovery already finished, is
