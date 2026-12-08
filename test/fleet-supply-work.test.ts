@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { lintRestockDocument } from '../src/core/portfolio/restock-lint.js';
 import { cmdFleetSupplyWork } from '../src/core/fleet/supply-command.js';
 import { checkoutRemoteRepos, remoteUrlsFromConfig } from '../src/core/fleet/repo-identity.js';
-import { isSupplyIssue, phantomCheckoutRoot, planSupply, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber } from '../src/core/fleet/supply.js';
+import { contributorItemFlagged, isSupplyIssue, phantomCheckoutRoot, planSupply, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, supplyVettingMarks, type SupplyContributorItem, type SupplyCandidate } from '../src/core/fleet/supply.js';
 import { readyEnvelopeSpec } from '../src/core/fleet/unfed-market.js';
 import { CONTRIBUTOR_READINESS_COMMAND } from '../src/core/drive/nodes/contributor.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
@@ -4528,6 +4528,47 @@ describe('fleet supply work', () => {
       expect(local.map(i => i.ref)).toEqual(['ROADMAP.md:2', 'GitHub issue #10']);
       expect(local[0]).not.toHaveProperty('notWorkable');
       expect(local[0]).not.toHaveProperty('assigned');
+    });
+
+    it('contributorItemFlagged reads an empty mark list as no mark, agreeing with supplyVettingMarks', () => {
+      // The item-level verdict shares supplyVettingMarks' `.length > 0`
+      // reading of the mark arrays: `triageHold: []` or `notWorkable: []`
+      // carries zero marks, so it must not flag the item into the demoted
+      // tier — the same verdict a candidate with no marks gets. Only a
+      // non-empty list, `assigned` or `locked` flags.
+      const item = (marks: Partial<SupplyContributorItem>): SupplyContributorItem =>
+        ({ kind: 'issue', ref: 'GitHub issue #1', title: 'Work', ...marks });
+      expect(contributorItemFlagged(item({}))).toBe(false);
+      expect(contributorItemFlagged(item({ triageHold: [] }))).toBe(false);
+      expect(contributorItemFlagged(item({ notWorkable: [] }))).toBe(false);
+      expect(contributorItemFlagged(item({ triageHold: [], notWorkable: [] }))).toBe(false);
+      expect(contributorItemFlagged(item({ triageHold: ['needs-info'] }))).toBe(true);
+      expect(contributorItemFlagged(item({ notWorkable: ['wontfix'] }))).toBe(true);
+      expect(contributorItemFlagged(item({ assigned: true }))).toBe(true);
+      expect(contributorItemFlagged(item({ locked: true }))).toBe(true);
+      expect(contributorItemFlagged(item({ assigned: false, triageHold: [] }))).toBe(false);
+      // The verdict agrees with the candidate-level marks on the same
+      // evidence: every mark supplyVettingMarks reports flags the emitted
+      // item, and a clean candidate's item stays clean.
+      const cases: Array<{ candidate: SupplyCandidate; item: SupplyContributorItem }> = [
+        { candidate: { title: 'Clean', source: 'GitHub issue #2' }, item: item({}) },
+        { candidate: { title: 'Held', source: 'GitHub issue #3', labels: ['needs-info'] }, item: item({ triageHold: ['needs-info'] }) },
+        { candidate: { title: 'Owned', source: 'GitHub issue #4', assigned: true }, item: item({ assigned: true }) },
+        { candidate: { title: 'Rejected', source: 'GitHub issue #5', labels: ['wontfix'] }, item: item({ notWorkable: ['wontfix'] }) },
+      ];
+      for (const { candidate, item: emitted } of cases) {
+        expect(contributorItemFlagged(emitted)).toBe(supplyVettingMarks(candidate) !== null);
+      }
+      // And end-to-end: an item emitted by supplyContributorItems lands in
+      // the flagged tier exactly when contributorItemFlagged says so — an
+      // empty-array item would otherwise demote clean supply to last.
+      const emitted = supplyContributorItems([
+        { title: 'Clean work', source: 'GitHub issue #6' },
+        { title: 'Held work', source: 'GitHub issue #7', labels: ['needs-triage'] },
+      ], 5);
+      expect(emitted.map(i => i.ref)).toEqual(['GitHub issue #6', 'GitHub issue #7']);
+      expect(contributorItemFlagged(emitted[0]!)).toBe(false);
+      expect(contributorItemFlagged(emitted[1]!)).toBe(true);
     });
   });
 });
