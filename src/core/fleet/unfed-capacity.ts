@@ -413,9 +413,10 @@ export function readyHints(readyTsv: string, routerQueue?: string | null,
   repoPauses?: ReadonlySet<string> | null,
   recoveryWaits?: ReadonlySet<string> | null,
   terminalNoops?: ReadonlyMap<string, string> | null,
-  precheckSkips?: ReadonlySet<string> | null):
+  precheckSkips?: ReadonlySet<string> | null,
+  launchHolds?: ReadonlyMap<string, string> | null):
   { waiting: number; byLane: Map<string, number>; rows: ReadyMarketRow[]; invalid: number } {
-  const { rows: parsed, invalid } = parseReadyMarketRows(readyTsv, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips);
+  const { rows: parsed, invalid } = parseReadyMarketRows(readyTsv, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds);
   const jobs = new Set<string>();
   const rows: ReadyMarketRow[] = [];
   const byLane = new Map<string, number>();
@@ -573,7 +574,7 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
   const stop = fleetStopVerdict(data);
   // An admission-stopped tick never ran the market: the dispatcher's own
   // _waiting then uses the raw lane column from JID+tier-valid rows.
-  const strict = readyTsv === null ? null : readyHints(readyTsv, market?.routerQueue, market?.promptTexts, market?.admission, market?.retryBlocks, market?.emptySkips, market?.deadJobs, market?.worktrees, market?.activeAttempts, market?.duplicateRequests, market?.repoPauses, market?.recoveryWaits, market?.terminalNoops, market?.precheckSkips);
+  const strict = readyTsv === null ? null : readyHints(readyTsv, market?.routerQueue, market?.promptTexts, market?.admission, market?.retryBlocks, market?.emptySkips, market?.deadJobs, market?.worktrees, market?.activeAttempts, market?.duplicateRequests, market?.repoPauses, market?.recoveryWaits, market?.terminalNoops, market?.precheckSkips, market?.launchHolds);
   const hints = strict !== null && readyTsv !== null && published === null && stop === 'admission_stopped'
     ? { ...stoppedReadyHints(readyTsv), rows: strict.rows, invalid: strict.invalid }
     : strict;

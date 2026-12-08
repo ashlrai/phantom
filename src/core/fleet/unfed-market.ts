@@ -246,6 +246,19 @@ export interface UnfedMarketInputs {
    * the row never counts as feedable or launchable. Absent or null keeps
    * the gate unmodelled and rows count exactly like before. */
   precheckSkips?: ReadonlySet<string> | null;
+  /** dispatchd's launch_hold verdicts — the job id -> reason code
+   * (`launch_retry_wait` while a recorded launch-failure backoff still
+   * holds the row, `launch_gave_up` once its bounded attempt budget is
+   * spent) readReadyLaunchHolds derives from queue/launch-retries.json
+   * keyed by launch_retry_key(job, prompt). dispatchd consults the hold
+   * right after the finished-worktree mark and before the parked and
+   * repair-freshness checks — only market-chosen, pacing-admitted,
+   * worktree-clear rows reach it — so a live verdict makes derivedRowCodes
+   * emit the code instead of `deferred_after_selection` on every lane
+   * view where the row would otherwise defer, and the row never counts as
+   * feedable or launchable there. Absent or null keeps the gate
+   * unmodelled and rows count exactly like before. */
+  launchHolds?: ReadonlyMap<string, string> | null;
   /** Evaluation instant (epoch ms); adaptive signals older than 300 s are ignored, status.json's last_tick freshness is judged against it, and the weekly-quota pacing gate measures each lane's reset_at window from it. */
   nowMs?: number;
   /** status.json admission.local_mid — codex-local mid-tier jobs holding slots at the tick; absent or null stays unknown. */
@@ -379,6 +392,13 @@ export interface ReadyMarketRow extends ReadyMarketFields {
    * absent when the caller supplied no evidence or the job holds no live
    * decline — unmodelled and clean read the same. */
   precheckSkip?: boolean | null;
+  /** dispatchd's launch_hold verdict for this job — `launch_retry_wait`
+   * while its recorded launch-failure backoff still holds the row, or
+   * `launch_gave_up` once the bounded attempt budget is spent
+   * (readReadyLaunchHolds over queue/launch-retries.json). Null/absent
+   * when the caller supplied no evidence or the job carries no live hold
+   * — unmodelled and clean read the same. */
+  launchHold?: string | null;
 }
 
 const parseJson = (text: string | null | undefined): unknown => {
@@ -590,6 +610,7 @@ export function readyMarketLine(
   recoveryWaits?: ReadonlySet<string> | null,
   terminalNoops?: ReadonlyMap<string, string> | null,
   precheckSkips?: ReadonlySet<string> | null,
+  launchHolds?: ReadonlyMap<string, string> | null,
 ): ReadyMarketRow | 'invalid' | null {
   if (!line.trim() || line.startsWith('#')) return null;
   const cols = line.split('\t');
@@ -650,6 +671,7 @@ export function readyMarketLine(
     parentActive: recoveryWaits?.has(job) === true ? true : null,
     terminalCode: terminalNoops?.get(job) ?? null,
     precheckSkip: precheckSkips?.has(job) === true ? true : null,
+    launchHold: launchHolds?.get(job) ?? null,
   };
 }
 
@@ -690,6 +712,10 @@ export function readyMarketLine(
  * declines the same way (precheckGateSkips) — the job ids whose newest
  * live skip-gate ledger verdict is coded; absent keeps that gate
  * unmodelled.
+ * `launchHolds` carries dispatchd's launch_hold verdicts the same way
+ * (readReadyLaunchHolds) — the job id -> `launch_retry_wait`/
+ * `launch_gave_up` code keyed by launch_retry_key(job, prompt); absent
+ * keeps that gate unmodelled.
  */
 export function parseReadyMarketRows(
   readyTsv: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
@@ -704,11 +730,12 @@ export function parseReadyMarketRows(
   recoveryWaits?: ReadonlySet<string> | null,
   terminalNoops?: ReadonlyMap<string, string> | null,
   precheckSkips?: ReadonlySet<string> | null,
+  launchHolds?: ReadonlyMap<string, string> | null,
 ): { rows: ReadyMarketRow[]; invalid: number } {
   const rows: ReadyMarketRow[] = [];
   let invalid = 0;
   for (const line of readyTsv.split('\n')) {
-    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips);
+    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds);
     if (row === 'invalid') invalid++;
     else if (row !== null) rows.push(row);
   }
@@ -1336,6 +1363,19 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
   // is the job's terminal truth once the worktree clears.
   if (reasons.length === 0 && row.worktreeCode != null) {
     reasons.push(row.worktreeCode);
+  }
+  // dispatchd's launch_hold gate runs right after the finished-worktree
+  // check and before the parked and repair-freshness checks: a
+  // market-chosen, worktree-clear row whose job still owes launch-failure
+  // backoff defers (`rest.append`) until retry_at, and a row whose bounded
+  // launch budget is spent drops out of ready.tsv entirely — dead supply
+  // on every lane. Like pacing and the worktree mark it only sees rows
+  // the market passed, so it replaces deferred_after_selection alone and
+  // yields to every earlier verdict — a worktree-blocked row keeps
+  // worktree_pending_reap since dispatchd consults the hold only after
+  // the worktree check clears.
+  if (reasons.length === 0 && row.launchHold != null) {
+    reasons.push(row.launchHold);
   }
   return reasons.length ? reasons : ['deferred_after_selection'];
 }
