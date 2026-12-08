@@ -841,7 +841,11 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // reports — so a keep-alive pass names waiting work instead of reading as
     // an idle node; "fit" keeps it eligibility, never a slot reservation.
     const open = typeof out['open'] === 'number' && out['open'] > 0 ? out['open'] : null;
-    const work = open === null ? '' : `; ${open} open job${open === 1 ? '' : 's'} fit this node — phm node pull`;
+    const session = out['session'];
+    const pullCommand = typeof session === 'number'
+      ? `phm node pull --node ${String(out['nodeId'])} --session ${session}`
+      : 'phm node pull';
+    const work = open === null ? '' : `; ${open} open job${open === 1 ? '' : 's'} fit this node — ${pullCommand}`;
     // `fenced` is open's complement in the same only-when-it-says-something
     // rule: scoped routable jobs this node's caps, auth or decline fences
     // exclude, named by fence kind and the caps a --caps rejoin could add —

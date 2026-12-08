@@ -689,12 +689,6 @@ filters to it exactly as an explicit flag would. Several known scopes stay
 ambiguous and keep the refusal, and the write verbs (`join`, `enqueue`,
 `withdraw`) always require the flag — a defaulted scope could file work
 under the wrong owner's queue.
-caps (rejoin with them), or no node with a local `gh` login (`gh auth login`,
-then `phm node beat --probe-auth`). A `session-expired` error — from `beat` or
-`pull` — means the node's heartbeat lapsed: rejoin and use the new session.
-`pull` answers `{"pulled":false}` only while the session is live, so "no job"
-never masks a dead session. A `lease-lost` error means stop work on that job
-and pull again.
 
 ## Version drift
 

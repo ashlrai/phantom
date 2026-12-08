@@ -2375,9 +2375,9 @@ describe('text output names outcomes in plain words', () => {
       executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
       executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme'], nodes());
       expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session], deps)).toBe(0);
-      expect(last(lines)).toBe('Heartbeat recorded for box (leader); 2 open jobs fit this node — phm node pull.');
+      expect(last(lines)).toBe(`Heartbeat recorded for box (leader); 2 open jobs fit this node — phm node pull --node box --session ${session}.`);
       expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
-      expect(JSON.parse(last(lines))).toMatchObject({ command: 'beat', nodeId: 'box', open: 2 });
+      expect(JSON.parse(last(lines))).toMatchObject({ command: 'beat', nodeId: 'box', session: Number(session), open: 2 });
     } finally { vi.restoreAllMocks(); }
   });
   it('beat names fenced work that fit no fence this node satisfies', async () => {
