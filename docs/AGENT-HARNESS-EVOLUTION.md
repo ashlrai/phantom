@@ -355,7 +355,12 @@ authority surface (`src/core/learn/propose.ts`).
    `queue/stuck-jobs.jsonl` `ghost-closed` rows — run markers the reaper
    closed after the pid was already gone, the only terminal record of a
    job that died before writing finish evidence — count as `other`-theme
-   failures. Neither ledger records a lane, so engine and tier join from
+   failures. The reap-kill and reaper row builders live in
+   `src/core/fleet/jobs-ledger-dialect.ts`, shared with the
+   learned-skills nudge fold; every synthesized row carries
+   `event:'job_terminated'` so consumers can tell journal-derived
+   evidence from a verdict the job itself reached in the jobs ledger.
+   Neither ledger records a lane, so engine and tier join from
    the job's newest stamped jobs.jsonl row; operator, mobile and desktop
    stops are deliberate acts and never count, and a recorded kill stands
    over the ghost close that bookkeeping-follows it for the same job.
@@ -422,6 +427,21 @@ authority surface (`src/core/learn/propose.ts`).
    the fold keeps no per-failure timestamp, so the job's own stamp
    stays, merged jobs are untouched, and a contested or foreign claim
    never resolves.
+   The empty-tags ledger (`metrics/empty-tags.jsonl`, the same
+   `foldEmptyTags` collapse the outcome fold's `empty_tag` join reads —
+   the `job.empty-tag.v1` rows the daemon's empty-tag-sync job and
+   `phm jobs empty --record` append) contributes the WHY a bare EMPTY
+   verdict cannot name: a failed job whose theme is still the generic
+   `empty` bucket and whose recorded tag is `pool_cap` — the
+   classifier's usage-out/lane-held verdict, a model limit or quota
+   wall — reads theme `capacity`, the failure mode the `lambdaPressure`
+   routing patch exists for. The tag describes the empty episode,
+   never the standing verdict, so it joins only that generic bucket: a
+   specific recorded cause always wins, merged jobs are untouched (a
+   stale tag on a retried-into-merge job is episode evidence), and the
+   tags that name no theme-vocabulary cause — `blocked`,
+   `already_done`, `no_change_needed` and the classifier's own
+   `unknown` — leave the `empty` theme standing.
    The same ledger's `kind:'decision'` rows — the merge pipeline's own
    recorded action on the PR (`foldCrossReviewDecisions`, consumed
    through `crossReviewDecisionThemes`) — contribute the gate verdicts

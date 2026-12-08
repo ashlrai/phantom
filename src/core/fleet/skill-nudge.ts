@@ -11,7 +11,10 @@ import { canonicalJson } from '../authority/canonical-json.js';
 import type { SkillCard } from '../types.js';
 import type { MetricsJob } from './metrics-ingest.js';
 import { ledgerEventName, ledgerPhase } from './empty-cause.js';
-import { isNodePoolLedgerRow, ledgerEventTs } from './jobs-ledger-dialect.js';
+import {
+  DISPATCH_EVENTS_LEDGER, isNodePoolLedgerRow, JOB_STOPS_LEDGER, ledgerEventTs,
+  STUCK_JOBS_LEDGER, TERMINATION_ROW_EVENT, terminationOutcomeLedgerRows,
+} from './jobs-ledger-dialect.js';
 import { LEDGER_URL_KEYS } from '../metrics/loop.js';
 import { readSkillCardCorpus, recordSkillCard, sanitizeSkillCard } from './skill-records.js';
 import { hasRevertEvidence } from './slot-yield.js';
@@ -96,11 +99,16 @@ export function nudgeSkillsFromJobs(jobs: readonly SkillNudgeJob[], ts = new Dat
 }
 
 // ---------------------------------------------------------------------------
-// jobs.jsonl fold
+// jobs.jsonl fold (plus synthesized termination rows)
 // ---------------------------------------------------------------------------
 //
 // One SkillNudgeJob is emitted per job id, sorted by the ledger position of
-// its latest terminal outcome (or its last row while unresolved).
+// its latest terminal outcome (or its last row while unresolved). The sync
+// prepends the termination journals' synthesized rows
+// (fleet/jobs-ledger-dialect.ts — watchdog reap kills and the
+// stray-stop reaper's kill/ghost-close audit records, which jobs.jsonl
+// never gets) ahead of the jobs tail, so a recorded jobs.jsonl verdict
+// stays authoritative over synthesized evidence.
 //
 // Field provenance, all real ledger evidence:
 //   - id/lane: job plus the last execution-side lane (queue hints and receipts
@@ -122,6 +130,10 @@ export function nudgeSkillsFromJobs(jobs: readonly SkillNudgeJob[], ts = new Dat
 //     (denied, abort_*). MERGED->merged,
 //     CLOSED/FAILED/ERROR->failed, DONE-NOOP and empty-family->empty,
 //     CANCELLED->cancelled, REVERT/REVERTED->merged with reverted evidence.
+//     Synthesized `job_terminated` rows resolve failed the same way —
+//     FAILED on the phase field, TIMEOUT through the event name — since
+//     the kill/ghost-close is the job's terminal record when the jobs
+//     ledger never got one.
 //     PUBLISHED/OPEN, retry launch receipts and task-level words
 //     (done/skipped/deferred) never resolve a job outcome.
 //   - reverted: sticky per PR for named receipts and job-wide for
@@ -139,9 +151,9 @@ export function nudgeSkillsFromJobs(jobs: readonly SkillNudgeJob[], ts = new Dat
 //     decision. Polling the admission gate does not count as execution.
 //   - failureClass: the last identifier-safe classification a finish row
 //     carries (failure_class, then failure_reason, then pool_error) or a
-//     launch_failed/launch_terminal reason, a publish receipt's refusal
-//     class (denied, abort_*), reset when the known lane changes.
-//     Prose reasons never qualify.
+//     launch_failed/launch_terminal/termination reason, a publish
+//     receipt's refusal class (denied, abort_*), reset when the known
+//     lane changes. Prose reasons never qualify.
 // Anything unresolved stays absent: no outcome means draftSkillNudges skips
 // the row, exactly like an MetricsJob without a terminal outcome.
 
@@ -231,6 +243,12 @@ const EVENT_OUTCOMES: ReadonlyMap<string, NudgeOutcome> = new Map([
   ['closed', 'failed'],
   ['revert', 'merged'],
   ['reverted', 'merged'],
+  // Synthesized termination rows (fleet/jobs-ledger-dialect.ts): the
+  // watchdog reap kill and the stray-stop reaper's kill/ghost-close are
+  // the job's terminal record when jobs.jsonl never got one. TIMEOUT rows
+  // reach here because no phase set claims that spelling; FAILED rows
+  // resolve on the phase field before the event is consulted.
+  [TERMINATION_ROW_EVENT, 'failed'],
 ]);
 
 /**
@@ -365,6 +383,11 @@ function failureClassOf(row: Record<string, unknown>, event: string | null): str
     keys = ['failure_class', 'failureClass', 'failure_reason', 'failureReason', 'pool_error', 'poolError'];
   } else if (event === 'launch_failed' || event === 'launch_terminal') {
     keys = ['reason', 'class'];
+  } else if (event === TERMINATION_ROW_EVENT) {
+    // The synthesized termination rows' reason is the watchdog/reaper's
+    // fixed classification label (reap_timeout, stuck-kill, ghost-closed) —
+    // the same bounded-label rule the launch receipts apply.
+    keys = ['reason', 'class'];
   } else if (event === 'publish') {
     // The publish station's refusal class is the recorded classification a
     // denied/abort receipt carries — bounded labels only, never 'pr' et al.
@@ -383,10 +406,11 @@ function failureClassOf(row: Record<string, unknown>, event: string | null): str
 }
 
 /**
- * Fold jobs.jsonl text into one SkillNudgeJob per job id, ordered by each
- * job's latest terminal outcome position (last ledger position for unresolved
- * jobs). Pure; never throws; malformed lines and rows without a usable job id
- * are ignored.
+ * Fold jobs-ledger text — the jobs.jsonl tail with any synthesized
+ * termination rows ahead of it — into one SkillNudgeJob per job id,
+ * ordered by each job's latest terminal outcome position (last ledger
+ * position for unresolved jobs). Pure; never throws; malformed lines and
+ * rows without a usable job id are ignored.
  */
 export function skillNudgeJobsFromLedger(
   text: string, revertedPrKeys?: ReadonlySet<string> | null, nowMs = Date.now(),
@@ -536,6 +560,12 @@ export interface SkillNudgeSyncOptions {
   runsDir?: string;
   /** Injected jobs-ledger tail text; skips the jobs.jsonl read when set. */
   jobsText?: string;
+  /** Runs-root dispatch-events.log text override (tests); absent = read <runsDir>/dispatch-events.log. */
+  eventsText?: string | null;
+  /** Runs-queue job-stops.jsonl text override (tests); absent = read <runsDir>/queue/job-stops.jsonl. */
+  stopsText?: string | null;
+  /** Runs-queue stuck-jobs.jsonl text override (tests); absent = read <runsDir>/queue/stuck-jobs.jsonl. */
+  ghostsText?: string | null;
   /**
    * Standing revert keys (`owner/repo#n`) the caller resolved from the
    * outcome ledger, cloud tasks and the revert-outcomes scan ledger — the
@@ -555,10 +585,16 @@ export interface SkillNudgeSyncResult {
   jobsPath: string;
   /** True when the tail dropped older bytes — early job evidence may be out of window. */
   truncated: boolean;
-  /** SkillNudgeJob rows the ledger fold produced. */
+  /** SkillNudgeJob rows the ledger fold produced (jobs.jsonl plus synthesized termination rows). */
   folded: number;
   /** Candidate cards nudgeSkillsFromJobs actually persisted this pass. */
   candidates: number;
+}
+
+/** Bounded tail text for one evidence file; any non-read state folds as absent. */
+async function tailText(path: string): Promise<string | null> {
+  const read = await readLedgerTail(path);
+  return read.state === 'read' ? read.text : null;
 }
 
 /**
@@ -580,7 +616,23 @@ export async function syncSkillNudgesFromJobsLedger(
       : await readLedgerTail(jobsPath);
     if (jobs.state !== 'read') return { state: jobs.state, ...empty };
     if (opts.signal?.aborted) return { state: 'read', ...empty, truncated: jobs.truncated };
-    const folded = skillNudgeJobsFromLedger(jobs.text, opts.revertedPrKeys, now.getTime());
+    const nowMs = now.getTime();
+    // Termination evidence jobs.jsonl never gets — the watchdog's reap
+    // kills and the stray-stop reaper's kill/ghost-close audit rows —
+    // synthesized into the same outcome-row dialect learn-propose folds.
+    // They precede the jobs tail so a recorded jobs.jsonl verdict stays
+    // authoritative: the fold is last-outcome-row-wins.
+    const [eventsText, stopsText, ghostsText] = await Promise.all([
+      opts.eventsText !== undefined ? opts.eventsText : tailText(join(runsDir, DISPATCH_EVENTS_LEDGER)),
+      opts.stopsText !== undefined ? opts.stopsText : tailText(join(runsDir, JOB_STOPS_LEDGER)),
+      opts.ghostsText !== undefined ? opts.ghostsText : tailText(join(runsDir, STUCK_JOBS_LEDGER)),
+    ]);
+    const synthesized = terminationOutcomeLedgerRows(jobs.text, eventsText, stopsText, ghostsText, nowMs);
+    const folded = skillNudgeJobsFromLedger(
+      synthesized === null ? jobs.text : `${synthesized}\n${jobs.text}`,
+      opts.revertedPrKeys,
+      nowMs,
+    );
     const candidates = nudgeSkillsFromJobs(folded, now.toISOString());
     return { state: 'read', jobsPath, truncated: jobs.truncated, folded: folded.length, candidates: candidates.length };
   } catch {
