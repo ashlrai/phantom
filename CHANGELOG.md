@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 3.30.130 |
-| Latest dated changelog release (2026-12-08) | 3.30.130 |
+| Source package | 3.30.131 |
+| Latest dated changelog release (2026-12-08) | 3.30.131 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -168,6 +168,32 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [3.30.131] - 2026-12-08
+
+
+### Changes
+
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796749010-N17:** ([#12795](https://github.com/ashlrai/phantom/issues/12795)) ([f03a799](https://github.com/ashlrai/phantom/commit/f03a7996f4e732b75cfde45a3534d81fa788ebaa))
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796751464-N17:** ([#12802](https://github.com/ashlrai/phantom/issues/12802)) ([c3debbd](https://github.com/ashlrai/phantom/commit/c3debbdde6c2ba45c18e8179bdf0d49e6373ce18))
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796754933-N17:** ([#12804](https://github.com/ashlrai/phantom/issues/12804)) ([0c8e71a](https://github.com/ashlrai/phantom/commit/0c8e71ac106388e31a757f82768c513d8c548abc))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796750671-N17:** ([#12797](https://github.com/ashlrai/phantom/issues/12797)) ([ede40f5](https://github.com/ashlrai/phantom/commit/ede40f5353d02ffcc17785908049c3429aba87f1))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796754062-N17:** ([#12805](https://github.com/ashlrai/phantom/issues/12805)) ([9540ac4](https://github.com/ashlrai/phantom/commit/9540ac482b54dc40d1c2e0bab12b43d1de0a0ec4))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796750784-N17:** ([#12796](https://github.com/ashlrai/phantom/issues/12796)) ([3722123](https://github.com/ashlrai/phantom/commit/3722123836d6dc5eab4e0efcce8f90a0eb430240))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796752128-N17:** ([#12798](https://github.com/ashlrai/phantom/issues/12798)) ([7edf99f](https://github.com/ashlrai/phantom/commit/7edf99fd3c2cf26f5dc3fe1295e522190c9e8a2a))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796753331-N17:** ([#12801](https://github.com/ashlrai/phantom/issues/12801)) ([7bcb03d](https://github.com/ashlrai/phantom/commit/7bcb03d80808c2e957cb9c1c0245e67e643e8870))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796754850-N17:** ([#12803](https://github.com/ashlrai/phantom/issues/12803)) ([abcd2f5](https://github.com/ashlrai/phantom/commit/abcd2f5991ad32fa64257c2c25afdd9fe0ebac03))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796755285-N17:** ([#12807](https://github.com/ashlrai/phantom/issues/12807)) ([687325b](https://github.com/ashlrai/phantom/commit/687325bf1349f420d3ca2db0aca024d47a6ac553))
+
+
+### Maintenance
+
+* **cli:** rename internal coordination claims helper outside fleet-&lt;verb&gt; convention ([#12808](https://github.com/ashlrai/phantom/issues/12808)) ([71117b1](https://github.com/ashlrai/phantom/commit/71117b174914c2be1cc270f8c2bcacd2407652e1))
+
+
+### Tests
+
+* **private-storage:** update canonical single-path script SHA-256 pin after [#12509](https://github.com/ashlrai/phantom/issues/12509) ([#12800](https://github.com/ashlrai/phantom/issues/12800)) ([af0d5b8](https://github.com/ashlrai/phantom/commit/af0d5b8d825b22175c30d53bca5c8addb212b1e6))
 
 ## [3.30.130] - 2026-12-08
 
