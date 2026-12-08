@@ -442,6 +442,30 @@ authority surface (`src/core/learn/propose.ts`).
    tags that name no theme-vocabulary cause — `blocked`,
    `already_done`, `no_change_needed` and the classifier's own
    `unknown` — leave the `empty` theme standing.
+   The jobs ledger's own provider-wall receipts — rows of the same
+   `metrics/jobs.jsonl` the fold already parses — contribute the
+   recorded proof a run died on a provider wall that a bare
+   `CLOSED`/`EMPTY` verdict cannot name: the session-handoff
+   advisory's `rate-limit` verdicts (`schema:'session-failover.v1'`,
+   `event:'session_handoff_advisory'`, `trigger:'rate-limit'` — a run
+   attempt's log tail matched a usage-limit pattern and the attempt
+   failed or produced no usable work) and the autobackoff scanners'
+   `autobackoff_hold` receipts (a bounded `pattern` id — the confirmed
+   usage/quota or auth wall hold dispatchd writes only after the run's
+   outcome was proven failed or workless). Like the empty-tag join they
+   are per-job post-hoc cause evidence the fold cannot order against
+   the terminal stamp — the scanners write after the run ends — so a
+   failed job still reading the generic `other` or `empty` bucket takes
+   theme `capacity`, the failure mode the `lambdaPressure` routing
+   patch exists for. Every specific recorded cause always wins (a
+   timeout, checks, format, review or capacity theme keeps its
+   verdict), merged jobs are untouched (a retried-into-merge job's wall
+   is episode evidence), and the publish-gate refusals keep their own
+   class themes. The advisory's `quota-exhausted` verdict — a
+   pending-job market decision about dispatch, not a run failure — and
+   the slot-throttle `pool` rows — scan-time log-tail detections that
+   fire on recovered and in-flight runs alike — never join, and a wall
+   receipt alone mints no job fact.
    The same ledger's `kind:'decision'` rows — the merge pipeline's own
    recorded action on the PR (`foldCrossReviewDecisions`, consumed
    through `crossReviewDecisionThemes`) — contribute the gate verdicts

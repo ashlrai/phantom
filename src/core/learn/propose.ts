@@ -3,7 +3,9 @@
  *
  * Reads the last 7 days of fleet outcomes (metrics/jobs.jsonl — state rows,
  * empty finishes, dispatchd's finish receipts, launch_failed give_up
- * verdicts and the publish station's recorded verdicts — the runs-root
+ * verdicts, the publish station's recorded verdicts and the jobs ledger's
+ * own provider-wall receipts — the session-handoff advisory's rate-limit
+ * verdicts and the autobackoff scanners' confirmed holds — the runs-root
  * dispatch event log's reap-timeout kill verdicts, the stray-stop
  * reaper's termination journals, the merge pipeline's red-master
  * journal of recorded culprit merges, the cross-review ledger's
@@ -455,6 +457,39 @@ function publishRefused(cls: string): boolean {
 }
 
 /**
+ * The jobs ledger's own provider-wall receipts — the fleet's recorded
+ * proof a run died on a provider wall, mirrored from the producers the
+ * router outcome fold reads (src/core/router/outcomes.ts): the
+ * session-handoff advisory's `rate-limit` verdict (contrib/mac/
+ * session_handoff.py — a run attempt's log tail matched a usage-limit
+ * pattern AND the attempt failed or produced no usable work) and the
+ * autobackoff scanners' `autobackoff_hold` receipts (contrib/mac/
+ * dispatchd.py — a confirmed usage/quota or auth wall hold, written
+ * only after the run's outcome was proven failed or workless). Both
+ * are per-job post-hoc cause evidence, never terminal rows: they mint
+ * no job fact themselves but re-theme a failed job whose recorded
+ * theme is still generic. The advisory's `quota-exhausted` verdict is
+ * a pending-job market decision about dispatch, not a run failure,
+ * and the slot-throttle `pool` rows are scan-time log-tail detections
+ * that fire on recovered and in-flight runs alike — neither joins.
+ */
+const HANDOFF_SCHEMA = 'session-failover.v1';
+const HANDOFF_EVENT = 'session_handoff_advisory';
+const WALL_HOLD_EVENT = 'autobackoff_hold';
+/** The bounded pattern-id shape every producer hold row carries (the router fold's LEDGER_LABEL). */
+const WALL_PATTERN = /^[a-z0-9][a-z0-9_.-]{0,127}$/;
+
+/** Whether the row is one of the jobs ledger's recorded provider-wall receipts. */
+function providerWallReceipt(row: Record<string, unknown>, event: string): boolean {
+  if (event === HANDOFF_EVENT) return row['schema'] === HANDOFF_SCHEMA && row['trigger'] === 'rate-limit';
+  if (event === WALL_HOLD_EVENT) {
+    const pattern = row['pattern'];
+    return typeof pattern === 'string' && WALL_PATTERN.test(pattern);
+  }
+  return false;
+}
+
+/**
  * Fold ledger text (jobs.jsonl rows, or the synthetic rows
  * dispatchEventOutcomeRows derives from the dispatch event log and
  * terminationOutcomeRows derives from the reaper's termination journals)
@@ -629,6 +664,28 @@ function publishRefused(cls: string): boolean {
  * theme-vocabulary cause (`blocked`, `already_done`,
  * `no_change_needed`, `unknown`) never join. Absent, empty or
  * unmatched tags change nothing.
+ *
+ * The jobs ledger's own provider-wall receipts join without any caller
+ * argument — they are rows of the same texts the fold already parses.
+ * The session-handoff advisory's `rate-limit` verdict (schema
+ * `session-failover.v1`, trigger `rate-limit` — a run attempt's log
+ * tail matched a usage-limit pattern AND the attempt failed or produced
+ * no usable work) and the autobackoff scanners' `autobackoff_hold`
+ * receipts (a bounded pattern id — the confirmed usage/quota or auth
+ * wall hold written only after the run's outcome was proven failed or
+ * workless) mark their job in the fold's wall set. Like the empty-tag
+ * join they are per-job post-hoc cause evidence the fold cannot order
+ * against the terminal stamp — the scanners write after the run ends —
+ * so they re-theme only the generic buckets: a failed job still
+ * reading 'other' or 'empty' takes 'capacity', the failure mode the
+ * lambdaPressure routing patch exists for, while every specific
+ * recorded theme keeps its verdict, merged jobs are untouched (a
+ * retried-into-merge job's wall is episode evidence), and the
+ * publish-gate refusals minted last keep their own class themes. The
+ * advisory's `quota-exhausted` verdict — a pending-job market decision
+ * about dispatch, not a run failure — and the slot-throttle `pool`
+ * rows — scan-time log-tail detections that fire on recovered and
+ * in-flight runs alike — never join.
  */
 export function foldOutcomes(
   texts: readonly (string | null)[], now: number, windowMs: number,
@@ -642,6 +699,11 @@ export function foldOutcomes(
   const jobs = new Map<string, JobFact>();
   const reverts = new Map<string, { at: number; theme: FailureTheme }>();
   const publishes = new Map<string, { at: number; cls: string; lane: string | null; tier: string | null }>();
+  // Jobs whose retained rows recorded a provider-wall receipt — the
+  // session-handoff advisory's rate-limit verdict or an autobackoff
+  // hold — per-job post-hoc cause evidence the re-theme pass below
+  // joins like the empty tags.
+  const walls = new Set<string>();
   // The standing-ledger joins run only when the caller supplies non-empty
   // evidence — absent evidence changes nothing, matching the sibling folds.
   const breakKeys = breakagePrKeys != null && breakagePrKeys.size > 0 ? breakagePrKeys : null;
@@ -707,6 +769,10 @@ export function foldOutcomes(
           }
         }
       }
+      // Provider-wall receipts are per-job post-hoc cause evidence like
+      // the publish and revert receipts — collected before the terminal
+      // gate because the rows themselves never mint a job fact.
+      if (providerWallReceipt(raw, event)) walls.add(id);
       const merged = state === 'MERGED' || event === 'merged';
       const gaveUp = launchGaveUp(raw, event);
       const failed = !merged && (FAILED_STATES.has(state) || FAILED_STATES.has(event.toUpperCase()) || emptyIsFailure(raw) || finishReceiptFailed(raw, event) || gaveUp);
@@ -909,6 +975,26 @@ export function foldOutcomes(
       const tag = tagMap.get(id);
       const theme = tag === undefined ? undefined : EMPTY_TAG_THEMES[tag];
       if (theme !== undefined) job.theme = theme;
+    }
+  }
+  // The jobs ledger's own provider-wall receipts — the session-handoff
+  // advisory's rate-limit verdicts and the autobackoff scanners'
+  // confirmed holds collected above — are the fleet's recorded proof a
+  // run died on a provider wall. Like the empty-tag join they are
+  // per-job post-hoc cause evidence the fold cannot order against the
+  // terminal stamp (the scanners write after the run ends), so they
+  // re-theme only the generic buckets: a failed job still reading
+  // 'other' or 'empty' takes 'capacity' — the wall is the recorded
+  // cause the lambdaPressure routing patch exists for — while every
+  // specific recorded theme (timeout, checks, format, review,
+  // capacity) keeps its verdict, merged jobs are untouched (a
+  // retried-into-merge job's wall is episode evidence), and the
+  // publish-gate refusals minted below keep their own class themes —
+  // a publish denial is a gate verdict, never the run's wall.
+  if (walls.size > 0) {
+    for (const [id, job] of jobs) {
+      if (!job.failed || (job.theme !== 'other' && job.theme !== 'empty')) continue;
+      if (walls.has(id)) job.theme = 'capacity';
     }
   }
   // A publish-gate refusal is the job's terminal record when no merge or
