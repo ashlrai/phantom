@@ -520,11 +520,32 @@ describe('advertised-scope verdicts', () => {
     // community caps, so the caveats print in that order.
     expect(self.caveats).toEqual([
       'home-mac: claude is installed but signed out and not advertised — sign in, then advertise it at join to serve claude jobs',
-      'home-mac: codex is ready but not advertised — jobs cannot route to it for that lane',
+      'home-mac: codex is ready but not advertised — re-join naming it in --caps to serve codex jobs',
       'home-mac: aider is installed and advertised, but Phantom has no sign-in check for it — sign-in is unverified',
     ]);
     expect(self.gaps).toEqual([]);
     expect(self.unknowns).toEqual([]);
+    expect(self.ready).toBe(true);
+  });
+
+  it('a ready lane the node never advertised names the fix that claims it — --caps for provider lanes, the oMLX plan for local-model', async () => {
+    // home-mac joined advertising only claude and codex; the probe proves
+    // devin, gemini and the local model all ready. Each unadvertised ready
+    // lane is idle proven capacity, so the caveat names the step that claims
+    // it — and the step differs: devin and gemini advertise through --caps
+    // under their own name, while local-model is served only by the oMLX cap
+    // family the lane plan derives at join, so `--caps local-model` would
+    // advertise a name that serves nothing and the fix names `phm node
+    // lanes` plus the re-join instead.
+    const report = await readNodesDoctor({ view: selfView(poolWithSelf(['claude', 'codex'])),
+      probe: fake({ 'home-mac': healthy() }) });
+    const self = report.nodes[0]!;
+    expect(self.caveats).toEqual([
+      'home-mac: devin is ready but not advertised — re-join naming it in --caps to serve devin jobs',
+      'home-mac: gemini is ready but not advertised — re-join naming it in --caps to serve gemini jobs',
+      'home-mac: local-model is ready but not advertised — the oMLX lane plan backs its advertised caps — check `phm node lanes`, then re-join to serve local-model jobs',
+    ]);
+    expect(self.gaps).toEqual([]);
     expect(self.ready).toBe(true);
   });
 
