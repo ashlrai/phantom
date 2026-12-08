@@ -55,7 +55,7 @@ import {
   type ChannelReadMessage, type ChannelReadPage,
 } from './bus-unified.js';
 import { agentChannelNameSchema } from './bus-identity.js';
-import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
+import { WORK_RESULT_OUTCOMES, parseClaimKey, type WorkResultOutcome } from './bus-v2-schema.js';
 import { BUS_INBOX_MAX_READ } from '../fleet/bus-inbox.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { parseSince } from '../fleet/agent-messages.js';
@@ -69,7 +69,7 @@ const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
 const CHANNEL_KEYS = new Set([
   'channel', 'topic', 'after', 'limit', 'matched',
-  'from', 'excludeFrom', 'with', 'thread', 'priority', 'job', 'since', 'before', 'contains', 'inReplyTo', 'id', 'bodyKind', 'result',
+  'from', 'excludeFrom', 'with', 'thread', 'priority', 'job', 'since', 'before', 'contains', 'inReplyTo', 'id', 'bodyKind', 'result', 'key',
 ]);
 const LABEL_KEYS = ['from', 'excludeFrom', 'with', 'thread', 'job', 'inReplyTo', 'id', 'bodyKind'] as const;
 
@@ -89,6 +89,11 @@ export interface AgentBusChannelFilters {
   id?: string;
   bodyKind?: string;
   result?: WorkResultOutcome;
+  /** One validated v2 claim key; keeps posts whose body declares a claim
+   * key overlapping it — the same `busBodyClaimKeyMatch`/`claimKeysOverlap`
+   * verdict `comms bus group read --key`, `comms bus read|watch --key`,
+   * `work statuses --key` and `fleet_bus_inbox`'s `key` apply. */
+  key?: string;
 }
 
 export interface AgentBusChannelArgs {
@@ -111,10 +116,12 @@ export interface AgentBusChannelArgs {
  * the other bus reads share: the channel-name grammar for `channel`/`topic`
  * (the group address's own namespace rule), printable routing labels
  * (`id` the exact-envelope match),
- * the P0–P3 priority enum, the shared `since` grammar and the bounded
- * `contains` needle normalized by `busReadContains`. Unknown keys, wrong
- * types, caller roots and malformed values are all refused before the
- * store is touched.
+ * the P0–P3 priority enum, the shared `since` grammar, the bounded
+ * `contains` needle normalized by `busReadContains` and the v2
+ * claim-key grammar `parseClaimKey` owns for `key` (wider than the
+ * printable label bound — path globs carry `*`/`?`/spaces). Unknown
+ * keys, wrong types, caller roots and malformed values are all refused
+ * before the store is touched.
  */
 export function parseAgentBusChannelArgs(args: Record<string, unknown>): AgentBusChannelArgs | null {
   if (Object.keys(args).some(key => !CHANNEL_KEYS.has(key))) return null;
@@ -148,6 +155,11 @@ export function parseAgentBusChannelArgs(args: Record<string, unknown>): AgentBu
   if (result !== undefined) {
     if (typeof result !== 'string' || !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) return null;
     filters.result = result as WorkResultOutcome;
+  }
+  const key = args.key;
+  if (key !== undefined) {
+    if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
+    filters.key = key;
   }
   const since = args.since;
   if (since !== undefined) {

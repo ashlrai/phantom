@@ -483,6 +483,40 @@ describe('phm agents bus (unified)', () => {
     expect(await run(['channel', 'read', 'release', '--frame', 'gemini'])).toMatchObject({ code: 2 });
   });
 
+  it('filters the channel transcript by --key claim-key overlap', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['channel', 'create', 'release', '--from', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['channel', 'post', 'release', '--from', 'atlas', '--text', 'plain note', '--id', 'kd-note'])).json)
+      .toMatchObject({ status: 'posted' });
+    const rows: Array<[string, unknown]> = [
+      ['kd-post', { kind: 'work.post', jobId: 'RQ-A', title: 't', repo: 'acme/widgets',
+        claimKeys: ['repo:acme/widgets', 'path:acme/other:src/**'] }],
+      ['kd-result', { kind: 'work.result', jobId: 'RQ-A', claimKey: 'repo:acme/widgets',
+        queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', receiptId: 'r', outcome: 'failed' }],
+      ['kd-claim', { kind: 'work.claim', op: 'acquire', claimKey: 'queue:deploy', owner: 'alice', leaseMs: 60_000 }],
+    ];
+    for (const [id, body] of rows) {
+      expect(appendBusInbox({ id, from: 'agent:atlas', to: 'group:release:general', priority: 'P2', ttl: 60_000, body }, { root }).status)
+        .toBe('posted');
+    }
+
+    const ids = (json: { messages: Array<{ envelope: { id: string } }> }) => json.messages.map(m => m.envelope.id);
+    expect(ids((await run(['channel', 'read', 'release', '--key', 'repo:acme/widgets'])).json))
+      .toEqual(['kd-post', 'kd-result']);
+    // Overlap, not equality: the path: query matches the covering repo: claim.
+    expect(ids((await run(['channel', 'read', 'release', '--key', 'path:acme/widgets:src/**'])).json))
+      .toEqual(['kd-post', 'kd-result']);
+    expect(ids((await run(['channel', 'read', 'release', '--key', 'queue:deploy'])).json)).toEqual(['kd-claim']);
+    expect(ids((await run(['channel', 'read', 'release', '--key', 'queue:missing'])).json)).toEqual([]);
+    // The filter composes with the page filters and the whole-store count.
+    const counted = await run(['channel', 'read', 'release', '--key', 'repo:acme/widgets', '--matched']);
+    expect(counted.json).toMatchObject({ status: 'ok', matched: 2 });
+    // A malformed key is a usage error, never a widened or silent page.
+    for (const bad of ['not a claim key', '', 'repo:']) {
+      expect(await run(['channel', 'read', 'release', '--key', bad])).toMatchObject({ code: 2 });
+    }
+  });
+
   it('reports skipped damaged rows on inbox, channel read and show', async () => {
     await run(['id', 'register', 'atlas']);
     await run(['id', 'register', 'nova']);
