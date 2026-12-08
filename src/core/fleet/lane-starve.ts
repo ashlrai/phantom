@@ -186,7 +186,9 @@ export function findStarvedLanes(
       throw new StaleDispatcherTickError();
     }
   }
-  const ctx = marketContext(market === undefined ? undefined : { ...market, nowMs: market.nowMs ?? now });
+  const ctx = marketContext(market === undefined ? undefined : {
+    ...market, nowMs: market.nowMs ?? now, routerQueue: routerQueue ?? market.routerQueue,
+  });
   const split = new Map<string, { filler: number; real: number }>();
   const marketRows = new Map<string, ReadyMarketRow[]>();
   const diskCounts = new Map<string, number>();

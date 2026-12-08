@@ -170,7 +170,7 @@ export async function planLaunchable(
   const sharedFree = paused ? 0 : dispatcherAdmissionHeadroom(data.admission, data.last_tick);
   const market = inputs.market ?? null;
   const ctx = market === null ? null
-    : marketContext({ ...market, nowMs: market.nowMs ?? nowMs });
+    : marketContext({ ...market, nowMs: market.nowMs ?? nowMs, routerQueue: inputs.routerQueue ?? market.routerQueue });
   const lanes = new Map<string, LaunchableLane>();
   const statusHeld = new Map<string, boolean>();
   const laneHealthy = new Map<string, boolean>();

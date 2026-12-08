@@ -188,7 +188,17 @@ rejection, `queue/claude-recoveries.json` excludes active recovery children
 from `claude`/`claude-api`/metered lanes as `claude_recovery_lane_excluded`,
 and `state/resource-live.json` decides whether an API lane's advertised
 `included` cost class survives the promo rewrite to `metered` (which then
-records `metered_api_opt_in_required` for rows without the opt-in). When
+records `metered_api_opt_in_required` for rows without the opt-in). The
+derived replay also applies dispatchd's `lane_admission` weekly-quota
+pacing gate (`usage_verdict`): a lane whose budget-overrides
+`weekly_used_pct`/`reset_at` reading paces routine claims behind its reset
+window records `quota_pacing` for market-passed rows instead of
+`deferred_after_selection` — `min(1, elapsed + 0.10)` inside a usable
+seven-day window measured from `nowMs`, a flat 60% when the reset is
+missing or unusable, and a 95% ceiling for jobs `urgentReadyJobs` marks
+from P0/critical `- READY` router-queue.md lines; missing or out-of-domain
+usage admits like dispatchd's "usage unknown", and a usable reset without
+an evaluation instant admits rather than guessing the window. When
 `queue/slots.json` parses, each starved lane also exposes `blocked`, a tally
 of the work-market reason codes `derivedRowCodes` records for that lane's own
 market-hinted ready rows (never lane-open supply, and never rows in other

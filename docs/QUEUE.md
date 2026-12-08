@@ -708,7 +708,20 @@ router-queue.md `(attrs)` envelope first, then — only when no envelope
 matches — the job's prompt body read from its `queue/prompts/` path (or
 the canonical `queue/prompts/<job>.md`, with the runs-root `<job>.prompt`
 serving an empty read), so an envelope-less row with no declaration
-anywhere reads as unbounded, never as a guessed pass. Gates with no
+anywhere reads as unbounded, never as a guessed pass. The derived view also
+replays dispatchd's weekly-quota pacing gate (`usage_verdict` /
+`lane_admission`, RQ-PACE-TO-RESET): once the market passes a row, a lane
+whose `queue/budget-overrides.json` `weekly_used_pct` sits ahead of its
+`reset_at` window records `quota_pacing` instead of
+`deferred_after_selection`. The routine limit is `min(1, elapsed + 0.10)`
+inside a usable seven-day reset window — elapsed being the fraction of
+that window already past at `nowMs` — and a flat 60% when the reset is
+missing,
+expired or beyond the window; jobs whose `- READY <id>` router-queue.md
+line names P0 or critical may instead spend into the lane's 95% reserve.
+Missing or out-of-domain usage readings admit exactly like dispatchd's
+"usage unknown", and a usable reset reading without an evaluation instant
+admits rather than guessing the window. Gates with no
 published reading stay unmodelled: codex-local health and its mid-tier
 concurrency cap, and per-tick fallback evaluation.
 The derived view reads the same status.json lane records the report already
