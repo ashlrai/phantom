@@ -36,6 +36,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfigReadOnly } from '../config.js';
 import { dispatchEventsCandidates } from '../fleet/dispatch-events-path.js';
+import { DISPATCH_EVENTS_LEDGER, JOB_STOPS_LEDGER, STUCK_JOBS_LEDGER, terminationOutcomeLedgerRows } from '../fleet/jobs-ledger-dialect.js';
 import { MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from '../improve/merge-bisect-backlog.js';
 import { readStandingRevertKeys } from '../improve/revert-ledger.js';
 import {
@@ -185,6 +186,27 @@ function readJobsLedger(opts: LearnedSeatEvidenceOptions): string | null {
 }
 
 /**
+ * The synthesized `job_terminated` rows the runs directory's termination
+ * journals carry — the runs-ROOT dispatch-events.log REAP kills plus the
+ * stray-stop reaper's queue audit ledgers — folded through the same
+ * dialect helper learn/propose and the learned-skills consumers use, so
+ * a job killed outside the dispatch pipeline still resolves as a failed
+ * attempt here instead of waiting out the censor horizon. The three
+ * journals are small audit logs read through the same bounded tails;
+ * missing files contribute nothing and null passes the ledger through.
+ */
+function readTerminationRows(opts: LearnedSeatEvidenceOptions, ledger: string | null, nowMs: number): string | null {
+  const dir = runsDirOf(opts);
+  return terminationOutcomeLedgerRows(
+    ledger,
+    readWholeFileSync(join(dir, DISPATCH_EVENTS_LEDGER), LEARNED_SEAT_EVENTS_MAX_BYTES),
+    readLedgerTailSync(join(dir, JOB_STOPS_LEDGER)),
+    readLedgerTailSync(join(dir, STUCK_JOBS_LEDGER)),
+    nowMs,
+  );
+}
+
+/**
  * Standing breakage keys from the red-master incident journal — the same
  * bounded tail mergeBisectBacklogItems reads, folded to the `owner/repo#n`
  * culprit set the outcome fold's breakage join consumes. A missing or
@@ -213,9 +235,17 @@ export function computeLearnedSeatEvidence(opts: LearnedSeatEvidenceOptions = {}
     // Folding merge-events.jsonl here would be ledger I/O for zero signal.
     // The red-master journal DOES earn its read: a recorded culprit merge
     // leaves goodMerges, which the pooled score reads directly.
+    // The termination journals join only on the real read path — an
+    // injected learning skips every ledger read exactly like before.
+    let jobsText: string | null = null;
+    if (opts.learning === undefined) {
+      const ledger = readJobsLedger(opts);
+      const terminationRows = readTerminationRows(opts, ledger, nowMs);
+      jobsText = terminationRows === null ? ledger : ledger === null ? terminationRows : `${terminationRows}\n${ledger}`;
+    }
     const learning = opts.learning ?? learnFleetOutcomes(
       readDispatchEvents(opts),
-      readJobsLedger(opts),
+      jobsText,
       opts.censor === undefined
         ? censorFromConfig(loadConfigReadOnly().router, nowMs)
         : opts.censor ?? undefined,

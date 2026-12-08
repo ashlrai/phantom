@@ -158,8 +158,12 @@ export function ledgerOutcomeState(row: Record<string, unknown>, event: string |
 // folds below turn those journals into the same outcome-row dialect
 // jobs.jsonl carries, so every ledger consumer sees the same evidence:
 // learn/propose.ts's failure clusters fold them beside the jobs tail,
-// and the learned-skills consumers (fleet/skill-nudge.ts,
-// fleet/skill-jobs-evidence.ts) prepend them ahead of it.
+// the learned-skills consumers (fleet/skill-nudge.ts,
+// fleet/skill-jobs-evidence.ts) prepend them ahead of it, and every
+// learnFleetOutcomes caller prepends them through
+// router/outcomes.ts readTerminationOutcomeRows (or this module's
+// helper synchronously, on the learned-seat path) so the fold's
+// job_terminated post-pass can close the attempt the kill ended.
 //
 // Synthesized rows are marked `event:'job_terminated'` — a name no
 // producer writes — so a consumer can always tell termination evidence
@@ -381,7 +385,7 @@ export function terminationOutcomeLedgerRows(
   nowMs: number,
 ): string | null {
   const parts = [
-    dispatchEventOutcomeRows(eventsText),
+    dispatchEventOutcomeRows(eventsText, jobsText, nowMs),
     terminationOutcomeRows(stopsText, ghostsText, jobsText, nowMs),
   ].filter((text): text is string => text !== null);
   return parts.length === 0 ? null : parts.join('\n');

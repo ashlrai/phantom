@@ -9,7 +9,7 @@ import { HUB_REPOSITORY_IDENTITY } from '../authority/repository-binding.js';
 import { ashlrHome } from '../cloud/store.js';
 import { readLaneScores, type LaneScoresRead } from '../eval/passk.js';
 import { parseEmptyTagReceipt } from '../fleet/empty-tag-receipt.js';
-import { ledgerEventTs } from '../fleet/jobs-ledger-dialect.js';
+import { DISPATCH_EVENTS_LEDGER, JOB_STOPS_LEDGER, ledgerEventTs, STUCK_JOBS_LEDGER, terminationOutcomeLedgerRows } from '../fleet/jobs-ledger-dialect.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { prAreaLabel } from '../metrics/telemetry.js';
 import { foldRouteDecisionWorkClasses, recordedWorkClass } from './market-work-class.js';
@@ -1687,6 +1687,39 @@ export async function readLedgerTail(path: string, maxBytes = ROUTER_OUTCOME_LED
   } finally {
     await handle.close();
   }
+}
+
+/**
+ * The synthesized `job_terminated` outcome rows a runs directory's
+ * termination journals carry, as one jobs-ledger JSONL text to prepend
+ * ahead of the jobs.jsonl tail — the same evidence
+ * fleet/jobs-ledger-dialect.ts terminationOutcomeLedgerRows folds for
+ * learn/propose and the learned-skills consumers, now shared by every
+ * learnFleetOutcomes caller. Reads the runs-ROOT dispatch-events.log
+ * (the job-verdict stream the watchdog's REAP kills land on — never
+ * queue/dispatch-events.log, the planner's separate stream) plus the
+ * stray-stop reaper's queue/job-stops.jsonl and queue/stuck-jobs.jsonl
+ * audit ledgers, each through the same bounded tail read. A missing or
+ * unreadable journal contributes nothing; null when no journal produced
+ * a row, so the caller's ledger text passes through unchanged. Recorded
+ * jobs.jsonl rows stay authoritative because the synthesized rows are
+ * meant to precede the tail.
+ */
+export async function readTerminationOutcomeRows(
+  runsDir: string,
+  jobsText: string | null,
+  nowMs: number,
+): Promise<string | null> {
+  const read = async (relative: string): Promise<string | null> => {
+    const tail = await readLedgerTail(join(runsDir, relative));
+    return tail.state === 'read' ? tail.text : null;
+  };
+  const [eventsText, stopsText, ghostsText] = await Promise.all([
+    read(DISPATCH_EVENTS_LEDGER),
+    read(JOB_STOPS_LEDGER),
+    read(STUCK_JOBS_LEDGER),
+  ]);
+  return terminationOutcomeLedgerRows(jobsText, eventsText, stopsText, ghostsText, nowMs);
 }
 
 type Row = Record<string, unknown>;
