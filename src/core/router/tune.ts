@@ -43,9 +43,17 @@ import {
 // reverted or still unresolved — the same failure/productivity/launch-
 // decision/provider-wall evidence router.weight-proposals' unknown cohort
 // carries, so a weight proposal's merge-rate evidence shows what the rest
-// of the cohort's work actually recorded. A fourth advisory block,
-// `merge_queue`, tallies the merge-events.jsonl queue evidence the outcome
-// fold already joined — blocked reasons, failed and required-failed check
+// of the cohort's work actually recorded. The launch-decision verdicts
+// (skipped/deferred/noop) carry their recorded reason tallies beside the
+// counts — the standing decline's skip_reason (or `code:<skip_code>` for a
+// gate-code-only decline, 'unlabeled' when the verdict row recorded no
+// bounded reason), the keep-queued defer_reason and the terminal no-op
+// noop_reason — the same keys the sibling's unknown_skip_reasons,
+// unknown_defer_reasons and unknown_noop_reasons tallies apply, so a
+// cohort whose non-held work was declined already-merged reads
+// differently than one declined task_empty_repeat_24h. A fourth advisory
+// block, `merge_queue`, tallies the merge-events.jsonl queue evidence the
+// outcome fold already joined — blocked reasons, failed and required-failed check
 // observations, the checks-passed boundary verdict, conflicts, retries and
 // recuts — the same post-publish friction tallies router.weight-proposals
 // carries, so a cohort's held-merge rate resting on queue-blocked or
@@ -216,8 +224,16 @@ export interface RouterTuneCohort {
    * honest zeros when the fold ran and no member carried the verdict.
    * Each tally is the recorded label's job count, largest first, capped
    * at eight entries; a label vocabulary no member recorded reports
-   * null, never an empty guess. Advisory only — none of it feeds the
-   * weight.
+   * null, never an empty guess. The launch-decision verdicts carry
+   * their recorded reasons beside the counts — `skip_reasons`,
+   * `defer_reasons` and `noop_reasons` tally the standing decline's
+   * `skip_reason` (or `code:<skip_code>` for a gate-code-only decline),
+   * the keep-queued `defer_reason` and the terminal no-op `noop_reason`
+   * under the same keys the sibling's unknown_skip_reasons,
+   * unknown_defer_reasons and unknown_noop_reasons tallies apply, with
+   * 'unlabeled' marking a verdict row that recorded no bounded reason
+   * so the tallies still reconcile with the verdict counts. Advisory
+   * only — none of it feeds the weight.
    */
   non_held: {
     /** Member outcomes with no held merge. */
@@ -248,6 +264,26 @@ export interface RouterTuneCohort {
     provider_wall_triggers: { trigger: string; jobs: number }[] | null;
     /** Recorded slot-throttle pool_kind tallies; null when none recorded. */
     pool_kinds: { kind: string; jobs: number }[] | null;
+    /**
+     * Recorded skip-gate decline reasons behind `skipped` — the standing
+     * decline's `skip_reason`, or `code:<skip_code>` when the verdict row
+     * recorded only an integer gate code, or 'unlabeled' when it carried
+     * no bounded reason. Null when no member recorded a decline.
+     */
+    skip_reasons: { reason: string; jobs: number }[] | null;
+    /**
+     * Recorded keep-queued deferral reasons behind `deferred` — the
+     * standing defer row's `defer_reason`, or 'unlabeled' when it
+     * carried no bounded reason. Null when no member recorded a
+     * deferral.
+     */
+    defer_reasons: { reason: string; jobs: number }[] | null;
+    /**
+     * Recorded terminal no-op reasons behind `noop` — the standing
+     * empty-family row's `noop_reason`, or 'unlabeled' when it carried
+     * no bounded reason. Null when no member recorded a no-op verdict.
+     */
+    noop_reasons: { reason: string; jobs: number }[] | null;
   };
   /**
    * Member outcomes carrying recorded merge-queue evidence — the
@@ -736,6 +772,9 @@ interface CohortAcc {
   nonHeldHandoffTriggers: Map<string, number>;
   nonHeldProviderWallTriggers: Map<string, number>;
   nonHeldPoolKinds: Map<string, number>;
+  nonHeldSkipReasons: Map<string, number>;
+  nonHeldDeferReasons: Map<string, number>;
+  nonHeldNoopReasons: Map<string, number>;
   mergeQueueKnown: number;
   mergeQueueBlocked: number;
   mergeQueueBlockedReasons: Map<string, number>;
@@ -812,7 +851,8 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     nonHeldFailureClasses: new Map(), nonHeldEmptyClasses: new Map(),
     nonHeldTaskOutcomes: new Map(), nonHeldPublishClasses: new Map(),
     nonHeldHandoffTriggers: new Map(), nonHeldProviderWallTriggers: new Map(),
-    nonHeldPoolKinds: new Map(),
+    nonHeldPoolKinds: new Map(), nonHeldSkipReasons: new Map(),
+    nonHeldDeferReasons: new Map(), nonHeldNoopReasons: new Map(),
     mergeQueueKnown: 0, mergeQueueBlocked: 0, mergeQueueBlockedReasons: new Map(),
     mergeQueueCheckFailures: 0, mergeQueueRequiredCheckFailures: 0,
     mergeQueueChecksPassed: 0, mergeQueueConflicts: 0, mergeQueueRetries: 0,
@@ -896,18 +936,35 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
   // (empty diff, nonzero exit, failure/empty classes), the batch member's
   // task_outcome word and the publish-station class say what the work
   // recorded; the launch-decision verdicts (skipped/deferred/noop) say the
-  // fleet chose not to run or hold it; the handoff advisory, confirmed
-  // autobackoff hold and slot-throttle receipt say the provider environment
-  // intervened. A reverted merge reaches publish but never holds, so it
+  // fleet chose not to run or hold it — and each carries its recorded
+  // reason beside the count: the standing decline's skip_reason (or
+  // `code:<skip_code>` for a gate-code-only decline, 'unlabeled' when the
+  // verdict row recorded no bounded reason), the keep-queued defer_reason
+  // and the terminal no-op noop_reason, the same keys the sibling's
+  // unknown_skip_reasons/unknown_defer_reasons/unknown_noop_reasons
+  // tallies apply so the tallies reconcile with the verdict counts; the
+  // handoff advisory, confirmed autobackoff hold and slot-throttle
+  // receipt say the provider environment intervened. A reverted merge
+  // reaches publish but never holds, so it
   // lands here with whatever stage verdicts its run recorded. Advisory
   // only — none of it feeds the weight.
   if (!(o.merged === true && o.reverted !== true)) {
     c.nonHeld++;
     if (o.empty === true) c.nonHeldEmpty++;
     if (o.exit_code !== null && o.exit_code !== 0) c.nonHeldNonzeroExit++;
-    if (o.skipped === true) c.nonHeldSkipped++;
-    if (o.deferred === true) c.nonHeldDeferred++;
-    if (o.noop === true) c.nonHeldNoop++;
+    if (o.skipped === true) {
+      c.nonHeldSkipped++;
+      incrementTally(c.nonHeldSkipReasons,
+        o.skip_reason ?? (o.skip_code !== null ? `code:${o.skip_code}` : 'unlabeled'));
+    }
+    if (o.deferred === true) {
+      c.nonHeldDeferred++;
+      incrementTally(c.nonHeldDeferReasons, o.defer_reason ?? 'unlabeled');
+    }
+    if (o.noop === true) {
+      c.nonHeldNoop++;
+      incrementTally(c.nonHeldNoopReasons, o.noop_reason ?? 'unlabeled');
+    }
     if (o.provider_wall_pattern !== null) c.nonHeldProviderWalls++;
     if (o.failure_class !== null) incrementTally(c.nonHeldFailureClasses, o.failure_class);
     if (o.empty_class !== null) incrementTally(c.nonHeldEmptyClasses, o.empty_class);
@@ -1166,6 +1223,9 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
         handoff_triggers: topJobs(c.nonHeldHandoffTriggers, 'trigger'),
         provider_wall_triggers: topJobs(c.nonHeldProviderWallTriggers, 'trigger'),
         pool_kinds: topJobs(c.nonHeldPoolKinds, 'kind'),
+        skip_reasons: topJobs(c.nonHeldSkipReasons, 'reason'),
+        defer_reasons: topJobs(c.nonHeldDeferReasons, 'reason'),
+        noop_reasons: topJobs(c.nonHeldNoopReasons, 'reason'),
       },
       merge_queue_known: c.mergeQueueKnown,
       merge_queue: c.mergeQueueKnown === 0 ? null : {
