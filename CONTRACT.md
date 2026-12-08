@@ -2345,6 +2345,13 @@ line}`; `state` is `starving` (runway under 80% of hours to reset), `wasting`
 (projected use at reset under 90%), `on_pace`, or `unknown` (any input missing
 or reset passed). `PaceSnapshot.shares` (`src/core/usage/pace.ts`) carries it as
 `fleet.pools.v1` in `GET /api/verse/usage-resources` and `phm fleet pools --json`.
+`readPoolGate(io)` (`src/core/usage/pool-gate.ts`) mirrors
+`contrib/mac/pool_balance.py` `blocked_lanes` for `phm pool gate --json`
+(`pool.gate.v1`): the pools-balance.v1 file state (missing, oversized,
+unreadable, bad-schema, stale or ok), the effective freshness clamps, the
+per-lane block verdicts the router applies this tick (promo lanes fail
+closed, other pools fail open until `reset_at`), and the promo lanes left
+eligible. Read-only; a missing or untrusted file blocks promo lanes only.
 
 `decidePairing(lanes, nowMs, { bottleneck? })` in `src/core/routing/pairing.ts`
 is pure and returns `route.pairing.v1` with `advisory: true`, nullable lead and

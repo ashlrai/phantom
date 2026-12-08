@@ -1,8 +1,10 @@
 import { readAdmission, type AdmissionReport, type ReadAdmissionOptions } from '../core/queue/admission.js';
 import type { PoolRunway, RunwaySnapshot } from '../core/usage/runway.js';
+import type { PoolGateIo, PoolGateReport } from '../core/usage/pool-gate.js';
 
 const HELP = `Usage: phm pool runway [--json]
        phm pool admission [--json]
+       phm pool gate [--json] [--runs-dir <abs>]
        phm pool why <pool> [--json]
 
 runway: will each pool last until it resets, at the burn rate measured now?
@@ -27,7 +29,18 @@ admission: what dispatchd would decide about new claims right now, read-only.
   The adaptive cap (queue/concurrency.json) rises on headroom and backs off on pressure;
   hosts without it fall back to ncpu.
   At most one npm ci / pnpm install / bun install runs fleet-wide (queue/install.lock).
-  The runs directory is ASHLR_RUNS_DIR or ~/.ashlr-runs. queue/LOADGATE_OFF no longer disables the gate.`;
+  The runs directory is ASHLR_RUNS_DIR or ~/.ashlr-runs. queue/LOADGATE_OFF no longer disables the gate.
+
+gate: which lanes the shared-pool router refuses this tick under
+  state/pools-balance.json (pools-balance.v1, written by 'phm usage pools'),
+  mirroring contrib/mac/pool_balance.py blocked_lanes. Promo lanes fail closed
+  when the file or their row is missing, stale, unreadable or unconfirmed; a
+  fresh exhausted subscription lane waits for its reset_at. JSON is
+  pool.gate.v1 {schema,asOf,path,file,generatedAt,documentFresh,
+  maxAgeSeconds,clockSkewSeconds,rows,blocked:[{lane,reason,hard}],
+  eligiblePromoLanes}. Read-only; the file path is ASHLR_POOLS_BALANCE, else
+  <runs>/state/pools-balance.json under ASHLR_RUNS_DIR, --runs-dir or
+  ~/.ashlr-runs.`;
 
 function render(r: AdmissionReport): string {
   const holder = r.installLock.holder;
@@ -51,13 +64,14 @@ export function runwayLine(row: PoolRunway): string {
     + ` · empty in ${empty} · reset in ${shown(row.hoursToReset, 'h')} · ${row.advice}`;
 }
 
-export interface PoolDeps extends ReadAdmissionOptions { readRunway?: () => Promise<RunwaySnapshot>; readPace?: () => Promise<import('../core/fleet/pace-verdict.js').FleetPaceV1> }
+export interface PoolDeps extends ReadAdmissionOptions { readRunway?: () => Promise<RunwaySnapshot>; readPace?: () => Promise<import('../core/fleet/pace-verdict.js').FleetPaceV1>; readGate?: (io: PoolGateIo) => Promise<PoolGateReport> }
 
 export async function cmdPool(args: string[], deps: PoolDeps = {}): Promise<number> {
   // Honor --help/-h before dispatching a verb, so `phm pool why --help` prints
   // usage and exits 0 the same way `phm pool admission --help` already does.
   if (args.includes('--help') || args.includes('-h') || args[0] === 'help') { console.log(HELP); return 0; }
   if (args[0] === 'why') return (await import('./pool-why.js')).cmdPoolWhy(args.slice(1), deps.readPace);
+  if (args[0] === 'gate') return (await import('./pool-gate.js')).cmdPoolGate(args.slice(1), deps);
   const rest = args.slice(1);
   if (!['admission', 'runway'].includes(args[0] ?? '') || rest.some(a => a !== '--json' && a !== '--help' && a !== '-h') || new Set(rest).size !== rest.length) {
     console.error(HELP); return 2;
