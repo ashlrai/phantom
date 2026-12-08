@@ -81,7 +81,18 @@ import {
 // whenever a read was supplied, even when the outcome fold found no
 // usable jobs ledger — and outside PRs carry no lane or work_class, so
 // the tallies are advisory context beside the proposals, never folded
-// into a cohort or its weight.
+// into a cohort or its weight. Each cohort also tallies the recorded
+// composition evidence the outcome fold already joined — the same
+// per-group figures router.weight-proposals reports, folded here over
+// every member outcome (resolved or not, the cohort's attempts):
+// `repos`/`models`/`tiers`/`sublanes` tally the bounded repo label,
+// executor model, queue tier and broker-share sublane words;
+// `batch_members_known`/`batch_size_*`/`areas` carry the batch-session
+// receipts and the claim's recorded source-area labels; and
+// `experiment_arms` tallies the recorded (ab, arm) experiment cells —
+// so a cohort's merge rate pooling one executor, one repo, batched
+// work or an experiment's mixed arms reads the recorded mix beside
+// it. Advisory context only — none of it feeds the weight.
 
 export const ROUTER_TUNE_REPORT_SCHEMA = 'router.tune.report.v1';
 export const ROUTER_WEIGHTS_SCHEMA = 'router.weights.v1';
@@ -386,6 +397,96 @@ export interface RouterTuneCohort {
    */
   pool_vitals_known: number;
   pool_vitals: RouterTuneHostVitals | null;
+  /**
+   * Member outcomes carrying a recorded `repo` — the bounded repo
+   * label the outcome fold joined (a bare fleet name or `owner/repo`
+   * pair, newest recognized value wins). `repos` tallies the recorded
+   * labels over the same members, largest first, capped at eight —
+   * the repo mix behind the cohort's merge figure shows here as
+   * advisory context, the same per-group tally router.weight-proposals
+   * carries. Null when no member recorded a repo — never zero-filled.
+   * Advisory only — never the weight.
+   */
+  repos_known: number;
+  repos: { repo: string; jobs: number }[] | null;
+  /**
+   * Member outcomes carrying a recorded executor `model` — the launch
+   * label the job's rows stamped, joined newest-explicit-wins like
+   * lane. Values over 128 chars are skipped, never truncated into a
+   * misleading cell — the same bound router.weight-proposals applies,
+   * since the fold joins model/tier as free trimmed strings. `models`
+   * tallies the recorded labels, largest first: the cohort's merge
+   * rate pools every model the lane ran, so a rate carried by one
+   * executor reads differently than one spread across the roster.
+   * Null when no member recorded a model — never zero-filled.
+   * Advisory only — never the weight.
+   */
+  models_known: number;
+  models: { model: string; jobs: number }[] | null;
+  /**
+   * Member outcomes carrying a recorded queue `tier` — the scope
+   * budget the job launched under, joined newest-explicit-wins like
+   * model under the same 128-char bound. `tiers` tallies the recorded
+   * labels, largest first: a cohort mixing frontier-scope runs with
+   * fast-tier work reads differently than a single-tier one. Null
+   * when no member recorded a tier — never zero-filled. Advisory
+   * only — never the weight.
+   */
+  tiers_known: number;
+  tiers: { tier: string; jobs: number }[] | null;
+  /**
+   * Member outcomes carrying a recorded `sublane` — dispatchd's
+   * broker-share marker (the SUBLANE claude:fable word stamped on
+   * claude-lane jobs). `sublanes` tallies the recorded labels,
+   * largest first: a fable row's `model` field carries the lane's
+   * configured launch label rather than the model that ran, so the
+   * sublane word is the only recorded marker of which pool share
+   * produced the merge. Null when no member recorded a sublane —
+   * never zero-filled. Advisory only — never the weight.
+   */
+  sublanes_known: number;
+  sublanes: { sublane: string; jobs: number }[] | null;
+  /**
+   * Member outcomes carrying a recorded batch-session receipt —
+   * `batch` is the shared RQ-BATCH-* session id the member's
+   * batch_claim/task_outcome rows or finish bundle link recorded (a
+   * later solo claim or unbundled finish clears it). Batch members
+   * share one session and end through the task_outcome word rather
+   * than a per-member finish row, so a cohort's merge rate built
+   * partly on batched work reads differently than one built on solo
+   * dispatches. `batch_members_known` counts members with a standing
+   * batch receipt; `batch_size_known`/`batch_size_mean` keep the
+   * session's recorded member count as coverage and mean over the
+   * subset whose session rows survived the retained tail — null mean
+   * when none recorded, never a guessed size. `areas_known`/`areas`
+   * tally the batch claim's recorded source-area labels — the code
+   * surface the cohort's batched merges touched — over the same
+   * members, largest first; solo claims record no area, so the count
+   * never exceeds the batched share. All stay zero/null when no
+   * member recorded batch evidence — never zero-filled. Advisory
+   * only — never the weight.
+   */
+  batch_members_known: number;
+  batch_size_known: number;
+  batch_size_mean: number | null;
+  areas_known: number;
+  areas: { area: string; jobs: number }[] | null;
+  /**
+   * Member outcomes carrying a recorded experiment label — `ab`/`arm`,
+   * the router-queue line's A/B experiment tag and arm name
+   * dispatchd's metric() stamps on every jobs.jsonl row, joined
+   * newest-recognized-wins in the bounded job-tag shape. An
+   * experiment's arms are the comparison the fleet actually runs, so
+   * a cohort pooling control and treatment reads differently than a
+   * single-arm one: `experiment_arms` tallies the recorded (ab, arm)
+   * cells, jobs descending then ab/arm ascending, capped at eight —
+   * the same honest key foldExperimentArms and
+   * router.weight-proposals use, a missing half staying null. Null
+   * when no member recorded a label — never zero-filled. Advisory
+   * only — never the weight.
+   */
+  experiment_arms_known: number;
+  experiment_arms: { ab: string | null; arm: string | null; jobs: number }[] | null;
   weight: number | null;
   status: RouterTuneStatus;
 }
@@ -529,6 +630,32 @@ const str = (v: unknown): string | null =>
 const NON_HELD_TALLY_LIMIT = 8;
 
 /**
+ * Longest recorded executor label (model/tier) kept per cohort — the
+ * same 128-char bound router.weight-proposals applies. The outcome
+ * fold joins model/tier as free trimmed strings, so a longer recorded
+ * value is skipped here, never truncated into a misleading cell.
+ */
+const MAX_EXECUTOR_LABEL_CHARS = 128;
+
+/** One recorded experiment-label cell: the (ab, arm) pair with its job count; a missing half stays null. */
+interface ExperimentArmCell { ab: string | null; arm: string | null; jobs: number }
+
+/**
+ * Deterministic (ab, arm) cell order — jobs descending, then ab, then
+ * arm, the same ordering foldExperimentArms and router.weight-proposals
+ * apply (a missing half sorts as the empty string). The result is
+ * capped at NON_HELD_TALLY_LIMIT with the largest cells kept; null
+ * when no member recorded an experiment label.
+ */
+const rankArmCells = (cells: ReadonlyMap<string, ExperimentArmCell>): ExperimentArmCell[] | null =>
+  cells.size === 0
+    ? null
+    : [...cells.values()]
+        .sort((a, b) => b.jobs - a.jobs || (a.ab ?? '').localeCompare(b.ab ?? '') || (a.arm ?? '').localeCompare(b.arm ?? ''))
+        .slice(0, NON_HELD_TALLY_LIMIT)
+        .map(({ ab, arm, jobs }) => ({ ab, arm, jobs }));
+
+/**
  * Rank a recorded-label tally into `{<field>: label, jobs}` entries,
  * largest first; null when no member recorded the label so an absent
  * vocabulary reports unknown, never an empty list.
@@ -648,6 +775,21 @@ interface CohortAcc {
   poolSwapKnown: number;
   poolSwapSum: number;
   poolPressured: number;
+  reposKnown: number;
+  repoLabels: Map<string, number>;
+  modelsKnown: number;
+  modelLabels: Map<string, number>;
+  tiersKnown: number;
+  tierLabels: Map<string, number>;
+  sublanesKnown: number;
+  sublaneLabels: Map<string, number>;
+  batchMembers: number;
+  batchSizeKnown: number;
+  batchSizeSum: number;
+  areasKnown: number;
+  areaLabels: Map<string, number>;
+  experimentArmsKnown: number;
+  experimentArmCells: Map<string, ExperimentArmCell>;
 }
 
 const cohortKey = (workClass: string | null, lane: string): string =>
@@ -686,6 +828,13 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     launchSwapKnown: 0, launchSwapSum: 0, launchPressured: 0,
     poolVitalsKnown: 0, poolMemFreeKnown: 0, poolMemFreeSum: 0,
     poolSwapKnown: 0, poolSwapSum: 0, poolPressured: 0,
+    reposKnown: 0, repoLabels: new Map(),
+    modelsKnown: 0, modelLabels: new Map(),
+    tiersKnown: 0, tierLabels: new Map(),
+    sublanesKnown: 0, sublaneLabels: new Map(),
+    batchMembers: 0, batchSizeKnown: 0, batchSizeSum: 0,
+    areasKnown: 0, areaLabels: new Map(),
+    experimentArmsKnown: 0, experimentArmCells: new Map(),
   };
   c.attempts++;
   // Decision-fidelity coverage counts ride the same member set: the
@@ -852,6 +1001,36 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
   if (o.pool_swap_gb !== null) { c.poolSwapKnown++; c.poolSwapSum += o.pool_swap_gb; }
   if ((o.pool_mem_free_pct !== null && o.pool_mem_free_pct < MEMORY_GUARD.lowFreePct)
       || (o.pool_swap_gb !== null && o.pool_swap_gb > MEMORY_GUARD.swapBackstopGb)) c.poolPressured++;
+  // Composition evidence: the recorded identity and executor mix behind
+  // the cohort's outcomes — the same per-group tallies
+  // router.weight-proposals carries, folded here over every member
+  // outcome (resolved or not, the cohort's attempts). `repo`, `model`,
+  // `tier`, `sublane`, `ab`/`arm`, `batch`, `batch_size` and `area` are
+  // launch, claim and session receipts the outcome fold already joined
+  // in bounded shapes; model/tier alone arrive as free strings, so
+  // overlong recorded values are skipped here under the sibling's
+  // 128-char bound, never truncated into a misleading cell. The
+  // (ab, arm) pair keys its cell with the missing half null — the
+  // same honest key foldExperimentArms uses. Advisory only — none of
+  // it feeds the weight.
+  if (o.repo !== null) { c.reposKnown++; incrementTally(c.repoLabels, o.repo); }
+  if (o.model !== null && o.model.length <= MAX_EXECUTOR_LABEL_CHARS) {
+    c.modelsKnown++; incrementTally(c.modelLabels, o.model);
+  }
+  if (o.tier !== null && o.tier.length <= MAX_EXECUTOR_LABEL_CHARS) {
+    c.tiersKnown++; incrementTally(c.tierLabels, o.tier);
+  }
+  if (o.sublane !== null) { c.sublanesKnown++; incrementTally(c.sublaneLabels, o.sublane); }
+  if (o.batch !== null) c.batchMembers++;
+  if (o.batch_size !== null) { c.batchSizeKnown++; c.batchSizeSum += o.batch_size; }
+  if (o.area !== null) { c.areasKnown++; incrementTally(c.areaLabels, o.area); }
+  if (o.ab !== null || o.arm !== null) {
+    c.experimentArmsKnown++;
+    const cellKey = JSON.stringify([o.ab, o.arm]);
+    const cell = c.experimentArmCells.get(cellKey) ?? { ab: o.ab, arm: o.arm, jobs: 0 };
+    cell.jobs++;
+    c.experimentArmCells.set(cellKey, cell);
+  }
   acc.set(key, c);
 }
 
@@ -1038,6 +1217,21 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
         swap_gb_mean: c.poolSwapKnown === 0 ? null : r6(c.poolSwapSum / c.poolSwapKnown),
         pressured: c.poolPressured,
       },
+      repos_known: c.reposKnown,
+      repos: c.reposKnown === 0 ? null : topJobs(c.repoLabels, 'repo'),
+      models_known: c.modelsKnown,
+      models: c.modelsKnown === 0 ? null : topJobs(c.modelLabels, 'model'),
+      tiers_known: c.tiersKnown,
+      tiers: c.tiersKnown === 0 ? null : topJobs(c.tierLabels, 'tier'),
+      sublanes_known: c.sublanesKnown,
+      sublanes: c.sublanesKnown === 0 ? null : topJobs(c.sublaneLabels, 'sublane'),
+      batch_members_known: c.batchMembers,
+      batch_size_known: c.batchSizeKnown,
+      batch_size_mean: c.batchSizeKnown === 0 ? null : r6(c.batchSizeSum / c.batchSizeKnown),
+      areas_known: c.areasKnown,
+      areas: c.areasKnown === 0 ? null : topJobs(c.areaLabels, 'area'),
+      experiment_arms_known: c.experimentArmsKnown,
+      experiment_arms: rankArmCells(c.experimentArmCells),
       weight,
       status,
     };
