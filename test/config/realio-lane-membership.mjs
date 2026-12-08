@@ -906,4 +906,5 @@ export const REAL_IO_TEST_FILES = [
   'test/worktree-doctor.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
   'test/worktree-reap-real-git.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
   'test/worktrees-unpushed-real-git.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
+  'test/ci-risk-tier-git.test.ts', // spins up a real temp git repo (init/commit/mv) to prove phm ci risk-tier classifies committed diff ranges and keeps both rename endpoints
 ];

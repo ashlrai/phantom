@@ -1,6 +1,11 @@
 # Frictionless merge path
 
-Status: proposed pipeline; only the pure path classifier is implemented. No
+Status: proposed pipeline; the pure path classifier and its agent-facing
+advisory command are implemented. `phm ci risk-tier` classifies an explicit
+path list, a paths file, or a `git diff` range (`--base`/`--head`/`--cwd`,
+NUL-safe `--name-status` parsing that keeps both rename endpoints) and prints
+the `ci-risk-tier.v1` decision — a workload recommendation any agent can read
+before pushing, still never merge authority or proof of verification. No
 workflow, required check, publisher, release permission or host pin changes in
 this change. Baseline: `e14dc05359895de0bad9bff3cf8c285c4545d635`, reviewed
 2026-11-14 in the `RQ-CMP-FRICTIONLESS-1` worktree.
