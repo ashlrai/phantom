@@ -1102,6 +1102,7 @@ leaf `router/market-work-class.ts`, which report builders outside the
 outcomes closure may import directly; outcomes.ts re-exports it),
 `foldRouteDecisions(text)`,
 `foldMarketHandoffAdvisories(text)`,
+`foldQueueReroutes(text)`,
 `foldEmptyTags(text, throughMs?)`, `foldMergeEvents(text)`,
 `foldMergeEventsCiFirstPass(text, {truncated?, throughMs?})`, `foldRewardSignals(text)`,
 `foldLaunchCosts(text)`,
@@ -1198,7 +1199,23 @@ its `ts` is strictly newer than the standing jobs-ledger advisory's
 parseable timestamp; a market advisory fills the triple when no jobs
 advisory exists, an unorderable jobs advisory leaves the jobs verdict
 standing, and advisory rows naming jobs outside the jobs window join
-nothing. The market read degrades
+nothing. The same market tail's `queue_reroute` rows — the Leader's
+`routeExpiringCapacity` re-hints of READY rows toward under-target
+included lanes ahead of an expiring quota deadline — join through
+`foldQueueReroutes` under the same health and cutoff: each job's newest
+receipt (by finite epoch `ts`, a same-timestamp later append replacing
+the earlier one since these are move receipts, not re-evaluated
+verdicts) supplies `queue_reroute_from` (the receipt's `preferred_lane`
+hint the row carried, `null` for open work), `queue_reroute_to` (its
+`target_lane`, required — a receipt without a bounded target is
+skipped, never a routing move), `queue_reroute_reasons` (its
+`reason_codes` under the same dedup/bound/cap rules as
+`market_reasons`) and `queue_reroute_deadline_at` (its `deadline_at`
+ISO timestamp, bounded and date-parseable). The receipt is queue-side
+intent recorded before dispatch — independent of the route_decision
+verdict, so it stamps whether or not a decision joined — and a job
+absent from the map keeps every field null: unknown, not "no
+re-route ever". The market read degrades
 independently too:
 `RouterOutcomeRead.market_state` reports its health and
 `market_truncated` marks a cut tail; anything but `read` leaves

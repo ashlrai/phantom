@@ -1042,6 +1042,55 @@ export interface RouterOutcome {
    */
   market_view: MarketViewEvidence | null;
   /**
+   * The fleet's recorded queue re-route for the job — the newest
+   * `work-market.v1` `queue_reroute` row's `preferred_lane`, the
+   * ready.tsv lane hint the Leader's `routeExpiringCapacity` pass
+   * moved the job off (the resource-queue-route.ts producer: on each
+   * live tick it rewrites under-target lanes' free slots toward
+   * lanes whose included quota or reset bank expires soonest and
+   * appends one receipt per moved row). This is queue-side intent,
+   * recorded before dispatch — not the launch record: the claim
+   * rows' `lane` is where the job actually ran, and the market's
+   * own `route_decision` still evaluates the rewritten hint, so a
+   * later market pick, hysteresis release or lane change can
+   * legitimately diverge from the re-route's target. Joins only in
+   * the bounded lane-id shape; `null` inside a recorded receipt
+   * means the moved row carried no hint — open work. `null` when no
+   * receipt named the job or the market ledger was not read —
+   * unknown, never a guessed lane.
+   */
+  queue_reroute_from: string | null;
+  /**
+   * The queue re-route receipt's recorded `target_lane` — the
+   * under-target lane the re-route pointed the job at, in the same
+   * bounded lane-id shape and newest-receipt rule as
+   * `queue_reroute_from`. The producer only writes a receipt when a
+   * valid target existed, so a joined receipt always records this
+   * half; `null` when no receipt named the job.
+   */
+  queue_reroute_to: string | null;
+  /**
+   * The queue re-route receipt's recorded `reason_codes` — why the
+   * re-route resolved as it did: `resource_plan_under_target` behind
+   * every move plus `expiring_included_quota` or
+   * `expiring_reset_bank` naming the allowance deadline driving it.
+   * Entries join only in the bounded lowercase reason-code shape,
+   * deduplicated in recorded order and capped — a recorded empty
+   * list stays `[]` while a missing or all-unrecognizable list
+   * reads as unrecorded (`null`), the same distinction
+   * `market_reasons` keeps. `null` when no receipt named the job.
+   */
+  queue_reroute_reasons: string[] | null;
+  /**
+   * The queue re-route receipt's recorded `deadline_at` — the
+   * ISO timestamp of the expiring allowance that drove the move,
+   * verbatim in the producer's bounded timestamp shape (a string
+   * no longer than 64 chars). The receipt always writes it; a
+   * missing or over-long value reads as unrecorded (`null`), never
+   * guessed. `null` when no receipt named the job.
+   */
+  queue_reroute_deadline_at: string | null;
+  /**
    * The fleet's recorded session-handoff advisory verdict for the job —
    * dispatchd's `session_handoff_advisory` rows (`session-failover.v1`,
    * the contrib/mac/session_handoff.py producer mirrored here). The
@@ -2761,6 +2810,8 @@ function foldRouterOutcomesWithCiCoverage(
       noop: null, noop_reason: null, noop_repeat_of: null,
       market_lane: null, market_preferred: null, market_override: null, market_reasons: null,
       market_rejected: null, market_view: null,
+      queue_reroute_from: null, queue_reroute_to: null, queue_reroute_reasons: null,
+      queue_reroute_deadline_at: null,
       handoff_trigger: null, handoff_lane: null, handoff_target: null,
       provider_wall_trigger: null, provider_wall_pattern: null, provider_wall_lane: null,
       pool_kind: null, pool_mem_free_pct: null, pool_swap_gb: null,
@@ -3841,6 +3892,87 @@ function latestJobsHandoffAdvisoryMs(text: string, throughMs: number): Map<strin
     latest.set(job, at);
   }
   return latest;
+}
+
+/**
+ * One job's newest recorded queue re-route — the Leader's
+ * `routeExpiringCapacity` receipt (src/core/fleet/resource-queue-route.ts)
+ * `market_metric()` appends to work-market.jsonl beside the route
+ * decisions: on each live tick the pass rewrites under-target lanes'
+ * free ready.tsv slots toward the lane whose included quota or reset
+ * bank expires soonest and journals one `queue_reroute` row per moved
+ * row. `from` is the receipt's `preferred_lane` — the hint the row
+ * carried before the rewrite (null inside a recorded receipt means
+ * open work); `to` its `target_lane`; `reasons` its `reason_codes`;
+ * `deadline_at` its `deadline_at` ISO timestamp. Every field joins
+ * only in its bounded shape — a row whose `target_lane` is missing
+ * or malformed, whose `preferred_lane` is neither null nor a bounded
+ * lane id, or whose `ts`/`job` fails the shared receipt checks is
+ * skipped, never guessed: a re-route receipt without a recorded
+ * target is not a routing move.
+ */
+export interface QueueRerouteReceipt {
+  from: string | null;
+  to: string;
+  reasons: string[] | null;
+  deadline_at: string | null;
+}
+
+/**
+ * The recorded `deadline_at` shape — the producer's ISO timestamp,
+ * bounded like the other recorded strings: a string that parses as
+ * a date and stays under the field cap. Anything else reads as
+ * unrecorded.
+ */
+const REROUTE_DEADLINE_MAX = 64;
+const rerouteDeadline = (v: unknown): string | null =>
+  typeof v === 'string' && v.length <= REROUTE_DEADLINE_MAX && !Number.isNaN(Date.parse(v)) ? v : null;
+
+/**
+ * Folds work-market.jsonl `queue_reroute` rows into each job's
+ * newest recorded re-route receipt. The Leader's board hook runs the
+ * pass on every live tick and a job can be re-hinted more than once
+ * while it waits, so rows collapse to the newest timestamp per job —
+ * the same latest-receipt rule foldRouteDecisions applies, except a
+ * same-timestamp later append replaces the earlier one: these are
+ * move receipts, not re-evaluated verdicts, so append order is the
+ * honest ordering. Rows with a missing or non-finite `ts`, a wrong
+ * schema/event, a malformed job id, a missing or malformed
+ * `target_lane`, or a `preferred_lane` that is neither null nor a
+ * bounded lane id are skipped, never guessed; a job absent from the
+ * map keeps whatever earlier evidence named it — no receipt is
+ * unknown, not "no re-route ever".
+ */
+export function foldQueueReroutes(text: string, throughEpochSeconds = Infinity): Map<string, QueueRerouteReceipt> {
+  const latest = new Map<string, { ts: number; receipt: QueueRerouteReceipt }>();
+  for (const line of text.split('\n')) {
+    // Cheap prefilter: re-route receipts are a minority of rows.
+    if (!line.includes('"queue_reroute"')) continue;
+    const row = parseJsonObjectLine(line);
+    if (row === null) continue;
+    if (row['schema'] !== 'work-market.v1' || row['event'] !== 'queue_reroute') continue;
+    const job = row['job'];
+    if (typeof job !== 'string' || job.length === 0 || job.length > 200) continue;
+    const ts = row['ts'];
+    if (typeof ts !== 'number' || !Number.isFinite(ts) || ts > throughEpochSeconds) continue;
+    const to = row['target_lane'];
+    if (typeof to !== 'string' || !LANE_BLOCKED_HINT.test(to)) continue;
+    const preferred = row['preferred_lane'];
+    if (preferred !== null && preferred !== undefined
+      && !(typeof preferred === 'string' && LANE_BLOCKED_HINT.test(preferred))) continue;
+    const prev = latest.get(job);
+    if (prev !== undefined && prev.ts > ts) continue;
+    latest.set(job, {
+      ts,
+      receipt: {
+        from: typeof preferred === 'string' ? preferred : null,
+        to,
+        reasons: boundedReasonList(row['reason_codes']),
+        deadline_at: rerouteDeadline(row['deadline_at']),
+      },
+    });
+  }
+  return new Map([...latest].map(([job, entry]) => [job, entry.receipt]));
 }
 
 /**
@@ -5579,6 +5711,7 @@ export async function readRouterOutcomes(opts: {
   if (marketRead.state === 'read') {
     const decisions = foldRouteDecisions(marketRead.text, marketThrough);
     const advisories = foldMarketHandoffAdvisories(marketRead.text, marketThrough);
+    const reroutes = foldQueueReroutes(marketRead.text, marketThrough);
     const jobsAdvisoryAt = latestJobsHandoffAdvisoryMs(read.text, reportStartedAt);
     for (const o of folded.outcomes) {
       const decision = decisions.get(o.job_id);
@@ -5597,6 +5730,17 @@ export async function readRouterOutcomes(opts: {
           const view = decision.views[o.lane];
           if (view !== undefined) o.market_view = { lane: o.lane, ...view };
         }
+      }
+      // The queue_reroute receipt is the same market ledger's
+      // queue-side move record — the Leader's expiring-quota re-hint,
+      // independent of the route_decision verdict, so it stamps
+      // whether or not a decision joined.
+      const reroute = reroutes.get(o.job_id);
+      if (reroute !== undefined) {
+        o.queue_reroute_from = reroute.from;
+        o.queue_reroute_to = reroute.to;
+        o.queue_reroute_reasons = reroute.reasons;
+        o.queue_reroute_deadline_at = reroute.deadline_at;
       }
       // The market-side session-handoff advisory is the same recorded
       // verdict stream's quota-exhausted copy: it supersedes the
