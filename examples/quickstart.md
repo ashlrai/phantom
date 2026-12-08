@@ -4,7 +4,7 @@
 Source tree targets `3.30.134` (latest dated changelog entry: `3.30.134`, 2026-12-08). Run the latest promoted release, or pin a published version from `npm view @ashlr/phantom version`:
 
 ```sh
-npx --package=@ashlr/phantom phm --version
+npx --package=@ashlr/phantom@latest phm --version
 ```
 <!-- fresh:end -->
 

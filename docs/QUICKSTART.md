@@ -116,7 +116,7 @@ installation, desktop installation and fleet activation are separate steps.
 Source tree targets `3.30.134` (latest dated changelog entry: `3.30.134`, 2026-12-08; verify promoted package availability before pinning an exact version):
 
 ```sh
-npm install -g @ashlr/phantom
+npm install -g @ashlr/phantom@latest
 phm --version
 ```
 <!-- fresh:end -->

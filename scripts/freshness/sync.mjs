@@ -21,11 +21,11 @@ export function renderBlock(name, facts) {
     case 'version-badge':
       return `[![Source version ${version}](https://img.shields.io/badge/source-${version}-blue)](https://github.com/ashlrai/phantom)`;
     case 'install-snippet':
-      return `Source tree targets \`${version}\` (latest dated changelog entry: \`${released}\`, ${date}; verify promoted package availability before pinning an exact version):\n\n\`\`\`sh\nnpm install -g @ashlr/phantom\nphm --version\n\`\`\``;
+      return `Source tree targets \`${version}\` (latest dated changelog entry: \`${released}\`, ${date}; verify promoted package availability before pinning an exact version):\n\n\`\`\`sh\nnpm install -g @ashlr/phantom@latest\nphm --version\n\`\`\``;
     case 'version-table':
       return `| Version source | Version |\n| --- | --- |\n| Source package | ${version} |\n| Latest dated changelog release (${date}) | ${released} |`;
     case 'example-version-pin':
-      return `Source tree targets \`${version}\` (latest dated changelog entry: \`${released}\`, ${date}). Run the latest promoted release, or pin a published version from \`npm view @ashlr/phantom version\`:\n\n\`\`\`sh\nnpx --package=@ashlr/phantom phm --version\n\`\`\``;
+      return `Source tree targets \`${version}\` (latest dated changelog entry: \`${released}\`, ${date}). Run the latest promoted release, or pin a published version from \`npm view @ashlr/phantom version\`:\n\n\`\`\`sh\nnpx --package=@ashlr/phantom@latest phm --version\n\`\`\``;
     default: throw new Error(`Unknown freshness block: ${name}`);
   }
 }
