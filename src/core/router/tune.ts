@@ -148,6 +148,24 @@ import {
 // so a cohort's merge rate pooling one executor, one repo, batched
 // work or an experiment's mixed arms reads the recorded mix beside
 // it. Advisory context only — none of it feeds the weight. Each
+// cohort also tallies the recorded execution provenance the outcome
+// fold already joined — the same per-group figures
+// router.weight-proposals carries: `node_outcomes_known`/
+// `node_verdicts` and `session_pool_outcomes_known`/
+// `session_pool_verdicts` tally the node runner's
+// `phm-node-runner.v1` and the session pool's
+// `fleet.session-pool.v1` finish verdicts over every member outcome
+// (node-pack and pooled work produces artifacts or queue result
+// references rather than pull requests, so a recorded verdict means
+// the job reached its merge verdict through another path after that
+// attempt — the tallies show how much of the cohort's held-merge
+// evidence survived off-pool execution), and
+// `recovery_children_known`/`recovery_reasons`/
+// `spawned_recovery_known` tally the claude_recovery respawn links —
+// the spawned children's recorded causes and the parents that
+// provably earned a respawn — so a cohort whose merge rate rests
+// partly on respawned retries reads the recorded provenance beside
+// it. Advisory only — none of it feeds the weight. Each
 // cohort also carries `market_view_known` and a `market_view` block
 // over the market's recorded lane view the outcome fold already
 // joined — the newest route_decision row's `ranking_inputs` entry for
@@ -952,6 +970,69 @@ export interface RouterTuneCohort {
   repos_known: number;
   repos: { repo: string; jobs: number }[] | null;
   /**
+   * Member outcomes carrying the node runner's recorded execution
+   * verdict — the `phm-node-runner.v1` finish rows the outcome fold
+   * joined as `node_outcome`: the offloaded node-pack job's terminal
+   * verdict (`succeeded`/`fenced`/`failed`). Node-pack jobs produce
+   * result artifacts, not pull requests, so a recorded verdict here
+   * means the job reached its merge verdict through another path
+   * after a node attempt — the tally shows how much of the cohort's
+   * held-merge evidence survived node-pool execution.
+   * `node_verdicts` tallies the recorded verdict words over the same
+   * members, largest first — the same per-group figures
+   * router.weight-proposals carries as `node_outcomes_known`/
+   * `node_verdicts`, folded here per (work_class, lane) cohort over
+   * every member outcome. Advisory only — never the weight;
+   * `node_verdicts` is null when no member recorded a verdict,
+   * never zero-filled.
+   */
+  node_outcomes_known: number;
+  node_verdicts: { verdict: string; jobs: number }[] | null;
+  /**
+   * Member outcomes carrying the session pool's recorded execution
+   * verdict — the `fleet.session-pool.v1` finish rows the outcome
+   * fold joined as `session_pool_outcome`: the pooled node-queue
+   * job's terminal verdict (`completed`/`lease-expiry`). Pooled tasks
+   * produce queue result references, not pull requests, so a recorded
+   * verdict here means the job reached its merge verdict through
+   * another path after a pool attempt — the tally shows how much of
+   * the cohort's held-merge evidence survived session-pool execution,
+   * the sibling of `node_verdicts`. `session_pool_verdicts` tallies
+   * the recorded verdict words over the same members, largest first —
+   * the same per-group figures router.weight-proposals carries as
+   * `session_pool_outcomes_known`/`session_pool_verdicts`, folded here
+   * per (work_class, lane) cohort over every member outcome. Advisory
+   * only — never the weight; `session_pool_verdicts` is null when no
+   * member recorded a verdict, never zero-filled.
+   */
+  session_pool_outcomes_known: number;
+  session_pool_verdicts: { verdict: string; jobs: number }[] | null;
+  /**
+   * Member outcomes carrying the fleet's recorded claude-recovery
+   * spawn link — jobs.jsonl `claude_recovery` rows the outcome fold
+   * joined as `recovery_parent`/`recovery_reason` on the spawned
+   * `-CR1` child and `spawned_recovery`/`spawned_recovery_child` on
+   * the parent: the dispatcher's measured exit-1/empty respawn
+   * verdict. `recovery_children_known` counts the cohort's recovery
+   * children — retries whose merge evidence rests on a second
+   * attempt, so a cohort's held-merge rate built partly on respawns
+   * reads differently than one built on first attempts —
+   * `recovery_reasons` tallies the recorded spawn causes over the
+   * same children (a child whose link recorded no usable cause counts
+   * toward `recovery_children_known` but no reason cell), largest
+   * first, and `spawned_recovery_known` counts the cohort's parents
+   * that provably earned a respawn. The same per-group figures
+   * router.weight-proposals carries as `recovery_children_known`/
+   * `recovery_reasons`/`spawned_recovery_known`, folded here per
+   * (work_class, lane) cohort over every member outcome. Advisory
+   * provenance like every other evidence field — never the weight;
+   * `recovery_reasons` is null when no member recorded a spawn link,
+   * never zero-filled.
+   */
+  recovery_children_known: number;
+  recovery_reasons: { reason: string; jobs: number }[] | null;
+  spawned_recovery_known: number;
+  /**
    * Member outcomes carrying a recorded executor `model` — the launch
    * label the job's rows stamped, joined newest-explicit-wins like
    * lane. Values over 128 chars are skipped, never truncated into a
@@ -1580,6 +1661,13 @@ interface CohortAcc {
   diffLinesSum: number;
   reposKnown: number;
   repoLabels: Map<string, number>;
+  nodeOutcomes: number;
+  nodeVerdicts: Map<string, number>;
+  sessionPoolOutcomes: number;
+  sessionPoolVerdicts: Map<string, number>;
+  recoveryChildren: number;
+  recoveryReasons: Map<string, number>;
+  spawnedRecoveries: number;
   modelsKnown: number;
   modelLabels: Map<string, number>;
   tiersKnown: number;
@@ -1667,6 +1755,9 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     modeledCostKnown: 0, modeledCostSum: 0, usageMissingKnown: 0,
     diffFilesKnown: 0, diffFilesSum: 0, diffLinesKnown: 0, diffLinesSum: 0,
     reposKnown: 0, repoLabels: new Map(),
+    nodeOutcomes: 0, nodeVerdicts: new Map(),
+    sessionPoolOutcomes: 0, sessionPoolVerdicts: new Map(),
+    recoveryChildren: 0, recoveryReasons: new Map(), spawnedRecoveries: 0,
     modelsKnown: 0, modelLabels: new Map(),
     tiersKnown: 0, tierLabels: new Map(),
     sublanesKnown: 0, sublaneLabels: new Map(),
@@ -2061,6 +2152,37 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     cell.jobs++;
     c.experimentArmCells.set(cellKey, cell);
   }
+  // Execution-provenance evidence: which machinery actually ran the
+  // attempt, joined onto realized outcomes — the same per-group
+  // figures router.weight-proposals carries, folded here per
+  // (work_class, lane) cohort over every member outcome. The node
+  // runner's `phm-node-runner.v1` finish verdict and the session
+  // pool's `fleet.session-pool.v1` finish verdict are attempt
+  // evidence for offloaded work that produces artifacts or queue
+  // result references rather than pull requests — a recorded verdict
+  // means the job reached its merge verdict through another path
+  // after that attempt, so the tallies show how much of the cohort's
+  // held-merge evidence survived node-pool or session-pool execution.
+  // The claude-recovery join is respawn provenance: the spawned
+  // child's recovery_parent/reason tallies the respawn mix (a child
+  // whose link recorded no usable cause counts toward
+  // recovery_children_known but no reason cell, the same gate the
+  // sibling applies) and the parent's spawned_recovery marker counts
+  // jobs that provably earned a respawn. Advisory only — none of it
+  // feeds the weight.
+  if (o.node_outcome !== null) {
+    c.nodeOutcomes++;
+    incrementTally(c.nodeVerdicts, o.node_outcome);
+  }
+  if (o.session_pool_outcome !== null) {
+    c.sessionPoolOutcomes++;
+    incrementTally(c.sessionPoolVerdicts, o.session_pool_outcome);
+  }
+  if (o.recovery_parent !== null) {
+    c.recoveryChildren++;
+    if (o.recovery_reason !== null) incrementTally(c.recoveryReasons, o.recovery_reason);
+  }
+  if (o.spawned_recovery === true) c.spawnedRecoveries++;
   // Attempt-identity evidence: the recorded launch_precheck digests the
   // outcome fold joined — task_hash the normalized task text's sha256
   // (stable across recuts, lanes and retry bases, the empty gate's
@@ -2393,6 +2515,13 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
       },
       repos_known: c.reposKnown,
       repos: c.reposKnown === 0 ? null : topJobs(c.repoLabels, 'repo'),
+      node_outcomes_known: c.nodeOutcomes,
+      node_verdicts: c.nodeOutcomes === 0 ? null : topJobs(c.nodeVerdicts, 'verdict'),
+      session_pool_outcomes_known: c.sessionPoolOutcomes,
+      session_pool_verdicts: c.sessionPoolOutcomes === 0 ? null : topJobs(c.sessionPoolVerdicts, 'verdict'),
+      recovery_children_known: c.recoveryChildren,
+      recovery_reasons: c.recoveryChildren === 0 ? null : topJobs(c.recoveryReasons, 'reason'),
+      spawned_recovery_known: c.spawnedRecoveries,
       models_known: c.modelsKnown,
       models: c.modelsKnown === 0 ? null : topJobs(c.modelLabels, 'model'),
       tiers_known: c.tiersKnown,

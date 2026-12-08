@@ -2673,6 +2673,23 @@ the claim's source-area labels; and `experiment_arms_known`/
 `experiment_arms` over the recorded `(ab, arm)` cells with a missing
 half null — advisory context never folded into the weight, every
 tally null or zero when no member recorded that evidence. Each cohort
+also tallies the recorded execution provenance the outcome fold
+already joined — the same per-group figures `router.weight-proposals`
+carries: `node_outcomes_known`/`node_verdicts` and
+`session_pool_outcomes_known`/`session_pool_verdicts` count the members
+carrying the node runner's `phm-node-runner.v1` and the session pool's
+`fleet.session-pool.v1` finish verdicts and tally the recorded verdict
+words, largest first (node-pack and pooled work produces artifacts or
+queue result references rather than pull requests, so a recorded
+verdict means the job reached its merge verdict through another path
+after that attempt), and `recovery_children_known`/
+`recovery_reasons`/`spawned_recovery_known` count the members carrying
+the `claude_recovery` respawn link — the spawned children's recorded
+causes (a child whose link recorded no usable cause counts toward
+`recovery_children_known` but no reason cell) and the parents that
+provably earned a respawn. Advisory provenance never folded into the
+weight; the tallies stay zero and the label lists null when no member
+recorded that evidence. Each cohort
 also tallies the recorded attempt-identity evidence the outcome fold
 already joined — the same per-group figures `router.weight-proposals`
 carries: `task_hash_known`/`task_hash_repeat_jobs`,

@@ -1353,6 +1353,76 @@ describe('tuneRouterWeights', () => {
     expect(byLane['lane-a']!.status).toBe('proposed');
   });
 
+  it('tallies execution-provenance evidence per cohort without feeding the weight', async () => {
+    // The outcome fold joins the node runner's phm-node-runner.v1 finish
+    // verdicts (succeeded/fenced/failed), the session pool's
+    // fleet.session-pool.v1 finish verdicts (completed/lease-expiry) and
+    // the claude_recovery respawn links (recovery_parent/reason on the
+    // spawned child, spawned_recovery on the parent) — the same
+    // per-group provenance tallies router.weight-proposals carries.
+    // lane-a's members carry all three families: n5's runner row uses an
+    // out-of-vocabulary verdict that must never tally, and c2's recovery
+    // link recorded no usable cause so it counts as a child but no
+    // reason cell; lane-b's clean merges record none.
+    const jobs = [
+      job('n1', 'lane-a', true),
+      '{"schema":"phm-node-runner.v1","event":"finish","job":"n1:tok-1","jobId":"n1","node":"node-a","pack":"pack-1","outcome":"succeeded","ts":"2026-11-01T00:05:00Z"}',
+      job('n2', 'lane-a', true),
+      '{"schema":"phm-node-runner.v1","event":"finish","job":"n2:tok-2","jobId":"n2","node":"node-b","pack":"pack-2","outcome":"fenced","ts":"2026-11-01T00:15:00Z"}',
+      job('n3', 'lane-a', true),
+      '{"schema":"fleet.session-pool.v1","ts":"2026-11-01T00:20:00Z","sessionId":"sess-a","event":"finish","job":"sess-a:1","jobId":"n3","outcome":"completed"}',
+      // A resolved non-merge still tallies its recorded pool verdict.
+      job('n4', 'lane-a', false),
+      '{"schema":"fleet.session-pool.v1","ts":"2026-11-01T00:30:00Z","sessionId":"sess-a","event":"finish","job":"sess-a:2","jobId":"n4","outcome":"lease-expiry"}',
+      // The respawn pair: p1's child c1 merged under a recorded cause.
+      job('p1', 'lane-a', true),
+      job('p1-CR1', 'lane-a', true),
+      '{"event":"claude_recovery","job":"p1-CR1","parent_job":"p1","reason":"claude_exit_1_empty_repeated","ts":"2026-11-01T01:00:00Z"}',
+      // p2's child closed and its link recorded an unusable cause label.
+      job('p2', 'lane-a', true),
+      job('p2-CR1', 'lane-a', false),
+      '{"event":"claude_recovery","job":"p2-CR1","parent_job":"p2","reason":"Not A Label","ts":"2026-11-01T01:10:00Z"}',
+      // Pending work carrying an out-of-vocabulary runner verdict: the
+      // fold skips the row entirely, so it joins no tally.
+      job('n5', 'lane-a', null),
+      '{"schema":"phm-node-runner.v1","event":"finish","job":"n5:tok-5","jobId":"n5","node":"node-a","pack":"pack-1","outcome":"completed","ts":"2026-11-01T01:20:00Z"}',
+      // lane-b: clean merges carrying no execution provenance at all.
+      job('k1', 'lane-b', true), job('k2', 'lane-b', true),
+    ].join('\n');
+    const root = runsDir(jobs);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 9, resolved: 8, merged: 6, pending: 1,
+      node_outcomes_known: 2,
+      // Tied verdict counts rank by label: fenced before succeeded.
+      node_verdicts: [
+        { verdict: 'fenced', jobs: 1 },
+        { verdict: 'succeeded', jobs: 1 },
+      ],
+      session_pool_outcomes_known: 2,
+      // completed sorts before lease-expiry on the tied count.
+      session_pool_verdicts: [
+        { verdict: 'completed', jobs: 1 },
+        { verdict: 'lease-expiry', jobs: 1 },
+      ],
+      recovery_children_known: 2,
+      // c2's malformed cause joins no reason cell; only c1's stands.
+      recovery_reasons: [{ reason: 'claude_exit_1_empty_repeated', jobs: 1 }],
+      spawned_recovery_known: 2,
+    });
+    // No recorded execution provenance: honest zero-known, null tallies.
+    expect(byLane['lane-b']).toMatchObject({
+      node_outcomes_known: 0, node_verdicts: null,
+      session_pool_outcomes_known: 0, session_pool_verdicts: null,
+      recovery_children_known: 0, recovery_reasons: null,
+      spawned_recovery_known: 0,
+    });
+    // Advisory only: lane-a 6/8 held vs pool 8/10 -> (6/8)/(8/10) = 0.9375.
+    expect(byLane['lane-a']!.weight).toBeCloseTo(0.9375, 5);
+    expect(byLane['lane-a']!.status).toBe('proposed');
+  });
+
   it('tallies attempt-identity evidence per cohort without feeding the weight', async () => {
     // The outcome fold joins the launch_precheck digests dispatchd's
     // claim_identity spreads onto claim and skipped_empty rows —
