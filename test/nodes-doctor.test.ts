@@ -154,6 +154,56 @@ describe('readNodesDoctor', () => {
     expect(report.nodes.find(n => n.name === 'node-c')!.lanes.find(l => l.lane === 'local-model')!.status).toBe('unknown');
   });
 
+  it('this computer advertising local caps with a refused oMLX endpoint gets a fix line — a peer never does', async () => {
+    // home-mac joined advertising omlx: install and sign-in verdicts can
+    // both pass while `omlx serve` is stopped (or was never started), so
+    // the advertised caps cannot serve jobs — the same dishonest-capacity
+    // gap every other doctor fix line names. The endpoint is loopback on
+    // THIS machine: node-b advertises the same caps but its server, if any,
+    // answers on node-b — no read here can reach it, so the peer row stays
+    // unmarked and the probe is paid once for self only.
+    const pool: NodesRegistry = { source: 'pool-witness', selfNode: 'home-mac',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+        version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+        nodes: [
+          { nodeId: 'home-mac', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['omlx'], slots: 1 },
+          { nodeId: 'node-b', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['omlx'], slots: 1 },
+        ],
+        leader: null, jobs: [] } };
+    const refusedFetch = vi.fn(async () => {
+      throw Object.assign(new TypeError('fetch failed'),
+        { cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8000'), { code: 'ECONNREFUSED' }) });
+    });
+    const report = await readNodesDoctor({ view: { ...deps([['node-b', true]]), readRegistry: () => pool },
+      probe: fake({ 'home-mac': healthy(), 'node-b': healthy() }),
+      omlxEndpoint: { fetch: refusedFetch as unknown as typeof fetch } });
+    const self = report.nodes.find(n => n.name === 'home-mac')!;
+    expect(self.gaps).toContain('home-mac: local-model is advertised but no oMLX server answered — the advertised caps cannot serve jobs until `omlx serve` runs (docs/OMLX-SMALL-MACS.md).');
+    expect(self.ready).toBe(false);
+    const peer = report.nodes.find(n => n.name === 'node-b')!;
+    expect(peer.gaps.filter(g => g.includes('oMLX'))).toEqual([]);
+    expect(refusedFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('a live oMLX endpoint clears the gap, and a computer advertising no local caps never pays the probe', async () => {
+    const pool = (caps: string[]): NodesRegistry => ({ source: 'pool-witness', selfNode: 'home-mac',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+        version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+        nodes: [{ nodeId: 'home-mac', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps, slots: 1 }],
+        leader: null, jobs: [] } });
+    const upFetch = vi.fn(async () => new Response(JSON.stringify({ data: [{ id: 'm' }] }), { status: 200 }));
+    const up = await readNodesDoctor({ view: { ...deps([]), readRegistry: () => pool(['omlx']) },
+      probe: fake({ 'home-mac': healthy() }), omlxEndpoint: { fetch: upFetch as unknown as typeof fetch } });
+    expect(up.nodes[0]!.gaps.filter(g => g.includes('oMLX'))).toEqual([]);
+    // No local-model cap advertised: the loopback probe is never paid, so a
+    // refused endpoint cannot mark a computer that never claimed the lane.
+    const spy = vi.fn(async () => new Response('nope', { status: 503 }));
+    const plain = await readNodesDoctor({ view: { ...deps([]), readRegistry: () => pool(['codex']) },
+      probe: fake({ 'home-mac': healthy() }), omlxEndpoint: { fetch: spy as unknown as typeof fetch } });
+    expect(plain.nodes[0]!.gaps.filter(g => g.includes('oMLX'))).toEqual([]);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
   it('a node advertising a community agent-CLI cap gets a lane check for it', async () => {
     // node-d joined with --caps aider,codex: the doctor examines the aider
     // lane instead of ignoring the cap. Remote probes do not exist, so the
