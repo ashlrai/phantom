@@ -2329,6 +2329,47 @@ covers the whole retained window, not just the `--limit`
 page, renders one `lane_override=` text line per cell before
 the outcome rows, and stays empty when no retained outcome's
 newest claim recorded a lane override.
+The report's `claim_moves` block is the same rollup one level
+down, on the pair the override verdict leaves implicit:
+`foldClaimMoveOutcomes`
+(`src/core/router/claim-move-outcomes.ts`) tallies every
+retained-window outcome per recorded (`lane_hint` → `lane`)
+pair — an outcome joins a cell when its newest
+`claim`/`batch_claim` row's `lane_override` is non-null, the
+same cohort the lane_overrides fold keys on — reporting jobs,
+resolved, held and reverted merges, the held-merge rate, CI
+first-pass rate, mean `cost_usd` and mean `wall_s` figures,
+the recorded empty-finish verdict, a nested `reasons` tally of
+the cell's recorded override codes, and two launch-vs-decision
+fidelity counts: `market_matched` when the claim's recorded
+pair equals the market's newest recorded
+(`market_preferred` → `market_lane`) pair and
+`market_diverged` when the fully recorded pairs differ, each
+counting only outcomes where both halves are recorded on both
+sides. The reason rollup answers which *why* moved work; this
+block answers which recorded *pair* carried it: moves onto
+the same lane from different recorded hints key different
+cells and never blend, while the same recorded pair reached
+for different whys shares one cell with the nested `reasons`
+tally keeping each recorded code beside it. `market_matched`/
+`market_diverged` are the fidelity verdict the per-job labels
+cannot aggregate: of the launches that left their hint, how
+many followed the market's own recorded move versus improvised
+a different one — divergence is recorded-evidence
+disagreement, never proof the launch ignored the market, since
+a later hysteresis release or re-decision reads diverged even
+when dispatch followed an earlier pick. As with every outcome
+block the pair describes the job's newest recorded claim, so
+`merge_rate` is the moved cohort's realized yield —
+correlation, never a causal claim — and the untallied
+remainder is the on-hint-or-unrecorded cohort, never guessed
+onto a pair. Cells sort by jobs descending then the recorded
+pair with null halves first and cap at
+`CLAIM_MOVE_OUTCOMES_MAX_CELLS` (128); the block covers the
+whole retained window, not just the `--limit` page, renders
+one `lane_hint=` text line per cell before the outcome rows,
+and stays empty when no retained outcome's newest claim
+recorded a lane override.
 The report's `failure_classes` block is the same rollup for the
 recorded failure classification: `foldFailureClassOutcomes`
 (`src/core/router/failure-class-outcomes.ts`) tallies every
