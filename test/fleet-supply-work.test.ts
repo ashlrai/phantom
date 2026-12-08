@@ -2002,6 +2002,24 @@ describe('fleet supply work', () => {
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
+    it('rejects --n outside the documented 1-100 bound before any source read', async () => {
+      // The usage line promises `--n <1-100>`; the digit pattern admits up to
+      // three digits, so the explicit bound is what refuses 101-999, and a
+      // leading zero or non-digit never reaches it. All of these fail
+      // validation before any source read, so no deps are needed — the same
+      // fail-fast contract the malformed --flag=value spellings test pins.
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+      for (const args of [
+        ['--contributor', '--n', '101', '--json'],
+        ['--contributor', '--n=999', '--json'],
+        ['--contributor', '--n', '0', '--json'],
+        ['--lane', 'codex-personal', '--n', '500', '--json'],
+      ]) {
+        expect(await cmdFleetSupplyWork(args)).toBe(2);
+      }
+      for (const call of err.mock.calls) expect(call[0]).toContain('phm fleet supply');
+    });
+
     it('counts distinct issues that share a title as separate available supply', async () => {
       const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
       try {
