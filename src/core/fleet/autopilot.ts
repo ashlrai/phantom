@@ -41,6 +41,7 @@ import { readReadyWorktrees } from './ready-worktree.js';
 import { activeLaunchJobs } from './active-attempts.js';
 import { readReadyDuplicateRequests } from './duplicate-request.js';
 import { readReadyRepoPauses } from './ready-repo-pause.js';
+import { readReadyRecoveryWaits } from './ready-recovery-wait.js';
 import { readyHints } from './unfed-capacity.js';
 import { readFleetQueue, readSource, type FleetQueueV1, type Source } from './runs-parked-queue.js';
 import { clampLocalTarget, LOCAL_LANE } from './local-capacity.js';
@@ -290,9 +291,12 @@ export async function readFleetAutopilotState(
   // dispatchd's pre-market dead-supply drops — RETIRED listings, RESULT
   // receipts and .batched leases — are runs-root reads like the other gate
   // inputs; the queue/run listing feeds the lease leg and stays optional.
+  // The same listing feeds the parent-active deferral's .reaping leg.
+  const runEntries = readyMarket.state === 'healthy'
+    ? await readdir(join(runsDir, 'queue', 'run')).catch(() => null)
+    : null;
   const deadJobs = readyMarket.state === 'healthy'
-    ? await readReadyDeadJobs(runsDir, readyMarket.text, routerQueueMd.text || null,
-        await readdir(join(runsDir, 'queue', 'run')).catch(() => null))
+    ? await readReadyDeadJobs(runsDir, readyMarket.text, routerQueueMd.text || null, runEntries)
     : null;
   // dispatchd's finished-worktree deferral — ~/Projects/ashlrai/wt/<job>
   // marks exempted by queue/keep.txt and supervisor publish receipts — is
@@ -306,6 +310,15 @@ export async function readFleetAutopilotState(
   // a verifiably readable ready pair or shares file.
   const repoPauses = readyMarket.state === 'healthy'
     ? await readReadyRepoPauses(runsDir, readyMarket.text, routerQueueMd.text || null)
+    : null;
+  // dispatchd's parent-active deferral — an undone -CR1 recovery child
+  // waits every tick while its parent is still active — folds the same
+  // jobs tail (ACTIVE_LAUNCHES), the queue/run listing (.reaping) and the
+  // dispatchd host's wt/<parent> probe; the ps-derived legs stay
+  // unmodelled, so the verdict is a lower bound on dispatchd's wait set.
+  const recoveryWaits = readyMarket.state === 'healthy'
+    ? await readReadyRecoveryWaits(runsDir, readyMarket.text, routerQueueMd.text || null,
+        runEntries, activeAttempts)
     : null;
   // The replay runs only on a verified-complete ready.tsv read: a degraded or
   // missing read would parse as zero supply and could silence real starvation.
@@ -329,10 +342,11 @@ export async function readFleetAutopilotState(
           activeAttempts,
           duplicateRequests: duplicateRequests ?? null,
           repoPauses: repoPauses ?? null,
+          recoveryWaits: recoveryWaits ?? null,
           nowMs: generatedAt.getTime(),
           ...(status.localGates ?? {}),
         },
-        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null, worktrees ?? null, activeAttempts, duplicateRequests ?? null, repoPauses ?? null).rows,
+        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null, worktrees ?? null, activeAttempts, duplicateRequests ?? null, repoPauses ?? null, recoveryWaits ?? null).rows,
         ...(status.healthy !== undefined && status.healthy.size > 0 ? { healthy: status.healthy } : {}),
       }
     : null;

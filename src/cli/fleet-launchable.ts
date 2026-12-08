@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { launchableExitCode, planLaunchable, type LaunchableLane, type LaunchablePlan } from '../core/fleet/launchable.js';
@@ -6,6 +6,7 @@ import { emptyGateSkips, readReadyRetryBlocks } from '../core/fleet/empty-retry.
 import { activeLaunchJobs } from '../core/fleet/active-attempts.js';
 import { readReadyDuplicateRequests } from '../core/fleet/duplicate-request.js';
 import { readReadyRepoPauses } from '../core/fleet/ready-repo-pause.js';
+import { readReadyRecoveryWaits } from '../core/fleet/ready-recovery-wait.js';
 import { readTail } from '../core/metrics/loop-collect.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
 import { readReadyAdmission } from '../core/fleet/ready-admission.js';
@@ -156,12 +157,23 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   // evaluates on any host with a runs directory; undefined without ready
   // text or share evidence.
   const repoPauses = await readReadyRepoPauses(runsDir, ready || null, routerQueue || null);
+  // dispatchd's parent-active deferral — an undone -CR1 recovery child
+  // waits every tick while its parent is still active — folds the same
+  // jobs tail (ACTIVE_LAUNCHES), the queue/run listing (.reaping) and the
+  // dispatchd host's wt/<parent> probe; the ps-derived legs stay
+  // unmodelled, so the verdict is a lower bound on dispatchd's wait set.
+  // The run listing is optional evidence like the market inputs.
+  const runEntries = ready
+    ? await readdir(join(queue, 'run')).catch(() => null)
+    : null;
+  const recoveryWaits = await readReadyRecoveryWaits(runsDir, ready || null, routerQueue || null,
+    runEntries, activeAttempts);
   let plan: LaunchablePlan;
   try {
     plan = await planLaunchable(
       {
         statusJson: statusText, readyTsv: ready, routerQueue, skippedEmpty: skipped,
-        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses },
+        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits },
       },
       { fillerHold: hold, promptExists: path => exists(path, true), now: Date.now() },
     );

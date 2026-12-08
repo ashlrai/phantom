@@ -828,6 +828,33 @@ a missing recoveries file, RETIRED list, receipt or run listing degrades
 only its own leg. `phm fleet lane-starve`, `phm fleet launchable`, `phm fleet
 autopilot` and `phm fleet unfed` feed the same evidence into their
 market replays.
+The derived view also replays dispatchd's parent-active deferral — the
+check the launch fill applies to each surviving candidate right after
+the claude-recovery drop and before ACTIVE_LAUNCHES. A ready row that
+is an undone `-CR1` recovery child defers every tick (`rest.append`)
+while its parent job is still active, because dispatchd requeues every
+non-done recovery entry each tick — the child waits on every lane until
+the parent's attempt finishes, and the replay records `parent_active`
+instead of `deferred_after_selection` on every lane view, beside any
+genuine market rejections, so it never counts as feedable or
+launchable. dispatchd's parent union is `alive | reaping |
+publishing | ACTIVE_LAUNCHES` plus a `~/Projects/ashlrai/wt/<parent>`
+directory probe; the replay models the three observable legs — the
+queue/run `*.reaping` listing, the jobs-ledger ACTIVE_LAUNCHES fold and
+the host worktree probe (evaluated only where `~/Projects/ashlrai`
+exists, like the finished-worktree gate) — while the `alive` and
+`publishing` legs come from dispatchd's `ps` scan and `lsof` cwd probe,
+none of which the runs root publishes, so a parent active solely
+through them stays unmodelled: the verdict is a lower bound on
+dispatchd's wait set, never a guessed one. A child whose recovery entry
+already reads `done` never reaches this gate — the claude-recovery
+drop removes it first and the replay records `recovery_done` — and a
+recoveries file that is absent or malformed yields no children, so the
+gate stays inert rather than guessed; when undone children exist but
+none of the three legs is observable on the host the gate stays
+unmodelled entirely. `phm fleet lane-starve`, `phm fleet launchable`,
+`phm fleet autopilot` and `phm fleet unfed` feed the same evidence into
+their market replays.
 The derived view also replays dispatchd's finished-worktree deferral —
 the check the launch fill applies after market selection, quota pacing
 and the codex-local scope gates, ahead of launch_hold, the parked and

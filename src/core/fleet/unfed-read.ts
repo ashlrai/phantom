@@ -24,6 +24,7 @@ import { readReadyWorktrees } from './ready-worktree.js';
 import { activeLaunchJobs } from './active-attempts.js';
 import { readReadyDuplicateRequests } from './duplicate-request.js';
 import { readReadyRepoPauses } from './ready-repo-pause.js';
+import { readReadyRecoveryWaits } from './ready-recovery-wait.js';
 import {
   currentUnfed, foldClaimOverrides, foldDecisionOutcomes, foldMarketOverrides,
   foldReroutes, foldRouteRejections, foldUnfedHistory, readyHints, type UnfedReport,
@@ -209,11 +210,20 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
   const repoPauses = publishedUnfed
     ? undefined
     : await readReadyRepoPauses(root, ready, routerQueue);
+  // dispatchd's parent-active deferral — an undone -CR1 recovery child
+  // waits every tick while its parent is still active — folds the same
+  // jobs tail (ACTIVE_LAUNCHES), the queue/run listing (.reaping) and the
+  // dispatchd host's wt/<parent> probe; the ps-derived legs stay
+  // unmodelled, so the verdict is a lower bound on dispatchd's wait set.
+  // Like the other per-row gates it matters only on the derived view.
+  const recoveryWaits = publishedUnfed
+    ? undefined
+    : await readReadyRecoveryWaits(root, ready, routerQueue, runEntries, activeAttempts);
   let current: ReturnType<typeof currentUnfed>;
   try {
     current = currentUnfed(status, ready, {
       slots, models, budget, adaptive, hold, routerQueue,
-      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, nowMs,
+      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, nowMs,
     },
       runEntries === null ? null : diskGuardedJobIds(runEntries), diskGate);
   } catch (error) {
@@ -225,7 +235,7 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
     if (message === 'invalid status' || message === 'invalid lane') throw new Error('unfed-status-invalid');
     throw error;
   }
-  const advisory = capacity && ready !== null && current.statusFresh ? readyHints(ready, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses) : null;
+  const advisory = capacity && ready !== null && current.statusFresh ? readyHints(ready, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits) : null;
   const readyOpen = advisory?.byLane.get('') ?? 0;
   return {
     ...current,

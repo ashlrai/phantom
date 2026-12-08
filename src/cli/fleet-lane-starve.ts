@@ -6,6 +6,7 @@ import { emptyGateSkips, readReadyRetryBlocks } from '../core/fleet/empty-retry.
 import { activeLaunchJobs } from '../core/fleet/active-attempts.js';
 import { readReadyDuplicateRequests } from '../core/fleet/duplicate-request.js';
 import { readReadyRepoPauses } from '../core/fleet/ready-repo-pause.js';
+import { readReadyRecoveryWaits } from '../core/fleet/ready-recovery-wait.js';
 import { DISPATCHER_MAX_AGE_MS, StaleDispatcherTickError, diskGuardedJobIds, findStarvedLanes, type StarvedLane } from '../core/fleet/lane-starve.js';
 import { readTail } from '../core/metrics/loop-collect.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
@@ -228,11 +229,17 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
   // evaluates on any host with a runs directory; undefined without ready
   // text or share evidence.
   const repoPauses = await readReadyRepoPauses(root, ready, routerQueue);
+  // dispatchd's parent-active deferral — an undone -CR1 recovery child
+  // waits every tick while its parent is still active — folds the same
+  // jobs tail (ACTIVE_LAUNCHES), the queue/run listing (.reaping) and the
+  // dispatchd host's wt/<parent> probe; the ps-derived legs stay
+  // unmodelled, so the verdict is a lower bound on dispatchd's wait set.
+  const recoveryWaits = await readReadyRecoveryWaits(root, ready, routerQueue, runEntries, activeAttempts);
   let report: LaneStarveReport;
   try {
     const { lanes, openRows, openFiller, openReal, diskGuardedRows } = findStarvedLanes(status, ready, routerQueue, Date.now(), {
       slots, models, budget, adaptive, hold: operatorHold,
-      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses,
+      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits,
     }, runEntries === null ? null : diskGuardedJobIds(runEntries));
     report = {
       schema: FLEET_LANE_STARVE_SCHEMA,
