@@ -336,10 +336,10 @@ describe('native MCP tool inventory', () => {
     expect(commsInboxBytes).toBeLessThanOrEqual(3651);
     const agentBusWork = addedTools.find(tool => tool.name === 'ashlr_agent_bus_work')!;
     const agentBusWorkBytes = Buffer.byteLength(JSON.stringify(agentBusWork)) + 1;
-    // ashlr_agent_bus_work measured 4,438 bytes with its comma after its
-    // description gained the work-status registry and peer-dispatch
-    // section disclosures; no headroom.
-    expect(agentBusWorkBytes).toBeLessThanOrEqual(4438);
+    // ashlr_agent_bus_work measured 4,659 bytes with its comma after its
+    // description and seats argument gained the notice-debt disclosure; no
+    // headroom.
+    expect(agentBusWorkBytes).toBeLessThanOrEqual(4659);
     const agentBusWorkWrite = addedTools.find(tool => tool.name === 'ashlr_agent_bus_work_write')!;
     const agentBusWorkWriteBytes = Buffer.byteLength(JSON.stringify(agentBusWorkWrite)) + 1;
     // ashlr_agent_bus_work_write measured 4,388 bytes with its comma; no headroom.
@@ -407,8 +407,10 @@ describe('native MCP tool inventory', () => {
     expect(agentBusDeadLettersBytes).toBeLessThanOrEqual(7806);
     const agentBusConversations = addedTools.find(tool => tool.name === 'ashlr_agent_bus_conversations')!;
     const agentBusConversationsBytes = Buffer.byteLength(JSON.stringify(agentBusConversations)) + 1;
-    // ashlr_agent_bus_conversations measured 10,569 bytes with its comma; no headroom.
-    expect(agentBusConversationsBytes).toBeLessThanOrEqual(10569);
+    // ashlr_agent_bus_conversations measured 11,168 bytes with its comma
+    // after its description and schema gained the claim-key `key` filter;
+    // no headroom.
+    expect(agentBusConversationsBytes).toBeLessThanOrEqual(11168);
     const agentBusMessages = addedTools.find(tool => tool.name === 'ashlr_agent_bus_messages')!;
     const agentBusMessagesBytes = Buffer.byteLength(JSON.stringify(agentBusMessages)) + 1;
     // ashlr_agent_bus_messages measured 10,250 bytes with its comma; no headroom.

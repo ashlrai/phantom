@@ -9,7 +9,7 @@ import { acquireCoordination, releaseLiveClaimByOwner } from '../src/core/agents
 import { announceWork, readAgentInbox, sendDirectMessage, sendHandoff, sendWakeRequest,
   updateWorkStatus } from '../src/core/agents/bus-unified.js';
 import { busWorkMineAnnouncedAnnotation, busWorkMineJobAnnotation, formatBusWorkMine, readBusWorkMine,
-  type BusWorkMineOptions } from '../src/core/agents/bus-work-mine.js';
+  type BusWorkMineOptions, type BusWorkMineSeats } from '../src/core/agents/bus-work-mine.js';
 import { busWorkMineSeatsFromPlan, readBusWorkMineSeats, readBusWorkMineWithSeats } from '../src/core/agents/bus-work-mine-seats.js';
 import { readBusWorkMinePeers } from '../src/core/agents/bus-work-mine-peers.js';
 import { readBusWorkMinePeerDispatch } from '../src/core/agents/bus-work-mine-peer-dispatch.js';
@@ -7122,13 +7122,15 @@ describe('seats section', () => {
     dirs.push(home);
     return home;
   }
-  function writeSeatStore(home: string, seats: unknown[], state?: unknown, journal: unknown[] = []): void {
+  function writeSeatStore(home: string, seats: unknown[], state?: unknown, journal: unknown[] = [],
+    notices?: Record<string, unknown>): void {
     const dir = botsDir(home);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'seats.json'), JSON.stringify({ schema: 'phantom-bot-seats.v1', seats }));
     if (state !== undefined) writeFileSync(join(dir, 'seat-state.json'), JSON.stringify(state));
     if (journal.length > 0) writeFileSync(join(dir, 'handoffs.jsonl'),
       journal.map(row => JSON.stringify(row)).join('\n') + '\n');
+    if (notices !== undefined) writeFileSync(join(dir, 'handoff-notices.json'), JSON.stringify(notices));
   }
   function seatOptions(options: Setup, home: string): SeatOptions {
     return { home, fleetRoot: options.root, runs: options.runsRoot, now: () => options.clock.now,
@@ -7150,7 +7152,8 @@ describe('seats section', () => {
     expect(formatBusWorkMine(sync).some(line => line.startsWith('seats='))).toBe(false);
 
     const seats = await readBusWorkMineSeats('atlas', withSeats(options, home));
-    expect(seats).toEqual({ status: 'ok', matched: 0, seats: [], truncated: false });
+    expect(seats).toEqual({ status: 'ok', matched: 0, seats: [], truncated: false,
+      notices: { status: 'ok', source: 'missing', matched: 0, notices: [], truncated: false, skipped: 0 } });
   });
 
   it('skips the seat plan read entirely under includeSeats:false', async () => {
@@ -7327,7 +7330,14 @@ describe('seats section', () => {
     const second = await readBusWorkMineWithSeats('atlas', withSeats(options, home));
     expect(second.status).toBe('ok');
     if (second.status !== 'ok') throw new Error('unreachable');
-    expect(second.seats).toEqual({ status: 'ok', matched: 0, seats: [], truncated: false });
+    // The journaled record leaves the pending list but its unconfirmed
+    // notices stay owed — no receipts file means both channels are debt.
+    expect(second.seats).toMatchObject({ status: 'ok', matched: 0, seats: [], truncated: false,
+      notices: { status: 'ok', source: 'ok', matched: 1, truncated: false, skipped: 0 } });
+    const notice = second.seats?.status === 'ok' ? second.seats.notices : undefined;
+    expect(notice?.status === 'ok' ? notice.notices[0] : undefined).toMatchObject({
+      handoffId, seatId: 'helper', participantId: 'atlas', state: 'draining',
+      work: { kind: 'bus-claim', ref: 'repo:a/b' }, owed: ['bus', 'owner'] });
   });
 
   it('reports the seats section unavailable when the seat store cannot be read', async () => {
@@ -7340,7 +7350,8 @@ describe('seats section', () => {
     const result = await readBusWorkMineWithSeats('atlas', withSeats(options, home));
     expect(result.status).toBe('ok');
     if (result.status !== 'ok') throw new Error('unreachable');
-    expect(result.seats).toEqual({ status: 'unavailable', reason: 'seat-handoff-plan-unreadable' });
+    expect(result.seats).toEqual({ status: 'unavailable', reason: 'seat-handoff-plan-unreadable',
+      notices: { status: 'ok', source: 'missing', matched: 0, notices: [], truncated: false, skipped: 0 } });
   });
 
   it('matches node-job handoff refs under --job and keeps claim keys out', async () => {
@@ -7375,7 +7386,8 @@ describe('seats section', () => {
     expect(filtered.seats[0]!.handoffs.map(h => `${h.work.kind}:${h.work.ref}`)).toEqual(['node-job:J-1']);
 
     const missed = await readBusWorkMineSeats('atlas', { ...options, seats, job: 'J-404' });
-    expect(missed).toEqual({ status: 'ok', matched: 0, seats: [], truncated: false });
+    expect(missed).toEqual({ status: 'ok', matched: 0, seats: [], truncated: false,
+      notices: { status: 'ok', source: 'missing', matched: 0, notices: [], truncated: false, skipped: 0 } });
   });
 
   it('matches bus-claim handoffs under --job through announced feed claim-key overlap', async () => {
@@ -7399,9 +7411,11 @@ describe('seats section', () => {
     // A job whose declared keys the claim does not overlap stays out, and a
     // claim key no announced job declares cites nothing.
     const miss = await readBusWorkMineSeats('atlas', { ...withSeats(options, home), job: 'RQ-SEAT-2' });
-    expect(miss).toEqual({ status: 'ok', matched: 0, seats: [], truncated: false });
+    expect(miss).toEqual({ status: 'ok', matched: 0, seats: [], truncated: false,
+      notices: { status: 'ok', source: 'missing', matched: 0, notices: [], truncated: false, skipped: 0 } });
     const unannounced = await readBusWorkMineSeats('atlas', { ...withSeats(options, home), job: 'RQ-GHOST' });
-    expect(unannounced).toEqual({ status: 'ok', matched: 0, seats: [], truncated: false });
+    expect(unannounced).toEqual({ status: 'ok', matched: 0, seats: [], truncated: false,
+      notices: { status: 'ok', source: 'missing', matched: 0, notices: [], truncated: false, skipped: 0 } });
   });
 
   it('busWorkMineSeatsFromPlan keeps only denoted eligible seats with pending records', () => {
@@ -7471,6 +7485,147 @@ describe('seats section', () => {
     expect(result).toMatchObject({ status: 'ok', matched: 25, truncated: true });
     if (result.status !== 'ok') throw new Error('unreachable');
     expect(result.seats).toHaveLength(20);
+  });
+
+  const journaledHandoff = (handoffId: string, seatId: string,
+    work: { kind: 'node-job' | 'bus-claim'; ref: string }, createdAt?: string) => ({
+    schema: 'phantom-bot-handoff.v1', handoffId, seatId, work, done: 'unknown', left: 'unknown',
+    branch: null, pr: null, ...(createdAt === undefined ? {} : { createdAt }) });
+  const seatNotices = (result: BusWorkMineSeats | undefined) => result?.notices;
+
+  it('lists unconfirmed notice debt only for seats the agent denotes', async () => {
+    const options = setup();
+    const home = seatHome();
+    register(options, 'atlas', 'nova');
+    writeSeatStore(home,
+      [seatRecord('helper', 'atlas'), seatRecord('other', 'nova')],
+      { helper: draining(options.clock.now), other: draining(options.clock.now) },
+      [journaledHandoff('h-1', 'helper', { kind: 'bus-claim', ref: 'repo:a/b' },
+        new Date(options.clock.now - 60_000).toISOString()),
+        journaledHandoff('h-2', 'other', { kind: 'node-job', ref: 'J-9' },
+          new Date(options.clock.now - 30_000).toISOString())],
+      { 'h-1': { bus: 'failed', owner: 'accepted' }, 'h-2': { bus: 'posted', owner: 'sent' } });
+
+    const digest = await readBusWorkMineWithSeats('atlas', withSeats(options, home));
+    expect(digest.status).toBe('ok');
+    if (digest.status !== 'ok') throw new Error('unreachable');
+    const notices = seatNotices(digest.seats);
+    expect(notices).toMatchObject({ status: 'ok', source: 'ok', matched: 1, truncated: false, skipped: 0 });
+    if (notices?.status !== 'ok') throw new Error('unreachable');
+    // h-1 owes only the bus channel — owner confirmed; h-2 confirmed both
+    // channels and never lists; h-2's seat belongs to nova anyway.
+    expect(notices.notices).toHaveLength(1);
+    // The seat's journaled work left no live claims, so the plan projects
+    // it idle — the debt still lists: owed notices are not pending work.
+    expect(notices.notices[0]).toMatchObject({ handoffId: 'h-1', seatId: 'helper',
+      participantId: 'atlas', state: 'idle', work: { kind: 'bus-claim', ref: 'repo:a/b' },
+      owed: ['bus'], bus: 'failed', owner: 'accepted' });
+
+    const lines = formatBusWorkMine(digest);
+    expect(lines.some(line => line.startsWith('seat-notices=1 shown=1'))).toBe(true);
+    expect(lines.some(line => line.includes('[seat-notice id=h-1 seat=helper') &&
+      line.includes('owed=bus') && line.includes('bus=failed'))).toBe(true);
+
+    const other = await readBusWorkMineSeats('nova', withSeats(options, home));
+    expect(seatNotices(other)).toMatchObject({ status: 'ok', matched: 0 });
+  });
+
+  it('keeps notice debt visible when the seat plan cannot be read', async () => {
+    const options = setup();
+    const home = seatHome();
+    register(options, 'atlas');
+    const dir = botsDir(home);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'seats.json'), '{not json');
+    writeFileSync(join(dir, 'handoffs.jsonl'), JSON.stringify(
+      journaledHandoff('h-9', 'helper', { kind: 'node-job', ref: 'J-7' })) + '\n');
+
+    // The plan read fails on the corrupt roster, but the notice ledger is
+    // independent — the debt still lists with unprovable routing fields.
+    const result = await readBusWorkMineSeats('helper', withSeats(options, home));
+    expect(result).toMatchObject({ status: 'unavailable', reason: 'seat-handoff-plan-unreadable' });
+    const notices = seatNotices(result);
+    // 'helper' denotes the seat by literal seatId even with no roster read.
+    expect(notices).toMatchObject({ status: 'ok', source: 'ok', matched: 1 });
+    if (notices?.status !== 'ok') throw new Error('unreachable');
+    expect(notices.notices[0]).toMatchObject({ handoffId: 'h-9', seatId: 'helper',
+      participantId: null, state: null, owed: ['bus', 'owner'] });
+  });
+
+  it('bounds notice debt by since/before on the journaled stamp and never on an absent one', async () => {
+    const options = setup();
+    const home = seatHome();
+    register(options, 'atlas');
+    const stamp = new Date(options.clock.now - 60_000).toISOString();
+    writeSeatStore(home, [seatRecord('helper', 'atlas')],
+      { helper: draining(options.clock.now) },
+      [journaledHandoff('h-old', 'helper', { kind: 'bus-claim', ref: 'repo:a/b' }, stamp),
+        journaledHandoff('h-unstamped', 'helper', { kind: 'bus-claim', ref: 'repo:c/d' })]);
+
+    const unfiltered = await readBusWorkMineSeats('atlas', withSeats(options, home));
+    const unfilteredNotices = seatNotices(unfiltered);
+    expect(unfilteredNotices).toMatchObject({ status: 'ok', matched: 2 });
+    if (unfilteredNotices?.status !== 'ok') throw new Error('unreachable');
+    // Newest stamp first; the unstamped record trails in journal order.
+    expect(unfilteredNotices.notices.map(n => n.handoffId)).toEqual(['h-old', 'h-unstamped']);
+
+    const cutoff = options.clock.now - 30_000;
+    const since = await readBusWorkMineSeats('atlas',
+      { ...withSeats(options, home), since: cutoff });
+    expect(seatNotices(since)).toMatchObject({ status: 'ok', matched: 0 });
+    const before = await readBusWorkMineSeats('atlas',
+      { ...withSeats(options, home), before: cutoff });
+    const beforeNotices = seatNotices(before);
+    expect(beforeNotices).toMatchObject({ status: 'ok', matched: 1 });
+    if (beforeNotices?.status !== 'ok') throw new Error('unreachable');
+    expect(beforeNotices.notices[0]!.handoffId).toBe('h-old');
+  });
+
+  it('filters notice debt by id, contains and job through the shared record verdict', async () => {
+    const options = setup();
+    const home = seatHome();
+    register(options, 'atlas');
+    writeSeatStore(home, [seatRecord('helper', 'atlas')],
+      { helper: draining(options.clock.now) },
+      [journaledHandoff('h-1', 'helper', { kind: 'node-job', ref: 'J-1' }),
+        journaledHandoff('h-2', 'helper', { kind: 'bus-claim', ref: 'repo:a/b' })]);
+
+    const byId = await readBusWorkMineSeats('atlas', { ...withSeats(options, home), id: 'h-2' });
+    const idNotices = seatNotices(byId);
+    expect(idNotices).toMatchObject({ status: 'ok', matched: 1 });
+    if (idNotices?.status !== 'ok') throw new Error('unreachable');
+    expect(idNotices.notices[0]!.handoffId).toBe('h-2');
+
+    const byText = await readBusWorkMineSeats('atlas',
+      { ...withSeats(options, home), contains: 'repo:a' });
+    expect(seatNotices(byText)).toMatchObject({ status: 'ok', matched: 1 });
+
+    const byJob = await readBusWorkMineSeats('atlas', { ...withSeats(options, home), job: 'J-1' });
+    const jobNotices = seatNotices(byJob);
+    expect(jobNotices).toMatchObject({ status: 'ok', matched: 1 });
+    if (jobNotices?.status !== 'ok') throw new Error('unreachable');
+    expect(jobNotices.notices[0]!.work).toEqual({ kind: 'node-job', ref: 'J-1' });
+  });
+
+  it('reports notice-debt skipped rows and an unreadable receipts file honestly', async () => {
+    const options = setup();
+    const home = seatHome();
+    register(options, 'atlas');
+    writeSeatStore(home, [seatRecord('helper', 'atlas')],
+      { helper: draining(options.clock.now) },
+      [journaledHandoff('h-1', 'helper', { kind: 'bus-claim', ref: 'repo:a/b' }),
+        // A journaled row missing the fields a receipt joins on counts as
+        // skipped coverage, not a fabricated debt row.
+        { schema: 'phantom-bot-handoff.v1', handoffId: 'h-bad' }]);
+
+    const result = await readBusWorkMineSeats('atlas', withSeats(options, home));
+    expect(seatNotices(result)).toMatchObject({ status: 'ok', source: 'ok', matched: 1, skipped: 1 });
+
+    const dir = botsDir(home);
+    writeFileSync(join(dir, 'handoff-notices.json'), '{not json');
+    const corrupt = await readBusWorkMineSeats('atlas', withSeats(options, home));
+    expect(corrupt.status).toBe('ok');
+    expect(seatNotices(corrupt)).toEqual({ status: 'unavailable' });
   });
 });
 

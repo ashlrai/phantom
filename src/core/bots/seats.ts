@@ -547,6 +547,11 @@ export async function planSeatHandoffs(o: SeatOptions = {}): Promise<SeatHandoff
   return { schema: 'phantom-bot-handoffs-plan.v1', apply: false, seats };
 }
 
+/** The held-work fields a seat-handoff record filter decides on — a pending
+ * plan record (`SeatHandoff`) and a journaled notice-debt record
+ * (`SeatHandoffNoticeOwed`) both satisfy it; notice records carry no
+ * branch/pr, so contains matching reads their work ref alone. */
+export type SeatHandoffMatchable = Pick<SeatHandoff, 'work'> & { branch?: string | null; pr?: string | null };
 /**
  * The `--contains` verdict for one pending seat handoff, decided on the only
  * descriptive fields the record carries — the held work's ref, branch and
@@ -557,7 +562,7 @@ export async function planSeatHandoffs(o: SeatOptions = {}): Promise<SeatHandoff
  * filtered total. `needle` arrives already lowercased and whitespace-
  * collapsed — the same contract `work mine`'s seats section applies.
  */
-export function seatHandoffContainsMatch(handoff: SeatHandoff, needle: string): boolean {
+export function seatHandoffContainsMatch(handoff: SeatHandoffMatchable, needle: string): boolean {
   return scrubSecrets(`${handoff.work.ref} ${handoff.branch ?? ''} ${handoff.pr ?? ''}`)
     .toLowerCase().replace(/\s+/g, ' ').includes(needle);
 }
@@ -587,7 +592,9 @@ export interface SeatHandoffsPlanFilter {
 export type SeatHandoffsFilter = SeatHandoffsPlanFilter;
 
 /**
- * One pending record's verdict under the record-level filters. `job`
+ * One seat-handoff record's verdict under the record-level filters — a
+ * pending plan record or a journaled notice-debt record, both carrying the
+ * `work` a `--job`/`--contains` filter decides on. `job`
  * matches a `node-job` ref by equality or a `bus-claim` ref through the
  * caller's claim-key citation — absent `blockedJobIds` a bus-claim cites
  * nothing and never matches, the same "unproven stays out" rule every
@@ -597,7 +604,7 @@ export type SeatHandoffsFilter = SeatHandoffsPlanFilter;
  * verdict `filterSeatHandoffsPlan` applies — the two surfaces can never
  * disagree on which pending record a `--job`/`--contains` filter keeps.
  */
-export function seatHandoffRecordMatch(handoff: SeatHandoff, job: string | undefined,
+export function seatHandoffRecordMatch(handoff: SeatHandoffMatchable, job: string | undefined,
   needle: string | undefined, blockedJobIds?: (claimKey: string) => readonly string[]): boolean {
   if (job !== undefined && !(handoff.work.kind === 'node-job' && handoff.work.ref === job) &&
       !(handoff.work.kind === 'bus-claim' && blockedJobIds?.(handoff.work.ref).includes(job) === true)) {
