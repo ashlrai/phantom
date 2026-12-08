@@ -2761,7 +2761,28 @@ points, modeled USD, files and lines never sum or average together —
 advisory context never folded into the weight (`cost_per_merged_usd`
 covers only `cost_usd`-recording lanes; these are the subscription
 lanes' consumption evidence), the block null when no member
-recorded a consumption signal. The
+recorded a consumption signal. Each cohort also tallies the
+recorded offloaded-execution, respawn and eval evidence the outcome
+fold already joined — the same per-group figures
+`router.weight-proposals` carries, folded over every member outcome
+(resolved or not): `node_outcomes_known`/`node_verdicts` over the
+node runner's `phm-node-runner.v1` finish verdicts
+(`succeeded`/`fenced`/`failed`), `session_pool_outcomes_known`/
+`session_pool_verdicts` over the session pool's
+`fleet.session-pool.v1` finish verdicts (`completed`/`lease-expiry`),
+`recovery_children_known`/`recovery_reasons`/
+`spawned_recovery_known` over the claude-recovery spawn links (the
+spawned `-CR1` child's recorded parent and bounded cause, and the
+parents the retained window already resolved that provably earned a
+respawn), and `passk_known`/`passk_mean` over the lane+model's
+recorded pass^k score from the `eval.lane-scores.v1` projection —
+joined only when both the outcome's lane and model are recorded and
+the pair is unambiguous in a healthy projection. Node-pack and pooled
+tasks produce result artifacts, not pull requests, so a recorded
+verdict here means the job reached its merge verdict through another
+path after the offloaded attempt; every tally stays null or zero
+when no member recorded that evidence, advisory context never
+folded into the weight. The
 report
 also carries the outside-PR community-seat
 tallies an optional `communitySeats` read supplies — an

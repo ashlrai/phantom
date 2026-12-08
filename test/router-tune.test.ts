@@ -1752,6 +1752,132 @@ describe('tuneRouterWeights', () => {
     expect(report.cohorts.every((c) => c.status === 'proposed')).toBe(true);
   });
 
+  it('tallies offloaded-execution and respawn evidence per cohort without feeding the weight', async () => {
+    // The outcome fold joins three recorded execution families straight
+    // from jobs.jsonl: the node runner's phm-node-runner.v1 finish
+    // verdicts (jobId-keyed, succeeded/fenced/failed), the session
+    // pool's fleet.session-pool.v1 finish verdicts (jobId-keyed,
+    // completed/lease-expiry) and the claude_recovery spawn links (the
+    // row's job names the -CR1 child; the parent side marks only
+    // parents the retained window already resolved). The cohort keeps
+    // the same per-group figures router.weight-proposals carries —
+    // node_outcomes_known/node_verdicts,
+    // session_pool_outcomes_known/session_pool_verdicts and
+    // recovery_children_known/recovery_reasons/spawned_recovery_known —
+    // over every member outcome, resolved or not.
+    const runner = (jobId: string, claim: string, outcome: string, extra: Record<string, unknown> = {}): string =>
+      JSON.stringify({ schema: 'phm-node-runner.v1', event: 'finish', job: claim, jobId, node: 'node-a', pack: 'shell-check', outcome, ts: '2026-11-17T02:00:00Z', ...extra });
+    const poolFinish = (jobId: string, attempt: string, sessionId: string, outcome: string): string =>
+      JSON.stringify({ schema: 'fleet.session-pool.v1', event: 'finish', job: attempt, jobId, sessionId, outcome, ts: '2026-11-17T02:30:00Z' });
+    const recovery = (child: string, parent: string, reason: string | null, lane: string): string =>
+      JSON.stringify({ job: child, event: 'claude_recovery', parent_job: parent, ...(reason === null ? {} : { reason }), lane, ts: '2026-11-17T03:00:00Z' });
+    const jobs = [
+      // lane-a: two node-pack jobs (one merged through another path,
+      // one still pending on a fenced verdict), two pooled queue jobs
+      // and two respawn pairs.
+      job('ready:N1:1', 'lane-a', true),
+      runner('ready:N1:1', 'ready:N1:1:7', 'succeeded'),
+      job('ready:N2:1', 'lane-a', null),
+      runner('ready:N2:1', 'ready:N2:1:3', 'fenced'),
+      job('ready:S1:1', 'lane-a', true),
+      poolFinish('ready:S1:1', 'sess-a:1', 'sess-a', 'completed'),
+      job('ready:S2:1', 'lane-a', false),
+      poolFinish('ready:S2:1', 'sess-a:2', 'sess-a', 'lease-expiry'),
+      // p1 merged; its -CR1 child also merged — the respawn's yield.
+      job('p1', 'lane-a', true),
+      job('p1-CR1', 'lane-a', true),
+      recovery('p1-CR1', 'p1', 'claude_exit_1_empty_repeated', 'lane-a'),
+      // p2 closed unmerged; its child is still pending.
+      job('p2', 'lane-a', false),
+      job('p2-CR1', 'lane-a', null),
+      recovery('p2-CR1', 'p2', 'claude_exit_1_empty_repeated', 'lane-a'),
+      // Rows that must not join: a runner word outside the vocabulary,
+      // a pool finish on a non-finish event, a self-parented recovery
+      // row and a recovery row whose reason is unbounded.
+      runner('ready:N1:1', 'ready:N1:1:8', 'completed'),
+      JSON.stringify({ schema: 'fleet.session-pool.v1', event: 'launch', job: 'sess-a:3', jobId: 'ready:S1:1', sessionId: 'sess-a', outcome: 'completed', ts: '2026-11-17T02:31:00Z' }),
+      recovery('p3-CR1', 'p3-CR1', 'claude_exit_1_empty_repeated', 'lane-a'),
+      recovery('p4-CR1', 'p4', 'Not A Reason!', 'lane-a'),
+      // lane-b: clean verdicts carrying no offloaded or respawn evidence.
+      job('q1', 'lane-b', true), job('q2', 'lane-b', true),
+    ].join('\n');
+    const root = runsDir(jobs);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 10, resolved: 6, merged: 4, pending: 4,
+      node_outcomes_known: 2,
+      node_verdicts: [
+        { verdict: 'fenced', jobs: 1 },
+        { verdict: 'succeeded', jobs: 1 },
+      ],
+      session_pool_outcomes_known: 2,
+      session_pool_verdicts: [
+        { verdict: 'completed', jobs: 1 },
+        { verdict: 'lease-expiry', jobs: 1 },
+      ],
+      recovery_children_known: 3,
+      recovery_reasons: [{ reason: 'claude_exit_1_empty_repeated', jobs: 2 }],
+      spawned_recovery_known: 2,
+    });
+    // p4-CR1's link recorded no bounded reason: it still counts as a
+    // recovery child but contributes no reason cell — and its parent
+    // p4 has no outcome in the window, so nothing marks it spawned.
+    // p3-CR1's self-parented row minted an outcome but joined no link.
+    // Honest zero-known, null tallies where no member recorded evidence.
+    expect(byLane['lane-b']).toMatchObject({
+      node_outcomes_known: 0, node_verdicts: null,
+      session_pool_outcomes_known: 0, session_pool_verdicts: null,
+      recovery_children_known: 0, recovery_reasons: null,
+      spawned_recovery_known: 0,
+    });
+    // Advisory only: the weight math never reads the execution record.
+    expect(report.cohorts.every((c) => c.status === 'proposed')).toBe(true);
+  });
+
+  it('tallies the eval pass^k score per cohort without feeding the weight', async () => {
+    // The outcome fold joins passk through passkFor(lane, model) from
+    // the eval.lane-scores.v1 projection under ASHLR_HOME — a score
+    // joins only when both the outcome's lane and model are recorded
+    // and the (lane, model) pair is unambiguous in a healthy
+    // projection. lane-a's m1 pair scores 0.8; its other-model and
+    // model-less members stay unscored. lane-b's m2 pair scores 0.4.
+    const ashlar = mkdtempSync(join(tmpdir(), 'router-tune-ashlr-'));
+    roots.push(ashlar);
+    mkdirSync(join(ashlar, 'eval', 'passk'), { recursive: true });
+    writeFileSync(join(ashlar, 'eval', 'passk', 'lane-scores.json'), `${JSON.stringify({
+      schema: 'eval.lane-scores.v1', generatedAt: '2026-11-18T00:00:00.000Z',
+      reportId: 'synthetic-report', k: 3, trials: 60,
+      lanes: [
+        { lane: 'lane-a', model: 'm1', tasks: 20, trials: 60, passes: 45, pass1: 0.75, ci95: null, passAtK: null, passPowK: 0.8 },
+        { lane: 'lane-b', model: 'm2', tasks: 20, trials: 60, passes: 20, pass1: 0.4, ci95: null, passAtK: null, passPowK: 0.4 },
+        // A duplicated (lane, model) pair is ambiguous and resolves null.
+        { lane: 'lane-c', model: 'm3', tasks: 20, trials: 60, passes: 30, pass1: 0.5, ci95: null, passAtK: null, passPowK: 0.9 },
+        { lane: 'lane-c', model: 'm3', tasks: 20, trials: 60, passes: 10, pass1: 0.2, ci95: null, passAtK: null, passPowK: 0.1 },
+      ],
+    })}\n`);
+    const jobs = [
+      job('s1', 'lane-a', true, { model: 'm1' }),
+      job('s2', 'lane-a', false, { model: 'm1' }),
+      // An unlisted model and a model-less member join no score.
+      job('s3', 'lane-a', true, { model: 'other' }),
+      job('s4', 'lane-a', null),
+      job('t1', 'lane-b', true, { model: 'm2' }),
+      job('u1', 'lane-c', true, { model: 'm3' }),
+    ].join('\n');
+    const root = runsDir(jobs);
+    vi.stubEnv('ASHLR_HOME', ashlar);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(report.inputs.evidence.eval).toBe('healthy');
+    expect(byLane['lane-a']).toMatchObject({ passk_known: 2, passk_mean: 0.8 });
+    expect(byLane['lane-b']).toMatchObject({ passk_known: 1, passk_mean: 0.4 });
+    // The ambiguous lane-c pair resolves null — coverage stays honest.
+    expect(byLane['lane-c']).toMatchObject({ passk_known: 0, passk_mean: null });
+    // Advisory only: the weight math never reads the eval score.
+    expect(report.cohorts.every((c) => c.status === 'proposed')).toBe(true);
+  });
+
   it('reports an all-zero non_held block with null tallies when every outcome held', async () => {
     const root = runsDir(cohortJobs('a', 'lane-a', 6, 6).join('\n'));
     const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW });

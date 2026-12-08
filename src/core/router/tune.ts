@@ -251,7 +251,31 @@ import {
 // run figure — the same dose evidence phase-times-outcomes bands
 // fleet-wide, scoped to the cohort. Advisory only — none of it
 // feeds the weight; the block is null when no member recorded a
-// phase figure, never zero-filled. The report also carries the
+// phase figure, never zero-filled. Each cohort also tallies the
+// recorded offloaded-execution, respawn and eval evidence the
+// outcome fold already joined — the same per-group figures
+// router.weight-proposals carries, folded here over every member
+// outcome (resolved or not, the cohort's attempts):
+// `node_outcomes_known`/`node_verdicts` tally the node runner's
+// `phm-node-runner.v1` finish verdicts (`succeeded`/`fenced`/`failed`
+// — the offloaded node-pack job's recorded answer to "did the work
+// run"), `session_pool_outcomes_known`/`session_pool_verdicts` the
+// session pool's `fleet.session-pool.v1` finish verdicts
+// (`completed`/`lease-expiry` — the pooled node-queue task's
+// recorded answer), `recovery_children_known`/`recovery_reasons`/
+// `spawned_recovery_known` the claude-recovery spawn links (the
+// spawned `-CR1` child's recorded parent and cause, and the parents
+// that provably earned a respawn), and `passk_known`/`passk_mean`
+// the lane+model's recorded pass^k score from the eval lane-scores
+// projection. Node-pack and pooled tasks produce result artifacts,
+// not pull requests, so a recorded verdict here means the job
+// reached its merge verdict through another path after the
+// offloaded attempt — the tallies show how much of the cohort's
+// merge evidence survived node-pool, session-pool and respawn
+// execution, and how the cohort's executor scored on the pinned
+// eval. Advisory only — none of it feeds the weight; every tally
+// is null or zero when no member recorded that evidence, never
+// zero-filled. The report also carries the
 // fleet controller's recorded lane-quality verdicts the caller
 // supplies through `controllerQuality` — the same
 // queue/fleet-controller.json route.quality.v1 read
@@ -1239,6 +1263,79 @@ export interface RouterTuneCohort {
   lane_blocked_known: number;
   lane_blocked_reasons: { reason: string; jobs: number }[] | null;
   /**
+   * Member outcomes carrying the node runner's recorded execution
+   * verdict — `phm-node-runner.v1` finish rows the outcome fold joined
+   * as `node_outcome` (`succeeded` the pack completed and staged its
+   * result artifact, `fenced` the claim lease was lost mid-run,
+   * `failed` the pack errored). Node-pack jobs produce result
+   * artifacts, not pull requests, so a recorded verdict here means the
+   * job reached its merge verdict through another path after a node
+   * attempt — the tally shows how much of the cohort's merge evidence
+   * survived node-pool execution. `node_verdicts` tallies the recorded
+   * verdict words over the same members, largest first, capped at
+   * eight. The same per-group figures router.weight-proposals carries,
+   * folded here over every member outcome (resolved or not, the
+   * cohort's attempts). Null when no member recorded a verdict —
+   * never zero-filled. Advisory only — never the weight.
+   */
+  node_outcomes_known: number;
+  node_verdicts: { verdict: string; jobs: number }[] | null;
+  /**
+   * Member outcomes carrying the session pool's recorded execution
+   * verdict — `fleet.session-pool.v1` finish rows the outcome fold
+   * joined as `session_pool_outcome` (`completed` the attempt's run
+   * returned a result reference the queue accepted, `lease-expiry`
+   * the pool stopped or failed with the task still in flight and its
+   * claim expires so the work becomes routable again uncompleted).
+   * Pooled tasks produce queue result references, not pull requests —
+   * the sibling of `node_verdicts`, showing how much of the cohort's
+   * merge evidence survived session-pool execution.
+   * `session_pool_verdicts` tallies the recorded verdict words over
+   * the same members, largest first, capped at eight. The same
+   * per-group figures router.weight-proposals carries, folded here
+   * over every member outcome. Null when no member recorded a
+   * verdict — never zero-filled. Advisory only — never the weight.
+   */
+  session_pool_outcomes_known: number;
+  session_pool_verdicts: { verdict: string; jobs: number }[] | null;
+  /**
+   * Member outcomes carrying the fleet's recorded claude-recovery
+   * spawn link — jobs.jsonl `claude_recovery` rows the outcome fold
+   * joined as `recovery_parent`/`recovery_reason` on the spawned
+   * `-CR1` child and `spawned_recovery`/`spawned_recovery_child` on
+   * the parent: the dispatcher's measured exit-1/empty respawn
+   * verdict. `recovery_children_known` counts the cohort's recovery
+   * children — retries whose merge evidence rests on a second
+   * attempt, so a cohort's held-merge rate built partly on respawns
+   * reads differently than one built on first attempts —
+   * `recovery_reasons` tallies the recorded spawn causes over the
+   * same children, largest first, capped at eight, and
+   * `spawned_recovery_known` counts the cohort's parents that
+   * provably earned a respawn. The same per-group figures
+   * router.weight-proposals carries, folded here over every member
+   * outcome. Advisory provenance — never the weight. All stay zero
+   * or null when no outcome recorded a spawn link — never
+   * zero-filled.
+   */
+  recovery_children_known: number;
+  recovery_reasons: { reason: string; jobs: number }[] | null;
+  spawned_recovery_known: number;
+  /**
+   * Member outcomes whose lane+model pair carried a recorded pass^k
+   * score — the eval.lane-scores.v1 projection's `passPowK` the
+   * outcome fold joined through `passkFor` (null unless both the
+   * outcome's lane and model are recorded and the projection is
+   * healthy). `passk_known` counts members carrying a score and
+   * `passk_mean` the mean recorded score over it — null when none
+   * recorded, never a zeroed score. A cohort whose executor the
+   * pinned eval measured weak reads the score beside its merge
+   * rate — the same per-group figures router.weight-proposals
+   * carries, folded here over every member outcome. Advisory only —
+   * never the weight.
+   */
+  passk_known: number;
+  passk_mean: number | null;
+  /**
    * The fleet controller's newest recorded lane-quality verdict for this
    * cohort's lane — the `route.quality.v1` receipt dispatchd's fleet
    * controller persists in `queue/fleet-controller.json` (post-merge
@@ -1692,6 +1789,15 @@ interface CohortAcc {
   laneHintLabels: Map<string, number>;
   laneBlockedKnown: number;
   laneBlockedReasons: Map<string, number>;
+  nodeOutcomesKnown: number;
+  nodeVerdicts: Map<string, number>;
+  sessionPoolOutcomesKnown: number;
+  sessionPoolVerdicts: Map<string, number>;
+  recoveryChildrenKnown: number;
+  recoveryReasons: Map<string, number>;
+  spawnedRecoveryKnown: number;
+  passkKnown: number;
+  passkSum: number;
 }
 
 const cohortKey = (workClass: string | null, lane: string): string =>
@@ -1769,6 +1875,10 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     claimedKnown: 0, laneOverridesKnown: 0, laneOverrideReasons: new Map(),
     laneHintsKnown: 0, laneHintLabels: new Map(),
     laneBlockedKnown: 0, laneBlockedReasons: new Map(),
+    nodeOutcomesKnown: 0, nodeVerdicts: new Map(),
+    sessionPoolOutcomesKnown: 0, sessionPoolVerdicts: new Map(),
+    recoveryChildrenKnown: 0, recoveryReasons: new Map(), spawnedRecoveryKnown: 0,
+    passkKnown: 0, passkSum: 0,
   };
   c.attempts++;
   // Decision-fidelity coverage counts ride the same member set: the
@@ -2242,6 +2352,38 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     for (const code of o.lane_hint_blocked_by) blockedCodes.add(code);
     for (const code of blockedCodes) incrementTally(c.laneBlockedReasons, code);
   }
+  // Offloaded-execution, respawn and eval evidence: the recorded
+  // verdicts for work that ran through the node pool, the session
+  // pool and the claude-recovery respawn path, plus the eval
+  // pass^k score — the same per-group figures router.weight-proposals
+  // carries, folded here over every member outcome (resolved or
+  // not, the cohort's attempts). Node-pack and pooled tasks produce
+  // result artifacts, not pull requests, so a recorded verdict here
+  // means the job reached its merge verdict through another path
+  // after the offloaded attempt — the tallies show how much of the
+  // cohort's merge evidence survived node-pool, session-pool and
+  // respawn execution. Each member contributes once per recorded
+  // word; the recovery reason tallies only inside its recorded
+  // cause (the child link's recovery_reason) and spawned_recovery
+  // counts parents that provably earned a respawn. passk joins only
+  // when the outcome's lane+model pair carried a score in a healthy
+  // lane-scores projection — the fold already gates that join, so a
+  // recorded score is the only input here. Advisory only — none of
+  // it feeds the weight.
+  if (o.node_outcome !== null) {
+    c.nodeOutcomesKnown++;
+    incrementTally(c.nodeVerdicts, o.node_outcome);
+  }
+  if (o.session_pool_outcome !== null) {
+    c.sessionPoolOutcomesKnown++;
+    incrementTally(c.sessionPoolVerdicts, o.session_pool_outcome);
+  }
+  if (o.recovery_parent !== null) {
+    c.recoveryChildrenKnown++;
+    if (o.recovery_reason !== null) incrementTally(c.recoveryReasons, o.recovery_reason);
+  }
+  if (o.spawned_recovery === true) c.spawnedRecoveryKnown++;
+  if (o.passk !== null) { c.passkKnown++; c.passkSum += o.passk; }
   acc.set(key, c);
 }
 
@@ -2549,6 +2691,15 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
       lane_hints: topJobs(c.laneHintLabels, 'lane'),
       lane_blocked_known: c.laneBlockedKnown,
       lane_blocked_reasons: topJobs(c.laneBlockedReasons, 'reason'),
+      node_outcomes_known: c.nodeOutcomesKnown,
+      node_verdicts: c.nodeOutcomesKnown === 0 ? null : topJobs(c.nodeVerdicts, 'verdict'),
+      session_pool_outcomes_known: c.sessionPoolOutcomesKnown,
+      session_pool_verdicts: c.sessionPoolOutcomesKnown === 0 ? null : topJobs(c.sessionPoolVerdicts, 'verdict'),
+      recovery_children_known: c.recoveryChildrenKnown,
+      recovery_reasons: c.recoveryChildrenKnown === 0 ? null : topJobs(c.recoveryReasons, 'reason'),
+      spawned_recovery_known: c.spawnedRecoveryKnown,
+      passk_known: c.passkKnown,
+      passk_mean: c.passkKnown === 0 ? null : r6(c.passkSum / c.passkKnown),
       controller_quality: qualityByLane?.get(c.lane) ?? null,
       weight,
       status,
