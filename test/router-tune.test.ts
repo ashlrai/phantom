@@ -1015,6 +1015,109 @@ describe('tuneRouterWeights', () => {
     expect(byLane['lane-a']!.status).toBe('proposed');
   });
 
+  it('tallies merge-queue evidence on non-held outcomes only', async () => {
+    // non_held.merge_queue is the sibling router.weight-proposals'
+    // unknown_merge_queue_* cluster scoped to members that produced no
+    // held merge: the standing PR's recorded merge-events observations —
+    // blocked reasons, check failures, the checks-passed boundary
+    // verdict, conflicts, retries and recuts. Held merges keep their
+    // merge_queue evidence in the cohort-level block but never enter
+    // non_held.merge_queue — the same partition held_environment keeps.
+    const pr = (n: number) => `https://github.com/ashlrai/phantom/pull/${n}`;
+    const claim = (id: string, lane: string, n: number): string =>
+      JSON.stringify({ job: id, event: 'claim', lane, pr_url: pr(n), ts: '2026-11-01T00:00:00Z' });
+    const phase = (id: string, lane: string, n: number, word: string, extra: Record<string, unknown> = {}): string =>
+      JSON.stringify({ job: id, lane, phase: word, pr_url: pr(n), ts: '2026-11-01T02:00:00Z', ...extra });
+    const jobs = [
+      // H1 held merge carrying queue evidence — excluded from
+      // non_held.merge_queue, still in the cohort-level block.
+      claim('H1', 'lane-a', 301),
+      phase('H1', 'lane-a', 301, 'MERGED', { mergedAt: '2026-11-01T03:00:00Z' }),
+      // F1 closed unmerged: two blockers, a required check failure, a
+      // conflict, a retry and a recut — every signal tallies.
+      claim('F1', 'lane-a', 302),
+      phase('F1', 'lane-a', 302, 'CLOSED'),
+      // F2 still running: the queue's checks-passed boundary verdict
+      // only — evidence coverage without a friction cell.
+      claim('F2', 'lane-a', 303),
+      phase('F2', 'lane-a', 303, 'RUNNING'),
+      // F3 closed unmerged whose PR recorded no merge-events rows —
+      // non-held but no merge_queue cell.
+      claim('F3', 'lane-a', 304),
+      phase('F3', 'lane-a', 304, 'CLOSED'),
+      // lane-b: one held merge carrying queue evidence — its
+      // non_held.merge_queue stays null (the null-block control).
+      claim('B1', 'lane-b', 305),
+      phase('B1', 'lane-b', 305, 'MERGED', { mergedAt: '2026-11-01T03:30:00Z' }),
+    ].join('\n');
+    const root = mkdtempSync(join(tmpdir(), 'router-tune-'));
+    roots.push(root);
+    mkdirSync(join(root, 'metrics'), { recursive: true });
+    writeFileSync(join(root, 'metrics', 'jobs.jsonl'), jobs);
+    writeFileSync(join(root, 'metrics', 'merge-events.jsonl'), [
+      '{"repo":"ashlrai/phantom","pr":301,"type":"blocked","reason":"review","at":"2026-11-01T00:30:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":302,"type":"blocked","reason":"required_checks","at":"2026-11-01T01:00:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":302,"type":"blocked","reason":"queue","at":"2026-11-01T01:05:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":302,"type":"check_observed","conclusion":"failure","required":true,"at":"2026-11-01T01:10:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":302,"type":"conflict","at":"2026-11-01T01:15:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":302,"type":"retry_requested","head_sha":"def456","at":"2026-11-01T01:20:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":302,"type":"recut_requested","at":"2026-11-01T01:25:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":303,"type":"checks_passed","at":"2026-11-01T01:30:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":305,"type":"blocked","reason":"other","at":"2026-11-01T01:40:00Z"}',
+    ].join('\n'));
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    const c = byLane['lane-a']!;
+    expect(c).toMatchObject({ attempts: 4, resolved: 3, merged: 1, pending: 1 });
+    const nh = c.non_held;
+    // H1, F1, F2, F3 — the held merge H1 is the only member excluded.
+    expect(nh.outcomes).toBe(3);
+    expect(nh.merge_queue).toEqual({
+      // F1 and F2 recorded merge-queue evidence; F3's PR saw no events
+      // and H1 is held.
+      known: 2,
+      // F1 alone recorded blocked reasons.
+      blocked: 1,
+      blocked_reasons: [
+        { reason: 'queue', jobs: 1 },
+        { reason: 'required_checks', jobs: 1 },
+      ],
+      check_failures: 1,
+      required_check_failures: 1,
+      checks_passed: 1,
+      conflicts: 1,
+      retries: 1,
+      recuts: 1,
+    });
+    // The held merge's queue evidence stays in the cohort-level block —
+    // the partition keeps it out of non_held.merge_queue. H1's 'review'
+    // blocker and F1's 'queue'/'required_checks' all tally there; F3's
+    // PR recorded no events so it holds no cell in either block.
+    expect(c.merge_queue_known).toBe(3);
+    expect(c.merge_queue).toEqual({
+      blocked: 2,
+      blocked_reasons: [
+        { reason: 'queue', jobs: 1 },
+        { reason: 'required_checks', jobs: 1 },
+        { reason: 'review', jobs: 1 },
+      ],
+      check_failures: 1,
+      required_check_failures: 1,
+      checks_passed: 1,
+      conflicts: 1,
+      retries: 1,
+      recuts: 1,
+    });
+    // lane-b's only member held — non_held.merge_queue is null, never
+    // zero-filled, while its merge_queue block still reports.
+    const b = byLane['lane-b']!;
+    expect(b.non_held.outcomes).toBe(0);
+    expect(b.non_held.merge_queue).toBeNull();
+    expect(b.merge_queue_known).toBe(1);
+    // Advisory only: the weight still rests on held-merge rate alone.
+    expect(c.weight).not.toBeNull();
+  });
+
   it('tallies joined red-master incident evidence per cohort without feeding the weight', async () => {
     // The outcome fold joins red_master from <runs>/metrics/red-master.jsonl
     // through each job's standing PR claim — the same join
@@ -1946,6 +2049,7 @@ describe('tuneRouterWeights', () => {
       pool_kinds: null,
       skip_reasons: null, defer_reasons: null, noop_reasons: null,
       market: null,
+      merge_queue: null,
     });
     // No held member recorded provider-environment evidence either.
     expect(c.held_environment).toBeNull();

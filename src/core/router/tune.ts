@@ -70,8 +70,15 @@ import {
 // rejection tallies, the chosen-lane agree/diverge split under the same
 // recorded-lane gate market_decisions applies, declared hints and
 // override codes — queue-side routing-intent context that names where
-// the market sent the cohort's unexplained work, never the weight. A
-// `held_environment` block is the
+// the market sent the cohort's unexplained work, never the weight — and
+// a nested `merge_queue` block carrying the merge-events.jsonl queue
+// evidence the outcome fold joined for the same members' standing PRs —
+// the sibling's unknown_merge_queue_* cluster: evidence coverage,
+// blocked reasons, failed and required-failed check observations, the
+// checks-passed boundary verdict, conflicts, retries and recuts — so a
+// cohort's unexplained work reads with the post-publish friction the
+// queue recorded while its merge verdict stayed unheld, never the
+// weight. A `held_environment` block is the
 // held-side complement for the three provider-environment families
 // non_held tallies — the session-handoff advisory, the confirmed
 // autobackoff provider-wall hold and the slot-throttle pool
@@ -613,7 +620,12 @@ export interface RouterTuneCohort {
    * the same members — the sibling's `unknown_market_*` cluster:
    * decision coverage, reason-code and per-lane rejection tallies,
    * the chosen-lane agree/diverge split, declared hints and override
-   * codes. Advisory only — none of it feeds the weight.
+   * codes — and `merge_queue` carries the merge-events queue evidence
+   * the outcome fold joined for the same members' standing PRs — the
+   * sibling's `unknown_merge_queue_*` cluster: evidence coverage,
+   * blocked reasons, failed and required-failed check observations,
+   * the checks-passed boundary verdict, conflicts, retries and
+   * recuts. Advisory only — none of it feeds the weight.
    */
   non_held: {
     /** Member outcomes with no held merge. */
@@ -812,6 +824,52 @@ export interface RouterTuneCohort {
       overrides: number;
       /** Recorded override-code tallies; null when none recorded. */
       override_reasons: { reason: string; jobs: number }[] | null;
+    } | null;
+    /**
+     * The merge-events queue evidence the outcome fold joined for the
+     * cohort's non-held members' standing PRs — the same `merge_queue`
+     * fields the cohort-level block tallies over every member, scoped
+     * to the members that produced no held merge: the sibling
+     * router.weight-proposals `unknown_merge_queue_*` cluster folded
+     * per cohort. `known` counts the members whose standing PR carried
+     * at least one recorded merge-events observation (the outcome
+     * fold's `merge_queue !== null` gate); `blocked` counts members
+     * whose PR recorded at least one `blocked` reason and
+     * `blocked_reasons` tallies the distinct recorded blocker codes —
+     * each member contributes each reason once however many blocked
+     * rows recorded it, largest first. `check_failures`,
+     * `required_check_failures` (the merge-blocking `required: true`
+     * subset), `checks_passed` (the observer's all-required-green
+     * boundary verdict), `conflicts`, `retries` and `recuts` count
+     * members whose PR recorded at least one of each signal. This is
+     * queue-side post-publish context like the sibling's: it names
+     * what the merge queue was doing with the cohort's unexplained
+     * work while its merge verdict stayed unheld — a PR blocked on
+     * `required_checks` or conflicted reads differently than one that
+     * saw no events — and never feeds the weight. The block is null
+     * when no non-held member recorded merge-queue evidence, never
+     * zero-filled; inside it each tally stays null when that signal
+     * recorded nothing.
+     */
+    merge_queue: {
+      /** Non-held members whose standing PR recorded merge-queue evidence. */
+      known: number;
+      /** Non-held members whose PR recorded at least one blocked reason. */
+      blocked: number;
+      /** Recorded blocked-reason tallies; null when none recorded. */
+      blocked_reasons: { reason: string; jobs: number }[] | null;
+      /** Non-held members whose PR recorded at least one failed check observation. */
+      check_failures: number;
+      /** Non-held members whose PR recorded a merge-blocking (`required: true`) check failure. */
+      required_check_failures: number;
+      /** Non-held members whose PR recorded the `checks_passed` boundary verdict. */
+      checks_passed: number;
+      /** Non-held members whose PR recorded at least one merge conflict. */
+      conflicts: number;
+      /** Non-held members whose PR recorded at least one merge-retry request. */
+      retries: number;
+      /** Non-held members whose PR recorded at least one recut request. */
+      recuts: number;
     } | null;
   };
   /**
@@ -1844,6 +1902,15 @@ interface CohortAcc {
   nonHeldMarketPreferredLabels: Map<string, number>;
   nonHeldMarketOverrides: number;
   nonHeldMarketOverrideReasons: Map<string, number>;
+  nonHeldMergeQueueKnown: number;
+  nonHeldMergeQueueBlocked: number;
+  nonHeldMergeQueueBlockedReasons: Map<string, number>;
+  nonHeldMergeQueueCheckFailures: number;
+  nonHeldMergeQueueRequiredCheckFailures: number;
+  nonHeldMergeQueueChecksPassed: number;
+  nonHeldMergeQueueConflicts: number;
+  nonHeldMergeQueueRetries: number;
+  nonHeldMergeQueueRecuts: number;
   heldHandoffs: number;
   heldHandoffTriggers: Map<string, number>;
   heldHandoffLanes: Map<string, number>;
@@ -2001,6 +2068,10 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     nonHeldMarketLaneLabels: new Map(), nonHeldMarketPreferredKnown: 0,
     nonHeldMarketPreferredLabels: new Map(), nonHeldMarketOverrides: 0,
     nonHeldMarketOverrideReasons: new Map(),
+    nonHeldMergeQueueKnown: 0, nonHeldMergeQueueBlocked: 0,
+    nonHeldMergeQueueBlockedReasons: new Map(), nonHeldMergeQueueCheckFailures: 0,
+    nonHeldMergeQueueRequiredCheckFailures: 0, nonHeldMergeQueueChecksPassed: 0,
+    nonHeldMergeQueueConflicts: 0, nonHeldMergeQueueRetries: 0, nonHeldMergeQueueRecuts: 0,
     heldHandoffs: 0, heldHandoffTriggers: new Map(), heldHandoffLanes: new Map(),
     heldHandoffTargets: new Map(),
     heldProviderWalls: 0, heldProviderWallTriggers: new Map(), heldProviderWallPatterns: new Map(),
@@ -2315,6 +2386,32 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
         c.nonHeldMarketOverrides++;
         incrementTally(c.nonHeldMarketOverrideReasons, o.market_override);
       }
+    }
+    // The merge-events queue evidence on the same non-held members —
+    // the standing PR's recorded blocked reasons, check failures,
+    // checks-passed boundary verdict, conflicts, retries and recuts the
+    // outcome fold already joined as `merge_queue`, scoped here to the
+    // members that produced no held merge: the sibling
+    // router.weight-proposals unknown_merge_queue_* cluster per cohort.
+    // Queue-side post-publish context — it names what the merge queue
+    // was doing with the cohort's unexplained work while its merge
+    // verdict stayed unheld, and never feeds the weight. Each member
+    // contributes once per recorded signal under the same gates the
+    // cohort-level merge_queue block applies.
+    if (o.merge_queue !== null) {
+      c.nonHeldMergeQueueKnown++;
+      if (o.merge_queue.blocked_reasons.length > 0) {
+        c.nonHeldMergeQueueBlocked++;
+        for (const reason of o.merge_queue.blocked_reasons) {
+          incrementTally(c.nonHeldMergeQueueBlockedReasons, reason);
+        }
+      }
+      if (o.merge_queue.check_failures > 0) c.nonHeldMergeQueueCheckFailures++;
+      if (o.merge_queue.required_check_failures > 0) c.nonHeldMergeQueueRequiredCheckFailures++;
+      if (o.merge_queue.checks_passed > 0) c.nonHeldMergeQueueChecksPassed++;
+      if (o.merge_queue.conflicts > 0) c.nonHeldMergeQueueConflicts++;
+      if (o.merge_queue.retries > 0) c.nonHeldMergeQueueRetries++;
+      if (o.merge_queue.recuts > 0) c.nonHeldMergeQueueRecuts++;
     }
   }
   // Provider-environment evidence on held merges: the same three
@@ -2842,6 +2939,17 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
           preferred: topJobs(c.nonHeldMarketPreferredLabels, 'lane'),
           overrides: c.nonHeldMarketOverrides,
           override_reasons: topJobs(c.nonHeldMarketOverrideReasons, 'reason'),
+        },
+        merge_queue: c.nonHeldMergeQueueKnown === 0 ? null : {
+          known: c.nonHeldMergeQueueKnown,
+          blocked: c.nonHeldMergeQueueBlocked,
+          blocked_reasons: topJobs(c.nonHeldMergeQueueBlockedReasons, 'reason'),
+          check_failures: c.nonHeldMergeQueueCheckFailures,
+          required_check_failures: c.nonHeldMergeQueueRequiredCheckFailures,
+          checks_passed: c.nonHeldMergeQueueChecksPassed,
+          conflicts: c.nonHeldMergeQueueConflicts,
+          retries: c.nonHeldMergeQueueRetries,
+          recuts: c.nonHeldMergeQueueRecuts,
         },
       },
       held_environment: c.heldHandoffs === 0 && c.heldProviderWalls === 0 && c.heldPoolThrottles === 0 ? null : {

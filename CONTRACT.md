@@ -2746,7 +2746,21 @@ member's recorded running lane under the same recorded-lane gate
 `market_decisions` applies, and `preferred_known`/`preferred` plus
 `overrides`/`override_reasons` tally the declared lane hints and override
 codes — queue-side routing-intent context, advisory and never folded into
-the weight, the block null when no non-held member recorded a decision.
+the weight, the block null when no non-held member recorded a decision. The
+block's nested `merge_queue` object carries the merge-events queue evidence
+the outcome fold joined for the same non-held members' standing PRs — the
+sibling's `unknown_merge_queue_*` cluster: `known` counts members whose
+standing PR carried at least one recorded merge-events observation, `blocked`
+counts members whose PR recorded at least one `blocked` reason and
+`blocked_reasons` tallies the distinct recorded blocker codes (each member
+contributes each reason once however many blocked rows recorded it), and
+`check_failures`, `required_check_failures` (the merge-blocking `required: true`
+subset), `checks_passed` (the observer's all-required-green boundary verdict),
+`conflicts`, `retries` and `recuts` count members whose PR recorded at least
+one of each signal — queue-side post-publish context naming what the merge
+queue was doing with the cohort's unexplained work while its merge verdict
+stayed unheld, advisory and never folded into the weight, the block null
+when no non-held member recorded merge-queue evidence.
 `empty_tags` tallies the fleet's recorded post-hoc
 empty-job triage — the `job.empty-tag.v1` rows `phm jobs empty --record`
 and the daemon's empty-tag-sync append to `metrics/empty-tags.jsonl`, the
