@@ -401,6 +401,24 @@ authority surface (`src/core/learn/propose.ts`).
    the fold keeps no per-failure timestamp, so the job's own stamp
    stays, merged jobs are untouched, and a contested or foreign claim
    never resolves.
+   The same ledger's `kind:'decision'` rows — the merge pipeline's own
+   recorded action on the PR (`foldCrossReviewDecisions`, consumed
+   through `crossReviewDecisionThemes`) — contribute the gate verdicts
+   neither the review-verdict nor the merge-events join can always
+   name: a `reject` action's `verdict-reject`/`review:*` codes theme
+   `review` (plus `tier1-semantic-reject`/`semantic:*`, the second-pass
+   semantic review's reject while the primary verdict approved), its
+   `tier1-failed`/tier1 failure codes theme `checks` as deterministic
+   verification evidence, and a `hold` action carrying a checks-gate
+   code (`checks-unreadable`/`checks-stale`/`checks-missing`/
+   `checks-not-successful`/`tier1-full-ci-missing`) themes `checks` —
+   recorded CI-gate evidence for the heads that never produced a
+   `check_observed` failure conclusion. Escalate, re-review and
+   enable-auto-merge actions, kill-switch/paused/invalid-head holds,
+   review-failed holds and every unmapped code are pipeline or
+   reviewer-infrastructure states and never join; only a dated decision
+   stamped at or before the job's terminal stamp orders against the
+   close, the same claim rule applies, and merged jobs are untouched.
 2. **Cluster.** Failed jobs group by engine, tier and reason theme (`timeout`,
    `empty`, `capacity`, `checks`, `format`, `review`, `other`). A cluster needs at least
    3 failures; its score is failures weighted by the lane's error rate (an
