@@ -24,6 +24,16 @@ evidence (a nonzero exit status or a recorded cause label), and an
 (`error`/`unknown` empty classes stay `failed`); a `launch_failed`
 `give_up` receipt resolves `failed`, and a publish receipt resolves
 `failed` only on the station's refusal classes (`denied`, `abort_*`).
+The sync also folds the termination evidence jobs.jsonl never gets —
+the runs-root dispatch event log's watchdog reap-kill verdicts and the
+stray-stop reaper's `queue/job-stops.jsonl`/`queue/stuck-jobs.jsonl`
+audit rows — synthesized into the same outcome-row dialect
+`learn propose`'s failure clusters fold
+(`src/core/fleet/jobs-ledger-dialect.ts`) and placed ahead of the
+jobs tail so a recorded jobs.jsonl verdict stays authoritative. A
+synthesized `job_terminated` row resolves `failed`, and its fixed
+reason (`reap_timeout`, `stuck-kill`, `ghost-closed`) becomes the
+failure class.
 Batch members contribute their own job evidence.
 Batch session wrappers and node-pool attempt telemetry are excluded from
 recovery evidence. The fold reads the fleet jobs-ledger dialect the
@@ -257,7 +267,8 @@ class (or retry/recut) met the drafting bar plus the latest qualifying
 merge — and this flag folds the same jobs-ledger tail the daemon's
 `skill-nudge` job reads (`<runs>/metrics/jobs.jsonl`, bounded to its
 newest bytes, `--runs-dir` overrides the runs dir) through the same
-`skillNudgeJobsFromLedger`, including the standing revert-set join. Each
+`skillNudgeJobsFromLedger`, including the termination journals'
+synthesized outcome rows and the standing revert-set join. Each
 card that recorded source jobs receives a `jobs` tally: `cited` distinct
 ids, `resolved` terminal outcomes partitioned into `held` merges,
 `reverted` merges, `failed`, `empty` and `cancelled`, plus `pending`
