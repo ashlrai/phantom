@@ -1110,6 +1110,10 @@ export function agentDocsText(): string {
   lines.push('Comms channels: ashlr_comms_channels — the owner-channel matrix');
   lines.push('(`phm channels`/`fleet_channels_overview`) over MCP; read-only,');
   lines.push('no arguments, masked addresses and unknown stays unknown.');
+  lines.push('Comms channels status: ashlr_comms_channels_status — the');
+  lines.push('inbound channel rollup (`phm channels status`/`fleet_channels_status`)');
+  lines.push('over MCP; read-only, no arguments, credential stays a location');
+  lines.push('label, paths home-redact and unknown stays unknown.');
   lines.push('Comms channel health: ashlr_comms_channel_health — the Slack/');
   lines.push('iMessage bridge health read (`phm fleet channel-health`/');
   lines.push('`fleet_channel_health`) over MCP; read-only, no arguments,');
