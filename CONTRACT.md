@@ -133,7 +133,7 @@ market's hint resolves to — requirements `preferred_lane`, else the lane
 column — while an explicit `null` or empty lane cell is lane-open shared
 supply reported once as `openRows`, and a row the market would reject is
 dead work, never counted; rows in other ready.tsv dialects keep the
-tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?, admission?, retryBlocks?, emptySkips?, deadJobs?, worktrees?, activeAttempts?, duplicateRequests?, repoPauses?, recoveryWaits?, terminalNoops?, precheckSkips?)`
+tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?, admission?, retryBlocks?, emptySkips?, deadJobs?, worktrees?, activeAttempts?, duplicateRequests?, repoPauses?, recoveryWaits?, terminalNoops?, precheckSkips?, launchHolds?, parks?)`
 (`src/core/fleet/unfed-market.ts`) is the shared per-line verdict behind
 `parseReadyMarketRows`: `null` when the line is not a dispatcher market row,
 `'invalid'` when the market would reject it, else the resolved row whose
@@ -273,6 +273,22 @@ queue/launch-retries.json entry still backs off toward `retry_at`,
 drops out of ready.tsv — and the row never counts as feedable or
 launchable there, while pacing, worktree and every earlier verdict keep
 their precedence; absent keeps the gate unmodelled.
+`parks` optionally carries dispatchd's precheck park verdicts
+(`readReadyParks`, a job id -> lane map) onto each row's `parkedLane`
+field — the lane whose normalized-line key still matches the job's
+queue/precheck-parked.json entry while its `retry_at` backoff is
+future. dispatchd checks the park right after launch_hold and before
+the repair/land freshness checks, so only market-chosen,
+pacing-admitted, worktree-clear, hold-clear rows reach it: a live
+verdict makes `derivedRowCodes` emit `precheck_parked` instead of
+`deferred_after_selection` — but only on the matching lane's view,
+because `park_key` hashes the normalized line with the market's chosen
+lane inside it, so the park holds only while dispatchd re-chooses that
+lane — and the row never counts as feedable or launchable there, while
+pacing, worktree, launch_hold and every earlier verdict keep their
+precedence. The verdict is null both when the caller supplied no
+evidence and when the key no longer matches or the backoff is due —
+absent keeps the gate unmodelled.
 `readReadyAdmission(root, ready, routerQueue?, options?)`
 (`src/core/fleet/ready-admission.ts`) computes those verdicts from the live
 filesystem and returns `undefined` off the dispatchd host (no
