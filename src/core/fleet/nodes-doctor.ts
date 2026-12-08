@@ -345,7 +345,19 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
       } else if (c.unverifiedSignIn === true) {
         note(caveats, `${row.name}: ${c.lane} is installed and advertised, but Phantom has no sign-in check for it — sign-in is unverified`);
       } else if (!c.advertised) {
-        note(caveats, `${row.name}: ${c.lane} is ready but not advertised — jobs cannot route to it for that lane`);
+        // Ready but unadvertised is proven capacity sitting idle — the same
+        // class the installed-but-unknown community lane above names a fix
+        // for, so this verdict names the step that claims it too. Provider
+        // and community lanes advertise through `--caps` under their own
+        // name; the local-model lane is different — `capServesLane` serves it
+        // only from the oMLX cap family the lane plan derives at join, so
+        // `--caps local-model` would advertise a name that serves nothing.
+        // Its fix is the plan (`phm node lanes`) plus the re-join that picks
+        // the advertised caps up, never a --caps spelling.
+        const fix = c.lane === 'local-model'
+          ? 'the oMLX lane plan backs its advertised caps — check `phm node lanes`, then re-join to serve local-model jobs'
+          : `re-join naming it in --caps to serve ${c.lane} jobs`;
+        note(caveats, `${row.name}: ${c.lane} is ready but not advertised — ${fix}`);
       }
     }
     // The oMLX endpoint is machine state the lane checks cannot see: a
