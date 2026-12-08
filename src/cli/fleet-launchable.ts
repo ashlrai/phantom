@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { launchableExitCode, planLaunchable, type LaunchableLane, type LaunchablePlan } from '../core/fleet/launchable.js';
 import { emptyGateSkips, readReadyRetryBlocks } from '../core/fleet/empty-retry.js';
+import { activeLaunchJobs } from '../core/fleet/active-attempts.js';
 import { readTail } from '../core/metrics/loop-collect.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
 import { readReadyAdmission } from '../core/fleet/ready-admission.js';
@@ -132,6 +133,10 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   // a ready row whose job the gate already declined is dead supply, not a
   // launchable slot — the market replay names the recorded reason instead.
   const emptySkips = jobsRead?.text == null ? undefined : emptyGateSkips(jobsRead.text);
+  // dispatchd's ACTIVE_LAUNCHES membership is a pure fold over the same
+  // jobs tail: a ready row naming an in-flight job defers as
+  // active-attempt on every lane instead of counting as launchable supply.
+  const activeAttempts = jobsRead?.text == null ? undefined : activeLaunchJobs(jobsRead.text);
   // dispatchd's finished-worktree deferral — ~/Projects/ashlrai/wt/<job>
   // marks exempted by queue/keep.txt and supervisor publish receipts — is
   // dispatchd-host state like the candidate gate; undefined off that host.
@@ -141,7 +146,7 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
     plan = await planLaunchable(
       {
         statusJson: statusText, readyTsv: ready, routerQueue, skippedEmpty: skipped,
-        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees },
+        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts },
       },
       { fillerHold: hold, promptExists: path => exists(path, true), now: Date.now() },
     );

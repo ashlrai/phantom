@@ -21,6 +21,7 @@ import { readReadyAdmission } from './ready-admission.js';
 import { emptyGateSkips, readReadyRetryBlocks } from './empty-retry.js';
 import { readReadyDeadJobs } from './ready-dead.js';
 import { readReadyWorktrees } from './ready-worktree.js';
+import { activeLaunchJobs } from './active-attempts.js';
 import {
   currentUnfed, foldClaimOverrides, foldDecisionOutcomes, foldMarketOverrides,
   foldReroutes, foldRouteRejections, foldUnfedHistory, readyHints, type UnfedReport,
@@ -168,6 +169,10 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
   // jobs tail — no probes — so it costs nothing extra on the derived view
   // and stays unmodelled when the ledger could not be read.
   const emptySkips = publishedUnfed || jobsText === null ? undefined : emptyGateSkips(jobsText);
+  // dispatchd's ACTIVE_LAUNCHES membership is a pure ledger fold over the
+  // same jobs tail — no probes — so it costs nothing extra on the derived
+  // view and stays unmodelled when the ledger could not be read.
+  const activeAttempts = publishedUnfed || jobsText === null ? undefined : activeLaunchJobs(jobsText);
   // dispatchd's pre-market dead-supply drops — queue/RETIRED plus
   // router-queue.md RETIRED lines, per-job .publish RESULT receipts and
   // queue/run .batched leases — are runs-root reads like the market inputs
@@ -188,7 +193,7 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
   try {
     current = currentUnfed(status, ready, {
       slots, models, budget, adaptive, hold, routerQueue,
-      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, nowMs,
+      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, nowMs,
     },
       runEntries === null ? null : diskGuardedJobIds(runEntries), diskGate);
   } catch (error) {
@@ -200,7 +205,7 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
     if (message === 'invalid status' || message === 'invalid lane') throw new Error('unfed-status-invalid');
     throw error;
   }
-  const advisory = capacity && ready !== null && current.statusFresh ? readyHints(ready, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees) : null;
+  const advisory = capacity && ready !== null && current.statusFresh ? readyHints(ready, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts) : null;
   const readyOpen = advisory?.byLane.get('') ?? 0;
   return {
     ...current,

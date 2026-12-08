@@ -407,9 +407,10 @@ export function readyHints(readyTsv: string, routerQueue?: string | null,
   retryBlocks?: ReadonlyMap<string, ReadonlyMap<string, string>> | null,
   emptySkips?: ReadonlyMap<string, string> | null,
   deadJobs?: ReadonlyMap<string, string> | null,
-  worktrees?: ReadonlyMap<string, string> | null):
+  worktrees?: ReadonlyMap<string, string> | null,
+  activeAttempts?: ReadonlySet<string> | null):
   { waiting: number; byLane: Map<string, number>; rows: ReadyMarketRow[]; invalid: number } {
-  const { rows: parsed, invalid } = parseReadyMarketRows(readyTsv, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees);
+  const { rows: parsed, invalid } = parseReadyMarketRows(readyTsv, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts);
   const jobs = new Set<string>();
   const rows: ReadyMarketRow[] = [];
   const byLane = new Map<string, number>();
@@ -567,7 +568,7 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
   const stop = fleetStopVerdict(data);
   // An admission-stopped tick never ran the market: the dispatcher's own
   // _waiting then uses the raw lane column from JID+tier-valid rows.
-  const strict = readyTsv === null ? null : readyHints(readyTsv, market?.routerQueue, market?.promptTexts, market?.admission, market?.retryBlocks, market?.emptySkips, market?.deadJobs, market?.worktrees);
+  const strict = readyTsv === null ? null : readyHints(readyTsv, market?.routerQueue, market?.promptTexts, market?.admission, market?.retryBlocks, market?.emptySkips, market?.deadJobs, market?.worktrees, market?.activeAttempts);
   const hints = strict !== null && readyTsv !== null && published === null && stop === 'admission_stopped'
     ? { ...stoppedReadyHints(readyTsv), rows: strict.rows, invalid: strict.invalid }
     : strict;

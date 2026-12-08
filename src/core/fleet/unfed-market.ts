@@ -191,6 +191,13 @@ export interface UnfedMarketInputs {
    * readReadyWorktrees computes them; absent or null keeps the gate
    * unmodelled and rows count exactly like before. */
   worktrees?: ReadonlyMap<string, string> | null;
+  /** dispatchd's ACTIVE_LAUNCHES membership — the job ids whose newest
+   * launch or launch_dedupe-claim receipt in metrics/jobs.jsonl has no
+   * finish/launch_terminal release (activeLaunchJobs). dispatchd checks
+   * the set per ready row before the market runs and defers a member as
+   * `active-attempt` on every lane; absent or null keeps the gate
+   * unmodelled and rows count exactly like before. */
+  activeAttempts?: ReadonlySet<string> | null;
   /** Evaluation instant (epoch ms); adaptive signals older than 300 s are ignored, status.json's last_tick freshness is judged against it, and the weekly-quota pacing gate measures each lane's reset_at window from it. */
   nowMs?: number;
   /** status.json admission.local_mid — codex-local mid-tier jobs holding slots at the tick; absent or null stays unknown. */
@@ -279,6 +286,11 @@ export interface ReadyMarketRow extends ReadyMarketFields {
    * (`worktree_pending_reap`), or null/absent when the gate has no
    * verdict — unmodelled and clean read the same. */
   worktreeCode?: string | null;
+  /** dispatchd's ACTIVE_LAUNCHES membership for this job — true while its
+   * newest launch/launch_dedupe-claim receipt has no finish or
+   * launch_terminal release (activeLaunchJobs). Null/absent when the
+   * caller supplied no evidence — unmodelled and clean read the same. */
+  activeAttempt?: boolean | null;
 }
 
 const parseJson = (text: string | null | undefined): unknown => {
@@ -484,6 +496,7 @@ export function readyMarketLine(
   emptySkips?: ReadonlyMap<string, string> | null,
   deadJobs?: ReadonlyMap<string, string> | null,
   worktrees?: ReadonlyMap<string, string> | null,
+  activeAttempts?: ReadonlySet<string> | null,
 ): ReadyMarketRow | 'invalid' | null {
   if (!line.trim() || line.startsWith('#')) return null;
   const cols = line.split('\t');
@@ -538,6 +551,7 @@ export function readyMarketLine(
     emptySkip: emptySkips?.get(job) ?? null,
     deadCode: deadJobs?.get(job) ?? null,
     worktreeCode: worktrees?.get(job) ?? null,
+    activeAttempt: activeAttempts?.has(job) === true ? true : null,
   };
 }
 
@@ -559,6 +573,8 @@ export function readyMarketLine(
  * same way (readReadyDeadJobs); absent keeps that gate unmodelled.
  * `worktrees` carries dispatchd's finished-worktree deferral codes the
  * same way (readReadyWorktrees); absent keeps that gate unmodelled.
+ * `activeAttempts` carries dispatchd's ACTIVE_LAUNCHES membership the
+ * same way (activeLaunchJobs); absent keeps that gate unmodelled.
  */
 export function parseReadyMarketRows(
   readyTsv: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
@@ -567,11 +583,12 @@ export function parseReadyMarketRows(
   emptySkips?: ReadonlyMap<string, string> | null,
   deadJobs?: ReadonlyMap<string, string> | null,
   worktrees?: ReadonlyMap<string, string> | null,
+  activeAttempts?: ReadonlySet<string> | null,
 ): { rows: ReadyMarketRow[]; invalid: number } {
   const rows: ReadyMarketRow[] = [];
   let invalid = 0;
   for (const line of readyTsv.split('\n')) {
-    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees);
+    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts);
     if (row === 'invalid') invalid++;
     else if (row !== null) rows.push(row);
   }
@@ -1075,6 +1092,16 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
     }
   }
   if (unavailable !== null) reasons.push(unavailable);
+  // dispatchd's ACTIVE_LAUNCHES gate runs per ready row before the market
+  // chooses: a row whose job still has an unfinished launch or
+  // launch_dedupe-claim receipt defers as active-attempt on every lane —
+  // ahead of the retired/recut/duplicate-request checks, the empty gate
+  // and every post-choose gate, so it supersedes all of them this tick.
+  // Like the dead-supply verdicts it keeps genuine market rejections
+  // beside it.
+  if (row.activeAttempt === true) {
+    return reasons.length ? [...reasons, 'active_attempt'] : ['active_attempt'];
+  }
   // dispatchd's pre-market dead-supply drops run before the empty gate and
   // launch admission: a retired, already-published, drained-empty or
   // batch-leased row is dead supply on every lane. The recorded code
