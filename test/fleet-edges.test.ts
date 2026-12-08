@@ -226,6 +226,54 @@ describe('fleet edges', () => {
     expect(projectFleetEdges(rows, now, undefined, undefined, undefined,
       { bodyKind: 'work.result', result: 'failed', contains: 'deploying' })).toEqual([]);
   });
+  it('narrows the receipt set by claim-key overlap before aggregating', () => {
+    const receipt = (cursor: number, receivedAt: number, envelope: BusInboxReceipt['envelope']): BusInboxReceipt =>
+      ({ cursor, receivedAt, envelope });
+    const rows = [
+      // a->b: work.post declaring two claim keys.
+      receipt(0, 9_000_000, { id: 'm1', from: 'a', to: 'b', priority: 'P2', ttl: 9_000_000, channel: 'bus',
+        body: { kind: 'work.post', jobId: 'RQ-1', title: 'post', claimKeys: ['repo:ashlrai/phantom', 'path:ashlrai/phantom:src/**'] } }),
+      // c->d: work.result carrying its own claimKey.
+      receipt(1, 9_100_000, { id: 'm2', from: 'c', to: 'd', priority: 'P2', ttl: 9_000_000, channel: 'bus',
+        body: { kind: 'work.result', jobId: 'RQ-1', outcome: 'complete', claimKey: 'repo:ashlrai/phantom' } }),
+      // e->f: work.claim on a queue key.
+      receipt(2, 9_200_000, { id: 'm3', from: 'e', to: 'f', priority: 'P2', ttl: 9_000_000, channel: 'bus',
+        body: { kind: 'work.claim', claimKey: 'queue:build', owner: 'e' } }),
+      // g->h: note naming a key-shaped string in text — never a declaration.
+      receipt(3, 9_300_000, { id: 'm4', from: 'g', to: 'h', priority: 'P2', ttl: 9_000_000, channel: 'bus',
+        body: { kind: 'note', text: 'repo:ashlrai/phantom is busy' } }),
+      // i->j: work.post declaring no keys at all.
+      receipt(4, 9_400_000, { id: 'm5', from: 'i', to: 'j', priority: 'P2', ttl: 9_000_000, channel: 'bus',
+        body: { kind: 'work.post', jobId: 'RQ-2', title: 'keyless' } }),
+    ];
+    const now = 10_000_000;
+    const edge = (from: string, to: string, messages: number, lastAt: number) =>
+      ({ from: { address: from, provider: null }, to: { address: to, provider: null },
+        messages, messagesLastHour: messages, lastAt });
+    // --key keeps only receipts whose body declares an overlapping claim key —
+    // the same busBodyClaimKeyMatch/claimKeysOverlap verdict claim acquire and
+    // every other bus read's key filter apply: a repo: query matches declared
+    // repo: and path: keys in that repo, so both work bodies answer.
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined, { key: 'repo:ashlrai/phantom' }))
+      .toEqual([edge('c', 'd', 1, 9_100_000), edge('a', 'b', 1, 9_000_000)]);
+    // A path: query overlaps the same repo's declared keys under the same rule —
+    // its glob may run past the printable-label bound and still parse.
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined, { key: 'path:ashlrai/phantom:src/core/**' }))
+      .toEqual([edge('c', 'd', 1, 9_100_000), edge('a', 'b', 1, 9_000_000)]);
+    // Same-kind keys only otherwise: the queue claim answers queue:, and a
+    // different repo or a pr: never widens the match.
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined, { key: 'queue:build' }))
+      .toEqual([edge('e', 'f', 1, 9_200_000)]);
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined, { key: 'repo:ashlrai/other' })).toEqual([]);
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined, { key: 'pr:ashlrai/phantom#12' })).toEqual([]);
+    // The keyless post and the note naming a key-shaped string never match —
+    // and the filter composes with the rest of the slice conjunctively.
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined,
+      { key: 'repo:ashlrai/phantom', contains: 'busy' })).toEqual([]);
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined,
+      { key: 'repo:ashlrai/phantom', result: 'complete' }))
+      .toEqual([edge('c', 'd', 1, 9_100_000)]);
+  });
   it('reads --from/--to through the same identity-label rule the bus reads apply', () => {
     const root = mkdtempSync(join(tmpdir(), 'fleet-edges-filter-'));
     const options = { root, now: () => 1000 };
@@ -413,10 +461,17 @@ describe('fleet edges', () => {
       const now = 10_000_000;
       expect(parseFleetEdgesQuery({ since: '2h', before: '15m', priority: 'P1',
         kind: 'HANDOFF', job: 'RQ-1', thread: 'rollout-7', bodyKind: 'note', result: 'complete',
+        key: 'path:ashlrai/phantom:src/my dir/**',
         contains: 'Deploy  Fix' }, now)).toEqual({ ok: true, options: {
         since: now - 7_200_000, before: now - 900_000, priority: 'P1',
         kind: 'handoff', job: 'RQ-1', thread: 'rollout-7', bodyKind: 'note', result: 'complete',
+        key: 'path:ashlrai/phantom:src/my dir/**',
         contains: 'deploy fix' } });
+      // The claim-key grammar is wider than the printable-label bound — a
+      // path: glob may run to 256 chars and carry spaces.
+      expect(parseFleetEdgesQuery({ key: 'repo:ashlrai/phantom' }))
+        .toEqual({ ok: true, options: { key: 'repo:ashlrai/phantom' } });
+      expect(parseFleetEdgesQuery({ key: `path:ashlrai/phantom:${'x'.repeat(250)}` }).ok).toBe(true);
       expect(parseFleetEdgesQuery({ since: '1700000000000', before: '2026-06-01T00:00:00.000Z' }, now))
         .toEqual({ ok: true, options: { since: 1_700_000_000_000, before: Date.parse('2026-06-01T00:00:00.000Z') } });
     });
@@ -439,6 +494,9 @@ describe('fleet edges', () => {
         { thread: '' }, { thread: 'has space' }, { thread: 'x'.repeat(129) },
         { bodyKind: '' }, { bodyKind: 'has space' }, { bodyKind: 'x'.repeat(129) },
         { result: '' }, { result: 'done' }, { result: 'COMPLETE' }, { result: 'x'.repeat(129) },
+        { key: '' }, { key: 'has space' }, { key: 'repo:' }, { key: 'repo:single' },
+        { key: 'queue:' }, { key: 'path:ashlrai/phantom:/abs' }, { key: 'path:ashlrai/phantom:../escape' },
+        { key: 'pr:ashlrai/phantom#0' }, { key: 'x'.repeat(300) },
         { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) },
       ]) {
         expect(parseFleetEdgesQuery(input).ok, JSON.stringify(input)).toBe(false);
@@ -628,6 +686,36 @@ describe('fleet edges', () => {
       expect(JSON.stringify(excluded.out)).not.toContain('deploying');
     });
 
+    it('passes --key through as the same claim-key overlap the bus reads apply', async () => {
+      const now = Date.now();
+      const post = (id: string, from: string, to: string, body: unknown) => appendBusInbox(
+        { id, from, to, priority: 'P2', ttl: 9_000_000, body,
+          channel: 'bus', channel_ref: id, sender: { agent_id: from, vendor: 'openai', human: false, team: true }, external: false },
+        { root, now: () => now });
+      expect(post('k1', 'a', 'b', { kind: 'work.post', jobId: 'RQ-9', title: 'post',
+        claimKeys: ['repo:ashlrai/phantom', 'path:ashlrai/phantom:src/**'] }).status).toBe('posted');
+      expect(post('k2', 'c', 'd', { kind: 'work.result', jobId: 'RQ-9', outcome: 'complete',
+        claimKey: 'repo:ashlrai/phantom' }).status).toBe('posted');
+      expect(post('k3', 'e', 'f', { kind: 'note', text: 'repo:ashlrai/phantom is busy' }).status).toBe('posted');
+      const edge = (from: string, to: string) =>
+        ({ from: { address: from, provider: 'openai' }, to: { address: to, provider: null },
+          messages: 1, messagesLastHour: 1, lastAt: now });
+      // A repo: query matches declared repo: and path: keys in that repo — the
+      // same busBodyClaimKeyMatch/claimKeysOverlap verdict claim list --key applies.
+      const repo = await run(['--root', root, '--key', 'repo:ashlrai/phantom', '--json']);
+      expect(repo.code).toBe(0);
+      expect(JSON.parse(repo.out[0]!).edges).toEqual([edge('a', 'b'), edge('c', 'd')]);
+      // A path: glob wider than the printable-label bound still parses and overlaps.
+      const glob = await run(['--root', root, '--key', 'path:ashlrai/phantom:src/my dir/**', '--json']);
+      expect(glob.code).toBe(0);
+      expect(JSON.parse(glob.out[0]!).edges).toEqual([edge('a', 'b'), edge('c', 'd')]);
+      // A key nothing declares is an honest empty list; the note naming a
+      // key-shaped string never counts as a declaration.
+      const none = await run(['--root', root, '--key', 'queue:build', '--json']);
+      expect(JSON.parse(none.out[0]!).edges).toEqual([]);
+      expect(JSON.stringify(repo.out)).not.toContain('is busy');
+    });
+
     it('notes damaged bus records in text output instead of failing the read', async () => {
       const now = Date.now();
       expect(post('ab', 'a', 'b', now).status).toBe('posted');
@@ -670,6 +758,8 @@ describe('fleet edges', () => {
         ['--body-kind', 'a', '--body-kind', 'b'],
         ['--result'], ['--result', '--json'], ['--result', 'done'], ['--result', 'COMPLETE'], ['--result', ''],
         ['--result', 'complete', '--result', 'failed'],
+        ['--key'], ['--key', '--json'], ['--key', 'has space'], ['--key', 'repo:'],
+        ['--key', 'repo:single'], ['--key', ''], ['--key', 'a', '--key', 'b'],
         ['--contains'], ['--contains', ''], ['--contains', 'x'.repeat(513)],
         ['--contains', 'a', '--contains', 'b'],
         ['--root'], ['--root', 'relative'], ['--root', root, '--root', root], ['--json', '--json'],

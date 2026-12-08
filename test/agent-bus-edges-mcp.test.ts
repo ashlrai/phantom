@@ -123,6 +123,7 @@ describe('ashlr_agent_bus_edges registration', () => {
         priority: { type: 'string' }, kind: { type: 'string' },
         job: { type: 'string' }, thread: { type: 'string' },
         bodyKind: { type: 'string' }, result: { type: 'string' },
+        key: { type: 'string' },
         contains: { type: 'string' },
       },
     });
@@ -148,6 +149,9 @@ describe('ashlr_agent_bus_edges argument gates', () => {
       { thread: 'has space' }, { thread: '' }, { thread: 5 },
       { bodyKind: 'has space' }, { bodyKind: '' }, { bodyKind: 5 },
       { result: 'done' }, { result: 'COMPLETE' }, { result: '' }, { result: 5 },
+      { key: 'has space' }, { key: '' }, { key: 'repo:' }, { key: 'repo:single' },
+      { key: 'queue:' }, { key: 'path:ashlrai/phantom:/abs' }, { key: 'path:ashlrai/phantom:../escape' },
+      { key: 5 }, { key: null }, { key: true },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 5 },
     ];
     for (const args of bad) {
@@ -283,6 +287,19 @@ describe('ashlr_agent_bus_edges read', () => {
     expect((await read({ bodyKind: 'note' })).messages).toBe(4);
     expect((await read({ result: 'complete' })).keys).toEqual(['agent:claude->agent:leader']);
     expect((await read({ result: 'failed' })).messages).toBe(0);
+    // key keeps only receipts whose body declares an overlapping claim key —
+    // the work.post's claimKeys entry here; notes and the keyless work.result
+    // never match, and a repo: query also matches declared path: keys in it.
+    const keyed = await read({ key: 'repo:ashlrai/phantom' });
+    expect(keyed.messages).toBe(1);
+    expect(keyed.keys).toEqual(['agent:leader->agent:claude']);
+    expect(keyed.edgeMessages).toEqual({ 'agent:leader->agent:claude': 1 });
+    expect((await read({ key: 'path:ashlrai/phantom:src/**' })).messages).toBe(1);
+    expect((await read({ key: 'queue:build' })).messages).toBe(0);
+    expect((await read({ key: 'repo:ashlrai/other' })).messages).toBe(0);
+    // The claim-key scope composes with the endpoint filters conjunctively.
+    expect((await read({ key: 'repo:ashlrai/phantom', from: 'agent:leader' })).messages).toBe(1);
+    expect((await read({ key: 'repo:ashlrai/phantom', to: 'agent:leader' })).messages).toBe(0);
     // since/before compose into one [since, before) window on receipt time.
     expect((await read({ since: new Date(T0 + 2 * MIN).toISOString() })).messages).toBe(4);
     expect((await read({ before: new Date(T0 + 3 * MIN).toISOString() })).messages).toBe(3);
