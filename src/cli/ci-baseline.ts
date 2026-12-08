@@ -4,9 +4,13 @@ import { analyzeCiBaseline, applyBaselineUpdates, enqueueBaselineFixes } from '.
 import { projectCiRepairShadow } from '../core/fleet/ci-repair-shadow.js';
 import { readCiReruns } from '../core/fleet/ci-rerun.js';
 
-const USAGE = 'usage: phm ci baseline [--repo owner/repo] [--json] [--queue] [--queue-file /absolute/path] [--apply] | phm ci reruns [--json]';
+const USAGE = 'usage: phm ci baseline [--repo owner/repo] [--json] [--queue] [--queue-file /absolute/path] [--apply] | phm ci reruns [--json] | phm ci risk-tier (<path>... | --paths-file <file> | --base <ref> [--head <ref>] [--cwd <dir>]) [--json]';
 
 export async function cmdCiBaseline(args: string[]): Promise<number> {
+  if (args[0] === 'risk-tier') {
+    const { cmdCiRiskTier } = await import('./ci-risk-tier.js');
+    return cmdCiRiskTier(args.slice(1));
+  }
   if (args.includes('--help') || args.includes('-h')) { console.log(USAGE); return 0; }
   if (args[0] === 'reruns') {
     if (args.slice(1).some(arg => arg !== '--json')) { console.error(USAGE); return 2; }
