@@ -59,12 +59,14 @@ describe('fleet_work_statuses argument parsing', () => {
     expect(parseFleetWorkStatusesArgs({
       job: 'RQ-9', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'blocked',
       provider: 'claude',
-      repo: 'AshlrAI/Phantom', since: '1800000000000', before: '2026-01-02T00:00:00.000Z',
+      repo: 'AshlrAI/Phantom', key: 'repo:ashlrai/phantom',
+      since: '1800000000000', before: '2026-01-02T00:00:00.000Z',
       contains: 'worker', limit: 25, claims: true,
     })).toEqual({
       job: 'RQ-9', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'blocked',
       provider: 'claude',
-      repo: 'ashlrai/phantom', since: 1_800_000_000_000, before: Date.parse('2026-01-02T00:00:00.000Z'),
+      repo: 'ashlrai/phantom', key: 'repo:ashlrai/phantom',
+      since: 1_800_000_000_000, before: Date.parse('2026-01-02T00:00:00.000Z'),
       contains: 'worker', limit: 25, claims: true,
     });
     expect(parseFleetWorkStatusesArgs({ job: 'RQ-1', status: 'done', limit: 1 }))
@@ -86,6 +88,7 @@ describe('fleet_work_statuses argument parsing', () => {
       { status: 'bogus' }, { status: 'RUNNING' }, { status: 1 }, { status: null },
       { provider: 'bogus' }, { provider: 'Devin' }, { provider: 5 }, { provider: null },
       { repo: 'not a slug' }, { repo: 'has space/x' }, { repo: 5 }, { repo: null },
+      { key: 'not a key' }, { key: 'repo:bad' }, { key: '' }, { key: 5 }, { key: null },
       { since: 5 }, { since: 'bogus' }, { since: null }, { since: '' },
       { before: 5 }, { before: 'bogus' }, { before: null }, { before: '' },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 5 }, { contains: null },
@@ -118,14 +121,16 @@ describe('fleet_work_statuses reader', () => {
     const result = await readFleetWorkStatuses(
       { job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'running',
         provider: 'devin',
-        repo: 'ashlrai/phantom', since: 1_700_000_000_000, before: 1_900_000_000_000,
+        repo: 'ashlrai/phantom', key: 'repo:ashlrai/phantom',
+        since: 1_700_000_000_000, before: 1_900_000_000_000,
         contains: 'worker', limit: 10, claims: true },
       { list },
     );
     expect(seen).toEqual([{
       job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'running',
       provider: 'devin',
-      repo: 'ashlrai/phantom', since: 1_700_000_000_000, before: 1_900_000_000_000,
+      repo: 'ashlrai/phantom', claimKey: 'repo:ashlrai/phantom',
+      since: 1_700_000_000_000, before: 1_900_000_000_000,
       contains: 'worker', limit: 10, claims: true,
     }]);
     expect(result).toMatchObject({
@@ -172,6 +177,7 @@ describe('fleet_work_statuses MCP tool', () => {
         status: { type: 'string', enum: ['queued', 'running', 'idle', 'rescheduled', 'blocked', 'done', 'failed', 'terminated'] },
         provider: { type: 'string', enum: ['grokbot', 'openai-dot', 'codex-cmp', 'codex-personal', 'devin', 'cursor-cloud', 'claude', 'glm', 'stacksync', 'local'] },
         repo: { type: 'string' },
+        key: { type: 'string' },
         since: { type: 'string' },
         before: { type: 'string' },
         contains: { type: 'string' },
@@ -188,6 +194,7 @@ describe('fleet_work_statuses MCP tool', () => {
     [{ excludeOwner: 'has space' }], [{ status: 'bogus' }], [{ status: 'RUNNING' }], [{ status: 1 }],
     [{ provider: 'bogus' }], [{ provider: 'Devin' }], [{ provider: 5 }],
     [{ repo: 'not a slug' }], [{ repo: 'has space/x' }], [{ repo: 5 }],
+    [{ key: 'not a key' }], [{ key: 'repo:bad' }], [{ key: 5 }],
     [{ since: 'bogus' }], [{ before: 5 }], [{ contains: '' }], [{ contains: 'x'.repeat(513) }],
     [{ claims: 'yes' }], [{ claims: 1 }], [{ claims: 0 }], [{ claims: null }], [{ claims: {} }],
     [{ limit: 0 }], [{ limit: 1.5 }], [{ limit: '5' }], [{ limit: 513 }],
@@ -210,12 +217,14 @@ describe('fleet_work_statuses MCP tool', () => {
     const client = await connect({ status: async () => ({}), loop: async () => ({}), workStatuses });
     const { parsed } = await callWorkStatuses(client, {
       job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'running',
-      repo: 'AshlrAI/Phantom', since: '1800000000000', before: '2026-06-01T00:00:00.000Z',
+      repo: 'AshlrAI/Phantom', key: 'repo:ashlrai/phantom',
+      since: '1800000000000', before: '2026-06-01T00:00:00.000Z',
       contains: 'worker', limit: 7, claims: true,
     });
     expect(workStatuses).toHaveBeenCalledWith({
       job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'running',
-      repo: 'ashlrai/phantom', since: 1_800_000_000_000,
+      repo: 'ashlrai/phantom', key: 'repo:ashlrai/phantom',
+      since: 1_800_000_000_000,
       before: Date.parse('2026-06-01T00:00:00.000Z'), contains: 'worker', limit: 7, claims: true,
     });
     expect(parsed).toEqual(payload);

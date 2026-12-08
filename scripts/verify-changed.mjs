@@ -197,6 +197,17 @@ const POWERSHELL_FILE = /\.ps[dm]?1$/i;
 const BATS_FILE = /\.bats$/i;
 
 /**
+ * GitHub workflow files and composite-action manifests are the only YAML
+ * whose `run:` keys carry shell payloads the yaml grammar check never
+ * parses. The bucket is deliberately narrow — `.github/dependabot.yml`,
+ * `pnpm-workspace.yaml` and every other YAML file keep the plain yaml
+ * verdict — and covers local actions at any depth under
+ * `.github/actions/` since `uses: ./.github/actions/<name>` resolves an
+ * `action.y(a)ml` at the referenced path.
+ */
+const WORKFLOW_RUN_FILE = /^\.github\/(?:workflows\/[^/]+\.ya?ml|actions\/.+\/action\.ya?ml)$/;
+
+/**
  * Dotted .js/.mjs/.cjs files are authored JavaScript every shipped tree
  * runs, but their only grammar verdict today is ESLint's parse — and
  * eslintPreflight SKIPS the whole lint step when the local install is
@@ -839,6 +850,7 @@ export function selectChangedFiles(changedPaths, existingPaths) {
     rustFiles: changed.filter((path) => existing.has(path) && /\.rs$/.test(path)),
     swiftFiles: changed.filter((path) => existing.has(path) && /\.swift$/.test(path)),
     yamlFiles: changed.filter((path) => existing.has(path) && /\.(?:ya?ml|cff)$/.test(path)),
+    workflowRunFiles: changed.filter((path) => existing.has(path) && WORKFLOW_RUN_FILE.test(path)),
     tomlFiles: changed.filter((path) => existing.has(path) && (/\.toml$/.test(path) || CARGO_LOCK_FILE.test(path))),
     cssFiles: changed.filter((path) => existing.has(path) && /\.css$/i.test(path)),
     snapFiles: changed.filter((path) => existing.has(path) && /\.snap$/i.test(path)),
@@ -2623,6 +2635,30 @@ export function runYamlSyntaxCheck(root, files, spawn = spawnSync) {
     return false;
   }
   console.log('PASS yaml syntax check');
+  return true;
+}
+
+/**
+ * Changed workflow and composite-action YAML gets its `run:` blocks parsed
+ * under the shell the runner resolves — the yaml grammar check proves the
+ * file parses but says nothing about the shell payloads inside, so a
+ * malformed `run:` script only surfaced as a red hosted run. The child
+ * script owns extraction, shell resolution and the `bash -n` /
+ * Language.Parser.ParseFile verdicts, printing FAIL lines per broken block
+ * and SKIP notes for steps whose shell cannot be proven locally; this
+ * wrapper relays its report like the realio lane check does.
+ */
+export function runWorkflowRunCheck(root, files, spawn = spawnSync) {
+  const result = spawn(process.execPath, ['scripts/workflow-run-check.mjs', ...files], {
+    cwd: root, encoding: 'utf8', timeout: 300000, maxBuffer: 16 * 1024 * 1024,
+  });
+  if (result.stdout) console.log(result.stdout.trimEnd());
+  if (result.stderr) console.error(result.stderr.trimEnd());
+  if (result.error) console.error(result.error.message);
+  if (result.status !== 0) {
+    console.log('FAIL workflow run-block check');
+    return false;
+  }
   return true;
 }
 
@@ -4709,6 +4745,10 @@ const SYNTAX_SPAWN_CHECKS = [
     ({ root }) => custodyPackagePreflight(root), ({ root }) => runCustodyPackageCheck(root)),
   spawnSyntaxSpec('yaml', 'yaml', 'yaml syntax check', 'no yaml or cff change', false,
     ({ root }) => parserPackagePreflight(root, 'yaml'), ({ root, files }) => runYamlSyntaxCheck(root, files)),
+  // Not shardable: one child walks every selected file's jobs/steps and the
+  // interpreter verdicts are already per-block spawns inside it.
+  spawnSyntaxSpec('workflowRun', 'workflowRun', 'workflow run-block check', 'no workflow or action yaml change', false,
+    ({ root }) => parserPackagePreflight(root, 'yaml'), ({ root, files }) => runWorkflowRunCheck(root, files)),
   spawnSyntaxSpec('toml', 'toml', 'toml syntax check', 'no toml or Cargo.lock change', false,
     ({ root }) => parserPackagePreflight(root, 'smol-toml'), ({ root, files }) => runTomlSyntaxCheck(root, files)),
   spawnSyntaxSpec('css', 'css', 'css syntax check', 'no css change', false,
@@ -5053,6 +5093,7 @@ async function main() {
     swift: selection.swiftFiles,
     custodyPackage: selection.custodyPackageFiles,
     yaml: selection.yamlFiles,
+    workflowRun: selection.workflowRunFiles,
     toml: selection.tomlFiles,
     css: selection.cssFiles,
     patch: selection.patchFiles,
@@ -5260,6 +5301,7 @@ async function main() {
   spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.swift);
   spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.custodyPackage);
   spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.yaml);
+  spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.workflowRun);
   spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.toml);
   spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.css);
   if (selection.snapFiles.length === 0) {

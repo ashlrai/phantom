@@ -26,7 +26,7 @@ import { busReadContains, busReadContainsMatch } from './bus-unified.js';
 import { busWorkFeedClaimOverlapIndex, busWorkFeedHoldIndex, busWorkFeedJobHold, busWorkFeedRepoKey,
   BUS_FEED_OPEN_STATUSES, BUS_WORK_HOLDS_MAX,
   type BusWorkFeedClaims, type BusWorkFeedHold } from './bus-work-feed-read.js';
-import { providerSchema, WORK_STATUSES, type WorkJob } from './bus-v2-schema.js';
+import { claimKeysOverlap, parseClaimKey, providerSchema, WORK_STATUSES, type WorkJob } from './bus-v2-schema.js';
 
 export interface BusWorkStatusesOptions {
   /** Coordination store root; defaults to the shared fleet root. */
@@ -66,6 +66,22 @@ export interface BusWorkStatusesOptions {
    * comparison is case-insensitive equality.
    */
   repo?: string;
+  /**
+   * When set, only rows whose declared claim keys overlap this v2 claim key
+   * under `claimKeysOverlap` — the same overlap verdict `claim list --key`,
+   * `claim list --jobs` and `claim acquire` apply, so "which feed-forgotten
+   * jobs declare claim scope colliding with mine" is one filtered read on
+   * the durable registry even after the feed's retained receipts roll off.
+   * A `repo:` query matches rows declaring `repo:`/`path:` keys in that
+   * repo, a `path:` query matches overlapping path globs in that repo plus
+   * the covering whole-repo `repo:` claim, and `queue:`/`pr:` queries match
+   * same-kind keys only — other kinds never cross, exactly the rule an
+   * acquire enforces. The value is a validated claim key (`parseClaimKey`
+   * rejects anything else); a well-formed key no row's declared scope
+   * overlaps is an honest empty match. Needs no claims join: the match
+   * reads each row's recorded `claimKeys`, never live holds.
+   */
+  claimKey?: string;
   /**
    * When set, only rows whose `updatedAt` lands at or after this epoch-ms
    * cutoff — the inclusive lower bound every bus read's `--since` applies.
@@ -186,6 +202,8 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
   if (provider !== undefined && !providerSchema.safeParse(provider).success) return { status: 'invalid', asOf };
   const repo = options.repo === undefined ? undefined : busWorkFeedRepoKey(options.repo);
   if (options.repo !== undefined && repo === undefined) return { status: 'invalid', asOf };
+  const claimKey = options.claimKey;
+  if (claimKey !== undefined && parseClaimKey(claimKey) === undefined) return { status: 'invalid', asOf };
   const containsNeedle = busReadContains(options.contains);
   if (containsNeedle === null) return { status: 'invalid', asOf };
   const since = options.since;
@@ -229,6 +247,7 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
   if (status !== undefined) rows = rows.filter(row => row.status === status);
   if (provider !== undefined) rows = rows.filter(row => row.provider === provider);
   if (repo !== undefined) rows = rows.filter(row => row.repo.toLowerCase() === repo);
+  if (claimKey !== undefined) rows = rows.filter(row => row.claimKeys.some(declared => claimKeysOverlap(claimKey, declared)));
   if (containsNeedle !== undefined) rows = rows.filter(row => busWorkStatusRowContains(row, containsNeedle));
   if (since !== undefined || before !== undefined) {
     rows = rows.filter(row =>

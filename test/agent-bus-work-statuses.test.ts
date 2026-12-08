@@ -92,6 +92,42 @@ describe('listBusWorkStatuses', () => {
     expect(listBusWorkStatuses({ root, now: NOW, provider: 'Devin' })).toMatchObject({ status: 'invalid' });
   });
 
+  it('filters by claim-key overlap under the claimKeysOverlap verdict claim list --key shares', () => {
+    const root = tempDir('bus-statuses-');
+    status(root, 'RQ-REPO', { claimKeys: ['repo:AshlrAI/Phantom'], updatedAt: NOW - 50_000 });
+    status(root, 'RQ-PATH', { claimKeys: ['path:ashlrai/phantom:src/**'], updatedAt: NOW - 40_000 });
+    status(root, 'RQ-QUEUE', { claimKeys: ['queue:RQ-QUEUE'], updatedAt: NOW - 30_000 });
+    status(root, 'RQ-PR', { claimKeys: ['pr:ashlrai/phantom#42'], updatedAt: NOW - 20_000 });
+    status(root, 'RQ-OTHER', { claimKeys: ['repo:ashlrai/other'], updatedAt: NOW - 10_000 });
+    status(root, 'RQ-NONE', { claimKeys: [], updatedAt: NOW });
+    // repo: matches repo:/path: declarations in that repo — the stored
+    // repo:AshlrAI/Phantom casing still overlaps the lowercase query.
+    const byRepo = listBusWorkStatuses({ root, now: NOW, claimKey: 'repo:ashlrai/phantom' });
+    if (byRepo.status !== 'ok') throw new Error('expected ok');
+    expect(byRepo.statuses.map(row => row.jobId)).toEqual(['RQ-PATH', 'RQ-REPO']);
+    // path: matches overlapping path globs plus the covering whole-repo claim.
+    const byPath = listBusWorkStatuses({ root, now: NOW, claimKey: 'path:ashlrai/phantom:src/core/**' });
+    if (byPath.status !== 'ok') throw new Error('expected ok');
+    expect(byPath.statuses.map(row => row.jobId)).toEqual(['RQ-PATH', 'RQ-REPO']);
+    // queue:/pr: match same-kind keys only — other kinds never cross.
+    expect(listBusWorkStatuses({ root, now: NOW, claimKey: 'queue:RQ-QUEUE' }))
+      .toMatchObject({ status: 'ok', statuses: [{ jobId: 'RQ-QUEUE' }] });
+    expect(listBusWorkStatuses({ root, now: NOW, claimKey: 'pr:ashlrai/phantom#42' }))
+      .toMatchObject({ status: 'ok', statuses: [{ jobId: 'RQ-PR' }] });
+    // A well-formed key nothing overlaps — and a row declaring no keys —
+    // is an honest empty match, never a widened one.
+    expect(listBusWorkStatuses({ root, now: NOW, claimKey: 'queue:absent' }))
+      .toMatchObject({ status: 'ok', statuses: [] });
+    expect(listBusWorkStatuses({ root, now: NOW, claimKey: 'repo:ashlrai/phantom', job: 'RQ-NONE' }))
+      .toMatchObject({ status: 'ok', statuses: [] });
+    // Malformed keys are invalid, never a silent empty page; the filter
+    // composes with the other registry filters.
+    expect(listBusWorkStatuses({ root, now: NOW, claimKey: 'not a key' })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkStatuses({ root, now: NOW, claimKey: 'repo:bad' })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkStatuses({ root, now: NOW, claimKey: 'repo:ashlrai/phantom', status: 'done' }))
+      .toMatchObject({ status: 'ok', statuses: [] });
+  });
+
   it('filters by owner through the identity registry and excludes one holder', () => {
     const root = tempDir('bus-statuses-');
     expect(registerAgentIdentity({ handle: 'atlas', aliases: ['lane-atlas'] }, { root }).status).toBe('created');
@@ -282,6 +318,26 @@ describe('agents bus work statuses', () => {
     expect(listed.json.statuses).toHaveLength(1);
     expect((await cli(['work', 'statuses', '--provider', 'bogus']))).toMatchObject({ code: 2 });
     expect((await cli(['work', 'statuses', '--provider', 'Devin']))).toMatchObject({ code: 2 });
+  });
+
+  it('filters by --key claim-key overlap and refuses malformed keys', async () => {
+    status(root, 'RQ-SCOPE', { claimKeys: ['repo:ashlrai/phantom', 'path:ashlrai/phantom:src/**'],
+      updatedAt: NOW - 10_000 });
+    status(root, 'RQ-QUEUE', { claimKeys: ['queue:RQ-QUEUE'], updatedAt: NOW });
+    const listed = await cli(['work', 'statuses', '--key', 'repo:ashlrai/phantom']);
+    expect(listed.code).toBe(0);
+    expect(listed.json).toMatchObject({ status: 'ok', statuses: [{ jobId: 'RQ-SCOPE' }] });
+    expect(listed.json.statuses).toHaveLength(1);
+    // queue: matches same-kind keys only.
+    const queued = await cli(['work', 'statuses', '--key', 'queue:RQ-QUEUE']);
+    expect(queued.json).toMatchObject({ status: 'ok', statuses: [{ jobId: 'RQ-QUEUE' }] });
+    // A well-formed key nothing overlaps is an honest empty page.
+    const empty = await cli(['work', 'statuses', '--key', 'pr:ashlrai/phantom#7']);
+    expect(empty.code).toBe(0);
+    expect(empty.json).toMatchObject({ status: 'ok', statuses: [] });
+    // Malformed keys are usage errors, never a silent empty page.
+    expect(await cli(['work', 'statuses', '--key', 'not a key'])).toMatchObject({ code: 2 });
+    expect(await cli(['work', 'statuses', '--key', 'repo:bad'])).toMatchObject({ code: 2 });
   });
 
   it('joins live holds under --claims and prints claimable verdicts and held lines', async () => {

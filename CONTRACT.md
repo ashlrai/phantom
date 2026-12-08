@@ -4900,8 +4900,9 @@ absent `limit` returns the whole filtered list exactly as before.
 `phm agents bus claim list [--key] [--owner] [--exclude-owner] [--origin] [--contains] [--since] [--before] [--job] [--jobs] [--diverged] [--limit]`
 prints it.
 `listBusWorkStatuses(BusWorkStatusesOptions)` (`root?`, `now?`, `job?`,
-`owner?`, `excludeOwner?`, `status?`, `provider?`, `repo?`, `since?`,
-`before?`, `contains?`, `claims?`, `limit?`) is the read-side companion over the
+`owner?`, `excludeOwner?`, `status?`, `provider?`, `repo?`, `claimKey?`,
+`since?`, `before?`, `contains?`, `claims?`, `limit?`) is the read-side
+companion over the
 coordination
 `statuses` table — the durable per-job registry every accepted
 `work.status` post writes through `setWorkStatus`, one row per job id
@@ -4911,13 +4912,20 @@ a job the feed no longer shows still answers. It returns the rows sorted
 newest `updatedAt` first (job id breaking ties) with `source` of
 `missing` (verified empty), `available` or `unavailable` (statuses
 unknown, not absent), plus `asOf`. A malformed `job`, `owner`,
-`excludeOwner`, `status`, `provider`, `repo`, `contains`, `since`,
-`before` or `limit` answers `invalid`; a set `job` keeps one exact job
+`excludeOwner`, `status`, `provider`, `repo`, `claimKey`, `contains`,
+`since`, `before` or `limit` answers `invalid`; a set `job` keeps one
+exact job
 id, `status` one `WORK_STATUSES` member, `provider` one `PROVIDERS`
 member under the same closed enum and exact match `work feed
 --provider` applies, `repo` an `owner/name` slug normalized
 through `busWorkFeedRepoKey` and compared case-insensitively against the
-stored slug, and `since`/`before` bound `updatedAt` as the same
+stored slug, `claimKey` a v2 claim key `parseClaimKey` validates —
+`claimKeysOverlap` keeps only rows whose declared claim keys overlap it
+under the same verdict `claim list --key` and claim acquire apply, so
+"which feed-forgotten jobs declare claim scope colliding with mine" is
+one filtered read on the durable registry and a well-formed key nothing
+overlaps is an honest empty match — and `since`/`before` bound
+`updatedAt` as the same
 `[since, before)` window every bus read's time filters share. A set
 `owner`/`excludeOwner` resolves through the identity registry under the
 same label rule `listBusClaims` applies — a ref matching every label of
@@ -4955,7 +4963,7 @@ page), the same honest-truncation pair `claim list --limit` reports;
 `matched`/`omitted` are present only when `limit` was given.
 `BUS_WORK_STATUSES_LIMIT_MAX` exports that bound.
 `phm agents bus work statuses [--job] [--owner] [--exclude-owner]
-[--status] [--provider] [--repo] [--since] [--before] [--contains]
+[--status] [--provider] [--repo] [--key] [--since] [--before] [--contains]
 [--claims] [--limit] [--frame
 <cli>]` prints it — one line per row (`jobId status=… owner=… provider=…
 repo=… updated=<iso> keys=… [claimable=yes|no|unknown]`) plus `held …`
