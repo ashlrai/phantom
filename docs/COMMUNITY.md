@@ -62,6 +62,11 @@ an issue the tracker itself has assigned prints
 without closing it prints `merged PR #N … references this issue` — related
 work may already be on master, so verify the issue's acceptance criteria
 before starting, or say so on the issue if they are already satisfied. An
+issue a pull request referenced but that closed without merging prints
+`unmerged PR #N … referenced this issue but closed without merging` — a
+prior attempt that landed nothing through that PR, so the work either
+arrived another way or was rejected; check master and the closed PR before
+assuming untouched supply (the mark never reorders the list). An
 issue whose landed-work check could not finish is named under
 `mergedRefsUnknown` instead: for those, no `merged PR` line means
 unverified, not clean. Each is a prompt to check the issue and its comments

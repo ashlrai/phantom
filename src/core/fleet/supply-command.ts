@@ -363,6 +363,21 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       issue, prs: [...res.refs].sort((a, b) => a - b),
       ...(res.truncated ? { truncated: true as const } : {}),
     }]).sort((a, b) => a.issue - b.issue);
+    // The same timeline walk's closed-unmerged half: a pull request that
+    // referenced the issue and closed without merging is a completed attempt
+    // that did not land — for a still-open issue the work either arrived
+    // another way or the approach was rejected, so it is check-first
+    // evidence, never a landed-work verdict and never a demotion. The
+    // report names every checked candidate carrying one under `unmergedRefs`
+    // — the same coverage mergedRefs keeps — so the attempt evidence stays
+    // inspectable even for issues the page bound kept off the list; each
+    // entry's `truncated` flag admits a page-bound walk found only part of
+    // the reference set.
+    const unmergedRefs = [...mergedByIssue.entries()].flatMap(([issue, res]) =>
+      res.unmerged === undefined || res.unmerged.length === 0 ? [] : [{
+        issue, prs: [...res.unmerged].sort((a, b) => a - b),
+        ...(res.truncated ? { truncated: true as const } : {}),
+      }]).sort((a, b) => a.issue - b.issue);
     const mergedUnknownSorted = [...new Set(mergedUnknown)].sort((a, b) => a - b);
     // The tracker vetting marks --lane demotes behind verified supply also
     // rank the contributor page: an issue the tracker has assigned, locked,
@@ -399,14 +414,16 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // clean bill.
     const inFlightByIssue = new Map(inFlight.map(entry => [entry.issue, entry]));
     const landedByIssue = new Map(mergedRefs.map(entry => [entry.issue, entry]));
+    const unmergedByIssue = new Map(unmergedRefs.map(entry => [entry.issue, entry]));
     const unknownByIssue = new Set(mergedUnknownSorted);
     const markedItems: SupplyContributorItem[] = items.map(item => {
       const issue = supplyIssueNumber(item.ref);
       if (issue === null) return item;
       const flight = inFlightByIssue.get(issue);
       const landed = landedByIssue.get(issue);
+      const attempted = unmergedByIssue.get(issue);
       const unknown = unknownByIssue.has(issue);
-      if (flight === undefined && landed === undefined && !unknown) return item;
+      if (flight === undefined && landed === undefined && attempted === undefined && !unknown) return item;
       return {
         ...item,
         ...(flight === undefined ? {} : {
@@ -414,6 +431,13 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
           ...(flight.claimActivity === undefined ? {} : { claimActivity: flight.claimActivity }),
         }),
         ...(landed === undefined ? {} : { landedRefs: landed.prs }),
+        // The closed-unmerged attempts ride beside the landed marks the same
+        // way: repeated from the report's unmergedRefs entry so a --json
+        // consumer reads the prior-attempt evidence off the item itself.
+        // Unlike landedRefs it never demotes — a PR closed unmerged landed
+        // nothing, so the item keeps its tier and the mark is check-first
+        // evidence only.
+        ...(attempted === undefined ? {} : { unmergedRefs: attempted.prs }),
         ...(unknown ? { mergedRefsUnknown: true as const } : {}),
       };
     });
@@ -456,7 +480,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       // unknown source's `fix` does — absent on every other remote read,
       // where no divergence was proven.
       ...(checkoutUrlsWithheld ? { checkoutRemoteFix: CHECKOUT_REMOTE_FIX } : {}),
-      requested: limit, emitted: items.length, available: ranked.length, gap: limit - items.length, sources, items: markedItems, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted, flagged };
+      requested: limit, emitted: items.length, available: ranked.length, gap: limit - items.length, sources, items: markedItems, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted, unmergedRefs, flagged };
     if (json) { console.log(JSON.stringify(report)); return 0; }
     for (const item of markedItems) {
       console.log(`${item.ref} — ${item.title}`);
@@ -554,6 +578,18 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
         const shown = landed.prs.slice(0, 3);
         console.log(`  merged PR ${shown.map(pr => `#${pr} https://github.com/${ISSUES_REPO}/pull/${pr}`).join(', ')}${landed.prs.length > shown.length ? ` +${landed.prs.length - shown.length} more` : ''} references this issue${landed.truncated === true ? ' (partial — the timeline check hit its page bound)' : ''} — related work may already be on master; verify the acceptance criteria before starting`);
       }
+      // The prior-attempt mark prints beside the landed-work mark: a pull
+      // request that referenced the issue and closed without merging is a
+      // completed attempt that did not land through it — the work either
+      // arrived another way or the approach was rejected, so the
+      // contributor checks master and the closed PR before assuming
+      // untouched supply. It never demotes: nothing landed through that
+      // PR, so the item keeps its tier and this stays check-first evidence.
+      const attempted = issue === null ? undefined : unmergedByIssue.get(issue);
+      if (attempted !== undefined) {
+        const shown = attempted.prs.slice(0, 3);
+        console.log(`  unmerged PR ${shown.map(pr => `#${pr} https://github.com/${ISSUES_REPO}/pull/${pr}`).join(', ')}${attempted.prs.length > shown.length ? ` +${attempted.prs.length - shown.length} more` : ''} referenced this issue but closed without merging${attempted.truncated === true ? ' (partial — the timeline check hit its page bound)' : ''} — a prior attempt; check whether the work landed another way or was rejected before starting`);
+      }
       // A timeline check that did not complete — unreadable, or cut off at
       // the page bound — prints its own caveat after the marks: the issue's
       // landed-work verdict stays open, so merged work can neither be ruled
@@ -575,6 +611,18 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
         .map(e => `issue #${e.issue} (PR${e.prs.length === 1 ? '' : 's'} ${e.prs.slice(0, 3).join(', ')}${e.prs.length > 3 ? ` +${e.prs.length - 3} more` : ''})`)
         .join(', ');
       console.log(`Possibly-landed work ranks last, never dropped — ${mergedRefs.length} issue candidate${mergedRefs.length === 1 ? '' : 's'} a merged pull request referenced: ${shown}${mergedRefs.length > 3 ? ` +${mergedRefs.length - 3} more` : ''}. Verify what remains on master before starting.`);
+    }
+    // The prior-attempt evidence is named once the same way: unmergedRefs
+    // covers every checked candidate, so the notice can name issues the
+    // page bound kept off the list too. Unlike the landed set it changes
+    // no ranking — a closed-unmerged reference is check-first evidence, so
+    // the notice says what it is rather than claiming a demotion. At most
+    // three entries show; the JSON report always carries the full list.
+    if (unmergedRefs.length > 0) {
+      const shown = unmergedRefs.slice(0, 3)
+        .map(e => `issue #${e.issue} (PR${e.prs.length === 1 ? '' : 's'} ${e.prs.slice(0, 3).join(', ')}${e.prs.length > 3 ? ` +${e.prs.length - 3} more` : ''})`)
+        .join(', ');
+      console.log(`Prior attempts closed unmerged — ${unmergedRefs.length} issue candidate${unmergedRefs.length === 1 ? '' : 's'} a pull request referenced but closed without merging: ${shown}${unmergedRefs.length > 3 ? ` +${unmergedRefs.length - 3} more` : ''}. The work may have landed another way or still be needed — check master and the closed PRs before starting.`);
     }
     // And the check that could not finish is named the same way --lane
     // names it: mergedRefsUnknown covers every checked candidate, so an

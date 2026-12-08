@@ -1707,7 +1707,7 @@ describe('fleet supply work', () => {
       source: { issue: { number: n, state: 'open' } },
     });
 
-    it('collects merged PR references and ignores unmerged, issue and unrelated events', async () => {
+    it('collects merged PR references and reports closed-unmerged attempts separately', async () => {
       const refs = await readIssueMergedRefs(8581, {
         fetchImpl: (async () => jsonResponse([
           mergedPrRef(8634),
@@ -1722,7 +1722,10 @@ describe('fleet supply work', () => {
           null,
         ])) as unknown as typeof fetch,
       });
-      expect(refs).toEqual({ refs: [8634], truncated: false });
+      // The merged set keeps only landed work; the closed-unmerged attempt is
+      // reported beside it, never folded in — and the open PR's passing
+      // mention and the issue-to-issue source stay out of both.
+      expect(refs).toEqual({ refs: [8634], truncated: false, unmerged: [8587] });
     });
 
     it('dedupes and sorts merged PR numbers across events', async () => {
@@ -1809,6 +1812,79 @@ describe('fleet supply work', () => {
       expect(fetchImpl).toHaveBeenCalledTimes(5);
     });
 
+    it('collects closed-unmerged attempts without merged refs, deduped and sorted', async () => {
+      const refs = await readIssueMergedRefs(8585, {
+        fetchImpl: (async () => jsonResponse([
+          unmergedPrRef(8587), unmergedPrRef(8587), unmergedPrRef(8601),
+          openPrRef(8700), issueRef(9000),
+        ])) as unknown as typeof fetch,
+      });
+      // A timeline whose only PR references closed unmerged reports empty
+      // merged refs — never a guessed landed verdict — with the attempts
+      // beside them. The open PR's mention and the issue-to-issue source
+      // stay out of both sets.
+      expect(refs).toEqual({ refs: [], truncated: false, unmerged: [8587, 8601] });
+    });
+
+    it('omits unmerged entirely when the walk finds no closed-unmerged attempt', async () => {
+      const refs = await readIssueMergedRefs(9, {
+        fetchImpl: (async () => jsonResponse([mergedPrRef(55), openPrRef(56)])) as unknown as typeof fetch,
+      });
+      // Absent stays absent: no closed-unmerged attempt means no `unmerged`
+      // key at all, so callers reading the field never mistake an empty
+      // verdict for a checked one.
+      expect(refs).toEqual({ refs: [55], truncated: false });
+      expect(refs).not.toHaveProperty('unmerged');
+    });
+
+    it('keeps a merged PR out of the unmerged set even when both shapes appear', async () => {
+      const refs = await readIssueMergedRefs(7, {
+        fetchImpl: (async () => jsonResponse([
+          mergedPrRef(101), unmergedPrRef(102),
+        ])) as unknown as typeof fetch,
+      });
+      // merged_at wins over state: a merged PR's state is 'closed' too, so
+      // without the merged-first split it would count as an attempt that
+      // landed nothing.
+      expect(refs).toEqual({ refs: [101], truncated: false, unmerged: [102] });
+    });
+
+    it('does not mark a PR unmerged when its state is missing or unrecognized', async () => {
+      const noState = { event: 'cross-referenced', source: { issue: { number: 77, pull_request: { merged_at: null } } } };
+      const otherState = { event: 'cross-referenced', source: { issue: { number: 78, state: 'open', pull_request: { merged_at: null } } } };
+      const refs = await readIssueMergedRefs(3, {
+        fetchImpl: (async () => jsonResponse([noState, otherState])) as unknown as typeof fetch,
+      });
+      // Only a proven-closed state marks an attempt: a missing or open
+      // state cannot vouch the PR ended, so it emits no mark rather than
+      // guessing "attempted".
+      expect(refs).toEqual({ refs: [], truncated: false });
+      expect(refs).not.toHaveProperty('unmerged');
+    });
+
+    it('reports unmerged attempts found inside a truncated walk as a lower bound', async () => {
+      const fullPage = Array.from({ length: 99 }, () => ({ event: 'labeled' }));
+      fullPage.push(unmergedPrRef(9001));
+      const fetchImpl = vi.fn(async () => jsonResponse(fullPage));
+      const refs = await readIssueMergedRefs(4, { fetchImpl: fetchImpl as unknown as typeof fetch });
+      // Five full pages: the attempts found inside the bound are reported
+      // flagged truncated — a lower bound on the attempts that exist, the
+      // same honesty the merged half keeps.
+      expect(refs).toEqual({ refs: [], truncated: true, unmerged: [9001] });
+      expect(fetchImpl).toHaveBeenCalledTimes(5);
+    });
+
+    it('accumulates unmerged attempts across timeline pages', async () => {
+      const fullPage = Array.from({ length: 99 }, () => ({ event: 'labeled' }));
+      fullPage.push(unmergedPrRef(9101));
+      const fetchImpl = vi.fn()
+        .mockImplementationOnce(async () => jsonResponse(fullPage))
+        .mockImplementationOnce(async () => jsonResponse([unmergedPrRef(9102)]));
+      const refs = await readIssueMergedRefs(4, { fetchImpl: fetchImpl as unknown as typeof fetch });
+      expect(refs).toEqual({ refs: [], truncated: false, unmerged: [9101, 9102] });
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+
     it('rejects a non-positive issue number without touching the network', async () => {
       const fetchImpl = vi.fn();
       for (const bad of [0, -3, 1.5, NaN]) {
@@ -1893,9 +1969,10 @@ describe('fleet supply work', () => {
         checkoutElsewhere?: string; checkoutRemotes?: string[]; checkoutRemoteFix?: string;
         requested: number; emitted: number; available: number; gap: number;
         sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
-        items: { kind: string; ref: string; title: string; url?: string; excerpt?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; locked?: boolean; goodFirstIssue?: true; triageHold?: string[]; notWorkable?: string[]; authorAssociation?: string; reactionCount?: number; inFlightPrs?: number[]; claimActivity?: string; landedRefs?: number[]; mergedRefsUnknown?: boolean }[];
+        items: { kind: string; ref: string; title: string; url?: string; excerpt?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; locked?: boolean; goodFirstIssue?: true; triageHold?: string[]; notWorkable?: string[]; authorAssociation?: string; reactionCount?: number; inFlightPrs?: number[]; claimActivity?: string; landedRefs?: number[]; unmergedRefs?: number[]; mergedRefsUnknown?: boolean }[];
         inFlight: { issue: number; prs: number[]; claimActivity?: string }[];
         mergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
+        unmergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
         mergedRefsUnknown: number[];
         flagged: { issue: number; assigned?: true; locked?: true; triageHold?: string[]; notWorkable?: string[] }[];
       } };
@@ -3129,6 +3206,145 @@ describe('fleet supply work', () => {
           expect(byRef.get(ref)).not.toHaveProperty('landedRefs');
           expect(byRef.get(ref)).not.toHaveProperty('mergedRefsUnknown');
         }
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('marks issues a closed-unmerged pull request referenced as unmergedRefs, never demoting', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readMergedRefs: async (issue: number) => issue === 8585
+            ? { refs: [], truncated: false, unmerged: [8587] }
+            : { refs: [], truncated: false },
+        });
+        expect(code).toBe(0);
+        // The report names the attempt under unmergedRefs in the same
+        // {issue, prs} shape mergedRefs keeps, sorted by issue — and the
+        // item repeats it so a --json consumer need not join the array.
+        expect(report.unmergedRefs).toEqual([{ issue: 8585, prs: [8587] }]);
+        const item = report.items.find(i => i.ref === 'GitHub issue #8585');
+        expect(item).toMatchObject({ unmergedRefs: [8587] });
+        // A prior attempt that landed nothing is check-first evidence, not
+        // a landed verdict: the item keeps its clean-tier position ahead of
+        // the landed tier, carries no landedRefs, and nothing demotes.
+        expect(item).not.toHaveProperty('landedRefs');
+        expect(report.items.map(i => i.ref)).toEqual([
+          'GitHub issue #8585', 'GitHub issue #8582', 'ROADMAP.md:4', 'src/core/x.ts:9',
+        ]);
+        expect(report.mergedRefs).toEqual([]);
+        expect(report.mergedRefsUnknown).toEqual([]);
+        // The unmerged half never feeds the unknown list: the timeline read
+        // completed, so the attempt evidence is verified, not a lower bound.
+        for (const other of report.items.filter(i => i !== item)) {
+          expect(other).not.toHaveProperty('unmergedRefs');
+        }
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('carries merged and unmerged marks together when an issue saw both outcomes', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readMergedRefs: async (issue: number) => issue === 8585
+            ? { refs: [12099], truncated: false, unmerged: [8587, 8588] }
+            : { refs: [], truncated: false },
+        });
+        expect(code).toBe(0);
+        // The two outcomes are independent evidence: the landed half still
+        // demotes and marks landedRefs, the attempts mark unmergedRefs
+        // beside it — a contributor sees both the possibly-landed work and
+        // the prior attempts that did not land.
+        expect(report.mergedRefs).toEqual([{ issue: 8585, prs: [12099] }]);
+        expect(report.unmergedRefs).toEqual([{ issue: 8585, prs: [8587, 8588] }]);
+        const item = report.items.find(i => i.ref === 'GitHub issue #8585');
+        expect(item).toMatchObject({ landedRefs: [12099], unmergedRefs: [8587, 8588] });
+        // The landed tier still applies: the item emits last.
+        expect(report.items.map(i => i.ref)).toEqual([
+          'GitHub issue #8582', 'ROADMAP.md:4', 'src/core/x.ts:9', 'GitHub issue #8585',
+        ]);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('flags a truncated unmerged walk as partial evidence in the report', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readMergedRefs: async (issue: number) => issue === 8582
+            ? { refs: [], truncated: true, unmerged: [8700] }
+            : { refs: [], truncated: false },
+        });
+        expect(code).toBe(0);
+        // The walk hit its page bound after finding the attempt: the found
+        // set is a lower bound, so the entry carries truncated and the
+        // issue joins mergedRefsUnknown — the same coverage honesty the
+        // merged half keeps, since pages past the bound were never read.
+        expect(report.unmergedRefs).toEqual([{ issue: 8582, prs: [8700], truncated: true }]);
+        expect(report.mergedRefsUnknown).toEqual([8582]);
+        expect(report.sources.timelines).toEqual({ status: 'ok', count: 2, partial: true });
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('prints the closed-unmerged mark and summary notice in text mode', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor', '--n', '4'], {
+          ...contributorDeps(root),
+          readMergedRefs: async (issue: number) => issue === 8585
+            ? { refs: [], truncated: false, unmerged: [8587] }
+            : { refs: [], truncated: false },
+        })).toBe(0);
+        const text = out.join('\n');
+        // The per-item line names the attempt and its PR link, and warns the
+        // work may have landed another way or been rejected — check-first,
+        // never a landed verdict.
+        expect(text).toContain('unmerged PR #8587 https://github.com/ashlrai/phantom/pull/8587 referenced this issue but closed without merging');
+        expect(text).toContain('a prior attempt; check whether the work landed another way or was rejected before starting');
+        // Only the attempted issue carries the per-item line — the summary
+        // notice names it once more in different wording below.
+        const blocks = text.split('\n').filter(l => l.includes('referenced this issue but closed without merging'));
+        expect(blocks).toHaveLength(1);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('names the prior-attempt summary once in text mode', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor', '--n', '4'], {
+          ...contributorDeps(root),
+          readMergedRefs: async (issue: number) => issue === 8585
+            ? { refs: [], truncated: false, unmerged: [8587] }
+            : { refs: [], truncated: false },
+        })).toBe(0);
+        const text = out.join('\n');
+        // The footer names the evidence once, like the possibly-landed
+        // notice — the count and the issue/PR pairs, capped at three.
+        expect(text).toContain('Prior attempts closed unmerged — 1 issue candidate a pull request referenced but closed without merging: issue #8585 (PR 8587).');
+        expect(text).toContain('check master and the closed PRs before starting');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('leaves clean items unmarked when no closed-unmerged attempt exists', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readMergedRefs: async () => ({ refs: [], truncated: false }),
+        });
+        expect(code).toBe(0);
+        // Absent stays absent: no attempt found means no item carries
+        // unmergedRefs and the report array stays empty — never a guessed
+        // "no attempts" verdict printed as data.
+        for (const item of report.items) {
+          expect(item).not.toHaveProperty('unmergedRefs');
+        }
+        expect(report.unmergedRefs).toEqual([]);
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 

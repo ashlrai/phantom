@@ -860,6 +860,18 @@ export interface SupplyContributorItem {
    *  the item. An absent `landedRefs` beside this mark is an unrun check,
    *  never verified-clean. Checkout-local items never carry it. */
   mergedRefsUnknown?: true;
+  /** Issue items only: the pull requests that referenced this issue and
+   *  closed without merging — completed attempts that did not land through
+   *  that PR, repeated from the report's `unmergedRefs` entry so the item
+   *  carries its own check-first evidence. For a still-open issue such a
+   *  reference means the work either landed another way or the approach was
+   *  rejected, so the contributor verifies what remains on master before
+   *  assuming untouched supply — the same check-first reading `landedRefs`
+   *  carries, weaker evidence so it never demotes the item. Sorted positive
+   *  integers; absent when the timeline check found no closed-unmerged
+   *  reference or did not complete — unknown stays unknown, never a guessed
+   *  empty verdict. Checkout-local items never carry it. */
+  unmergedRefs?: number[];
 }
 
 /** readIssues' source spelling; the captured number builds the issue URL. */
@@ -1517,14 +1529,20 @@ export async function readOpenPrIssueRefs(deps: SupplyIssueScanDeps = {}): Promi
 const TIMELINE_MAX_PAGES = 5;
 
 /**
- * One timeline page's merged pull-request references. Only a
- * `cross-referenced` event whose source is a pull request with a `merged_at`
- * stamp counts: GitHub records every `#N` mention there, and merged_at is
- * the field that separates landed work from an open PR, an issue-to-issue
- * mention, or a PR closed unmerged — none of which delivered anything.
+ * One timeline page's pull-request references, split by outcome. Only a
+ * `cross-referenced` event whose source is a pull request counts at all:
+ * GitHub records every `#N` mention there. A merged PR (`merged_at` stamped)
+ * is landed-work evidence; a PR whose state is `closed` with no `merged_at`
+ * is a completed attempt that did not land — a prior fix closed unmerged,
+ * which for a still-open issue means the work either landed another way or
+ * was rejected, so the contributor checks before assuming untouched supply.
+ * An open PR's passing mention is neither: it is still in flight (the
+ * open-PR closing scan owns that verdict) and proves nothing about landing.
+ * Issue-to-issue sources carry no `pull_request` key and never match.
  */
-function timelineMergedRefs(events: unknown[]): number[] {
-  const prs = new Set<number>();
+function timelinePrRefs(events: unknown[]): { merged: number[]; unmerged: number[] } {
+  const merged = new Set<number>();
+  const unmerged = new Set<number>();
   for (const event of events) {
     if (event === null || typeof event !== 'object' || Array.isArray(event)) continue;
     const row = event as Record<string, unknown>;
@@ -1536,12 +1554,16 @@ function timelineMergedRefs(events: unknown[]): number[] {
     const subject = ref as Record<string, unknown>;
     const pr = subject['pull_request'];
     if (pr === null || typeof pr !== 'object' || Array.isArray(pr)) continue;
-    const mergedAt = (pr as Record<string, unknown>)['merged_at'];
-    if (typeof mergedAt !== 'string' || mergedAt === '') continue;
     const number = subject['number'];
-    if (typeof number === 'number' && Number.isInteger(number) && number > 0) prs.add(number);
+    if (typeof number !== 'number' || !Number.isInteger(number) || number <= 0) continue;
+    const mergedAt = (pr as Record<string, unknown>)['merged_at'];
+    if (typeof mergedAt === 'string' && mergedAt !== '') { merged.add(number); continue; }
+    // Only a proven-closed state marks an unmerged attempt: a missing or
+    // unrecognized state cannot vouch the reference's PR ended, so it emits
+    // no mark rather than guessing "attempted".
+    if (subject['state'] === 'closed') unmerged.add(number);
   }
-  return [...prs];
+  return { merged: [...merged], unmerged: [...unmerged] };
 }
 
 /**
@@ -1586,19 +1608,28 @@ async function timelinePage(issue: number, page: number, deps: SupplyIssueScanDe
 export interface IssueMergedRefs {
   refs: readonly number[];
   truncated: boolean;
+  /** The closed-unmerged pull requests that referenced the issue in the same
+   *  walk — completed attempts that did not land through that PR. Present
+   *  only when the walk found at least one; absent means none were found
+   *  inside the pages read (or the walk never completed, which
+   *  `mergedRefsUnknown` already reports), never a guessed empty verdict.
+   *  Like `refs`, a `truncated` walk's list is a lower bound on the attempts
+   *  that exist. */
+  unmerged?: readonly number[];
 }
 
 /**
- * The merged pull requests that reference one issue — the landed-work half
- * of the contributor supply marks. An issue stays open whenever its work
- * arrived through a reference that was not a closing keyword (a `#N`
- * mention, a `part of` note, a PR merged before the Fixes convention), so
- * the open-PR scan cannot see it; the issue's own timeline can. Returns the
- * found PR numbers with the walk's completeness, or null when any page of
- * the timeline cannot be read — a partial walk cannot prove the reference
- * set, so the caller reports the mark unknown rather than guessing
- * "nothing merged". A walk stopped at the page bound is partial too: it
- * returns its finds flagged `truncated`, never as a complete set.
+ * The pull requests that reference one issue, split by outcome — the
+ * landed-work half of the contributor supply marks in `refs`, plus the
+ * closed-unmerged attempts `unmerged` reports. An issue stays open whenever
+ * its work arrived through a reference that was not a closing keyword (a
+ * `#N` mention, a `part of` note, a PR merged before the Fixes convention),
+ * so the open-PR scan cannot see it; the issue's own timeline can. Returns
+ * the found PR numbers with the walk's completeness, or null when any page
+ * of the timeline cannot be read — a partial walk cannot prove the
+ * reference set, so the caller reports the mark unknown rather than
+ * guessing "nothing merged". A walk stopped at the page bound is partial
+ * too: it returns its finds flagged `truncated`, never as a complete set.
  */
 export async function readIssueMergedRefs(
   issue: number,
@@ -1607,15 +1638,26 @@ export async function readIssueMergedRefs(
 ): Promise<IssueMergedRefs | null> {
   if (!Number.isInteger(issue) || issue <= 0) return null;
   const found = new Set<number>();
+  const attempted = new Set<number>();
   try {
     for (let page = 1; page <= TIMELINE_MAX_PAGES; page++) {
       const events = await timelinePage(issue, page, deps, anonymousDown);
-      for (const n of timelineMergedRefs(events)) found.add(n);
+      const refs = timelinePrRefs(events);
+      for (const n of refs.merged) found.add(n);
+      for (const n of refs.unmerged) attempted.add(n);
       // A short page ends the walk — every event was read, so the found
-      // set is complete. Only a full page at the bound falls through to
+      // sets are complete. Only a full page at the bound falls through to
       // the truncated return below.
-      if (events.length < 100) return { refs: [...found].sort((a, b) => a - b), truncated: false };
+      if (events.length < 100) {
+        return {
+          refs: [...found].sort((a, b) => a - b), truncated: false,
+          ...(attempted.size === 0 ? {} : { unmerged: [...attempted].sort((a, b) => a - b) }),
+        };
+      }
     }
   } catch { return null; }
-  return { refs: [...found].sort((a, b) => a - b), truncated: true };
+  return {
+    refs: [...found].sort((a, b) => a - b), truncated: true,
+    ...(attempted.size === 0 ? {} : { unmerged: [...attempted].sort((a, b) => a - b) }),
+  };
 }
