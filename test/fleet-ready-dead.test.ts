@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  batchedJobIds, drainTargetRepo, publishResultLine, publishResultPr, readReadyDeadJobs, retiredJobIds,
-  DEAD_SUPPLY_BATCH_LEASED, DEAD_SUPPLY_RESULT_EMPTY, DEAD_SUPPLY_RESULT_PR, DEAD_SUPPLY_RETIRED,
+  batchedJobIds, drainTargetRepo, publishResultLine, publishResultPr, readReadyDeadJobs, recoveryDeadCode,
+  recoveryRelations, retiredJobIds,
+  DEAD_SUPPLY_BATCH_LEASED, DEAD_SUPPLY_RECOVERY_DONE, DEAD_SUPPLY_RECOVERY_PARENT,
+  DEAD_SUPPLY_RESULT_EMPTY, DEAD_SUPPLY_RESULT_PR, DEAD_SUPPLY_RETIRED,
 } from '../src/core/fleet/ready-dead.js';
 import {
   derivedRowCodes, marketContext, marketLaneView, parseReadyMarketRows, readyMarketLine,
@@ -160,6 +162,95 @@ describe('readReadyDeadJobs', () => {
       { io: { readText: async () => null } });
     expect(dead?.size).toBe(0);
   });
+
+  it('drops a superseded recovery parent and a finished recovery child', async () => {
+    const ready = 'RQ-P\tphantom\tclaude\twork\t/runs/queue/prompts/RQ-P.md\n'
+      + 'RQ-P-CR1\tphantom\tclaude\twork\t/runs/queue/prompts/RQ-P-CR1.md\n'
+      + 'RQ-Q\tphantom\tclaude\twork\t/runs/queue/prompts/RQ-Q.md\n'
+      + 'RQ-Q-CR1\tphantom\tclaude\twork\t/runs/queue/prompts/RQ-Q-CR1.md\n'
+      + 'RQ-T-9\tphantom\tclaude\twork\t/runs/queue/prompts/RQ-T-9.md\n';
+    const dead = await readReadyDeadJobs('/runs', ready, RQ, null,
+      { io: { readText: readText({
+        '/runs/queue/RETIRED': '',
+        // RQ-P owns an active recovery (done:false) -> the parent row is
+        // superseded; RQ-P-CR1 is its live child -> stays. RQ-Q's recovery
+        // finished (done:true) -> the -CR1 child row is stale.
+        '/runs/queue/claude-recoveries.json': JSON.stringify({
+          'RQ-P': { job: 'RQ-P-CR1', done: false },
+          'RQ-Q': { job: 'RQ-Q-CR1', done: true },
+        }),
+      }) } });
+    expect(dead?.get('RQ-P')).toBe(DEAD_SUPPLY_RECOVERY_PARENT);
+    // A parent keys `recoveries` regardless of its child's done flag, so
+    // RQ-Q is superseded too; only its finished -CR1 child reads recovery_done.
+    expect(dead?.get('RQ-Q')).toBe(DEAD_SUPPLY_RECOVERY_PARENT);
+    expect(dead?.get('RQ-Q-CR1')).toBe(DEAD_SUPPLY_RECOVERY_DONE);
+    expect(dead?.has('RQ-P-CR1')).toBe(false);   // active recovery child: live
+    expect(dead?.has('RQ-T-9')).toBe(false);
+    expect(dead?.size).toBe(3);
+  });
+
+  it('records recovery drops before retired in first-match order', async () => {
+    // RQ-P is BOTH a recovery parent and RETIRED-listed: the recovery drop
+    // precedes retired() in dispatchd's candidate filter, so it wins.
+    const dead = await readReadyDeadJobs('/runs', READY, RQ, null,
+      { io: { readText: readText({
+        '/runs/queue/RETIRED': 'RQ-T-1\n',
+        '/runs/queue/claude-recoveries.json': JSON.stringify({
+          'RQ-T-1': { job: 'RQ-T-1-CR1', done: false },
+        }),
+      }) } });
+    expect(dead?.get('RQ-T-1')).toBe(DEAD_SUPPLY_RECOVERY_PARENT);
+  });
+
+  it('keeps recovery verdicts when the router-queue is unreadable', async () => {
+    // The claude-recovery drop precedes retired()'s fail-close, so an
+    // unreadable router-queue.md still drops superseded parents and done
+    // children while every other row stays deferred — recovery verdicts
+    // survive where the RESULT/.batched legs cannot.
+    const dead = await readReadyDeadJobs('/runs', READY, null, ['RQ-T-1.batched'],
+      { io: { readText: readText({
+        '/runs/queue/claude-recoveries.json': JSON.stringify({
+          'RQ-T-1': { job: 'RQ-T-1-CR1', done: false },
+        }),
+      }) } });
+    expect(dead?.get('RQ-T-1')).toBe(DEAD_SUPPLY_RECOVERY_PARENT);
+    expect(dead?.size).toBe(1);
+  });
+});
+
+describe('recoveryRelations and recoveryDeadCode', () => {
+  it('folds parents and children from claude-recoveries.json', () => {
+    const rel = recoveryRelations(JSON.stringify({
+      'RQ-P': { job: 'RQ-P-CR1', done: false },
+      'RQ-Q': { job: 'RQ-Q-CR1', done: true },
+      'RQ-BAD': { notjob: 1 },
+    }));
+    expect(rel.parents.has('RQ-P')).toBe(true);
+    expect(rel.parents.has('RQ-Q')).toBe(true);
+    expect(rel.parents.has('RQ-BAD')).toBe(true);   // key is a parent even without a child id
+    expect(rel.children.get('RQ-P-CR1')).toEqual({ parent: 'RQ-P', done: false });
+    expect(rel.children.get('RQ-Q-CR1')).toEqual({ parent: 'RQ-Q', done: true });
+  });
+
+  it('yields empty relations on absent or malformed input', () => {
+    expect(recoveryRelations(null).parents.size).toBe(0);
+    expect(recoveryRelations('not json').parents.size).toBe(0);
+    expect(recoveryRelations('[1,2]').parents.size).toBe(0);
+    expect(recoveryRelations('{}').children.size).toBe(0);
+  });
+
+  it('classifies superseded parents and done children only', () => {
+    const rel = recoveryRelations(JSON.stringify({
+      'RQ-P': { job: 'RQ-P-CR1', done: false },
+      'RQ-Q': { job: 'RQ-Q-CR1', done: true },
+    }));
+    expect(recoveryDeadCode('RQ-P', rel)).toBe(DEAD_SUPPLY_RECOVERY_PARENT);
+    expect(recoveryDeadCode('RQ-Q-CR1', rel)).toBe(DEAD_SUPPLY_RECOVERY_DONE);
+    expect(recoveryDeadCode('RQ-P-CR1', rel)).toBeNull();  // active child: live
+    expect(recoveryDeadCode('RQ-Q', rel)).toBe(DEAD_SUPPLY_RECOVERY_PARENT); // parent keys supersede regardless of done
+    expect(recoveryDeadCode('RQ-T-9', rel)).toBeNull();
+  });
 });
 
 describe('deadCode through the market replay', () => {
@@ -195,6 +286,18 @@ describe('deadCode through the market replay', () => {
     const [row] = parseReadyMarketRows(READY, null, null, null, null, skips, dead).rows;
     const view = marketLaneView('claude', 0, 2, false, ctx);
     expect(derivedRowCodes(row!, 'claude', view)).toEqual(['retired']);
+  });
+
+  it('reports a recovery drop ahead of an active-attempt defer', () => {
+    // dispatchd's claude-recovery drop precedes ACTIVE_LAUNCHES: a row that
+    // is both a superseded recovery parent and still launch-claimed reads
+    // recovery_superseded, not active_attempt.
+    const dead = new Map([['RQ-T-1', DEAD_SUPPLY_RECOVERY_PARENT]]);
+    const [row] = parseReadyMarketRows(READY, null, null, null, null, null, dead,
+      null, new Set(['RQ-T-1'])).rows;
+    expect(row!.activeAttempt).toBe(true);
+    const view = marketLaneView('claude', 0, 2, false, ctx);
+    expect(derivedRowCodes(row!, 'claude', view)).toEqual(['recovery_superseded']);
   });
 
   it('leaves rows unchanged when no dead evidence is supplied', () => {

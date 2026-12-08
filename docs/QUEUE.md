@@ -792,7 +792,9 @@ nothing. A ready row naming a job still in that set defers every tick
 never double-launches while its earlier attempt is in flight, and the
 replay records `active_attempt` instead of `deferred_after_selection`
 on every lane view — ahead of the dead-supply, empty-gate, pacing and
-worktree verdicts the pre-market check precedes — beside any genuine
+worktree verdicts the pre-market check precedes, except the
+`recovery_superseded`/`recovery_done` drops dispatchd evaluates before
+ACTIVE_LAUNCHES — beside any genuine
 market rejections, so it never counts as feedable or launchable. The
 fold is a pure jobs-ledger read over the same bounded tail the other
 gate folds consume — no host probes — so it evaluates wherever a
@@ -803,23 +805,27 @@ lane-starve`, `phm fleet launchable`, `phm fleet autopilot` and
 `phm fleet unfed` feed the same evidence into their market replays.
 The derived view also replays dispatchd's pre-market dead-supply drops —
 the checks the launch fill applies to each candidate before the market
-sees it. A job listed in `queue/RETIRED` or named by a `- RETIRED` line
+sees it. A job that owns a `queue/claude-recoveries.json` entry records
+`recovery_superseded` (superseded by its `-CR1` child), and a `-CR1`
+recovery child whose entry already reads `done` records `recovery_done`;
+a job listed in `queue/RETIRED` or named by a `- RETIRED` line
 in `queue/router-queue.md` records `retired`; a publish receipt
 (`<job>.publish`) whose last RESULT line starts `RESULT PR` records
 `result_pr`, and a `RESULT EMPTY` receipt records `result_empty` only on
 an `RQ-DRAIN-<repo>-<pr>-<sha>` job, matching dispatchd's `drain_target`
 shape; and a `queue/run/<job>.batched` lease records `batch_leased`.
-First match wins in dispatchd's order — `retired`, `result_pr`,
-`result_empty`, `batch_leased` — and a live code replaces
-`deferred_after_selection` on every lane view, superseding even an
-empty-gate verdict since the row is dropped before that gate runs, so it
-never counts as feedable or launchable. All three legs read runs-root
+First match wins in dispatchd's order — the two recovery codes,
+`retired`, `result_pr`, `result_empty`, `batch_leased` — and a live code
+replaces `deferred_after_selection` on every lane view, superseding even
+an empty-gate verdict since the row is dropped before that gate runs, so
+it never counts as feedable or launchable. Every leg reads runs-root
 files only, so the gate evaluates on any host with a runs directory;
-dispatchd's `retired()` fails closed for the whole tick — an unreadable
-router-queue.md holds every row before the RESULT and lease legs — so an
-absent queue read yields no dead verdicts rather than partial ones, and
-a missing RETIRED list, receipt or run listing degrades only its own
-leg. `phm fleet lane-starve`, `phm fleet launchable`, `phm fleet
+dispatchd's claude-recovery drop precedes retired()'s fail-close, so an
+unreadable router-queue.md still yields the recovery verdicts while
+every later leg holds the whole tick — an absent queue read otherwise
+yields no dead verdicts rather than partial ones, and
+a missing recoveries file, RETIRED list, receipt or run listing degrades
+only its own leg. `phm fleet lane-starve`, `phm fleet launchable`, `phm fleet
 autopilot` and `phm fleet unfed` feed the same evidence into their
 market replays.
 The derived view also replays dispatchd's finished-worktree deferral —

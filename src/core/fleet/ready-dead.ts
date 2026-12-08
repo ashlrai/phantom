@@ -3,26 +3,31 @@
  *
  * Before the shared work market evaluates a ready.tsv row the dispatcher
  * removes rows that can never launch (contrib/mac/dispatchd.py launch
- * fill), in this order: `retired()` drops a job listed in queue/RETIRED or
- * named by a `- RETIRED ...` router-queue.md line, a `RESULT PR` publish
- * receipt drops the row as already done (`SKIP_DONE`), a `RESULT EMPTY`
- * receipt drops a `RQ-DRAIN-<repo>-<pr>-<sha>` job the same way, and a
- * `queue/run/<job>.batched` lease drops it as owned by a running batch
- * session (`SKIP_BATCHED`). The market replay keeps those rows in
- * `waiting` — restock can re-mint them — but they must never count as
- * feedable or launchable, exactly like the empty-gate and disk-gate
- * verdicts.
+ * fill), in this order: the claude-recovery drop removes a job that owns a
+ * `claude-recoveries.json` entry (`j in recoveries` — superseded by its
+ * `-CR1` child) or a `-CR1` child whose recovery already finished
+ * (`recoveries[parent]['done']`); `retired()` drops a job listed in
+ * queue/RETIRED or named by a `- RETIRED ...` router-queue.md line, a
+ * `RESULT PR` publish receipt drops the row as already done
+ * (`SKIP_DONE`), a `RESULT EMPTY` receipt drops a `RQ-DRAIN-<repo>-<pr>-<sha>`
+ * job the same way, and a `queue/run/<job>.batched` lease drops it as owned
+ * by a running batch session (`SKIP_BATCHED`). The market replay keeps
+ * those rows in `waiting` — restock can re-mint them — but they must never
+ * count as feedable or launchable, exactly like the empty-gate and
+ * disk-gate verdicts.
  *
- * All three legs read runs-root files only, so the gate evaluates on any
+ * Every leg reads runs-root files only, so the gate evaluates on any
  * host with a runs directory and degrades per leg when a file is absent:
- * a missing RETIRED list, publish receipt or run listing simply yields no
- * verdict for that cause, never a guessed drop. One ordering subtlety is
- * kept: dispatchd's retired() fails closed for the whole tick — an
- * unreadable router-queue.md holds EVERY row at the retired check before
- * the RESULT or .batched legs can run — so `readReadyDeadJobs` returns an
- * empty map, not partial verdicts, when the queue text is absent.
- * `readReadyDeadJobs` returns job id -> reason code with dispatchd's
- * first-match precedence (`retired` before `result_pr` before
+ * a missing recoveries file, RETIRED list, publish receipt or run listing
+ * simply yields no verdict for that cause, never a guessed drop. One
+ * ordering subtlety is kept: dispatchd's retired() fails closed for the
+ * whole tick — an unreadable router-queue.md holds EVERY row at the
+ * retired check before the RESULT or .batched legs can run — while the
+ * claude-recovery drop precedes it, so `readReadyDeadJobs` returns the
+ * recovery verdicts alone, not partial others, when the queue text is
+ * absent. `readReadyDeadJobs` returns job id -> reason code with
+ * dispatchd's first-match precedence (`recovery_superseded`/
+ * `recovery_done` before `retired` before `result_pr` before
  * `result_empty` before `batch_leased`); `undefined` only when there is
  * no ready text to enumerate.
  */
@@ -31,6 +36,8 @@ import { join } from 'node:path';
 import { parseReadyMarketRows } from './unfed-market.js';
 
 /** The reason codes the dead-supply fold records, in dispatchd's check order. */
+export const DEAD_SUPPLY_RECOVERY_PARENT = 'recovery_superseded';
+export const DEAD_SUPPLY_RECOVERY_DONE = 'recovery_done';
 export const DEAD_SUPPLY_RETIRED = 'retired';
 export const DEAD_SUPPLY_RESULT_PR = 'result_pr';
 export const DEAD_SUPPLY_RESULT_EMPTY = 'result_empty';
@@ -39,6 +46,15 @@ export const DEAD_SUPPLY_BATCH_LEASED = 'batch_leased';
 const BATCHED_SUFFIX = '.batched';
 const PUBLISH_MAX_BYTES = 256 * 1024;
 const RETIRED_MAX_BYTES = 1024 * 1024;
+const CLAUDE_RECOVERIES_MAX_BYTES = 1024 * 1024;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const parseJson = (text: string | null): unknown => {
+  if (text === null) return null;
+  try { return JSON.parse(text); } catch { return null; }
+};
 
 const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -127,6 +143,55 @@ export function retiredJobIds(
   return out;
 }
 
+/**
+ * dispatchd's claude-recovery relations, folded from queue/claude-recoveries.json
+ * (`{parent: {job: child, done, ...}}`, the same file dispatchd builds
+ * `recovery_children` = {child: parent} and `j in recoveries` from): the set of
+ * parent job ids that own a recovery entry, and each recovery child's parent id
+ * with its `done` flag. An absent or malformed file yields empty relations —
+ * dispatchd's `json.loads(rd(path)) if os.path.exists(path) else {}` reads a
+ * missing file as no recoveries, and a malformed one is treated the same way
+ * here rather than guessed.
+ */
+export interface RecoveryRelations {
+  /** Job ids that are recovery parents — dispatchd's `j in recoveries` keys. */
+  parents: ReadonlySet<string>;
+  /** Recovery child job id -> its parent job id and `done` flag. */
+  children: ReadonlyMap<string, { parent: string; done: boolean }>;
+}
+
+export function recoveryRelations(text: string | null | undefined): RecoveryRelations {
+  const parents = new Set<string>();
+  const children = new Map<string, { parent: string; done: boolean }>();
+  const raw = parseJson(text ?? null);
+  if (!isRecord(raw)) return { parents, children };
+  for (const [parent, entry] of Object.entries(raw)) {
+    parents.add(parent);
+    if (isRecord(entry) && typeof entry.job === 'string') {
+      children.set(entry.job, { parent, done: entry.done === true });
+    }
+  }
+  return { parents, children };
+}
+
+/**
+ * dispatchd's pre-market claude-recovery drop (contrib/mac/dispatchd.py launch
+ * fill): `parent = recovery_children.get(j)` then `j in recoveries or
+ * (parent and recoveries[parent]['done'])` removes the row before ACTIVE_LAUNCHES,
+ * retired() and every later gate — a job that owns a recovery entry is superseded
+ * by its `-CR1` child, and a recovery child whose attempt already finished is
+ * stale. Returns the dead-supply code, or null when the row is not a recovery
+ * drop. The sibling parent-active deferral (`parent in alive | reaping |
+ * publishing | ACTIVE_LAUNCHES or wt/<parent>` exists) stays unmodelled — it is
+ * a `rest.append` wait, not a drop, so those rows keep scoring like before.
+ */
+export function recoveryDeadCode(job: string, relations: RecoveryRelations): string | null {
+  if (relations.parents.has(job)) return DEAD_SUPPLY_RECOVERY_PARENT;
+  const child = relations.children.get(job);
+  if (child !== undefined && child.done) return DEAD_SUPPLY_RECOVERY_DONE;
+  return null;
+}
+
 /** The filesystem seams a caller may substitute; all default to local probes. */
 export interface ReadyDeadIo {
   /** Bounded text read — null on missing, unreadable, non-file or oversized input. */
@@ -149,14 +214,16 @@ async function probeReadText(path: string, maxBytes: number): Promise<string | n
 
 /**
  * Dead-supply verdicts for the ready rows the market replay can see:
- * job id -> `retired` | `result_pr` | `result_empty` | `batch_leased`,
- * with only dropped jobs present. `runEntries` is the queue/run listing
- * the `.batched` leg reads (null when it cannot be listed — that leg then
- * contributes nothing). Returns `undefined` only without ready text.
- * dispatchd's retired() fails closed for the whole tick — an unreadable
- * router-queue.md holds every row before the RESULT/.batched legs — so a
- * null queue yields an empty map, and every other absent input degrades
- * only its own leg, never a guessed drop.
+ * job id -> `recovery_superseded` | `recovery_done` | `retired` |
+ * `result_pr` | `result_empty` | `batch_leased`, with only dropped jobs
+ * present. `runEntries` is the queue/run listing the `.batched` leg reads
+ * (null when it cannot be listed — that leg then contributes nothing).
+ * Returns `undefined` only without ready text. dispatchd's retired()
+ * fails closed for the whole tick — an unreadable router-queue.md holds
+ * every row before the RESULT/.batched legs — but the claude-recovery
+ * drop precedes that check, so a null queue yields only the recovery
+ * verdicts rather than an empty map, and every other absent input
+ * degrades only its own leg, never a guessed drop.
  */
 export async function readReadyDeadJobs(
   root: string,
@@ -166,10 +233,6 @@ export async function readReadyDeadJobs(
   options: ReadyDeadReadOptions = {},
 ): Promise<ReadonlyMap<string, string> | undefined> {
   if (ready === null) return undefined;
-  // dispatchd's retired() fails closed for the whole tick — an unreadable
-  // router-queue.md holds every row at the retired check before the
-  // RESULT/.batched legs run — so no dead verdicts exist without it.
-  if (routerQueue === null || routerQueue === undefined) return new Map();
   const readText = options.io?.readText ?? probeReadText;
   const { rows } = parseReadyMarketRows(ready, routerQueue);
   // dispatchd's `seen` dedup keeps each job's first valid row — the repo
@@ -179,8 +242,28 @@ export async function readReadyDeadJobs(
     if (!firstRow.has(row.id)) firstRow.set(row.id, row);
   }
   const jobs = [...firstRow.keys()];
-  if (jobs.length === 0) return new Map();
   const dead = new Map<string, string>();
+  if (jobs.length > 0) {
+    // dispatchd's claude-recovery drop precedes ACTIVE_LAUNCHES, retired()
+    // and every later gate — a recovery parent superseded by its -CR1 child
+    // or a -CR1 child whose attempt already finished is dead supply on
+    // every lane. queue/claude-recoveries.json is a runs-root read like the
+    // rest, so it degrades only its own leg: absent or malformed yields no
+    // verdicts, never a guessed drop.
+    const relations = recoveryRelations(
+      await readText(join(root, 'queue', 'claude-recoveries.json'), CLAUDE_RECOVERIES_MAX_BYTES));
+    for (const job of jobs) {
+      const code = recoveryDeadCode(job, relations);
+      if (code !== null) dead.set(job, code);
+    }
+  }
+  // dispatchd's retired() fails closed for the whole tick — an unreadable
+  // router-queue.md holds every row at the retired check before the
+  // RESULT/.batched legs run — so with no queue text only the recovery
+  // verdicts (which precede it) survive, and every other absent input
+  // degrades only its own leg, never a guessed drop.
+  if (routerQueue === null || routerQueue === undefined) return dead;
+  if (jobs.length === 0) return dead;
   // dispatchd checks retired() before the RESULT and .batched legs, so
   // the first applicable cause is the one recorded — later legs are not
   // even probed for a job an earlier gate already dropped.
@@ -190,7 +273,7 @@ export async function readReadyDeadJobs(
     jobs,
   );
   for (const job of jobs) {
-    if (retired.has(job)) dead.set(job, DEAD_SUPPLY_RETIRED);
+    if (!dead.has(job) && retired.has(job)) dead.set(job, DEAD_SUPPLY_RETIRED);
   }
   const survivors = jobs.filter(job => !dead.has(job));
   const publishes = await Promise.all(survivors.map(async job =>
