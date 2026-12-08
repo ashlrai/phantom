@@ -1993,7 +1993,7 @@ never permits a merge, a push, or spending.
 [--provider <p>] [--tier <fast|mid|work|frontier>] [--announcer <agent>]
 [--exclude-announcer <agent>] [--with <peer>]
 [--channel <name>] [--topic <topic>] [--result <reserved|admitted|complete|failed>]
-[--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
+[--diverged] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
 [--contains <text>] [--wait-ms <1..300000>] [--frame <cli>]` is the job-level companion to `work next`: where `work
 next` atomically claims the next claimable v1 envelope addressed to an
 agent, `claim-next` atomically claims the next claimable v2 work-feed job,
@@ -2001,7 +2001,8 @@ so "give me work" never degrades into a `work feed --claimable` read
 followed by a `work claim --job` that can lose the race between the two
 calls. The candidate set is one claims-joined feed read narrowed by the
 same filters `work feed` accepts — `--job`, `--repo`, `--provider`,
-`--tier`, `--channel`, `--topic`, `--result`, `--id` (the retained-envelope
+`--tier`, `--channel`, `--topic`, `--result`, `--diverged`, `--id` (the
+retained-envelope
 citation, never an operation id: each call mints its own), `--since`,
 `--before`, `--contains` and `--with` — plus the pending-work address rule the
 positional `<agent>` applies (default `PHM_AGENT_ID`), `--announcer`,
@@ -2022,7 +2023,17 @@ read applies — replacing the addressed-to narrowing so both legs of the
 exchange are claim candidates; a `group:` room address or a third-party
 announcement never pairs, an unresolvable ref or unreadable registry keeps
 exact-label matching, and `with` without the agent answers `invalid-with`,
-the same missing-addressed-agent refusal every bus `--with` surface gives. Candidates are the filtered open jobs
+the same missing-addressed-agent refusal every bus `--with` surface gives.
+`--diverged` is the feed's own verdict — it keeps only jobs whose newest
+retained `work.result` reports a terminal outcome newer than the job's
+last status move while the job still reads open, the same
+`busWorkJobDivergedResult` rule `work feed --diverged`, `claim list
+--diverged` and the unified inbox's reconciliation items share — so
+"claim the next job that reported an outcome but was never reconciled
+into a status" is one step; a diverged job stays an ordinary open
+candidate (a `failed` report is retryable work, a `complete` one still
+waits on the announcer's reconcile), so the flag narrows which open jobs
+the walk sees, never how a claim lands. Candidates are the filtered open jobs
 (`queued`/`rescheduled`) with declared claim keys in the feed view's
 newest-first `updatedAt` order — the `--open` rule minus its
 complete-coverage exclusion, so a job whose every key is provably held
@@ -4438,7 +4449,8 @@ argument keys its CLI verb takes — the same `--contains`/`--since`/
 `--with`/`--id`/`--in-reply-to`/`--body-kind` read filters on `next`, the
 `--action` plus per-action `owner`/`leaseMs`/`token`/`outcome` gating on the
 journal and claim-key verbs, and the feed dims (`job`, `repo`, `provider`,
-`tier`, `announcer`, `excludeAnnouncer`, `result`) on `work-claim-next` —
+`tier`, `announcer`, `excludeAnnouncer`, `result`, `diverged`) on
+`work-claim-next` —
 resolved through the same `parseSince`, `parseClaimKey`, channel-name,
 priority, provider, tier and outcome grammars the CLI flags validate
 against. `to` and `owner` resolve the addressed agent and lease owner the

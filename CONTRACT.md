@@ -4981,7 +4981,7 @@ stay out of the block and outcomes carrying no job frame nothing.
 `claimNextBusWorkJob(BusWorkJobNextOptions)` (`owner`, `leaseMs`, the
 `BusClaimOptions` `root?`/`now?`, and the `BusWorkJobNextFilters` dims
 `jobId?`/`repo?`/`provider?`/`tier?`/`to?`/`announcer?`/`excludeAnnouncer?`/
-`channel?`/`topic?`/`with?`/`result?`/`id?`/`since?`/`before?`/`contains?`) is the job-level companion
+`channel?`/`topic?`/`with?`/`result?`/`diverged?`/`id?`/`since?`/`before?`/`contains?`) is the job-level companion
 to `claimNextBusWork`: it reads the claims-joined work feed once, keeps the
 filtered open jobs with declared claim keys — the feed `--open` rule minus
 its complete-coverage exclusion, so a fully held job still counts as a held
@@ -5011,7 +5011,7 @@ announced work the scan never saw.
 `phm agents bus work claim-next [<agent>] --lease-ms <ms> [--owner]
 [--job] [--repo] [--provider] [--tier] [--announcer] [--exclude-announcer]
 [--channel] [--topic] [--with <peer>]
-[--result] [--id <envelope-id>] [--since] [--before] [--contains]
+[--result] [--diverged] [--id <envelope-id>] [--since] [--before] [--contains]
 [--wait-ms <1..300000>] [--frame <cli>]` prints
 it — the positional agent (default `PHM_AGENT_ID`) is the pending-work
 address filter, `--owner` the lease label (default `PHM_AGENT_ID` then the
@@ -5024,7 +5024,13 @@ filter — the same `busWorkFeedExchangeMatcher` the feed CLIs pass as
 pair the positional agent's labels with the peer's in either direction,
 replacing the addressed-to narrowing and requiring the agent the way the
 feed reads require `--to` (with no `to` there is no exchange for the peer
-to bind, so `with` alone is `invalid-with`) — and `--id` the retained-envelope
+to bind, so `with` alone is `invalid-with`) — `--diverged` the feed
+`--diverged` verdict keeping only jobs whose newest retained `work.result`
+reports a terminal outcome newer than the job's last status move while the
+job still reads open (a diverged job stays an ordinary open candidate — a
+`failed` report is retryable work, a `complete` one still waits on the
+announcer's reconcile — so the flag narrows which open jobs the walk sees,
+never how a claim lands) — and `--id` the retained-envelope
 citation filter, never an operation id (each call mints its own) — exit 0
 on `acquired`/`empty`, 2 on invalid, 1 otherwise (`capped` included: the
 budget stop is not the proven dry well). `--frame` is the same

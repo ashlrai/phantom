@@ -2545,6 +2545,7 @@ const TOOLS: NativeToolImpl[] = [
         announcer: { type: 'string', description: 'Keep only jobs announced by this agent (op work-claim-next).' },
         excludeAnnouncer: { type: 'string', description: 'Drop jobs announced by this agent (op work-claim-next).' },
         result: { type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'], description: 'Keep only jobs whose newest work.result citation carries this outcome (op work-claim-next).' },
+        diverged: { type: 'boolean', description: 'Keep only jobs whose newest work.result diverges from the job\'s last status move — reported outcome newer than the open status, the work feed --diverged verdict (op work-claim-next).' },
       },
       required: ['op'],
       additionalProperties: false,
