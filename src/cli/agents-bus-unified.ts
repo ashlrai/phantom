@@ -76,7 +76,7 @@ ashlr agents bus work post --job <id> --title <text> --repo <owner/name> [--clai
 ashlr agents bus work status --job <id> --status <${WORK_STATUSES.join('|')}> [--detail <text>] [--to <label>]
     [--from <agent>] [--priority P0..P3] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
 ashlr agents bus work feed [--status <${WORK_STATUSES.join('|')}>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--tier <${WORK_TIERS.join('|')}>] [--to <label>] [--with <peer>] [--owner <agent>] [--exclude-owner <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--diverged] [--id <envelope-id>] [--claims] [--open] [--claimable] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_FEED_LIMIT_MAX}>] [--frame <cli>]
-ashlr agents bus work statuses [--job <id>] [--owner <agent>] [--exclude-owner <agent>] [--status <${WORK_STATUSES.join('|')}>] [--provider <p>] [--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_STATUSES_LIMIT_MAX}>] [--frame <cli>]
+ashlr agents bus work statuses [--job <id>] [--owner <agent>] [--exclude-owner <agent>] [--status <${WORK_STATUSES.join('|')}>] [--provider <p>] [--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--claims] [--limit <1-${BUS_WORK_STATUSES_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus work claims [--state <${BUS_WORK_CLAIM_STATES.join('|')}>] [--id <envelope-id>] [--owner <agent>] [--exclude-owner <agent>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_CLAIMS_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus work claim --job <id> --lease-ms <1..3600000> [--key <claimKey>] [--owner <label>] [--id <opId>] [--frame <cli>]
 ashlr agents bus work claim-next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--tier <fast|mid|work|frontier>] [--announcer <agent>] [--exclude-announcer <agent>] [--with <peer>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--diverged] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--wait-ms <1..300000>] [--frame <cli>]
@@ -552,10 +552,14 @@ slug grammar, --owner
 and --exclude-owner the same identity-label resolution claim list
 applies, --since/--before bound updatedAt as the [since, before)
 window, --contains searches the rendered row fields under the shared
-bus rule, and rows sort newest updatedAt first. --limit <1..512> pages
-the filtered list and reports matched/omitted honestly, and --frame
-prints the same rows as one bounded block under BEGIN/END UNTRUSTED
-AGENT BUS WORK STATUSES markers.
+bus rule, --claims joins the live coordination holds the same store
+read already carries — the work feed --claims answer applied to
+registry rows the feed no longer projects, with open rows reporting
+the same freeKeys/heldKeys/claimable per-key coverage and the result
+carrying the claims hold list — and rows sort newest updatedAt first.
+--limit <1..512> pages the filtered list and reports matched/omitted
+honestly, and --frame prints the same rows as one bounded block under
+BEGIN/END UNTRUSTED AGENT BUS WORK STATUSES markers.
 work claims reads the durable per-envelope work-claim journal back —
 the bus-work-claims table mutateBusWorkClaim writes one row per claimed
 bus receipt into, holding the exact <id>:<cursor>:<receivedAt> receipt
@@ -2317,7 +2321,8 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
       const result = listBusWorkStatuses({ root: options.root, job: one('--job'), owner: one('--owner'),
         excludeOwner: one('--exclude-owner'), status, provider: providerRaw, repo, since: sinceArg(), before: beforeArg(),
-        contains: one('--contains'), ...(limit === undefined ? {} : { limit }) });
+        contains: one('--contains'), claims: p.bools.has('--claims'),
+        ...(limit === undefined ? {} : { limit }) });
       if (result.status === 'invalid') {
         out(json ? JSON.stringify(result) : `invalid: --job must be a printable routing label of 1-128 characters; --owner and --exclude-owner must be printable labels; --status must be a work status; --provider must be a PROVIDERS member; --repo must be an owner/name repo slug; --contains must be non-empty text of at most 512 characters; --since and --before must resolve to non-negative epoch-ms cutoffs; --limit must be an integer from 1 to ${BUS_WORK_STATUSES_LIMIT_MAX}`);
         return 2;
@@ -2331,11 +2336,17 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       const excludeNote = result.excludeOwner === undefined ? '' :
         ` excludeOwner=${result.excludeOwner.ref} identity=${result.excludeOwner.identity ?? 'label'} registry=${result.excludeOwner.registry}`;
       const pageNote = result.matched === undefined ? '' : ` matched=${result.matched} omitted=${result.omitted ?? 0}`;
+      const claimsNote = result.claims === undefined ? '' :
+        ` claims=${result.claims.source}${result.claims.truncated ? ':truncated' : ''}`;
       const lines = [
         ...result.statuses.map(row =>
           `${row.jobId} status=${row.status} owner=${row.owner} provider=${row.provider} repo=${row.repo}` +
-          ` updated=${new Date(row.updatedAt).toISOString()} keys=${row.claimKeys.length === 0 ? 'none' : row.claimKeys.join(',')}`),
-        `statuses=${result.statuses.length} source=${result.source}${ownerNote}${excludeNote}${pageNote} as-of=${result.asOf}`,
+          ` updated=${new Date(row.updatedAt).toISOString()} keys=${row.claimKeys.length === 0 ? 'none' : row.claimKeys.join(',')}` +
+          (row.claimable === undefined ? '' :
+            ` claimable=${row.claimable === null ? 'unknown' : row.claimable ? 'yes' : 'no'}`)),
+        ...(result.claims?.holds ?? []).map(hold =>
+          `held ${hold.jobId} ${hold.claimKey} owner=${hold.owner} until=${new Date(hold.leaseUntil).toISOString()} origin=${hold.origin}`),
+        `statuses=${result.statuses.length} source=${result.source}${claimsNote}${ownerNote}${excludeNote}${pageNote} as-of=${result.asOf}`,
       ];
       const framed = frame === undefined ? undefined : frameBusWorkStatuses(frame as BusCli, lines);
       out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed }) : framed ?? lines.join('\n'));

@@ -19,7 +19,7 @@ import {
 } from './policy.js';
 import { routeCommsLane } from './route.js';
 import {
-  appendArchive, appendDraft, appendOwnerNotice, appendRunRecord, appendSendLog, listDrafts, readInbox, readOwnerApprovals, readOwnerNotices, readRunJournal, readSendLog, writeInbox,
+  appendArchive, appendDraft, appendOwnerNotice, appendRunRecord, appendSendLog, listDrafts, readInbox, readOwnerApprovals, readOwnerNotices, readRunHistory, readRunJournal, readSendLog, writeInbox,
   type ApprovalsReason, type CommsDraft, type CommsRunRecord, type OwnerApprovals,
 } from './store.js';
 import { classifyMessage, triageInbox, type InboxMessage, type MailClass, type TriageSummary } from './triage.js';
@@ -372,6 +372,38 @@ export async function runCommsAgent(options: CommsRunOptions): Promise<CommsRunR
   return report;
 }
 
+/** One completed pass as the journal reads report it — the projection
+ * `status.lastRun.run` serves and `runs` pages, so the newest record and the
+ * history page can never disagree about what a pass did. `summaries` is null
+ * on records written before the field existed — those passes recorded counts
+ * only, so the decisions are unknown, never reported as none. */
+export interface CommsRunSummary {
+  at: string;
+  lane: string | null;
+  laneReason: string;
+  kept: number;
+  archived: number;
+  drafted: number;
+  sendOutcomes: { sent: number; drafted: number; refused: number };
+  summaries: TriageSummary[] | null;
+}
+
+/** Project one verified run record to the summary every journal read serves. */
+function commsRunSummary(record: CommsRunRecord): CommsRunSummary {
+  const sendOutcomes = { sent: 0, drafted: 0, refused: 0 };
+  for (const send of record.sends) sendOutcomes[send.status] += 1;
+  return {
+    at: record.at,
+    lane: record.lane,
+    laneReason: record.laneReason,
+    kept: record.triage.kept,
+    archived: record.triage.archived,
+    drafted: record.triage.drafted,
+    sendOutcomes,
+    summaries: record.summaries ?? null,
+  };
+}
+
 /**
  * The standing-approvals trust verdict a read reports — the same projection
  * `commsStatus` serves and `commsInbox` now carries beside its per-message
@@ -435,16 +467,7 @@ export async function commsStatus(runsDir: string, deps: {
    * counts only, so the decisions are unknown, never reported as none. */
   lastRun: {
     source: 'missing' | 'available' | 'unavailable';
-    run: {
-      at: string;
-      lane: string | null;
-      laneReason: string;
-      kept: number;
-      archived: number;
-      drafted: number;
-      sendOutcomes: { sent: number; drafted: number; refused: number };
-      summaries: TriageSummary[] | null;
-    } | null;
+    run: CommsRunSummary | null;
   };
   /** Damaged records each tolerant append-only store skipped while the
    * counts above were read — `drafts` (drafts.jsonl), `sendLog`
@@ -468,19 +491,7 @@ export async function commsStatus(runsDir: string, deps: {
       const skipped = read.skipped;
       if (read.status === 'missing') return { source: 'missing' as const, run: null, skipped };
       if (read.record === null) return { source: 'unavailable' as const, run: null, skipped };
-      const record = read.record;
-      const sendOutcomes = { sent: 0, drafted: 0, refused: 0 };
-      for (const send of record.sends) sendOutcomes[send.status] += 1;
-      return { source: 'available' as const, run: {
-        at: record.at,
-        lane: record.lane,
-        laneReason: record.laneReason,
-        kept: record.triage.kept,
-        archived: record.triage.archived,
-        drafted: record.triage.drafted,
-        sendOutcomes,
-        summaries: record.summaries ?? null,
-      }, skipped };
+      return { source: 'available' as const, run: commsRunSummary(read.record), skipped };
     }).catch(() => ({ source: 'unavailable' as const, run: null, skipped: null as number | null })),
   ]);
   let adapters: string[] | null = null;
@@ -810,6 +821,79 @@ export async function commsInbox(
         ? message.receivedAt : null,
       excerpt: inboxExcerpt(message.body),
     })),
+  };
+}
+
+/** Largest page `runs --limit` returns — the same cap the drafts and inbox
+ * reads keep, since a run record carries a pass's full triage summaries. */
+export const COMMS_RUNS_LIMIT_MAX = COMMS_DRAFTS_LIMIT_MAX;
+
+export interface CommsRunsFilter {
+  /** Keep only passes whose `at` stamp parses to at or after this epoch ms;
+   * `before` is the exclusive upper bound, composing into one
+   * [since, before) window on when the pass completed — the same rule
+   * `drafts --since`/`--before` keeps on `createdAt` and `inbox` on
+   * `receivedAt`. A record whose `at` does not parse as a date proves no
+   * membership, so it drops out under either bound rather than guessing a
+   * time — unknown stays out, never counted as recent or old. */
+  since?: number;
+  before?: number;
+  /** Cap the returned page, newest first; `matched` still reports the true
+   * filtered total. */
+  limit?: number;
+}
+
+export interface CommsRunsResult {
+  ok: true;
+  schema: 'comms-agent.runs.v1';
+  /** The true filtered total before `limit` clipped the page — verified
+   * records only; `skipped` qualifies the coverage behind it. */
+  matched: number;
+  truncated: boolean;
+  /** Damaged runs.jsonl rows the tolerant fold skipped while reading — the
+   * verified count, 0 on a clean or absent journal, so a partial read never
+   * passes as the complete pass history. */
+  skipped: number;
+  /** Newest first — the journal's own append order reversed, so `runs[0]`
+   * is the same record `status.lastRun` reports. */
+  runs: CommsRunSummary[];
+}
+
+/**
+ * The run-journal history read `status.lastRun` only ever answers the newest
+ * record of: every verified pass, newest first, each projected exactly as
+ * `lastRun.run` is — completion `at`, lane and `laneReason`, triage depth,
+ * per-status send outcome counts and the pass's per-message `summaries`
+ * (`null` on records written before the field existed). `matched` is the
+ * filtered total before `limit` clips the page and `truncated` marks a
+ * clipped page — the same honest-truncation pair `commsDrafts` reports, so a
+ * paged read never passes a slice off as the whole pass history. An absent
+ * journal is a verified-empty read and an unreadable or malformed one throws
+ * like every other private store read — unknown stays an error, never an
+ * empty list. `skipped` counts the damaged `runs.jsonl` rows the tolerant
+ * fold could not use, so a torn row that could be a completed pass is named
+ * rather than silently absent from the page.
+ */
+export async function commsRuns(runsDir: string, filter: CommsRunsFilter = {}): Promise<CommsRunsResult> {
+  const store = await readRunHistory(runsDir);
+  const hasWindow = filter.since !== undefined || filter.before !== undefined;
+  const matched = [...store.records].reverse().filter(record => {
+    if (!hasWindow) return true;
+    const at = Date.parse(record.at);
+    if (!Number.isFinite(at)
+        || (filter.since !== undefined && at < filter.since)
+        || (filter.before !== undefined && at >= filter.before)) return false;
+    return true;
+  });
+  const limit = filter.limit;
+  const page = limit === undefined ? matched : matched.slice(0, Math.max(0, limit));
+  return {
+    ok: true,
+    schema: 'comms-agent.runs.v1',
+    matched: matched.length,
+    truncated: page.length < matched.length,
+    skipped: store.skipped,
+    runs: page.map(commsRunSummary),
   };
 }
 

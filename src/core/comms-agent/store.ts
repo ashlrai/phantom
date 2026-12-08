@@ -417,25 +417,48 @@ export async function appendRunRecord(runsDir: string, record: CommsRunRecord): 
   await appendPrivate(runsDir, 'runs.jsonl', JSON.stringify(record));
 }
 
-/** The last readable run record. Bad lines are skipped like every other
- * append-only log and counted in `skipped` — a torn row could be the pass
- * that ran, so partial coverage is reported rather than folded into a
- * complete pass history. A file with no valid record returns
- * `record: null`. */
-export async function readRunJournal(runsDir: string): Promise<CommsRunJournal> {
-  const text = await readPrivate(runsDir, 'runs.jsonl');
-  if (text === null) return { status: 'missing', skipped: 0 };
-  let record: CommsRunRecord | null = null;
+/** The tolerant fold every run-journal read shares: verified records in
+ * append order plus the damaged-line count. Bad lines are skipped like every
+ * other append-only log and counted in `skipped` — a torn row could be a
+ * completed pass, so partial coverage is reported rather than folded into a
+ * complete pass history. */
+function foldRunRecords(text: string): { records: CommsRunRecord[]; skipped: number } {
+  const records: CommsRunRecord[] = [];
   let skipped = 0;
   for (const line of text.split('\n')) {
     if (!line) continue;
     try {
       const parsed: unknown = JSON.parse(line);
-      if (isRunRecord(parsed)) record = parsed;
+      if (isRunRecord(parsed)) records.push(parsed);
       else skipped += 1;
     } catch { skipped += 1; }
   }
-  return { status: 'ok', record, skipped };
+  return { records, skipped };
+}
+
+/** The last readable run record. A file with no valid record returns
+ * `record: null`. */
+export async function readRunJournal(runsDir: string): Promise<CommsRunJournal> {
+  const text = await readPrivate(runsDir, 'runs.jsonl');
+  if (text === null) return { status: 'missing', skipped: 0 };
+  const { records, skipped } = foldRunRecords(text);
+  return { status: 'ok', record: records.at(-1) ?? null, skipped };
+}
+
+/** The run-journal history read on the same contract as `readOwnerNotices`:
+ * every verified record in append order (oldest first) plus the damaged-line
+ * count, so a history page's coverage is reported rather than passed off as
+ * the complete journal. An absent journal is a verified-empty read, never an
+ * error; an unreadable one throws like every other private store read. */
+export interface CommsRunHistoryRead {
+  records: CommsRunRecord[];
+  skipped: number;
+}
+
+export async function readRunHistory(runsDir: string): Promise<CommsRunHistoryRead> {
+  const text = await readPrivate(runsDir, 'runs.jsonl');
+  if (text === null) return { records: [], skipped: 0 };
+  return foldRunRecords(text);
 }
 
 function isOwnerNotice(value: unknown): value is OwnerThreadNotice {

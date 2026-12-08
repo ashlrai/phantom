@@ -17,7 +17,13 @@
  * identity-label, `since`/`before` updatedAt window, `contains` row-text
  * search and `limit` honest page the CLI flags apply, with `source`
  * keeping a missing table verified-empty and an unreadable one
- * `unavailable` — never an invented empty registry.
+ * `unavailable` — never an invented empty registry. `claims` joins the
+ * same live coordination holds `fleet_work_feed --claims` annotates —
+ * the statuses and claims share the one store read — so a feed-forgotten
+ * job's declared scope still answers who holds it and whether any key
+ * stays provably free: the result then carries `claims:{source,holds,
+ * truncated}` and open-status rows report the feed's `freeKeys`/
+ * `heldKeys`/`claimable` per-key coverage.
  *
  * Served twice off this one implementation: `fleet_work_statuses` on the
  * isolated phantom-fleet server (through the `src/mcp/fleet-work-statuses.ts`
@@ -68,7 +74,7 @@ const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
 /** The printable routing-label bound feed job ids share — 1–128 chars. */
 const JOB_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-const WORK_STATUSES_KEYS = new Set(['job', 'owner', 'excludeOwner', 'status', 'provider', 'repo', 'since', 'before', 'contains', 'limit']);
+const WORK_STATUSES_KEYS = new Set(['job', 'owner', 'excludeOwner', 'status', 'provider', 'repo', 'since', 'before', 'contains', 'claims', 'limit']);
 
 export interface AgentBusWorkStatusesArgs {
   /** Keep only the row recorded for this exact job id. */
@@ -89,6 +95,8 @@ export interface AgentBusWorkStatusesArgs {
   before?: number;
   /** Keep only rows whose rendered job id, owner, provider, repo, status or claim keys carry this text — the same case-insensitive substring rule every bus read's `--contains` applies. */
   contains?: string;
+  /** Join the live coordination holds blocking listed rows' declared claim keys — the same `work statuses --claims`/`fleet_work_feed --claims` join; open-status rows then report `freeKeys`/`heldKeys`/`claimable`. */
+  claims?: boolean;
   /** Keep only the first rows of the filtered order — newest `updatedAt` first — and report `matched`/`omitted`; the same page bound `work statuses --limit` applies. */
   limit?: number;
 }
@@ -163,6 +171,11 @@ export function parseAgentBusWorkStatusesArgs(args: Record<string, unknown>): Ag
     if (typeof contains !== 'string' || contains.trim() === '' || contains.length > BUS_READ_CONTAINS_MAX) return null;
     parsed.contains = contains;
   }
+  const claims = args.claims;
+  if (claims !== undefined) {
+    if (typeof claims !== 'boolean') return null;
+    if (claims) parsed.claims = true;
+  }
   const limit = args.limit;
   if (limit !== undefined) {
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > BUS_WORK_STATUSES_LIMIT_MAX) return null;
@@ -213,6 +226,7 @@ export async function readAgentBusWorkStatuses(
     ...(args.since === undefined ? {} : { since: args.since }),
     ...(args.before === undefined ? {} : { before: args.before }),
     ...(args.contains === undefined ? {} : { contains: args.contains }),
+    ...(args.claims === undefined ? {} : { claims: args.claims }),
     ...(args.limit === undefined ? {} : { limit: args.limit }),
   });
   return {

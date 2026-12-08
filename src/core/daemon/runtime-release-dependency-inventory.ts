@@ -488,6 +488,7 @@ function rootPackageIsPortable(
     'docs/model-docs.json',
     'docs/RESOURCE-POOLS.md',
     'docs/RESOURCE-POOL-COMMISSIONING-CHECK.md',
+    'docs/POOLS-BALANCE.md',
     'docs/RUNTIME_ACTIVATION_AUTHORITY.md',
     'docs/REMOTE-PHONE.md',
     'docs/MACHINE-TELEMETRY.md',

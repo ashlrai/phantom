@@ -79,7 +79,7 @@ export interface BusWorkFeedJobHold {
  * free key, false only when every declared key is provably held.
  */
 export function busWorkFeedJobHold(
-  job: BusWorkFeedJob, held: ReadonlySet<string> | undefined, coverage: BusWorkFeedHoldCoverage,
+  job: Pick<BusWorkFeedJob, 'claimKeys'>, held: ReadonlySet<string> | undefined, coverage: BusWorkFeedHoldCoverage,
 ): BusWorkFeedJobHold {
   const heldKeys = coverage === 'unknown' ? null : job.claimKeys.filter(key => held?.has(key));
   const freeKeys = coverage === 'complete' ? job.claimKeys.filter(key => !held?.has(key)) : null;
@@ -229,7 +229,8 @@ export type BusWorkFeedReadResult =
       receipt?: WorkFeedRefusalReceipt }
   | { status: 'unavailable' | 'retryable' | 'invalid'; asOf: string };
 
-const HOLDS_MAX = 1024;
+/** The bound one claims join's hold list reports before `truncated` marks the cut — shared by every read that joins live coordination holds (`work feed --claims`, `work statuses --claims`). */
+export const BUS_WORK_HOLDS_MAX = 1024;
 
 /** Feed statuses that still mean "open for a worker": queued or rescheduled. Progress reports and terminal states are not claimable. */
 export const BUS_FEED_OPEN_STATUSES: ReadonlySet<WorkJob['status']> = new Set(['queued', 'rescheduled']);
@@ -357,7 +358,7 @@ export function readBusWorkFeed(options: BusWorkFeedReadOptions = {}): BusWorkFe
     outer: for (const job of result.feed.jobs) {
       for (const claimKey of job.claimKeys) {
         for (const row of blockingRows(claimKey)) {
-          if (holds.length >= HOLDS_MAX) { truncated = true; break outer; }
+          if (holds.length >= BUS_WORK_HOLDS_MAX) { truncated = true; break outer; }
           holds.push({ jobId: job.id, claimKey, owner: row.owner, leaseUntil: row.leaseUntil,
             origin: row.origin, sourceId: row.sourceId });
         }
