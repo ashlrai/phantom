@@ -333,6 +333,76 @@ describe('tuneRouterWeights', () => {
     expect(byLane['lane-b']).toMatchObject({ attempts: 1, hinted: 0, overridden: 0, diverged: 0 });
   });
 
+  it('tallies the market\'s recorded lane view per cohort without feeding the weight', async () => {
+    // The outcome fold joins market_view from each job's newest
+    // route_decision row's ranking_inputs entry for the lane that ran —
+    // the lane_view() snapshot choose() sorted on at decision time. The
+    // join requires the outcome's standing lane, so every view in a
+    // cohort describes that cohort's own lane.
+    const ts = Math.floor(Date.parse('2026-11-16T00:00:00Z') / 1000);
+    const view = (running: number, target: number, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+      running, target, empty_rate: 0.2, yield_rate: 0.7, latency_s: 300,
+      cost_class: 'included', posture: 'balanced', ...extra,
+    });
+    const mkt = (jobId: string, lane: string, rankingInputs?: Record<string, unknown>): string =>
+      JSON.stringify({
+        schema: 'work-market.v1', event: 'route_decision', job: jobId, ts,
+        chosen_lane: lane, work_class: 'bulk',
+        ...(rankingInputs === undefined ? {} : { ranking_inputs: rankingInputs }),
+      });
+    const jobs = [
+      // lane-a: five held merges — two half-utilized included views, two
+      // saturated metered views and one entry that parsed with only
+      // empty_rate (known coverage, no other signal cell).
+      job('a1', 'lane-a', true), job('a2', 'lane-a', true),
+      job('a3', 'lane-a', true), job('a4', 'lane-a', true),
+      job('a5', 'lane-a', true),
+      // lane-b: two held merges whose decisions recorded no
+      // ranking_inputs at all — market_view stays null.
+      job('b1', 'lane-b', true), job('b2', 'lane-b', true),
+      // lane-c: one held merge whose decision's ranking_inputs named
+      // only lane-a — the cohort's own lane was never viewed.
+      job('c1', 'lane-c', true),
+    ].join('\n');
+    const saturated = { empty_rate: 0.4, yield_rate: 0.3, latency_s: 600, cost_class: 'metered', posture: 'preserve' };
+    const market = [
+      mkt('a1', 'lane-a', { 'lane-a': view(2, 4) }),
+      mkt('a2', 'lane-a', { 'lane-a': view(2, 4) }),
+      mkt('a3', 'lane-a', { 'lane-a': view(4, 4, saturated) }),
+      mkt('a4', 'lane-a', { 'lane-a': view(4, 4, saturated) }),
+      mkt('a5', 'lane-a', { 'lane-a': { empty_rate: 0.5 } }),
+      mkt('b1', 'lane-b'),
+      mkt('b2', 'lane-b'),
+      mkt('c1', 'lane-c', { 'lane-a': view(4, 4) }),
+    ].join('\n');
+    const root = runsDir(jobs, market);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']!.market_view_known).toBe(5);
+    // utilization derives running/max(1,target): two at 0.5, two at 1;
+    // a5's lone recorded figure joins empty_rate only.
+    expect(byLane['lane-a']!.market_view).toEqual({
+      utilization_known: 4, utilization_mean: 0.75,
+      empty_rate_known: 5, empty_rate_mean: 0.34,
+      yield_rate_known: 4, yield_rate_mean: 0.5,
+      latency_known: 4, latency_s_mean: 450,
+      postures: [
+        { posture: 'balanced', jobs: 2 },
+        { posture: 'preserve', jobs: 2 },
+      ],
+      cost_classes: [
+        { cost_class: 'included', jobs: 2 },
+        { cost_class: 'metered', jobs: 2 },
+      ],
+    });
+    // No ranking_inputs and a view naming another lane: honest
+    // zero-known, null block — never zero-filled.
+    expect(byLane['lane-b']).toMatchObject({ market_view_known: 0, market_view: null });
+    expect(byLane['lane-c']).toMatchObject({ market_view_known: 0, market_view: null });
+    // Advisory only: every member held, so each weight stays the pool rate.
+    expect(report.cohorts.every((c) => c.weight === 1 && c.status === 'proposed')).toBe(true);
+  });
+
   it('tallies joined cross-review verdicts and review-load observations per cohort without feeding the weight', async () => {
     // The outcome fold joins cross_review/review_load from the ASHLR-home
     // side ledgers (fleet/cross-review.jsonl, devin/review-signals.jsonl);

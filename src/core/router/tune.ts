@@ -100,7 +100,20 @@ import {
 // `experiment_arms` tallies the recorded (ab, arm) experiment cells —
 // so a cohort's merge rate pooling one executor, one repo, batched
 // work or an experiment's mixed arms reads the recorded mix beside
-// it. Advisory context only — none of it feeds the weight.
+// it. Advisory context only — none of it feeds the weight. Each
+// cohort also carries `market_view_known` and a `market_view` block
+// over the market's recorded lane view the outcome fold already
+// joined — the newest route_decision row's `ranking_inputs` entry for
+// the lane that ran (the lane_view() snapshot choose() sorted the
+// eligible lanes on at decision time): per-signal coverage and means
+// for the derived `utilization` ratio, `empty_rate`, `yield_rate` and
+// `latency_s`, plus top-eight `postures`/`cost_classes` label tallies.
+// The join requires the outcome's standing lane, so every view in a
+// cohort describes that cohort's own lane — a merge rate built on
+// lanes the market read as saturated, slow or costly reads
+// differently than one built on lanes it read as free. The same
+// per-group figures router.weight-proposals carries, advisory only —
+// none of it feeds the weight.
 
 export const ROUTER_TUNE_REPORT_SCHEMA = 'router.tune.report.v1';
 export const ROUTER_WEIGHTS_SCHEMA = 'router.weights.v1';
@@ -184,6 +197,50 @@ export interface RouterTuneCohort {
    * diverge, so this counts decision-vs-launch fidelity, never a defect.
    */
   diverged: number;
+  /**
+   * Member outcomes carrying the market's recorded lane view — the
+   * newest route_decision row's `ranking_inputs` entry for the lane
+   * that ran, joined by the outcome fold as `o.market_view`: the
+   * lane_view() snapshot choose() sorted the eligible lanes on at
+   * decision time (utilization, empty_rate, yield_rate, latency_s,
+   * cost_class and posture). Because the join requires the outcome's
+   * standing lane, every view in a cohort describes that cohort's own
+   * lane — the block reads what the market itself saw of the executor
+   * behind the cohort's merge evidence: a rate built on lanes the
+   * market read as saturated, slow or costly reads differently than
+   * one built on lanes it read as free. `market_view` keeps each
+   * signal's own coverage and mean — `utilization` is the market's own
+   * derived running/max(1, target) ratio — and tallies the recorded
+   * `posture`/`cost_class` labels, largest first; a view whose entry
+   * parsed without a figure counts toward `market_view_known` but no
+   * signal cell. The same per-group figures router.weight-proposals
+   * carries, folded here per (work_class, lane) cohort. Advisory only
+   * — none of it feeds the weight. The block is null when no member
+   * recorded a view, never zero-filled.
+   */
+  market_view_known: number;
+  market_view: {
+    /** Member outcomes whose view recorded a utilization figure. */
+    utilization_known: number;
+    /** Mean recorded utilization; null when none recorded. */
+    utilization_mean: number | null;
+    /** Member outcomes whose view recorded an empty_rate figure. */
+    empty_rate_known: number;
+    /** Mean recorded empty_rate; null when none recorded. */
+    empty_rate_mean: number | null;
+    /** Member outcomes whose view recorded a yield_rate figure. */
+    yield_rate_known: number;
+    /** Mean recorded yield_rate; null when none recorded. */
+    yield_rate_mean: number | null;
+    /** Member outcomes whose view recorded a latency_s figure. */
+    latency_known: number;
+    /** Mean recorded latency seconds; null when none recorded. */
+    latency_s_mean: number | null;
+    /** Recorded posture label tallies; null when none recorded. */
+    postures: { posture: string; jobs: number }[] | null;
+    /** Recorded cost_class label tallies; null when none recorded. */
+    cost_classes: { cost_class: string; jobs: number }[] | null;
+  } | null;
   merge_rate: number | null;
   pool_resolved: number;
   pool_merge_rate: number | null;
@@ -742,6 +799,17 @@ interface CohortAcc {
   hinted: number;
   overridden: number;
   diverged: number;
+  marketViewKnown: number;
+  marketViewUtilKnown: number;
+  marketViewUtilSum: number;
+  marketViewEmptyKnown: number;
+  marketViewEmptySum: number;
+  marketViewYieldKnown: number;
+  marketViewYieldSum: number;
+  marketViewLatencyKnown: number;
+  marketViewLatencySum: number;
+  marketViewPostures: Map<string, number>;
+  marketViewCostClasses: Map<string, number>;
   ciKnown: number;
   ciTrue: number;
   mergedCostSum: number;
@@ -842,6 +910,11 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
   const c = acc.get(key) ?? {
     work_class: workClass, lane, attempts: 0, resolved: 0, merged: 0, reverted: 0,
     hinted: 0, overridden: 0, diverged: 0,
+    marketViewKnown: 0, marketViewUtilKnown: 0, marketViewUtilSum: 0,
+    marketViewEmptyKnown: 0, marketViewEmptySum: 0,
+    marketViewYieldKnown: 0, marketViewYieldSum: 0,
+    marketViewLatencyKnown: 0, marketViewLatencySum: 0,
+    marketViewPostures: new Map(), marketViewCostClasses: new Map(),
     ciKnown: 0, ciTrue: 0, mergedCostSum: 0, mergedCostN: 0, wallSum: 0, wallN: 0,
     crossReviewKnown: 0, crossApprove: 0, crossReject: 0, crossFailed: 0, crossSkipped: 0,
     reviewLoadKnown: 0, reviewLoadTriggered: 0, reviewLoadRefused: 0,
@@ -885,6 +958,27 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
   if (o.market_preferred !== null) c.hinted++;
   if (o.market_override !== null) c.overridden++;
   if (o.lane !== null && o.market_lane !== null && o.lane !== o.market_lane) c.diverged++;
+  // The market's recorded lane view is decision-time market evidence
+  // about the executor behind each outcome's merge verdict — the same
+  // newest route_decision's ranking_inputs entry for the lane that ran,
+  // the lane_view() snapshot choose() sorted on. Each signal keeps its
+  // own coverage like every sibling mean: a view whose entry parsed
+  // without a figure counts toward marketViewKnown but no signal cell,
+  // and the posture/cost_class labels tally only when recorded. The
+  // join requires the outcome's standing lane, so every view here
+  // describes the cohort's own lane. Advisory only — none of it feeds
+  // the weight; the same per-group fold router.weight-proposals
+  // applies.
+  if (o.market_view !== null) {
+    c.marketViewKnown++;
+    const view = o.market_view;
+    if (view.utilization !== null) { c.marketViewUtilKnown++; c.marketViewUtilSum += view.utilization; }
+    if (view.empty_rate !== null) { c.marketViewEmptyKnown++; c.marketViewEmptySum += view.empty_rate; }
+    if (view.yield_rate !== null) { c.marketViewYieldKnown++; c.marketViewYieldSum += view.yield_rate; }
+    if (view.latency_s !== null) { c.marketViewLatencyKnown++; c.marketViewLatencySum += view.latency_s; }
+    if (view.posture !== null) incrementTally(c.marketViewPostures, view.posture);
+    if (view.cost_class !== null) incrementTally(c.marketViewCostClasses, view.cost_class);
+  }
   if (o.merged !== null) {
     c.resolved++;
     if (o.merged) {
@@ -1195,6 +1289,19 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
       hinted: c.hinted,
       overridden: c.overridden,
       diverged: c.diverged,
+      market_view_known: c.marketViewKnown,
+      market_view: c.marketViewKnown === 0 ? null : {
+        utilization_known: c.marketViewUtilKnown,
+        utilization_mean: c.marketViewUtilKnown === 0 ? null : r6(c.marketViewUtilSum / c.marketViewUtilKnown),
+        empty_rate_known: c.marketViewEmptyKnown,
+        empty_rate_mean: c.marketViewEmptyKnown === 0 ? null : r6(c.marketViewEmptySum / c.marketViewEmptyKnown),
+        yield_rate_known: c.marketViewYieldKnown,
+        yield_rate_mean: c.marketViewYieldKnown === 0 ? null : r6(c.marketViewYieldSum / c.marketViewYieldKnown),
+        latency_known: c.marketViewLatencyKnown,
+        latency_s_mean: c.marketViewLatencyKnown === 0 ? null : r6(c.marketViewLatencySum / c.marketViewLatencyKnown),
+        postures: topJobs(c.marketViewPostures, 'posture'),
+        cost_classes: topJobs(c.marketViewCostClasses, 'cost_class'),
+      },
       merge_rate: mergeRate,
       pool_resolved: pool.resolved,
       pool_merge_rate: poolRate,
