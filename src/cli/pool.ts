@@ -24,7 +24,8 @@ admission: what dispatchd would decide about new claims right now, read-only.
   Updated hosts report the dispatcher's admission.v2 snapshot, including its timestamp,
   starvation signals, warnings and claim limit. Memory pressure at warn or above, rapid swap growth
   or low disk stop claims, as does load1 over 2 x ncpu. Older hosts use legacy probes, as
-  does a snapshot without a timestamp or older than 15 minutes (reported as stale).
+  does a snapshot without a timestamp, older than 15 minutes, or without a
+  readable verdict (reported as not current).
   Cap = min(sum of unheld lane targets, adaptive cap, optional hard_cap in queue/slots.json).
   The adaptive cap (queue/concurrency.json) rises on headroom and backs off on pressure;
   hosts without it fall back to ncpu.
@@ -50,7 +51,7 @@ function render(r: AdmissionReport): string {
     `running=${r.running} cap=${r.cap} adaptive_cap=${r.adaptiveCap ?? 'none'} hard_cap=${r.hardCap ?? 'none'}`,
     `settle=${r.settle.settleSeconds}s (advisory): ${r.settle.reason}`,
     `daemon tick age=${r.daemon.tickAgeSeconds === null ? 'unknown' : `${Math.floor(r.daemon.tickAgeSeconds)}s`}`,
-    ...(r.staleSnapshot ? [`dispatchd snapshot stale (ts=${r.staleSnapshot.ts ?? 'missing'}${r.staleSnapshot.ageSeconds === null ? '' : `, age=${Math.floor(r.staleSnapshot.ageSeconds)}s`}); live probes shown`] : []),
+    ...(r.staleSnapshot ? [`dispatchd snapshot not current (ts=${r.staleSnapshot.ts ?? 'missing'}${r.staleSnapshot.ageSeconds === null ? '' : `, age=${Math.floor(r.staleSnapshot.ageSeconds)}s`}); live probes shown`] : []),
     `install lock holder=${holder ? `pid ${holder.pid}${holder.job ? ` job ${holder.job}` : ''}${holder.command ? ` (${holder.command})` : ''}` : 'none'}`,
   ].join('\n');
 }

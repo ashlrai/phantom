@@ -477,13 +477,21 @@ export interface RouterWeightEvidence {
    * same cohort's outcomes whose PR recorded at least one failed check
    * observation, merge conflict, merge-retry request or recut request —
    * post-publish queue-side friction, advisory context like every other
-   * evidence field, never weight input. All stay 0 or null when no
+   * evidence field, never weight input. `merge_queue_required_check_
+   * failures_known` counts the subset whose recorded check failures were
+   * merge-blocking (`required: true` on the check_observed row) rather
+   * than unrelated-suite noise, and `merge_queue_checks_passed_known`
+   * counts those whose PR recorded the observer's `checks_passed`
+   * boundary verdict — every required check known green — the positive
+   * sibling of the failure tallies. All stay 0 or null when no
    * outcome recorded merge-queue evidence — never zero-filled means.
    */
   merge_queue_known: number;
   merge_queue_blocked_known: number;
   merge_queue_blocked_reasons: { reason: string; jobs: number }[] | null;
   merge_queue_check_failures_known: number;
+  merge_queue_required_check_failures_known: number;
+  merge_queue_checks_passed_known: number;
   merge_queue_conflicts_known: number;
   merge_queue_retries_known: number;
   merge_queue_recuts_known: number;
@@ -1101,6 +1109,10 @@ export interface RouterWeightProposalSet {
   unknown_merge_queue_blocked: number;
   unknown_merge_queue_blocked_reasons: { reason: string; jobs: number }[];
   unknown_merge_queue_check_failures: number;
+  /** Of unknown_merge_queue, jobs whose PR recorded a merge-blocking (`required: true`) check failure. */
+  unknown_merge_queue_required_check_failures: number;
+  /** Of unknown_merge_queue, jobs whose PR recorded the `checks_passed` boundary verdict. */
+  unknown_merge_queue_checks_passed: number;
   unknown_merge_queue_conflicts: number;
   unknown_merge_queue_retries: number;
   unknown_merge_queue_recuts: number;
@@ -1399,6 +1411,8 @@ interface WeightEvidenceTally {
   mergeQueueBlocked: number;
   mergeQueueBlockedReasons: Map<string, number>;
   mergeQueueCheckFailures: number;
+  mergeQueueRequiredCheckFailures: number;
+  mergeQueueChecksPassed: number;
   mergeQueueConflicts: number;
   mergeQueueRetries: number;
   mergeQueueRecuts: number;
@@ -1469,7 +1483,8 @@ const freshTally = (): WeightEvidenceTally => ({
   poolSwapSum: 0, poolSwapKnown: 0, poolPressured: 0,
   redMaster: 0, redMasterUnresolved: 0, redMasterFixSum: 0, redMasterFixKnown: 0,
   mergeQueue: 0, mergeQueueBlocked: 0, mergeQueueBlockedReasons: new Map(),
-  mergeQueueCheckFailures: 0, mergeQueueConflicts: 0, mergeQueueRetries: 0,
+  mergeQueueCheckFailures: 0, mergeQueueRequiredCheckFailures: 0, mergeQueueChecksPassed: 0,
+  mergeQueueConflicts: 0, mergeQueueRetries: 0,
   mergeQueueRecuts: 0, repos: 0, repoLabels: new Map(),
   nodeOutcomes: 0, nodeVerdicts: new Map(),
   sessionPoolOutcomes: 0, sessionPoolVerdicts: new Map(),
@@ -1688,6 +1703,8 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   merge_queue_blocked_known: t.mergeQueueBlocked,
   merge_queue_blocked_reasons: t.mergeQueueBlocked === 0 ? null : topJobs(t.mergeQueueBlockedReasons, 'reason', MAX_MERGE_QUEUE_REASONS),
   merge_queue_check_failures_known: t.mergeQueueCheckFailures,
+  merge_queue_required_check_failures_known: t.mergeQueueRequiredCheckFailures,
+  merge_queue_checks_passed_known: t.mergeQueueChecksPassed,
   merge_queue_conflicts_known: t.mergeQueueConflicts,
   merge_queue_retries_known: t.mergeQueueRetries,
   merge_queue_recuts_known: t.mergeQueueRecuts,
@@ -1828,6 +1845,8 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   let unknownMergeQueueBlocked = 0;
   let unknownRedMasters = 0;
   let unknownMergeQueueCheckFailures = 0;
+  let unknownMergeQueueRequiredCheckFailures = 0;
+  let unknownMergeQueueChecksPassed = 0;
   let unknownMergeQueueConflicts = 0;
   let unknownMergeQueueRetries = 0;
   let unknownMergeQueueRecuts = 0;
@@ -2063,6 +2082,8 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
           }
         }
         if (o.merge_queue.check_failures > 0) unknownMergeQueueCheckFailures++;
+        if (o.merge_queue.required_check_failures > 0) unknownMergeQueueRequiredCheckFailures++;
+        if (o.merge_queue.checks_passed > 0) unknownMergeQueueChecksPassed++;
         if (o.merge_queue.conflicts > 0) unknownMergeQueueConflicts++;
         if (o.merge_queue.retries > 0) unknownMergeQueueRetries++;
         if (o.merge_queue.recuts > 0) unknownMergeQueueRecuts++;
@@ -2436,6 +2457,8 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
         }
       }
       if (o.merge_queue.check_failures > 0) t.mergeQueueCheckFailures++;
+      if (o.merge_queue.required_check_failures > 0) t.mergeQueueRequiredCheckFailures++;
+      if (o.merge_queue.checks_passed > 0) t.mergeQueueChecksPassed++;
       if (o.merge_queue.conflicts > 0) t.mergeQueueConflicts++;
       if (o.merge_queue.retries > 0) t.mergeQueueRetries++;
       if (o.merge_queue.recuts > 0) t.mergeQueueRecuts++;
@@ -2618,6 +2641,8 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     unknown_merge_queue_blocked: unknownMergeQueueBlocked,
     unknown_merge_queue_blocked_reasons: topMergeQueueBlockedReasons,
     unknown_merge_queue_check_failures: unknownMergeQueueCheckFailures,
+    unknown_merge_queue_required_check_failures: unknownMergeQueueRequiredCheckFailures,
+    unknown_merge_queue_checks_passed: unknownMergeQueueChecksPassed,
     unknown_merge_queue_conflicts: unknownMergeQueueConflicts,
     unknown_merge_queue_retries: unknownMergeQueueRetries,
     unknown_merge_queue_recuts: unknownMergeQueueRecuts,
@@ -3103,6 +3128,10 @@ export interface RouterWeightProposalReport {
   unknown_merge_queue_blocked_reasons: { reason: string; jobs: number }[] | null;
   /** Of unknown_merge_queue, jobs whose PR recorded at least one failed check observation. */
   unknown_merge_queue_check_failures: number | null;
+  /** Of unknown_merge_queue, jobs whose PR recorded a merge-blocking (`required: true`) check failure. */
+  unknown_merge_queue_required_check_failures: number | null;
+  /** Of unknown_merge_queue, jobs whose PR recorded the `checks_passed` boundary verdict. */
+  unknown_merge_queue_checks_passed: number | null;
   /** Of unknown_merge_queue, jobs whose PR recorded at least one merge conflict. */
   unknown_merge_queue_conflicts: number | null;
   /** Of unknown_merge_queue, jobs whose PR recorded at least one merge-retry request. */
@@ -3347,7 +3376,8 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
       unknown_review_load_findings_sum: null, unknown_review_load_findings_known: null,
       unknown_merge_queue: null, unknown_merge_queue_blocked: null,
       unknown_merge_queue_blocked_reasons: null,
-      unknown_merge_queue_check_failures: null, unknown_merge_queue_conflicts: null,
+      unknown_merge_queue_check_failures: null, unknown_merge_queue_required_check_failures: null,
+      unknown_merge_queue_checks_passed: null, unknown_merge_queue_conflicts: null,
       unknown_merge_queue_retries: null, unknown_merge_queue_recuts: null,
       unknown_red_masters: null,
       unknown_publish_verdicts: null, unknown_publish_classes: null,
@@ -3451,6 +3481,8 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
     unknown_merge_queue_blocked: read.merge_events_state === 'read' ? set.unknown_merge_queue_blocked : null,
     unknown_merge_queue_blocked_reasons: read.merge_events_state === 'read' ? set.unknown_merge_queue_blocked_reasons : null,
     unknown_merge_queue_check_failures: read.merge_events_state === 'read' ? set.unknown_merge_queue_check_failures : null,
+    unknown_merge_queue_required_check_failures: read.merge_events_state === 'read' ? set.unknown_merge_queue_required_check_failures : null,
+    unknown_merge_queue_checks_passed: read.merge_events_state === 'read' ? set.unknown_merge_queue_checks_passed : null,
     unknown_merge_queue_conflicts: read.merge_events_state === 'read' ? set.unknown_merge_queue_conflicts : null,
     unknown_merge_queue_retries: read.merge_events_state === 'read' ? set.unknown_merge_queue_retries : null,
     unknown_merge_queue_recuts: read.merge_events_state === 'read' ? set.unknown_merge_queue_recuts : null,
