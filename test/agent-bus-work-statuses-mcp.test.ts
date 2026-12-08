@@ -105,6 +105,7 @@ describe('ashlr_agent_bus_work_statuses registration', () => {
       properties: {
         job: { type: 'string' }, owner: { type: 'string' }, excludeOwner: { type: 'string' },
         status: { type: 'string' }, provider: { type: 'string' }, repo: { type: 'string' },
+        key: { type: 'string' },
         since: { type: 'string' }, before: { type: 'string' },
         contains: { type: 'string' }, claims: { type: 'boolean' }, limit: { type: 'integer' },
       },
@@ -121,6 +122,7 @@ describe('ashlr_agent_bus_work_statuses argument gates', () => {
       { status: 'bogus' }, { status: 'RUNNING' }, { status: 1 }, { status: null },
       { provider: 'bogus' }, { provider: 'Devin' }, { provider: 5 }, { provider: null },
       { repo: 'not a slug' }, { repo: 'has space/x' }, { repo: 5 }, { repo: null },
+      { key: 'not a key' }, { key: 'repo:bad' }, { key: '' }, { key: 5 }, { key: null },
       { since: 5 }, { since: 'bogus' }, { since: null }, { since: '' },
       { before: 5 }, { before: 'bogus' }, { before: null }, { before: '' },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 5 }, { contains: null },
@@ -189,6 +191,21 @@ describe('ashlr_agent_bus_work_statuses read', () => {
     expect((await read({ repo: 'AshlrAI/Other' })).statuses.map(row => row.jobId)).toEqual(['RQ-OLD']);
     expect((await read({ repo: 'ashlrai/phantom' })).statuses.map(row => row.jobId))
       .toEqual(['RQ-NEW', 'RQ-MID', 'RQ-DONE']);
+  });
+
+  it('filters by key claim-key overlap under the claimKeysOverlap verdict', async () => {
+    record('RQ-SCOPE', { claimKeys: ['repo:ashlrai/phantom', 'path:ashlrai/phantom:src/**'],
+      updatedAt: NOW - 10_000 });
+    record('RQ-QUEUE', { claimKeys: ['queue:RQ-QUEUE'], updatedAt: NOW });
+    // repo: matches repo:/path: declarations in that repo.
+    expect((await read({ key: 'repo:ashlrai/phantom' })).statuses.map(row => row.jobId))
+      .toEqual(['RQ-SCOPE']);
+    // path: matches overlapping path globs plus the covering whole-repo claim.
+    expect((await read({ key: 'path:ashlrai/phantom:src/core/**' })).statuses.map(row => row.jobId))
+      .toEqual(['RQ-SCOPE']);
+    // queue: matches same-kind keys only; a well-formed miss is an honest empty page.
+    expect((await read({ key: 'queue:RQ-QUEUE' })).statuses.map(row => row.jobId)).toEqual(['RQ-QUEUE']);
+    expect((await read({ key: 'pr:ashlrai/phantom#7' })).statuses).toEqual([]);
   });
 
   it('filters by provider under the same PROVIDERS enum the work feed shares', async () => {

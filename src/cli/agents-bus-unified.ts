@@ -76,7 +76,7 @@ ashlr agents bus work post --job <id> --title <text> --repo <owner/name> [--clai
 ashlr agents bus work status --job <id> --status <${WORK_STATUSES.join('|')}> [--detail <text>] [--to <label>]
     [--from <agent>] [--priority P0..P3] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
 ashlr agents bus work feed [--status <${WORK_STATUSES.join('|')}>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--tier <${WORK_TIERS.join('|')}>] [--to <label>] [--with <peer>] [--owner <agent>] [--exclude-owner <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--diverged] [--id <envelope-id>] [--claims] [--open] [--claimable] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_FEED_LIMIT_MAX}>] [--frame <cli>]
-ashlr agents bus work statuses [--job <id>] [--owner <agent>] [--exclude-owner <agent>] [--status <${WORK_STATUSES.join('|')}>] [--provider <p>] [--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--claims] [--limit <1-${BUS_WORK_STATUSES_LIMIT_MAX}>] [--frame <cli>]
+ashlr agents bus work statuses [--job <id>] [--owner <agent>] [--exclude-owner <agent>] [--status <${WORK_STATUSES.join('|')}>] [--provider <p>] [--repo <owner/name>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--claims] [--limit <1-${BUS_WORK_STATUSES_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus work claims [--state <${BUS_WORK_CLAIM_STATES.join('|')}>] [--id <envelope-id>] [--owner <agent>] [--exclude-owner <agent>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_CLAIMS_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus work claim --job <id> --lease-ms <1..3600000> [--key <claimKey>] [--owner <label>] [--id <opId>] [--frame <cli>]
 ashlr agents bus work claim-next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--tier <fast|mid|work|frontier>] [--announcer <agent>] [--exclude-announcer <agent>] [--with <peer>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--diverged] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--wait-ms <1..300000>] [--frame <cli>]
@@ -2312,6 +2312,13 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       if (repoRaw !== undefined && repo === undefined) {
         throw new UsageError('--repo must be an owner/name repo slug.');
       }
+      // --key takes the same v2 claim-key grammar claim list --key and
+      // claim acquire validate: a value parseClaimKey rejects is a usage
+      // error here and an 'invalid' result inside the core read.
+      const claimKey = one('--key');
+      if (claimKey !== undefined && parseClaimKey(claimKey) === undefined) {
+        throw new UsageError('--key must be a v2 claim key (repo:, path:, queue: or pr:).');
+      }
       const limitRaw = one('--limit');
       const limit = limitRaw === undefined ? undefined : integer(limitRaw, '--limit');
       if (limit !== undefined && (limit < 1 || limit > BUS_WORK_STATUSES_LIMIT_MAX)) {
@@ -2320,11 +2327,12 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       const frame = one('--frame');
       if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
       const result = listBusWorkStatuses({ root: options.root, job: one('--job'), owner: one('--owner'),
-        excludeOwner: one('--exclude-owner'), status, provider: providerRaw, repo, since: sinceArg(), before: beforeArg(),
+        excludeOwner: one('--exclude-owner'), status, provider: providerRaw, repo, claimKey,
+        since: sinceArg(), before: beforeArg(),
         contains: one('--contains'), claims: p.bools.has('--claims'),
         ...(limit === undefined ? {} : { limit }) });
       if (result.status === 'invalid') {
-        out(json ? JSON.stringify(result) : `invalid: --job must be a printable routing label of 1-128 characters; --owner and --exclude-owner must be printable labels; --status must be a work status; --provider must be a PROVIDERS member; --repo must be an owner/name repo slug; --contains must be non-empty text of at most 512 characters; --since and --before must resolve to non-negative epoch-ms cutoffs; --limit must be an integer from 1 to ${BUS_WORK_STATUSES_LIMIT_MAX}`);
+        out(json ? JSON.stringify(result) : `invalid: --job must be a printable routing label of 1-128 characters; --owner and --exclude-owner must be printable labels; --status must be a work status; --provider must be a PROVIDERS member; --repo must be an owner/name repo slug; --key must be a v2 claim key (repo:, path:, queue: or pr:); --contains must be non-empty text of at most 512 characters; --since and --before must resolve to non-negative epoch-ms cutoffs; --limit must be an integer from 1 to ${BUS_WORK_STATUSES_LIMIT_MAX}`);
         return 2;
       }
       if (result.status !== 'ok') {
