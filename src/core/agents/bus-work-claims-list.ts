@@ -26,7 +26,15 @@
  * keeps only rows whose leased body cites that job under the shared
  * `busBodyJobMatch` citation rule — a row whose message cannot be read
  * names no provable citation and never matches, the same "unknown stays
- * out" rule every bus read's job filter applies. The leased envelope's own
+ * out" rule every bus read's job filter applies. The leased envelope's
+ * declared claim keys feed the same overlap verdict every sibling bus
+ * read's `--key` applies — a `work.post` body's `claimKeys` list or a
+ * `work.claim`/`work.release`/`work.result` body's own `claimKey` under
+ * `busBodyClaimKeys`, matched by `claimKeysOverlap` — so "which of my
+ * claims cover envelopes declaring claim scope colliding with mine" is
+ * one filtered journal read; a row whose message cannot be resolved
+ * names no provable claim keys and never matches either. The leased
+ * envelope's own
  * routing labels feed the same sender, recipient, channel/topic and
  * exchange dims every sibling bus read applies — `--from`,
  * `--exclude-from`, `--to`, `--with`, `--channel` and `--topic` decide on
@@ -49,7 +57,7 @@ import type { BusPriority } from '../fleet/bus-envelope.js';
 import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
 import { busBodyFallbackSummary, busBodyJobId, busBodyJobIds, busBodySummary, busReadContains,
   busReadContainsMatch, jobAnnotationFromFeed, type BusEnvelopeLookupJob } from './bus-unified.js';
-import { busBodyKind } from './bus-v2-schema.js';
+import { busBodyClaimKeys, busBodyKind, claimKeysOverlap, parseClaimKey } from './bus-v2-schema.js';
 import { readBusWorkFeed, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { scrubSecrets } from '../util/scrub.js';
 
@@ -96,7 +104,13 @@ export type BusWorkClaimMessage =
        * citation rule — the feed `jobId`/`taskId` citation plus the
        * `job:<id>` thread bucket — sorted and deduplicated; the set a
        * `--job` filter matches against. Absent when the body names no job. */
-      jobIds?: string[] }
+      jobIds?: string[]
+      /** Every claim key the leased body declares under the shared
+       * `busBodyClaimKeys` rule — a `work.post` body's `claimKeys` list, a
+       * `work.claim`/`work.release`/`work.result` body's own `claimKey` —
+       * sorted and deduplicated; the set a `--key` filter matches against
+       * under `claimKeysOverlap`. Absent when the body declares no key. */
+      claimKeys?: string[] }
   | { status: 'not-found'; id: string }
   | { status: 'unavailable'; id: string };
 
@@ -145,6 +159,21 @@ export interface BusWorkClaimsListOptions {
    * widens the filter.
    */
   job?: string;
+  /**
+   * When set, keep only rows whose leased envelope declares a claim key
+   * overlapping this v2 claim key under `claimKeysOverlap` — the same
+   * overlap verdict `claim list --key`, `work statuses --key` and
+   * `claim acquire` apply: a `repo:` query matches declared `repo:`/`path:`
+   * keys in that repo, same-kind keys only otherwise. The match reads the
+   * leased body's declared claim keys, never live holds, so "which of my
+   * claims cover envelopes declaring claim scope colliding with mine" is
+   * one filtered journal read. A row whose message cannot be resolved
+   * names no provable claim keys and never matches, the same "unknown
+   * stays out" rule `--job`'s citation match keeps. The value takes the
+   * v2 claim-key grammar `parseClaimKey` owns — wider than the printable
+   * routing-label bound `id`/`job` validate under.
+   */
+  key?: string;
   /**
    * When set, keep only rows whose leased envelope's `from` routing label
    * matches this ref — a handle, `agent:<handle>`, stable id or alias
@@ -328,6 +357,7 @@ function annotateClaimMessages(seeds: BusWorkClaimSeed[], root: string | undefin
     const body = pinned.envelope.body;
     const jobId = busBodyJobId(body);
     const jobIds = busBodyJobIds(body);
+    const claimKeys = [...new Set(busBodyClaimKeys(body))].sort();
     // The shared scan leaves the wire ttl unrewritten, so expiry is receipt
     // time plus the ttl the sender set — the same math `agents bus show`
     // reports for the same receipt.
@@ -339,7 +369,8 @@ function annotateClaimMessages(seeds: BusWorkClaimSeed[], root: string | undefin
       fromAgent: registry === undefined ? null : resolveAgent(registry, pinned.envelope.from)?.handle ?? null,
       bodyKind: busBodyKind(body),
       summary: claimRowField(busBodySummary(body) ?? busBodyFallbackSummary(body), WORK_CLAIMS_SUMMARY_MAX),
-      ...(jobIds.length === 0 ? {} : { jobIds }) };
+      ...(jobIds.length === 0 ? {} : { jobIds }),
+      ...(claimKeys.length === 0 ? {} : { claimKeys }) };
     if (jobId !== undefined) jobCitations.push({ message, jobId });
     return { ...seed, message };
   });
@@ -366,6 +397,12 @@ function busWorkClaimRowContains(row: BusWorkClaimRow, needle: string): boolean 
 /** The `--job` verdict: only a resolved message's cited set can prove the citation; unresolved rows never match. */
 function busWorkClaimRowJob(row: BusWorkClaimRow, job: string): boolean {
   return row.message.status === 'resolved' && row.message.jobIds?.includes(job) === true;
+}
+
+/** The `--key` verdict: only a resolved message's declared claim-key set can prove the overlap; unresolved rows never match. */
+function busWorkClaimRowKey(row: BusWorkClaimRow, key: string): boolean {
+  return row.message.status === 'resolved' &&
+    row.message.claimKeys?.some(declared => claimKeysOverlap(key, declared)) === true;
 }
 
 /** The matchers the leased-envelope routing filters share, built once per read. */
@@ -420,6 +457,11 @@ export function listBusWorkClaims(options: BusWorkClaimsListOptions = {}): BusWo
   if (excludeOwner !== undefined && !OWNER_LABEL.test(excludeOwner)) return { status: 'invalid', asOf };
   const job = options.job;
   if (job !== undefined && !ID_LABEL.test(job)) return { status: 'invalid', asOf };
+  // `key` takes the wider v2 claim-key grammar `parseClaimKey` owns — the
+  // same validation `claim list --key` and `work statuses --key` apply —
+  // not the printable routing-label bound `id`/`job` validate under.
+  const key = options.key;
+  if (key !== undefined && parseClaimKey(key) === undefined) return { status: 'invalid', asOf };
   // The leased-envelope routing refs take the same printable routing-label
   // bound `id`/`job` validate under; `channel`/`topic` the strict
   // channel-name grammar every bus read's room filters share, and `with`
@@ -457,9 +499,10 @@ export function listBusWorkClaims(options: BusWorkClaimsListOptions = {}): BusWo
   const registryRead = readAgentRegistry({ root: options.root });
   const registry: AgentRegistry | undefined = registryRead.status === 'ok' ? registryRead.registry : undefined;
   const registryState = registryRead.status === 'ok' ? registryRead.source : 'unavailable';
-  // Resolve each row's leased envelope before filtering so `--contains`
-  // and `--job` can match the resolved summary and job citations — the
-  // same evidence `agents bus show` reports per id, paid once per read.
+  // Resolve each row's leased envelope before filtering so `--contains`,
+  // `--job` and `--key` can match the resolved summary, job citations and
+  // declared claim keys — the same evidence `agents bus show` reports per
+  // id, paid once per read.
   const annotated = annotateClaimMessages(seeds, options.root, now, registry);
   let rows = annotated.rows;
   const messageSkipped = annotated.skipped;
@@ -513,6 +556,7 @@ export function listBusWorkClaims(options: BusWorkClaimsListOptions = {}): BusWo
   if (id !== undefined) rows = rows.filter(row => row.id === id);
   if (state !== undefined) rows = rows.filter(row => row.state === state);
   if (job !== undefined) rows = rows.filter(row => busWorkClaimRowJob(row, job));
+  if (key !== undefined) rows = rows.filter(row => busWorkClaimRowKey(row, key));
   if (routeFiltered) rows = rows.filter(row => busWorkClaimRowRoute(row, route));
   if (containsNeedle !== undefined) rows = rows.filter(row => busWorkClaimRowContains(row, containsNeedle));
   if (since !== undefined || before !== undefined) {

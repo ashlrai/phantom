@@ -5455,8 +5455,8 @@ as-of=…` summary — exit 0 ok, 2 invalid, 1 unavailable; `--frame` renders th
 lines as one bounded block under BEGIN/END UNTRUSTED AGENT BUS WORK
 STATUSES markers, carried as `framed` beside the JSON result.
 `listBusWorkClaims(BusWorkClaimsListOptions)` (`root?`, `now?`, `state?`,
-`id?`, `owner?`, `excludeOwner?`, `job?`, `since?`, `before?`, `contains?`,
-`limit?`) is the read-side companion over the `bus-work-claims` journal —
+`id?`, `owner?`, `excludeOwner?`, `job?`, `key?`, `since?`, `before?`,
+`contains?`, `limit?`) is the read-side companion over the `bus-work-claims` journal —
 the durable per-envelope table `mutateBusWorkClaim` writes one row per
 claimed bus receipt into (`BusWorkClaimView` `{id, cursor, receivedAt,
 owner, leaseUntil, completedAt}`), the authoritative per-receipt record
@@ -5476,7 +5476,11 @@ covered in the same read. A `resolved` message carries the receipt
 cursor and times, priority, raw `to`/`from` labels (`fromAgent` the
 resolved handle or null), the body's own kind discriminator, the
 scrubbed one-line summary, every job id the body cites under the shared
-`busBodyJobMatch` rule (`jobIds`), and `job` — the live work-feed state
+`busBodyJobMatch` rule (`jobIds`), every claim key the body declares
+under the shared `busBodyClaimKeys` rule (`claimKeys` — a `work.post`
+body's `claimKeys` list or a `work.claim`/`work.release`/`work.result`
+body's own `claimKey`, sorted and deduplicated, absent when the body
+declares none), and `job` — the live work-feed state
 of the primary citation, reporting the feed's own refusal/unavailable
 state when the projection cannot answer. A row whose pinned generation
 expired or was reclaimed by a newer same-id receipt reports
@@ -5490,11 +5494,17 @@ the rows sorted newest `receivedAt` first — the claimed envelope's
 arrival, id then cursor breaking ties — with `source` of `missing`
 (verified empty), `available` or `unavailable` (claims unknown, not
 absent), plus `asOf`. A malformed `id`, `owner`, `excludeOwner`, `job`,
-`state`,
+`key`, `state`,
 `contains`, `since`, `before` or `limit` answers `invalid`; a set `id`
 keeps one exact bus envelope id, `job` one printable routing label
 matched against the leased body's job citations — a row whose message
 cannot be resolved names no provable citation and never matches —
+`key` one v2 claim key under the `parseClaimKey` grammar matched
+against the leased body's declared claim keys under `claimKeysOverlap`
+— the same overlap verdict `claim list --key` and `work statuses --key`
+apply, a `repo:` query matching declared `repo:`/`path:` keys in that
+repo and same-kind keys only otherwise — a row whose message cannot be
+resolved naming no provable claim keys and never matching —
 `state` one `BUS_WORK_CLAIM_STATES`
 member, `since`/`before` bound `receivedAt` as the same `[since, before)`
 window every bus read's time filters share. A set `owner`/`excludeOwner`
@@ -5518,7 +5528,7 @@ pair `claim list --limit` and `work statuses --limit` report;
 `BUS_WORK_CLAIM_STATES` exports the state vocabulary and
 `BUS_WORK_CLAIMS_LIMIT_MAX` that bound.
 `phm agents bus work claims [--state] [--id] [--owner] [--exclude-owner]
-[--job] [--since] [--before] [--contains] [--limit] [--frame <cli>]`
+[--job] [--key] [--since] [--before] [--contains] [--limit] [--frame <cli>]`
 prints it —
 one line per row (`id owner=… state=… cursor=… received=<iso>
 leaseUntil=<iso> [completed=<iso>]` plus the `msg=<id> <kind> "<summary>"

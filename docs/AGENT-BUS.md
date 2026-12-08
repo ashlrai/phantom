@@ -1984,7 +1984,8 @@ passes a degraded source through untouched.
 
 `phm agents bus work claims [--state <live|completed|expired>]
 [--id <envelope-id>] [--owner <agent>] [--exclude-owner <agent>]
-[--job <id>] [--from <agent>] [--exclude-from <agent>] [--to <agent>]
+[--job <id>] [--key <claimKey>] [--from <agent>] [--exclude-from <agent>]
+[--to <agent>]
 [--with <agent>] [--channel <name>] [--topic <topic>]
 [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
 [--contains <text>] [--limit <1-1024>] [--frame <cli>]` reads the durable
@@ -2008,7 +2009,8 @@ covered in the same read instead of one `agents bus show` per row: a
 `resolved` message carries the receipt cursor and times, priority, raw
 `to`/`from` labels (`fromAgent` the resolved handle), the body's own kind
 discriminator, the scrubbed one-line summary, every job id the body cites
-under the shared `busBodyJobMatch` rule, and `job` — the live feed state
+under the shared `busBodyJobMatch` rule, every claim key the body declares
+under the shared `busBodyClaimKeys` rule, and `job` — the live feed state
 of the primary citation. A row whose pinned generation expired or was
 reclaimed reports `message` `not-found` — a same-id receipt that replaced
 it is a different generation the claim does not cover — and an
@@ -2020,7 +2022,12 @@ cursor breaking ties. `--id` keeps one exact bus envelope id, `--state`
 one lifecycle state, `--job` keeps only rows whose leased body cites that
 job under the same citation rule every bus read's `--job` applies (a row
 whose message cannot be resolved names no provable citation and never
-matches), `--from`/`--exclude-from`/`--to` match the leased envelope's own
+matches), `--key` keeps only rows whose leased body declares a claim key
+overlapping that v2 claim key under the same `claimKeysOverlap` verdict
+`claim list --key` and `work statuses --key` apply — a `work.post` body's
+`claimKeys` entry or a `work.claim`/`work.release`/`work.result` body's
+own `claimKey`, a row whose message cannot be resolved naming no provable
+claim keys and never matching — `--from`/`--exclude-from`/`--to` match the leased envelope's own
 routing labels through the identity registry under the same
 `agentRefAddressMatcher` rule every bus `--from`/`--to` read applies — a
 ref naming every label of one identity, an unresolvable ref or unreadable
@@ -2055,7 +2062,7 @@ bound every other bus `--frame` read applies. `source` stays honest —
 unknown, never an invented empty journal. `fleet_work_claims` (the
 isolated fleet MCP tool) and `ashlr_agent_bus_work_claims` (the native
 `phm mcp` gateway, read) serve the same `listBusWorkClaims` projection
-off one shared parser — `state`/`owner`/`excludeOwner`/`id`/`job`/`from`/
+off one shared parser — `state`/`owner`/`excludeOwner`/`id`/`job`/`key`/`from`/
 `excludeFrom`/`to`/`with`/`channel`/`topic`/`since`/
 `before`/`contains`/`limit` the same filters under the same validation —
 so an MCP-connected agent audits its own claim history on either surface

@@ -342,6 +342,69 @@ describe('listBusWorkClaims', () => {
     expect(listBusWorkClaims({ root, now: NOW, topic: 'has space' })).toMatchObject({ status: 'invalid' });
   });
 
+  it('filters by --key on the leased body\'s declared claim keys', () => {
+    const root = tempDir('bus-claims-');
+    /** Post one envelope carrying `body` and claim it for worker-a. */
+    const claimed = (id: string, body: unknown): void => {
+      const res = appendBusInbox({ id, from: 'planner', to: 'worker', priority: 'P1', ttl: 3_600_000, body },
+        { root, now: () => NOW - 5_000 });
+      expect(res.status).toBe('posted');
+      now = NOW;
+      acquire(root, id, 'worker-a');
+      now = NOW;
+    };
+    claimed('msg-repo', { kind: 'work.post', jobId: 'job-1', title: 'Ship', repo: 'ashlrai/phantom',
+      claimKeys: ['repo:ashlrai/phantom', 'queue:lane-1'] });
+    claimed('msg-path', { kind: 'work.post', jobId: 'job-2', title: 'Fix', repo: 'ashlrai/phantom',
+      claimKeys: ['path:ashlrai/phantom:src/**'] });
+    claimed('msg-queue', { kind: 'work.post', jobId: 'job-3', title: 'Queue', repo: 'ashlrai/phantom',
+      claimKeys: ['queue:lane-2'] });
+    // A work.result body's own claimKey joins the same declared-key set.
+    claimed('msg-result', { kind: 'work.result', jobId: 'job-4', claimKey: 'repo:ashlrai/phantom',
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      outcome: 'complete' });
+    claimed('msg-plain', 'work');
+    // A repo: query overlaps declared repo: and path: keys in that repo —
+    // the same verdict claim acquire and every sibling --key read apply.
+    const byRepo = listBusWorkClaims({ root, now: NOW, key: 'repo:ashlrai/phantom' });
+    if (byRepo.status !== 'ok') throw new Error('expected ok');
+    expect(byRepo.claims.map(row => row.id).sort()).toEqual(['msg-path', 'msg-repo', 'msg-result']);
+    // queue: matches same-kind keys only — never the repo/path rows.
+    const byQueue = listBusWorkClaims({ root, now: NOW, key: 'queue:lane-1' });
+    if (byQueue.status !== 'ok') throw new Error('expected ok');
+    expect(byQueue.claims.map(row => row.id)).toEqual(['msg-repo']);
+    // A path: query overlaps path globs in that repo plus the covering
+    // whole-repo repo: declaration — msg-plain names no provable keys.
+    const byPath = listBusWorkClaims({ root, now: NOW, key: 'path:ashlrai/phantom:src/core/**' });
+    if (byPath.status !== 'ok') throw new Error('expected ok');
+    expect(byPath.claims.map(row => row.id).sort()).toEqual(['msg-path', 'msg-repo', 'msg-result']);
+    // A well-formed key nothing declares is an honest empty match.
+    expect(listBusWorkClaims({ root, now: NOW, key: 'queue:absent' }))
+      .toMatchObject({ status: 'ok', claims: [] });
+    // The resolved message carries the declared set the filter matched —
+    // sorted and deduplicated, absent on a body naming no key.
+    const row = byRepo.claims.find(candidate => candidate.id === 'msg-repo');
+    expect(row?.message).toMatchObject({ status: 'resolved', claimKeys: ['queue:lane-1', 'repo:ashlrai/phantom'] });
+    const plain = listBusWorkClaims({ root, now: NOW, id: 'msg-plain' });
+    if (plain.status !== 'ok') throw new Error('expected ok');
+    const plainMessage = plain.claims[0]!.message;
+    expect(plainMessage.status).toBe('resolved');
+    if (plainMessage.status !== 'resolved') throw new Error('expected resolved');
+    expect(plainMessage.claimKeys).toBeUndefined();
+    // A row whose pinned generation is gone names no provable claim keys
+    // and never satisfies the filter — unknown stays out.
+    post(root, 'msg-gone', NOW - 5_000, 1_000);
+    now = NOW - 4_500;
+    acquire(root, 'msg-gone', 'worker-a');
+    now = NOW;
+    const withGone = listBusWorkClaims({ root, now: NOW, key: 'repo:ashlrai/phantom' });
+    if (withGone.status !== 'ok') throw new Error('expected ok');
+    expect(withGone.claims.map(row => row.id)).not.toContain('msg-gone');
+    // A malformed claim key is invalid before any store read.
+    expect(listBusWorkClaims({ root, now: NOW, key: 'bogus' })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkClaims({ root, now: NOW, key: 'has space' })).toMatchObject({ status: 'invalid' });
+  });
+
   it('degrades message annotations to unavailable when the bus store cannot be read', () => {
     const root = tempDir('bus-claims-');
     seedClaim(root, 'msg-1', 'worker', { receivedAt: NOW - 5_000 });
@@ -443,6 +506,34 @@ describe('agents bus work claims', () => {
     expect(await cli(['work', 'claims', '--with', 'peer'])).toMatchObject({ code: 2 });
     expect(await cli(['work', 'claims', '--channel', 'Bad Channel'])).toMatchObject({ code: 2 });
     expect(await cli(['work', 'claims', '--from', 'has space'])).toMatchObject({ code: 2 });
+  });
+
+  it('filters by --key on the leased body\'s declared claim keys', async () => {
+    const posted = appendBusInbox({ id: 'msg-key-cli', from: 'planner', to: 'worker', priority: 'P1',
+      ttl: 3_600_000, body: { kind: 'work.post', jobId: 'job-cli', title: 'Ship the lane', repo: 'ashlrai/phantom',
+        claimKeys: ['repo:ashlrai/phantom', 'queue:lane-cli'] } },
+      { root, now: () => NOW - 5_000 });
+    expect(posted.status).toBe('posted');
+    now = NOW;
+    expect(mutateBusWorkClaim({ action: 'acquire', id: 'msg-key-cli', owner: 'worker-cli',
+      leaseMs: 60_000, root }).status).toBe('acquired');
+    now = NOW;
+    seedClaim(root, 'msg-plain-cli', 'worker-cli', { receivedAt: NOW - 3_000 });
+    // A repo: query overlaps the declared repo: and path: keys — the
+    // plain claim names no provable keys and stays out.
+    const byKey = await cli(['work', 'claims', '--key', 'repo:ashlrai/phantom']);
+    expect(byKey.code).toBe(0);
+    expect(byKey.json.claims.map((row: { id: string }) => row.id)).toEqual(['msg-key-cli']);
+    const byQueue = await cli(['work', 'claims', '--key', 'queue:lane-cli']);
+    expect(byQueue.code).toBe(0);
+    expect(byQueue.json.claims.map((row: { id: string }) => row.id)).toEqual(['msg-key-cli']);
+    const absent = await cli(['work', 'claims', '--key', 'queue:absent']);
+    expect(absent.code).toBe(0);
+    expect(absent.json.claims).toEqual([]);
+    // A malformed --key is a usage error — the same v2 claim-key grammar
+    // claim list --key and claim acquire validate under.
+    expect(await cli(['work', 'claims', '--key', 'bogus'])).toMatchObject({ code: 2 });
+    expect(await cli(['work', 'claims', '--key', 'has space'])).toMatchObject({ code: 2 });
   });
 
   it('frames the list as untrusted data and reports usage errors', async () => {

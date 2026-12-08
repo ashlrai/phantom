@@ -16,7 +16,8 @@
  * leases under the exact `<id>:<cursor>:<receivedAt>` receipt coordinates
  * until the receipt TTL sweeps them, narrowed by the same `state`
  * lifecycle filter, `owner`/`excludeOwner` identity-label match, `id`
- * exact-envelope match, `job` leased-body citation match, the leased
+ * exact-envelope match, `job` leased-body citation match, `key`
+ * leased-body claim-key-overlap match, the leased
  * envelope's own `from`/`excludeFrom`/`to`/`with`/`channel`/`topic`
  * routing dims every sibling bus read applies, `since`/`before`
  * receivedAt window, `contains` row-text search and
@@ -50,7 +51,9 @@
  * bound bus envelope ids share — the routing refs resolving through the
  * same registry under the identity-label rule every bus `--from`/`--to`
  * read applies, `with` additionally requiring `to` for the pairwise
- * exchange — `channel`/`topic` the channel-name grammar matching the
+ * exchange — `key` the v2 claim-key grammar `parseClaimKey` owns keeping
+ * rows whose leased envelope declares a claim key overlapping it under
+ * `claimKeysOverlap`, `channel`/`topic` the channel-name grammar matching the
  * leased recipient's `group:<room>:<topic>` address, `since`/`before` the shared
  * bus time grammar (15m, 2h, 1d, epoch ms or ISO) resolved to the
  * epoch-ms `receivedAt` window the CLI applies — `since` inclusive,
@@ -73,6 +76,7 @@ import {
 } from './bus-work-claims-list.js';
 import { agentChannelNameSchema } from './bus-identity.js';
 import { BUS_READ_CONTAINS_MAX } from './bus-unified.js';
+import { parseClaimKey } from './bus-v2-schema.js';
 import { parseSince } from '../fleet/agent-messages.js';
 
 /** The claim store's own owner-label bound — printable ASCII, 1–256 chars. */
@@ -83,7 +87,7 @@ const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
  * refs all validate under it. */
 const ENVELOPE_ID = /^[\x21-\x7e]{1,128}$/;
 
-const WORK_CLAIMS_KEYS = new Set(['state', 'owner', 'excludeOwner', 'id', 'job', 'from', 'excludeFrom', 'to', 'with',
+const WORK_CLAIMS_KEYS = new Set(['state', 'owner', 'excludeOwner', 'id', 'job', 'key', 'from', 'excludeFrom', 'to', 'with',
   'channel', 'topic', 'since', 'before', 'contains', 'limit']);
 
 export interface AgentBusWorkClaimsArgs {
@@ -97,6 +101,8 @@ export interface AgentBusWorkClaimsArgs {
   id?: string;
   /** Keep only rows whose leased envelope cites this job under the shared busBodyJobMatch citation rule — the feed jobId/taskId citation or the job:<id> thread bucket; a row whose message cannot be resolved names no provable citation and never matches. */
   job?: string;
+  /** Keep only rows whose leased envelope declares a claim key overlapping this v2 claim key under `claimKeysOverlap` — the same overlap verdict `claim list --key` and claim acquire apply; a row whose message cannot be resolved names no provable claim keys and never matches. */
+  key?: string;
   /** Keep only rows whose leased envelope's `from` routing label matches this ref — a handle, agent:<handle>, stable id or alias resolved through the server-side registry into every label of that identity, exact-label fallback when unresolvable; a row whose message cannot be resolved names no provable sender and never matches. */
   from?: string;
   /** Drop rows whose leased envelope's `from` routing label matches this ref — the same identity-label resolution `from` applies, inverted; composes with `from`. */
@@ -180,6 +186,14 @@ export function parseAgentBusWorkClaimsArgs(args: Record<string, unknown>): Agen
     if (typeof value !== 'string' || !agentChannelNameSchema.safeParse(value).success) return null;
     parsed[key] = value;
   }
+  // `key` takes the wider v2 claim-key grammar `parseClaimKey` owns — the
+  // same validation `claim list --key` and `work statuses --key` apply —
+  // not the printable routing-label bound `id`/`job` validate under.
+  const claimKey = args.key;
+  if (claimKey !== undefined) {
+    if (typeof claimKey !== 'string' || parseClaimKey(claimKey) === undefined) return null;
+    parsed.key = claimKey;
+  }
   const since = args.since;
   if (since !== undefined) {
     if (typeof since !== 'string') return null;
@@ -245,6 +259,7 @@ export async function readAgentBusWorkClaims(
     ...(args.excludeOwner === undefined ? {} : { excludeOwner: args.excludeOwner }),
     ...(args.id === undefined ? {} : { id: args.id }),
     ...(args.job === undefined ? {} : { job: args.job }),
+    ...(args.key === undefined ? {} : { key: args.key }),
     ...(args.from === undefined ? {} : { from: args.from }),
     ...(args.excludeFrom === undefined ? {} : { excludeFrom: args.excludeFrom }),
     ...(args.to === undefined ? {} : { to: args.to }),
