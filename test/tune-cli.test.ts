@@ -106,4 +106,34 @@ describe('tune CLI boundaries', () => {
     expect(log).not.toHaveBeenCalled();
     expect(JSON.stringify(err.mock.calls)).not.toContain('not-json');
   });
+  it('refuses drill expansion that exceeds the grader 8 MiB ceiling and keeps emitted drills gradeable', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    // Each tool expands 1,000 compact fixtures; adding the 64-byte SHA-256 id
+    // plus tool/interface fields pushes the emitted JSONL over 8 MiB even while
+    // the input fixture JSON stays below 8 MiB.
+    const tools = Array.from({ length: 65 }, (_, t) => ({
+      id: `t${t}`,
+      cli: 'c',
+      fixtures: Array.from({ length: 1000 }, (_, f) => ({ id: `${f}`, prompt: 'p', expected: 'e' })),
+    }));
+    const oversizedInput = JSON.stringify(tools);
+    expect(Buffer.byteLength(oversizedInput, 'utf8')).toBeLessThan(8 * 1024 * 1024);
+    io.raw = oversizedInput;
+    expect(await cmdTune(['drills', 'tools.json'])).toBe(1);
+    expect(log).not.toHaveBeenCalled();
+
+    // A fixture within the shared ceiling emits JSONL that `tune grade` accepts.
+    io.raw = JSON.stringify([
+      { id: 't0', cli: 'c', fixtures: [{ id: 'f0', prompt: 'p0', expected: 'ok' }] },
+    ]);
+    expect(await cmdTune(['drills', 'tools.json'])).toBe(0);
+    const emitted = String(log.mock.calls[0]?.[0]) + '\n';
+    const [drill] = emitted.trim().split('\n').map(line => JSON.parse(line) as { id: string });
+    io.reads.set(resolve('drills.jsonl'), emitted);
+    io.reads.set(resolve('answers.jsonl'), JSON.stringify({ id: drill!.id, answer: 'ok' }) + '\n');
+    log.mockClear();
+    expect(await cmdTune(['grade', 'drills.jsonl', 'answers.jsonl'])).toBe(0);
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({ drills: 1, passed: 1, failed: 0, missing: 0 });
+  });
 });

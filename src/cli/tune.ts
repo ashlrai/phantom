@@ -6,12 +6,13 @@ import { prepareDataset } from '../core/tune/dataset.js';
 import { generateToolDrills, gradeDrillAnswers, parseDrillAnswers, parseToolDrills } from '../core/tune/tool-drill.js';
 
 const USAGE = 'Usage: phm tune prepare <reviewed-samples.jsonl> <new-output-directory> <scrub.pl> | evaluate <paired-report.json> | drills <tools-fixture.json> | grade <drills.jsonl> <answers.jsonl>';
+const MAX_TUNE_BYTES = 8 * 1024 * 1024;
 async function boundedRead(path: string): Promise<string> {
   const handle = await open(resolve(path), 'r');
   try {
-    if ((await handle.stat()).size > 8 * 1024 * 1024) throw new Error('bound');
+    if ((await handle.stat()).size > MAX_TUNE_BYTES) throw new Error('bound');
     const raw = await handle.readFile('utf8');
-    if (Buffer.byteLength(raw) > 8 * 1024 * 1024) throw new Error('bound');
+    if (Buffer.byteLength(raw) > MAX_TUNE_BYTES) throw new Error('bound');
     return raw;
   } finally { await handle.close(); }
 }
@@ -42,6 +43,8 @@ export async function cmdTune(args: string[]): Promise<number> {
       const fixtures = JSON.parse(raw) as unknown;
       if (!Array.isArray(fixtures)) throw new Error('drill fixtures');
       const out = generateToolDrills(fixtures).map(drill => JSON.stringify(drill)).join('\n');
+      const payload = out.length > 0 ? out + '\n' : '';
+      if (Buffer.byteLength(payload, 'utf8') > MAX_TUNE_BYTES) throw new Error('bound');
       if (out.length > 0) console.log(out);
       return 0;
     }
