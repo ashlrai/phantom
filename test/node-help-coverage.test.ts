@@ -69,6 +69,28 @@ describe('node verb coverage in the agent-facing registries', () => {
       ).toBe(true);
     }
   });
+
+  it('keeps the outside-contributor vocabulary findable through help --search', () => {
+    // The community on-ramp's own words: an agent exploring with
+    // `phm help --search contribute`, `--search community` or the
+    // add-a-computer doc title must land on the contributor enrollment,
+    // node-join and supply rows — a miss reads as "no such command".
+    const cases: ReadonlyArray<readonly [string, string]> = [
+      ['contribute', 'node contributor'],
+      ['community', 'node contributor'],
+      ['contributor', 'node contributor'],
+      ['add computer', 'node join'],
+      ['add-a-computer', 'node join'],
+      ['starter', 'fleet supply'],
+    ];
+    for (const [term, prefix] of cases) {
+      const hits = searchHelpEntries(term);
+      expect(
+        hits.some((e) => e.cmd.startsWith(prefix)),
+        `help --search ${term} finds no ${prefix} row`,
+      ).toBe(true);
+    }
+  });
 });
 
 describe('phm help node end to end', () => {
