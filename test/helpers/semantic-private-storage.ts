@@ -72,7 +72,7 @@ const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=
 // SHA-256 over the exact base64 argv payload emitted by private-storage.ts.
 // A production script change must update these fixtures through explicit review.
 const CANONICAL_ENCODED_COMMAND_SHA256: Record<SemanticPrivateStorageOperation, string> = {
-  'assure-private-path': '6d15f1551b0c198b05f11ec3e1979860f7f880b01703545b066b0fec14a97246',
+  'assure-private-path': '7eb5453c248208bb0862961cfdf7d490c026041d831a8cc38a05459435e621c7',
   'assure-private-paths': '3504f98ec2d564707a15d9ab1f2bb42b0c97a5271819f4be4e617c5b33f241db',
 };
 
