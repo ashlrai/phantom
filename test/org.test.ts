@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parse } from 'smol-toml';
 import { droppedJoinLanes, initOrg, joinDeliveryDestination, joinDeliveryNote, joinDrift, joinOrg, joinRecordPath, leaveOrg, loadOrg, parseQueue, planOrg, readJoins, validateOrg, type JoinRecord } from '../src/core/org/org.js';
 import { cmdOrg } from '../src/cli/org.js';
@@ -496,6 +496,15 @@ describe('plan', () => {
 });
 
 describe('cmdOrg', () => {
+  // Pre-warm lazy modules imported by cmdOrg(['plan', ...]) so cold Vitest
+  // module transform does not count against the first plan test's 5s timeout.
+  beforeAll(async () => {
+    await Promise.all([
+      import('../src/core/fabric/resource-view-store.js'),
+      import('../src/core/usage/resource-live/fleet-plan.js'),
+      import('../src/core/metrics/loop-collect.js'),
+    ]);
+  }, 30_000);
   it('skips team planning without an org file and leaves the plan fields unknown', async () => {
     const home = tmp();
     vi.stubEnv('ASHLR_HOME', home);

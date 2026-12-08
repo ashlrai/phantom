@@ -8,8 +8,12 @@
  * reaper's termination journals, the merge pipeline's red-master
  * journal of recorded culprit merges, the cross-review ledger's
  * recorded reject verdicts and merge-decision records, and the
- * merge-events ledger's recorded check failures) plus
- * `phm lanes health`, clusters the failures by
+ * merge-events ledger's recorded check failures) plus the standing
+ * revert sets every sibling outcome consumer joins — the outcome
+ * ledger, cloud tasks, the revert-outcomes scan ledger and the
+ * daemon's post-merge observations, resolved through
+ * improve/reverted.ts's revertedPrKeys — and `phm lanes health`,
+ * clusters the failures by
  * engine / tier / reason theme, and turns the worst clusters into at most
  * MAX_HYPOTHESES bounded HarnessConfigV1 patch hypotheses (prompt overlay,
  * effort, sampling, routing weights). Every hypothesis passes the registry's
@@ -35,6 +39,7 @@ import type { LaneHealthV1 } from '../fleet/lane-health.js';
 import { isNodePoolLedgerRow } from '../fleet/jobs-ledger-dialect.js';
 import { STRAY_ID_PATTERN } from '../fleet/stray-slots.js';
 import { redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from '../improve/merge-bisect-backlog.js';
+import { revertedPrKeys as resolveRevertedPrKeys } from '../improve/reverted.js';
 import { firstLedgerString, isPlainRecord, LEDGER_EVENT_KEYS, LEDGER_JOB_KEYS, LEDGER_LANE_KEYS, LEDGER_URL_KEYS, parseLedgerTs } from '../metrics/loop.js';
 import { foldCrossReviewDecisions, foldCrossReviews, foldMergeEvents, ROUTER_CROSS_REVIEW_LEDGER_RELATIVE, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE } from '../router/outcomes.js';
 import { LOCAL_EVAL_EXERCISABLE, startExperiment, unexercisableReason } from './experiments.js';
@@ -755,6 +760,31 @@ export function terminationOutcomeRows(
  * join (the map builder drops them), merged jobs are untouched, and a
  * contested or foreign claim never resolves. Absent, empty or
  * unmatched decisions change nothing.
+ *
+ * `revertedPrKeys` is the standing `owner/repo#n` revert set the
+ * sibling outcome consumers join — `improve/reverted.ts`'s
+ * `revertedPrKeys()` union of the outcome ledger's reverted outcomes,
+ * cloud tasks' `outcome.revertedBy`, the `improve/revert-outcomes.jsonl`
+ * scan detections (`phm fleet reverts --record`, reverts only git
+ * history proves) and the daemon's post-merge observation ledger's
+ * git-revert detections. Those sources exist precisely because a
+ * reverted merge leaves no jobs.jsonl row for the original job — a
+ * hand-landed revert commit or a revert PR that never wrote a jobs row
+ * is invisible to the in-ledger revert evidence, so without the join a
+ * merged-then-reverted job reads merged forever and its failure never
+ * clusters. A merged job whose verdict row names exactly one PR key
+ * claimed by that job alone and standing in the set reads as failed —
+ * the same unambiguous-claim rule the breakage and review joins apply.
+ * The set carries no per-revert timestamp the fold can order, so the
+ * merge's own stamp stays `at`, and the theme is 'checks' — the same
+ * theme the fold's own 'reverted' fallback produces (`failureTheme`
+ * maps the revert word to checks): recorded evidence the merge failed
+ * verification downstream, the failure mode the checks overlay
+ * addresses. A re-landed change is already absent from the standing
+ * set upstream (`standingRevertKeys` keeps only newest records with no
+ * `relandedBy`), jobs an inline revert already flipped keep that
+ * evidence's theme, and a contested or foreign claim never resolves.
+ * Absent, empty or unmatched keys change nothing.
  */
 export function foldOutcomes(
   texts: readonly (string | null)[], now: number, windowMs: number,
@@ -762,6 +792,7 @@ export function foldOutcomes(
   reviewRejects?: ReadonlyMap<string, number> | null,
   mergeCheckKeys?: ReadonlySet<string> | null,
   reviewDecisions?: ReadonlyMap<string, ReviewDecisionTheme> | null,
+  revertedPrKeys?: ReadonlySet<string> | null,
 ): Map<string, JobFact> {
   const jobs = new Map<string, JobFact>();
   const reverts = new Map<string, { at: number; theme: FailureTheme }>();
@@ -772,7 +803,8 @@ export function foldOutcomes(
   const rejectKeys = reviewRejects != null && reviewRejects.size > 0 ? reviewRejects : null;
   const checkKeys = mergeCheckKeys != null && mergeCheckKeys.size > 0 ? mergeCheckKeys : null;
   const decisionKeys = reviewDecisions != null && reviewDecisions.size > 0 ? reviewDecisions : null;
-  const needsClaims = breakKeys !== null || rejectKeys !== null || checkKeys !== null || decisionKeys !== null;
+  const revertKeys = revertedPrKeys != null && revertedPrKeys.size > 0 ? revertedPrKeys : null;
+  const needsClaims = breakKeys !== null || rejectKeys !== null || checkKeys !== null || decisionKeys !== null || revertKeys !== null;
   const claims = needsClaims ? new Map<string, Set<string>>() : null;
   const verdictPrKeys = needsClaims ? new Map<string, string | null>() : null;
   for (const text of texts) {
@@ -896,6 +928,37 @@ export function foldOutcomes(
       if (prKey === null) continue;
       const claimants = claims?.get(prKey);
       if (claimants?.size === 1 && claimants.has(id) && breakKeys.has(prKey)) {
+        job.merged = false;
+        job.failed = true;
+        job.theme = 'checks';
+      }
+    }
+  }
+  // The standing revert sets are the fleet's own record that a merge did
+  // not hold — the outcome ledger's reverted outcomes, cloud tasks'
+  // `outcome.revertedBy`, the revert-outcomes scan detections and the
+  // daemon's post-merge observations (improve/reverted.ts's
+  // revertedPrKeys union). Those sources exist because a reverted merge
+  // often leaves no jobs.jsonl row for the original job — a hand-landed
+  // revert commit or a revert PR that never wrote one — so without the
+  // join a merged-then-reverted job reads merged forever and its failure
+  // never clusters. A merged job whose verdict row's pull URL is claimed
+  // by exactly that job and whose `owner/repo#n` key stands in the set
+  // reads as failed, the same verdict outcome-learning records as a
+  // reverted merge; the set carries no timestamp, so the merge's own
+  // stamp stays `at` and the theme is 'checks' — the same theme the
+  // fold's own 'reverted' fallback produces: recorded evidence the merge
+  // failed verification downstream. Jobs an inline revert already
+  // flipped keep that evidence's theme, a re-landed change is already
+  // absent from the standing set upstream, and a contested or foreign
+  // claim never resolves — the rule the sibling folds apply.
+  if (revertKeys !== null) {
+    for (const [id, job] of jobs) {
+      if (!job.merged) continue;
+      const prKey = verdictPrKeys?.get(id) ?? null;
+      if (prKey === null) continue;
+      const claimants = claims?.get(prKey);
+      if (claimants?.size === 1 && claimants.has(id) && revertKeys.has(prKey)) {
         job.merged = false;
         job.failed = true;
         job.theme = 'checks';
@@ -1166,6 +1229,16 @@ export interface ProposeOptions {
    * unmerged-close failures.
    */
   mergeEventsText?: string | null;
+  /**
+   * Standing reverted-PR keys (`owner/repo#n`) for the fold's merged-job
+   * join — the same set `improve/reverted.ts revertedPrKeys` resolves
+   * (outcome ledger, cloud task `revertedBy`, `phm fleet reverts
+   * --record` detections, post-merge observations). Defaults to that
+   * resolver; injectable for tests. A throwing or absent resolver means
+   * no join — unknown stays unknown and merged rows keep their recorded
+   * verdict.
+   */
+  revertedPrKeys?: () => ReadonlySet<string>;
   /** Base config override (tests); absent = the active harness. */
   base?: HarnessConfigV1;
 }
@@ -1285,6 +1358,14 @@ export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<
     opts.mergeEventsText !== undefined ? opts.mergeEventsText : readTail(join(runsDir, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE)),
   ]);
   const windowMs = PROPOSE_WINDOW_DAYS * DAY_MS;
+  // The standing revert set every sibling outcome consumer joins —
+  // resolved through the same fail-closed rule retro/feed.ts applies:
+  // a throwing or absent resolver means no join, unknown stays unknown
+  // and merged rows keep their recorded verdict.
+  let revertedKeys: ReadonlySet<string> | null = null;
+  try {
+    revertedKeys = (opts.revertedPrKeys ?? resolveRevertedPrKeys)();
+  } catch { /* no join */ }
   const jobs = foldOutcomes(
     [jobsText, dispatchEventOutcomeRows(eventsText, jobsText, now.getTime()), terminationOutcomeRows(stopsText, ghostsText, jobsText, now.getTime())],
     now.getTime(),
@@ -1293,6 +1374,7 @@ export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<
     crossReviewText === null ? null : reviewRejectMap(crossReviewText),
     mergeEventsText === null ? null : mergeQueueCheckKeys(mergeEventsText),
     crossReviewText === null ? null : crossReviewDecisionThemes(crossReviewText),
+    revertedKeys,
   );
   const health = opts.laneHealth ?? null;
   const clusters = clusterFailures(jobs, health);

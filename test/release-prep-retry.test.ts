@@ -53,9 +53,11 @@ describe('release-prep retry', () => {
   it('checks the selected master sha for existing in-flight runs', () => {
     const sha = 'a'.repeat(40);
     const paths: string[] = [];
+    const pushOk = { path: '.github/workflows/ci.yml', event: 'push', status: 'completed', conclusion: 'success' };
+    const queued = { path: '.github/workflows/ci.yml', event: 'workflow_dispatch', status: 'queued', created_at: new Date().toISOString() };
     const decision = readReleasePrep('ashlrai/phantom', sha, (p: string) => {
       paths.push(p);
-      return p.includes('check-runs') ? { check_runs: [] } : { workflow_runs: [{ path: '.github/workflows/ci.yml', event: 'workflow_dispatch', status: 'queued', created_at: new Date().toISOString() }] };
+      return p.includes('check-runs') ? { check_runs: [] } : { workflow_runs: [pushOk, queued] };
     });
     expect(decision.reason).toBe('release-run-in-flight');
     // Per-sha inventories stay pinned to the selected sha; only the
@@ -67,11 +69,12 @@ describe('release-prep retry', () => {
 
   it('a release-gate run outstanding on another master sha suppresses a duplicate dispatch', () => {
     const sha = 'a'.repeat(40);
+    const pushOk = { path: '.github/workflows/ci.yml', event: 'push', status: 'completed', conclusion: 'success' };
     const other = { path: '.github/workflows/ci.yml', event: 'workflow_dispatch', status: 'in_progress', created_at: new Date().toISOString() };
     const decision = readReleasePrep('ashlrai/phantom', sha, (p: string) => {
       if (p.includes('check-runs')) return { check_runs: [] };
       if (p.includes('event=workflow_dispatch&branch=master')) return { workflow_runs: [other] };
-      return { workflow_runs: [] };
+      return { workflow_runs: [pushOk] };
     });
     expect(decision.reason).toBe('release-run-in-flight');
   });

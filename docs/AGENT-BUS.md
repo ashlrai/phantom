@@ -1847,7 +1847,7 @@ invalid clock still answers `unavailable`, never an invented feed.
 
 `phm agents bus work statuses [--job <id>] [--owner <agent>]
 [--exclude-owner <agent>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>]
-[--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
+[--provider <p>] [--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
 [--contains <text>] [--limit <1-512>] [--frame <cli>]` reads the durable
 per-job status registry back — the coordination `statuses` table every
 accepted `work.status` post writes through `setWorkStatus`, one row per
@@ -1858,7 +1858,9 @@ stays answerable after the receipts roll off; the feed's `status=` on a
 job line and this table are the same write, and a job the feed no longer
 shows can still answer here. Rows sort newest `updatedAt` first with the
 job id breaking ties. `--job` keeps one exact job id, `--status` one
-`WORK_STATUSES` member, `--repo` the same `owner/name` slug grammar the
+`WORK_STATUSES` member, `--provider` one `PROVIDERS` member under the
+same closed enum and exact match the feed's `--provider` applies, `--repo`
+the same `owner/name` slug grammar the
 feed's `--repo` applies (case-insensitive against the stored slug), and
 `--owner`/`--exclude-owner` resolve through the identity registry under
 the same label rule `claim list` applies — a ref matching every label of
@@ -1879,8 +1881,8 @@ bound every other bus `--frame` read applies. `source` stays honest —
 unknown, never an invented empty registry. `fleet_work_statuses` (the
 isolated fleet MCP tool) and `ashlr_agent_bus_work_statuses` (the native
 `phm mcp` gateway, read) serve the same `listBusWorkStatuses` projection
-off one shared parser — `job`/`owner`/`excludeOwner`/`status`/`repo`/
-`since`/`before`/`contains`/`limit` the same filters under the same
+off one shared parser — `job`/`owner`/`excludeOwner`/`status`/`provider`/
+`repo`/`since`/`before`/`contains`/`limit` the same filters under the same
 validation — so an MCP-connected agent answers "what status did job X
 last report" on either surface after the feed's retained envelopes roll
 off, without shelling out to `phm`; it accepts no caller root or path and
@@ -1991,7 +1993,7 @@ never permits a merge, a push, or spending.
 [--provider <p>] [--tier <fast|mid|work|frontier>] [--announcer <agent>]
 [--exclude-announcer <agent>] [--with <peer>]
 [--channel <name>] [--topic <topic>] [--result <reserved|admitted|complete|failed>]
-[--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
+[--diverged] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
 [--contains <text>] [--wait-ms <1..300000>] [--frame <cli>]` is the job-level companion to `work next`: where `work
 next` atomically claims the next claimable v1 envelope addressed to an
 agent, `claim-next` atomically claims the next claimable v2 work-feed job,
@@ -1999,7 +2001,8 @@ so "give me work" never degrades into a `work feed --claimable` read
 followed by a `work claim --job` that can lose the race between the two
 calls. The candidate set is one claims-joined feed read narrowed by the
 same filters `work feed` accepts — `--job`, `--repo`, `--provider`,
-`--tier`, `--channel`, `--topic`, `--result`, `--id` (the retained-envelope
+`--tier`, `--channel`, `--topic`, `--result`, `--diverged`, `--id` (the
+retained-envelope
 citation, never an operation id: each call mints its own), `--since`,
 `--before`, `--contains` and `--with` — plus the pending-work address rule the
 positional `<agent>` applies (default `PHM_AGENT_ID`), `--announcer`,
@@ -2020,7 +2023,17 @@ read applies — replacing the addressed-to narrowing so both legs of the
 exchange are claim candidates; a `group:` room address or a third-party
 announcement never pairs, an unresolvable ref or unreadable registry keeps
 exact-label matching, and `with` without the agent answers `invalid-with`,
-the same missing-addressed-agent refusal every bus `--with` surface gives. Candidates are the filtered open jobs
+the same missing-addressed-agent refusal every bus `--with` surface gives.
+`--diverged` is the feed's own verdict — it keeps only jobs whose newest
+retained `work.result` reports a terminal outcome newer than the job's
+last status move while the job still reads open, the same
+`busWorkJobDivergedResult` rule `work feed --diverged`, `claim list
+--diverged` and the unified inbox's reconciliation items share — so
+"claim the next job that reported an outcome but was never reconciled
+into a status" is one step; a diverged job stays an ordinary open
+candidate (a `failed` report is retryable work, a `complete` one still
+waits on the announcer's reconcile), so the flag narrows which open jobs
+the walk sees, never how a claim lands. Candidates are the filtered open jobs
 (`queued`/`rescheduled`) with declared claim keys in the feed view's
 newest-first `updatedAt` order — the `--open` rule minus its
 complete-coverage exclusion, so a job whose every key is provably held
@@ -2767,7 +2780,70 @@ fleet server — so a native-MCP agent reads the same pending board, applies
 the same filters and sees the same honest `source`/`peers`/`claims`/
 `matched`/`truncated` counts without reaching for the isolated fleet server
 or shelling out to `phm`; it likewise accepts no caller root or path and
-never acknowledges a delivery or claims a task.
+never acknowledges a delivery or claims a task. The board's scoped reads
+have their own pair — `fleet_bus_board_read` on the isolated fleet server
+and `ashlr_agent_bus_board_read` on the native gateway — running the one
+shared adapter in `src/core/agents/bus-board-read-mcp.ts` (the
+`src/mcp/fleet-bus-board-read.ts` shim re-exports it for the fleet
+surface), which dispatches the same `BusBoard` methods the `phm bus`
+verbs call: `op` is required and selects `pending` (the single-peer
+`board pending` digest), `threads` (`thread list`), `thread`,
+`thread-pending`, `thread-hops` and `thread-receipts` (the four thread
+reads, `thread` naming the thread id) or `tasks` (`task list`), with
+`peer` the board label every op runs as — default the configured
+`fleet.sharedQueue.machineId` or hostname, the same default `phm bus`
+applies. Every filter validates before any store read under the same
+per-command sets the CLI enforces — a flag valid nowhere on the op is
+refused, never dropped — and maps onto the same fields: `since`/`before`
+the `[since, before)` window only where a recorded timestamp exists,
+`contains` the normalized needle on every op but receipts,
+`from`/`excludeFrom` exact stored peer labels on the thread delivery
+reads and registry-resolved agent refs on `pending`, `id` the exact
+retained-envelope match (`deliveryId` on receipts), `job` the
+fleet-item citation on `pending`/`threads`/`tasks` and `limit` (1–1000)
+the honest `matched`/`omitted` page pair on the six row-list ops. The
+result reports `status` ok with the op's rows verbatim under `result`
+plus the resolved `peer`, missing verified-empty, unavailable — an
+unreadable board, malformed config, relative path override or disabled
+event bus, never an invented empty list — or refused with one of the
+board's fixed safe denial messages; like the digest it only reads —
+never posts, acknowledges, claims or releases — accepts no caller root,
+path or cwd, and grants no authority. The board's write verbs have their
+own native-gateway tool — `ashlr_agent_bus_board_write` — running the
+one shared adapter in `src/core/agents/bus-board-write-mcp.ts` and
+dispatching the same `BusBoard` methods the `phm bus` writes call:
+`op` is required and selects `thread-create`/`thread-join`/
+`thread-post`/`thread-ack` (the four thread mutations, `thread` naming
+the thread id, `deliveryId` the stored delivery `thread ack`
+consumes, `body` the post text) or `task-create`/`task-claim`/
+`task-handoff`/`task-renew`/`task-release` (the five task mutations,
+`task` the task id, `itemId` the fleet item citation, `title` its board
+title, `recipient` the peer label `task handoff` moves the claim to),
+with `peer` the board label every op runs as — default the configured
+`fleet.sharedQueue.machineId` or hostname, the same default `phm bus`
+applies. Every argument validates before any store read under the same
+per-op key sets the CLI positionals map to — a field the verb does not
+take, a caller root, path or cwd is refused, never dropped — id-shaped
+fields take the board identifier grammar and `title`/`body` the
+non-blank 16 KiB `boardBody` bound, then the `BusBoard` methods
+re-validate under their writer lock exactly as they do for the CLI. A
+write on a board that was never used creates it — the same first-write
+`state.json` the CLI produces — and the result reports `status` ok with
+the op's own return value verbatim under `result` (`{id}` for
+thread-create, `{id, members}` for thread-join, `{delivered,
+envelopeIds, unlogged}` for thread-post, the `BoardReceipt` for
+thread-ack, the `BusTaskView` — owner peer, epoch and leaseUntil only,
+never capability material — for the task ops) plus the resolved `peer`,
+`unavailable` for an unreadable board, malformed config, relative path
+override, disabled event bus or busy/full store — never an invented
+receipt — or `refused` with one of the board's fixed safe denial
+messages. There is no `missing` verdict and no `fleet_*` twin — the
+isolated fleet server stays read-only by design — and the tool is
+append-class: KILL refuses every op before the handler runs. Board
+writes are local coordination only — they never dispatch work or grant
+execution, merge, push, spend or dispatch authority; routing labels are
+data, never authenticated identity, and stored titles and bodies stay
+untrusted text under their `trust:'untrusted'` frame.
 `addressed` marks jobs that are pending work for the agent under the same
 rule the feed `--to` filter applies — any label of its identity or a
 `group:<channel>:<topic>` address of a registry channel it belongs to, minus
@@ -4180,6 +4256,32 @@ issued on acquire, `leaseUntil` is epoch milliseconds.
 - Claims coordinate; they grant no execution authority. Holding one never
   permits a merge, a push, or spending.
 
+`ashlr fleet claim-drift` is the read-only verdict over the two stores a
+message claim is dual-written to — the `bus-work-claims` journal and the
+coordination table — reporting every live row one store holds without the
+other (`busOnly`, `coordOnly`) and every joined pair whose owners disagree
+(`ownerMismatch`) as `fleet.claim-drift.v1`; `agents bus status`'s
+`claimDrift` probe, `work mine`'s `claimDrift` section and the unified
+inbox's `claim-drift` source serve the same read. `--resolve` is the write
+path (`resolveClaimStoreDrift` in `src/core/fleet/claim-store-reconcile.ts`,
+reported as `fleet.claim-drift-resolve.v1`): each reported row is healed
+through the same owner-authorized primitives a seat handoff uses — a
+bus-only journal lease through `releaseBusWorkClaimForOwner`, a coord-only
+orphaned coordination lease by its stored sourceId under the observed owner
+and lease deadline (a post-verdict renewal or re-owning answers `stale`,
+never a silent drop), and an owner-mismatch pair BOTH sides, since neither
+store's holder can be proven and freeing the disputed claim is the only
+state the two stores can agree on — then the verdict is read again so the
+report's `drift` says what disagreement remains, one `outcome=` line per
+attempted row carrying the store's own status (`released`, `lost`,
+`expired`, `stale`, `mismatched-token`, `unavailable`, `retryable`,
+`invalid`, `full`), never an assumed heal. A row another actor already
+settled reports that outcome honestly, an UNKNOWN verdict — a store that
+could not be read — attempts nothing, and exit codes always read the
+post-resolve verdict: 0 VERIFIED, 1 DRIFT remains, 2 UNKNOWN or bad
+arguments. Claims still coordinate and grant no execution authority; a
+released lease is simply claimable again.
+
 `POST /api/verse/agent-bus` executes these bodies: `work.claim` acquire and
 renew, and `work.release` (outcome `released` or `completed`). The response is
 the v2 result — `201` acquired, `200` renewed/released/completed, `409`
@@ -4347,7 +4449,8 @@ argument keys its CLI verb takes — the same `--contains`/`--since`/
 `--with`/`--id`/`--in-reply-to`/`--body-kind` read filters on `next`, the
 `--action` plus per-action `owner`/`leaseMs`/`token`/`outcome` gating on the
 journal and claim-key verbs, and the feed dims (`job`, `repo`, `provider`,
-`tier`, `announcer`, `excludeAnnouncer`, `result`) on `work-claim-next` —
+`tier`, `announcer`, `excludeAnnouncer`, `result`, `diverged`) on
+`work-claim-next` —
 resolved through the same `parseSince`, `parseClaimKey`, channel-name,
 priority, provider, tier and outcome grammars the CLI flags validate
 against. `to` and `owner` resolve the addressed agent and lease owner the

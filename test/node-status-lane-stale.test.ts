@@ -49,6 +49,11 @@ const enable = { schemaVersion: 1, enabled: true };
 const headroom = (freePercent = 60, swapGb = 0, pressureLevel: 1 | 2 | 4 = 1) => () => ({ freePercent, swapGb, pressureLevel });
 /** A real version on every call keeps the self-update drift tag off the node lines. */
 const version = () => '3.30.89';
+/** The endpoint probe stays 'up' here: these tests exercise plan drift, so
+ *  the liveness verdict `phm node status`/`list` re-run must never dial the
+ *  real loopback oMLX port — an unstubbed read would mark (or clear) the
+ *  `local lanes cannot serve` clause by what happens to be listening. */
+const endpointUp = { fetch: (async () => new Response(JSON.stringify({ data: [{ id: 'm' }] }), { status: 200 })) as unknown as typeof fetch };
 /** The single node line out of a multi-line status render. */
 const nodeLine = (text: string, id: string): string =>
   text.split('\n').find(l => l.startsWith(`node ${id} `)) ?? '';
@@ -70,7 +75,7 @@ describe('status/list local-model lane staleness', () => {
       // are read fresh on every probe, so a "machine change" between join and
       // status is one field write — the same way local-lanes.json or RAM
       // changing under a live node reads.
-      const localLanes: LocalLaneProbeDeps = { configPath, totalBytes: () => 8 * GiB, platform: 'darwin', arch: 'arm64', headroom: headroom() };
+      const localLanes: LocalLaneProbeDeps = { configPath, totalBytes: () => 8 * GiB, platform: 'darwin', arch: 'arm64', headroom: headroom(), endpoint: endpointUp };
       const deps = { store, phmVersion: version, localLanes };
       // An 8 GB enabled node advertises only `omlx`; the bare --caps build
       // keeps the join honest about which caps the operator chose.
@@ -100,7 +105,7 @@ describe('status/list local-model lane staleness', () => {
       writeFileSync(configPath, JSON.stringify(enable));
       const store = new MemoryStore();
       let now = 1_000_000;
-      const localLanes: LocalLaneProbeDeps = { configPath, totalBytes: () => 16 * GiB, platform: 'darwin', arch: 'arm64', headroom: headroom() };
+      const localLanes: LocalLaneProbeDeps = { configPath, totalBytes: () => 16 * GiB, platform: 'darwin', arch: 'arm64', headroom: headroom(), endpoint: endpointUp };
       const deps = { store, phmVersion: version, localLanes, now: () => now };
       // 16 GB advertises omlx + omlx-work; a second node on a plain --caps
       // join with no lane plan match stays unmarked beside it.
@@ -138,7 +143,7 @@ describe('status/list local-model lane staleness', () => {
       writeFileSync(configPath, JSON.stringify(enable));
       const store = new MemoryStore();
       const deps = { store, phmVersion: version,
-        localLanes: { configPath, totalBytes: () => 8 * GiB, platform: 'darwin', arch: 'arm64', headroom: headroom() } };
+        localLanes: { configPath, totalBytes: () => 8 * GiB, platform: 'darwin', arch: 'arm64', headroom: headroom(), endpoint: endpointUp } };
       expect(await cmdNodeFleet('join', ['--node', 'mini', '--owner', 'acme', '--caps', 'build', '--json'], deps)).toBe(0);
       lines.length = 0;
       expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], deps)).toBe(0);

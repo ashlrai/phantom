@@ -2,6 +2,8 @@ import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { launchableExitCode, planLaunchable, type LaunchableLane, type LaunchablePlan } from '../core/fleet/launchable.js';
+import { readReadyRetryBlocks } from '../core/fleet/empty-retry.js';
+import { readTail } from '../core/metrics/loop-collect.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
 import { readReadyAdmission } from '../core/fleet/ready-admission.js';
 import { queueStatusFailureMessage } from '../core/fleet/queue-status-read.js';
@@ -10,6 +12,8 @@ const SCHEMA = 'fleet.launchable.v1';
 const MAX_BYTES = 8 * 1024 * 1024;
 /** router-queue.md is append-mostly Markdown history; give it a wider bound. */
 const ROUTER_QUEUE_MAX_BYTES = 32 * 1024 * 1024;
+/** The jobs ledger carries every lifecycle event; the retry-evidence fold reads its tail (as `phm fleet unfed` does). */
+const JOBS_TAIL_BYTES = 32 * 1024 * 1024;
 const USAGE = `Usage: ashlr fleet launchable [--json]
 Count ready jobs that can start per lane and compare them with free slots.
 Lane-open ready rows are shared supply for the lanes that accept open
@@ -115,12 +119,20 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   // is missing before the market sees them; without the same verdicts dead
   // rows would count as launchable supply. Undefined off the dispatchd host.
   const admission = await readReadyAdmission(runsDir, ready || null, routerQueue || null);
+  // dispatchd's per-job empty-retry lane blocks — the same jobs-ledger fold
+  // `phm fleet unfed` replays, from the ledger tail plus each row's own
+  // prompt cell, one local origin/HEAD probe per repo and the recent empty
+  // attempts' log tails. Undefined off the dispatchd host or without a
+  // readable ledger; those rows then score like an unmodelled gate.
+  const jobsRead = ready ? await readTail(join(runsDir, 'metrics', 'jobs.jsonl'), JOBS_TAIL_BYTES).catch(() => null) : null;
+  const retryBlocks = await readReadyRetryBlocks(runsDir, ready || null, routerQueue || null,
+    jobsRead?.text ?? null, { now: Date.now() });
   let plan: LaunchablePlan;
   try {
     plan = await planLaunchable(
       {
         statusJson: statusText, readyTsv: ready, routerQueue, skippedEmpty: skipped,
-        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission },
+        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks },
       },
       { fillerHold: hold, promptExists: path => exists(path, true), now: Date.now() },
     );

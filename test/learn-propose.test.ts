@@ -171,6 +171,38 @@ const BREAKAGE_LEDGER = [
   JSON.stringify({ job: 'br', lane: 'claude', tier: 'work', phase: 'publish', reverted: true, reason: 'timed out', ts: at(1) }),
 ].join('\n');
 
+/**
+ * Merge rows whose pull URLs the standing revert set resolves — the
+ * revertedPrKeys union every sibling outcome consumer joins (outcome
+ * ledger, cloud tasks, the revert-outcomes scan ledger, post-merge
+ * observations). Claims, contests and unresolvable verdicts follow the
+ * same unambiguous-claim rule the sibling outcome folds apply.
+ */
+const REVERT_KEYS = new Set([
+  'ashlrai/phantom#52', 'ashlrai/ashlr-hub#53', 'ashlrai/phantom#54',
+  'ashlrai/phantom#55', 'ashlrai/phantom#57', 'ashlrai/phantom#58', 'ashlrai/phantom#59',
+]);
+const REVERT_STANDING_LEDGER = [
+  // A merge whose verdict row names a reverted PR, claimed by this job alone — under both repo labels.
+  JSON.stringify({ job: 'rk', lane: 'claude', tier: 'work', outcome: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/52', ts: at(2) }),
+  JSON.stringify({ job: 'rl', lane: 'codex', tier: 'fix', outcome: 'MERGED', url: 'https://github.com/ashlrai/ashlr-hub/pull/53', ts: at(2) }),
+  // A merged PR the revert sets never recorded stays merged.
+  JSON.stringify({ job: 'rm', lane: 'grok', tier: 'work', outcome: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/87', ts: at(1) }),
+  // A contested claim: another job's publish row names the same reverted PR — neither resolves.
+  JSON.stringify({ job: 'rc1', lane: 'claude', tier: 'work', outcome: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/54', ts: at(2) }),
+  JSON.stringify({ job: 'rc2', lane: 'codex', tier: 'work', event: 'publish', class: 'pr', pr_url: 'https://github.com/ashlrai/phantom/pull/54', ts: at(1) }),
+  // A verdict naming two PRs is unresolvable even when one was reverted.
+  JSON.stringify({ job: 'rt', lane: 'devin', tier: 'fix', outcome: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/55', html_url: 'https://github.com/ashlrai/phantom/pull/56', ts: at(1) }),
+  // The publish row claimed the reverted PR but the verdict row names no PR — the verdict's own key is required.
+  JSON.stringify({ job: 'rn', lane: 'local', tier: 'work', event: 'publish', class: 'pr', pr_url: 'https://github.com/ashlrai/phantom/pull/57', ts: at(3) }),
+  JSON.stringify({ job: 'rn', lane: 'local', tier: 'work', outcome: 'MERGED', ts: at(1) }),
+  // An already-failed job keeps its own theme; the join touches merges only.
+  JSON.stringify({ job: 'rf', lane: 'grok', tier: 'fix', outcome: 'FAILED', reason: 'timed out after 40m', pr_url: 'https://github.com/ashlrai/phantom/pull/58', ts: at(1) }),
+  // Inline revert evidence wins over the standing set: the merge already flipped and keeps the revert row's theme.
+  JSON.stringify({ job: 'rr', lane: 'claude', tier: 'work', outcome: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/59', ts: at(3) }),
+  JSON.stringify({ job: 'rr', lane: 'claude', tier: 'work', phase: 'publish', reverted: true, reason: 'timed out', ts: at(1) }),
+].join('\n');
+
 /** Launch rows attributing lane and tier to the terminated jobs; excluded row kinds never attribute. */
 const TERM_ATTRIBUTION = [
   JSON.stringify({ event: 'launch', job: 'RQ-K1', lane: 'claude', tier: 'work', ts: at(5) }),
@@ -474,6 +506,40 @@ describe('learn propose: ledger fold and clustering', () => {
     const jobs = foldOutcomes([BREAKAGE_LEDGER], NOW.getTime(), 7 * DAY, new Set(['ashlrai/phantom#999']));
     expect(jobs.get('bk')?.merged).toBe(true);
     expect(jobs.get('bl')?.merged).toBe(true);
+  });
+
+  it('folds standing revert-set members as failed on merged jobs only', () => {
+    const jobs = foldOutcomes([REVERT_STANDING_LEDGER], NOW.getTime(), 7 * DAY, null, null, null, null, REVERT_KEYS);
+    expect(jobs.size).toBe(8);
+    // The reverted merges flip to failed under the checks theme — recorded
+    // evidence the merge failed verification downstream, the same theme the
+    // fold's own 'reverted' fallback produces — keeping engine, tier and
+    // the merge's own stamp.
+    expect(jobs.get('rk')).toMatchObject({ merged: false, failed: true, theme: 'checks', engine: 'claude-cli', tier: 'work', at: Date.parse(at(2)) });
+    expect(jobs.get('rl')).toMatchObject({ merged: false, failed: true, theme: 'checks', engine: 'codex', tier: 'fix' });
+    // A PR the revert sets never recorded, a contested claim, a verdict
+    // naming two PRs and a verdict naming none all stay merged — the same
+    // unambiguous-claim rule the sibling outcome folds apply.
+    for (const id of ['rm', 'rc1', 'rt', 'rn']) expect(jobs.get(id)?.merged).toBe(true);
+    // An already-failed job keeps its own theme; the join touches merges only.
+    expect(jobs.get('rf')).toMatchObject({ failed: true, theme: 'timeout' });
+    // Inline revert evidence wins over the standing set: the merge already
+    // flipped and keeps the revert row's theme, not the standing read.
+    expect(jobs.get('rr')).toMatchObject({ merged: false, failed: true, theme: 'timeout' });
+    // The flipped merges cluster like any other failure evidence.
+    expect(clusterFailures(jobs, null).reduce((n, c) => n + c.failures, 0)).toBe(4);
+    expect(clusterFailures(jobs, null).find((c) => c.key === 'claude-cli/work/checks')?.failures).toBe(1);
+  });
+
+  it('changes nothing when the revert set is absent, empty, null or unmatched', () => {
+    for (const keys of [undefined, null, new Set<string>()]) {
+      const jobs = foldOutcomes([REVERT_STANDING_LEDGER], NOW.getTime(), 7 * DAY, null, null, null, null, keys);
+      expect(jobs.get('rk')?.merged).toBe(true);
+      expect(jobs.get('rl')?.merged).toBe(true);
+    }
+    const jobs = foldOutcomes([REVERT_STANDING_LEDGER], NOW.getTime(), 7 * DAY, null, null, null, null, new Set(['ashlrai/phantom#999']));
+    expect(jobs.get('rk')?.merged).toBe(true);
+    expect(jobs.get('rl')?.merged).toBe(true);
   });
 
   it('folds recorded review rejects as the review theme on unmerged-close failures only', () => {
@@ -1242,6 +1308,34 @@ describe('learn propose: hypotheses', () => {
       expect(report.totals).toEqual({ jobs: 1, merged: 0, failed: 1 });
       expect(report.clusters).toEqual([expect.objectContaining({ key: 'claude-cli/work/checks', failures: 1 })]);
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('honors the revertedPrKeys seam — standing revert sets flip merged jobs to failed end to end', async () => {
+    const jobs = [
+      JSON.stringify({ job: 'rk-a', lane: 'claude', tier: 'work', outcome: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/301', ts: at(1) }),
+      JSON.stringify({ job: 'rk-b', lane: 'claude', tier: 'work', outcome: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/302', ts: at(1) }),
+      JSON.stringify({ job: 'rk-c', lane: 'claude', tier: 'work', outcome: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/303', ts: at(1) }),
+      JSON.stringify({ job: 'rk-d', lane: 'grok', tier: 'fix', outcome: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/304', ts: at(1) }),
+    ].join('\n');
+    const seams = { now: NOW, jobsText: jobs, eventsText: null, stopsText: null, ghostsText: null, redMasterText: null, crossReviewText: null, mergeEventsText: null } as const;
+    const report = await proposeHarnessChanges({ ...seams, revertedPrKeys: () => new Set(['ashlrai/phantom#301', 'ashlrai/phantom#302']) });
+    expect(report.totals).toEqual({ jobs: 4, merged: 2, failed: 2 });
+    expect(report.clusters).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'claude-cli/work/checks', failures: 2 }),
+    ]));
+    // An empty set or a throwing resolver is absent evidence — every merge stays held.
+    const resolvers: Array<() => ReadonlySet<string>> = [
+      () => new Set<string>(),
+      () => { throw new Error('stores unreadable'); },
+    ];
+    for (const revertedPrKeys of resolvers) {
+      const r = await proposeHarnessChanges({ ...seams, revertedPrKeys });
+      expect(r.totals).toEqual({ jobs: 4, merged: 4, failed: 0 });
+    }
+    // The default resolver reads the real stores; under the hermetic test
+    // HOME they are absent, so the join contributes nothing.
+    const live = await proposeHarnessChanges(seams);
+    expect(live.totals).toEqual({ jobs: 4, merged: 4, failed: 0 });
   });
 
   it('reads the runs-ROOT dispatch-events.log for kill verdicts, never the planner queue log', async () => {
