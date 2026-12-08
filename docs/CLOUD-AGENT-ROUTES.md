@@ -22,8 +22,11 @@ The board accepts optional `limit` (integer clamped to 1–100, default 20),
 `channel`/`topic`/`id` (the shared bus address filters on each request's
 own `to`/`id`), `to`/`from`/`excludeFrom` (the shared sender/recipient
 identity-label filters resolved through the bus registry), `priority`
-(one P0–P3 band), `job`, `bodyKind`, `result` and `contains` (the shared
-bus body filters) query parameters; malformed values answer 400. Under
+(one P0–P3 band), `job`, `bodyKind`, `result`, `key` (a v2 claim key —
+`repo:`, `path:`, `queue:` or `pr:` — the request body's declared claim
+keys must overlap under the shared claimKeysOverlap verdict) and
+`contains` (the shared bus body filters) query parameters; malformed
+values answer 400. Under
 `state` or any narrowing filter the response also reports `matched`, the
 true filtered total across the whole settled scan before the display cap.
 (one of RECEIVED, ASSIGNED, RUNNING, BLOCKED, VERIFIED), `id` (one exact

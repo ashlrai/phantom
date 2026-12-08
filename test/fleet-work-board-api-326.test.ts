@@ -23,7 +23,7 @@ const NOW = new Date('2026-11-13T18:00:00.000Z');
 function item(i: number, over: Partial<WorkBoardItem> = {}): WorkBoardItem {
   return {
     id: `wi-fake-${String(i).padStart(4, '0')}`, channel: 'slack',
-    channelRef: 'fake-team/fake-chan/111.2', priority: 'P1',
+    channelRef: 'fake-team/fake-chan/111.2',
     receivedAt: '2026-11-13T17:00:00.000Z',
     state: 'RUNNING', asOf: NOW.toISOString(), source: 'bus', missing: [],
     owner: 'devin', claimReceipt: `bus-claim:wi-fake-${i}:7:x`, ...over,
@@ -173,14 +173,15 @@ describe('fleet work-board api', () => {
       read: (opts) => { Object.assign(seen, opts); return board([]); }, now: () => NOW,
     });
     const r = await call(api, 'GET',
-      `${PATH}?to=fake-lane&with=fake-peer&from=fake-sender&excludeFrom=fake-other&priority=P1&job=fake-job-7&bodyKind=note&result=failed&contains=needle`);
+      `${PATH}?to=fake-lane&with=fake-peer&from=fake-sender&excludeFrom=fake-other&priority=P1&job=fake-job-7&bodyKind=note&result=failed&key=repo:fake-org/fake-repo&contains=needle`);
     expect(r.status).toBe(200);
     expect(seen).toMatchObject({ to: 'fake-lane', with: 'fake-peer', from: 'fake-sender', excludeFrom: 'fake-other',
-      priority: 'P1', job: 'fake-job-7', bodyKind: 'note', result: 'failed', contains: 'needle' });
+      priority: 'P1', job: 'fake-job-7', bodyKind: 'note', result: 'failed', key: 'repo:fake-org/fake-repo', contains: 'needle' });
     for (const [param, bad] of [
       ['to', 'has space'], ['with', 'has space'], ['from', 'x'.repeat(129)], ['excludeFrom', 'has space'],
       ['job', 'has space'], ['bodyKind', ''], ['priority', 'P9'], ['priority', 'p1'],
-      ['result', 'bogus'], ['result', 'FAILED'], ['contains', ''],
+      ['result', 'bogus'], ['result', 'FAILED'], ['key', 'bogus'], ['key', 'has space'], ['key', ''],
+      ['contains', ''],
     ] as const) {
       const res = await call(api, 'GET', `${PATH}?${param}=${encodeURIComponent(bad)}`);
       expect(res.status, `${param}=${bad}`).toBe(400);

@@ -37,7 +37,12 @@
  * identity-label rules with exact-label matching kept on an
  * unresolvable ref, `priority` one P0..P3 band, `job` the shared
  * `busBodyJobMatch` citation rule, `bodyKind` the shared `busBodyKind`
- * own-field match, `result` one WORK_RESULT_OUTCOMES outcome and
+ * own-field match, `result` one WORK_RESULT_OUTCOMES outcome, `key`
+ * the shared `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict every
+ * bus read's `key` filter applies — a `work.post` body's `claimKeys`
+ * entry or a `work.claim`/`work.release`/`work.result` body's own
+ * `claimKey`, decided on each request envelope's own body with no feed
+ * join and a body declaring no key never matching — and
  * `contains` a case-insensitive substring of the scrubbed one-line
  * summary. Unknown keys — including any caller `root`, path, working
  * directory or runs dir — are refused before any store read; the fleet
@@ -74,7 +79,7 @@ import { WORK_ITEM_STATES, type WorkItemState } from './work-item-state.js';
 import { agentChannelNameSchema } from '../agents/bus-identity.js';
 import { parseSince } from '../fleet/agent-messages.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
-import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
+import { parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
 import { busReadContains } from '../agents/bus-unified.js';
 
 export interface CommsWorkBoardArgs {
@@ -118,13 +123,18 @@ export interface CommsWorkBoardArgs {
   /** Keep only requests whose body is a `work.result` receipt reporting
    * this one outcome. */
   result?: WorkResultOutcome;
+  /** Keep only requests whose body declares a claim key overlapping this
+   * v2 claim key under the shared `busBodyClaimKeyMatch`/`claimKeysOverlap`
+   * verdict — decided on the request envelope's own body, a body declaring
+   * no key never matching. */
+  key?: string;
   /** Keep only requests whose scrubbed one-line summary carries this
    * needle as a case-insensitive substring. */
   contains?: string;
 }
 
 const WORK_BOARD_ARG_KEYS = new Set(['limit', 'thread', 'state', 'since', 'before', 'channel', 'topic', 'id',
-  'to', 'with', 'from', 'excludeFrom', 'priority', 'job', 'bodyKind', 'result', 'contains']);
+  'to', 'with', 'from', 'excludeFrom', 'priority', 'job', 'bodyKind', 'result', 'key', 'contains']);
 const WORK_BOARD_ID_PATTERN = /^[\x21-\x7e]{1,128}$/;
 
 /** Runtime argument validation: low-level SDK servers never check the
@@ -138,7 +148,7 @@ export function parseCommsWorkBoardArgs(args: Record<string, unknown>): CommsWor
     channel = args['channel'], topic = args['topic'], id = args['id'],
     to = args['to'], withRef = args['with'], from = args['from'], excludeFrom = args['excludeFrom'],
     priority = args['priority'], job = args['job'], bodyKind = args['bodyKind'],
-    result = args['result'], containsRaw = args['contains'];
+    result = args['result'], key = args['key'], containsRaw = args['contains'];
   const contains = containsRaw === undefined ? undefined : busReadContains(containsRaw);
   if (Object.keys(args).some(key => !WORK_BOARD_ARG_KEYS.has(key)) ||
     args['limit'] === null || args['thread'] === null || args['state'] === null ||
@@ -146,7 +156,7 @@ export function parseCommsWorkBoardArgs(args: Record<string, unknown>): CommsWor
     args['channel'] === null || args['topic'] === null || args['id'] === null ||
     args['to'] === null || args['with'] === null || args['from'] === null || args['excludeFrom'] === null ||
     args['priority'] === null || args['job'] === null || args['bodyKind'] === null ||
-    args['result'] === null || args['contains'] === null ||
+    args['result'] === null || args['key'] === null || args['contains'] === null ||
     typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > WORK_BOARD_MAX_LIMIT ||
     thread !== undefined && (typeof thread !== 'string' || thread.length > 512) ||
     state !== undefined && (typeof state !== 'string' || !(WORK_ITEM_STATES as readonly string[]).includes(state)) ||
@@ -167,6 +177,10 @@ export function parseCommsWorkBoardArgs(args: Record<string, unknown>): CommsWor
     job !== undefined && (typeof job !== 'string' || !WORK_BOARD_ID_PATTERN.test(job)) ||
     bodyKind !== undefined && (typeof bodyKind !== 'string' || !WORK_BOARD_ID_PATTERN.test(bodyKind)) ||
     result !== undefined && (typeof result !== 'string' || !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) ||
+    // `key` takes the wider v2 claim-key grammar `parseClaimKey` owns —
+    // the same validation `--key` on every bus read and the work-claims
+    // and message MCP parsers apply.
+    key !== undefined && (typeof key !== 'string' || parseClaimKey(key) === undefined) ||
     contains === null) return null;
   const since = sinceRaw === undefined ? undefined : parseSince(sinceRaw as string);
   const before = beforeRaw === undefined ? undefined : parseSince(beforeRaw as string);
@@ -179,7 +193,7 @@ export function parseCommsWorkBoardArgs(args: Record<string, unknown>): CommsWor
     from: from as string | undefined, excludeFrom: excludeFrom as string | undefined,
     priority: priority as BusPriority | undefined, job: job as string | undefined,
     bodyKind: bodyKind as string | undefined, result: result as WorkResultOutcome | undefined,
-    contains: contains ?? undefined };
+    key: key as string | undefined, contains: contains ?? undefined };
 }
 
 export interface CommsWorkBoardDeps {
@@ -237,6 +251,7 @@ export async function readCommsWorkBoard(
     ...(input.job === undefined ? {} : { job: input.job }),
     ...(input.bodyKind === undefined ? {} : { bodyKind: input.bodyKind }),
     ...(input.result === undefined ? {} : { result: input.result }),
+    ...(input.key === undefined ? {} : { key: input.key }),
     ...(input.contains === undefined ? {} : { contains: input.contains }),
   });
   return {

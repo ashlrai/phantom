@@ -11,7 +11,7 @@
  * calls. */
 import { agentPendingAddressMatcher, agentRefAddressMatcher, readAgentRegistry } from '../agents/bus-identity.js';
 import { busBodyJobMatch, busReadContains, busReadContainsMatch } from '../agents/bus-unified.js';
-import { busBodyKind, busBodyResultOutcome, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
+import { busBodyClaimKeyMatch, busBodyKind, busBodyResultOutcome, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
 import type { BusPriority } from '../fleet/bus-envelope.js';
 import { groupAddressTopicOf, isGroupPresenceBody } from '../fleet/bus-group.js';
 import { inspectBusWorkClaims, type BusWorkClaimView, type BusWorkClaimsInspection } from '../fleet/bus-work-claims.js';
@@ -265,6 +265,17 @@ export function listWorkBoard(opts: {
    * vocabulary; every other body kind and a result carrying no outcome
    * never matches. */
   result?: WorkResultOutcome;
+  /** Keep only requests whose body declares a claim key overlapping this
+   * v2 claim key — the shared `busBodyClaimKeyMatch`/`claimKeysOverlap`
+   * verdict every bus read's `--key` applies: a `work.post` body's
+   * `claimKeys` entry or a `work.claim`/`work.release`/`work.result`
+   * body's own `claimKey`, decided on the request envelope's own body
+   * with no feed join — the match reads declared keys, never live holds.
+   * Every other body kind and a body declaring no key never matches, so
+   * unknown claim scope stays out of the match; callers validate the
+   * `parseClaimKey` grammar and a well-formed key nothing overlaps is an
+   * honest empty match, never an error. */
+  key?: string;
   /** Keep only requests whose scrubbed one-line summary carries this
    * needle as a case-insensitive substring — the shared
    * `busReadContainsMatch` rule every bus read's `--contains` applies,
@@ -366,6 +377,7 @@ export function listWorkBoard(opts: {
       if (opts.job !== undefined && !busBodyJobMatch(row.envelope.body, opts.job)) continue;
       if (opts.bodyKind !== undefined && busBodyKind(row.envelope.body) !== opts.bodyKind) continue;
       if (opts.result !== undefined && busBodyResultOutcome(row.envelope.body) !== opts.result) continue;
+      if (opts.key !== undefined && !busBodyClaimKeyMatch(row.envelope.body, opts.key)) continue;
       if (containsNeedle !== undefined && !busReadContainsMatch(row.envelope.body, containsNeedle)) continue;
       requests.push(row);
     }
@@ -402,7 +414,8 @@ export function listWorkBoard(opts: {
       || opts.channel !== undefined || opts.topic !== undefined || opts.id !== undefined
       || opts.to !== undefined || opts.with !== undefined || opts.from !== undefined || opts.excludeFrom !== undefined
       || opts.priority !== undefined || opts.job !== undefined
-      || opts.bodyKind !== undefined || opts.result !== undefined || opts.contains !== undefined;
+      || opts.bodyKind !== undefined || opts.result !== undefined || opts.key !== undefined
+      || opts.contains !== undefined;
     if (opts.state === undefined) {
       const kept = requests.slice(0, limit(opts));
       return { items: kept.map(toItem), inbox: 'ok', truncated: requests.length > kept.length,
