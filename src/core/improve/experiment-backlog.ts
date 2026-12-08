@@ -46,20 +46,30 @@
  *    state — a policy staying live is not a stall — and 'contained'
  *    already surfaced through its event cell, so neither counts.
  *
- *  - Live exposure nothing allocates. A latest record sitting in
- *    canary or expanded authorizes allocation.candidatePermille of
- *    eligible work for the candidate policy — and a verified
- *    active-policy pointer publishes the expanded experiment's
- *    candidate digest as the live policy — yet no dispatch, daemon,
- *    routing or fleet path
- *    reads the authorization: authorizedCandidatePermille, the
- *    pointer and the record's exposure fields reach only the
- *    writers' own verification, the read-only status view and this
- *    feed. The strategy's allocator (a stable task-ID assignment of
- *    the declared permille) was never built, so granted exposure is
- *    recorded, never allocated: a canary cohort can never gather
- *    real completedPerArm evidence and an activated policy changes
- *    nothing live.
+ *  - Live exposure the ledger cannot prove allocated. A latest
+ *    record sitting in canary or expanded authorizes
+ *    allocation.candidatePermille of eligible work for the
+ *    candidate policy — and a verified active-policy pointer
+ *    publishes the expanded experiment's candidate digest as the
+ *    live policy. The arm allocator now exists
+ *    (src/core/improve/experiment-stamp.ts, the daemon's off-tick
+ *    'experiment-stamp' job): it resolves each queued task's arm
+ *    through experimentArmForTask and stamps the ab=/arm= dispatch
+ *    labels onto router-queue.md lines, which dispatchd copies onto
+ *    every jobs.jsonl row it writes. This cell therefore reads the
+ *    jobs ledger's retained tail for rows carrying each live
+ *    experiment's ab= label and reports which stage is dry:
+ *    exposure with no stamped jobs means the stamp→dispatch channel
+ *    is starving (the pass not running, an empty queue, dispatch
+ *    beating the stamp, or an idle fleet's honest starvation);
+ *    exposure whose arms ARE stamped but reach no policy consumer —
+ *    nothing resolves the record's policyDigest or the verified
+ *    pointer into behavior a job runs, so both arms execute
+ *    identical policy and completedPerArm measures task-mix noise —
+ *    is the track's remaining gap; and a ledger that cannot be read
+ *    leaves the whole question unverifiable. An authorization whose
+ *    measurement channel is dry or whose arms cannot differ is
+ *    already the adverse condition — no recurrence bar applies.
  *
  *  - Store health. A journal readExperimentJournal cannot verify —
  *    corrupt chain, unreadable, not a file, over the 8 MiB cap — means
@@ -91,11 +101,11 @@
  *    cell emits only at EXPERIMENT_MIN_ROWS adverse rows across
  *    EXPERIMENT_MIN_DAYS distinct UTC days inside the 7-day window —
  *    one failed eval proves nothing (a crashed verifier legitimately
- *    loses one). Stalled, unallocated-exposure and health cells are
+ *    loses one). Stalled, live-exposure and health cells are
  *    current-state evidence like the harness-queue feed's: they emit
  *    on the recorded state itself, no recurrence bar, because a stall,
- *    an authorization nobody consumes or a broken store is already the
- *    adverse condition.
+ *    an allocation channel the ledger cannot prove or a broken store
+ *    is already the adverse condition.
  *  - Fleet machinery only: the journal describes this install's
  *    improve plane and carries no repository column, so items emit
  *    only when the backlog target's repository name is 'phantom' —
@@ -111,9 +121,18 @@
  *    writer's own bounded identifier shape.
  */
 import { createHash } from 'node:crypto';
+import { join } from 'node:path';
 
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
+import { ledgerJobId } from '../fleet/empty-cause.js';
+import { defaultRunsDir } from '../fleet/landed-closes-read.js';
+import {
+  ROUTER_OUTCOME_LEDGER_RELATIVE,
+  parseJsonObjectLine,
+  readLedgerTail,
+  type LedgerTailState,
+} from '../router/outcomes.js';
 import {
   EXPERIMENT_ID_RE,
   activePolicyPath,
@@ -197,6 +216,8 @@ export interface ExperimentBacklogItemsOptions {
   journalPath?: string;
   /** Pointer override (default: activePolicyPath() — $ASHLR_HOME/improve/active-policy.json). */
   pointerPath?: string;
+  /** Jobs-ledger override (default: <runsDir>/metrics/jobs.jsonl — $ASHLR_RUNS_DIR or ~/.ashlr-runs). */
+  jobsPath?: string;
   /** Most items one call emits (default EXPERIMENT_BACKLOG_MAX_ITEMS, hard-capped). */
   limit?: number;
   /** Clock anchoring the window and stall bound (default: now). */
@@ -383,14 +404,11 @@ export interface ExperimentLiveExposure {
  * allocation.candidatePermille authorizes a share of eligible work.
  * These are exactly the experiments the stall fold deliberately skips
  * ('expanded' is the deployed goal state, and a fresh canary has not
- * yet had its week), so without this fold a granted exposure that
- * nothing allocates produces no signal at all: the state machine
- * recorded the share as live, but no dispatch, daemon, routing or
- * fleet path reads authorizedCandidatePermille or the active-policy
- * pointer — the strategy's task-ID allocator was never built, so a
- * canary cohort can never gather real completedPerArm evidence and an
- * activated policy changes nothing. Expanded sorts before canary,
- * then higher permille, then id — deterministic across refreshes.
+ * yet had its week), so without this fold a granted exposure produces
+ * no signal at all unless its stamped work reaches the jobs ledger —
+ * the live-exposure cell below reads that evidence. Expanded sorts
+ * before canary, then higher permille, then id — deterministic across
+ * refreshes.
  */
 export function foldLiveExposureExperiments(
   rows: readonly ExperimentJournalRow[],
@@ -415,6 +433,99 @@ export function foldLiveExposureExperiments(
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// Live-exposure stamp evidence (jobs-ledger label fold)
+// ---------------------------------------------------------------------------
+
+/**
+ * The jobs-ledger label fold behind the live-exposure cell.
+ * dispatchd's metric() copies each router-queue line's `ab=`/`arm=`
+ * attributes onto every jobs.jsonl row it writes for the job
+ * (contrib/mac/dispatchd.py), so a row whose `ab` field names a live
+ * experiment id is recorded proof the experiment's stamped arm
+ * reached ledgered work — the same labels
+ * src/core/router/experiment-arms.ts folds into completedPerArm. The
+ * `ab` read applies that fold's own JOB_TAG bound
+ * (/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/): a label the outcome fold
+ * cannot see is not allocation evidence here either, so an
+ * experiment id past the bound reads as unstamped rather than
+ * credited for work its own measurement channel would drop.
+ */
+export interface ExperimentStampLabelEvidence {
+  /** experiment id → distinct job ids observed carrying its `ab=` label. */
+  jobsByExperiment: Map<string, Set<string>>;
+  /** Rows carrying a live `ab=` label whose job id did not resolve. */
+  rowsWithoutJobId: number;
+  /** Every row carrying a live `ab=` label, job id resolved or not. */
+  labeledRows: number;
+}
+
+/** The outcome fold's JOB_TAG bound — mirrored so this fold sees exactly what experiment-arms tallies. */
+const LIVE_AB_TAG = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+
+/**
+ * Pure: scan one jobs-ledger text for rows carrying a live
+ * experiment's `ab=` label. Only `ab` is matched — the experiment tag
+ * is the allocation proof; `arm` travels with it on the same line
+ * attributes. Malformed lines and rows whose `ab` fails the tag shape
+ * or names no live experiment contribute nothing — the unexperimented
+ * remainder is never guessed.
+ */
+export function foldExperimentStampLabels(
+  text: string,
+  liveIds: ReadonlySet<string>,
+): ExperimentStampLabelEvidence {
+  const jobsByExperiment = new Map<string, Set<string>>();
+  let rowsWithoutJobId = 0;
+  let labeledRows = 0;
+  for (const line of text.split('\n')) {
+    if (line.trim() === '') continue;
+    const row = parseJsonObjectLine(line);
+    if (row === null) continue;
+    const ab = row['ab'];
+    if (typeof ab !== 'string') continue;
+    const tag = ab.trim();
+    if (!LIVE_AB_TAG.test(tag) || !liveIds.has(tag)) continue;
+    labeledRows += 1;
+    const jobId = ledgerJobId(row);
+    if (jobId === null) { rowsWithoutJobId += 1; continue; }
+    const jobs = jobsByExperiment.get(tag) ?? new Set<string>();
+    jobs.add(jobId);
+    jobsByExperiment.set(tag, jobs);
+  }
+  return { jobsByExperiment, rowsWithoutJobId, labeledRows };
+}
+
+/** The bounded jobs-tail read behind the live-exposure cell. */
+export interface LiveExposureStampRead {
+  state: LedgerTailState;
+  /** The tail hit its byte bound — stamped-job counts are a lower bound. */
+  truncated: boolean;
+  /** Present only when state is 'read'. */
+  evidence: ExperimentStampLabelEvidence | null;
+}
+
+/**
+ * Read the jobs ledger's retained tail once and fold the live
+ * experiments' `ab=` labels out of it. 'missing' is the honest empty
+ * source — a host whose dispatchd never wrote — and any other
+ * non-read state leaves the allocation question unverifiable rather
+ * than guessed.
+ */
+async function readLiveExposureStampEvidence(opts: {
+  jobsPath?: string;
+  liveIds: ReadonlySet<string>;
+}): Promise<LiveExposureStampRead> {
+  const jobsPath = opts.jobsPath ?? join(defaultRunsDir(), ROUTER_OUTCOME_LEDGER_RELATIVE);
+  const read = await readLedgerTail(jobsPath);
+  if (read.state !== 'read') return { state: read.state, truncated: false, evidence: null };
+  return {
+    state: 'read',
+    truncated: read.truncated,
+    evidence: foldExperimentStampLabels(read.text, opts.liveIds),
+  };
+}
+
 const WINDOW_DAYS = Math.round(EXPERIMENT_WINDOW_MS / 86_400_000);
 const STALLED_DAYS = Math.round(EXPERIMENT_STALLED_MS / 86_400_000);
 const daySpan = (first: number, last: number): number =>
@@ -422,7 +533,7 @@ const daySpan = (first: number, last: number): number =>
 
 const NO_CHANGE = 'If the window has rolled forward, the experiments have since transitioned or closed, the journal has been repaired, or the cause is owner-only (a deliberate pause, Stop/Pause, credentials, billing) — report no-change and name the evidence.';
 
-const EVIDENCE = 'The evidence is the improve.experiment.v1 journal at $ASHLR_HOME/improve/experiments.jsonl (or ~/.ashlr/improve/experiments.jsonl) — the digest-chained, append-only record of every accepted runtime-policy experiment transition, written by registerExperiment/advanceExperiment (src/core/improve/experiments.ts) and verified whole-chain by readExperimentJournal before this feed sees a row — plus the sibling active-policy.json pointer verified by readActivePolicy. The state machine (proposed → evaluating → shadow → canary → expanded, with contained/closed/failed exits) is the recursive-self-improvement strategy\'s governed middle for routing weights, prompt fragments, skill cards and loop parameters (docs/strategy/RECURSIVE-SELF-IMPROVEMENT-AND-OPEN-FLEET-2026-11.md, "Proposed interfaces"). The harness-* backlog feeds cover the older learn/harness-* self-modification track and its authority-ledger rows — this journal never reaches that ledger, so until now no reader folded the runtime-policy track\'s own verdicts, stalls or store health into work.';
+const EVIDENCE = 'The evidence is the improve.experiment.v1 journal at $ASHLR_HOME/improve/experiments.jsonl (or ~/.ashlr/improve/experiments.jsonl) — the digest-chained, append-only record of every accepted runtime-policy experiment transition, written by registerExperiment/advanceExperiment (src/core/improve/experiments.ts) and verified whole-chain by readExperimentJournal before this feed sees a row — plus the sibling active-policy.json pointer verified by readActivePolicy. The state machine (proposed → evaluating → shadow → canary → expanded, with contained/closed/failed exits) is the recursive-self-improvement strategy\'s governed middle for routing weights, prompt fragments, skill cards and loop parameters (docs/strategy/RECURSIVE-SELF-IMPROVEMENT-AND-OPEN-FLEET-2026-11.md, "Proposed interfaces"). The harness-* backlog feeds cover the older learn/harness-* self-modification track and its authority-ledger rows — this journal never reaches that ledger, so until now no reader folded the runtime-policy track\'s own verdicts, stalls or store health into work. Allocation evidence is the jobs ledger itself: dispatchd copies each stamped router-queue line\'s ab=/arm= attributes onto every metrics/jobs.jsonl row it writes (contrib/mac/dispatchd.py metric()), and this feed\'s live-exposure cell reads that same bounded tail for rows carrying each live experiment\'s ab= label.';
 
 const truncationNote = (truncated: boolean): string =>
   truncated ? ' The journal read was capped, so these counts cover only what was retained — treat every tally as a lower bound.' : '';
@@ -570,33 +681,105 @@ function policyPrompt(detail: string): string {
   ].join('\n');
 }
 
-function liveExposurePrompt(
+interface LiveExposureAssessment {
+  priority: 2 | 3;
+  title: string;
+  prompt: string;
+}
+
+/**
+ * The live-exposure cell, assessed against the jobs ledger's retained
+ * tail. The arm allocator exists (experiment-stamp.ts, daemon-wired),
+ * so the question is no longer whether exposure is allocated in
+ * principle but whether stamped work reaches recorded jobs — and,
+ * once it does, whether anything applies the policy the arms differ
+ * on. Three honest cases: 'starving' (the ledger reads but some live
+ * experiment shows zero stamped jobs), 'flowing' (every live
+ * experiment has stamped jobs — measurement works, application is
+ * the remaining gap) and 'unverifiable' (the ledger itself could not
+ * be read).
+ */
+function liveExposureAssessment(
   live: readonly ExperimentLiveExposure[],
   pointer: ActivePolicyPointer | null,
-): string {
+  stamp: LiveExposureStampRead,
+): LiveExposureAssessment {
+  const stampedCount = (e: ExperimentLiveExposure): number =>
+    stamp.evidence?.jobsByExperiment.get(e.id)?.size ?? 0;
   const listed = live.slice(0, 8).map((e) => {
     const id = EXPERIMENT_ID_RE.test(e.id) ? fieldText(e.id, 64) : '<unprintable id>';
     const permille = `${e.permille}‰ (${(e.permille / 10).toFixed(1)}% of eligible work)`;
     const since = Number.isFinite(e.lastMs)
       ? `, live since ${new Date(e.lastMs).toISOString()}`
       : '';
-    return `${id} (${kindText(e.kind)}, ${e.state}, ${permille}${since})`;
+    const stamped = stamp.state === 'read'
+      ? `, ${stampedCount(e)} stamped job(s) in the retained window`
+      : '';
+    return `${id} (${kindText(e.kind)}, ${e.state}, ${permille}${since}${stamped})`;
   });
   const rest = live.length - Math.min(8, live.length);
   const pointerNote = pointer !== null
     ? ` The verified active-policy pointer names ${EXPERIMENT_ID_RE.test(pointer.experimentId) ? fieldText(pointer.experimentId, 64) : '<unprintable id>'} — activated ${pointer.activatedAt} by ${fieldText(pointer.activatedBy, 64)}, authorizing policyDigest ${pointer.policyDigest.slice(0, 12)}…`
     : '';
-  return [
-    `Phantom's improve.experiment.v1 runtime-policy track holds ${live.length} experiment(s) in live exposure — canary or expanded records whose allocation.candidatePermille authorizes a share of eligible work for the candidate policy — but no allocation path consumes the authorization.`,
-    '',
-    `Live exposure: ${listed.join('; ')}${rest > 0 ? `; and ${rest} more` : ''}.${pointerNote}`,
-    '',
-    EVIDENCE,
-    '',
-    `The journal and pointer verified — this is granted exposure, not corrupt evidence. The gap is the consumer: authorizedCandidatePermille and readActivePolicy (src/core/improve/experiments.ts) have no reader that assigns work — the deterministic assignment core now exists (src/core/improve/activation.ts: experimentArmForTask, readExperimentAssignment, planExperimentAssignments, surfaced read-only as 'phm improve experiment assign'), but nothing in dispatch, the daemon, routing or fleet calls it, so no queue line or job ever carries the ab=/arm= labels it emits and no cohort is ever actually assigned. The strategy's step 4 — 'assign a stable randomized canary of eligible public tasks by task ID' (docs/strategy/RECURSIVE-SELF-IMPROVEMENT-AND-OPEN-FLEET-2026-11.md, "Shadow, canary, expand") — is therefore still unmet end to end: a canary cohort can never gather real completedPerArm evidence (expand refuses 'underpowered-canary' without it) and an expanded, activated policy changes nothing live.`,
-    '',
-    `Verify the claim still holds before changing anything: search src/ and contrib/ for readers of readExperimentAssignment, planExperimentAssignments, experimentArmForTask, 'improve.experiment-assignment' and the activation module outside src/core/improve/ and src/cli/improve.ts — if a dispatch, queuegen or daemon path now resolves arms and stamps the ab=/arm= labels (or applies the candidate policy digest) for eligible tasks, the authorization is allocated and this item is stale; report no-change and name the consumer. Otherwise the work is the writer the strategy specifies: a dispatch-side path that resolves each eligible task's arm through activation.ts and stamps the returned labels — the per-assignment records the expand event's completedPerArm counts are then measured from by the existing ab/arm outcome fold — or, if the exposure was granted ahead of that machinery, contain or close the experiment through the guarded transitions so authorized work stops pretending to be allocated. ${NO_CHANGE}`,
-  ].join('\n');
+  const exposureLine = `Live exposure: ${listed.join('; ')}${rest > 0 ? `; and ${rest} more` : ''}.${pointerNote}`;
+
+  if (stamp.state !== 'read') {
+    const detail = stamp.state === 'missing'
+      ? 'is absent — no jobs.jsonl exists under the resolved runs directory, so no dispatched work has ever been recorded on this host'
+      : `returned '${stamp.state}'`;
+    return {
+      priority: 2,
+      title: `Runtime-policy live exposure cannot be verified against the jobs ledger (${live.length} experiment(s))`,
+      prompt: [
+        `Phantom's improve.experiment.v1 runtime-policy track holds ${live.length} experiment(s) in live exposure — canary or expanded records whose allocation.candidatePermille authorizes a share of eligible work for the candidate policy — but the jobs ledger the allocation evidence lives in could not be read.`,
+        '',
+        exposureLine,
+        '',
+        EVIDENCE,
+        '',
+        `The journal and pointer verified — this is granted exposure, not corrupt evidence. The arm allocator exists (src/core/improve/experiment-stamp.ts, the daemon's off-tick 'experiment-stamp' job): it resolves each queued task's arm through experimentArmForTask and stamps ab=/arm= labels onto READY/CLAIMED router-queue.md lines, which dispatchd's metric() copies onto every jobs.jsonl row it writes — but this feed's bounded tail read of that ledger ${detail}, so whether stamped work is reaching recorded jobs is unverifiable from this evidence. A missing ledger on a host that has dispatched means the runs directory resolved wrong ($ASHLR_RUNS_DIR vs ~/.ashlr-runs); on a host that never dispatched it means the exposure is authorized but unexercised — honest starvation, not breakage. Check the daemon's experiment-stamp off-tick job in the tick phases and the ledger file's own state before changing anything; if the ledger reads on the next refresh this cell resolves to the starving or flowing case on its own. ${NO_CHANGE}`,
+      ].join('\n'),
+    };
+  }
+
+  const evidence = stamp.evidence!;
+  const unstamped = live.filter((e) => stampedCount(e) === 0);
+  const stampNote = `Stamped-job evidence from the retained jobs.jsonl tail${stamp.truncated ? ' (bounded — older labels may have aged out, so counts are a lower bound)' : ''}${evidence.rowsWithoutJobId > 0 ? `; ${evidence.rowsWithoutJobId} labeled row(s) carried no resolvable job id` : ''}.`;
+
+  if (unstamped.length === 0) {
+    return {
+      priority: 3,
+      title: `Runtime-policy experiment arms are stamped but no consumer applies the candidate policy (${live.length} experiment(s))`,
+      prompt: [
+        `Phantom's improve.experiment.v1 runtime-policy track holds ${live.length} experiment(s) in live exposure and the retained jobs ledger shows stamped ab=/arm= work for every one — arm assignment and per-arm outcome measurement are flowing — but no consumer applies the candidate policy the arms are meant to differ on.`,
+        '',
+        `${exposureLine} ${stampNote}`,
+        '',
+        EVIDENCE,
+        '',
+        `The remaining gap is application, not allocation. The stamp only labels: nothing resolves the record's candidate/base policyDigest or the verified active-policy pointer into behavior a job runs — readActivePolicy and the digest fields reach only the journal writers' own verification, the read-only 'phm improve experiment status' view and this feed; dispatchPromptVariant routes prompt arms through its own promotions registry (src/core/eval/prompt-dispatch.ts), the router weights pipeline tallies ab/arm labels as evidence (src/core/router/weight-proposals.ts, src/core/router/experiment-arms.ts) but never blends a candidate policy per arm, and no store maps a policyDigest to policy content. Both arms therefore run identical policy and completedPerArm measures task-mix noise rather than a policy effect — an expanded experiment's observedDelta can never be a real delta, and expand's evidence bar is met by coincidence, not measurement.`,
+        '',
+        `Verify the claim still holds before changing anything: search src/ and contrib/ for readers of readActivePolicy, active-policy.json, candidatePolicyDigest or the ab=/arm= dispatch labels outside src/core/improve/, src/core/router/experiment-arms.ts, src/core/router/weight-proposals.ts and src/cli/improve.ts — a dispatch, routing, prompt, skill-card or loop-parameter path that now applies the verified pointer's or record's candidate digest per arm means the policy is live and this item is stale; report no-change and name the consumer. Otherwise the work is the per-kind application consumer the strategy's "active policy" pointer awaits — or, if the exposure was granted ahead of it and vacuous measurement is not worth its queue share, contain or close the experiment through the guarded transitions so authorized work stops pretending to differ. ${NO_CHANGE}`,
+      ].join('\n'),
+    };
+  }
+
+  const unstampedIds = unstamped.map((e) => e.id);
+  return {
+    priority: 2,
+    title: `Runtime-policy live exposure has experiments with no stamped jobs in the ledger (${unstamped.length} of ${live.length})`,
+    prompt: [
+      `Phantom's improve.experiment.v1 runtime-policy track holds ${live.length} experiment(s) in live exposure — canary or expanded records whose allocation.candidatePermille authorizes a share of eligible work for the candidate policy — but the retained jobs ledger shows no ab= labeled work for ${unstamped.length} of them: ${listedIds(unstampedIds)}.`,
+      '',
+      `${exposureLine} ${stampNote}`,
+      '',
+      EVIDENCE,
+      '',
+      `The allocator exists — this is a starving channel, not a missing one. src/core/improve/experiment-stamp.ts's syncExperimentStamps (the daemon's off-tick 'experiment-stamp' job, src/core/daemon/loop.ts) resolves each queued task's arm through experimentArmForTask and stamps ab=/arm= labels onto READY/CLAIMED router-queue.md lines under ready.lock; dispatchd's metric() copies the labels onto every jobs.jsonl row it writes for the job, and src/core/router/experiment-arms.ts folds them into the completedPerArm evidence expand requires. Zero stamped jobs means the channel is dry somewhere: the off-tick pass not running or erroring (check the daemon's tick phases and log for 'experiment-stamp'), the queue holding no READY/CLAIMED lines for it to stamp, dispatch claiming lines before the pass labels them, or — on an idle fleet — honest starvation with nothing eligible to stamp, the same caveat the stalled cell carries.`,
+      '',
+      `Verify which stage is dry before changing anything: check whether the daemon's experiment-stamp job ran and what its plan counts were, whether router-queue.md carries unlabeled READY/CLAIMED lines the pass should have stamped, and whether jobs.jsonl rows for those jobs carry ab=/arm= at all. If stamped work IS flowing for every live experiment — the window simply rolled or the fleet was idle — report no-change and name the evidence. ${NO_CHANGE}`,
+    ].join('\n'),
+  };
 }
 
 const fixedItemId = (cell: string, repo: string): string => {
@@ -687,20 +870,34 @@ export async function experimentBacklogItems(opts: ExperimentBacklogItemsOptions
     }
     for (const cell of candidates) items.push(makeCellItem(cell, repo, false));
 
-    // Live exposure nothing allocates: a latest record in canary or
-    // expanded — or a verified pointer on top — authorizes a share of
-    // eligible work, yet no consumer assigns it. Current-state
-    // evidence like the pointer-health cell: it leads the item list
-    // (priority 2) so a full event-cell slate can never crowd it out.
+    // Live exposure the ledger cannot prove allocated: a latest record
+    // in canary or expanded — or a verified pointer on top — authorizes
+    // a share of eligible work, and the arm allocator exists, so the
+    // cell reads the jobs ledger's retained tail for each live
+    // experiment's ab= label and reports whether stamped work is
+    // reaching recorded jobs (starving), flowing into a measurement
+    // no policy consumer applies (flowing), or unverifiable (ledger
+    // unreadable). Current-state evidence like the pointer-health
+    // cell: it leads the item list so a full event-cell slate can
+    // never crowd it out.
     const liveItems: CloudBacklogItem[] = [];
     const live = foldLiveExposureExperiments(rows);
     if (live.length > 0) {
+      const stamp = await readLiveExposureStampEvidence({
+        ...(opts.jobsPath !== undefined ? { jobsPath: opts.jobsPath } : {}),
+        liveIds: new Set(live.map((e) => e.id)),
+      });
+      const assessment = liveExposureAssessment(
+        live,
+        pointer.state === 'read' ? pointer.pointer : null,
+        stamp,
+      );
       liveItems.push({
-        id: fixedItemId('unallocated', repo),
-        title: `Runtime-policy live exposure is authorized but never allocated (${live.length} experiment(s))`.slice(0, MAX_TITLE_CHARS),
-        prompt: liveExposurePrompt(live, pointer.state === 'read' ? pointer.pointer : null),
+        id: fixedItemId('live-exposure', repo),
+        title: assessment.title.slice(0, MAX_TITLE_CHARS),
+        prompt: assessment.prompt,
         area: 'improve-experiment',
-        priority: 2,
+        priority: assessment.priority,
         ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
       });
     }
