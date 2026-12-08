@@ -1828,7 +1828,7 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   checkout.
   Fleet, nightly, policy, local-gate, gate-latency, pass^k, friction, tick-health,
   daemon-activity, automerge-canary, credit-release, cross-review, empty-tag, post-merge, ci-rerun, lost-launch,
-  claude-recovery, memory-pressure, fleet-controller, skill-outcome, precheck-skip,
+  claude-recovery, memory-pressure, fleet-controller, skill-outcome, skill-jobs, precheck-skip,
   source-yield, gateway-shadow, recheck, stuck-job, stray-stop, lesson-trial,
   work-market, dupcheck, improve-outcome, typed-route, branch-gardener,
   reward, job-control, usage-gap, runtime-journal, generator-yield,

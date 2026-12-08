@@ -2158,6 +2158,25 @@
  *     emit, an empty healthy corpus records no dormancy, and only the
  *     fleet's own repository inherits the items since the ledgers
  *     describe this install's learned memory;
+ *   - the learned-skill source-job merge evidence: the per-card jobs
+ *     tallies `phm skills list --jobs` joins over the same bounded
+ *     jobs.jsonl tail plus termination-journal rows and the standing
+ *     revert-key join the daemon's skill-nudge fold reads
+ *     (readSkillJobsEvidence + foldSkillCardJobs in
+ *     src/core/fleet/skill-jobs-evidence.ts) — a live card whose cited
+ *     merge evidence has fully reverted (held === 0 with at least one
+ *     recorded revert) becomes an item
+ *     (skillJobsBacklogItems below). Until now the tally only ever
+ *     reached that report, a surface someone had to run and read,
+ *     while the trajectory feed stays silent for every candidate
+ *     draft because the dormant pipeline records no skill-use events
+ *     — so a distilled recovery pattern whose qualifying merges all
+ *     reverted never became work. The corpus read keeps the same
+ *     healthy-only bar, the jobs fold reports its own state and only
+ *     'read' carries tallies, pending and unseen coverage is quoted
+ *     rather than counted, and only the fleet's own repository
+ *     inherits the items since the ledgers describe this install's
+ *     learned memory;
  *   - the learned-routing policy-assignment receipt store's own
  *     verdicts: the complete bounded read's sourceState
  *     (readPolicyAssignmentReceipts over
@@ -4312,6 +4331,7 @@ import { trajectoryBackendBacklogItems } from './trajectory-backend-backlog.js';
 import { trajectoryRouteDiagnosticsBacklogItems } from './trajectory-route-diagnostics-backlog.js';
 import { attemptCoverageBacklogItems } from './attempt-coverage-backlog.js';
 import { skillEvidenceBacklogItems } from './skill-evidence-backlog.js';
+import { skillJobsBacklogItems } from './skill-jobs-backlog.js';
 import { learnedRoutingBacklogItems } from './learned-routing-backlog.js';
 import { precheckSkipBacklogItems } from './precheck-skip-backlog.js';
 import { precheckParkBacklogItems } from './precheck-park-backlog.js';
@@ -5130,6 +5150,21 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the ledgers describe this
   // install's learned memory.
   await feed('skillEvidenceBacklogItems', () => skillEvidenceBacklogItems({ repo }));
+
+  // Learned-skill source-job merge evidence: the per-card jobs-ledger
+  // tallies `phm skills list --jobs` joins — the same bounded
+  // jobs.jsonl tail plus termination-journal rows and the standing
+  // revert-key join the daemon's skill-nudge fold reads — become
+  // backlog items when a live card's cited merge evidence has fully
+  // reverted (held === 0 with at least one recorded revert). Until now
+  // the tally only ever reached that report, a surface someone had to
+  // run and read, while the trajectory feed stays silent for every
+  // candidate draft because the dormant pipeline records no skill-use
+  // events — so a distilled recovery pattern whose qualifying merges
+  // all reverted never became work. Same healthy-only corpus bar and
+  // read-only jobs fold; pending and unseen coverage is quoted, never
+  // counted, and only the fleet's own repository inherits the items.
+  await feed('skillJobsBacklogItems', () => skillJobsBacklogItems({ repo }));
 
   // Learned-routing assignment receipts: the causal admission channel's
   // own store verdict — degraded bounded reads, the armed-but-missing
