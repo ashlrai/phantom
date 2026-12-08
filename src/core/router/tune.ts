@@ -158,7 +158,33 @@ import {
 // scoped to the cohort. Batch members' batch_claim/task_outcome rows
 // carry no identity spread, so a job claimed only through its batch
 // session reads null — a recorded floor, never a guessed identity.
-// Advisory only — none of it feeds the weight.
+// Advisory only — none of it feeds the weight. Each cohort also
+// tallies the dispatch claim's own lane-move record the outcome fold
+// already joined — the launch-side sibling of the market_decisions
+// block, the same per-group figures router.weight-proposals carries:
+// `claimed_known` counts members whose retained window still carries
+// a claim/batch_claim receipt (on-hint claims included — the coverage
+// `lane_overrides_known`/`lane_blocked_known` cannot express),
+// `lane_overrides_known`/`lane_override_reasons` count the members
+// whose newest claim left its hinted lane and tally the recorded
+// reason codes (`resource_fit`/`unknown_preference`/
+// `preferred_lane_fallback`/`batch_session` and kin),
+// `lane_hints_known`/`lane_hints` keep the override cohort's recorded
+// left-lane coverage and labels (the market's preferred_lane on solo
+// claims, the member's own lane on batch_claim rows — which lanes'
+// hinted work the cohort absorbed, the launch-fidelity half the
+// market-side preferred_lanes tally cannot show), and
+// `lane_blocked_known`/`lane_blocked_reasons` count the members whose
+// claim recorded a non-empty `lane_hint_blocked_by` and tally the
+// refused preferred lane's blocking codes, each member once per
+// distinct code — a recorded empty list (the market's "nothing
+// blocked it" verdict) and batch_claim rows' absent field stay out,
+// the same gate the sibling applies. The decision row says what the
+// market chose; the claim row says what dispatch actually did, and a
+// later hysteresis release, batch move or lane change can
+// legitimately diverge — so a cohort's merge rate built partly on
+// rerouted work reads the recorded move mix beside it. Advisory
+// only — none of it feeds the weight.
 
 export const ROUTER_TUNE_REPORT_SCHEMA = 'router.tune.report.v1';
 export const ROUTER_WEIGHTS_SCHEMA = 'router.weights.v1';
@@ -776,6 +802,95 @@ export interface RouterTuneCohort {
   rebase_hash_known: number;
   rebase_hash_repeat_jobs: number;
   base_sha_known: number;
+  /**
+   * Member outcomes whose retained window still carries the dispatch
+   * claim receipt — `claimed === true` on the outcome fold's
+   * claim/batch_claim join: dispatchd's claim metric is the fleet's
+   * dispatch-side claim evidence, sticky-true like `model` so a later
+   * claim re-affirms it and rows of every other event never clear it.
+   * The flag is the claim evidence `lane_overrides_known`/
+   * `lane_blocked_known` cannot express: those join only when the
+   * launch left its hinted lane, while an on-hint claim leaves both
+   * null yet still claims the job — so the count measures how much of
+   * the cohort's merge evidence provably came through a recorded
+   * dispatch claim rather than market attribution alone. The same
+   * per-group figure router.weight-proposals carries, folded here
+   * over every member outcome (resolved or not, the cohort's
+   * attempts). `claimed === false` reads as no claim row surviving
+   * the retained tail — a coverage floor, never counted — so 0 is a
+   * real measurement over the retained window. Advisory only — none
+   * of it feeds the weight.
+   */
+  claimed_known: number;
+  /**
+   * Member outcomes whose standing dispatch claim recorded a lane
+   * override — `lane_override` non-null, the launch record that the
+   * newest claim/batch_claim row left the job's hinted lane for the
+   * recorded reason (`resource_fit`/`unknown_preference`/
+   * `preferred_lane_fallback` on solo claims, the literal
+   * `batch_session` when a batch member moved lanes with its
+   * session, or whatever bounded code a producer wrote). This is the
+   * claim-side sibling of the market-side `overridden`/`market_
+   * decisions.override_reasons` tallies: the market's route_decision
+   * says what the market chose, the claim row says what dispatch
+   * actually did — a later hysteresis release, batch move or lane
+   * change can legitimately diverge from the market's pick, so the
+   * two record different evidence. `lane_override_reasons` tallies
+   * the recorded reason codes over the same members, largest first,
+   * capped at eight — the same per-group figures
+   * router.weight-proposals carries as `lane_overrides_known`/
+   * `lane_override_reasons`, folded here over every member outcome.
+   * A lane absorbing fallback work shows its off-hint share here, so
+   * a merge rate built partly on rerouted jobs reads differently
+   * than one built on preferred assignments. Null when no member
+   * recorded an override — never zero-filled. Advisory only — none
+   * of it feeds the weight.
+   */
+  lane_overrides_known: number;
+  lane_override_reasons: { reason: string; jobs: number }[] | null;
+  /**
+   * Member outcomes whose standing override claim also recorded the
+   * lane it left — `lane_hint` non-null, the pair the outcome fold
+   * joins newest-claim-stands: the market's `preferred_lane` on solo
+   * claims, the batch member's own lane on `batch_claim` rows. The
+   * count is a coverage subset of `lane_overrides_known` — an
+   * override reason without a recorded hint still joins with
+   * `lane_hint` null — matching the `hinted` coverage count
+   * foldLaneOverrideOutcomes keeps per reason cell. `lane_hints`
+   * tallies the recorded left-lane labels over the same members,
+   * largest first, capped at eight: which lanes' hinted work this
+   * cohort absorbed through recorded overrides — the launch-fidelity
+   * half the market-side `preferred_lanes` tally cannot show, since
+   * a claim may leave a lane the market never preferred (a batch
+   * session move) or stay on a lane the market preferred. Null when
+   * no member recorded a left-lane — never zero-filled. Advisory
+   * only — none of it feeds the weight.
+   */
+  lane_hints_known: number;
+  lane_hints: { lane: string; jobs: number }[] | null;
+  /**
+   * Member outcomes whose standing claim recorded a non-empty
+   * `lane_hint_blocked_by` — the rejected preferred lane's recorded
+   * `reason_codes` the claim spread from the market's route_decision
+   * (`quota_exhausted`, `saturated`, `held`, `provider_backoff`,
+   * `hysteresis_*`, `cost_class_*`, `unavailable`, `lower_rank` and
+   * kin). A recorded empty list (`[]` — the market's "nothing
+   * blocked it" verdict: the preferred lane was unknown to the
+   * market or merely outranked rather than rejected) and `batch_claim`
+   * rows, which never carry the field, count in
+   * `lane_overrides_known` but not here — the same gate
+   * router.weight-proposals' `lane_blocked_known` applies.
+   * `lane_blocked_reasons` tallies the recorded blocking codes over
+   * the same members — each member contributes each distinct code
+   * once however the claim's list overlaps, the same rule the
+   * sibling's `market_rejected_reasons` keeps — largest first,
+   * capped at eight, so a cohort whose off-hint work kept bouncing
+   * off capacity or rank shows the recorded blocking mix behind its
+   * routing. Null when no member recorded blocking codes — never
+   * zero-filled. Advisory only — none of it feeds the weight.
+   */
+  lane_blocked_known: number;
+  lane_blocked_reasons: { reason: string; jobs: number }[] | null;
   weight: number | null;
   status: RouterTuneStatus;
 }
@@ -1133,6 +1248,13 @@ interface CohortAcc {
   promptHashes: Map<string, number>;
   rebaseHashes: Map<string, number>;
   baseShaKnown: number;
+  claimedKnown: number;
+  laneOverridesKnown: number;
+  laneOverrideReasons: Map<string, number>;
+  laneHintsKnown: number;
+  laneHintLabels: Map<string, number>;
+  laneBlockedKnown: number;
+  laneBlockedReasons: Map<string, number>;
 }
 
 const cohortKey = (workClass: string | null, lane: string): string =>
@@ -1193,6 +1315,9 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     experimentArmsKnown: 0, experimentArmCells: new Map(),
     taskHashes: new Map(), promptHashes: new Map(), rebaseHashes: new Map(),
     baseShaKnown: 0,
+    claimedKnown: 0, laneOverridesKnown: 0, laneOverrideReasons: new Map(),
+    laneHintsKnown: 0, laneHintLabels: new Map(),
+    laneBlockedKnown: 0, laneBlockedReasons: new Map(),
   };
   c.attempts++;
   // Decision-fidelity coverage counts ride the same member set: the
@@ -1516,6 +1641,44 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
   if (o.prompt_hash !== null) c.promptHashes.set(o.prompt_hash, (c.promptHashes.get(o.prompt_hash) ?? 0) + 1);
   if (o.rebase_hash !== null) c.rebaseHashes.set(o.rebase_hash, (c.rebaseHashes.get(o.rebase_hash) ?? 0) + 1);
   if (o.base_sha !== null) c.baseShaKnown++;
+  // Claim-side lane-move evidence: the dispatch claim's own routing
+  // record the outcome fold joined — `claimed` the claim/batch_claim
+  // receipt itself (sticky-true, on-hint claims included), the
+  // newest claim's `lane_override`/`lane_hint` pair when the launch
+  // left its hinted lane, and the refused preferred lane's recorded
+  // `lane_hint_blocked_by` codes. This is the launch-side sibling of
+  // the market_decisions block above: the decision row says what the
+  // market chose, the claim row says what dispatch actually did, and
+  // a later hysteresis release, batch move or lane change can
+  // legitimately diverge — so a cohort's merge rate built partly on
+  // rerouted work reads the recorded move mix beside it. Each member
+  // contributes once per recorded word; the blocking codes dedupe
+  // per member however the claim's list overlaps, the same rule the
+  // sibling's market_rejected_reasons keeps, and a recorded empty
+  // list (`[]`, the market's "nothing blocked it" verdict) plus
+  // batch_claim rows' absent field stay out of lane_blocked like
+  // router.weight-proposals' lane_blocked_known gates them. Advisory
+  // only — none of it feeds the weight; the same per-group fold
+  // router.weight-proposals applies.
+  if (o.claimed) c.claimedKnown++;
+  if (o.lane_override !== null) {
+    c.laneOverridesKnown++;
+    incrementTally(c.laneOverrideReasons, o.lane_override);
+    // lane_hint joins only alongside a recorded override — the pair
+    // the fold sets and clears together — so this count is the
+    // override cohort's left-lane coverage, the same `hinted` subset
+    // foldLaneOverrideOutcomes keeps per reason cell.
+    if (o.lane_hint !== null) {
+      c.laneHintsKnown++;
+      incrementTally(c.laneHintLabels, o.lane_hint);
+    }
+  }
+  if (o.lane_hint_blocked_by !== null && o.lane_hint_blocked_by.length > 0) {
+    c.laneBlockedKnown++;
+    const blockedCodes = new Set<string>();
+    for (const code of o.lane_hint_blocked_by) blockedCodes.add(code);
+    for (const code of blockedCodes) incrementTally(c.laneBlockedReasons, code);
+  }
   acc.set(key, c);
 }
 
@@ -1763,6 +1926,13 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
       rebase_hash_known: rebaseIdentity.known,
       rebase_hash_repeat_jobs: rebaseIdentity.repeatJobs,
       base_sha_known: c.baseShaKnown,
+      claimed_known: c.claimedKnown,
+      lane_overrides_known: c.laneOverridesKnown,
+      lane_override_reasons: topJobs(c.laneOverrideReasons, 'reason'),
+      lane_hints_known: c.laneHintsKnown,
+      lane_hints: topJobs(c.laneHintLabels, 'lane'),
+      lane_blocked_known: c.laneBlockedKnown,
+      lane_blocked_reasons: topJobs(c.laneBlockedReasons, 'reason'),
       weight,
       status,
     };

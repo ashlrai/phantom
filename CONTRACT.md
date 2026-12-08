@@ -2620,7 +2620,24 @@ work — while `base_sha_known` counts members carrying the upstream
 base object id, a qualifier of the identity that tallies coverage
 only and never repeats. Advisory context never folded into the
 weight; every count is a real measurement over the retained window.
-The report
+Each cohort also tallies the dispatch claim's own lane-move record the
+outcome fold already joined — the launch-side sibling of the
+`market_decisions` block, the same per-group figures
+`router.weight-proposals` carries: `claimed_known` counts members
+whose retained window still carries a `claim`/`batch_claim` receipt
+(on-hint claims included), `lane_overrides_known`/
+`lane_override_reasons` count the members whose newest claim left its
+hinted lane and tally the recorded reason codes, `lane_hints_known`/
+`lane_hints` keep the override cohort's recorded left-lane coverage
+and top-eight lane labels (the market's `preferred_lane` on solo
+claims, the member's own lane on `batch_claim` rows), and
+`lane_blocked_known`/`lane_blocked_reasons` count members whose claim
+recorded a non-empty `lane_hint_blocked_by` and tally the refused
+preferred lane's blocking codes, each member once per distinct code —
+a recorded empty list and `batch_claim` rows' absent field stay out,
+the same gate the sibling applies. Advisory context never folded
+into the weight; every tally null or zero when no member recorded
+that evidence. The report
 also carries the outside-PR community-seat
 tallies an optional `communitySeats` read supplies — an
 `OutsidePrCommunitySeatsRead` (`readOutsidePrCommunitySeats` over
