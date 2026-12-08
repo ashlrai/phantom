@@ -54,12 +54,28 @@ describe('docs/llms.txt', () => {
     expect(lines[0]).toBe('# Phantom');
   });
 
+  it('index bullets name each link destination once', () => {
+    // A merge that keeps both sides' edits to the same index line splices the
+    // page in twice — llms-source.txt feeds the generated llms.txt, so the
+    // invariant is checked on the authored source and the published file.
+    // Destinations compare whole, anchor included: bullets that deep-link
+    // different sections of one page (CONTRIBUTE-WITH-AN-AGENT.md#…) are
+    // distinct entries, not duplicates.
+    for (const file of ['docs/llms-source.txt', 'docs/llms.txt']) {
+      const destinations = readFileAsLines(join(ROOT, file))
+        .map(line => line.match(/^\s*-\s+\[[^\]]*\]\(([^)]+)\)/)?.[1])
+        .filter((dest): dest is string => dest !== undefined);
+      expect(destinations.length, `${file} should list index bullets`).toBeGreaterThan(0);
+      expect(new Set(destinations).size, `${file} lists the same index destination twice`).toBe(destinations.length);
+    }
+  });
+
   it('all relative markdown links resolve to existing files on origin/master or in the tree', () => {
     const lines = readFileAsLines(LLMS_TXT);
     const existingFiles = getResolvableFiles();
     const links = extractLinks(lines);
 
-    expect(links.length).toBeGreaterThan(0, 'llms.txt should contain at least one link');
+    expect(links.length, 'llms.txt should contain at least one link').toBeGreaterThan(0);
 
     for (const relPath of links) {
       const fullDocPath = join('docs', relPath.split('#')[0]!);
