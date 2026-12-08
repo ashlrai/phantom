@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 3.30.120 |
-| Latest dated changelog release (2026-12-08) | 3.30.120 |
+| Source package | 3.30.121 |
+| Latest dated changelog release (2026-12-08) | 3.30.121 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -15,40 +15,6 @@ Versions map to milestone series: **2.1.0** = v2.1 "Harden & Prove" (H1–H8),
 hub (M1–M20). Entries below detail each milestone; dates are merge dates into `master`.
 
 ---
-
-## [3.30.121](https://github.com/ashlrai/phantom/compare/v3.30.120...v3.30.121) (2026-12-08)
-
-
-### Fixes
-
-* **install:** preserve Linux systemd failure and document version pin, rollback, and prefix uninstall ([#12725](https://github.com/ashlrai/phantom/issues/12725)) ([20f2ffc](https://github.com/ashlrai/phantom/commit/20f2ffce160b96584ec8ebce744be529912a0329))
-* **nodes:** document held beat overrides and cover local-lane text ([#12561](https://github.com/ashlrai/phantom/issues/12561)) ([c2ee640](https://github.com/ashlrai/phantom/commit/c2ee640b2d428b251cac5d3cdab6ad4da34be2fc))
-* **pack:** guard pnpm worktree layout and report failing npm pack subcommand clearly ([#12727](https://github.com/ashlrai/phantom/issues/12727)) ([142aebd](https://github.com/ashlrai/phantom/commit/142aebd9e816d40a56c45fd073858e54b1b5ff0b))
-
-
-### Changes
-
-* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796710453-N17:** ([#12717](https://github.com/ashlrai/phantom/issues/12717)) ([39e4769](https://github.com/ashlrai/phantom/commit/39e47694f087774cb836eea23fb348baf5813323))
-* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796712353-N17:** ([#12720](https://github.com/ashlrai/phantom/issues/12720)) ([357f6dc](https://github.com/ashlrai/phantom/commit/357f6dce99a2509fc7f62e382fef75186808e282))
-* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796713300-N17:** ([#12722](https://github.com/ashlrai/phantom/issues/12722)) ([55e25dc](https://github.com/ashlrai/phantom/commit/55e25dc03e022968a053aa7a063e95f68a15b399))
-* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796669720-N17:** ([#12624](https://github.com/ashlrai/phantom/issues/12624)) ([6f35d9f](https://github.com/ashlrai/phantom/commit/6f35d9f750926f929c32ae6f7560eee761265ee1))
-* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796680805-N17:** ([#12645](https://github.com/ashlrai/phantom/issues/12645)) ([23b57cc](https://github.com/ashlrai/phantom/commit/23b57cc6ab46a72a1906dea6ffa4d6dfe3fcb586))
-* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796702725-N17:** ([#12702](https://github.com/ashlrai/phantom/issues/12702)) ([3716106](https://github.com/ashlrai/phantom/commit/37161064ff286c221937a08445848967d06e07c2))
-* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796711175-N17:** ([#12716](https://github.com/ashlrai/phantom/issues/12716)) ([a3d3e45](https://github.com/ashlrai/phantom/commit/a3d3e4538cfa0c32264bc7019ffd526f83d8e322))
-* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796712239-N17:** ([#12723](https://github.com/ashlrai/phantom/issues/12723)) ([6e57843](https://github.com/ashlrai/phantom/commit/6e57843362e9b53f8004dfd6f8e876070df35bf1))
-* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796668486-N17:** ([#12622](https://github.com/ashlrai/phantom/issues/12622)) ([eae2f08](https://github.com/ashlrai/phantom/commit/eae2f08b71a48e3d94e6943ce02be194b85df77f))
-* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796673358-N17:** ([#12630](https://github.com/ashlrai/phantom/issues/12630)) ([fc4fc48](https://github.com/ashlrai/phantom/commit/fc4fc48b97b91618ef544f9fb89ed097546442d4))
-* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796712302-N17:** ([#12719](https://github.com/ashlrai/phantom/issues/12719)) ([6a5ec86](https://github.com/ashlrai/phantom/commit/6a5ec86779553e8fed77cc8e7f37ad47a0ff6172))
-* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796713122-N17:** ([#12721](https://github.com/ashlrai/phantom/issues/12721)) ([62a94cb](https://github.com/ashlrai/phantom/commit/62a94cb6748179f8ddbed4f0fc2447160a08de90))
-* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796715050-N17:** ([#12728](https://github.com/ashlrai/phantom/issues/12728)) ([91d642a](https://github.com/ashlrai/phantom/commit/91d642a3bc66d9e195def32a343d80d04916536b))
-* **RQ-DOT-PHX-CI-CLOCK-BOUNDARIES-1208:** Bridge notes for RQ-DOT-PHX-CI-CLOCK-BOUNDARIES-1208 ([#12715](https://github.com/ashlrai/phantom/issues/12715)) ([e20d9ed](https://github.com/ashlrai/phantom/commit/e20d9ed648cdbd40ce427587a2fec8566e3d1df0))
-* **RQ-DOT-PHX-STALE-TELEGRAM-REGISTRAR-1208:** Removed only the stale two-line registrar that imported a no ([#12700](https://github.com/ashlrai/phantom/issues/12700)) ([2f604a5](https://github.com/ashlrai/phantom/commit/2f604a5eb3937b958cf9b30b16f938ddd61f3560))
-
-
-### Tests
-
-* eliminate cold-import and 44x resetModules timeouts in org and m202 suites ([#12724](https://github.com/ashlrai/phantom/issues/12724)) ([502e52f](https://github.com/ashlrai/phantom/commit/502e52fb22f3f62221b8067eb12201634dccd242))
-* register python and node:test suites and fix release-prep-retry fixtures ([#12726](https://github.com/ashlrai/phantom/issues/12726)) ([90f648f](https://github.com/ashlrai/phantom/commit/90f648f28e41d3b0869f255f4ebe930ce2abf9f1))
 
 ## [Unreleased]
 
@@ -202,6 +168,40 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [3.30.121] - 2026-12-08
+
+
+### Fixes
+
+* **install:** preserve Linux systemd failure and document version pin, rollback, and prefix uninstall ([#12725](https://github.com/ashlrai/phantom/issues/12725)) ([20f2ffc](https://github.com/ashlrai/phantom/commit/20f2ffce160b96584ec8ebce744be529912a0329))
+* **nodes:** document held beat overrides and cover local-lane text ([#12561](https://github.com/ashlrai/phantom/issues/12561)) ([c2ee640](https://github.com/ashlrai/phantom/commit/c2ee640b2d428b251cac5d3cdab6ad4da34be2fc))
+* **pack:** guard pnpm worktree layout and report failing npm pack subcommand clearly ([#12727](https://github.com/ashlrai/phantom/issues/12727)) ([142aebd](https://github.com/ashlrai/phantom/commit/142aebd9e816d40a56c45fd073858e54b1b5ff0b))
+
+
+### Changes
+
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796710453-N17:** ([#12717](https://github.com/ashlrai/phantom/issues/12717)) ([39e4769](https://github.com/ashlrai/phantom/commit/39e47694f087774cb836eea23fb348baf5813323))
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796712353-N17:** ([#12720](https://github.com/ashlrai/phantom/issues/12720)) ([357f6dc](https://github.com/ashlrai/phantom/commit/357f6dce99a2509fc7f62e382fef75186808e282))
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796713300-N17:** ([#12722](https://github.com/ashlrai/phantom/issues/12722)) ([55e25dc](https://github.com/ashlrai/phantom/commit/55e25dc03e022968a053aa7a063e95f68a15b399))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796669720-N17:** ([#12624](https://github.com/ashlrai/phantom/issues/12624)) ([6f35d9f](https://github.com/ashlrai/phantom/commit/6f35d9f750926f929c32ae6f7560eee761265ee1))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796680805-N17:** ([#12645](https://github.com/ashlrai/phantom/issues/12645)) ([23b57cc](https://github.com/ashlrai/phantom/commit/23b57cc6ab46a72a1906dea6ffa4d6dfe3fcb586))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796702725-N17:** ([#12702](https://github.com/ashlrai/phantom/issues/12702)) ([3716106](https://github.com/ashlrai/phantom/commit/37161064ff286c221937a08445848967d06e07c2))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796711175-N17:** ([#12716](https://github.com/ashlrai/phantom/issues/12716)) ([a3d3e45](https://github.com/ashlrai/phantom/commit/a3d3e4538cfa0c32264bc7019ffd526f83d8e322))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796712239-N17:** ([#12723](https://github.com/ashlrai/phantom/issues/12723)) ([6e57843](https://github.com/ashlrai/phantom/commit/6e57843362e9b53f8004dfd6f8e876070df35bf1))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796668486-N17:** ([#12622](https://github.com/ashlrai/phantom/issues/12622)) ([eae2f08](https://github.com/ashlrai/phantom/commit/eae2f08b71a48e3d94e6943ce02be194b85df77f))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796673358-N17:** ([#12630](https://github.com/ashlrai/phantom/issues/12630)) ([fc4fc48](https://github.com/ashlrai/phantom/commit/fc4fc48b97b91618ef544f9fb89ed097546442d4))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796712302-N17:** ([#12719](https://github.com/ashlrai/phantom/issues/12719)) ([6a5ec86](https://github.com/ashlrai/phantom/commit/6a5ec86779553e8fed77cc8e7f37ad47a0ff6172))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796713122-N17:** ([#12721](https://github.com/ashlrai/phantom/issues/12721)) ([62a94cb](https://github.com/ashlrai/phantom/commit/62a94cb6748179f8ddbed4f0fc2447160a08de90))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796715050-N17:** ([#12728](https://github.com/ashlrai/phantom/issues/12728)) ([91d642a](https://github.com/ashlrai/phantom/commit/91d642a3bc66d9e195def32a343d80d04916536b))
+* **RQ-DOT-PHX-CI-CLOCK-BOUNDARIES-1208:** Bridge notes for RQ-DOT-PHX-CI-CLOCK-BOUNDARIES-1208 ([#12715](https://github.com/ashlrai/phantom/issues/12715)) ([e20d9ed](https://github.com/ashlrai/phantom/commit/e20d9ed648cdbd40ce427587a2fec8566e3d1df0))
+* **RQ-DOT-PHX-STALE-TELEGRAM-REGISTRAR-1208:** Removed only the stale two-line registrar that imported a no ([#12700](https://github.com/ashlrai/phantom/issues/12700)) ([2f604a5](https://github.com/ashlrai/phantom/commit/2f604a5eb3937b958cf9b30b16f938ddd61f3560))
+
+
+### Tests
+
+* eliminate cold-import and 44x resetModules timeouts in org and m202 suites ([#12724](https://github.com/ashlrai/phantom/issues/12724)) ([502e52f](https://github.com/ashlrai/phantom/commit/502e52fb22f3f62221b8067eb12201634dccd242))
+* register python and node:test suites and fix release-prep-retry fixtures ([#12726](https://github.com/ashlrai/phantom/issues/12726)) ([90f648f](https://github.com/ashlrai/phantom/commit/90f648f28e41d3b0869f255f4ebe930ce2abf9f1))
 
 ## [3.30.120] - 2026-12-08
 
