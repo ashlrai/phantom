@@ -198,6 +198,13 @@ export interface UnfedMarketInputs {
    * `active-attempt` on every lane; absent or null keeps the gate
    * unmodelled and rows count exactly like before. */
   activeAttempts?: ReadonlySet<string> | null;
+  /** dispatchd's duplicate-request deferrals — the owner job id each ready
+   * row's request_hash matches in an ACTIVE_LAUNCHES claim's recorded
+   * request_hashes (readReadyDuplicateRequests). dispatchd checks the fold
+   * per ready row after the retired drop and before the RESULT/lease
+   * drops, deferring a match as `duplicate-request` on every lane; absent
+   * or null keeps the gate unmodelled and rows count exactly like before. */
+  duplicateRequests?: ReadonlyMap<string, string> | null;
   /** Evaluation instant (epoch ms); adaptive signals older than 300 s are ignored, status.json's last_tick freshness is judged against it, and the weekly-quota pacing gate measures each lane's reset_at window from it. */
   nowMs?: number;
   /** status.json admission.local_mid — codex-local mid-tier jobs holding slots at the tick; absent or null stays unknown. */
@@ -291,6 +298,14 @@ export interface ReadyMarketRow extends ReadyMarketFields {
    * launch_terminal release (activeLaunchJobs). Null/absent when the
    * caller supplied no evidence — unmodelled and clean read the same. */
   activeAttempt?: boolean | null;
+  /** dispatchd's duplicate-request repeatOf for this job — the owner job
+   * id whose live claim already holds this row's request_hash
+   * (readReadyDuplicateRequests), including a self-match so
+   * derivedRowCodes can apply dispatchd's `owner != j` exception where the
+   * dispatcher applies it. Null/absent when the caller supplied no
+   * evidence or the job's request is unclaimed — unmodelled and clean
+   * read the same. */
+  duplicateOwner?: string | null;
 }
 
 const parseJson = (text: string | null | undefined): unknown => {
@@ -497,6 +512,7 @@ export function readyMarketLine(
   deadJobs?: ReadonlyMap<string, string> | null,
   worktrees?: ReadonlyMap<string, string> | null,
   activeAttempts?: ReadonlySet<string> | null,
+  duplicateRequests?: ReadonlyMap<string, string> | null,
 ): ReadyMarketRow | 'invalid' | null {
   if (!line.trim() || line.startsWith('#')) return null;
   const cols = line.split('\t');
@@ -552,6 +568,7 @@ export function readyMarketLine(
     deadCode: deadJobs?.get(job) ?? null,
     worktreeCode: worktrees?.get(job) ?? null,
     activeAttempt: activeAttempts?.has(job) === true ? true : null,
+    duplicateOwner: duplicateRequests?.get(job) ?? null,
   };
 }
 
@@ -575,6 +592,9 @@ export function readyMarketLine(
  * same way (readReadyWorktrees); absent keeps that gate unmodelled.
  * `activeAttempts` carries dispatchd's ACTIVE_LAUNCHES membership the
  * same way (activeLaunchJobs); absent keeps that gate unmodelled.
+ * `duplicateRequests` carries dispatchd's duplicate-request owners the
+ * same way (readReadyDuplicateRequests); absent keeps that gate
+ * unmodelled.
  */
 export function parseReadyMarketRows(
   readyTsv: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
@@ -584,11 +604,12 @@ export function parseReadyMarketRows(
   deadJobs?: ReadonlyMap<string, string> | null,
   worktrees?: ReadonlyMap<string, string> | null,
   activeAttempts?: ReadonlySet<string> | null,
+  duplicateRequests?: ReadonlyMap<string, string> | null,
 ): { rows: ReadyMarketRow[]; invalid: number } {
   const rows: ReadyMarketRow[] = [];
   let invalid = 0;
   for (const line of readyTsv.split('\n')) {
-    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts);
+    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests);
     if (row === 'invalid') invalid++;
     else if (row !== null) rows.push(row);
   }
@@ -1101,6 +1122,23 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
   // beside it.
   if (row.activeAttempt === true) {
     return reasons.length ? [...reasons, 'active_attempt'] : ['active_attempt'];
+  }
+  // dispatchd's retired() drop precedes the duplicate-request check while
+  // the RESULT PR/EMPTY and .batched drops follow it, so the dead-supply
+  // verdict splits around the duplicate check exactly like the launch
+  // fill's order.
+  if (row.deadCode === 'retired') {
+    return reasons.length ? [...reasons, row.deadCode] : [row.deadCode];
+  }
+  // dispatchd's duplicate-request check hashes each candidate's request
+  // (launch_precheck.request_hash over the repo cell, sorted non-scheduling
+  // attrs, task text and prompt context) and defers it while an active
+  // claim's request_hashes already owns that identity — ahead of the
+  // RESULT/lease drops, the empty gate and every post-choose gate.
+  // `owner != j` means a job never defers against itself. Like the
+  // dead-supply verdicts it keeps genuine market rejections beside it.
+  if (row.duplicateOwner != null && row.duplicateOwner !== row.id) {
+    return reasons.length ? [...reasons, 'duplicate_request'] : ['duplicate_request'];
   }
   // dispatchd's pre-market dead-supply drops run before the empty gate and
   // launch admission: a retired, already-published, drained-empty or

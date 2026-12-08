@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { launchableExitCode, planLaunchable, type LaunchableLane, type LaunchablePlan } from '../core/fleet/launchable.js';
 import { emptyGateSkips, readReadyRetryBlocks } from '../core/fleet/empty-retry.js';
 import { activeLaunchJobs } from '../core/fleet/active-attempts.js';
+import { readReadyDuplicateRequests } from '../core/fleet/duplicate-request.js';
 import { readTail } from '../core/metrics/loop-collect.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
 import { readReadyAdmission } from '../core/fleet/ready-admission.js';
@@ -137,6 +138,13 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   // jobs tail: a ready row naming an in-flight job defers as
   // active-attempt on every lane instead of counting as launchable supply.
   const activeAttempts = jobsRead?.text == null ? undefined : activeLaunchJobs(jobsRead.text);
+  // dispatchd's duplicate-request deferral — a ready row whose request_hash
+  // an ACTIVE_LAUNCHES claim already owns defers every tick, so it is not
+  // launchable supply. Same jobs tail plus each row's prompt cell; undefined
+  // without a readable ledger.
+  const duplicateRequests = jobsRead?.text == null
+    ? undefined
+    : await readReadyDuplicateRequests(ready || null, routerQueue || null, jobsRead.text);
   // dispatchd's finished-worktree deferral — ~/Projects/ashlrai/wt/<job>
   // marks exempted by queue/keep.txt and supervisor publish receipts — is
   // dispatchd-host state like the candidate gate; undefined off that host.
@@ -146,7 +154,7 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
     plan = await planLaunchable(
       {
         statusJson: statusText, readyTsv: ready, routerQueue, skippedEmpty: skipped,
-        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts },
+        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests },
       },
       { fillerHold: hold, promptExists: path => exists(path, true), now: Date.now() },
     );

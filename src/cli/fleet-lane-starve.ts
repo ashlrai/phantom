@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { diskGateReading, readRunsDiskGate, type RunsDiskGate } from '../core/fleet/disk-gate.js';
 import { emptyGateSkips, readReadyRetryBlocks } from '../core/fleet/empty-retry.js';
 import { activeLaunchJobs } from '../core/fleet/active-attempts.js';
+import { readReadyDuplicateRequests } from '../core/fleet/duplicate-request.js';
 import { DISPATCHER_MAX_AGE_MS, StaleDispatcherTickError, diskGuardedJobIds, findStarvedLanes, type StarvedLane } from '../core/fleet/lane-starve.js';
 import { readTail } from '../core/metrics/loop-collect.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
@@ -209,6 +210,13 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
   // jobs tail: a ready row naming an in-flight job defers as
   // active-attempt on every lane instead of counting as lane supply.
   const activeAttempts = jobsRead?.text == null ? undefined : activeLaunchJobs(jobsRead.text);
+  // dispatchd's duplicate-request deferral — a ready row whose request_hash
+  // an ACTIVE_LAUNCHES claim already owns defers every tick, so it is not
+  // lane supply. Same jobs tail plus each row's prompt cell; undefined
+  // without a readable ledger.
+  const duplicateRequests = jobsRead?.text == null
+    ? undefined
+    : await readReadyDuplicateRequests(ready, routerQueue, jobsRead.text);
   // dispatchd's finished-worktree deferral — ~/Projects/ashlrai/wt/<job>
   // marks exempted by queue/keep.txt and supervisor publish receipts — is
   // dispatchd-host state like the candidate gate; undefined off that host.
@@ -217,7 +225,7 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
   try {
     const { lanes, openRows, openFiller, openReal, diskGuardedRows } = findStarvedLanes(status, ready, routerQueue, Date.now(), {
       slots, models, budget, adaptive, hold: operatorHold,
-      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts,
+      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests,
     }, runEntries === null ? null : diskGuardedJobIds(runEntries));
     report = {
       schema: FLEET_LANE_STARVE_SCHEMA,
