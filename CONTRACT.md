@@ -7505,7 +7505,28 @@ stays on the exit code no frame can forge and an unreadable store frames
 its own `state:`/`missing=` line rather than an invented verified pair;
 `--json` carries the block as `framed` beside the full
 `fleet.claim-drift.v1` result the same way.
-`frameCommsBusPeers(cli, messages)` renders the Locus peers session
+`src/core/fleet/claim-store-reconcile.ts` exports
+`resolveClaimStoreDrift(deps?)` (`ClaimDriftResolveDeps` extends
+`ClaimDriftDeps` with injectable `releaseJournal`/`releaseCoordination`),
+`CLAIM_DRIFT_RESOLVE_SCHEMA` (`fleet.claim-drift-resolve.v1`) and the types
+`ClaimDriftResolveReport`/`ClaimDriftResolveRow`/`ClaimDriftResolveKind` —
+the write side of the `fleet.claim-drift.v1` verdict `readClaimStoreDrift`
+reports, run by `ashlr fleet claim-drift --resolve`. It reads the verdict,
+heals each reported row through the same owner-authorized primitives a
+seat handoff uses — a bus-only journal lease through
+`releaseBusWorkClaimForOwner`, a coord-only orphaned coordination lease by
+its stored sourceId under the observed owner and lease deadline (a
+post-verdict renewal or re-owning answers `stale`, never a silent drop),
+and an owner-mismatch pair BOTH sides since neither store's holder can be
+proven — then reads the verdict again so the report's `drift` carries what
+disagreement remains, one `results[]` row per attempted drift row with the
+store's own `outcome` status (`released`, `lost`, `expired`, `stale`,
+`mismatched-token`, `unavailable`, `retryable`, `invalid`, `full`) plus
+`coordOutcome`/`journalOutcome` on owner-mismatch rows, never an assumed
+heal. An UNKNOWN verdict attempts nothing, a throwing heal reports
+`unavailable` for its row only, the whole call never throws, and claims
+still coordinate without granting execution authority — a released lease
+is simply claimable again. `frameCommsBusPeers(cli, messages)` renders the Locus peers session
 snapshot (`phm comms bus peers --session-id <id> --frame <cli>`) — the
 one bus read whose rows are not bus envelopes: the relay's raw inbox
 array, each row its array index and the shared `busBodySummary`/

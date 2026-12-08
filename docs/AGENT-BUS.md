@@ -4208,6 +4208,32 @@ issued on acquire, `leaseUntil` is epoch milliseconds.
 - Claims coordinate; they grant no execution authority. Holding one never
   permits a merge, a push, or spending.
 
+`ashlr fleet claim-drift` is the read-only verdict over the two stores a
+message claim is dual-written to — the `bus-work-claims` journal and the
+coordination table — reporting every live row one store holds without the
+other (`busOnly`, `coordOnly`) and every joined pair whose owners disagree
+(`ownerMismatch`) as `fleet.claim-drift.v1`; `agents bus status`'s
+`claimDrift` probe, `work mine`'s `claimDrift` section and the unified
+inbox's `claim-drift` source serve the same read. `--resolve` is the write
+path (`resolveClaimStoreDrift` in `src/core/fleet/claim-store-reconcile.ts`,
+reported as `fleet.claim-drift-resolve.v1`): each reported row is healed
+through the same owner-authorized primitives a seat handoff uses — a
+bus-only journal lease through `releaseBusWorkClaimForOwner`, a coord-only
+orphaned coordination lease by its stored sourceId under the observed owner
+and lease deadline (a post-verdict renewal or re-owning answers `stale`,
+never a silent drop), and an owner-mismatch pair BOTH sides, since neither
+store's holder can be proven and freeing the disputed claim is the only
+state the two stores can agree on — then the verdict is read again so the
+report's `drift` says what disagreement remains, one `outcome=` line per
+attempted row carrying the store's own status (`released`, `lost`,
+`expired`, `stale`, `mismatched-token`, `unavailable`, `retryable`,
+`invalid`, `full`), never an assumed heal. A row another actor already
+settled reports that outcome honestly, an UNKNOWN verdict — a store that
+could not be read — attempts nothing, and exit codes always read the
+post-resolve verdict: 0 VERIFIED, 1 DRIFT remains, 2 UNKNOWN or bad
+arguments. Claims still coordinate and grant no execution authority; a
+released lease is simply claimable again.
+
 `POST /api/verse/agent-bus` executes these bodies: `work.claim` acquire and
 renew, and `work.release` (outcome `released` or `completed`). The response is
 the v2 result — `201` acquired, `200` renewed/released/completed, `409`
