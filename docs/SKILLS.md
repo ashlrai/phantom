@@ -322,6 +322,20 @@ The items keep the association-not-causation framing since
 shadow selections never steered those runs. Withdrawing or rewriting a card
 itself remains an owner-only act on the host-signed ledger.
 
+The jobs tally does not stay report-only either. While the pipeline is
+dormant it is the only outcome evidence the corpus carries, so
+`phm improve discover` reads the same `readSkillJobsEvidence` fold and
+queues a priority-3 backlog item for `ashlrai/phantom` (same repository
+gate as the trajectory feed) when a live card revision's cited merge
+evidence has fully reverted — `held` at zero with at least one recorded
+`reverted` merge. Failed, empty and cancelled finishes are the drafting
+evidence itself and never count toward the bar; `pending` and `unseen`
+coverage is quoted in the item, never counted. Only the corpus's newest
+revision in a `candidate` or `verified` status qualifies, a non-`read`
+jobs-ledger state or a non-healthy corpus yields no items, and a card
+whose evidence later shows a held merge simply stops re-adding because
+the item id is stable per skill and revision.
+
 Discovery also surfaces the learned-skills pipeline's deliberate dormancy
 as work rather than silence: on a healthy card corpus that records rows
 while the retrieval fold's eligible count stays zero — the post-merge
