@@ -2549,9 +2549,14 @@ context beside the weight inputs, never folded into the weight. Each cohort
 also reports a `non_held` block over its member outcomes that produced no
 held merge (closed, reverted or still unresolved): verdict counts for empty
 diffs, nonzero exits, launch-decision declines (`skipped`/`deferred`/`noop`)
-and confirmed provider-wall holds, plus top-eight label tallies for the
+and confirmed provider-wall holds, plus `publish_inferred` (members whose
+standing publish verdict was a reaper-inferred empty) and the
+`defer_covered`/`noop_covered` counts of keep-queued defers and terminal
+no-ops whose standing verdict cited a non-self covering attempt, plus
+top-eight label tallies for the
 recorded `failure_class`, `empty_class`, `empty_tag`, `task_outcome`,
-`publish_class`, `handoff_trigger`, `provider_wall_trigger` and `pool_kind`
+`publish_class`, `handoff_trigger`, `handoff_lane`, `handoff_target`,
+`provider_wall_trigger` and `pool_kind`
 evidence and the
 launch-decision reasons behind the decline counts — `skip_reasons` (the
 standing `skip_reason`, or `code:<skip_code>` for a gate-code-only decline),

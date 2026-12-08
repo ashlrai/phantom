@@ -669,9 +669,54 @@ describe('tuneRouterWeights', () => {
     expect(nh.skip_reasons).toEqual([{ reason: 'task_empty_repeat_24h', jobs: 1 }]);
     expect(nh.defer_reasons).toEqual([{ reason: 'duplicate-request', jobs: 1 }]);
     expect(nh.noop_reasons).toEqual([{ reason: 'already-merged', jobs: 1 }]);
+    // The verdict-detail evidence the sibling's unknown cohort carries:
+    // D1's keep-queued defer cited H1 as the covering attempt (defer_covered),
+    // no member recorded an inferred publish verdict or a no-op cover cite,
+    // and A1's rate-limit advisory tallies its lane with no recorded target.
+    expect(nh.defer_covered).toBe(1);
+    expect(nh.noop_covered).toBe(0);
+    expect(nh.publish_inferred).toBe(0);
+    expect(nh.handoff_lanes).toEqual([{ lane: 'lane-a', jobs: 1 }]);
+    expect(nh.handoff_targets).toBeNull();
     // Advisory only: the weight still rests on held-merge rate alone.
     expect(c.weight).toBe(1);
     expect(c.status).toBe('proposed');
+  });
+
+  it('tallies publish provenance, cover cites and handoff lane/target on non-held outcomes', async () => {
+    // The verdict-detail evidence the sibling's unknown cohort carries:
+    // an inferred-empty publish verdict, no-op and defer cover cites (with
+    // self-cites excluded), and a quota-exhausted advisory's lane+target.
+    const jobs = [
+      // Held merge — the control member excluded from non_held.
+      job('h1', 'lane-a', true),
+      // i1's standing publish verdict was a reaper-inferred empty.
+      '{"job":"i1","event":"publish","lane":"lane-a","class":"empty","inferred":true,"ts":"2026-11-01T01:00:00Z"}',
+      '{"job":"i1","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T03:00:00Z"}',
+      // No-op verdicts: n1 cites h1 as cover, n2 cites itself (excluded),
+      // n3 cites nothing.
+      '{"job":"n1","event":"outcome","state":"DONE-NOOP","launched":false,"reason":"already-merged","repeatOf":"h1","lane":"lane-a","ts":"2026-11-01T01:10:00Z"}',
+      '{"job":"n2","event":"outcome","state":"DONE-NOOP","launched":false,"reason":"already-merged","repeatOf":"n2","lane":"lane-a","ts":"2026-11-01T01:11:00Z"}',
+      '{"job":"n3","event":"outcome","state":"DONE-NOOP","launched":false,"reason":"already-merged","lane":"lane-a","ts":"2026-11-01T01:12:00Z"}',
+      // Defers: d1 cites itself (excluded), d2 cites h1 as cover.
+      '{"job":"d1","event":"dispatch_deferred","lane":"lane-a","reason":"duplicate-request","repeatOf":"d1","ts":"2026-11-01T01:13:00Z"}',
+      '{"job":"d2","event":"dispatch_deferred","lane":"lane-a","reason":"duplicate-request","repeatOf":"h1","ts":"2026-11-01T01:14:00Z"}',
+      // g1 recorded a quota-exhausted advisory naming a target lane.
+      '{"schema":"session-failover.v1","event":"session_handoff_advisory","job":"g1","lane":"lane-a","trigger":"quota-exhausted","target":"lane-b","ts":"2026-11-01T01:15:00Z"}',
+      '{"job":"g1","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T03:15:00Z"}',
+    ].join('\n');
+    const root = runsDir(jobs);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, now: NOW });
+    expect(report.cohorts).toHaveLength(1);
+    const nh = report.cohorts[0]!.non_held;
+    // 8 attempts, 1 held merge -> 7 non-held members.
+    expect(nh).toMatchObject({
+      outcomes: 7, publish_inferred: 1, noop: 3, noop_covered: 1, deferred: 2, defer_covered: 1,
+    });
+    expect(nh.publish_classes).toEqual([{ publish_class: 'empty', jobs: 1 }]);
+    expect(nh.handoff_triggers).toEqual([{ trigger: 'quota-exhausted', jobs: 1 }]);
+    expect(nh.handoff_lanes).toEqual([{ lane: 'lane-a', jobs: 1 }]);
+    expect(nh.handoff_targets).toEqual([{ target: 'lane-b', jobs: 1 }]);
   });
 
   it('tallies launch-decision reason fallbacks and keeps absent verdicts null', async () => {
@@ -1502,8 +1547,10 @@ describe('tuneRouterWeights', () => {
     const c = report.cohorts[0]!;
     expect(c.non_held).toEqual({
       outcomes: 0, empty: 0, nonzero_exit: 0, skipped: 0, deferred: 0, noop: 0, provider_walls: 0,
+      publish_inferred: 0, defer_covered: 0, noop_covered: 0,
       failure_classes: null, empty_classes: null, empty_tags: null, task_outcomes: null, publish_classes: null,
-      handoff_triggers: null, provider_wall_triggers: null, pool_kinds: null,
+      handoff_triggers: null, handoff_lanes: null, handoff_targets: null,
+      provider_wall_triggers: null, pool_kinds: null,
       skip_reasons: null, defer_reasons: null, noop_reasons: null,
     });
   });

@@ -54,7 +54,12 @@ import {
 // noop_reason — the same keys the sibling's unknown_skip_reasons,
 // unknown_defer_reasons and unknown_noop_reasons tallies apply, so a
 // cohort whose non-held work was declined already-merged reads
-// differently than one declined task_empty_repeat_24h. A fourth advisory
+// differently than one declined task_empty_repeat_24h. The block also
+// carries the sibling unknown cohort's remaining verdict detail —
+// `publish_inferred` (reaper-inferred publish verdicts), the
+// `defer_covered`/`noop_covered` non-self cover cites and the
+// `handoff_lanes`/`handoff_targets` tallies completing the advisory's
+// trigger/lane/target triple. A fourth advisory
 // block, `merge_queue`, tallies the merge-events.jsonl queue evidence the
 // outcome fold already joined — blocked reasons, failed and required-failed check
 // observations, the checks-passed boundary verdict, conflicts, retries and
@@ -497,7 +502,17 @@ export interface RouterTuneCohort {
    * under the same keys the sibling's unknown_skip_reasons,
    * unknown_defer_reasons and unknown_noop_reasons tallies apply, with
    * 'unlabeled' marking a verdict row that recorded no bounded reason
-   * so the tallies still reconcile with the verdict counts. Advisory
+   * so the tallies still reconcile with the verdict counts. The
+   * verdict-detail counts and tallies complete the sibling's unknown
+   * cohort the same way — `publish_inferred` counts members whose
+   * standing publish verdict was a reaper-inferred empty (the
+   * sibling's `unknown_publish_inferred`), `defer_covered`/`noop_covered`
+   * count the keep-queued defers and terminal no-ops whose standing
+   * verdict cited a non-self covering attempt (the sibling's
+   * `unknown_defer_covered`/`unknown_noop_covered`), and
+   * `handoff_lanes`/`handoff_targets` tally the advisory's recorded
+   * lane and target beside `handoff_triggers` (the sibling's
+   * `unknown_handoff_lanes`/`unknown_handoff_targets`). Advisory
    * only — none of it feeds the weight.
    */
   non_held: {
@@ -515,6 +530,38 @@ export interface RouterTuneCohort {
     noop: number;
     /** Member outcomes carrying a confirmed autobackoff provider-wall hold. */
     provider_walls: number;
+    /**
+     * Member outcomes whose standing publish verdict was a reaper-inferred
+     * empty — `publish_inferred === true`, the `inferred: true` tag
+     * reap-one.sh puts on RESULT EMPTY lines it inferred through the 12.1
+     * heuristic rather than measuring (the flag joins only alongside a
+     * recognized `publish_class`, so this count never exceeds the
+     * `publish_classes` coverage). It splits the block's publish verdicts
+     * into inferred — weaker — and measured evidence, the same
+     * `unknown_publish_inferred` count router.weight-proposals carries.
+     */
+    publish_inferred: number;
+    /**
+     * Member outcomes whose standing keep-queued defer verdict cited a
+     * covering attempt — `defer_repeat_of` non-null and naming a job other
+     * than the outcome's own (`active-attempt` self-defers are the job's
+     * own in-flight attempt, excluded the same way the sibling's
+     * foldCoverOutcomes `self_links` rule excludes them). The cite is the
+     * dedupe machinery's recorded answer to "why was this kept queued" —
+     * another attempt already covers the work — so defers resting on real
+     * covers read differently than ones citing nothing. The same
+     * `unknown_defer_covered` count router.weight-proposals carries.
+     */
+    defer_covered: number;
+    /**
+     * Member outcomes whose standing terminal no-op verdict cited a
+     * covering attempt — `noop_repeat_of` non-null and naming a job other
+     * than the outcome's own, the same non-self rule `defer_covered`
+     * keeps. The cite is the recut/admission machinery's recorded cover —
+     * the prior attempt the no-op resolved against. The same
+     * `unknown_noop_covered` count router.weight-proposals carries.
+     */
+    noop_covered: number;
     /** Recorded failure_class tallies; null when none recorded. */
     failure_classes: { failure_class: string; jobs: number }[] | null;
     /** Recorded empty_class tallies; null when none recorded. */
@@ -534,6 +581,23 @@ export interface RouterTuneCohort {
     publish_classes: { publish_class: string; jobs: number }[] | null;
     /** Recorded session-handoff advisory trigger tallies; null when none recorded. */
     handoff_triggers: { trigger: string; jobs: number }[] | null;
+    /**
+     * Recorded session-handoff advisory lane tallies — the advisory's own
+     * `lane` in the bounded lane-id shape, the lane the provider-wall
+     * verdict was recorded against. The `handoff_triggers` trigger and
+     * these two complete the advisory's recorded triple (trigger, lane,
+     * target) the sibling's `unknown_handoff_lanes`/`unknown_handoff_targets`
+     * tallies apply; a rate-limit advisory records no target and tallies
+     * only lane. Null when no member recorded a lane.
+     */
+    handoff_lanes: { lane: string; jobs: number }[] | null;
+    /**
+     * Recorded session-handoff advisory target-lane tallies — the
+     * advisory's `target` when the producer recorded one (the market's
+     * chosen lane on quota-exhausted verdicts; the rate-limit producer
+     * records none). Null when no member recorded a target.
+     */
+    handoff_targets: { target: string; jobs: number }[] | null;
     /** Recorded confirmed provider-wall hold triggers; null when none recorded. */
     provider_wall_triggers: { trigger: string; jobs: number }[] | null;
     /** Recorded slot-throttle pool_kind tallies; null when none recorded. */
@@ -1248,12 +1312,17 @@ interface CohortAcc {
   nonHeldDeferred: number;
   nonHeldNoop: number;
   nonHeldProviderWalls: number;
+  nonHeldPublishInferred: number;
+  nonHeldDeferCovered: number;
+  nonHeldNoopCovered: number;
   nonHeldFailureClasses: Map<string, number>;
   nonHeldEmptyClasses: Map<string, number>;
   nonHeldEmptyTags: Map<string, number>;
   nonHeldTaskOutcomes: Map<string, number>;
   nonHeldPublishClasses: Map<string, number>;
   nonHeldHandoffTriggers: Map<string, number>;
+  nonHeldHandoffLanes: Map<string, number>;
+  nonHeldHandoffTargets: Map<string, number>;
   nonHeldProviderWallTriggers: Map<string, number>;
   nonHeldPoolKinds: Map<string, number>;
   nonHeldSkipReasons: Map<string, number>;
@@ -1362,10 +1431,11 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     reviewLoadFindingsKnown: 0, reviewLoadFindingsSum: 0,
     nonHeld: 0, nonHeldEmpty: 0, nonHeldNonzeroExit: 0,
     nonHeldSkipped: 0, nonHeldDeferred: 0, nonHeldNoop: 0, nonHeldProviderWalls: 0,
+    nonHeldPublishInferred: 0, nonHeldDeferCovered: 0, nonHeldNoopCovered: 0,
     nonHeldFailureClasses: new Map(), nonHeldEmptyClasses: new Map(),
     nonHeldEmptyTags: new Map(), nonHeldTaskOutcomes: new Map(), nonHeldPublishClasses: new Map(),
-    nonHeldHandoffTriggers: new Map(), nonHeldProviderWallTriggers: new Map(),
-    nonHeldPoolKinds: new Map(), nonHeldSkipReasons: new Map(),
+    nonHeldHandoffTriggers: new Map(), nonHeldHandoffLanes: new Map(), nonHeldHandoffTargets: new Map(),
+    nonHeldProviderWallTriggers: new Map(), nonHeldPoolKinds: new Map(), nonHeldSkipReasons: new Map(),
     nonHeldDeferReasons: new Map(), nonHeldNoopReasons: new Map(),
     mergeQueueKnown: 0, mergeQueueBlocked: 0, mergeQueueBlockedReasons: new Map(),
     mergeQueueCheckFailures: 0, mergeQueueRequiredCheckFailures: 0,
@@ -1575,6 +1645,13 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
       c.nonHeldNoop++;
       incrementTally(c.nonHeldNoopReasons, o.noop_reason ?? 'unlabeled');
     }
+    // The dedupe machinery's recorded cover cites — a keep-queued defer or
+    // terminal no-op verdict naming another job as the covering attempt
+    // reads differently than one citing nothing; a self-cite (the job's own
+    // in-flight attempt) is excluded, the same non-self rule the sibling's
+    // unknown_defer_covered/unknown_noop_covered counts keep.
+    if (o.defer_repeat_of !== null && o.defer_repeat_of !== o.job_id) c.nonHeldDeferCovered++;
+    if (o.noop_repeat_of !== null && o.noop_repeat_of !== o.job_id) c.nonHeldNoopCovered++;
     if (o.provider_wall_pattern !== null) c.nonHeldProviderWalls++;
     if (o.failure_class !== null) incrementTally(c.nonHeldFailureClasses, o.failure_class);
     if (o.empty_class !== null) incrementTally(c.nonHeldEmptyClasses, o.empty_class);
@@ -1589,7 +1666,15 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     if (o.empty_tag !== null) incrementTally(c.nonHeldEmptyTags, o.empty_tag);
     if (o.task_outcome !== null) incrementTally(c.nonHeldTaskOutcomes, o.task_outcome);
     if (o.publish_class !== null) incrementTally(c.nonHeldPublishClasses, o.publish_class);
+    // The standing publish verdict's inferred flag splits the block's
+    // publish evidence into the reaper's heuristic guess and measured
+    // verdicts — the same unknown_publish_inferred count the sibling keeps.
+    if (o.publish_inferred === true) c.nonHeldPublishInferred++;
     if (o.handoff_trigger !== null) incrementTally(c.nonHeldHandoffTriggers, o.handoff_trigger);
+    // The advisory's recorded lane and target complete the handoff triple
+    // beside the trigger — the same unknown_handoff_lanes/targets tallies.
+    if (o.handoff_lane !== null) incrementTally(c.nonHeldHandoffLanes, o.handoff_lane);
+    if (o.handoff_target !== null) incrementTally(c.nonHeldHandoffTargets, o.handoff_target);
     if (o.provider_wall_pattern !== null && o.provider_wall_trigger !== null) {
       incrementTally(c.nonHeldProviderWallTriggers, o.provider_wall_trigger);
     }
@@ -1952,12 +2037,17 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
         deferred: c.nonHeldDeferred,
         noop: c.nonHeldNoop,
         provider_walls: c.nonHeldProviderWalls,
+        publish_inferred: c.nonHeldPublishInferred,
+        defer_covered: c.nonHeldDeferCovered,
+        noop_covered: c.nonHeldNoopCovered,
         failure_classes: topJobs(c.nonHeldFailureClasses, 'failure_class'),
         empty_classes: topJobs(c.nonHeldEmptyClasses, 'empty_class'),
         empty_tags: topJobs(c.nonHeldEmptyTags, 'tag'),
         task_outcomes: topJobs(c.nonHeldTaskOutcomes, 'task_outcome'),
         publish_classes: topJobs(c.nonHeldPublishClasses, 'publish_class'),
         handoff_triggers: topJobs(c.nonHeldHandoffTriggers, 'trigger'),
+        handoff_lanes: topJobs(c.nonHeldHandoffLanes, 'lane'),
+        handoff_targets: topJobs(c.nonHeldHandoffTargets, 'target'),
         provider_wall_triggers: topJobs(c.nonHeldProviderWallTriggers, 'trigger'),
         pool_kinds: topJobs(c.nonHeldPoolKinds, 'kind'),
         skip_reasons: topJobs(c.nonHeldSkipReasons, 'reason'),
