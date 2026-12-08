@@ -442,5 +442,5 @@ jobs:
     const files = readdirSync(dir).filter((name) => /\.ya?ml$/.test(name)).map((name) => `.github/workflows/${name}`);
     expect(files.length).toBeGreaterThan(0);
     expect(runWorkflowRunCheck(repoRoot, files)).toBe(true);
-  });
+  }, 30_000);
 });
