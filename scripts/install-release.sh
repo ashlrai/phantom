@@ -185,7 +185,9 @@ if ! "$bin_dir/phm" doctor; then
   printf 'Installed; doctor found setup items. Review them with phm doctor.\n'
 fi
 if [ "$os_name" = linux ]; then
-  "$bin_dir/phm" daemon install
+  if ! "$bin_dir/phm" daemon install; then
+    fail "CLI installed at $bin_dir/phm, but systemd --user daemon registration failed (common in containers without a user systemd bus). Check with: $bin_dir/phm daemon service-status --json; retry later with: $bin_dir/phm daemon install"
+  fi
   printf 'Installed. Per-user daemon: systemctl --user status ashlr-daemon\n'
 else
   printf 'Installed. On macOS, register the resident daemon with: phm authority resident start\n'

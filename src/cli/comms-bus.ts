@@ -14,7 +14,7 @@ import { withCodexPeersSession, type LocusPeersEndpoint } from '../core/fleet/ad
 import { BUS_PROTOCOL_KINDS, BUS_PROTOCOL_VERSION, isTopicPattern } from '../core/fleet/bus-protocol.js';
 import { agentChannelNameSchema, BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameCommsBusPeers, frameCommsBusRead } from '../core/agents/bus-cli-adapters.js';
-import { WORK_RESULT_OUTCOMES } from '../core/agents/bus-v2-schema.js';
+import { busOperationBodyKind, busOperationBodyRefusal, WORK_RESULT_OUTCOMES } from '../core/agents/bus-v2-schema.js';
 import { busReadContains } from '../core/agents/bus-unified.js';
 import { localWriteGate } from '../core/agents/send-gate.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
@@ -79,6 +79,11 @@ Its version:1 receipt includes accepted {id,cursor,status}, failure {index,statu
 unattempted IDs and complete. Appends are sequential, not atomic; durable messages are never rolled back.
 Retry the suffix starting at failure.index; exact replay dedupes, changed content with the same ID conflicts.
 No internal retries, TTL renewal, skipped failures or external publication. Exit 0 complete, 1 storage/transport, 2 invalid.
+Post --file and post-batch append mail only: a body whose own kind is a v2 work operation
+(work.post, work.status, work.result, work.claim, work.release) is refused — {"status":"refused","kind","use"} on post,
+the row invalid on post-batch — because each kind has a guarded verb that runs the feed and claim
+checks an appended operation body would bypass (phm agents bus work post|status, phm agents bus claim,
+the bounded peer dispatch for work.result); note, context, wake and opaque bodies still append.
 --to, --from and --exclude-from match the literal routing label or any other label of the same registered agent identity (handle, agent: address, stable id or alias), resolved once when the read starts; an unresolvable label or unreadable registry keeps exact matching; routing labels do not confer authenticated identity.
 --exclude-from omits envelopes with that sender routing label or any other label of the same registered identity.
 --with keeps only the two-way exchange the --to agent and one peer name — the same pairwise rule
@@ -760,7 +765,10 @@ export async function cmdCommsBus(args: string[], options: BusInboxOptions = {},
           text = read.ok ? read.text : null;
         }
         const parsed = text === null ? null : parseBusEnvelope(text);
-        result = parsed?.ok ? appendBusInbox(parsed.value, options) : { status: 'invalid' };
+        const operation = parsed?.ok ? busOperationBodyKind(parsed.value.body) : null;
+        result = parsed?.ok
+          ? (operation !== null ? busOperationBodyRefusal(operation) : appendBusInbox(parsed.value, options))
+          : { status: 'invalid' };
       }
     } else {
       result = filterBusInboxPage((deps.list ?? scanBusInboxPage)(after, limit, options), pageFilters, pageMatchers);

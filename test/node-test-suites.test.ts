@@ -9,13 +9,28 @@ import { describe, expect, it } from 'vitest';
 const SUITES = [
   'scripts/verify-changed-slots.test.mjs',
   'scripts/metrics-outcomes.test.mjs',
+  'scripts/metric-slot-plural-count.test.mjs',
+  'test/scripts-parse-check.test.mjs',
   'tests/merge-drain-q9.test.mjs',
+] as const;
+
+const PY_SUITES = [
+  'test/pr-tree-triage.test.py',
 ] as const;
 
 describe('node:test script suites', () => {
   for (const suite of SUITES) {
     it(`runs ${suite}`, () => {
       const result = spawnSync(process.execPath, ['--test', resolve(suite)], {
+        cwd: resolve('.'), encoding: 'utf8', timeout: 60_000,
+      });
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+    });
+  }
+
+  for (const suite of PY_SUITES) {
+    it(`runs ${suite}`, () => {
+      const result = spawnSync('python3', [resolve(suite)], {
         cwd: resolve('.'), encoding: 'utf8', timeout: 60_000,
       });
       expect(result.status, result.stdout + result.stderr).toBe(0);

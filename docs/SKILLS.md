@@ -16,15 +16,25 @@ daemon's `skill-nudge` off-tick job folds the tail of the fleet jobs ledger
 (`syncSkillNudgesFromJobsLedger` in `src/core/fleet/skill-nudge.ts`). The fold
 uses only recorded evidence: launch and batch-claim attempts, bounded
 launch-failure receipts, finish-row failure classifications, recut-admission
-decisions, revert evidence, and terminal outcome phases (MERGED, CLOSED,
-DONE-NOOP, CANCELLED). Batch members contribute their own job evidence.
+decisions, revert evidence, terminal outcome phases (MERGED, CLOSED,
+DONE-NOOP, CANCELLED), and the dispatchd terminal receipts the sibling
+outcome folds already count — a finish row resolves `failed` on failure
+evidence (a nonzero exit status or a recorded cause label), and an
+`empty: true` finish resolves `empty` only on the proven `no_diff` no-op
+(`error`/`unknown` empty classes stay `failed`); a `launch_failed`
+`give_up` receipt resolves `failed`, and a publish receipt resolves
+`failed` only on the station's refusal classes (`denied`, `abort_*`).
+Batch members contribute their own job evidence.
 Batch session wrappers and node-pool attempt telemetry are excluded from
 recovery evidence. The fold reads the fleet jobs-ledger dialect the
 sibling outcome readers share — job ids `job|job_id|jobId|id`, lanes
 `lane|pool|arm`, events `event|type|kind` (`published` folds to `publish`),
 terminal phases `phase|state|outcome|status|result|conclusion`, and
 `merged`/`closed`/`revert`/`reverted` event names when no phase field
-resolves. Other event names leave the standing terminal verdict and its
+resolves. Receipt verdicts apply only when neither a phase field nor a
+verdict event name resolves, so recorded phases stay authoritative; a
+later phase verdict supersedes an earlier receipt resolution in ledger
+order. Other event names leave the standing terminal verdict and its
 evidence intact unless the row carries a recognized terminal phase.
 An explicit ledger revert with one PR reference applies to that PR. A
 delayed standalone revert for an older PR leaves the recovery verdict and

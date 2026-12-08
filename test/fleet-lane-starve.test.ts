@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 import { cmdFleetLaneStarve, findStarvedLanes as cliFindStarvedLanes } from '../src/cli/fleet-lane-starve.js';
 import { DISKGUARD_SUFFIX, FILLER_ID, diskGuardedJobIds, findStarvedLanes, isParkedReadyRow } from '../src/core/fleet/lane-starve.js';
+import { readyAdmissionKey } from '../src/core/fleet/unfed-market.js';
 
 let dir: string;
 const saved = process.env.ASHLR_RUNS_DIR;
@@ -70,6 +71,8 @@ describe('findStarvedLanes', () => {
         { lane: 'claude-api', running: 1, target: 3, queued: 4, ready: 3, filler: 2, real: 1, blocked: null, scored: null, diskguarded: null },
       ],
       openRows: 0,
+      openFiller: 0,
+      openReal: 0,
       diskGuardedRows: null,
     });
   });
@@ -90,6 +93,8 @@ describe('findStarvedLanes', () => {
         { lane: 'claude-api', running: 1, target: 3, queued: 4, ready: 2, filler: 1, real: 1, blocked: null, scored: null, diskguarded: null },
       ],
       openRows: 0,
+      openFiller: 0,
+      openReal: 0,
       diskGuardedRows: null,
     });
   });
@@ -106,6 +111,8 @@ describe('findStarvedLanes', () => {
         { lane: 'claude-api', running: 1, target: 3, queued: 4, ready: 1, filler: 1, real: 0, blocked: null, scored: null, diskguarded: null },
       ],
       openRows: 0,
+      openFiller: 0,
+      openReal: 0,
       diskGuardedRows: null,
     });
   });
@@ -124,6 +131,8 @@ describe('findStarvedLanes', () => {
         { lane: 'claude-api', running: 1, target: 3, queued: 4, ready: 1, filler: 1, real: 0, blocked: null, scored: null, diskguarded: null },
       ],
       openRows: 0,
+      openFiller: 0,
+      openReal: 0,
       diskGuardedRows: null,
     });
   });
@@ -140,6 +149,8 @@ describe('findStarvedLanes', () => {
         { lane: 'claude-api', running: 1, target: 3, queued: 4, ready: 2, filler: 1, real: 1, blocked: null, scored: null, diskguarded: null },
       ],
       openRows: 0,
+      openFiller: 0,
+      openReal: 0,
       diskGuardedRows: null,
     });
   });
@@ -164,6 +175,8 @@ describe('findStarvedLanes', () => {
         { lane: 'codex', running: 0, target: 2, queued: 3, ready: 2, filler: 0, real: 2, blocked: null, scored: null, diskguarded: null },
       ],
       openRows: 0,
+      openFiller: 0,
+      openReal: 0,
       diskGuardedRows: null,
     });
   });
@@ -183,6 +196,26 @@ describe('findStarvedLanes', () => {
         { lane: 'claude-api', running: 1, target: 3, queued: 4, ready: 1, filler: 1, real: 0, blocked: null, scored: null, diskguarded: null },
       ],
       openRows: 2,
+      openFiller: 0,
+      openReal: 2,
+      diskGuardedRows: null,
+    });
+  });
+  it('splits lane-open rows into filler and real under the same FILLER_ID rule', () => {
+    const ready = [
+      // Lane-open filler: the id marks autopilot padding, so it lands in openFiller.
+      'RQ-FILL-A123456Q8\tphantom\t\twork\t/prompt',
+      // Lane-open real work and a lane-bound filler row for contrast.
+      'RQ-OPEN-REAL\tphantom\t\twork\t/prompt',
+      'RQ-LANE-FILL-A7654321Q8\tphantom\tclaude-api\twork\t/prompt',
+    ].join('\n');
+    expect(findStarvedLanes(STATUS, ready)).toEqual({
+      lanes: [
+        { lane: 'claude-api', running: 1, target: 3, queued: 4, ready: 1, filler: 1, real: 0, blocked: null, scored: null, diskguarded: null },
+      ],
+      openRows: 2,
+      openFiller: 1,
+      openReal: 1,
       diskGuardedRows: null,
     });
   });
@@ -227,6 +260,8 @@ describe('findStarvedLanes', () => {
         { lane: 'codex', running: 0, target: 2, queued: 3, ready: 1, filler: 0, real: 1, blocked: null, scored: null, diskguarded: null },
       ],
       openRows: 1,
+      openFiller: 0,
+      openReal: 1,
       diskGuardedRows: null,
     });
   });
@@ -235,13 +270,15 @@ describe('findStarvedLanes', () => {
   });
   it('skips a lane at its shed launch ceiling', () => {
     const shed = JSON.stringify({ lanes: { codex: { running: 1, target: 3, effective_target: 1, queued: 4 } } });
-    expect(findStarvedLanes(shed, '')).toEqual({ lanes: [], openRows: 0, diskGuardedRows: null });
+    expect(findStarvedLanes(shed, '')).toEqual({ lanes: [], openRows: 0, openFiller: 0, openReal: 0, diskGuardedRows: null });
     const room = JSON.stringify({ lanes: { codex: { running: 0, target: 3, effective_target: 1, queued: 4 } } });
     expect(findStarvedLanes(room, '')).toEqual({
       lanes: [
         { lane: 'codex', running: 0, target: 1, queued: 4, ready: 0, filler: 0, real: 0, blocked: null, scored: null, diskguarded: null },
       ],
       openRows: 0,
+      openFiller: 0,
+      openReal: 0,
       diskGuardedRows: null,
     });
   });
@@ -251,6 +288,8 @@ describe('findStarvedLanes', () => {
         { lane: 'claude-api', running: 1, target: 3, queued: 4, ready: null, filler: null, real: null, blocked: null, scored: null, diskguarded: null },
       ],
       openRows: null,
+      openFiller: null,
+      openReal: null,
       diskGuardedRows: null,
     });
   });
@@ -284,6 +323,8 @@ describe('findStarvedLanes', () => {
         },
       ],
       openRows: 0,
+      openFiller: 0,
+      openReal: 0,
       diskGuardedRows: null,
     });
   });
@@ -292,6 +333,30 @@ describe('findStarvedLanes', () => {
     const { lanes } = findStarvedLanes(STATUS, READY, null, NOW, market);
     expect(lanes).toEqual([
       { lane: 'claude-api', running: 1, target: 3, queued: 4, ready: 3, filler: 2, real: 1, blocked: {}, scored: 0, diskguarded: null },
+    ]);
+  });
+  it('drops dispatchd candidate-gate rejections from every tally like the dispatcher', () => {
+    // A row whose (repo, prompt) pair failed dispatchd's filesystem gate never
+    // reaches the market or _waiting there, so it leaves ready/real/scored
+    // here too — the surviving row alone is scored supply.
+    const status = JSON.stringify({
+      last_tick: new Date(NOW).toISOString(),
+      lanes: { claude: { running: 1, target: 3, queued: 2 } },
+    });
+    const ready = [
+      'RQ-OK\tphantom\tclaude\twork\t/prompt-ok',
+      'RQ-DEAD\tphantom\tclaude\twork\t/prompt-dead',
+    ].join('\n');
+    const market = {
+      slots: '{}', nowMs: NOW,
+      admission: new Map([[readyAdmissionKey('phantom', '/prompt-dead'), 'repo_missing' as const]]),
+    };
+    const { lanes } = findStarvedLanes(status, ready, null, NOW, market);
+    expect(lanes).toEqual([
+      {
+        lane: 'claude', running: 1, target: 3, queued: 2, ready: 1, filler: 0, real: 1,
+        blocked: { deferred_after_selection: 1 }, scored: 1, diskguarded: null,
+      },
     ]);
   });
   it('keeps blocked null when the market inputs cannot be read', () => {
@@ -388,14 +453,19 @@ describe('cmdFleetLaneStarve', () => {
     expect(code).toBe(1);
     const report = JSON.parse(lines[0]!);
     expect(report.open_rows).toBe(1);
+    expect(report.open_filler).toBe(0);
+    expect(report.open_real).toBe(1);
     expect(report.lanes[0]).toMatchObject({ lane: 'claude-api', ready: 0, filler: 0, real: 0 });
   });
-  it('prints the lane-open count in text output', async () => {
+  it('prints the lane-open count split into filler and real in text output', async () => {
     writeFileSync(join(dir, 'queue', 'status.json'), STATUS);
-    writeFileSync(join(dir, 'queue', 'ready.tsv'), 'RQ-OPEN-1\tphantom\tclaude-api\twork\t/prompt\t{"preferred_lane":null}');
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), [
+      'RQ-OPEN-1\tphantom\tclaude-api\twork\t/prompt\t{"preferred_lane":null}',
+      'RQ-OPEN-A123456Q8\tphantom\tclaude-api\twork\t/prompt\t{"preferred_lane":null}',
+    ].join('\n'));
     const { code, lines } = await run([]);
     expect(code).toBe(1);
-    expect(lines).toContain('1 lane-open row(s) can run on any lane.');
+    expect(lines).toContain('2 lane-open row(s) can run on any lane (1 filler + 1 real).');
   });
   it('prints unknown in plain text when ready.tsv is missing', async () => {
     writeFileSync(join(dir, 'queue', 'status.json'), STATUS);
@@ -416,6 +486,8 @@ describe('cmdFleetLaneStarve', () => {
       { lane: 'claude-api', running: 1, target: 3, queued: 4, ready: count, filler: count, real: count, blocked: null, scored: null, diskguarded: null },
     ]);
     expect(report.open_rows).toBe(readyFile === null ? null : 0);
+    expect(report.open_filler).toBe(readyFile === null ? null : 0);
+    expect(report.open_real).toBe(readyFile === null ? null : 0);
     expect(report.disk_guarded_rows).toBeNull();
   });
   it('reports disk-guarded rows from queue/run marks in JSON', async () => {

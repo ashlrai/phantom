@@ -38,6 +38,8 @@ import { existsSync, readdirSync, statfsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { binaryCandidates, COMMUNITY_CLI_CANDIDATES, executableFile } from '../drive/nodes/provider-binary.js';
+import { isLocalModelCap } from '../local-runtime/omlx/models.js';
+import { probeOmlxEndpoint, type OmlxEndpointDeps } from '../drive/nodes/local-model-caps.js';
 import { UNKNOWN } from './runtime-identity.js';
 import { capServesLane, poolJoinCommand, readNodesRegistry, readNodesView, registryDiskFree, type NodeRow, type NodesViewDeps } from './nodes-view.js';
 
@@ -101,7 +103,19 @@ export interface NodesDoctor {
    * the join path is then unproven, never guessed. */
   join: { command: string; pool: boolean } | null;
 }
-export interface NodesDoctorDeps { view: NodesViewDeps; probe: NodeProbe }
+export interface NodesDoctorDeps {
+  view: NodesViewDeps;
+  probe: NodeProbe;
+  /** Test seam for this computer's loopback oMLX endpoint check — the same
+   *  probe `phm node lanes`, the join reply and `phm node status`/`list`
+   *  pay (fetch, timeoutMs, url). Consulted only when this computer's row
+   *  advertises a local-model cap: 'down' (nothing listening) means the
+   *  advertised caps cannot serve jobs until `omlx serve` runs, so the row
+   *  gets a fix line. Peers are never probed — their endpoint is loopback
+   *  on their own machine — and 'up'/'unknown'/an unrun probe mark
+   *  nothing: unknown stays unknown, never a guessed verdict. */
+  omlxEndpoint?: OmlxEndpointDeps;
+}
 
 /** unknowns and gaps are reasons and fixes, not a log: several checks can share
  * one cause (an offline computer explains every lane check at once), so an
@@ -252,6 +266,21 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
   const rows = view.nodes.filter(n => only === undefined || n.name === only);
   const selfProbe = await safeProbe(view.nodes.find(n => n.isSelf) ?? { name: view.self, isSelf: true } as NodeRow);
   const wanted = selfProbe?.repos ?? null;
+  // This computer's advertised local-model caps get the same loopback
+  // endpoint re-check the join reply, `phm node lanes` and `phm node
+  // status`/`list` pay: install and sign-in verdicts can all pass while
+  // `omlx serve` is stopped (or was never started), leaving caps that
+  // claim compute nothing can serve — the dishonest-capacity class every
+  // other doctor gap names. The probe is paid once, only when a self row
+  // in this report actually advertises a local-model cap and is reachable
+  // enough to evaluate; peers are never probed because their endpoint is
+  // loopback on their own machine — the same boundary the binary and
+  // sign-in probes already draw. A probe that cannot run marks nothing.
+  const selfAdvertisesLocal = rows.some(row => row.isSelf && row.reachable !== false
+    && row.lanes !== UNKNOWN && row.lanes.some(isLocalModelCap));
+  const omlxEndpoint = selfAdvertisesLocal
+    ? await (async () => { try { return await probeOmlxEndpoint(deps.omlxEndpoint); } catch { return undefined; } })()
+    : undefined;
   const nodes: DoctorNode[] = [];
   for (const row of rows) {
     const gaps: string[] = [], unknowns: string[] = [], caveats: string[] = [];
@@ -316,8 +345,30 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
       } else if (c.unverifiedSignIn === true) {
         note(caveats, `${row.name}: ${c.lane} is installed and advertised, but Phantom has no sign-in check for it — sign-in is unverified`);
       } else if (!c.advertised) {
-        note(caveats, `${row.name}: ${c.lane} is ready but not advertised — jobs cannot route to it for that lane`);
+        // Ready but unadvertised is proven capacity sitting idle — the same
+        // class the installed-but-unknown community lane above names a fix
+        // for, so this verdict names the step that claims it too. Provider
+        // and community lanes advertise through `--caps` under their own
+        // name; the local-model lane is different — `capServesLane` serves it
+        // only from the oMLX cap family the lane plan derives at join, so
+        // `--caps local-model` would advertise a name that serves nothing.
+        // Its fix is the plan (`phm node lanes`) plus the re-join that picks
+        // the advertised caps up, never a --caps spelling.
+        const fix = c.lane === 'local-model'
+          ? 'the oMLX lane plan backs its advertised caps — check `phm node lanes`, then re-join to serve local-model jobs'
+          : `re-join naming it in --caps to serve ${c.lane} jobs`;
+        note(caveats, `${row.name}: ${c.lane} is ready but not advertised — ${fix}`);
       }
+    }
+    // The oMLX endpoint is machine state the lane checks cannot see: a
+    // 'local-model ok' row still cannot serve its advertised caps while
+    // nothing listens on the loopback endpoint, so the proven-down read
+    // earns its own fix line — `omlx serve` is the whole remedy, the same
+    // one `phm node lanes` and the join reply name. Only this computer is
+    // ever probed (omlxEndpoint above), and only the proven 'down' verdict
+    // marks: 'up' serves, 'unknown' is a check that could not complete.
+    if (row.isSelf && omlxEndpoint === 'down') {
+      note(gaps, `${row.name}: local-model is advertised but no oMLX server answered — the advertised caps cannot serve jobs until \`omlx serve\` runs (docs/OMLX-SMALL-MACS.md).`);
     }
     // gh is a capability, not a lane CLI: its verdict lives on the node record
     // (`auth`), stamped by the join that advertised gh and refreshed by

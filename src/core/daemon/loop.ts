@@ -234,6 +234,7 @@ import {
   TICK_PHASE_SWAPOUT_SYNC_MS,
   TICK_PHASE_RUNS_HISTORY_SAMPLE_MS,
   TICK_PHASE_CI_BOUNDARY_SYNC_MS,
+  TICK_PHASE_LEARN_PROPOSE_MS,
   TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS,
   TICK_PHASE_SCORECARD_SNAPSHOT_MS,
   TICK_PHASE_EVAL_PRS_EXPORT_MS,
@@ -5027,6 +5028,17 @@ export async function tick(
         const { syncCiBoundaries } = await import('../fleet/ci-boundary-sync.js');
         await syncCiBoundaries({ signal });
       }, { deadlineMs: TICK_PHASE_CI_BOUNDARY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Harness proposals: fold the same jobs-ledger tail plus the dispatch
+      // event log into failure clusters and record the surviving
+      // hypotheses as OPEN in the harness registry — the DATA-only write
+      // the reflection cycle's tuning derivation already uses, now fed by
+      // dispatch outcomes too. Content-stable `loop-<digest>` ids dedupe
+      // repeat passes; no experiment is started and nothing is adopted.
+      // launchOffTickJob keeps it single-flight.
+      launchOffTickJob('learn-propose', async signal => {
+        const { syncHarnessProposals } = await import('../learn/propose-sync.js');
+        await syncHarnessProposals({ signal });
+      }, { deadlineMs: TICK_PHASE_LEARN_PROPOSE_MS, parentSignal: opts.signal, log: phaseLog });
       // Fleet scorecard history producer: snapshotScorecardIfDue's only
       // caller was the Verse fleet-history service, which attempts a
       // maintenance pass at most hourly and only while

@@ -302,16 +302,23 @@ cancelled pass leaves the previous complete export in place.
 `phm fleet eval-prs-export` runs the same producer by hand
 (dry-run default, `--apply` writes).
 A `learn-propose` off-tick job on the same `selfImprove` cadence runs the
-`phm learn propose` dry-run fold — the last 7 days of `metrics/jobs.jsonl`
-plus the dispatch event log clustered by engine / tier / failure theme —
+`phm learn propose` dry-run fold — the last 7 days of `metrics/jobs.jsonl`,
+the dispatch event log, the reaper's termination journals, the merge
+pipeline's `metrics/red-master.jsonl` culprit set, the cross-review
+ledger's recorded reject verdicts, the merge-events ledger's recorded
+check failures and the standing revert sets (`improve/reverted.ts`
+`revertedPrKeys`: outcome ledger, cloud tasks, the revert-outcomes scan
+ledger and post-merge observations) clustered by
+engine / tier / failure theme —
 and records the surviving bounded harness patch hypotheses as OPEN in the
 harness registry (`src/core/learn/propose-sync.ts`), the same DATA-only
 write the reflection cycle's tuning derivation uses. Hypothesis ids are
 content-stable (`loop-<digest>` over cluster key and patch), so a cadence
 re-deriving the same evidence is refused 'already recorded' rather than
 accumulating daily duplicates; no experiment is started, nothing is
-adopted, and cluster scoring runs without lane health (raw failure
-counts, `laneHealthKnown: false`). It is best-effort, never throws, and
+adopted, and cluster scoring runs without lane health — each engine's
+score weights by its in-window failure share instead of raw counts
+(`laneHealthKnown: false`). It is best-effort, never throws, and
 writes only the harness store when the state actually changed.
 A `judge-lessons` off-tick job on the same `selfImprove` cadence —
 launched only when `foundry.acePlaybook` is on, the flag that gates the

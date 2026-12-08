@@ -17,7 +17,7 @@ import { CLAIM_MAX_LEASE_MS, parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES
 import { agentChannelNameSchema, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
 import { busReadContains, busReadContainsMatch } from './bus-unified.js';
 import { BUS_FEED_OPEN_STATUSES, busWorkFeedExchangeMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey,
-  BUS_WORK_FEED_CONTAINS_MAX, projectBusWorkFeedView, readBusWorkFeed,
+  BUS_WORK_FEED_CONTAINS_MAX, busWorkJobDivergedResult, projectBusWorkFeedView, readBusWorkFeed,
   type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 
 export interface BusClaimOptions {
@@ -53,9 +53,14 @@ export interface BusClaimsListOptions {
   /**
    * When set, keep only live claims whose row text carries this needle — the
    * same `busReadContains`/`busReadContainsMatch` rule every bus read's
-   * `--contains` applies, matched over the claim fields the list renders:
-   * `key`, `sourceId` and the `repo`/`branch`/`path` target fields, so a
-   * match is always visible in the row it selects.
+   * `--contains` applies, matched over every text field the claim row
+   * renders: `key`, `owner`, `origin`, `sourceId` and the
+   * `repo`/`branch`/`path` target fields — the same all-text-fields rule
+   * `work claims --contains` (id, owner, state) and `work statuses
+   * --contains` apply, so the holder label and claim class are searchable
+   * here exactly as they are there, and a match is always visible in the
+   * row it selects. The lease's numeric stamps stay out, the same
+   * timestamp exclusion every sibling keeps.
    */
   contains?: string;
   /**
@@ -120,6 +125,34 @@ export interface BusClaimsListOptions {
    * announced declares no scope a claim could block.
    */
   job?: string;
+  /**
+   * When true, keep only live claims that block at least one DIVERGED feed
+   * job — a job whose newest retained `work.result` citation reports a
+   * terminal outcome (`complete`/`failed`) newer than the job's last status
+   * move while the job still reads open, the same `busWorkJobDivergedResult`
+   * verdict `work feed --diverged` and the unified inbox's reconciliation
+   * items apply: reported evidence the announcer never turned into a
+   * `work.status`, so the job still reads open while its dispatch already
+   * answered. The filter narrows through the same `coordinationRowBlocks`
+   * overlap `job` applies, decided over every claim key every diverged
+   * job's `work.post` announcement declared — "which live claims may be
+   * holding work that already reported an outcome" is one read instead of
+   * a `work feed --diverged` page followed by a `claim list --job` per
+   * hit. It composes conjunctively with `job`: a claim must block the
+   * named job AND a diverged one, so `--job` on a job that never diverged
+   * lists nothing. The same work-feed read serves `jobs`, `job` and
+   * `diverged`, so `feed` reports its state whenever any was requested;
+   * a feed that cannot complete while claims remain listed answers
+   * `unavailable` with `feed` carrying the feed's own state — the diverged
+   * set is as unknown as the named job's scope — and a claim table already
+   * empty keeps its proven-empty list. A feed that reads ok with no
+   * diverged jobs leaves the list provably empty: no announced job carries
+   * the pending-reconciliation verdict, so no claim can block one. The ok
+   * result's `divergedJobs` reports how many feed jobs the verdict flagged,
+   * so an empty page distinguishes "nothing diverged" from "diverged work
+   * no live claim blocks".
+   */
+  diverged?: boolean;
   /**
    * When set, keep only the first `limit` claims of the filtered list in the
    * store's own order — the same page bound every other bus list read's
@@ -317,7 +350,10 @@ export interface BusClaimsJobMatch {
  * match. With `excludeOwner`, the list drops one holder under the
  * same identity-label rule `owner` applies, inverted — "what do the other
  * seats hold" is one read. With `contains`, the list keeps claims whose
- * rendered fields carry the needle under the shared bus `--contains` rule.
+ * rendered text fields carry the needle under the shared bus `--contains`
+ * rule — `key`, `owner`, `origin`, `sourceId` and the `repo`/`branch`/`path`
+ * targets, every text field the row reports, the same all-text-fields rule
+ * `work claims --contains` and `work statuses --contains` keep.
  * With `since`/`before`, the list keeps claims whose recorded `started`
  * lands inside the `[since, before)` window — the same inclusive/exclusive
  * bounds every bus read's time filters apply, on the same field
@@ -353,16 +389,24 @@ export type BusClaimsListResult =
       /** Matched claims beyond the shown page — present only when `limit` was given. */
       omitted?: number;
       /** Present when `job` was given and the feed read completed: how the named job resolved. */
-      job?: BusClaimsJobMatch }
+      job?: BusClaimsJobMatch;
+      /** How many feed jobs the diverged verdict flagged — present only when `diverged` was given and the feed read completed ok, so an empty page distinguishes "nothing diverged" from "diverged work no live claim blocks". */
+      divergedJobs?: number }
   | { status: 'invalid' | 'unavailable'; asOf: string; feed?: BusClaimsFeedState; feedSkipped?: number };
 
 const OWNER_LABEL = /^[\x21-\x7e]{1,256}$/;
 /** The printable routing-label bound job ids share — the feed `--job` grammar: 1-128 chars. */
 const JOB_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-/** The claim fields `contains` searches: the row's own rendered text, never a field the list hides. */
+/** The claim fields `contains` searches: every text field the row renders —
+ * `key`, `owner`, `origin`, `sourceId` and the `repo`/`branch`/`path`
+ * targets — never a field the list hides, the same all-text-fields rule
+ * `work claims --contains` and `work statuses --contains` keep (the lease's
+ * numeric stamps and the `live` flag carry no searchable text). */
 function busClaimRowContains(row: CoordinationView, needle: string): boolean {
   return busReadContainsMatch(row.key, needle) ||
+    busReadContainsMatch(row.owner, needle) ||
+    busReadContainsMatch(row.origin, needle) ||
     busReadContainsMatch(row.sourceId, needle) ||
     (row.repo !== null && busReadContainsMatch(row.repo, needle)) ||
     (row.branch !== null && busReadContainsMatch(row.branch, needle)) ||
@@ -459,9 +503,10 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
   let feed: BusClaimsFeedState | undefined;
   let feedSkipped: number | undefined;
   let jobMatch: BusClaimsJobMatch | undefined;
+  let divergedJobs: number | undefined;
   let filtered = claims;
   let feedJobs: BusWorkFeedJob[] | undefined;
-  if (options.jobs === true || job !== undefined) {
+  if (options.jobs === true || job !== undefined || options.diverged === true) {
     let result: ReturnType<typeof readBusWorkFeed>;
     try { result = readBusWorkFeed({ root: options.root, now: () => now }); }
     catch { result = { status: 'unavailable', asOf }; }
@@ -486,6 +531,32 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
           announced.claimKeys.some(claimKey => coordinationRowBlocks(row, claimKey)));
       }
     }
+    if (options.diverged === true) {
+      if (result.status !== 'ok') {
+        // The diverged job set is as unknown as the named job's scope — the
+        // list cannot be proven, so it answers unavailable while claims
+        // remain; a claim table already empty keeps its proven-empty list.
+        if (filtered.length > 0) return { status: 'unavailable', asOf, feed,
+          ...(feedSkipped === undefined ? {} : { feedSkipped }) };
+      } else {
+        // Every claim key a diverged job's announcement declared is the
+        // overlap scope — the same coordinationRowBlocks verdict `job`
+        // applies per job, unioned across the flagged set.
+        const divergedKeys = new Set<string>();
+        divergedJobs = 0;
+        for (const entry of result.jobs) {
+          if (busWorkJobDivergedResult(entry) === undefined) continue;
+          divergedJobs += 1;
+          for (const claimKey of entry.claimKeys) divergedKeys.add(claimKey);
+        }
+        if (divergedKeys.size > 0) {
+          const keys = [...divergedKeys];
+          filtered = filtered.filter(row => keys.some(claimKey => coordinationRowBlocks(row, claimKey)));
+        } else {
+          filtered = [];
+        }
+      }
+    }
   }
   let annotated: BusClaimsListClaim[] = filtered;
   if (options.jobs === true && feedJobs !== undefined) {
@@ -508,7 +579,8 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
     ...(ownerMatch === undefined ? {} : { owner: ownerMatch }),
     ...(excludeOwnerMatch === undefined ? {} : { excludeOwner: excludeOwnerMatch }),
     ...(feed === undefined ? {} : { feed }),
-    ...(jobMatch === undefined ? {} : { job: jobMatch }) };
+    ...(jobMatch === undefined ? {} : { job: jobMatch }),
+    ...(divergedJobs === undefined ? {} : { divergedJobs }) };
 }
 
 // ─── Job-level claims ───────────────────────────────────────────────
@@ -769,6 +841,20 @@ export interface BusWorkJobNextFilters {
   /** Keep only jobs whose newest retained `work.result` citation carries this outcome — the feed `--result` filter. */
   result?: WorkResultOutcome;
   /**
+   * Keep only jobs whose newest retained `work.result` citation diverges
+   * from the job's last status move — the same `busWorkJobDivergedResult`
+   * verdict `work feed --diverged` and `claim list --diverged` apply: a
+   * terminal outcome reported newer than the job's `updatedAt` while the
+   * job still reads open, so the dispatch already answered and only the
+   * announcer can post the `work.status` that reconciles it. On
+   * claim-next the flag narrows which open jobs the walk sees — a
+   * diverged job stays an ordinary open candidate (a `failed` report is
+   * retryable work, a `complete` one still waits on the announcer's
+   * reconcile), so the claim itself is unchanged; it exists for the
+   * agent deliberately picking up reported-but-unreconciled work.
+   */
+  diverged?: boolean;
+  /**
    * Keep only jobs whose retained envelope citations include this wire id —
    * the feed `--id` filter. On `claim-next` this is the citation filter,
    * never a claim operation id: each call mints its own op id internally.
@@ -941,7 +1027,8 @@ export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobN
   const view = projectBusWorkFeedView(feed, {
     jobId: options.jobId, repo, provider: options.provider, tier: options.tier,
     since: options.since, before: options.before, contains: options.contains,
-    channel: options.channel, topic: options.topic, result: options.result, id: options.id,
+    channel: options.channel, topic: options.topic, result: options.result,
+    diverged: options.diverged || undefined, id: options.id,
     toMatch: options.to === undefined ? undefined : busWorkFeedPendingToMatcher(options.to, { root: options.root }),
     // `with` swaps the addressed-to predicate for the pairwise exchange the
     // feed `--with` filter builds — the same withMatch the feed CLIs and

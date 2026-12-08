@@ -20,7 +20,7 @@ also define `intent_link` and `intent_ship` inputs.
 | --- | --- | --- | --- |
 | `phantom_agent_bus_read` | none | `after`, `limit` | Read local durable bus messages after a cursor; resume with nextCursor. Expired messages are skipped. |
 | `phantom_agent_bus_status` | none | none | Read local bus capacity, live/expired counts, adapters and coordination summary. Unavailable counts stay unknown. |
-| `phantom_agent_bus_post` | `id`, `from`, `to`, `priority`, `ttl`, `body` | none | Append an untrusted envelope to the local durable bus. Labels do not authenticate the sender. |
+| `phantom_agent_bus_post` | `id`, `from`, `to`, `priority`, `ttl`, `body` | none | Append an untrusted envelope to the local durable bus. Labels do not authenticate the sender. A body whose own `kind` is a v2 work operation (`work.post`, `work.status`, `work.result`, `work.claim`, `work.release`) is refused — post those through the guarded work and claim verbs. |
 | `intent_add` | `title`, `source` | `owner`, `rq`, `status`, `verbatim`, `partial`, `staleAfterMs` | Record a local directive and provenance. |
 | `intent_update` | `id` | `title`, `source`, `owner`, `rq`, `status`, `evidence`, `partial` | Revise local tracking and record caller-reported verification evidence. |
 | `intent_list` | none | `status` | Read local directives and provenance, optionally filtered by status. |
