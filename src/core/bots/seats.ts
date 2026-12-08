@@ -258,6 +258,19 @@ export function listSeats(o: SeatOptions = {}) {
   return seatsView(o, true);
 }
 /**
+ * The `--seat` read filter `phm bots seats` applies to the roster view:
+ * keep only rows whose seat id or bus participant label exactly equals the
+ * ref — the same exact-match rule `readSeatHandoffsPlan`'s `seat` filter
+ * applies, so a roster narrowed to one seat names the same row the
+ * handoff plan would. The filter narrows, never fabricates: a ref
+ * matching nothing returns the view with an empty `seats` list, and
+ * `handoffsSkipped` still reports the journal coverage the unfiltered
+ * read proved.
+ */
+export function filterBotSeatsRoster(view: BotSeatsRoster, seat: string): BotSeatsRoster {
+  return { ...view, seats: view.seats.filter(row => row.id === seat || row.participantId === seat) };
+}
+/**
  * The same seat views `listSeats` computes — quota evidence, projected
  * lifecycle state, `acceptsNewWork`, live claims, in-flight jobs and recent
  * handoffs — minus the persist-on-read lifecycle write `phm bots seats`

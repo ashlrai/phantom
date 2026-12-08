@@ -1,4 +1,4 @@
-import { applySeatHandoff, applySeatHandoffs, listSeats, planSeatHandoff, readSeatHandoffsPlan, sendSeatMessage, type SeatState } from '../core/bots/seats.js';
+import { applySeatHandoff, applySeatHandoffs, filterBotSeatsRoster, listSeats, planSeatHandoff, readSeatHandoffsPlan, sendSeatMessage, type SeatState } from '../core/bots/seats.js';
 import { explainPhantomBot, listPhantomBots, planPhantomBot, readPhantomBot } from '../core/agents/phantom-bot.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameBotSeats, framePhantomBot, framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan } from '../core/agents/bus-cli-adapters.js';
@@ -78,8 +78,9 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
     let exitCode = 0;
     if (verb === 'seats') {
       const view = await listSeats({ home });
-      result = view;
-      framed = cli === undefined ? undefined : frameBotSeats(cli, view);
+      const seats = opts['--seat'] === undefined ? view : filterBotSeatsRoster(view, opts['--seat']);
+      result = seats;
+      framed = cli === undefined ? undefined : frameBotSeats(cli, seats);
     } else if (verb === 'handoffs') {
       const filtered = opts['--seat'] !== undefined || opts['--state'] !== undefined ||
         opts['--pending'] !== undefined || opts['--eligible'] !== undefined || opts['--ineligible'] !== undefined || opts['--job'] !== undefined || opts['--contains'] !== undefined;

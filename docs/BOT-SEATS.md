@@ -98,6 +98,14 @@ phm bots handoff --seat devin-review --json
 phm bots handoff --seat devin-review --apply --json
 ```
 
+`phm bots seats --seat <id>` narrows the roster read to one seat — the
+config seat id or the bus participant label, exact match, the same rule
+`phm bots handoffs --seat` applies — so one seat's quota evidence,
+projected state and open claims/jobs read in a single call. The filter
+narrows, never fabricates: a ref matching nothing returns the view with
+an empty `seats` list and the same `handoffsSkipped` the unfiltered read
+reports.
+
 `phm bots handoffs` is the fleet-wide dry-run: one read reports every roster
 seat's projected state, whether `planSeatHandoff`/`applySeatHandoff` would
 accept it (`eligible`), and the pending handoff records it would journal —
