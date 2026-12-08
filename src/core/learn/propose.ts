@@ -5,8 +5,9 @@
  * empty finishes, dispatchd's finish receipts, launch_failed give_up
  * verdicts and the publish station's recorded verdicts — the runs-root
  * dispatch event log's reap-timeout kill verdicts, the stray-stop
- * reaper's termination journals, and the merge pipeline's red-master
- * journal of recorded culprit merges) plus
+ * reaper's termination journals, the merge pipeline's red-master
+ * journal of recorded culprit merges, and the cross-review ledger's
+ * recorded reject verdicts) plus
  * `phm lanes health`, clusters the failures by
  * engine / tier / reason theme, and turns the worst clusters into at most
  * MAX_HYPOTHESES bounded HarnessConfigV1 patch hypotheses (prompt overlay,
@@ -27,12 +28,14 @@ import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseDispatchEventLine } from '../fabric/dispatch-events.js';
+import { ashlrHome } from '../cloud/store.js';
 import type { FleetEngine } from '../fleet/fleet-types.js';
 import type { LaneHealthV1 } from '../fleet/lane-health.js';
 import { isNodePoolLedgerRow } from '../fleet/jobs-ledger-dialect.js';
 import { STRAY_ID_PATTERN } from '../fleet/stray-slots.js';
 import { redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from '../improve/merge-bisect-backlog.js';
 import { firstLedgerString, isPlainRecord, LEDGER_EVENT_KEYS, LEDGER_JOB_KEYS, LEDGER_LANE_KEYS, LEDGER_URL_KEYS, parseLedgerTs } from '../metrics/loop.js';
+import { foldCrossReviews, ROUTER_CROSS_REVIEW_LEDGER_RELATIVE } from '../router/outcomes.js';
 import { LOCAL_EVAL_EXERCISABLE, startExperiment, unexercisableReason } from './experiments.js';
 import {
   activeHarnessConfig,
@@ -52,7 +55,7 @@ export const MIN_CLUSTER_FAILURES = 3;
 const LEDGER_TAIL_BYTES = 8 * 1024 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export type FailureTheme = 'timeout' | 'empty' | 'capacity' | 'checks' | 'format' | 'other';
+export type FailureTheme = 'timeout' | 'empty' | 'capacity' | 'checks' | 'format' | 'review' | 'other';
 
 export interface ClusterSummary {
   key: string;
@@ -105,6 +108,14 @@ interface JobFact {
   merged: boolean;
   failed: boolean;
   theme: FailureTheme;
+  /**
+   * The standing terminal verdict was an unmerged close/reject — the only
+   * failure shape the recorded cross-review reject join may re-theme.
+   * Timeout, empty, capacity and every other recorded failure keeps its own
+   * theme: a review verdict beside them is evidence about the PR, never the
+   * cause of the recorded failure.
+   */
+  unmergedClose: boolean;
 }
 
 const FAILED_STATES = new Set([
@@ -609,20 +620,44 @@ export function terminationOutcomeRows(
  * addresses. Jobs an inline revert already flipped keep that evidence's
  * theme, and a contested or foreign claim never resolves. Absent, empty
  * or unmatched keys change nothing.
+ *
+ * `reviewRejects` is the standing per-PR map (`owner/repo#n` -> the
+ * recorded reject verdict's timestamp in ms) `foldCrossReviews` resolves
+ * over <ashlr>/fleet/cross-review.jsonl — the same ledger and claim rule
+ * the outcome fold's `cross_review` join reads. A PR closed unmerged
+ * after its newest recorded review verdict was `reject` is the fleet's
+ * review-bounce failure: without the join it reads `other` beside every
+ * unexplained close, and the cluster's prompt overlay cannot tell a
+ * reviewer rejection from an operator close. When the caller supplies a
+ * non-empty map, a failed job whose standing terminal verdict was an
+ * unmerged close/reject (`unmergedClose`), whose own theme is still
+ * 'other' — a recorded timeout, empty, capacity, checks or format cause
+ * always wins — whose verdict row names exactly one PR key claimed by
+ * that job alone, and whose claimed PR's newest verdict is a reject
+ * stamped at or before the job's terminal stamp reads theme 'review'.
+ * The verdict's `at` orders causality the same way the revert stamp does:
+ * a reject recorded after the close cannot have caused it, an undated
+ * verdict orders nothing and never joins, and `approve`, `failed` and
+ * `skipped` outcomes are non-rejections. Merged jobs are untouched — a
+ * PR that landed after review iteration is not a failure — and a
+ * contested or foreign claim never resolves. Absent, empty or unmatched
+ * keys change nothing.
  */
 export function foldOutcomes(
   texts: readonly (string | null)[], now: number, windowMs: number,
   breakagePrKeys?: ReadonlySet<string> | null,
+  reviewRejects?: ReadonlyMap<string, number> | null,
 ): Map<string, JobFact> {
   const jobs = new Map<string, JobFact>();
   const reverts = new Map<string, { at: number; theme: FailureTheme }>();
   const publishes = new Map<string, { at: number; cls: string; lane: string | null; tier: string | null }>();
-  // The standing-breakage join runs only when the caller supplies a
-  // non-empty set — absent evidence changes nothing, matching the
-  // sibling folds.
+  // The standing-ledger joins run only when the caller supplies non-empty
+  // evidence — absent evidence changes nothing, matching the sibling folds.
   const breakKeys = breakagePrKeys != null && breakagePrKeys.size > 0 ? breakagePrKeys : null;
-  const claims = breakKeys === null ? null : new Map<string, Set<string>>();
-  const verdictPrKeys = breakKeys === null ? null : new Map<string, string | null>();
+  const rejectKeys = reviewRejects != null && reviewRejects.size > 0 ? reviewRejects : null;
+  const needsClaims = breakKeys !== null || rejectKeys !== null;
+  const claims = needsClaims ? new Map<string, Set<string>>() : null;
+  const verdictPrKeys = needsClaims ? new Map<string, string | null>() : null;
   for (const text of texts) {
     for (const line of (text ?? '').split(/\r?\n/)) {
       if (!line.trim()) continue;
@@ -690,6 +725,10 @@ export function foldOutcomes(
       // otherwise theme 'other' beside the REAP verdict's 'timeout'.
       const finishTimeout = event === 'finish' && FINISH_EXIT_KEYS.some((key) => raw[key] === 124);
       const reason = firstLedgerString(raw, REASON_KEYS) ?? (raw['empty'] === true ? 'empty' : finishTimeout ? 'timeout' : state.toLowerCase());
+      // The standing verdict's own close/reject vocabulary marks the only
+      // failure shape the recorded review-reject join may re-theme — a
+      // timeout, empty or publish refusal keeps its recorded theme.
+      const unmergedClose = failed && (state === 'CLOSED' || state === 'REJECTED' || event.toUpperCase() === 'CLOSED' || event.toUpperCase() === 'REJECTED');
       jobs.set(id, {
         engine: laneEngine(firstLedgerString(raw, LEDGER_LANE_KEYS)) ?? prev?.engine ?? null,
         tier: (firstLedgerString(raw, TIER_KEYS) ?? prev?.tier ?? 'unknown').toLowerCase().slice(0, 24),
@@ -697,6 +736,7 @@ export function foldOutcomes(
         merged,
         failed,
         theme: gaveUp ? launchGaveUpTheme(reason) : failureTheme(reason),
+        unmergedClose,
       });
       // The standing verdict row's own single PR key is what the
       // standing-breakage join binds to — a verdict naming several or no
@@ -745,6 +785,33 @@ export function foldOutcomes(
       }
     }
   }
+  // The cross-review ledger is the fleet's own record of independent
+  // review verdicts — a PR the reviewer rejected and the pipeline then
+  // closed unmerged is a review-bounce failure the terminal row alone
+  // cannot name: its state reads CLOSED and its reason is usually the
+  // bare word, so the fold would theme it 'other' beside every
+  // unexplained close. A failed job whose standing verdict was an
+  // unmerged close/reject, whose theme is still 'other' (a recorded
+  // cause always wins), whose verdict row's pull URL is claimed by
+  // exactly that job, and whose claimed PR's newest recorded verdict is
+  // a reject stamped at or before the job's terminal stamp reads theme
+  // 'review' — the failure mode the review overlay addresses. Merged
+  // jobs are untouched (a PR that landed after review iteration is not
+  // a failure), non-close failures keep their recorded theme, and a
+  // contested or foreign claim, an approve/failed/skipped verdict or a
+  // reject recorded after the close never resolves.
+  if (rejectKeys !== null) {
+    for (const [id, job] of jobs) {
+      if (!job.failed || !job.unmergedClose || job.theme !== 'other') continue;
+      const prKey = verdictPrKeys?.get(id) ?? null;
+      if (prKey === null) continue;
+      const claimants = claims?.get(prKey);
+      if (claimants?.size !== 1 || !claimants.has(id)) continue;
+      const rejectedAt = rejectKeys.get(prKey);
+      if (rejectedAt === undefined || rejectedAt > job.at) continue;
+      job.theme = 'review';
+    }
+  }
   // A publish-gate refusal is the job's terminal record when no merge or
   // earlier failure already stands: the newest recognized publish class
   // decides, so a republish's `pr`/`archived`/`empty`/`unknown` verdict
@@ -763,6 +830,7 @@ export function foldOutcomes(
       merged: false,
       failed: true,
       theme: failureTheme(pub.cls),
+      unmergedClose: false,
     });
   }
   return jobs;
@@ -816,6 +884,7 @@ const OVERLAYS: Readonly<Record<FailureTheme, string>> = {
   capacity: 'Prefer short, direct tool calls and avoid repeated full-file reads; capacity is scarce.',
   checks: 'Before finishing, run the repository\'s own tests and lint on the files you changed, and fix what they report; never skip or weaken a check.',
   format: 'Return exactly the requested output format, and re-read it once for well-formedness before finishing.',
+  review: 'When a reviewer asks for changes on your pull request, read every point and address it in the change itself before re-proposing; never resubmit the same diff unchanged.',
   other: 'Before finishing, re-read the task and confirm each stated requirement is met by the diff.',
 };
 
@@ -912,6 +981,12 @@ export interface ProposeOptions {
    * culprit merges join the fold as failed evidence.
    */
   redMasterText?: string | null;
+  /**
+   * <ashlr>/fleet/cross-review.jsonl text override (tests); absent = read
+   * the ledger under ashlrHome(). The recorded reject verdicts join the
+   * fold as review-theme evidence on unmerged-close failures.
+   */
+  crossReviewText?: string | null;
   /** Base config override (tests); absent = the active harness. */
   base?: HarnessConfigV1;
 }
@@ -937,6 +1012,27 @@ async function readTail(path: string): Promise<string | null> {
 }
 
 /**
+ * The standing reject verdicts one cross-review ledger text resolves:
+ * `owner/repo#n` -> the newest recorded `reject` outcome's timestamp in
+ * ms, through the same `foldCrossReviews` collapse the outcome fold's
+ * `cross_review` join reads — latest verdict per PR, `kind:'review'`
+ * rows under the producer's schema version only, conflicting same-time
+ * verdicts withheld. Only `reject` outcomes join (approve is a pass,
+ * failed/skipped are non-verdicts), and only a parseable `at` orders the
+ * verdict against the job's terminal stamp — an undated verdict is
+ * evidence without a time and never joins.
+ */
+function reviewRejectMap(text: string): Map<string, number> {
+  const rejects = new Map<string, number>();
+  for (const [key, review] of foldCrossReviews(text)) {
+    if (review.outcome !== 'reject' || review.at === null) continue;
+    const at = parseLedgerTs(review.at);
+    if (at !== null) rejects.set(key, at);
+  }
+  return rejects;
+}
+
+/**
  * Build the proposal report. Dry run (default) reads the ledgers and the
  * active harness and writes nothing; `apply` additionally queues each
  * accepted hypothesis through startExperiment().
@@ -944,7 +1040,7 @@ async function readTail(path: string): Promise<string | null> {
 export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<ProposeReport> {
   const now = opts.now ?? new Date();
   const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
-  const [jobsText, eventsText, stopsText, ghostsText, redMasterText] = await Promise.all([
+  const [jobsText, eventsText, stopsText, ghostsText, redMasterText, crossReviewText] = await Promise.all([
     opts.jobsText !== undefined ? opts.jobsText : readTail(join(runsDir, 'metrics', 'jobs.jsonl')),
     // The job-verdict stream is the runs-ROOT log dispatchd/restock ev() appends to —
     // never queue/dispatch-events.log, the planner's separate stream.
@@ -956,6 +1052,9 @@ export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<
     // The merge pipeline's red-master journal — the standing culprit set
     // a fix-forward breakage leaves no ledger row for.
     opts.redMasterText !== undefined ? opts.redMasterText : readTail(join(runsDir, RED_MASTER_JOURNAL_RELATIVE)),
+    // The cross-review ledger under the ASHLR home — the recorded reject
+    // verdicts a closed-unmerged PR's 'other' theme cannot name itself.
+    opts.crossReviewText !== undefined ? opts.crossReviewText : readTail(join(ashlrHome(), ROUTER_CROSS_REVIEW_LEDGER_RELATIVE)),
   ]);
   const windowMs = PROPOSE_WINDOW_DAYS * DAY_MS;
   const jobs = foldOutcomes(
@@ -963,6 +1062,7 @@ export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<
     now.getTime(),
     windowMs,
     redMasterText === null ? null : redMasterBreakageKeys(redMasterText),
+    crossReviewText === null ? null : reviewRejectMap(crossReviewText),
   );
   const health = opts.laneHealth ?? null;
   const clusters = clusterFailures(jobs, health);

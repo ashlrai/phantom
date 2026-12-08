@@ -374,8 +374,21 @@ authority surface (`src/core/learn/propose.ts`).
    `checks` — the incident is default-branch check breakage. The set
    carries no timestamp, so the merge's own stamp stays, and a contested
    or foreign claim never resolves.
+   The cross-review ledger (`<ashlr>/fleet/cross-review.jsonl`, the same
+   audit journal the outcome fold's `cross_review` join reads through
+   `foldCrossReviews`) contributes the review verdicts a bare CLOSED row
+   cannot name: a failed job whose standing terminal verdict was an
+   unmerged close/reject, whose theme is still `other` — a recorded
+   timeout, empty, capacity, checks or format cause always wins — whose
+   verdict row names exactly one `owner/repo#n` pull URL claimed by that
+   job alone, and whose claimed PR's newest recorded verdict is a `reject`
+   stamped at or before the job's terminal stamp reads theme `review`.
+   `approve`, `failed` and `skipped` outcomes are non-rejections, an
+   undated verdict orders nothing and never joins, a reject recorded
+   after the close cannot have caused it, merged jobs are untouched, and
+   a contested or foreign claim never resolves.
 2. **Cluster.** Failed jobs group by engine, tier and reason theme (`timeout`,
-   `empty`, `capacity`, `checks`, `format`, `other`). A cluster needs at least
+   `empty`, `capacity`, `checks`, `format`, `review`, `other`). A cluster needs at least
    3 failures; its score is failures weighted by the lane's error rate (an
    unknown rate counts as 0, and the report says so).
 3. **Hypothesize.** Each cluster maps to one bounded patch: a producer prompt
