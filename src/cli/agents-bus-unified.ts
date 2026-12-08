@@ -2373,11 +2373,11 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       }
       const frame = one('--frame');
       if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
-      const result = listBusWorkClaims({ root: options.root, state, id: one('--id'), owner: one('--owner'),
+      const result = listBusWorkClaims({ root: options.root, state, id: one('--id'), job: one('--job'), owner: one('--owner'),
         excludeOwner: one('--exclude-owner'), since: sinceArg(), before: beforeArg(),
         contains: one('--contains'), ...(limit === undefined ? {} : { limit }) });
       if (result.status === 'invalid') {
-        out(json ? JSON.stringify(result) : `invalid: --id must be a printable routing label of 1-128 characters; --owner and --exclude-owner must be printable labels; --state must be a claim state; --contains must be non-empty text of at most 512 characters; --since and --before must resolve to non-negative epoch-ms cutoffs; --limit must be an integer from 1 to ${BUS_WORK_CLAIMS_LIMIT_MAX}`);
+        out(json ? JSON.stringify(result) : `invalid: --id and --job must be printable routing labels of 1-128 characters; --owner and --exclude-owner must be printable labels; --state must be a claim state; --contains must be non-empty text of at most 512 characters; --since and --before must resolve to non-negative epoch-ms cutoffs; --limit must be an integer from 1 to ${BUS_WORK_CLAIMS_LIMIT_MAX}`);
         return 2;
       }
       if (result.status !== 'ok') {
