@@ -85,6 +85,7 @@ describe('ashlr_agent_bus_work_feed registration', () => {
         diverged: { type: 'boolean' },
         status: { enum: expect.arrayContaining(['queued', 'running', 'done']) },
         provider: { enum: expect.arrayContaining(['devin', 'claude']) },
+        priority: { enum: ['P0', 'P1', 'P2', 'P3'] },
         tier: { enum: expect.arrayContaining(['fast', 'frontier']) },
         result: { enum: ['reserved', 'admitted', 'complete', 'failed'] },
       },
@@ -108,6 +109,7 @@ describe('ashlr_agent_bus_work_feed argument gates', () => {
       { limit: 0 }, { limit: 201 }, { limit: 1.5 }, { limit: '5' }, { limit: null },
       { claims: 'yes' }, { open: 1 }, { claimable: null }, { diverged: 'yes' }, { diverged: 1 }, { diverged: null },
       { status: 'bogus' }, { status: 5 }, { provider: 'bogus' }, { tier: 'bogus' },
+      { priority: 'P4' }, { priority: 'p0' }, { priority: '' }, { priority: 0 }, { priority: null },
       { result: 'bogus' }, { result: 'COMPLETE' },
       { job: 'has space' }, { job: '' }, { repo: 'no-slash' }, { repo: 'a/b/c' },
       { to: 'has space' }, { owner: 5 }, { excludeOwner: 'has space' },
@@ -182,6 +184,26 @@ describe('ashlr_agent_bus_work_feed read', () => {
 
     const byRepo = payload(await callNativeTool(NAME, { repo: 'AshlrAI/Phantom' }));
     expect(byRepo['matched']).toBe(2);
+  });
+
+  it('narrows through the announcement priority band like every other bus read', async () => {
+    const urgent: BusEnvelope = {
+      id: 'post-RQ-urgent', from: 'agent:planner', to: 'leaders', priority: 'P0', ttl: 120_000,
+      body: { kind: 'work.post', jobId: 'RQ-urgent', title: 'Page the owner', repo: 'ashlrai/phantom',
+        claimKeys: ['repo:ashlrai/phantom'], provider: 'devin' },
+    };
+    expect(appendBusInbox(urgent, { root: fleetRoot }).status).toBe('posted');
+    postJob('RQ-quiet');
+
+    const feed = payload(await callNativeTool(NAME, { priority: 'P0' }));
+    expect(feed['status']).toBe('ok');
+    expect(feed['matched']).toBe(1);
+    expect((feed['jobs'] as { id: string; priority?: string }[]))
+      .toEqual([expect.objectContaining({ id: 'RQ-urgent', priority: 'P0' })]);
+    // P2 keeps only the default-band post; a band nothing announced is honest empty.
+    expect((payload(await callNativeTool(NAME, { priority: 'P2' }))['jobs'] as { id: string }[])
+      .map(job => job.id)).toEqual(['RQ-quiet']);
+    expect(payload(await callNativeTool(NAME, { priority: 'P3' }))['matched']).toBe(0);
   });
 
   it('joins live coordination holds only when a hold flag asks for it', async () => {

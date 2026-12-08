@@ -298,10 +298,15 @@ export interface BusWorkMineOptions {
    * only message claims whose resolved leased envelope reports that band —
    * a claim with no resolved message (a scope-key claim, an unresolvable or
    * unreadable-message lease) names no provable band and never lists, the
-   * same "unknown stays out" rule the job filter applies. `jobs`,
-   * `announced`, the three thread sections, `board`, `channels`,
-   * `sendGate`, `sessions`, `seats`, `forum`, `peerDispatch`, `trail` and
-   * `coordination`
+   * same "unknown stays out" rule the job filter applies. `jobs` and
+   * `announced` keep feed jobs whose work.post announcement envelope
+   * carried that band — decided on the job's own `priority` field, the
+   * same `envelope.priority` equality the feed `--priority` filter
+   * applies, so a job record synthesized without the retained announcement
+   * names no provable band and never lists. The three thread sections,
+   * `board`, `channels`,
+   * `sendGate`, `sessions`, `seats`, `forum`, `peerDispatch`, `trail`,
+   * `statuses` and `coordination`
    * carry no per-item band in their projections and stay unfiltered, like
    * `channels` does under every filter, while `workBoard` keeps requests
    * whose envelope reports that band — the same `envelope.priority`
@@ -1985,7 +1990,8 @@ function busWorkFeedJobCitesResultOutcome(job: BusWorkFeedJob, outcome: WorkResu
 function jobsSection(feed: BusWorkFeedReadResult, agent: string, root: string | undefined,
   jobId?: string, contains?: string, sinceMs?: number, beforeMs?: number, channelPrefix?: string,
   from?: string, excludeFrom?: string, envelopeId?: string, bodyKind?: string,
-  resultOutcome?: WorkResultOutcome, topic?: string, withPeer?: string): BusWorkMineJobs {
+  resultOutcome?: WorkResultOutcome, topic?: string, withPeer?: string,
+  priority?: BusPriority): BusWorkMineJobs {
   if (feed.status === 'refused') return { status: 'refused', reason: feed.reason, receipts: feed.receipts,
     skipped: feed.skipped,
     ...(feed.receipt === undefined ? {} : { receipt: feed.receipt }) };
@@ -2022,7 +2028,8 @@ function jobsSection(feed: BusWorkFeedReadResult, agent: string, root: string | 
       (peerLabel === undefined || exchange(job.owner, job.to)) &&
       (envelopeId === undefined || busWorkFeedJobCitesEnvelope(job, envelopeId)) &&
       (bodyKind === undefined || busWorkFeedJobCitesBodyKind(job, bodyKind)) &&
-      (resultOutcome === undefined || busWorkFeedJobCitesResultOutcome(job, resultOutcome)))
+      (resultOutcome === undefined || busWorkFeedJobCitesResultOutcome(job, resultOutcome)) &&
+      (priority === undefined || job.priority === priority))
     .sort((a, b) => b.updatedAt - a.updatedAt);
   // `addressed` is the pending-work rule the feed `--to` filter and the
   // next/handoffs sections share: identity labels plus member `group:`
@@ -2064,7 +2071,8 @@ const ANNOUNCED_DONE: ReadonlySet<BusWorkFeedJob['status']> = new Set(['done', '
 function announcedSection(feed: BusWorkFeedReadResult, agent: string, root: string | undefined,
   jobId?: string, contains?: string, sinceMs?: number, beforeMs?: number, channelPrefix?: string,
   from?: string, excludeFrom?: string, envelopeId?: string, bodyKind?: string,
-  resultOutcome?: WorkResultOutcome, topic?: string, withPeer?: string): BusWorkMineAnnounced {
+  resultOutcome?: WorkResultOutcome, topic?: string, withPeer?: string,
+  priority?: BusPriority): BusWorkMineAnnounced {
   if (feed.status === 'refused') return { status: 'refused', reason: feed.reason, receipts: feed.receipts,
     skipped: feed.skipped,
     ...(feed.receipt === undefined ? {} : { receipt: feed.receipt }) };
@@ -2098,7 +2106,8 @@ function announcedSection(feed: BusWorkFeedReadResult, agent: string, root: stri
       (peerLabel === undefined || peerLabel(job.to)) &&
       (envelopeId === undefined || busWorkFeedJobCitesEnvelope(job, envelopeId)) &&
       (bodyKind === undefined || busWorkFeedJobCitesBodyKind(job, bodyKind)) &&
-      (resultOutcome === undefined || busWorkFeedJobCitesResultOutcome(job, resultOutcome)))
+      (resultOutcome === undefined || busWorkFeedJobCitesResultOutcome(job, resultOutcome)) &&
+      (priority === undefined || job.priority === priority))
     .sort((a, b) => b.updatedAt - a.updatedAt);
   return { status: 'ok', matched: live.length,
     items: live.slice(0, WORK_MINE_ANNOUNCED_MAX)
@@ -3511,9 +3520,11 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
 
   const feed = readBusWorkFeed({ root: options.root, now: () => nowMs, claims: true });
   const jobs = jobsSection(feed, agent, options.root, options.job, contains, sinceMs, beforeMs, channelPrefix,
-    options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic, options.with);
+    options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic, options.with,
+    options.priority);
   const announced = announcedSection(feed, agent, options.root, options.job, contains, sinceMs, beforeMs, channelPrefix,
-    options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic, options.with);
+    options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic, options.with,
+    options.priority);
   // The durable status registry covers the announced side the feed can no
   // longer project — the same coordination read `agents bus status` counts
   // and `agents bus work statuses` lists, at the digest's frozen instant.
@@ -4485,7 +4496,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       const claimable = job.claimable === null ? 'unknown' : job.claimable ? 'yes' : 'no';
       lines.push(`  ${job.id} ${job.status}${title === '' ? '' : ` "${title}"`}` +
         `${detail === '' ? '' : ` detail="${detail}"`} ` +
-        `claimable=${claimable} addressed=${job.addressed} announced=${job.announced} owner=${job.owner} repo=${job.repo}${busWorkJobDispatch(job.dispatch)} ` +
+        `claimable=${claimable} addressed=${job.addressed} announced=${job.announced} owner=${job.owner} repo=${job.repo}` +
+        `${job.priority === undefined ? '' : ` priority=${job.priority}`}${busWorkJobDispatch(job.dispatch)} ` +
         `free=${keys(job.freeKeys)} held=${keys(job.heldKeys)} holders=${mineHolders(job.holders)} post=${job.postId}` +
         `${job.statusId === null ? '' : ` status=${job.statusId}`}${busWorkJobResultSuffix(job)}`);
     }
@@ -4508,7 +4520,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       const keyList = (list: string[] | null): string => list === null ? '-' : mineField(list.join(','), 400);
       lines.push(`  ${job.id} ${job.status}${title === '' ? '' : ` "${title}"`}` +
         `${detail === '' ? '' : ` detail="${detail}"`} ` +
-        `owner=${job.owner} to=${job.to} provider=${job.provider} repo=${job.repo}${busWorkJobDispatch(job.dispatch)} keys=${keys} ` +
+        `owner=${job.owner} to=${job.to} provider=${job.provider} repo=${job.repo}` +
+        `${job.priority === undefined ? '' : ` priority=${job.priority}`}${busWorkJobDispatch(job.dispatch)} keys=${keys} ` +
         `held=${held} free=${keyList(job.freeKeys)} heldkeys=${keyList(job.heldKeys)} holders=${mineHolders(job.holders)} ` +
         `updated=${new Date(job.updatedAt).toISOString()} post=${job.postId}` +
         `${job.statusId === null ? '' : ` status=${job.statusId}`}${busWorkJobResultSuffix(job)}`);

@@ -15,6 +15,7 @@ import { CLAIM_MAX_LEASE_MS, parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES
   workClaimBodySchema, workReleaseBodySchema,
   type Participant, type WorkDispatch, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
 import { agentChannelNameSchema, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
+import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { busReadContains, busReadContainsMatch } from './bus-unified.js';
 import { BUS_FEED_OPEN_STATUSES, busWorkFeedExchangeMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey,
   BUS_WORK_FEED_CONTAINS_MAX, busWorkJobDivergedResult, projectBusWorkFeedView, readBusWorkFeed,
@@ -790,6 +791,15 @@ export interface BusWorkJobNextFilters {
   repo?: string;
   /** Keep only jobs announced for this provider — the feed `--provider` filter. */
   provider?: Participant['provider'];
+  /**
+   * Keep only jobs whose work.post announcement envelope carried this exact
+   * P0..P3 band — the feed `--priority` filter, so "claim the next urgent
+   * job" is one step instead of a filtered read followed by a manual skip.
+   * The band is the announcement's own envelope priority — the same field
+   * every other bus read's `--priority` matches — never a re-derived or
+   * guessed urgency.
+   */
+  priority?: BusPriority;
   /** Keep only jobs whose announcement declared this dispatch tier — the feed `--tier` filter. */
   tier?: WorkDispatch['tier'];
   /**
@@ -993,6 +1003,7 @@ export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobN
   const repo = options.repo === undefined ? undefined : busWorkFeedRepoKey(options.repo);
   if (options.repo !== undefined && repo === undefined) return invalid('invalid-repo');
   if (options.provider !== undefined && !providerSchema.safeParse(options.provider).success) return invalid('invalid-provider');
+  if (options.priority !== undefined && !(BUS_PRIORITIES as readonly string[]).includes(options.priority)) return invalid('invalid-priority');
   if (options.tier !== undefined && !(WORK_TIERS as readonly string[]).includes(options.tier)) return invalid('invalid-tier');
   if (options.result !== undefined && !(WORK_RESULT_OUTCOMES as readonly string[]).includes(options.result)) return invalid('invalid-result');
   for (const [flag, value] of [['job', options.jobId], ['to', options.to], ['announcer', options.announcer],
@@ -1025,7 +1036,7 @@ export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobN
   // view — a skipped work.post could have announced work never seen.
   const skipped = feed.skipped;
   const view = projectBusWorkFeedView(feed, {
-    jobId: options.jobId, repo, provider: options.provider, tier: options.tier,
+    jobId: options.jobId, repo, provider: options.provider, priority: options.priority, tier: options.tier,
     since: options.since, before: options.before, contains: options.contains,
     channel: options.channel, topic: options.topic, result: options.result,
     diverged: options.diverged || undefined, id: options.id,

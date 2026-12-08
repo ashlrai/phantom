@@ -202,6 +202,12 @@ describe('body kinds and work feed', () => {
       dispatch: { tier: 'bogus', scope: 's', acceptance: 'a' } }).success).toBe(false);
     expect(workJobSchema.safeParse({ ...job,
       dispatch: { tier: 'work', scope: 's', acceptance: 'a', extra: 1 } }).success).toBe(false);
+    // The announcement's P0..P3 band rides the job when present; anything
+    // outside the enum is rejected like every other closed vocabulary.
+    expect(workJobSchema.safeParse({ ...job, priority: 'P0' }).success).toBe(true);
+    expect(workJobSchema.safeParse({ ...job, priority: 'P3' }).success).toBe(true);
+    expect(workJobSchema.safeParse({ ...job, priority: 'P4' }).success).toBe(false);
+    expect(workJobSchema.safeParse({ ...job, priority: 'high' }).success).toBe(false);
   });
 });
 

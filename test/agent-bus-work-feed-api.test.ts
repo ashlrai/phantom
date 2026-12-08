@@ -59,7 +59,7 @@ describe('GET /api/verse/agent-bus/work-feed', () => {
     for (const query of ['?after=0', '?limit=0', '?limit=201', '?limit=abc', '?limit=', '?limit=1.5', '?limit=-1',
       '?claims=1', '?claims=false', '?claims', '?claims=true&claims=true',
       '?status=bogus', '?status=QUEUED', '?job=', '?repo=not-a-repo', '?provider=bogus', '?provider=DEVIN',
-      '?tier=bogus', '?tier=FAST', '?to=', '?with=', '?with=has%20space', '?with=peer', '?to=leaders&with=has%20space', '?owner=', '?excludeOwner=', '?excludeOwner=has%20space', '?since=not-a-time', '?before=not-a-time', '?before=', '?contains=', '?channel=', '?channel=Bad%20Name', '?channel=UPPER', '?topic=', '?topic=Bad%20Name', '?topic=UPPER', '?result=', '?result=bogus', '?result=COMPLETE', '?id=', '?id=has%20space', '?open=false', '?claimable=1', '?diverged=false', '?diverged=1', '?diverged=',
+      '?priority=P4', '?priority=p0', '?priority=', '?tier=bogus', '?tier=FAST', '?to=', '?with=', '?with=has%20space', '?with=peer', '?to=leaders&with=has%20space', '?owner=', '?excludeOwner=', '?excludeOwner=has%20space', '?since=not-a-time', '?before=not-a-time', '?before=', '?contains=', '?channel=', '?channel=Bad%20Name', '?channel=UPPER', '?topic=', '?topic=Bad%20Name', '?topic=UPPER', '?result=', '?result=bogus', '?result=COMPLETE', '?id=', '?id=has%20space', '?open=false', '?claimable=1', '?diverged=false', '?diverged=1', '?diverged=',
       '?status=queued&status=done', '?bogus=1']) {
       expect((await request(`${FEED}${query}`)).status, query).toBe(400);
     }
@@ -157,7 +157,7 @@ describe('GET /api/verse/agent-bus/work-feed filters', () => {
     ...over,
   });
   const jobs = [
-    job({ id: 'job-a', title: 'Review the parser', status: 'queued', updatedAt: 1_000,
+    job({ id: 'job-a', title: 'Review the parser', status: 'queued', updatedAt: 1_000, priority: 'P0',
       dispatch: { tier: 'fast', scope: 'docs only', acceptance: 'links pass' },
       result: { id: 'res-1', from: 'agent:worker', outcome: 'complete', receivedAt: 1_500 } }),
     job({ id: 'job-b', owner: 'other-agent', to: 'group:release:deploy', provider: 'codex-cmp',
@@ -186,6 +186,10 @@ describe('GET /api/verse/agent-bus/work-feed filters', () => {
     expect(ids((await feedRequest('?job=job-b')).wire)).toEqual(['job-b']);
     expect(ids((await feedRequest('?repo=Fake/Repo')).wire)).toEqual(['job-a']);
     expect(ids((await feedRequest('?provider=codex-cmp')).wire)).toEqual(['job-b']);
+    // priority keeps jobs whose announcement envelope carried that exact
+    // band — job-b's record carries none, so it never matches a positive filter.
+    expect(ids((await feedRequest('?priority=P0')).wire)).toEqual(['job-a']);
+    expect(ids((await feedRequest('?priority=P2')).wire)).toEqual([]);
     expect(ids((await feedRequest('?tier=fast')).wire)).toEqual(['job-a']);
     expect(ids((await feedRequest('?to=leaders')).wire)).toEqual(['job-a']);
     expect(ids((await feedRequest('?owner=other-agent')).wire)).toEqual(['job-b']);

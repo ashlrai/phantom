@@ -1705,14 +1705,15 @@ compose with the existing feed filters. The unified inbox uses the same complete
 hold coverage rule and reports incomplete coverage as degraded.
 
 `phm agents bus work feed [--status <s>] [--job <id>] [--repo <owner/name>]
-[--provider <p>] [--tier <fast|mid|work|frontier>] [--to <label>] [--with <peer>] [--owner <agent>]
+[--provider <p>] [--priority P0..P3] [--tier <fast|mid|work|frontier>] [--to <label>] [--with <peer>] [--owner <agent>]
 [--exclude-owner <agent>]
 [--channel <name>] [--topic <topic>] [--result <reserved|admitted|complete|failed>] [--diverged] [--id <envelope-id>]
 [--claims] [--open] [--claimable]
 [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-200>] [--frame <cli>]`
 reads the
 same projection back — jobs newest-first, optionally filtered by status,
-exact job id, announced repo, provider, declared dispatch tier,
+exact job id, announced repo, provider, announcement priority band,
+declared dispatch tier,
 announcement address, announcing
 agent, descriptive text or a cited envelope id and joined with the
 live coordination holds — so the
@@ -1765,7 +1766,16 @@ and the pair composes include-then-exclude like every other sender filter:
 a job announced by a ref both name matches nothing. `--channel` keeps only jobs announced to `group:<channel>:*` — the room's whole traffic under every topic, the same address prefix `inbox --channel`, `channel read` and `phm messages --channel` match on the raw routing label; the value takes the strict channel-name grammar, needs no registry, and a name outside it is a usage error. `--topic` keeps only jobs announced to a well-formed `group:<room>:<topic>` address carrying that exact topic component — the same `groupAddressTopicOf` parse `work next --topic` and `comms bus next --topic` apply, decided on the raw routing label across every room, so it needs no registry and composes with `--channel` into one room AND one topic; an announcement addressed to an agent, a bare label or a `group:<room>` without a topic never matches, the value takes the same strict channel-name grammar, and a name outside it is a usage error. `--repo` keeps jobs announced for one `owner/name`
 repo, compared case-insensitively under the same rule claim keys use, and
 `--provider` keeps jobs announced for one provider; a malformed `--repo` or
-`--provider` is a usage error, never a silent empty view. `--tier` keeps
+`--provider` is a usage error, never a silent empty view. `--priority`
+keeps only jobs whose `work.post` announcement envelope carried that exact
+P0..P3 band — the same `envelope.priority` equality every other bus read's
+`--priority` applies, now carried on the job itself so the feed answers
+"which announced work is urgent" under the one rule inbox, wakes,
+dead-letters, thread and `work mine` already share; the job line prints it
+as `priority=<band>` and a job record carrying no announcement priority —
+one a surface synthesized without the retained post — never matches a
+positive filter, while an unrecognized value is a usage error like every
+other feed filter. `--tier` keeps
 only jobs whose `work.post` declared that dispatch tier — the same
 `fast`/`mid`/`work`/`frontier` values `work post --tier` writes and the job
 line renders as `tier=<t>`; a job carrying no dispatch spec declares no
@@ -2031,7 +2041,7 @@ never permits a merge, a push, or spending.
 
 **Next-job claim.** `phm agents bus work claim-next [<agent>] --lease-ms
 <1..3600000> [--owner <label>] [--job <id>] [--repo <owner/name>]
-[--provider <p>] [--tier <fast|mid|work|frontier>] [--announcer <agent>]
+[--provider <p>] [--priority P0..P3] [--tier <fast|mid|work|frontier>] [--announcer <agent>]
 [--exclude-announcer <agent>] [--with <peer>]
 [--channel <name>] [--topic <topic>] [--result <reserved|admitted|complete|failed>]
 [--diverged] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
@@ -2042,6 +2052,7 @@ so "give me work" never degrades into a `work feed --claimable` read
 followed by a `work claim --job` that can lose the race between the two
 calls. The candidate set is one claims-joined feed read narrowed by the
 same filters `work feed` accepts — `--job`, `--repo`, `--provider`,
+`--priority`,
 `--tier`, `--channel`, `--topic`, `--result`, `--diverged`, `--id` (the
 retained-envelope
 citation, never an operation id: each call mints its own), `--since`,

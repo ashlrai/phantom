@@ -4791,8 +4791,9 @@ receipts) in strictly increasing cursor order and refuses a snapshot that
 would emit more than the feed's 1024-job wire bound;
 legacy and unrelated bodies stay opaque. Posts start queued with `owner=from`,
 `to` set to the announcement envelope's routing label, and the announcement's
-own `title` plus optional `dispatch` spec carried onto the job so the feed
-names the work it lists;
+own `title`, optional `dispatch` spec and P0..P3 envelope `priority` band
+carried onto the job so the feed names the work it lists and its urgency
+under the same `--priority` rule every other bus read applies;
 provider comes from the post, explicit participant metadata, or the
 injected `providerFor` resolver — schema-checked, never guessed (missing is refused).
 Statuses update only retained jobs from the same owner: exact sender-label
@@ -4810,7 +4811,7 @@ read-only reader over the local inbox; `GET /api/verse/agent-bus/work-feed`
 200 with the projection's own status, `unavailable`/`retryable`/`invalid`
 answer 503. Its query is the feed CLIs' filter set: `claims=true` adds the
 claims hold join, `open=true`/`claimable=true` imply it like the CLI flags,
-and `status`, `job`, `repo`, `provider`, `tier`, `to`, `with`, `owner`,
+and `status`, `job`, `repo`, `provider`, `priority`, `tier`, `to`, `with`, `owner`,
 `excludeOwner`, `since`,
 `before`, `contains`, `channel`, `topic`, `result`, `diverged` and `id`
 narrow the answer through the same
@@ -4990,9 +4991,9 @@ newest `work.status` receipt or newest `work.result` receipt, the same
 overlong values as usage errors.
 `phm fleet work-feed [--claims]
 [--to <label>] [--with <peer>] [--owner <agent>] [--job <id>] [--repo <owner/name>]
-[--provider <p>] [--channel <name>] [--topic <topic>] [--diverged] [--claimable] [--since <15m|2h|1d|ISO>] [--limit <1-200>]` and
+[--provider <p>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--diverged] [--claimable] [--since <15m|2h|1d|ISO>] [--limit <1-200>]` and
 `phm agents bus work feed [--status] [--claims] [--claimable] [--diverged] [--to <label>]
-[--with <peer>] [--owner <agent>] [--job <id>] [--repo <owner/name>] [--provider <p>]
+[--with <peer>] [--owner <agent>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--priority P0..P3]
 [--channel <name>] [--topic <topic>] [--since <15m|2h|1d|ISO>] [--limit <1-200>]` print the same
 projection — hold lines plus a `claims=` footer — and non-ok reads print
 `jobs=unknown` rather than a fabricated count.
@@ -5296,7 +5297,7 @@ result or printed under the human line; the fencing token and lease fields
 stay out of the block and outcomes carrying no job frame nothing.
 `claimNextBusWorkJob(BusWorkJobNextOptions)` (`owner`, `leaseMs`, the
 `BusClaimOptions` `root?`/`now?`, and the `BusWorkJobNextFilters` dims
-`jobId?`/`repo?`/`provider?`/`tier?`/`to?`/`announcer?`/`excludeAnnouncer?`/
+`jobId?`/`repo?`/`provider?`/`priority?`/`tier?`/`to?`/`announcer?`/`excludeAnnouncer?`/
 `channel?`/`topic?`/`with?`/`result?`/`diverged?`/`id?`/`since?`/`before?`/`contains?`) is the job-level companion
 to `claimNextBusWork`: it reads the claims-joined work feed once, keeps the
 filtered open jobs with declared claim keys — the feed `--open` rule minus
@@ -5325,7 +5326,7 @@ damaged-row count, so a picked "next" job or a proven dry well says how
 complete the candidate set was: a skipped `work.post` could have
 announced work the scan never saw.
 `phm agents bus work claim-next [<agent>] --lease-ms <ms> [--owner]
-[--job] [--repo] [--provider] [--tier] [--announcer] [--exclude-announcer]
+[--job] [--repo] [--provider] [--priority P0..P3] [--tier] [--announcer] [--exclude-announcer]
 [--channel] [--topic] [--with <peer>]
 [--result] [--diverged] [--id <envelope-id>] [--since] [--before] [--contains]
 [--wait-ms <1..300000>] [--frame <cli>]` prints

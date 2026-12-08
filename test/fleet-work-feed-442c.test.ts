@@ -11,12 +11,14 @@ import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
 
 const post = { kind: 'work.post', jobId: 'fake-job', title: 'Review', repo: 'fake/repo',
   claimKeys: ['repo:fake/repo'], provider: 'devin' };
-const envelope = (body: unknown, cursor = 1, from = 'fake-agent', to = 'leaders') => ({
-  id: `fake-message-${cursor}`, from, to, priority: 'P2', ttl: 1000, body,
+const envelope = (body: unknown, cursor = 1, from = 'fake-agent', to = 'leaders',
+  priority: 'P0' | 'P1' | 'P2' | 'P3' = 'P2') => ({
+  id: `fake-message-${cursor}`, from, to, priority, ttl: 1000, body,
 });
 let root: string, now: number;
-const append = (body: unknown, cursor = 1, from = 'fake-agent', to = 'leaders') => {
-  expect(appendBusInbox(envelope(body, cursor, from, to), { root, now: () => now }).status).toBe('posted');
+const append = (body: unknown, cursor = 1, from = 'fake-agent', to = 'leaders',
+  priority: 'P0' | 'P1' | 'P2' | 'P3' = 'P2') => {
+  expect(appendBusInbox(envelope(body, cursor, from, to, priority), { root, now: () => now }).status).toBe('posted');
 };
 const output = () => vi.spyOn(console, 'log').mockImplementation(() => undefined);
 
@@ -79,7 +81,7 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
       { id: 'fake-second', status: 'queued', updatedAt: now - 10, postId: 'fake-message-2', statusId: null }] });
     const log = output();
     expect(await cmdFleetWorkFeed(['--root', root])).toBe(0);
-    expect(log.mock.calls[0]?.[0]).toBe(`fake-job running "Review" owner=fake-agent to=leaders provider=devin repo=fake/repo keys=repo:fake/repo updated=${new Date(now).toISOString()} post=fake-message-1 status=fake-message-3`);
+    expect(log.mock.calls[0]?.[0]).toBe(`fake-job running "Review" owner=fake-agent to=leaders provider=devin repo=fake/repo priority=P2 keys=repo:fake/repo updated=${new Date(now).toISOString()} post=fake-message-1 status=fake-message-3`);
     expect(log.mock.calls[1]?.[0]).toContain('fake-second queued');
     log.mockClear();
     expect(await cmdFleetWorkFeed(['--root', root, '--status', 'queued'])).toBe(0);
@@ -806,7 +808,7 @@ describe('work-feed --to announcement-address filter', () => {
     const log = output();
     expect(await cmdFleetWorkFeed(['--root', root, '--to', 'agent:worker-bot'])).toBe(0);
     expect(log.mock.calls.map(call => String(call[0]))).toEqual([
-      `fake-directed running "Review" owner=fake-agent to=agent:worker-bot provider=devin repo=fake/repo keys=repo:fake/repo updated=${new Date(now).toISOString()} post=fake-message-2 status=fake-message-3`,
+      `fake-directed running "Review" owner=fake-agent to=agent:worker-bot provider=devin repo=fake/repo priority=P2 keys=repo:fake/repo updated=${new Date(now).toISOString()} post=fake-message-2 status=fake-message-3`,
       `jobs=1 receipts=3 feed=ok as-of=${new Date(now).toISOString()}`]);
     log.mockClear();
     expect(await cmdFleetWorkFeed(['--root', root, '--to', 'leaders', '--status', 'queued', '--json'])).toBe(0);
@@ -1073,7 +1075,7 @@ describe('work-feed --job and --owner filters', () => {
     // --job resolves the exact id through the whole lifecycle, status included.
     expect(await cmdFleetWorkFeed(['--root', root, '--job', 'fake-second'])).toBe(0);
     expect(log.mock.calls.map(call => String(call[0]))).toEqual([
-      `fake-second queued "Review" owner=lane-7 to=leaders provider=devin repo=fake/repo keys=repo:fake/repo updated=${new Date(now - 10).toISOString()} post=fake-message-2`,
+      `fake-second queued "Review" owner=lane-7 to=leaders provider=devin repo=fake/repo priority=P2 keys=repo:fake/repo updated=${new Date(now - 10).toISOString()} post=fake-message-2`,
       `jobs=1 receipts=3 feed=ok as-of=${new Date(now).toISOString()}`]);
     log.mockClear();
     // An unknown id is an honest empty view, not an error.
@@ -1261,6 +1263,46 @@ describe('work-feed --tier filter', () => {
     }
     expect(log).not.toHaveBeenCalled();
     expect(error).toHaveBeenCalledTimes(5);
+    expect(error.mock.calls[0]?.[0]).toContain('Usage: ashlr fleet work-feed');
+  });
+});
+
+describe('work-feed --priority filter', () => {
+  it('keeps jobs by the work.post announcement band, in text and JSON', async () => {
+    append({ ...post, jobId: 'fake-urgent' }, 1, 'fake-agent', 'leaders', 'P0');
+    append({ ...post, jobId: 'fake-calm' }, 2, 'fake-agent', 'leaders', 'P2');
+    append({ ...post, jobId: 'fake-late' }, 3, 'fake-agent', 'leaders', 'P3');
+    const log = output();
+    const jobLines = () => log.mock.calls.map(call => String(call[0])).filter(line => line.startsWith('fake-'));
+    // --priority keeps only jobs whose announcement envelope carried that
+    // exact band — the same envelope.priority equality every bus read shares.
+    expect(await cmdFleetWorkFeed(['--root', root, '--priority', 'P0'])).toBe(0);
+    expect(jobLines()).toEqual([expect.stringContaining('fake-urgent queued')]);
+    expect(String(log.mock.calls[0]?.[0])).toContain('priority=P0');
+    expect(log.mock.calls.at(-1)?.[0]).toContain('jobs=1');
+    log.mockClear();
+    expect(await cmdFleetWorkFeed(['--root', root, '--priority', 'P3', '--json'])).toBe(0);
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).jobs.map((job: { id: string }) => job.id))
+      .toEqual(['fake-late']);
+    log.mockClear();
+    // A band nothing announced is an honest empty view, and the filter
+    // composes with the other structured filters.
+    expect(await cmdFleetWorkFeed(['--root', root, '--priority', 'P1', '--json'])).toBe(0);
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toMatchObject({ status: 'ok', jobs: [] });
+    log.mockClear();
+    expect(await cmdFleetWorkFeed(['--root', root, '--priority', 'P2', '--provider', 'devin', '--status', 'queued'])).toBe(0);
+    expect(jobLines()).toEqual([expect.stringContaining('fake-calm queued')]);
+  });
+
+  it('rejects bad --priority values with usage on stderr and exit 2', async () => {
+    const log = output();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const args of [['--priority'], ['--priority', 'P4'], ['--priority', 'p0'], ['--priority', 'high'],
+      ['--priority', 'P0', '--priority', 'P1'], ['--root', root, '--priority', 'P0', '--bogus']]) {
+      expect(await cmdFleetWorkFeed(args)).toBe(2);
+    }
+    expect(log).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledTimes(6);
     expect(error.mock.calls[0]?.[0]).toContain('Usage: ashlr fleet work-feed');
   });
 });

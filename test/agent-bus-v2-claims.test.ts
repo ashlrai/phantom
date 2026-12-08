@@ -1382,9 +1382,9 @@ describe('claimBusWorkJob', () => {
 
 describe('claimNextBusWorkJob', () => {
   const postWork = (root: string, jobId: string, claimKeys: string[], repo = 'a/b', to = 'leaders', at = NOW,
-    from = 'agent-1') => {
+    from = 'agent-1', priority: 'P0' | 'P1' | 'P2' | 'P3' = 'P2') => {
     const body = { kind: 'work.post', jobId, title: `Job ${jobId}`, repo, claimKeys, provider: 'devin' };
-    const posted = appendBusInbox({ id: `wn-post-${jobId}`, from, to, priority: 'P2',
+    const posted = appendBusInbox({ id: `wn-post-${jobId}`, from, to, priority,
       ttl: 86_400_000, body }, { root, now: () => at });
     expect(posted.status).toBe('posted');
   };
@@ -1491,6 +1491,21 @@ describe('claimNextBusWorkJob', () => {
       .toMatchObject({ status: 'acquired', job: { id: 'RQ-FILTER-D' } });
   });
 
+  it('claims only jobs whose announcement carried the requested priority band', () => {
+    const root = tempDir('v2jobnext-');
+    // The newest job is P3; the P0 job is older — without the band filter the
+    // walk would take the newer one first.
+    postWork(root, 'RQ-PRIO-OLD', ['queue:RQ-PRIO-OLD'], 'a/b', 'leaders', NOW - 2_000, 'agent-1', 'P0');
+    postWork(root, 'RQ-PRIO-NEW', ['queue:RQ-PRIO-NEW'], 'a/b', 'leaders', NOW - 1_000, 'agent-1', 'P3');
+    expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000, priority: 'P0' }))
+      .toMatchObject({ status: 'acquired', job: { id: 'RQ-PRIO-OLD' } });
+    expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000, priority: 'P3' }))
+      .toMatchObject({ status: 'acquired', job: { id: 'RQ-PRIO-NEW' } });
+    // A band nothing announced is an honest dry well, never a widened claim.
+    expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000, priority: 'P1' }))
+      .toEqual({ status: 'empty', candidates: 0, held: 0, attempted: 0, skipped: 0 });
+  });
+
   it('keeps only the two-way exchange the agent and one peer name', () => {
     const root = tempDir('v2jobnext-');
     for (const handle of ['atlas', 'bee', 'cat']) {
@@ -1567,6 +1582,8 @@ describe('claimNextBusWorkJob', () => {
       { owner: 'w', leaseMs: 3_600_001 },
       { owner: 'w', leaseMs: 1_000, repo: 'not a repo' },
       { owner: 'w', leaseMs: 1_000, provider: 'bogus' as never },
+      { owner: 'w', leaseMs: 1_000, priority: 'P4' as never },
+      { owner: 'w', leaseMs: 1_000, priority: 'p0' as never },
       { owner: 'w', leaseMs: 1_000, tier: 'bogus' as never },
       { owner: 'w', leaseMs: 1_000, result: 'bogus' as never },
       { owner: 'w', leaseMs: 1_000, jobId: 'bad job' },

@@ -10,7 +10,7 @@ import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameBusWorkFeed, framePeerMail } from '../core/agents/bus-cli-adapters.js';
 import { PROVIDERS, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS } from '../core/agents/bus-v2-schema.js';
 const usage = `phm agentnet peers mesh [--json]
-phm agentnet peers work-feed [--claims] [--open] [--claimable] [--diverged] [--status <${WORK_STATUSES.join('|')}>] [--job <id>] [--repo <owner/name>] [--provider <${PROVIDERS.join('|')}>] [--tier <${WORK_TIERS.join('|')}>] [--to <label>] [--with <peer>] [--owner <agent>] [--exclude-owner <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_FEED_LIMIT_MAX}>] [--frame <cli>] [--json]
+phm agentnet peers work-feed [--claims] [--open] [--claimable] [--diverged] [--status <${WORK_STATUSES.join('|')}>] [--job <id>] [--repo <owner/name>] [--provider <${PROVIDERS.join('|')}>] [--priority P0..P3] [--tier <${WORK_TIERS.join('|')}>] [--to <label>] [--with <peer>] [--owner <agent>] [--exclude-owner <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_FEED_LIMIT_MAX}>] [--frame <cli>] [--json]
 phm agentnet peers list [--json]
 phm agentnet peers whoami [--json]
 phm agentnet peers read [--after <cursor>] [--matched] [--from <callsign>] [--exclude-from <callsign>] [--to <label>] [--with <peer>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains <text>] [--id <id>] [--kind <kind>] [--body-kind <kind>] [--priority P0..P3] [--peer-kind <task|review|handoff|query|social>] [--thread <id>] [--reply-to <id>] [--job <id>] [--result <reserved|admitted|complete|failed>] [--frame <cli>] [--json]
@@ -24,12 +24,12 @@ const READ_FILTER_FLAGS = new Set(['--from', '--exclude-from', '--to', '--with',
 /** The value flags only `peers work-feed` accepts beyond the read-filter names it shares (`--to`, `--with`, `--since`, `--before`, `--contains`, `--id`, `--job`, `--result`); every other verb refuses them. */
 const FEED_VALUE_FLAGS = new Set(['--status', '--repo', '--provider', '--tier', '--owner', '--exclude-owner', '--channel', '--topic', '--limit']);
 /** The read-only filter names `peers work-feed` refuses — its query has no sender, kind or thread dimension. */
-const FEED_READ_ONLY_FLAGS = ['--from', '--exclude-from', '--kind', '--body-kind', '--priority', '--peer-kind'] as const;
+const FEED_READ_ONLY_FLAGS = ['--from', '--exclude-from', '--kind', '--body-kind', '--peer-kind'] as const;
 /** The read-filter flags `peers dispatch` accepts — the subset that can match an admitted `work.post`
  * proposal; the kind/peer-kind/thread/result dimensions a work.post never carries stay refused. */
 const DISPATCH_FILTER_FLAGS = new Set(['--from', '--exclude-from', '--to', '--since', '--before', '--contains', '--id', '--priority', '--job']);
 /** Every flag name `peers work-feed` consumes; each maps to the same-named `parseBusWorkFeedQuery` key. */
-const FEED_QUERY_KEYS = ['status', 'job', 'repo', 'provider', 'tier', 'to', 'with', 'owner', 'excludeOwner',
+const FEED_QUERY_KEYS = ['status', 'job', 'repo', 'provider', 'priority', 'tier', 'to', 'with', 'owner', 'excludeOwner',
   'since', 'before', 'contains', 'channel', 'topic', 'result', 'id', 'limit'] as const;
 /** The argv spelling of each feed query key that is not already `--<key>` — kebab-case flags for camelCase query keys. */
 const FEED_FLAG_SPELLING: Partial<Record<(typeof FEED_QUERY_KEYS)[number], string>> = { excludeOwner: '--exclude-owner' };
