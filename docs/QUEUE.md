@@ -1593,11 +1593,16 @@ Usage-journal quota expires at its recorded reset even if the reading's
 freshness deadline is later. Once it expires, remaining quota stays unknown
 unless another source supplies a usable reading, and the expired reading no
 longer suppresses starvation as drained.
-Both ready counts come from a healthy `ready.tsv` read. For dispatcher rows
+Both ready counts come from a `ready.tsv` read whose every dropped row is one
+the market itself rejects (`invalid_requirements`): dead work that is supply
+for no lane, hinted or open, so it leaves the parsed counts exact while still
+marking `sources.queue` degraded — the dead subset reports as `invalid`
+alongside `dropped`. For dispatcher rows
 without a requirements cell, the lane view resolves the hint from the matching
 `router-queue.md` envelope when present. If the envelope file is absent, it uses
-the lane column. A missing or degraded `ready.tsv` read or an unreadable
-`router-queue.md` leaves both counts null and suppresses the starvation verdict. The lane's
+the lane column. A missing or unreadable `ready.tsv` or `router-queue.md`, or a
+row no dialect could parse, leaves both counts null and suppresses the
+starvation verdict. The lane's
 separate queue depth can include parked work from dispatcher totals. A lane
 must be unheld and below its slot target to be starved. A hold from configured
 slots, a fresh dispatcher tick, or the runs root's whitespace-separated `HOLD`
