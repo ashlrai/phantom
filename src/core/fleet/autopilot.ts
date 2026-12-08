@@ -28,7 +28,7 @@
  * full ranked gap list plus exactly one action for the top gap — even when
  * the honest answer is no-op (capacity-bound, admission-closed, dispatch-stall).
  */
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { explainFleetAdmission, type FleetAdmissionReport } from '../../cli/fleet-admission.js';
@@ -36,6 +36,7 @@ import { readTail } from '../metrics/loop-collect.js';
 import { emptyGateSkips, readReadyRetryBlocks } from './empty-retry.js';
 import { readPromptTexts } from './prompt-texts.js';
 import { readReadyAdmission } from './ready-admission.js';
+import { readReadyDeadJobs } from './ready-dead.js';
 import { readyHints } from './unfed-capacity.js';
 import { readFleetQueue, readSource, type FleetQueueV1, type Source } from './runs-parked-queue.js';
 import { clampLocalTarget, LOCAL_LANE } from './local-capacity.js';
@@ -268,6 +269,13 @@ export async function readFleetAutopilotState(
   const emptySkips = readyMarket.state === 'healthy' && jobsMarket.state === 'healthy'
     ? emptyGateSkips(jobsMarket.text)
     : null;
+  // dispatchd's pre-market dead-supply drops — RETIRED listings, RESULT
+  // receipts and .batched leases — are runs-root reads like the other gate
+  // inputs; the queue/run listing feeds the lease leg and stays optional.
+  const deadJobs = readyMarket.state === 'healthy'
+    ? await readReadyDeadJobs(runsDir, readyMarket.text, routerQueueMd.text || null,
+        await readdir(join(runsDir, 'queue', 'run')).catch(() => null))
+    : null;
   // The replay runs only on a verified-complete ready.tsv read: a degraded or
   // missing read would parse as zero supply and could silence real starvation.
   const market: FleetAutopilotMarket | null = readyMarket.state === 'healthy'
@@ -285,10 +293,11 @@ export async function readFleetAutopilotState(
           admission,
           retryBlocks,
           emptySkips,
+          deadJobs: deadJobs ?? null,
           nowMs: generatedAt.getTime(),
           ...(status.localGates ?? {}),
         },
-        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips).rows,
+        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null).rows,
         ...(status.healthy !== undefined && status.healthy.size > 0 ? { healthy: status.healthy } : {}),
       }
     : null;

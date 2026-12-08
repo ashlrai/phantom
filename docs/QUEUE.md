@@ -780,6 +780,27 @@ unmodelled and rows score exactly like before, while the empty-gate
 verdict fold needs only the ledger itself. `phm fleet lane-starve`,
 `phm fleet launchable` and `phm fleet autopilot` feed the same evidence
 into their market replays.
+The derived view also replays dispatchd's pre-market dead-supply drops —
+the checks the launch fill applies to each candidate before the market
+sees it. A job listed in `queue/RETIRED` or named by a `- RETIRED` line
+in `queue/router-queue.md` records `retired`; a publish receipt
+(`<job>.publish`) whose last RESULT line starts `RESULT PR` records
+`result_pr`, and a `RESULT EMPTY` receipt records `result_empty` only on
+an `RQ-DRAIN-<repo>-<pr>-<sha>` job, matching dispatchd's `drain_target`
+shape; and a `queue/run/<job>.batched` lease records `batch_leased`.
+First match wins in dispatchd's order — `retired`, `result_pr`,
+`result_empty`, `batch_leased` — and a live code replaces
+`deferred_after_selection` on every lane view, superseding even an
+empty-gate verdict since the row is dropped before that gate runs, so it
+never counts as feedable or launchable. All three legs read runs-root
+files only, so the gate evaluates on any host with a runs directory;
+dispatchd's `retired()` fails closed for the whole tick — an unreadable
+router-queue.md holds every row before the RESULT and lease legs — so an
+absent queue read yields no dead verdicts rather than partial ones, and
+a missing RETIRED list, receipt or run listing degrades only its own
+leg. `phm fleet lane-starve`, `phm fleet launchable`, `phm fleet
+autopilot` and `phm fleet unfed` feed the same evidence into their
+market replays.
 Ready rows are validated exactly like the dispatcher's
 `work_market.requirements`: a malformed job id, tier or requirements spec —
 including a spec-less row whose `queue/router-queue.md` `(attrs)` envelope
