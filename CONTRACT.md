@@ -2393,7 +2393,15 @@ and confirmed provider-wall holds, plus top-eight label tallies for the
 recorded `failure_class`, `empty_class`, `task_outcome`, `publish_class`,
 `handoff_trigger`, `provider_wall_trigger` and `pool_kind` evidence — the
 same advisory verdict surface `router.weight-proposals` carries for its
-unknown cohort, never folded into the weight. Proposed
+unknown cohort, never folded into the weight. Each cohort also reports
+`merge_queue_known`/`merge_queue` — the merge-events.jsonl queue evidence
+the outcome fold joined for each member's standing PR: `blocked` and the
+distinct `blocked_reasons` tally, `check_failures`,
+`required_check_failures`, `checks_passed`, `conflicts`, `retries` and
+`recuts` counts over members whose PR recorded each signal — the same
+post-publish friction tallies `router.weight-proposals` carries, advisory
+context never folded into the weight, with the block null when no member
+recorded merge-queue evidence. Proposed
 weights are the cohort
 merge rate over the work-class pool merge rate clamped
 to `1 ± maxShift` (defaults 5 and 0.1). `apply` appends deduplicated
