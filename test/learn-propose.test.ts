@@ -7,6 +7,7 @@ import { cmdLearnPropose } from '../src/cli/learn-propose.js';
 import type { HarnessConfigV1 } from '../src/core/learn/harness-types.js';
 import {
   clusterFailures, crossReviewDecisionTheme, foldOutcomes, failureTheme, hypothesisFor, laneEngine, MAX_HYPOTHESES, proposeHarnessChanges, validateProposals,
+  type MergeQueueStageTheme,
   type ReviewDecisionTheme,
 } from '../src/core/learn/propose.js';
 import { dispatchEventOutcomeRows, terminationOutcomeRows } from '../src/core/fleet/jobs-ledger-dialect.js';
@@ -310,12 +311,15 @@ const MERGE_EVENTS = [
   JSON.stringify({ at: at(2), repo: 'ashlrai/phantom', pr: 209, type: 'check_observed', conclusion: 'failure' }),
   JSON.stringify({ at: at(2), repo: 'ashlrai/phantom', pr: 211, type: 'check_observed', conclusion: 'failure', required: true }),
   JSON.stringify({ at: at(2), repo: 'ashlrai/phantom', pr: 212, type: 'check_observed', conclusion: 'failure' }),
-  // Green and in-flight observations never join — 203's PR passed or waited.
+  // Green and in-flight observations never join the check-failure set —
+  // 203's PR passed or waited; its later blocked row still feeds the
+  // standing stage join below.
   JSON.stringify({ at: at(2), repo: 'ashlrai/phantom', pr: 203, type: 'check_observed', conclusion: 'success', required: true }),
   JSON.stringify({ at: at(1), repo: 'ashlrai/phantom', pr: 203, type: 'check_observed', conclusion: 'pending' }),
   JSON.stringify({ at: at(1), repo: 'ashlrai/phantom', pr: 203, type: 'checks_passed' }),
   JSON.stringify({ at: at(1), repo: 'ashlrai/phantom', pr: 203, type: 'blocked', reason: 'required_checks' }),
-  // Conflicts, retries and recuts are merge-pipeline evidence, not check failures.
+  // Conflicts, retries and recuts are merge-pipeline evidence, not check
+  // failures — 205's conflict row still feeds the standing stage join.
   JSON.stringify({ at: at(2), repo: 'ashlrai/phantom', pr: 205, type: 'conflict' }),
   JSON.stringify({ at: at(1), repo: 'ashlrai/phantom', pr: 205, type: 'retry_requested', head_sha: 'b'.repeat(40) }),
   // Off-contract rows the fold's own validation drops: no conclusion, an
@@ -501,6 +505,102 @@ const WALL_JOBS = [
   JSON.stringify({ event: 'publish', job: 'w10', lane: 'claude', class: 'denied', ts: at(1) }),
   JSON.stringify({ event: 'autobackoff_hold', lane: 'claude', job: 'w10', pattern: 'claude_usage_limit', ts: at(0.5) }),
 ].join('\n');
+
+/**
+ * The merge queue's sampled ledger rows exercising the standing
+ * queue-stage join: the blocked reasons, conflicts and check
+ * observations whose replay names why each PR never landed, beside the
+ * transitions that clear or withhold the stage and the rows the fold's
+ * own validation drops.
+ */
+const STAGE_EVENTS = [
+  // PRs whose standing stage maps to a theme: a review block, a conflict,
+  // a required-checks block and a required check failure.
+  JSON.stringify({ at: at(3), repo: 'ashlrai/phantom', pr: 401, type: 'queued' }),
+  JSON.stringify({ at: at(2), repo: 'ashlrai/phantom', pr: 401, type: 'blocked', reason: 'review' }),
+  JSON.stringify({ at: at(2), repo: 'ashlrai/phantom', pr: 402, type: 'conflict' }),
+  JSON.stringify({ at: at(2), repo: 'ashlrai/phantom', pr: 403, type: 'blocked', reason: 'required_checks' }),
+  JSON.stringify({ at: at(2), repo: 'ashlrai/phantom', pr: 404, type: 'check_observed', conclusion: 'failure', required: true }),
+  // Unmapped stages never join: a bare queue admission and the
+  // out-of-vocabulary 'other' blocker.
+  JSON.stringify({ at: at(2), repo: 'ashlrai/phantom', pr: 405, type: 'queued' }),
+  JSON.stringify({ at: at(2), repo: 'ashlrai/phantom', pr: 406, type: 'blocked', reason: 'other' }),
+  // A review block the pipeline later cleared through eligible stands 'queue'.
+  JSON.stringify({ at: at(3), repo: 'ashlrai/phantom', pr: 407, type: 'blocked', reason: 'review' }),
+  JSON.stringify({ at: at(1), repo: 'ashlrai/phantom', pr: 407, type: 'eligible' }),
+  // A block recorded after the close cannot have caused it (PR 408).
+  JSON.stringify({ at: at(0.5), repo: 'ashlrai/phantom', pr: 408, type: 'blocked', reason: 'review' }),
+  // Same-instant contradictory verdicts withhold the PR's evidence.
+  JSON.stringify({ at: at(2), repo: 'ashlrai/phantom', pr: 409, type: 'blocked', reason: 'review' }),
+  JSON.stringify({ at: at(2), repo: 'ashlrai/phantom', pr: 409, type: 'conflict' }),
+  // A merged job's PR still records its block — merged jobs are untouched.
+  JSON.stringify({ at: at(2), repo: 'ashlrai/phantom', pr: 411, type: 'blocked', reason: 'review' }),
+  // A contested claim's PR records a block neither job can take.
+  JSON.stringify({ at: at(2), repo: 'ashlrai/phantom', pr: 412, type: 'blocked', reason: 'review' }),
+  // A non-close failure's PR records a block that is never the cause.
+  JSON.stringify({ at: at(2), repo: 'ashlrai/phantom', pr: 413, type: 'blocked', reason: 'review' }),
+  // Off-contract rows never mint a stage: an out-of-vocabulary reason, a
+  // conclusion-less observation, an untimed block and a torn line.
+  JSON.stringify({ at: at(2), repo: 'ashlrai/phantom', pr: 410, type: 'blocked', reason: 'sideways' }),
+  JSON.stringify({ at: at(2), repo: 'ashlrai/phantom', pr: 410, type: 'check_observed' }),
+  JSON.stringify({ repo: 'ashlrai/phantom', pr: 410, type: 'blocked', reason: 'review' }),
+  'not json',
+].join('\n');
+
+/**
+ * Jobs-ledger rows exercising the standing merge-queue stage join: closed
+ * unmerged verdicts whose pull URLs feed the same unambiguous-claim pass
+ * the red-master, review, check-failure and decision folds make, beside
+ * the failure shapes that must keep their own theme or stay merged.
+ */
+const STAGE_JOBS = [
+  // sq1: a bare close — the review-blocked PR the queue's own sampler recorded.
+  JSON.stringify({ job: 'sq1', lane: 'claude', tier: 'work', outcome: 'CLOSED', pr_url: 'https://github.com/ashlrai/phantom/pull/401', ts: at(1) }),
+  // sq2: a bare reject — the conflicted PR reads checks.
+  JSON.stringify({ job: 'sq2', lane: 'codex', tier: 'fix', outcome: 'REJECTED', pr_url: 'https://github.com/ashlrai/phantom/pull/402', ts: at(1) }),
+  // sq3: a bare close — the required-checks-blocked PR reads checks.
+  JSON.stringify({ job: 'sq3', lane: 'grok', tier: 'work', outcome: 'CLOSED', pr_url: 'https://github.com/ashlrai/phantom/pull/403', ts: at(1) }),
+  // sq4: a bare close — the required check failure reads checks through the stage replay.
+  JSON.stringify({ job: 'sq4', lane: 'devin', tier: 'work', outcome: 'CLOSED', pr_url: 'https://github.com/ashlrai/phantom/pull/404', ts: at(1) }),
+  // sq5: closed, but its PR only ever stood queued — no blocker names a cause.
+  JSON.stringify({ job: 'sq5', lane: 'claude', tier: 'small', outcome: 'CLOSED', pr_url: 'https://github.com/ashlrai/phantom/pull/405', ts: at(1) }),
+  // sq6: closed, but its PR's blocker was the out-of-vocabulary 'other'.
+  JSON.stringify({ job: 'sq6', lane: 'codex', tier: 'work', outcome: 'CLOSED', pr_url: 'https://github.com/ashlrai/phantom/pull/406', ts: at(1) }),
+  // sq7: closed after the queue cleared its review block to eligible — stands 'queue'.
+  JSON.stringify({ job: 'sq7', lane: 'grok', tier: 'fix', outcome: 'CLOSED', pr_url: 'https://github.com/ashlrai/phantom/pull/407', ts: at(1) }),
+  // sq8: closed before its PR's review block was recorded — never causal.
+  JSON.stringify({ job: 'sq8', lane: 'devin', tier: 'work', outcome: 'CLOSED', pr_url: 'https://github.com/ashlrai/phantom/pull/408', ts: at(1) }),
+  // sq9: closed, but its PR's same-instant rows contradict — evidence withheld.
+  JSON.stringify({ job: 'sq9', lane: 'claude', tier: 'work', outcome: 'CLOSED', pr_url: 'https://github.com/ashlrai/phantom/pull/409', ts: at(1) }),
+  // sq10: merged — a recorded block beside a landed PR is not a failure.
+  JSON.stringify({ job: 'sq10', lane: 'codex', tier: 'work', outcome: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/411', ts: at(1) }),
+  // sq11/sq12: a contested claim — the publish row names the same blocked PR.
+  JSON.stringify({ job: 'sq11', lane: 'claude', tier: 'work', outcome: 'CLOSED', pr_url: 'https://github.com/ashlrai/phantom/pull/412', ts: at(1) }),
+  JSON.stringify({ job: 'sq12', lane: 'codex', tier: 'work', event: 'publish', class: 'pr', pr_url: 'https://github.com/ashlrai/phantom/pull/412', ts: at(2) }),
+  // sq13: failed on its own recorded cause — stage evidence beside it is PR evidence, not the cause.
+  JSON.stringify({ job: 'sq13', lane: 'local', tier: 'work', outcome: 'FAILED', reason: 'timed out after 40m', pr_url: 'https://github.com/ashlrai/phantom/pull/413', ts: at(1) }),
+  // sq14: closed, but its PR's rows are all off-contract — stays 'other'.
+  JSON.stringify({ job: 'sq14', lane: 'grok', tier: 'work', outcome: 'CLOSED', pr_url: 'https://github.com/ashlrai/phantom/pull/410', ts: at(1) }),
+].join('\n');
+
+/**
+ * The `owner/repo#n` -> {at, theme} map mergeQueueStageThemes resolves from
+ * the merge-events ledger's standing queue stages — the shape foldOutcomes'
+ * mergeQueueStages join reads. #405-#407's stages are unmapped, #408's
+ * stage postdates sq8's close, #409's evidence is withheld and #410's rows
+ * are off-contract, so none enter the map; #999 names a PR no job claims.
+ */
+const STAGE_THEMES = new Map<string, MergeQueueStageTheme>([
+  ['ashlrai/phantom#401', { at: Date.parse(at(2)), theme: 'review' }],
+  ['ashlrai/phantom#402', { at: Date.parse(at(2)), theme: 'checks' }],
+  ['ashlrai/phantom#403', { at: Date.parse(at(2)), theme: 'checks' }],
+  ['ashlrai/phantom#404', { at: Date.parse(at(2)), theme: 'checks' }],
+  ['ashlrai/phantom#408', { at: Date.parse(at(0.5)), theme: 'review' }],
+  ['ashlrai/phantom#411', { at: Date.parse(at(2)), theme: 'review' }],
+  ['ashlrai/phantom#412', { at: Date.parse(at(2)), theme: 'review' }],
+  ['ashlrai/phantom#413', { at: Date.parse(at(2)), theme: 'review' }],
+  ['ashlrai/phantom#999', { at: Date.parse(at(2)), theme: 'review' }],
+]);
 
 /** Four failure clusters plus merges and rows that must be ignored. */
 const LEDGER = [
@@ -839,6 +939,57 @@ describe('learn propose: ledger fold and clustering', () => {
     expect(jobs.get('dm1')?.theme).toBe('other');
     expect(jobs.get('dm2')?.theme).toBe('other');
     expect(jobs.get('dm3')?.theme).toBe('other');
+  });
+
+  it('folds recorded merge-queue blocker stages as review/checks themes on unmerged-close failures only', () => {
+    const jobs = foldOutcomes([STAGE_JOBS], NOW.getTime(), 7 * DAY, null, null, null, null, null, null, STAGE_THEMES);
+    expect(jobs.size).toBe(13);
+    // The bare close and bare reject whose claimed PRs' standing stages
+    // carry mapped themes read them — a review block as 'review', a
+    // conflict and required-checks evidence as 'checks'.
+    expect(jobs.get('sq1')).toMatchObject({ failed: true, merged: false, theme: 'review', engine: 'claude-cli', tier: 'work', unmergedClose: true });
+    expect(jobs.get('sq2')).toMatchObject({ failed: true, merged: false, theme: 'checks', engine: 'codex', tier: 'fix', unmergedClose: true });
+    expect(jobs.get('sq3')).toMatchObject({ failed: true, merged: false, theme: 'checks', engine: 'grok-cli', tier: 'work', unmergedClose: true });
+    expect(jobs.get('sq4')).toMatchObject({ failed: true, merged: false, theme: 'checks', engine: 'devin-cli', tier: 'work', unmergedClose: true });
+    // Unmapped stages (queue/other), a cleared block, a stage that began
+    // after the close, withheld evidence, a contested claim and
+    // off-contract rows all stay 'other'.
+    for (const id of ['sq5', 'sq6', 'sq7', 'sq8', 'sq9', 'sq11', 'sq14']) {
+      expect(jobs.get(id)).toMatchObject({ failed: true, theme: 'other' });
+    }
+    // A merged PR is not a failure, whatever its queue history; a
+    // non-close failure keeps its recorded theme — the stage is PR
+    // evidence, never the cause of the timeout.
+    expect(jobs.get('sq10')?.merged).toBe(true);
+    expect(jobs.get('sq13')).toMatchObject({ failed: true, theme: 'timeout' });
+    // Publish-only claimants mint no job fact of their own.
+    expect(jobs.has('sq12')).toBe(false);
+    // The stage themes cluster under their own keys like any other evidence.
+    expect(clusterFailures(jobs, null).find((c) => c.key === 'claude-cli/work/review')?.failures).toBe(1);
+    expect(clusterFailures(jobs, null).find((c) => c.key === 'codex/fix/checks')?.failures).toBe(1);
+    expect(clusterFailures(jobs, null).find((c) => c.key === 'grok-cli/work/checks')?.failures).toBe(1);
+  });
+
+  it('lets recorded check failures claim checks before the standing stage joins', () => {
+    // sq1's PR recorded both a check_observed failure and a review block —
+    // the check-failure join runs first and claims 'checks', so the
+    // stage's 'review' theme never overrides recorded check evidence.
+    const checkKeys = new Set(['ashlrai/phantom#401']);
+    const jobs = foldOutcomes([STAGE_JOBS], NOW.getTime(), 7 * DAY, null, null, checkKeys, null, null, null, STAGE_THEMES);
+    expect(jobs.get('sq1')).toMatchObject({ failed: true, theme: 'checks' });
+    expect(jobs.get('sq2')).toMatchObject({ failed: true, theme: 'checks' });
+  });
+
+  it('changes nothing when the stage map is absent, empty, null or unmatched', () => {
+    for (const stages of [undefined, null, new Map<string, MergeQueueStageTheme>()]) {
+      const jobs = foldOutcomes([STAGE_JOBS], NOW.getTime(), 7 * DAY, null, null, null, null, null, null, stages);
+      expect(jobs.get('sq1')?.theme).toBe('other');
+      expect(jobs.get('sq2')?.theme).toBe('other');
+      expect(jobs.get('sq3')?.theme).toBe('other');
+    }
+    const jobs = foldOutcomes([STAGE_JOBS], NOW.getTime(), 7 * DAY, null, null, null, null, null, null, new Map([['ashlrai/phantom#999', { at: Date.parse(at(2)), theme: 'review' as const }]]));
+    expect(jobs.get('sq1')?.theme).toBe('other');
+    expect(jobs.get('sq2')?.theme).toBe('other');
   });
 
   it('ignores machinery-ledger rows the sibling jobs-ledger folds exclude', () => {
@@ -1416,17 +1567,20 @@ describe('learn propose: hypotheses', () => {
     }
   });
 
-  it('honors the mergeEventsText seam — recorded check failures theme checks-bounce closes end to end', async () => {
+  it('honors the mergeEventsText seam — recorded check failures and queue stages theme closes end to end', async () => {
     const seams = { now: NOW, jobsText: CHECK_JOBS, eventsText: null, stopsText: null, ghostsText: null, redMasterText: null, crossReviewText: null } as const;
     const report = await proposeHarnessChanges({ ...seams, mergeEventsText: MERGE_EVENTS });
     expect(report.totals).toEqual({ jobs: 10, merged: 1, failed: 9 });
     // Every unmerged close whose claimed PR recorded a check_observed
     // failure themes 'checks' through the real ledger fold — the bare
-    // close, the bare reject and ck12's close; unproven closes stay 'other'.
+    // close, the bare reject and ck12's close; ck3's PR stood
+    // required_checks-blocked at the close, so the stage join themes it
+    // 'checks' too. Unproven closes stay 'other'.
     expect(report.clusters).toEqual(expect.arrayContaining([
       expect.objectContaining({ key: 'claude-cli/work/checks', failures: 1 }),
       expect.objectContaining({ key: 'codex/fix/checks', failures: 1 }),
       expect.objectContaining({ key: 'devin-cli/work/checks', failures: 1 }),
+      expect.objectContaining({ key: 'grok-cli/work/checks', failures: 1 }),
       expect.objectContaining({ key: 'claude-cli/work/other', failures: 2 }),
     ]));
     expect(report.clusters.some((c) => c.key.endsWith('/review'))).toBe(false);
@@ -1439,6 +1593,36 @@ describe('learn propose: hypotheses', () => {
         expect.objectContaining({ key: 'claude-cli/work/other', failures: 3 }),
         expect.objectContaining({ key: 'codex/fix/other', failures: 1 }),
       ]));
+    }
+  });
+
+  it('honors the mergeEventsText seam — recorded queue blocker stages theme review/checks closes end to end', async () => {
+    const seams = { now: NOW, jobsText: STAGE_JOBS, eventsText: null, stopsText: null, ghostsText: null, redMasterText: null, crossReviewText: null } as const;
+    const report = await proposeHarnessChanges({ ...seams, mergeEventsText: STAGE_EVENTS });
+    expect(report.totals).toEqual({ jobs: 13, merged: 1, failed: 12 });
+    // The queue's recorded review block, conflict, required-checks block
+    // and required check failure theme their closes through the real
+    // ledger fold — evidence the check-failure set alone cannot name.
+    expect(report.clusters).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'claude-cli/work/review', failures: 1 }),
+      expect.objectContaining({ key: 'codex/fix/checks', failures: 1 }),
+      expect.objectContaining({ key: 'grok-cli/work/checks', failures: 1 }),
+      expect.objectContaining({ key: 'devin-cli/work/checks', failures: 1 }),
+      expect.objectContaining({ key: 'claude-cli/work/other', failures: 2 }),
+    ]));
+    // Unmapped stages, a cleared block, post-close evidence, withheld
+    // rows, contested claims and off-contract rows never join — the seven
+    // unexplained closes stay 'other' beside sq13's recorded timeout.
+    expect(report.clusters.filter((c) => c.key.endsWith('/other')).reduce((n, c) => n + c.failures, 0)).toBe(7);
+    expect(report.clusters).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'local/work/timeout', failures: 1 }),
+    ]));
+    // An absent, empty or malformed ledger is absent evidence — every
+    // close stays 'other' and no review cluster survives.
+    for (const mergeEventsText of [null, '', 'not json\n']) {
+      const r = await proposeHarnessChanges({ ...seams, mergeEventsText });
+      expect(r.clusters.some((c) => c.key.endsWith('/review'))).toBe(false);
+      expect(r.clusters.filter((c) => c.key.endsWith('/other')).reduce((n, c) => n + c.failures, 0)).toBe(11);
     }
   });
 

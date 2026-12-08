@@ -10,7 +10,8 @@
  * reaper's termination journals, the merge pipeline's red-master
  * journal of recorded culprit merges, the cross-review ledger's
  * recorded reject verdicts and merge-decision records, the
- * merge-events ledger's recorded check failures, and the empty-tags
+ * merge-events ledger's recorded check failures and standing
+ * queue-blocker stages, and the empty-tags
  * ledger's recorded WHY tags) plus the standing revert sets every
  * sibling outcome consumer joins — the outcome ledger, cloud tasks'
  * revertedBy, improve/revert-outcomes.jsonl and the daemon's
@@ -41,7 +42,7 @@ import { DISPATCH_EVENTS_LEDGER, dispatchEventOutcomeRows, isNodePoolLedgerRow, 
 import { redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from '../improve/merge-bisect-backlog.js';
 import { revertedPrKeys as resolveRevertedPrKeys } from '../improve/reverted.js';
 import { firstLedgerString, isPlainRecord, LEDGER_EVENT_KEYS, LEDGER_JOB_KEYS, LEDGER_LANE_KEYS, LEDGER_URL_KEYS, parseLedgerTs } from '../metrics/loop.js';
-import { foldCrossReviewDecisions, foldCrossReviews, foldEmptyTags, foldMergeEvents, ROUTER_CROSS_REVIEW_LEDGER_RELATIVE, ROUTER_EMPTY_TAGS_LEDGER_RELATIVE, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE } from '../router/outcomes.js';
+import { foldCrossReviewDecisions, foldCrossReviews, foldEmptyTags, foldMergeEvents, foldMergeQueueStages, ROUTER_CROSS_REVIEW_LEDGER_RELATIVE, ROUTER_EMPTY_TAGS_LEDGER_RELATIVE, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE } from '../router/outcomes.js';
 import { LOCAL_EVAL_EXERCISABLE, startExperiment, unexercisableReason } from './experiments.js';
 import {
   activeHarnessConfig,
@@ -110,6 +111,18 @@ export interface ProposeReport {
  * stamp exactly like the review-reject map's timestamps.
  */
 export interface ReviewDecisionTheme {
+  at: number;
+  theme: FailureTheme;
+}
+
+/**
+ * The standing per-PR merge-queue stage theme the fold joins — the queue's
+ * own blocker stage mapped to a failure theme plus its `at` stamp in ms
+ * (the instant the standing stage began, the same `since`
+ * mergeQueueStatus reports), which orders the verdict against the job's
+ * terminal stamp exactly like the review-decision map's timestamps.
+ */
+export interface MergeQueueStageTheme {
   at: number;
   theme: FailureTheme;
 }
@@ -372,6 +385,28 @@ function launchGaveUpTheme(reason: string): FailureTheme {
  */
 const EMPTY_TAG_THEMES: Readonly<Record<string, FailureTheme>> = {
   pool_cap: 'capacity',
+};
+
+/**
+ * The merge queue's standing blocker stage → cluster theme, for the
+ * stages that name a cause the theme vocabulary can act on
+ * (`foldMergeQueueStages` over metrics/merge-events.jsonl — the queue's
+ * own blocker vocabulary, src/core/fleet/merge-queue-status.ts's
+ * MergeQueueBlocker). `review` — the queue's recorded review-required
+ * block — is the same review-bounce evidence the cross-review joins
+ * read, reached through the pipeline's own sampler when the review
+ * ledger never wrote a verdict row; `required_checks` and `conflict`
+ * are recorded CI/merge-gate failures the 'checks' overlay addresses —
+ * the same theme `failureTheme` gives the conflict word. `queue` (the
+ * PR stood admitted with no blocker recorded) and `other` (a blocker
+ * outside the vocabulary) name no theme-vocabulary cause and never
+ * join: the recorded theme stands, matching the empty-tag map's
+ * fallback rule.
+ */
+const MERGE_QUEUE_STAGE_THEMES: Readonly<Record<string, FailureTheme>> = {
+  review: 'review',
+  required_checks: 'checks',
+  conflict: 'checks',
 };
 
 /**
@@ -645,6 +680,29 @@ function providerWallReceipt(row: Record<string, unknown>, event: string): boole
  * evidence's theme, and a contested or foreign claim never resolves.
  * Absent, empty or unmatched keys change nothing.
  *
+ * `mergeQueueStages` is the standing per-PR map (`owner/repo#n` ->
+ * {at, theme}) `mergeQueueStageThemes` resolves over the same
+ * <runs>/metrics/merge-events.jsonl ledger — the merge queue's own
+ * blocker stage replayed through `foldMergeQueueStages` (the same
+ * mergeQueueStatus transition rules the fleet's status reader applies)
+ * and mapped through MERGE_QUEUE_STAGE_THEMES. The check-failure join
+ * above sees only `check_observed` failure conclusions; the queue's
+ * recorded `blocked` reasons and `conflict` rows are merge-pipeline
+ * evidence that never reached it: a PR the sampler watched sit
+ * review-blocked, checks-blocked or conflicted and that was then closed
+ * unmerged is the same bounce failure, and without this join it reads
+ * `other` beside every unexplained close. The same claim rule applies:
+ * a failed job whose standing verdict was an unmerged close/reject
+ * (`unmergedClose`), whose theme is still 'other' — a recorded cause
+ * always wins, and the review, check-failure and decision joins already
+ * claimed theirs — whose verdict row names exactly one PR key claimed
+ * by that job alone, and whose claimed PR's standing stage carries a
+ * mapped theme stamped at or before the job's terminal stamp reads that
+ * theme. A stage that began after the close cannot have caused it,
+ * `queue`/`other` stages and withheld contradictory evidence never
+ * join, merged jobs are untouched, and a contested or foreign claim
+ * never resolves. Absent, empty or unmatched stages change nothing.
+ *
  * `emptyTags` is the standing per-job map (`job id` -> recorded tag)
  * `foldEmptyTags` resolves over <runs>/metrics/empty-tags.jsonl — the
  * `job.empty-tag.v1` rows the daemon's empty-tag-sync job and
@@ -695,6 +753,7 @@ export function foldOutcomes(
   reviewDecisions?: ReadonlyMap<string, ReviewDecisionTheme> | null,
   revertedPrKeys?: ReadonlySet<string> | null,
   emptyTags?: ReadonlyMap<string, string> | null,
+  mergeQueueStages?: ReadonlyMap<string, MergeQueueStageTheme> | null,
 ): Map<string, JobFact> {
   const jobs = new Map<string, JobFact>();
   const reverts = new Map<string, { at: number; theme: FailureTheme }>();
@@ -712,7 +771,8 @@ export function foldOutcomes(
   const decisionKeys = reviewDecisions != null && reviewDecisions.size > 0 ? reviewDecisions : null;
   const revertKeys = revertedPrKeys != null && revertedPrKeys.size > 0 ? revertedPrKeys : null;
   const tagMap = emptyTags != null && emptyTags.size > 0 ? emptyTags : null;
-  const needsClaims = breakKeys !== null || rejectKeys !== null || checkKeys !== null || decisionKeys !== null || revertKeys !== null;
+  const stageMap = mergeQueueStages != null && mergeQueueStages.size > 0 ? mergeQueueStages : null;
+  const needsClaims = breakKeys !== null || rejectKeys !== null || checkKeys !== null || decisionKeys !== null || revertKeys !== null || stageMap !== null;
   const claims = needsClaims ? new Map<string, Set<string>>() : null;
   const verdictPrKeys = needsClaims ? new Map<string, string | null>() : null;
   for (const text of texts) {
@@ -957,6 +1017,31 @@ export function foldOutcomes(
       job.theme = decision.theme;
     }
   }
+  // The merge-events ledger's standing queue-blocker stage is the merge
+  // pipeline's own recorded verdict on why the PR never landed — the
+  // `blocked` reasons and `conflict` rows the check-failure join cannot
+  // see. A failed job whose standing verdict was an unmerged
+  // close/reject, whose theme is still 'other' (a recorded cause always
+  // wins, and the review, check-failure and decision joins already
+  // claimed theirs), whose verdict row's pull URL is claimed by exactly
+  // that job, and whose claimed PR's standing stage maps to a theme
+  // stamped at or before the job's terminal stamp reads that theme —
+  // the same ordering rule the review-reject and decision joins apply:
+  // a stage that began after the close cannot have caused it. Merged
+  // jobs are untouched, and a contested or foreign claim never
+  // resolves.
+  if (stageMap !== null) {
+    for (const [id, job] of jobs) {
+      if (!job.failed || !job.unmergedClose || job.theme !== 'other') continue;
+      const prKey = verdictPrKeys?.get(id) ?? null;
+      if (prKey === null) continue;
+      const claimants = claims?.get(prKey);
+      if (claimants?.size !== 1 || !claimants.has(id)) continue;
+      const stage = stageMap.get(prKey);
+      if (stage === undefined || stage.at > job.at) continue;
+      job.theme = stage.theme;
+    }
+  }
   // The empty-tags ledger is the fleet's recorded WHY for jobs that
   // ended empty — but the tag describes the empty episode, never the
   // standing verdict, so it joins only a failed job whose theme is
@@ -1178,7 +1263,9 @@ export interface ProposeOptions {
    * Runs metrics/merge-events.jsonl text override (tests); absent = read
    * the ledger under <runsDir>/metrics/. The recorded check_observed
    * failure conclusions join the fold as checks-theme evidence on
-   * unmerged-close failures.
+   * unmerged-close failures, and the queue's standing blocker stages
+   * (`blocked` reasons, conflicts) join as review/checks-theme evidence
+   * on the same failures.
    */
   mergeEventsText?: string | null;
   /**
@@ -1264,6 +1351,34 @@ function mergeQueueCheckKeys(text: string): Set<string> {
 }
 
 /**
+ * The standing per-PR merge-queue stage themes one merge-events ledger
+ * text resolves: `owner/repo#n` -> the queue's standing blocker stage
+ * mapped to a failure theme (`MERGE_QUEUE_STAGE_THEMES` over
+ * `foldMergeQueueStages` — the mergeQueueStatus replay: `blocked`
+ * reasons, `conflict` rows, `eligible`/`checks_passed` boundaries and
+ * required non-success `check_observed` rows grouped by instant and
+ * replayed oldest-first, contradictory same-instant verdicts withheld).
+ * The check-failure join above reads only `check_observed` failure
+ * conclusions; this map carries the queue's recorded blocker verdicts —
+ * review blocks, required-checks blocks and conflicts — that never
+ * produce a check-failure row. Only a mapped stage joins (`queue` and
+ * `other` name no theme cause), only a parseable stage `at` orders the
+ * verdict against the job's terminal stamp, and withheld or absent
+ * stages stay absent — unknown stays unknown.
+ */
+function mergeQueueStageThemes(text: string): Map<string, MergeQueueStageTheme> {
+  const stages = new Map<string, MergeQueueStageTheme>();
+  for (const [key, evidence] of foldMergeQueueStages(text)) {
+    const theme = MERGE_QUEUE_STAGE_THEMES[evidence.stage];
+    if (theme === undefined) continue;
+    const at = parseLedgerTs(evidence.at);
+    if (at === null) continue;
+    stages.set(key, { at, theme });
+  }
+  return stages;
+}
+
+/**
  * The standing per-PR merge-decision themes one cross-review ledger
  * text resolves: `owner/repo#n` -> the newest dated `kind:'decision'`
  * row's mapped failure theme (`crossReviewDecisionTheme` over
@@ -1338,6 +1453,7 @@ export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<
     crossReviewText === null ? null : crossReviewDecisionThemes(crossReviewText),
     revertedKeys,
     emptyTagsText === null ? null : foldEmptyTags(emptyTagsText, now.getTime()),
+    mergeEventsText === null ? null : mergeQueueStageThemes(mergeEventsText),
   );
   const health = opts.laneHealth ?? null;
   const clusters = clusterFailures(jobs, health);

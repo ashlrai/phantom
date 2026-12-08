@@ -427,6 +427,23 @@ authority surface (`src/core/learn/propose.ts`).
    the fold keeps no per-failure timestamp, so the job's own stamp
    stays, merged jobs are untouched, and a contested or foreign claim
    never resolves.
+   The same ledger's standing queue-blocker stage — `foldMergeQueueStages`,
+   the mergeQueueStatus replay over the `blocked` reasons, `conflict`
+   rows, `eligible`/`checks_passed` boundaries and required non-success
+   `check_observed` rows the check-failure set cannot see — contributes
+   the queue's own verdict on why the PR never landed: a failed job
+   whose standing terminal verdict was an unmerged close/reject, whose
+   theme is still `other` — a recorded cause always wins, and the
+   review, check-failure and decision joins already claimed theirs —
+   whose verdict row names exactly one `owner/repo#n` pull URL claimed
+   by that job alone, and whose claimed PR's standing stage maps to a
+   theme (`review` → `review`, `required_checks`/`conflict` → `checks`)
+   stamped at or before the job's terminal stamp reads that theme. The
+   stage's `at` is the instant the standing stage began, so a block
+   recorded after the close cannot have caused it; `queue` and `other`
+   stages name no theme-vocabulary cause and never join, contradictory
+   same-instant verdicts withhold the PR's evidence, merged jobs are
+   untouched, and a contested or foreign claim never resolves.
    The empty-tags ledger (`metrics/empty-tags.jsonl`, the same
    `foldEmptyTags` collapse the outcome fold's `empty_tag` join reads —
    the `job.empty-tag.v1` rows the daemon's empty-tag-sync job and

@@ -1301,7 +1301,8 @@ outcomes closure may import directly; outcomes.ts re-exports it),
 `foldRouteDecisions(text)`,
 `foldMarketHandoffAdvisories(text)`,
 `foldEmptyTags(text, throughMs?)`, `foldMergeEvents(text)`,
-`foldMergeEventsCiFirstPass(text, {truncated?, throughMs?})`, `foldRewardSignals(text)`,
+`foldMergeEventsCiFirstPass(text, {truncated?, throughMs?})`,
+`foldMergeQueueStages(text)`, `foldRewardSignals(text)`,
 `foldLaunchCosts(text)`,
 `readLedgerFile(path, limit?)`,
 `readLedgerTail(path, maxBytes?)`,
@@ -1606,6 +1607,22 @@ the `truncated`/`throughMs` options mirroring the read's bounds — so
 producers outside the router outcome join (the pr-telemetry sync stamps
 `ciPassedFirstTry` on `pr.merged`/`pr.reverted` rows from it) apply
 identical semantics instead of re-deriving them.
+`foldMergeQueueStages` exposes each PR's standing queue-blocker stage as
+a standalone `owner/repo#n` → `{stage, at}` map over the same parse and
+validation rules: the stage-relevant rows (`queued`/`eligible`/`blocked`/
+`conflict`/`checks_passed`/`check_observed`) group by parsed `at`
+millisecond and replay oldest-first under mergeQueueStatus's transition
+rules — `blocked` asserts its recorded reason, `conflict` asserts
+`conflict`, `eligible` returns the PR to `queue`, `checks_passed` clears
+only a `required_checks` stage, `queued` admits only from no recorded
+stage and never clears a blocker, and a required non-success
+`check_observed` asserts `required_checks` (re-asserting a standing
+`conflict`). A group whose rows assert more than one distinct stage
+withholds the PR's evidence entirely; `at` is the canonical ISO stamp of
+the instant the standing stage began — the same `since`
+mergeQueueStatus reports — so a consumer can order stage evidence
+against a job's terminal stamp. Resolved stages only, unknown or
+withheld PRs absent rather than null.
 A merge verdict, including one filled from the reward journal, and
 individual check observations leave CI first-pass evidence unknown
 (`null`) when the all-required-checks-passed boundary is absent. The read degrades

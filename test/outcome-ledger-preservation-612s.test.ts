@@ -14,6 +14,7 @@ import {
   foldMarketHandoffAdvisories,
   foldMergeEvents,
   foldMergeEventsCiFirstPass,
+  foldMergeQueueStages,
   foldRewardSignals,
   foldReviewSignals,
   foldRouteDecisionWorkClasses,
@@ -2962,6 +2963,106 @@ describe('router outcome merge-events join', () => {
       expect.objectContaining({ job_id: 'J2', ci_first_pass: false }),
       expect.objectContaining({ job_id: 'J3', ci_first_pass: true }),
     ]));
+  });
+});
+
+describe('router outcome merge-queue stage fold', () => {
+  // Canonical ISO with milliseconds — the fold emits new Date(ms).toISOString(),
+  // so '.000Z' spellings round-trip exactly.
+  const T = (h: number): string => `2026-11-21T${String(h).padStart(2, '0')}:00:00.000Z`;
+
+  it('replays each PR\'s standing blocker stage under mergeQueueStatus\'s transition rules', () => {
+    const stages = foldMergeQueueStages([
+      // Malformed and non-object rows never count.
+      'not json', '[1,2]', '42', '',
+      // Bad repo/pr/type shapes and untimed stage rows skip.
+      JSON.stringify({ repo: 'no-slash', pr: 1, type: 'blocked', reason: 'review', at: T(1) }),
+      JSON.stringify({ repo: 'a/b', pr: 0, type: 'blocked', reason: 'review', at: T(1) }),
+      JSON.stringify({ repo: 'a/b', pr: 1, type: 'sideways', at: T(1) }),
+      JSON.stringify({ repo: 'a/b', pr: 1, type: 'blocked', reason: 'review' }),
+      JSON.stringify({ repo: 'a/b', pr: 1, type: 'blocked', reason: 'review', at: 'not a time' }),
+      // blocked needs an in-vocabulary reason; check_observed a recorded
+      // conclusion and a boolean-or-absent required.
+      JSON.stringify({ repo: 'a/b', pr: 1, type: 'blocked', at: T(1) }),
+      JSON.stringify({ repo: 'a/b', pr: 1, type: 'blocked', reason: 'sideways', at: T(1) }),
+      JSON.stringify({ repo: 'a/b', pr: 1, type: 'check_observed', conclusion: 'green', required: true, at: T(1) }),
+      JSON.stringify({ repo: 'a/b', pr: 1, type: 'check_observed', conclusion: 'failure', required: 'yes', at: T(1) }),
+      // PR 7: queue admission then a review block — the block stands.
+      mergeEvent(7, 'opened'),
+      mergeEvent(7, 'queued', { at: T(0) }),
+      mergeEvent(7, 'blocked', { reason: 'review', at: T(1) }),
+      // PR 8: a required non-success observation is the required_checks stage.
+      mergeEvent(8, 'check_observed', { conclusion: 'failure', required: true, at: T(1) }),
+      // PR 9: a conflict stands through a later required check failure —
+      // the re-assertion never moves the stage's start.
+      mergeEvent(9, 'conflict', { at: T(1) }),
+      mergeEvent(9, 'check_observed', { conclusion: 'failure', required: true, at: T(2) }),
+      // PR 10: checks_passed clears only a required_checks stage.
+      mergeEvent(10, 'blocked', { reason: 'required_checks', at: T(1) }),
+      mergeEvent(10, 'checks_passed', { at: T(2) }),
+      // PR 11: queued never clears a blocker; eligible returns to queue.
+      mergeEvent(11, 'blocked', { reason: 'review', at: T(1) }),
+      mergeEvent(11, 'queued', { at: T(2) }),
+      mergeEvent(11, 'eligible', { at: T(3) }),
+      // PR 12: same-instant contradictory verdicts withhold the PR.
+      mergeEvent(12, 'blocked', { reason: 'review', at: T(1) }),
+      mergeEvent(12, 'conflict', { at: T(1) }),
+      // PR 13: rows replay by parsed instant, not append order — the
+      // earlier-stamped eligible wins over the later-appended review block.
+      mergeEvent(13, 'eligible', { at: T(3) }),
+      mergeEvent(13, 'blocked', { reason: 'review', at: T(1) }),
+      // PR 14: non-required and successful observations never move a stage.
+      mergeEvent(14, 'check_observed', { conclusion: 'failure', at: T(1) }),
+      mergeEvent(14, 'check_observed', { conclusion: 'success', required: true, at: T(2) }),
+      // PR 15: an out-of-vocabulary blocker stage still stands — the fold
+      // reports the queue's own vocabulary; consumers map what they can.
+      mergeEvent(15, 'blocked', { reason: 'other', at: T(1) }),
+      // PR 16: repo case canonicalizes to the same prKey.
+      mergeEvent(16, 'blocked', { reason: 'review', at: T(1), repo: 'AshlrAI/Phantom' }),
+      // Non-stage types never move a stage: toggles, terminals, retries.
+      mergeEvent(17, 'auto_merge_enabled'),
+      mergeEvent(17, 'merged'),
+      mergeEvent(17, 'retry_requested', { head_sha: 'abc123', at: T(1) }),
+    ].map(r => typeof r === 'string' ? r : JSON.stringify(r)).join('\n'));
+    expect(stages.get('ashlrai/phantom#7')).toEqual({ stage: 'review', at: T(1) });
+    expect(stages.get('ashlrai/phantom#8')).toEqual({ stage: 'required_checks', at: T(1) });
+    expect(stages.get('ashlrai/phantom#9')).toEqual({ stage: 'conflict', at: T(1) });
+    expect(stages.get('ashlrai/phantom#10')).toEqual({ stage: 'queue', at: T(2) });
+    expect(stages.get('ashlrai/phantom#11')).toEqual({ stage: 'queue', at: T(3) });
+    expect(stages.has('ashlrai/phantom#12')).toBe(false);
+    expect(stages.has('ashlrai/phantom#1')).toBe(false);
+    expect(stages.get('ashlrai/phantom#13')).toEqual({ stage: 'queue', at: T(3) });
+    expect(stages.has('ashlrai/phantom#14')).toBe(false);
+    expect(stages.get('ashlrai/phantom#15')).toEqual({ stage: 'other', at: T(1) });
+    expect(stages.get('ashlrai/phantom#16')).toEqual({ stage: 'review', at: T(1) });
+    expect(stages.has('ashlrai/phantom#17')).toBe(false);
+    expect(stages.size).toBe(8);
+    expect(foldMergeQueueStages('')).toEqual(new Map());
+  });
+
+  it('groups rows by parsed instant and never lets queued contradict an explicit verdict', () => {
+    const stages = foldMergeQueueStages([
+      // '.000Z' and 'Z' spellings of one instant group together; the same
+      // verdict twice is not a contradiction.
+      mergeEvent(21, 'blocked', { reason: 'review', at: '2026-11-21T01:00:00.000Z' }),
+      mergeEvent(21, 'blocked', { reason: 'review', at: '2026-11-21T01:00:00Z' }),
+      // A queued row shares the block's instant without contradicting it.
+      mergeEvent(22, 'queued', { at: '2026-11-21T02:00:00.000Z' }),
+      mergeEvent(22, 'blocked', { reason: 'conflict', at: '2026-11-21T02:00:00Z' }),
+      // A required check failure after a standing review block asserts
+      // required_checks — a real transition at its own instant.
+      mergeEvent(23, 'blocked', { reason: 'review', at: '2026-11-21T03:00:00Z' }),
+      mergeEvent(23, 'check_observed', { conclusion: 'pending', required: true, at: '2026-11-21T04:00:00.000Z' }),
+      // The same pair at one instant is contradictory — withheld.
+      mergeEvent(24, 'blocked', { reason: 'review', at: '2026-11-21T03:00:00Z' }),
+      mergeEvent(24, 'check_observed', { conclusion: 'pending', required: true, at: '2026-11-21T03:00:00.000Z' }),
+    ].map(r => JSON.stringify(r)).join('\n'));
+    expect(stages.get('ashlrai/phantom#21')).toEqual({ stage: 'review', at: '2026-11-21T01:00:00.000Z' });
+    expect(stages.get('ashlrai/phantom#22')).toEqual({ stage: 'conflict', at: '2026-11-21T02:00:00.000Z' });
+    // pending is a non-success conclusion: the stage moves review ->
+    // required_checks at the later instant.
+    expect(stages.get('ashlrai/phantom#23')).toEqual({ stage: 'required_checks', at: '2026-11-21T04:00:00.000Z' });
+    expect(stages.has('ashlrai/phantom#24')).toBe(false);
   });
 });
 
