@@ -925,8 +925,12 @@ export function isGoodFirstIssueItem(item: SupplyContributorItem): boolean {
  *  agrees with the marks a --json consumer sees on it: an item lands in
  *  the flagged tier iff it carries at least one mark. */
 export function contributorItemFlagged(item: SupplyContributorItem): boolean {
+  // An empty mark list carries no mark — the same `.length > 0` reading
+  // supplyVettingMarks applies to the candidate's derived fields, so the
+  // item-level verdict can never diverge from the candidate-level one on a
+  // hand-built or future-emitted `triageHold: []`/`notWorkable: []`.
   return item.assigned === true || item.locked === true ||
-    item.triageHold !== undefined || item.notWorkable !== undefined;
+    (item.triageHold?.length ?? 0) > 0 || (item.notWorkable?.length ?? 0) > 0;
 }
 
 /** The triage hold labels docs/COMMUNITY.md names for work that is "not
