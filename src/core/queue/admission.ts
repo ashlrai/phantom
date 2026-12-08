@@ -96,7 +96,12 @@ export interface AdmissionReport {
   worktreesParked?: number;
   daemon: { tickAgeSeconds: number | null; maxAgeSeconds: number; error: string | null };
   cap: number; hardCap: number | null; adaptiveCap: number | null; running: number; installLock: { holder: InstallLockHolder | null };
-  /** Set when an admission.v2 snapshot exists but is missing its `ts` or older than DAEMON_TICK_MAX_S; the report then comes from live probes. */
+  /**
+   * Set when an admission.v2 snapshot exists but is not reported as the live
+   * decision — missing its `ts`, older than DAEMON_TICK_MAX_S (or dated far
+   * enough ahead this clock cannot call it fresh), or carrying no readable
+   * `admit` verdict — and the report then comes from live probes.
+   */
   staleSnapshot?: { ts: string | null; ageSeconds: number | null };
 }
 
@@ -192,7 +197,6 @@ async function readAdmissionState(opts: ReadAdmissionOptions, root: string, now:
     const rawAgeS = (now - writtenAt) / 1000;
     const fresh = Number.isFinite(rawAgeS) && Math.abs(rawAgeS) <= DAEMON_TICK_MAX_S;
     const ageSeconds = Number.isFinite(rawAgeS) ? Math.max(0, rawAgeS) : null;
-    if (a.schema === 'dispatchd.admission.v2' && typeof a.admit === 'boolean' && !fresh) staleSnapshot = { ts, ageSeconds };
     if (a.schema === 'dispatchd.admission.v2' && typeof a.admit === 'boolean' && fresh) return {
       admit: a.admit, reason: typeof a.reason === 'string' ? a.reason : null,
       reasons: Array.isArray(a.reasons) ? a.reasons as string[] : [], disabled: a.disabled === true,
@@ -206,6 +210,11 @@ async function readAdmissionState(opts: ReadAdmissionOptions, root: string, now:
       installLock: { holder: a.install_lock_holder as InstallLockHolder | null }, snapshot: a,
       lanes: a.lanes as Record<string, LaneAdmission> | undefined,
     };
+    // Any other v2 file — a stale or missing timestamp, or a verdict field that
+    // is not the boolean dispatchd always writes — is still a dispatcher snapshot
+    // on disk, so name it rather than reporting it as indistinguishable from a
+    // host that never ran the pinned dispatcher.
+    if (a.schema === 'dispatchd.admission.v2') staleSnapshot = { ts, ageSeconds };
   } catch { /* Older hosts use the legacy probes below. */ }
   const alive = opts.pidAlive ?? defaultAlive;
 

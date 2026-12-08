@@ -699,7 +699,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
           }
         }
       } catch { /* the beat already landed; the work count is an annotation */ }
-      return { nodeId: s.nodeId, leader: beat.leader?.nodeId === s.nodeId, expiresAt: beat.expiresAt,
+      return { nodeId: s.nodeId, session: s.session, leader: beat.leader?.nodeId === s.nodeId, expiresAt: beat.expiresAt,
         ...(beat.slots === undefined ? {} : { slots: beat.slots }),
         ...(beat.held === undefined ? {} : { held: beat.held }),
         ...(open === undefined ? {} : { open }),
