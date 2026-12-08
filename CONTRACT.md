@@ -2413,7 +2413,15 @@ distinct `blocked_reasons` tally, `check_failures`,
 `recuts` counts over members whose PR recorded each signal — the same
 post-publish friction tallies `router.weight-proposals` carries, advisory
 context never folded into the weight, with the block null when no member
-recorded merge-queue evidence. Proposed
+recorded merge-queue evidence. Each cohort also reports
+`red_master_known`/`red_master` — the red-master.jsonl incident evidence
+the outcome fold joined for each member's standing PR: `unresolved`
+counts members whose recorded incident still had no fix at report time
+and `minutes_to_fix_mean` the mean recorded detection→fix span over the
+resolved incidents, null when none resolved — the same post-merge
+breakage tallies `router.weight-proposals` carries, advisory context
+never folded into the weight, with the block null when no member
+recorded red-master evidence. Proposed
 weights are the cohort
 merge rate over the work-class pool merge rate clamped
 to `1 ± maxShift` (defaults 5 and 0.1). `apply` appends deduplicated

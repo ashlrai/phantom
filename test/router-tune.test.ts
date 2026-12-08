@@ -492,6 +492,66 @@ describe('tuneRouterWeights', () => {
     expect(byLane['lane-a']!.status).toBe('proposed');
   });
 
+  it('tallies joined red-master incident evidence per cohort without feeding the weight', async () => {
+    // The outcome fold joins red_master from <runs>/metrics/red-master.jsonl
+    // through each job's standing PR claim — the same join
+    // router.weight-proposals tallies per group. lane-a's three members all
+    // recorded incidents (two resolved, one still unfixed); lane-b's j4
+    // recorded an unresolved incident while j5's PR saw none; lane-c's jobs
+    // carry no PR claim and join nothing.
+    const pr = (n: number) => `https://github.com/ashlrai/phantom/pull/${n}`;
+    const jobs = [
+      // j1 merged, then recorded as a red-master culprit — fixed in 45 minutes.
+      JSON.stringify({ job: 'j1', event: 'claim', lane: 'lane-a', pr_url: pr(201), ts: '2026-11-01T00:00:00Z' }),
+      JSON.stringify({ job: 'j1', lane: 'lane-a', phase: 'MERGED', pr_url: pr(201), ts: '2026-11-01T02:00:00Z', mergedAt: '2026-11-01T03:00:00Z' }),
+      // j2 merged, culprit of an incident still unfixed at report time.
+      JSON.stringify({ job: 'j2', event: 'claim', lane: 'lane-a', pr_url: pr(202), ts: '2026-11-01T00:10:00Z' }),
+      JSON.stringify({ job: 'j2', lane: 'lane-a', phase: 'MERGED', pr_url: pr(202), ts: '2026-11-01T02:10:00Z', mergedAt: '2026-11-01T03:10:00Z' }),
+      // j3 merged, culprit fixed in 15 minutes — mean over resolved is 30.
+      JSON.stringify({ job: 'j3', event: 'claim', lane: 'lane-a', pr_url: pr(203), ts: '2026-11-01T00:20:00Z' }),
+      JSON.stringify({ job: 'j3', lane: 'lane-a', phase: 'MERGED', pr_url: pr(203), ts: '2026-11-01T02:20:00Z', mergedAt: '2026-11-01T03:20:00Z' }),
+      // lane-b: j4 merged with an unresolved incident; j5 merged clean.
+      JSON.stringify({ job: 'j4', event: 'claim', lane: 'lane-b', pr_url: pr(204), ts: '2026-11-01T00:30:00Z' }),
+      JSON.stringify({ job: 'j4', lane: 'lane-b', phase: 'MERGED', pr_url: pr(204), ts: '2026-11-01T02:30:00Z', mergedAt: '2026-11-01T03:30:00Z' }),
+      JSON.stringify({ job: 'j5', event: 'claim', lane: 'lane-b', pr_url: pr(205), ts: '2026-11-01T00:40:00Z' }),
+      JSON.stringify({ job: 'j5', lane: 'lane-b', phase: 'MERGED', pr_url: pr(205), ts: '2026-11-01T02:40:00Z', mergedAt: '2026-11-01T03:40:00Z' }),
+      // lane-c: merged jobs with no PR claim join no red-master evidence.
+      job('c1', 'lane-c', true), job('c2', 'lane-c', true),
+    ].join('\n');
+    const root = mkdtempSync(join(tmpdir(), 'router-tune-'));
+    roots.push(root);
+    mkdirSync(join(root, 'metrics'), { recursive: true });
+    writeFileSync(join(root, 'metrics', 'jobs.jsonl'), jobs);
+    // Contract-valid red-master rows: fixed_et and minutes_to_fix are null
+    // together on an unresolved incident, set together on a resolved one.
+    writeFileSync(join(root, 'metrics', 'red-master.jsonl'), [
+      '{"detected_et":"2026-11-01 04:30:00 EST","culprit_sha":"abc1234","culprit_pr":201,"fix_pr":210,"fixed_et":"2026-11-01 05:15:00 EST","minutes_to_fix":45}',
+      '{"detected_et":"2026-11-01 04:40:00 EST","culprit_sha":"def5678","culprit_pr":202,"fix_pr":null,"fixed_et":null,"minutes_to_fix":null}',
+      '{"detected_et":"2026-11-01 04:50:00 EST","culprit_sha":"aaa9999","culprit_pr":203,"fix_pr":211,"fixed_et":"2026-11-01 05:05:00 EST","minutes_to_fix":15}',
+      '{"detected_et":"2026-11-01 05:00:00 EST","culprit_sha":"bbb1111","culprit_pr":204,"fix_pr":null,"fixed_et":null,"minutes_to_fix":null}',
+      // An incident for a PR no job claims joins nothing.
+      '{"detected_et":"2026-11-01 05:10:00 EST","culprit_sha":"ccc2222","culprit_pr":999,"fix_pr":null,"fixed_et":null,"minutes_to_fix":null}',
+    ].join('\n'));
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 3, resolved: 3, merged: 3,
+      red_master_known: 3,
+      // One unresolved incident; the resolved spans average (45 + 15) / 2.
+      red_master: { unresolved: 1, minutes_to_fix_mean: 30 },
+    });
+    expect(byLane['lane-b']).toMatchObject({
+      red_master_known: 1,
+      // No resolved incident: the mean is unknown, never a zeroed figure.
+      red_master: { unresolved: 1, minutes_to_fix_mean: null },
+    });
+    // No PR claim and no incident rows: honest zero-known, null block.
+    expect(byLane['lane-c']).toMatchObject({ red_master_known: 0, red_master: null });
+    // Advisory only: every cohort held every resolved merge, so each
+    // weight stays the pool rate — breakage evidence never feeds it.
+    expect(report.cohorts.every((c) => c.weight === 1 && c.status === 'proposed')).toBe(true);
+  });
+
   it('reports an all-zero non_held block with null tallies when every outcome held', async () => {
     const root = runsDir(cohortJobs('a', 'lane-a', 6, 6).join('\n'));
     const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW });
