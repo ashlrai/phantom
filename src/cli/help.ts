@@ -1160,6 +1160,10 @@ export function agentDocsText(): string {
   lines.push('over MCP; read-only, optional topic/snapshot, audience gates');
   lines.push('and send policy evaluated but never admit a send, unknown stays');
   lines.push('unknown, five-second bound.');
+  lines.push('Comms Slack trace: ashlr_comms_slack_trace — the per-request');
+  lines.push('Slack trace (`phm fleet slack-trace`/`fleet_slack_trace`) over');
+  lines.push('MCP; read-only, optional thread/channelId/messageTs/workState,');
+  lines.push('offline only, unknown stays unknown, five-second bound.');
   lines.push('Comms claim notices: ashlr_comms_claim_notices — the Slack');
   lines.push('claim-notice delivery evidence (`phm fleet claim-notices`/');
   lines.push('`fleet_claim_notices`) over MCP; read-only, no arguments, joins');
