@@ -374,6 +374,27 @@ authority surface (`src/core/learn/propose.ts`).
    `checks` — the incident is default-branch check breakage. The set
    carries no timestamp, so the merge's own stamp stays, and a contested
    or foreign claim never resolves.
+   The standing revert sets every sibling outcome consumer joins —
+   `improve/reverted.ts`'s `revertedPrKeys()` union of the outcome
+   ledger's reverted outcomes, cloud tasks' `outcome.revertedBy`, the
+   `improve/revert-outcomes.jsonl` scan detections (`phm fleet reverts
+   --record`, reverts only git history proves) and the daemon's
+   post-merge observation ledger's git-revert detections — contribute
+   the reverted merges the jobs ledger never spells: a reverted merge
+   often leaves no `jobs.jsonl` row for the original job (a hand-landed
+   revert commit, or a revert PR that never wrote one), so without the
+   join a merged-then-reverted job reads merged forever and its failure
+   never clusters. A merged job whose verdict row names exactly one
+   `owner/repo#n` pull URL claimed by that job alone and standing in
+   the set counts as failed, theme `checks` — the same theme the
+   fold's own `reverted` fallback produces (`failureTheme` maps the
+   revert word to checks): recorded evidence the merge failed
+   verification downstream. The set carries no per-revert timestamp the
+   fold can order, so the merge's own stamp stays; a re-landed change
+   is already absent from the standing set upstream
+   (`standingRevertKeys` keeps only newest records with no
+   `relandedBy`); jobs an inline revert already flipped keep that
+   evidence's theme; and a contested or foreign claim never resolves.
    The cross-review ledger (`<ashlr>/fleet/cross-review.jsonl`, the same
    audit journal the outcome fold's `cross_review` join reads through
    `foldCrossReviews`) contributes the review verdicts a bare CLOSED row
@@ -401,6 +422,24 @@ authority surface (`src/core/learn/propose.ts`).
    the fold keeps no per-failure timestamp, so the job's own stamp
    stays, merged jobs are untouched, and a contested or foreign claim
    never resolves.
+   The same ledger's `kind:'decision'` rows — the merge pipeline's own
+   recorded action on the PR (`foldCrossReviewDecisions`, consumed
+   through `crossReviewDecisionThemes`) — contribute the gate verdicts
+   neither the review-verdict nor the merge-events join can always
+   name: a `reject` action's `verdict-reject`/`review:*` codes theme
+   `review` (plus `tier1-semantic-reject`/`semantic:*`, the second-pass
+   semantic review's reject while the primary verdict approved), its
+   `tier1-failed`/tier1 failure codes theme `checks` as deterministic
+   verification evidence, and a `hold` action carrying a checks-gate
+   code (`checks-unreadable`/`checks-stale`/`checks-missing`/
+   `checks-not-successful`/`tier1-full-ci-missing`) themes `checks` —
+   recorded CI-gate evidence for the heads that never produced a
+   `check_observed` failure conclusion. Escalate, re-review and
+   enable-auto-merge actions, kill-switch/paused/invalid-head holds,
+   review-failed holds and every unmapped code are pipeline or
+   reviewer-infrastructure states and never join; only a dated decision
+   stamped at or before the job's terminal stamp orders against the
+   close, the same claim rule applies, and merged jobs are untouched.
 2. **Cluster.** Failed jobs group by engine, tier and reason theme (`timeout`,
    `empty`, `capacity`, `checks`, `format`, `review`, `other`). A cluster needs at least
    3 failures; its score is failures weighted by the lane's error rate (an

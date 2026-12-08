@@ -1035,8 +1035,9 @@ items naming envelope id, owner labels, cursor and lease deadline,
 expiry that ends the disagreement; `UNKNOWN` — a claim store that could
 not be read — reports `unavailable` with a null pending, never an empty
 verdict passed off as fact, and VERIFIED with both stores absent is
-`missing`; deep links `phm fleet claim-drift`, `phm agents bus show`,
-`phm agents bus claim list --key`) — and the Slack claim-transition
+`missing`; deep links `phm fleet claim-drift --resolve` — the write path
+that heals each reported row and re-reads the verdict — `phm agents bus
+show`, `phm agents bus claim list --key`) — and the Slack claim-transition
 notices the claim-notice pass still owes or can never deliver (the same
 `readClaimNoticeView` projection `ashlr_comms_claim_notices`, `phm fleet
 claim-notices`, the fleet-claim-notices API and the Verse

@@ -170,7 +170,7 @@ export async function planLaunchable(
   const sharedFree = paused ? 0 : dispatcherAdmissionHeadroom(data.admission, data.last_tick);
   const market = inputs.market ?? null;
   const ctx = market === null ? null
-    : marketContext({ ...market, nowMs: market.nowMs ?? nowMs });
+    : marketContext({ ...market, nowMs: market.nowMs ?? nowMs, routerQueue: inputs.routerQueue ?? market.routerQueue });
   const lanes = new Map<string, LaunchableLane>();
   const statusHeld = new Map<string, boolean>();
   const laneHealthy = new Map<string, boolean>();
@@ -204,7 +204,7 @@ export async function planLaunchable(
   const fillerHold = options.fillerHold === true;
   const countedJobs = new Set<string>();
   const surviving: ReadyMarketRow[] = [];
-  for (const row of parseReadyMarketRows(inputs.readyTsv, inputs.routerQueue, market?.promptTexts, market?.admission).rows) {
+  for (const row of parseReadyMarketRows(inputs.readyTsv, inputs.routerQueue, market?.promptTexts, market?.admission, market?.retryBlocks).rows) {
     if (countedJobs.has(row.id) || excluded.has(row.id) || (fillerHold && FILLER_ID.test(row.id))) continue;
     if (!(await options.promptExists(row.prompt))) continue;
     countedJobs.add(row.id);

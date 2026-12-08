@@ -987,9 +987,11 @@ export function agentDocsText(): string {
   lines.push('Agent bus send: ashlr_agent_bus_send — the `phm agents bus dm`/`post`/');
   lines.push('`channel <name> post`/`channel <name> heartbeat`/`handoff`/`wake` verbs');
   lines.push('over MCP (op per verb); append-class and KILL-gated like every bus write.');
-  lines.push('Agent bus reply: ashlr_agent_bus_reply — the `phm fleet bus-reply`/');
-  lines.push('`bus-reply-stdin`/`work-result` verbs over MCP; append-class and');
-  lines.push('KILL-gated, posts one reply or evidence receipt per requestId.');
+  lines.push('Agent bus reply: ashlr_agent_bus_reply — registered but disabled');
+  lines.push('over MCP until the caller can be authenticated as the request');
+  lines.push('recipient; post replies through `phm fleet bus-reply`/');
+  lines.push('`bus-reply-stdin`/`work-result` — the same postBusReply core,');
+  lines.push('append-class and KILL-gated.');
   lines.push('Agent bus join: ashlr_agent_bus_join — the `phm agents bus id');
   lines.push('register`/`channel create|join|leave` registry writes over MCP;');
   lines.push('append-class and KILL-gated like every bus write.');
