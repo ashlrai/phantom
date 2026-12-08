@@ -58,10 +58,12 @@ describe('fleet_work_statuses argument parsing', () => {
   it('maps every shared registry filter onto the list options', () => {
     expect(parseFleetWorkStatusesArgs({
       job: 'RQ-9', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'blocked',
+      provider: 'claude',
       repo: 'AshlrAI/Phantom', since: '1800000000000', before: '2026-01-02T00:00:00.000Z',
       contains: 'worker', limit: 25,
     })).toEqual({
       job: 'RQ-9', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'blocked',
+      provider: 'claude',
       repo: 'ashlrai/phantom', since: 1_800_000_000_000, before: Date.parse('2026-01-02T00:00:00.000Z'),
       contains: 'worker', limit: 25,
     });
@@ -77,6 +79,7 @@ describe('fleet_work_statuses argument parsing', () => {
       { owner: 'has space' }, { owner: '' }, { owner: 5 }, { owner: null },
       { excludeOwner: 'has space' }, { excludeOwner: '' }, { excludeOwner: 5 }, { excludeOwner: null },
       { status: 'bogus' }, { status: 'RUNNING' }, { status: 1 }, { status: null },
+      { provider: 'bogus' }, { provider: 'Devin' }, { provider: 5 }, { provider: null },
       { repo: 'not a slug' }, { repo: 'has space/x' }, { repo: 5 }, { repo: null },
       { since: 5 }, { since: 'bogus' }, { since: null }, { since: '' },
       { before: 5 }, { before: 'bogus' }, { before: null }, { before: '' },
@@ -108,12 +111,14 @@ describe('fleet_work_statuses reader', () => {
     };
     const result = await readFleetWorkStatuses(
       { job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'running',
+        provider: 'devin',
         repo: 'ashlrai/phantom', since: 1_700_000_000_000, before: 1_900_000_000_000,
         contains: 'worker', limit: 10 },
       { list },
     );
     expect(seen).toEqual([{
       job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'running',
+      provider: 'devin',
       repo: 'ashlrai/phantom', since: 1_700_000_000_000, before: 1_900_000_000_000,
       contains: 'worker', limit: 10,
     }]);
@@ -159,6 +164,7 @@ describe('fleet_work_statuses MCP tool', () => {
         owner: { type: 'string' },
         excludeOwner: { type: 'string' },
         status: { type: 'string', enum: ['queued', 'running', 'idle', 'rescheduled', 'blocked', 'done', 'failed', 'terminated'] },
+        provider: { type: 'string', enum: ['grokbot', 'openai-dot', 'codex-cmp', 'codex-personal', 'devin', 'cursor-cloud', 'claude', 'glm', 'stacksync', 'local'] },
         repo: { type: 'string' },
         since: { type: 'string' },
         before: { type: 'string' },
@@ -173,6 +179,7 @@ describe('fleet_work_statuses MCP tool', () => {
     [{ root: '/tmp/fake-root' }], [{ path: '/tmp/x' }], [{ cwd: '/tmp' }], [{ now: 5 }],
     [{ job: 'has space' }], [{ job: 5 }], [{ owner: 'has space' }], [{ owner: 5 }],
     [{ excludeOwner: 'has space' }], [{ status: 'bogus' }], [{ status: 'RUNNING' }], [{ status: 1 }],
+    [{ provider: 'bogus' }], [{ provider: 'Devin' }], [{ provider: 5 }],
     [{ repo: 'not a slug' }], [{ repo: 'has space/x' }], [{ repo: 5 }],
     [{ since: 'bogus' }], [{ before: 5 }], [{ contains: '' }], [{ contains: 'x'.repeat(513) }],
     [{ limit: 0 }], [{ limit: 1.5 }], [{ limit: '5' }], [{ limit: 513 }],

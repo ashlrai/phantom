@@ -630,6 +630,28 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         }, { watch: opts.rejoinWatch === true });
       }
       const advertisedCaps = [...new Set(caps)].sort();
+      // `fenced` is the complement routedJobs cannot carry: the scoped
+      // routable jobs this fresh advertisement cannot take, in the same
+      // { jobs, caps, auth, declined, capsNeeded } shape an empty pull, a
+      // beat and status report. Without it a join into a scope already
+      // holding work the caps do not cover reads exactly like an empty
+      // queue — the first command a new node runs never says work is
+      // waiting on a lane it lacks. Standalone only, like beat's open/
+      // fenced read: a pool witness's jobs claim through the pool worker,
+      // not `phm node pull`. Best-effort — the join already landed, so a
+      // failed snapshot keeps the bare answer rather than fail the enroll.
+      let fenced: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[] } | undefined;
+      try {
+        const state = nodes.snapshot();
+        if (state.pool === undefined) {
+          const rec = state.nodes.find(n => n.nodeId === joined.nodeId && n.session === joined.session);
+          if (rec !== undefined) {
+            const f = fencedJobsForNode(state, rec);
+            if (f.jobs > 0) fenced = { jobs: f.jobs, caps: f.caps, auth: f.auth, declined: f.declined,
+              ...(f.capsNeeded.length ? { capsNeeded: f.capsNeeded } : {}) };
+          }
+        }
+      } catch { /* the join already landed; the fence read is an annotation */ }
       return { nodeId: joined.nodeId, session: joined.session, owners: [...new Set(owners)].sort(), caps: advertisedCaps,
         // `lanes` is the same work-lane projection `phm node status` reports:
         // every advertised cap but the join-managed `phm-<version>` build
@@ -640,7 +662,8 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         // and no local lanes lands exactly there.
         lanes: advertisedCaps.filter(c => !isVersionCap(c)),
         ...(slots === undefined ? {} : { slots }),
-        ...(dropped === undefined ? {} : { dropped: { ...dropped, restore } }) };
+        ...(dropped === undefined ? {} : { dropped: { ...dropped, restore } }),
+        ...(fenced === undefined ? {} : { fenced }) };
     }
     case 'beat': {
       let hostStats: unknown;
@@ -942,7 +965,15 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
     case 'status': {
       const owners = flags.has('--owner') ? needIdList(flags, '--owner') : defaultOwnerScopes(nodes, verb);
       const view = nodes.view(owners);
-      return { ...view, routes: routesWithJoinWatch(view.routes, opts.rejoinWatch === true) };
+      const watch = opts.rejoinWatch === true;
+      return { ...view,
+        // jobs[].route.fix inlines the same unrouted fix routes[] reports, so
+        // the standalone keep-alive rewrite must reach it too — the contract
+        // pins the two spellings identical, and a pasted per-job join without
+        // --watch names a session that dies 30 s after its last beat.
+        jobs: watch ? view.jobs.map(j => j.route === undefined || j.route.fix === undefined ? j
+          : { ...j, route: { ...j.route, fix: routeFixWithJoinWatch(j.route.fix) } }) : view.jobs,
+        routes: routesWithJoinWatch(view.routes, watch) };
     }
     default: {
       const s = session();

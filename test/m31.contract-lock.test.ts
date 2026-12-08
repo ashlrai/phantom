@@ -90,6 +90,8 @@ describe('native MCP tool surface lock', () => {
       .sort();
     expect(surface).toEqual([
       'ashlr_agent_bus_board:read',
+      'ashlr_agent_bus_board_read:read',
+      'ashlr_agent_bus_board_write:append',
       'ashlr_agent_bus_bot_seats:read',
       'ashlr_agent_bus_channel:read',
       'ashlr_agent_bus_channels:read',
@@ -165,6 +167,7 @@ describe('native MCP tool surface lock', () => {
       'ashlr_comms_slack_map:read',
       'ashlr_comms_slack_replies:read',
       'ashlr_comms_slack_status:read',
+      'ashlr_comms_slack_trace:read',
       'ashlr_comms_status:read',
       'ashlr_comms_teammate_latency:read',
       'ashlr_comms_thread:read',

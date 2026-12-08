@@ -1298,7 +1298,22 @@ No public broker is deployed, so the command is a plan, not a service:
   attaches nothing: an expired session's `recovery` re-join refreshes caps
   regardless. `current`, a passing `transient` memory-pressure/telemetry hold
   and a probe that could not run all stay absent — unknown is never a guessed
-  stale lane. The field is `[]`
+  stale lane. `localLaneEndpoint` carries the liveness half of the same
+  honesty check: caps are join-time state but the oMLX endpoint is machine
+  state, so a node that advertised local-model caps keeps them after
+  `omlx serve` stops (or was never started) — including under a `transient`
+  hold that correctly keeps the advertised set and a plan that still
+  matches — while jobs requiring those caps route to it and fail at run
+  time. Present only as `down`, the proven verdict (the loopback
+  `/v1/models` read refused — nothing listening): `up` serves, `unknown`
+  is a check that could not complete and an unprobed read marks nothing,
+  so an absent field reads "no proven-down endpoint", never a guessed
+  verdict either way. Session-live nodes advertising a local-model cap are
+  the only rows checked — the same live-session skip `localLaneState`
+  applies — and the probe is the same `probeOmlxEndpoint` GET `phm node
+  lanes`, the join reply and the `localLanes.endpoint` field pay, run once
+  per status and reused from the lane reply when the plan advertised so
+  one read never pays it twice. The field is `[]`
   when the machine holds none and `null` when the registry cannot be
   reported — a pool-configured Mac keeps its nodes on the primary's witness,
   and a corrupt or unreadable store stays unknown rather than claiming "no

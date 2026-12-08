@@ -4,7 +4,7 @@ import { statfsSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorBlockers, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalLaneStaleness, contributorLocalNodes, contributorMemory, contributorNextStep, contributorNodeDrift, contributorOriginSync, contributorPhm, contributorPlan, contributorPnpmVersion, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorPnpmVerdict, type ContributorPnpmVersion, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorTreeVerdict, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorBlockers, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalLaneEndpoint, contributorLocalLaneStaleness, contributorLocalNodes, contributorMemory, contributorNextStep, contributorNodeDrift, contributorOriginSync, contributorPhm, contributorPlan, contributorPnpmVersion, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorPnpmVerdict, type ContributorPnpmVersion, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorTreeVerdict, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import type { HostHeadroom } from '../core/run/host-headroom.js';
 import { allocatableMemoryHeadroom } from '../core/drive/nodes/capacity.js';
@@ -1949,6 +1949,15 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     // the plan produces a different set, 'stale' it produces none.
     const localLane = n.localLaneState === undefined ? ''
       : `, local lanes ${n.localLaneState === 'stale' ? 'the plan no longer produces' : 'differ from the plan'} — \`phm node lanes\` names the re-join`;
+    // The same endpoint verdict the localLanes clause reports, tied back to
+    // the node rows: a session-live node advertising local-model caps while
+    // the loopback probe proved nothing listens claims compute it cannot
+    // serve — jobs requiring those caps still route here and fail. 'up',
+    // 'unknown' and an unprobed read attach nothing, so the clause names
+    // only the proven-down case and defers the `omlx serve` fix the
+    // machine-level clause already spells out.
+    const laneEndpoint = n.localLaneEndpoint === 'down'
+      ? ', local lanes cannot serve — no oMLX server answered on this machine' : '';
     // Provider lanes whose sign-in now reads 'signed-out': the cap stays
     // advertised — jobs requiring it still route here — but the provider
     // CLI cannot authenticate until it logs in again, so the lane reads
@@ -1969,7 +1978,7 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     // the rejoin for an expired session, the keep-alive beat for a stale
     // heartbeat — so the status line hands over the fix, not just the state.
     const recovery = n.recovery === undefined ? '' : ` — run: ${n.recovery}`;
-    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${lanes}) ${session}${held}${slots}${open}${fenced}${running}${load}${auth}${unverified}${localLane}${signedOut}${phmDrift}${recovery}`;
+    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${lanes}) ${session}${held}${slots}${open}${fenced}${running}${load}${auth}${unverified}${localLane}${laneEndpoint}${signedOut}${phmDrift}${recovery}`;
   });
   // Only a node advertising an OLDER build is self-update's rejoin case —
   // 'ahead' is newer, not stale, and unreported/unknown attach no drift —
@@ -2871,6 +2880,28 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const localNodesLaneChecked = v === 'status' && localNodesOut !== undefined && localNodesOut !== null
     ? contributorLocalLaneStaleness(localNodesOut, lanePlan)
     : localNodesOut;
+  // localNodes' oMLX endpoint cross-check: the lane probe pays the loopback
+  // GET only when the plan advertises caps, but a node can advertise
+  // local-model caps the plan does not produce — an explicit --caps omlx, a
+  // join that predates the config, or a transient hold keeping the
+  // advertised set — and those caps claim the same endpoint. The reply's
+  // own localLanes.endpoint is reused when the plan advertised (the same
+  // probe, never paid twice for one read); otherwise the probe runs once
+  // here, and only when a session-live node actually advertises a
+  // local-model cap — a registry with none never pays it. 'down' attaches
+  // localLaneEndpoint; 'up', 'unknown' and an unrun probe mark nothing —
+  // unknown stays unknown, never a guessed dead lane. Applied to whatever
+  // localNodes resolved to — the real read or an injected seam alike — so
+  // --json consumers and the text clause see the same rows; join and leave
+  // never run it.
+  const localNodesEndpointChecked = v === 'status' && localNodesLaneChecked !== undefined && localNodesLaneChecked !== null
+    ? contributorLocalLaneEndpoint(localNodesLaneChecked, await (async () => {
+        if (laneReply?.localLanes?.state === 'advertised') return laneReply.localLanes.endpoint;
+        const { localLaneCaps, probeOmlxEndpoint } = await import('../core/drive/nodes/local-model-caps.js');
+        if (!localNodesLaneChecked.some(n => n.sessionLive && localLaneCaps(n.lanes).length > 0)) return undefined;
+        try { return await probeOmlxEndpoint(deps.localLanes?.endpoint); } catch { return undefined; }
+      })())
+    : localNodesLaneChecked;
   // status alone also reads this machine's Node.js runtime — the engines
   // floor package.json declares and `phm node join` refuses below, which
   // `npm ci`, the test suites and every documented path assume. There is no
@@ -3094,9 +3125,9 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // `drift` only for a confirmed different advertised build, applied to
   // whatever localNodes resolved to — the real read or an injected seam
   // alike — so --json and the text clause see the same rows.
-  const localNodesFinal = v === 'status' && localNodesLaneChecked !== undefined && localNodesLaneChecked !== null
-    ? contributorNodeDrift(localNodesLaneChecked, phm?.running ?? null)
-    : localNodesLaneChecked;
+  const localNodesFinal = v === 'status' && localNodesEndpointChecked !== undefined && localNodesEndpointChecked !== null
+    ? contributorNodeDrift(localNodesEndpointChecked, phm?.running ?? null)
+    : localNodesEndpointChecked;
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer,
     ...(localNodesFinal === undefined ? {} : { localNodes: localNodesFinal === null ? null : [...localNodesFinal] }),
     ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }),

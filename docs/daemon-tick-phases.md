@@ -305,8 +305,10 @@ A `learn-propose` off-tick job on the same `selfImprove` cadence runs the
 `phm learn propose` dry-run fold — the last 7 days of `metrics/jobs.jsonl`,
 the dispatch event log, the reaper's termination journals, the merge
 pipeline's `metrics/red-master.jsonl` culprit set, the cross-review
-ledger's recorded reject verdicts and the merge-events ledger's recorded
-check failures clustered by
+ledger's recorded reject verdicts, the merge-events ledger's recorded
+check failures and the standing revert sets (`improve/reverted.ts`
+`revertedPrKeys`: outcome ledger, cloud tasks, the revert-outcomes scan
+ledger and post-merge observations) clustered by
 engine / tier / failure theme —
 and records the surviving bounded harness patch hypotheses as OPEN in the
 harness registry (`src/core/learn/propose-sync.ts`), the same DATA-only
