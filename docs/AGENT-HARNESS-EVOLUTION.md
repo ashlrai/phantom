@@ -542,3 +542,23 @@ content-stable (`loop-<digest>` over the cluster key and patch), so a
 cadence re-deriving the same evidence is refused 'already recorded'
 instead of accumulating daily duplicates; a hypothesis the Leader or
 `--apply` already tested is never re-offered.
+
+Recording alone does not test anything: an OPEN hypothesis reaches the
+experiment queue only when something calls `startExperiment()`. Leader
+memos auto-convert their own `hyp-*` hypotheses to `experiment.start`
+actions, but the registry's other producers — learn-propose's `loop-*`,
+the reflection cycle's `tuning-*` and insight sweeps — had no automated
+road to the queue (only the manual `--apply` or the opt-in weekly
+automation). The daemon's `hypothesis-promote` off-tick job on the same
+`selfImprove` cadence closes that gap
+(`src/core/learn/experiments.ts` `promoteOpenHypotheses`): it walks the
+OPEN pool oldest-first and queues at most 3 exercisable hypotheses per
+pass as `daemon`, and only while fewer than 4 experiments are queued or
+running, so the idle/overnight runner's one-at-a-time drain stays the
+bottleneck rather than the queue growing faster than it runs. The pass
+reports honest buckets — `unexercisable` (the local evaluator cannot run
+the patch; it stays OPEN), `alreadyQueued` and `alreadyTested` (the same
+candidate config is already under test or already measured a verdict on
+the held-out task set) — and records `startExperiment` refusals
+verbatim. Queueing spends nothing and changes nothing in force; the
+adoption gate and the 48 h canary are unchanged.

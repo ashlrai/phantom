@@ -32,6 +32,7 @@ import {
   EXPERIMENT_SLOTS,
   LOCAL_EVAL_EXERCISABLE,
   cancelExperiment,
+  promoteOpenHypotheses,
   runExperiment,
   runNextExperiment,
   startExperiment,
@@ -50,6 +51,7 @@ import {
   harnessDir,
   loadHarnessState,
   mutateHarnessState,
+  recordHypotheses,
 } from '../src/core/learn/harness-registry.js';
 import { HARNESS_ADOPTION_GATE, type HarnessHypothesis } from '../src/core/learn/harness-types.js';
 import type { FamilyEvidence } from '../src/core/improve/lesson-trial.js';
@@ -646,5 +648,124 @@ describe('local-eval integration', () => {
     expect(text).toMatch(/lift\s+not measured/);
     expect(text).toMatch(/cost \(wall\) Δ\s+not measured/);
     expect(text).toMatch(/VERDICT\s+pending/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// promoteOpenHypotheses — the daemon's bounded OPEN-pool drain
+// ---------------------------------------------------------------------------
+
+describe('promoteOpenHypotheses', () => {
+  const T_OLD = '2026-09-20T00:00:00.000Z';
+  const T_MID = '2026-09-22T00:00:00.000Z';
+  const T_NEW = '2026-09-24T00:00:00.000Z';
+
+  function openHyp(id: string, producer: string, createdAt = T_NEW): HarnessHypothesis {
+    return { ...hyp(id, producer), createdAt };
+  }
+
+  it('promotes the oldest exercisable OPEN hypotheses as daemon, bounded by limit', () => {
+    recordHypotheses([
+      openHyp('loop-new', 'Check the diff before finishing.', T_NEW),
+      openHyp('loop-old', 'Re-run the tests before reporting.', T_OLD),
+      openHyp('tuning-mid', 'Read the failure output first.', T_MID),
+    ]);
+    const res = promoteOpenHypotheses({ limit: 2 });
+    expect(res.state).toBe('ok');
+    expect(res.pending).toBe(0);
+    expect(res.open).toBe(3);
+    expect(res.promoted).toEqual([
+      { hypothesisId: 'loop-old', experimentId: 'x-0001' },
+      { hypothesisId: 'tuning-mid', experimentId: 'x-0002' },
+    ]);
+    const state = loadHarnessState();
+    expect(state.hypotheses.map((h) => h.id)).toEqual(['loop-new']);
+    expect(state.experiments.map((e) => e.status)).toEqual(['queued', 'queued']);
+    expect(state.experimentMeta['x-0001']!.requestedBy).toBe('daemon');
+    expect(state.experimentMeta['x-0002']!.requestedBy).toBe('daemon');
+  });
+
+  it('declines to attempt anything while the pending ceiling is reached', () => {
+    for (const [i, p] of ['Alpha check.', 'Bravo check.', 'Charlie check.', 'Delta check.'].entries()) {
+      startExperiment({ hypothesis: hyp(`hyp-q${i}`, p), requestedBy: 'leader' });
+    }
+    recordHypotheses([openHyp('loop-1', 'Echo check.')]);
+    const res = promoteOpenHypotheses();
+    expect(res.state).toBe('ok');
+    expect(res.pending).toBe(4);
+    expect(res.promoted).toEqual([]);
+    expect(res.reason).toMatch(/ceiling 4/);
+    expect(loadHarnessState().hypotheses.map((h) => h.id)).toEqual(['loop-1']);
+    expect(loadHarnessState().experiments).toHaveLength(4);
+  });
+
+  it('promotions may not carry the queue past the pending ceiling', () => {
+    for (const [i, p] of ['Alpha check.', 'Bravo check.', 'Charlie check.'].entries()) {
+      startExperiment({ hypothesis: hyp(`hyp-q${i}`, p), requestedBy: 'leader' });
+    }
+    recordHypotheses([openHyp('loop-a', 'Delta check.'), openHyp('loop-b', 'Echo check.')]);
+    // limit 3 but only one slot of headroom under the ceiling of 4.
+    const res = promoteOpenHypotheses();
+    expect(res.promoted).toHaveLength(1);
+    expect(loadHarnessState().experiments.filter((e) => e.status === 'queued')).toHaveLength(4);
+    expect(loadHarnessState().hypotheses.map((h) => h.id)).toEqual(['loop-b']);
+  });
+
+  it('counts unexercisable, already-queued and already-tested hypotheses in honest buckets', async () => {
+    // A routing patch can never run on the local evaluator.
+    const routing: HarnessHypothesis = {
+      ...openHyp('loop-route', 'unused'),
+      target: 'routing',
+      patch: { routing: { lambdaCost: 3, lambdaPressure: 1, lambdaLatency: 0.25, bonThreshold: 'high' } },
+    };
+    // A done verdict on this task set → alreadyTested (queued and run first,
+    // since the runner drains the oldest queued experiment).
+    startExperiment({ hypothesis: hyp('hyp-done', 'Settled patch text.'), requestedBy: 'leader' });
+    const ran = await runNextExperiment({ executor: fakeExecutor(WINNING) });
+    expect(ran.ran).toMatchObject({ id: 'x-0001', verdict: 'adopt' });
+    // The same producer patch as a queued experiment → alreadyQueued.
+    startExperiment({ hypothesis: hyp('hyp-dup', 'Shared patch text.'), requestedBy: 'leader' });
+    recordHypotheses([
+      routing,
+      openHyp('loop-dup', 'Shared patch text.'),
+      openHyp('loop-settled', 'Settled patch text.'),
+      openHyp('loop-free', 'A different patch.'),
+    ]);
+    const res = promoteOpenHypotheses();
+    expect(res.unexercisable.map((s) => s.id)).toEqual(['loop-route']);
+    expect(res.unexercisable[0]!.reason).toMatch(/cannot exercise routing/);
+    expect(res.alreadyQueued.map((s) => s.id)).toEqual(['loop-dup']);
+    expect(res.alreadyQueued[0]!.reason).toMatch(/x-0002/);
+    expect(res.alreadyTested.map((s) => s.id)).toEqual(['loop-settled']);
+    expect(res.alreadyTested[0]!.reason).toMatch(/x-0001 \(adopt\)/);
+    expect(res.promoted.map((p) => p.hypothesisId)).toEqual(['loop-free']);
+    // Skipped hypotheses stay OPEN; only the promoted one was consumed.
+    expect(loadHarnessState().hypotheses.map((h) => h.id).sort()).toEqual(['loop-dup', 'loop-route', 'loop-settled']);
+  });
+
+  it('a cancelled experiment does not settle the question — the hypothesis promotes again', () => {
+    const { experimentId } = startExperiment({ hypothesis: hyp('hyp-cx', 'Cancelled patch text.'), requestedBy: 'leader' }) as { ok: true; experimentId: string };
+    cancelExperiment({ experimentId, reason: 'vetoed', actor: 'mason' });
+    recordHypotheses([openHyp('loop-cx', 'Cancelled patch text.')]);
+    const res = promoteOpenHypotheses();
+    expect(res.alreadyTested).toEqual([]);
+    expect(res.alreadyQueued).toEqual([]);
+    expect(res.promoted.map((p) => p.hypothesisId)).toEqual(['loop-cx']);
+    expect(res.promoted[0]!.experimentId).toBe('x-0002');
+  });
+
+  it('records startExperiment refusals verbatim and never throws', () => {
+    recordHypotheses([openHyp('loop-ok', 'Fine patch.')]);
+    const res = promoteOpenHypotheses({
+      start: (req) => (req.hypothesis.id === 'loop-ok' ? { ok: false, reason: 'test refusal' } : { ok: true, experimentId: 'x-9999' }),
+    });
+    expect(res.state).toBe('ok');
+    expect(res.refused).toEqual([{ id: 'loop-ok', reason: 'test refusal' }]);
+    expect(res.promoted).toEqual([]);
+    expect(loadHarnessState().hypotheses.map((h) => h.id)).toEqual(['loop-ok']);
+
+    const blew = promoteOpenHypotheses({ loadState: () => { throw new Error('store gone'); } });
+    expect(blew.state).toBe('error');
+    expect(blew.error).toMatch(/store gone/);
   });
 });
