@@ -762,9 +762,15 @@ step 2 makes `origin` ashlrai/phantom rather than the fork — `ok`,
 `gitRepo` reads `ok`; `missing` covers a fork-first clone — GitHub's
 default — the sibling repositories' taught fork-`origin` layout (their
 canonical remote sits under `upstream`, which still leaves `origin/master`
-the fork's) and a remote-less checkout alike, and names the
+the fork's), a canonical remote under another name and a remote-less
+checkout alike, and names the `git remote -v`-guided fix in text —
 `git remote rename origin fork && git remote add origin
-https://github.com/ashlrai/phantom.git` fix in text), `forkRemote` (whether a configured remote in that checkout pushes to a
+https://github.com/ashlrai/phantom.git` when `origin` is your fork,
+`git remote rename <that-remote> origin` when another remote already
+fetches ashlrai/phantom, `git remote set-url origin
+https://github.com/ashlrai/phantom.git` when `origin` fetches an unrelated
+repo or `git remote add origin https://github.com/ashlrai/phantom.git`
+with no remotes), `forkRemote` (whether a configured remote in that checkout pushes to a
 GitHub fork of ashlrai/phantom — the local half of the artifact `ghFork`
 proves tracker-side, and the remote `git push fork` names — `ok`,
 `missing` or `unknown`, emitted only beside a present checkout whose

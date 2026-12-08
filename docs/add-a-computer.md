@@ -678,10 +678,15 @@ complements, and the one remote `git fetch`/`git pull` and
 `verify-changed.mjs`'s `origin/master` diff base all read — `ok`,
 `missing` or `unknown`, emitted only beside a present checkout whose
 `gitRepo` reads `ok`; `missing` covers a fork-first clone — GitHub's
-default — the sibling repositories' taught fork-`origin` layout and a
-remote-less checkout alike and names the `git remote rename origin fork
-&& git remote add origin https://github.com/ashlrai/phantom.git` fix in
-text), `forkRemote`
+default — the sibling repositories' taught fork-`origin` layout, a
+canonical remote under another name and a remote-less checkout alike and
+names the `git remote -v`-guided fix in text — `git remote rename origin
+fork && git remote add origin https://github.com/ashlrai/phantom.git`
+when `origin` is your fork, `git remote rename <that-remote> origin` when
+another remote already fetches ashlrai/phantom, `git remote set-url origin
+https://github.com/ashlrai/phantom.git` when `origin` fetches an unrelated
+repo or `git remote add origin https://github.com/ashlrai/phantom.git`
+with no remotes), `forkRemote`
 (whether a configured remote in that checkout pushes to a GitHub fork
 of ashlrai/phantom — the local half of the artifact `ghFork` proves
 tracker-side, and the remote `git push fork` names — `ok`, `missing` or
