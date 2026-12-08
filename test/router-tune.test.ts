@@ -1816,6 +1816,46 @@ describe('tuneRouterWeights', () => {
     expect(report.cohorts.every((c) => c.status === 'proposed')).toBe(true);
   });
 
+  it('tallies the recorded usage_source measurement paths per cohort without feeding the weight', async () => {
+    // The outcome fold joins o.usage_source — the finish row's usage
+    // measurement-path label (devin-sessions-db, claude-result-json,
+    // tokens-line) — and the cohort tallies it beside the consumption
+    // figures, the same per-group top-labels router.weight-proposals
+    // carries as usage_sources. The label is attempt evidence folded
+    // over every member outcome, resolved or not; lane-b records none.
+    const jobs = [
+      job('s1', 'lane-a', true, { usage_source: 'devin-sessions-db' }),
+      job('s2', 'lane-a', true, { usage_source: 'claude-result-json' }),
+      // A non-held close still tallies — the fold is over every member.
+      job('s3', 'lane-a', false, { usage_source: 'tokens-line' }),
+      job('s4', 'lane-a', true, { usage_source: 'claude-result-json' }),
+      // s5 carries no recorded path — it counts toward attempts but no
+      // source cell, and no other consumption signal keeps it out of
+      // usage_known.
+      job('s5', 'lane-a', true),
+      job('t1', 'lane-b', true), job('t2', 'lane-b', true),
+    ].join('\n');
+    const root = runsDir(jobs);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 5,
+      // The four source-carrying members count toward usage_known; s5
+      // recorded no consumption signal at all.
+      usage_known: 4,
+      usage_sources_known: 4,
+      usage_sources: [
+        { usage_source: 'claude-result-json', jobs: 2 },
+        { usage_source: 'devin-sessions-db', jobs: 1 },
+        { usage_source: 'tokens-line', jobs: 1 },
+      ],
+    });
+    // No recorded path: honest zero-known, null tally — never zero-filled.
+    expect(byLane['lane-b']).toMatchObject({ usage_sources_known: 0, usage_sources: null });
+    // Advisory only: the weight math never reads the provenance label.
+    expect(report.cohorts.every((c) => c.status === 'proposed')).toBe(true);
+  });
+
   it('tallies the eval lane-scores pass^k standing scores per cohort without feeding the weight', async () => {
     // The outcome fold joins o.passk from the ASHLR-home eval/passk/
     // lane-scores.json projection (eval.lane-scores.v1) through

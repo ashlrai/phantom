@@ -2801,7 +2801,11 @@ over the reward ledger's subscription percentage points,
 ledger's modeled estimate, `usage_missing_known` over finishes whose
 usage stayed unknowable with a recorded capture-gap label, and
 `diff_files_known`/`diff_files_mean`/`diff_lines_known`/
-`diff_lines_mean` over the finish row's recorded diff size. Every
+`diff_lines_mean` over the finish row's recorded diff size. Beside the
+block, `usage_sources_known`/`usage_sources` tally the finish row's
+`usage_source` measurement-path label — which recorded path supplied
+the cohort's usage figures — the same per-group top-labels
+`router.weight-proposals` carries as `usage_sources`. Every
 figure keeps its own unit and coverage — tokens, ACU, percentage
 points, modeled USD, files and lines never sum or average together —
 advisory context never folded into the weight (`cost_per_merged_usd`
