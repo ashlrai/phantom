@@ -160,7 +160,10 @@ minus the `phm-<version>` build stamp, the same lane list `phm node status`
 shows — so `lanes: []` reads as "no work lanes" without re-deriving the
 version-cap filter, and text mode then closes by saying only jobs with no
 `--requires` can route to the node. A job with no live node prints a `phm node join --owner` fix that names the
-caps it needs and, on the standalone registry, ends in `--watch` so the suggested join also
+caps it needs — minus the join-managed caps join re-derives: `phm-<version>`
+markers everywhere, and on the standalone registry the `omlx` lane caps the
+join's lane plan owns (a pool join's `--caps` is verbatim, so pool fixes keep
+them) — and, on the standalone registry, ends in `--watch` so the suggested join also
 keeps the session live (a pool store's fix stays the plain join — `join
 --watch` is refused there) — unless a node in the scope holds a live session
 whose heartbeat went stale and could take the job once it beats, when the fix
@@ -168,7 +171,8 @@ is the `phm node beat --watch` that restores routing instead, since a join
 there fails `node-live` while the session lives; or the scope's session has
 expired outright, when the fix is that dead record's own rejoin —
 `phm node join --node <id>` carrying every owner scope, the record's caps
-merged with the job's `--requires` and its `--slots` bound — since the bare
+merged with the job's `--requires` minus the same join-managed caps, and its
+`--slots` bound — since the bare
 first join would run but silently drop the profile the record last
 advertised.
 
@@ -390,7 +394,8 @@ live session and its command, a successful `leave` names the running jobs
 its session still held under `fenced` — they stay fenced until each lease
 expires, then route again — and, on the standalone registry, the advertised
 profile the departure carried away under `departed` (owners, caps and the
-`--slots` bound, minus the join-managed `phm-<version>` marker) with the
+`--slots` bound, minus the join-managed caps join re-derives — the
+`phm-<version>` marker and the `omlx` lane caps) with the
 `restore` re-join that advertises it again — leave removes the record, so a
 later join has no prior for the dropped-profile report to diff against and
 this is the only warning a narrower re-join gets — and `release` says the
@@ -580,7 +585,11 @@ worker does, so the node reads unknown rather than wrongly ready.
 Every error ends with a fix. A job with no taker is shown by `phm node plan`
 with the reason: no live node in that owner (join one), no node advertising the
 caps (the fix names the in-scope node missing the fewest and prints its
-profile-preserving rejoin with the missing caps added — the slot bound it
+profile-preserving rejoin with the missing caps added — join-managed caps
+aside: `phm-<version>` markers never ride `--caps`, and on the standalone
+registry the plan-owned `omlx` lane caps stay out too because join
+re-derives them, while a pool join's verbatim `--caps` keeps them — the slot
+bound it
 carries is the durable `--slots` the join declared, never the effective
 count a measured hold or beat-level `--slots` moved — the same command
 `status`/`list` annotate on the pending job, `--watch` included on the
@@ -604,7 +613,12 @@ itself requires `gh`, the caps rejoin and first-join fixes also name the
 login follow-up — `gh auth login` on that machine, then the `--probe-auth`
 beat on the standalone registry (a pool worker's own beats report the login) —
 because the advertised cap alone cannot supply it and the join's one auth
-probe can still read missing. A capacity block names what actually refuses the job: a
+probe can still read missing. A required local-model cap gets the parallel
+caveat on the standalone registry: the fix leaves it out of `--caps` — join
+re-derives the lane plan's current set, so `--caps omlx-*` would pin a tier
+the plan may not produce — and names `phm node lanes` as what decides
+whether the rejoin serves it; the pool fixes keep the cap because a pool
+join's `--caps` is verbatim. A capacity block names what actually refuses the job: a
 measured-full host says it has no free job slots; a measured hold names the
 hold the node's last capacity sample reported (memory or disk pressure,
 unmeasured) — the same last-measured verdict its beat replies, an empty
@@ -653,7 +667,8 @@ or wait on a free slot), `fenced` (routable jobs in those scopes this node's
 fences exclude: `jobs` counts them once, `caps`/`auth`/`declined` count the
 jobs each fence kind rejects — a job can sit under several — and `capsNeeded`
 names the sorted union of required caps those jobs carry that a `--caps`
-rejoin could advertise, never a `phm-<version>` build marker) and `heldClaims`
+rejoin could advertise, never a join-managed cap — `phm-<version>` build
+marker or `omlx` lane cap) and `heldClaims`
 (the jobs this session already
 holds — claims still actionable under the leader epoch, so a claim fenced by
 a leader change never lists even while its own lease lives, since renew,

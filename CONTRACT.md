@@ -4443,8 +4443,9 @@ so the field stays absent there exactly as `beat` omits `open`. A status
 `openJobs`, the routable jobs in the same scope intersection that carry at
 least one cap, auth or decline fence, broken down as `{ jobs, caps, auth,
 declined, capsNeeded }` — the same counts and sorted caps union an empty
-`pull`'s `fenced` block reports (`capsNeeded` excludes `phm-<version>`
-build markers, which no `--caps` list can advertise). It is absent on a pool
+`pull`'s `fenced` block reports (`capsNeeded` excludes join-managed caps —
+`phm-<version>` build markers and the local-model lane caps the join's lane
+plan owns — which no honest `--caps` list can advertise). It is absent on a pool
 witness and whenever `openJobs` is. A `beat` reply carries the same `fenced`
 complement beside its `open` count, in the empty `pull`'s shape — `capsNeeded`
 omitted while empty — present only when at least one scoped routable job is

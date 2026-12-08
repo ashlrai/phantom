@@ -93,7 +93,8 @@ export interface NodeRow {
    * `declined` count the fence kinds of each job's best-positioned covering
    * session — the one with fewest blockers, ties by node id then session —
    * and `capsNeeded` is the sorted union of required caps a `--caps`
-   * rejoin could advertise, version-report caps excluded: the same
+   * rejoin could advertise, join-managed caps excluded — version-report
+   * caps and the local-model lane caps the join's lane plan owns: the same
    * breakdown `phm node status`'s per-node `fenced` and an empty `pull`
    * report, joined to the machine row. "unknown" under the same coverage
    * rule `openJobs` follows: where the registry cannot see the machine's
@@ -408,7 +409,7 @@ function buildNodesView(
           if (kind === 'caps') {
             fencedBy.caps++;
             if (b.startsWith('caps:')) {
-              for (const cap of b.slice(5).split(',')) if (!isVersionCap(cap)) capsNeeded.add(cap);
+              for (const cap of b.slice(5).split(',')) if (!isVersionCap(cap) && !isLocalModelCap(cap)) capsNeeded.add(cap);
             }
           } else if (kind === 'auth') fencedBy.auth++;
           else if (kind === 'declined') fencedBy.declined++;

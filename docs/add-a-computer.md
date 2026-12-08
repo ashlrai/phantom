@@ -798,7 +798,8 @@ A successful leave also forgets the node's advertised profile — leave removes
 the record, so a later join has nothing to diff against and a narrower
 re-join would drop owner scopes, caps and the `--slots` bound silently. The
 reply names what departed under `departed` (owners, caps and the slot bound,
-minus the join-managed `phm-<version>` marker) with `restore`, the re-join
+minus the join-managed caps join re-derives — the `phm-<version>` marker and
+the `omlx` lane caps) with `restore`, the re-join
 that advertises the same profile again — run it, or pass your own
 `--owner`/`--caps`/`--slots` to change the advertisement on purpose.
 
