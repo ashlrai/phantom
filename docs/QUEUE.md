@@ -780,6 +780,27 @@ unmodelled and rows score exactly like before, while the empty-gate
 verdict fold needs only the ledger itself. `phm fleet lane-starve`,
 `phm fleet launchable` and `phm fleet autopilot` feed the same evidence
 into their market replays.
+The derived view also replays dispatchd's ACTIVE_LAUNCHES gate — the
+check the launch fill applies to each candidate before the retired,
+recut, duplicate-request and dead-supply drops and before the market
+itself chooses a lane. `update_launch_state` folds the whole jobs
+ledger into a per-job attempt set: a `launch` receipt or a `claim`
+carrying `launch_dedupe` reserves the job, and a `finish` or
+`launch_terminal` receipt releases it — a plain claim reserves
+nothing. A ready row naming a job still in that set defers every tick
+(`dispatch_deferred` with reason `active-attempt`) so re-queued work
+never double-launches while its earlier attempt is in flight, and the
+replay records `active_attempt` instead of `deferred_after_selection`
+on every lane view — ahead of the dead-supply, empty-gate, pacing and
+worktree verdicts the pre-market check precedes — beside any genuine
+market rejections, so it never counts as feedable or launchable. The
+fold is a pure jobs-ledger read over the same bounded tail the other
+gate folds consume — no host probes — so it evaluates wherever a
+ledger tail is readable; dispatchd folds the full ledger, so an
+attempt whose launch receipt aged out of the tail reads unmodelled,
+the same lower-bound caveat the sibling folds carry. `phm fleet
+lane-starve`, `phm fleet launchable`, `phm fleet autopilot` and
+`phm fleet unfed` feed the same evidence into their market replays.
 The derived view also replays dispatchd's pre-market dead-supply drops —
 the checks the launch fill applies to each candidate before the market
 sees it. A job listed in `queue/RETIRED` or named by a `- RETIRED` line

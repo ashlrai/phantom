@@ -133,7 +133,7 @@ market's hint resolves to — requirements `preferred_lane`, else the lane
 column — while an explicit `null` or empty lane cell is lane-open shared
 supply reported once as `openRows`, and a row the market would reject is
 dead work, never counted; rows in other ready.tsv dialects keep the
-tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?, admission?, retryBlocks?, emptySkips?, deadJobs?, worktrees?)`
+tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?, admission?, retryBlocks?, emptySkips?, deadJobs?, worktrees?, activeAttempts?)`
 (`src/core/fleet/unfed-market.ts`) is the shared per-line verdict behind
 `parseReadyMarketRows`: `null` when the line is not a dispatcher market row,
 `'invalid'` when the market would reject it, else the resolved row whose
@@ -179,6 +179,15 @@ after market selection, quota pacing and the codex-local scope gates —
 a pacing-blocked row keeps `quota_pacing` and a row carrying rejections
 was never chosen — while an `emptySkip` or `deadCode` verdict keeps its
 earlier dead-supply precedence; absent keeps the gate unmodelled.
+`activeAttempts` optionally carries dispatchd's ACTIVE_LAUNCHES
+membership (`activeLaunchJobs`, a ReadonlySet of job ids) onto each
+row's `activeAttempt` field — null both when the caller supplied no
+evidence and when the job has no live attempt; a live membership makes
+`derivedRowCodes` emit `active_attempt` on every lane view instead of
+`deferred_after_selection`, ahead of the dead-supply, empty-gate,
+pacing and worktree verdicts dispatchd's pre-market check precedes, so
+the row never counts as feedable or launchable; absent keeps the gate
+unmodelled.
 `readReadyAdmission(root, ready, routerQueue?, options?)`
 (`src/core/fleet/ready-admission.ts`) computes those verdicts from the live
 filesystem and returns `undefined` off the dispatchd host (no
@@ -230,7 +239,8 @@ snapshot yields numeric zeroes.
 The optional `market` argument carries the dispatcher's market inputs
 (`slots`, `models`, `budget`, `adaptive`, `hold`, `routerQueue`,
 `batchSessions`, `claudeRecoveries`, `resourceLive`, `promptTexts`,
-`admission`, `retryBlocks`, `emptySkips`, `deadJobs`, `worktrees`, `nowMs`, `localMid`, `localMidCap`, `codexLocalHealthy` —
+`admission`, `retryBlocks`, `emptySkips`, `deadJobs`, `worktrees`,
+`activeAttempts`, `nowMs`, `localMid`, `localMidCap`, `codexLocalHealthy` —
 the same `UnfedMarketInputs` shape `phm fleet unfed` reads); `nowMs` defaults
 to `now` so adaptive.json freshness is judged against the same instant. The
 three gate inputs replay dispatchd's post-`lane_view` per-destination

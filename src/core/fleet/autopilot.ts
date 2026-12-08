@@ -38,6 +38,7 @@ import { readPromptTexts } from './prompt-texts.js';
 import { readReadyAdmission } from './ready-admission.js';
 import { readReadyDeadJobs } from './ready-dead.js';
 import { readReadyWorktrees } from './ready-worktree.js';
+import { activeLaunchJobs } from './active-attempts.js';
 import { readyHints } from './unfed-capacity.js';
 import { readFleetQueue, readSource, type FleetQueueV1, type Source } from './runs-parked-queue.js';
 import { clampLocalTarget, LOCAL_LANE } from './local-capacity.js';
@@ -270,6 +271,13 @@ export async function readFleetAutopilotState(
   const emptySkips = readyMarket.state === 'healthy' && jobsMarket.state === 'healthy'
     ? emptyGateSkips(jobsMarket.text)
     : null;
+  // dispatchd's ACTIVE_LAUNCHES membership is a pure fold over the same
+  // jobs tail — no probes — so a ready row naming an in-flight job reads
+  // active-attempt instead of feedable supply. Undefined without a
+  // verifiably readable ledger.
+  const activeAttempts = readyMarket.state === 'healthy' && jobsMarket.state === 'healthy'
+    ? activeLaunchJobs(jobsMarket.text)
+    : null;
   // dispatchd's pre-market dead-supply drops — RETIRED listings, RESULT
   // receipts and .batched leases — are runs-root reads like the other gate
   // inputs; the queue/run listing feeds the lease leg and stays optional.
@@ -302,10 +310,11 @@ export async function readFleetAutopilotState(
           emptySkips,
           deadJobs: deadJobs ?? null,
           worktrees: worktrees ?? null,
+          activeAttempts,
           nowMs: generatedAt.getTime(),
           ...(status.localGates ?? {}),
         },
-        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null, worktrees ?? null).rows,
+        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null, worktrees ?? null, activeAttempts).rows,
         ...(status.healthy !== undefined && status.healthy.size > 0 ? { healthy: status.healthy } : {}),
       }
     : null;
