@@ -19,13 +19,51 @@ These commands trust the HTTPS-delivered bootstrap script. Download and review
 it first when you need to pin the bootstrap itself. Artifact checksums verify
 the package payload; they are not a claim that the bootstrap was signed.
 
-Set `PHANTOM_VERSION` to a published version to select that exact version. Set
-`PHANTOM_PREFIX` for a per-user destination. For an offline tarball, set both
-`PHANTOM_TARBALL` and its `PHANTOM_INTEGRITY` value (`sha512-` plus base64).
+Set `PHANTOM_VERSION` to a published version (`x.y.z`) to select that exact version. Set
+`PHANTOM_PREFIX` for a per-user destination (default `$HOME/.local`). For an offline tarball, set both
+`PHANTOM_TARBALL` and its `PHANTOM_INTEGRITY` value (`sha512-` plus base64, published as `dist.integrity` in
+`npm view @ashlr/phantom@<version> dist.integrity`; the GitHub release `manifest.json` carries `cli.sha256`
+and its minisign `.sig`).
 The scripts copy to private staging, verify those bytes, then install that file.
 Invalid integrity or a failed verifier stops before package installation.
 On Windows, `PHANTOM_PATH_MODE=session` limits PATH changes to the current
 PowerShell session; the default `user` mode persists the per-user PATH entry.
+
+## Linux version pinning and rollback
+
+To pin or roll back a Linux CLI install without an unverified pipe-to-shell command,
+download and inspect `scripts/install-release.sh` before running it, or install a
+pinned version directly from npm:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/ashlrai/phantom/master/scripts/install-release.sh
+# inspect install-release.sh, then run with a pinned version:
+PHANTOM_VERSION=3.30.116 sh ./install-release.sh
+```
+
+For an offline pinned install or rollback, supply the tarball and its trusted npm
+`dist.integrity` value (`sha512-...`):
+
+```sh
+PHANTOM_TARBALL=./phantom-3.30.116.tgz \
+PHANTOM_INTEGRITY='sha512-<base64-from-npm-dist-integrity>' \
+sh ./install-release.sh
+```
+
+Direct npm rollback:
+
+```sh
+npm install -g @ashlr/phantom@3.30.116
+phm --version
+phm daemon service-status --json
+```
+
+When `gh` is installed, `install-release.sh` also runs `gh attestation verify` against
+`ashlrai/phantom` before installing the npm tarball. After a Linux version rollback,
+restart the per-user daemon if registered (`systemctl --user restart ashlr-daemon`).
+Release-directory service pause and rollback in `phm update` is macOS `launchd`-only
+(`Service recovery requires launchd` on Linux); use a pinned `install-release.sh` or
+`npm install -g @ashlr/phantom@<version>` command on Linux instead.
 
 `PHANTOM_PREFER_NATIVE=1` opts into an available native CLI release asset with
 the matching architecture and version. Native assets require their SHA-256

@@ -1,6 +1,8 @@
 /** `phm nodes [--json] [--can-take <lane>]`: one read-only row per known computer. Thin: core/fleet/nodes-view.ts does the work. */
 import { validCap } from '../core/drive/nodes/state.js';
 import { unverifiedCliCaps, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
+import { isLocalModelCap } from '../core/local-runtime/omlx/models.js';
+import { probeOmlxEndpoint, type OmlxEndpointDeps } from '../core/drive/nodes/local-model-caps.js';
 import { readQueueOrder } from '../core/queue/order.js';
 import { planNode, readNodesPlan, type NodesPlan } from '../core/fleet/nodes-plan.js';
 import { defaultNodeProbe, doctorText, readNodesDoctor, type NodeProbe } from '../core/fleet/nodes-doctor.js';
@@ -19,9 +21,14 @@ import { chooseNodeForLane, defaultNodesViewDeps, nodesThatCanTake, readNodesVie
 /** `phm nodes` deps: the view's sources plus the file-presence probe the
  * self-row unverified-caps check pays — the same allowlisted-path rule the
  * join reply and `phm node status`/`list` apply (home, platform, execPath,
- * executable). Tests substitute `executable` so no host binary is consulted. */
+ * executable) — and the loopback oMLX endpoint deps the self-row
+ * endpoint-down tag pays (fetch, timeoutMs, url), the same probe `phm node
+ * lanes`, the join reply and contributor status run. Tests substitute
+ * `executable` so no host binary is consulted and `omlxEndpoint.fetch` so
+ * no host endpoint is dialed. */
 export interface NodesCliDeps extends NodesViewDeps {
   cliBinaryDeps?: ProviderBinaryDeps;
+  omlxEndpoint?: OmlxEndpointDeps;
 }
 
 const USAGE = `Usage: phm nodes [--json] [--discover] [--can-take <lane>]
@@ -34,11 +41,14 @@ const USAGE = `Usage: phm nodes [--json] [--discover] [--can-take <lane>]
 
 One row per known computer: reachable or not, whether Phantom is running there,
 free memory, CPU headroom, lanes, free slots, running jobs, open work its live
-sessions could claim and a plain-words state.
+sessions could claim, the fenced work waiting behind cap, auth or decline
+fences and a plain-words state.
 This computer's row also names advertised agent-CLI caps whose binary is not at
 Phantom's checked install paths (unverified caps ...) — the same live check
-phm node status/list re-run; a peer's caps are checked on that computer by
-phm nodes doctor, never against this filesystem. A computer whose advertised
+phm node status/list re-run — and, when it advertises local-model caps while
+the loopback oMLX endpoint refuses connections, "omlx endpoint down" — the
+same probe 'phm node lanes' runs; a peer's caps and endpoint are checked on
+that computer by phm nodes doctor, never against this machine. A computer whose advertised
 phm-<version> build differs from this machine's running build earns a
 "phm <version> <behind|ahead>" tag — the drift verdict node status annotates
 and self-update plans a rejoin for; --json carries phmVersion/drift per row.
@@ -60,7 +70,10 @@ model, plus any community agent CLI the computer advertises such as aider or
 goose — and, on this computer, any community CLI the probe finds installed
 even unadvertised) are installed and signed in, the gh login a computer
 advertising the gh cap last reported ("ok" routes gh jobs; anything else is a
-fix or an unknown line), which ashlrai repo clones exist and free disk. Fix
+fix or an unknown line), whether this computer's advertised local-model caps
+have a live oMLX endpoint (a proven-down loopback read is a fix line —
+peers' endpoints live on their own machines), which ashlrai repo clones
+exist and free disk. Fix
 lines and the "ready for jobs" verdict cover advertised lanes only — a lane
 the computer never advertised is listed but never counted as a gap; caveat
 lines name unverified sign-ins, ready lanes left unadvertised, and installed
@@ -88,8 +101,19 @@ None of these verbs change a network, security or pool setting.`;
 
 const unknownOr = <T>(value: T | 'unknown', show: (known: T) => string): string => (value === 'unknown' ? 'unknown' : show(value));
 
-function line(node: NodeRow, unverified?: ReadonlyMap<string, readonly string[]>): string {
+function line(node: NodeRow, unverified?: ReadonlyMap<string, readonly string[]>, omlxEndpointDown = false): string {
   const missing = unverified?.get(node.name);
+  // The fenced complement of open, in the same `fenced=N (kinds) needs caps`
+  // vocabulary `phm node status` and an empty `pull` report: shown only as a
+  // real count, so "open 0 | fenced 2 (caps) needs gh" reads a fenced queue
+  // where "open 0" alone read an empty one.
+  const fenced = node.fencedJobs;
+  const fencedTag = typeof fenced === 'object' && fenced.jobs > 0 ? (() => {
+    const kinds = [fenced.caps > 0 ? 'caps' : null, fenced.auth > 0 ? 'auth' : null,
+      fenced.declined > 0 ? 'declined' : null].filter((c): c is string => c !== null);
+    const needed = fenced.capsNeeded.length > 0 ? ` needs ${fenced.capsNeeded.join(',')}` : '';
+    return `fenced ${fenced.jobs}${kinds.length ? ` (${kinds.join(', ')})` : ''}${needed}`;
+  })() : null;
   return [
     `${node.name}${node.isSelf ? ' (this computer)' : ''}: ${node.state}`,
     `memory free ${unknownOr(node.freeMemoryBytes, bytes => `${(bytes / 1024 ** 3).toFixed(1)} GB`)}`,
@@ -102,6 +126,17 @@ function line(node: NodeRow, unverified?: ReadonlyMap<string, readonly string[]>
     // as ready on the fleet overview forever. A miss means "not at an
     // allowlisted path", never proof the lane is unservable.
     ...(missing !== undefined && missing.length > 0 ? [`unverified caps ${missing.join(',')}`] : []),
+    // This computer's advertised local-model caps re-checked against the
+    // loopback oMLX endpoint — the same live probe `phm node lanes`, the
+    // join reply and `phm node status`/`list` pay. Caps are join-time state
+    // and `omlx serve` can stop long after the join, so without this tag a
+    // node claiming omlx compute nothing can serve would read ready on the
+    // fleet overview forever. 'down' is the proven verdict (nothing
+    // listening); 'up', 'unknown' and an unrun probe add nothing — unknown
+    // stays unknown. Only this computer's row is checked: a peer's
+    // endpoint is loopback on that machine, which no read here can reach —
+    // its own status/doctor owns that evidence.
+    ...(node.isSelf && omlxEndpointDown && node.lanes !== UNKNOWN && node.lanes.some(isLocalModelCap) ? ['omlx endpoint down'] : []),
     // Only a gh-advertising computer has a verdict to report; everyone else's
     // row stays as quiet as before.
     ...(Array.isArray(node.lanes) && node.lanes.includes('gh') ? [`gh auth ${node.auth}`] : []),
@@ -122,6 +157,7 @@ function line(node: NodeRow, unverified?: ReadonlyMap<string, readonly string[]>
     // would be noise, and a machine with no live session has nothing to
     // report, not a verified zero.
     ...(typeof node.openJobs === 'number' ? [`open ${node.openJobs}`] : []),
+    ...(fencedTag === null ? [] : [fencedTag]),
   ].join(' | ');
 }
 
@@ -197,11 +233,11 @@ async function cmdNodesPlan(args: string[], deps: NodesViewDeps, readQueue: type
 }
 
 /** `phm nodes doctor [--node <name>] [--json]`: read only readiness check per joined computer. */
-async function cmdNodesDoctor(args: string[], deps: NodesViewDeps, probe: NodeProbe): Promise<number> {
+async function cmdNodesDoctor(args: string[], deps: NodesCliDeps, probe: NodeProbe): Promise<number> {
   const parsed = parseNodesArgs(args, 'phm nodes doctor', { value: ['--node'] });
   if (parsed.error) return nodesUsage(parsed.json, 'doctor', parsed.error);
   const node = parsed.flags.get('--node');
-  const report = await readNodesDoctor({ view: deps, probe }, node);
+  const report = await readNodesDoctor({ view: deps, probe, omlxEndpoint: deps.omlxEndpoint }, node);
   if (node !== undefined && !report.nodes.length) {
     const message = `No computer named ${node}.`;
     if (parsed.json) console.log(JSON.stringify({ schemaVersion: 1, command: 'doctor',
@@ -278,7 +314,7 @@ async function cmdNodesOffload(args: string[], deps: NodesViewDeps, readQueue: t
 }
 
 /** `phm nodes [--json] [--discover] [--can-take <lane>]`: the computers view itself. */
-function cmdNodesView(args: string[], deps: NodesCliDeps): number {
+async function cmdNodesView(args: string[], deps: NodesCliDeps): Promise<number> {
   const parsed = parseNodesArgs(args, 'phm nodes', { flag: ['--discover'], value: ['--can-take'] });
   if (parsed.error) return nodesUsage(parsed.json, 'nodes', parsed.error);
   const { json, flags } = parsed;
@@ -302,6 +338,20 @@ function cmdNodesView(args: string[], deps: NodesCliDeps): number {
   // on that computer, where `phm nodes doctor` is the probe.
   const unverified = json ? undefined
     : selfUnverifiedCaps(view, caps => unverifiedCliCaps(caps, deps.cliBinaryDeps ?? {}));
+  // The self row's advertised local-model caps get the same loopback
+  // endpoint re-check `phm node lanes`, the join reply and `phm node
+  // status`/`list` pay: 'down' means the advertised caps cannot serve jobs
+  // until `omlx serve` runs — the dishonest-capacity verdict the other
+  // annotations name for a missing binary or dead sign-in. The probe is
+  // paid once, only when a self row actually advertises a local-model cap
+  // and only in text mode — --json stays the pure view projection (the
+  // desktop Computers panel reads it). Peers are never probed: their
+  // endpoint is loopback on their own machine. A probe that cannot run
+  // degrades to no tag — unknown stays unknown, never a guessed verdict.
+  let omlxEndpointDown = false;
+  if (!json && view.nodes.some(node => node.isSelf && node.lanes !== UNKNOWN && node.lanes.some(isLocalModelCap))) {
+    try { omlxEndpointDown = (await probeOmlxEndpoint(deps.omlxEndpoint)) === 'down'; } catch { /* annotation only */ }
+  }
   if (json) {
     console.log(JSON.stringify({ ...view, ...(discover ? { discovered } : {}), ...(lane === null ? {} : { canTake: lane, placement }), nodes }, null, 2));
     return 0;
@@ -311,7 +361,7 @@ function cmdNodesView(args: string[], deps: NodesCliDeps): number {
   const only = lane === null && nodes.length === 1 && nodes[0]!.isSelf ? ['Only this computer.'] : [];
   const found = discover ? ['', discovered.length ? 'Not joined (on your Tailscale network):' : 'No computers waiting to join.',
     ...discovered.map(node => `${node.name} (${node.reachable === true ? 'online' : node.reachable === false ? 'offline' : 'unknown'}): ${node.joinCommand === null ? 'not joined; this computer has no node pool to join it' : `not joined. On ${node.name}, run: ${node.joinCommand}`}`)] : [];
-  console.log([...choice, ...(nodes.length ? nodes.map(node => line(node, unverified)) : [empty]), ...found, ...only, ...view.reasons.map(reason => `note: ${reason}`)].join('\n'));
+  console.log([...choice, ...(nodes.length ? nodes.map(node => line(node, unverified, omlxEndpointDown)) : [empty]), ...found, ...only, ...view.reasons.map(reason => `note: ${reason}`)].join('\n'));
   return 0;
 }
 

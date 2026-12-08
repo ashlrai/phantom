@@ -207,9 +207,13 @@ const TIER_KEYS = ['tier', 'size'] as const;
  * sub-steps, not new jobs, and fail the verdict-body contract. Rows without a
  * parseable stamp or a contract-shaped job/lane are skipped.
  */
-export function dispatchEventOutcomeRows(text: string | null): string | null {
+export function dispatchEventOutcomeRows(
+  text: string | null,
+  jobsText?: string | null,
+  nowMs?: number,
+): string | null {
   if (text === null) return null;
-  const rows: string[] = [];
+  const kills: { at: string; job: string; lane: string }[] = [];
   for (const line of text.split(/\r?\n/)) {
     const parsed = parseDispatchEventLine(line);
     if (!parsed.ok || parsed.event.kind !== 'REAP') continue;
@@ -218,9 +222,24 @@ export function dispatchEventOutcomeRows(text: string | null): string | null {
     const job = kill[1]!;
     const lane = kill[2]!;
     if (!EVENT_JOB_ID.test(job) || (lane !== '?' && !EVENT_LANE.test(lane))) continue;
-    rows.push(JSON.stringify({ ts: parsed.event.at, job, lane, event: TERMINATION_ROW_EVENT, state: 'TIMEOUT', reason: 'reap_timeout' }));
+    kills.push({ at: parsed.event.at, job, lane });
   }
-  return rows.length === 0 ? null : rows.join('\n');
+  if (kills.length === 0) return null;
+  const evidence = jobsText == null ? null : terminationJobEvidence(jobsText, nowMs ?? Number.POSITIVE_INFINITY);
+  const rows = kills.map((k) => {
+    const ev = evidence?.get(k.job);
+    const row: Record<string, unknown> = {
+      ts: k.at,
+      job: k.job,
+      lane: k.lane !== '?' ? k.lane : (ev?.lane ?? k.lane),
+      event: TERMINATION_ROW_EVENT,
+      state: 'TIMEOUT',
+      reason: 'reap_timeout',
+    };
+    if (ev?.tier != null) row['tier'] = ev.tier;
+    return JSON.stringify(row);
+  });
+  return rows.join('\n');
 }
 
 /**

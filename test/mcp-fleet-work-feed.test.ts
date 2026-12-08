@@ -76,7 +76,13 @@ describe('fleet_work_feed argument parsing', () => {
     expect(parseFleetWorkFeedArgs({ claimable: true })).toMatchObject({ claims: true, filters: { claimable: true } });
     expect(parseFleetWorkFeedArgs({ claims: false, open: false, claimable: false }))
       .toMatchObject({ claims: false, filters: {} });
-    for (const bad of [{ claims: 'yes' }, { open: 1 }, { claimable: null }]) {
+    // diverged is a verdict flag like the hold flags but implies no claims join.
+    expect(parseFleetWorkFeedArgs({ diverged: true }))
+      .toMatchObject({ claims: false, filters: { diverged: true } });
+    expect(parseFleetWorkFeedArgs({ diverged: false }))
+      .toMatchObject({ claims: false, filters: {} });
+    for (const bad of [{ claims: 'yes' }, { open: 1 }, { claimable: null },
+      { diverged: 'yes' }, { diverged: 1 }, { diverged: null }]) {
       expect(parseFleetWorkFeedArgs(bad)).toBeNull();
     }
   });
@@ -165,6 +171,20 @@ describe('fleet_work_feed reader', () => {
     expect(shown.matched).toBe(3);
   });
 
+  it('reads the diverged verdict without joining claims', async () => {
+    const jobs = [job('a', { updatedAt: 300 }), job('b', { updatedAt: 200, status: 'done' })];
+    const seen: BusWorkFeedReadOptions[] = [];
+    const read = (options: BusWorkFeedReadOptions) => {
+      seen.push(options);
+      return feed(jobs);
+    };
+    // job-a carries no result citation in this fixture, so the verdict
+    // answers an honest empty view — and the reader still runs unjoined.
+    const result = await readFleetWorkFeed(parseFleetWorkFeedArgs({ diverged: true })!, { read });
+    expect(seen).toEqual([{ claims: false }]);
+    expect(result).toMatchObject({ status: 'ok', matched: 0, omitted: 0 });
+  });
+
   it('passes refused and unavailable feeds through untouched', async () => {
     const refused: BusWorkFeedReadResult = { status: 'refused', reason: 'duplicate-job', receipts: 2, skipped: 1, asOf: '2026-01-01T00:00:00.000Z' };
     expect(await readFleetWorkFeed(parseFleetWorkFeedArgs({})!, { read: () => refused })).toBe(refused);
@@ -187,6 +207,7 @@ describe('fleet_work_feed MCP tool', () => {
     expect(tool?.inputSchema.properties?.['limit'])
       .toMatchObject({ type: 'integer', minimum: 1, maximum: 200, default: 50 });
     expect(tool?.inputSchema.properties?.['claims']).toMatchObject({ type: 'boolean' });
+    expect(tool?.inputSchema.properties?.['diverged']).toMatchObject({ type: 'boolean' });
     expect(tool?.inputSchema.properties?.['status'])
       .toMatchObject({ type: 'string', enum: expect.arrayContaining(['queued', 'running', 'done']) });
     expect(tool?.inputSchema.properties?.['provider'])

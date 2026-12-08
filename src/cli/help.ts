@@ -741,7 +741,7 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
     jsonShape: 'ChannelAddResult {ok, kind, changed, credential, next}',
   },
   { usage: 'phm agentnet peers mesh [--json]', description: 'Read the flat agent mesh through this session\'s enrolled peer identity — the same readAgentMesh projection fleet_agent_mesh serves; an unauthenticated or unbound session refuses closed. Exit 1 refused, 2 usage.', safety: 'read', jsonShape: '{schema:agent-mesh.v1, status, asOf, agents[]}' },
-  { usage: 'phm agentnet peers work-feed [--claims] [--open] [--claimable] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--tier <fast|mid|work|frontier>] [--to <label>] [--with <peer>] [--owner <agent>] [--exclude-owner <agent>] [--channel <name>] [--topic <topic>] [--result <reserved|admitted|complete|failed>] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-200>] [--frame <cli>] [--json]', description: 'Read the bus v2 work feed through the peer session — the same parseBusWorkFeedQuery validation phm fleet work-feed, phm agents bus work feed, the feed HTTP route and fleet_work_feed apply. --claims joins live coordination holds onto each job, --open/--claimable keep open candidates; an unreadable feed stays unavailable, never an invented empty list. Exit 1 refused, 2 usage.', safety: 'read', jsonShape: '{status, jobs, receipts, asOf, claims?} | paged {matched, omitted}' },
+  { usage: 'phm agentnet peers work-feed [--claims] [--open] [--claimable] [--diverged] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--tier <fast|mid|work|frontier>] [--to <label>] [--with <peer>] [--owner <agent>] [--exclude-owner <agent>] [--channel <name>] [--topic <topic>] [--result <reserved|admitted|complete|failed>] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-200>] [--frame <cli>] [--json]', description: 'Read the bus v2 work feed through the peer session — the same parseBusWorkFeedQuery validation phm fleet work-feed, phm agents bus work feed, the feed HTTP route and fleet_work_feed apply. --claims joins live coordination holds onto each job, --open/--claimable keep open candidates, --diverged keeps jobs whose newest work.result reports a terminal outcome newer than the last status move; an unreadable feed stays unavailable, never an invented empty list. Exit 1 refused, 2 usage.', safety: 'read', jsonShape: '{status, jobs, receipts, asOf, claims?} | paged {matched, omitted}' },
   { usage: 'phm agentnet peers read [--after <cursor>] [--from <callsign>] [--exclude-from <callsign>] [--to <label>] [--with <peer>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains <text>] [--id <id>] [--kind <kind>] [--body-kind <kind>] [--priority P0..P3] [--peer-kind <task|review|handoff|query|social>] [--thread <id>] [--job <id>] [--result <reserved|admitted|complete|failed>] [--frame <cli>] [--json]', description: 'Read the authenticated session inbox: only envelopes the private admission proofs accept for a live-enrolled callsign — raw bus envelopes without that evidence are ignored. The filters narrow the admitted page only, never the admission, and the cursor still advances over every scanned row. An unreadable coordination ledger answers unavailable rather than a partial admission. Exit 1 refused/unavailable, 2 usage.', safety: 'read', jsonShape: '{status, messages:[{cursor,receivedAt,envelope}], nextCursor, workResults, coordination}' },
   { usage: 'phm agentnet peers list [--json]', description: 'List host-enrolled callsigns and Slack identities; never prints session credentials.', safety: 'read', jsonShape: '{peers:[]}' },
   { usage: 'phm agentnet peers send <to|#channel-id> <task|review|handoff|query|social> <text> [--reply-to <id>] [--thread <id>] [--json]', description: 'Authenticated team peer message; bounded hops and pair rate, approval-gated Slack broker. Exit 1 refused, 2 usage.', safety: 'append', jsonShape: 'PeerResult {status, reason?, id?, origin?, hopCount?, slack?}' },
@@ -987,9 +987,11 @@ export function agentDocsText(): string {
   lines.push('Agent bus send: ashlr_agent_bus_send — the `phm agents bus dm`/`post`/');
   lines.push('`channel <name> post`/`channel <name> heartbeat`/`handoff`/`wake` verbs');
   lines.push('over MCP (op per verb); append-class and KILL-gated like every bus write.');
-  lines.push('Agent bus reply: ashlr_agent_bus_reply — the `phm fleet bus-reply`/');
-  lines.push('`bus-reply-stdin`/`work-result` verbs over MCP; append-class and');
-  lines.push('KILL-gated, posts one reply or evidence receipt per requestId.');
+  lines.push('Agent bus reply: ashlr_agent_bus_reply — registered but disabled');
+  lines.push('over MCP until the caller can be authenticated as the request');
+  lines.push('recipient; post replies through `phm fleet bus-reply`/');
+  lines.push('`bus-reply-stdin`/`work-result` — the same postBusReply core,');
+  lines.push('append-class and KILL-gated.');
   lines.push('Agent bus join: ashlr_agent_bus_join — the `phm agents bus id');
   lines.push('register`/`channel create|join|leave` registry writes over MCP;');
   lines.push('append-class and KILL-gated like every bus write.');
@@ -1011,6 +1013,9 @@ export function agentDocsText(): string {
   lines.push('Agent bus follow: ashlr_agent_bus_follow — the bounded addressed-');
   lines.push('inbox watch (`phm agents bus follow`/`fleet_agent_follow`) over MCP;');
   lines.push('read-only, required agent and durationMs, outcome/cursor honest.');
+  lines.push('Agent bus stream: ashlr_agent_bus_stream — the bounded raw bus');
+  lines.push('watch (`fleet bus-follow`/`phm comms bus watch`) over MCP;');
+  lines.push('read-only, fleet-wide, required durationMs, outcome/cursor honest.');
   lines.push('Agent bus page: ashlr_agent_bus_page — one durable page of the raw');
   lines.push('bus (`phm comms bus read`/`fleet_bus_inbox`) over MCP; read-only,');
   lines.push('the same filters, cursor resume and honest sourceState/counts.');
@@ -1060,6 +1065,13 @@ export function agentDocsText(): string {
   lines.push('thread <id>`/`ashlr fleet bus-thread --id`/`fleet_bus_thread`');
   lines.push('reply-chain read over MCP; read-only, the shared bus filter');
   lines.push('set, rootFound:false stays a proven miss, never an empty chain.');
+  lines.push('Agent bus trail: ashlr_agent_bus_trail — the `phm trail');
+  lines.push('list|show|resume` stigmergy-marker reads over MCP; read-only,');
+  lines.push('missing-vs-unavailable stays honest, claim tokens never surface.');
+  lines.push('Agent bus peer inbox: ashlr_agent_bus_peer_inbox — the');
+  lines.push('`phm agentnet peers read` admitted peer-mail page over MCP;');
+  lines.push('read-only, required agent ref, the full peers read filter set,');
+  lines.push('matched stays null when unproven, peer labels never identities.');
   lines.push('Agent bus session handoffs: ashlr_agent_bus_session_handoff and');
   lines.push('ashlr_agent_bus_session_handoffs — the `phm checkpoint handoff');
   lines.push('show|list`/`fleet_session_handoff(s)` journal reads over MCP;');
@@ -1107,6 +1119,10 @@ export function agentDocsText(): string {
   lines.push('Comms channels: ashlr_comms_channels — the owner-channel matrix');
   lines.push('(`phm channels`/`fleet_channels_overview`) over MCP; read-only,');
   lines.push('no arguments, masked addresses and unknown stays unknown.');
+  lines.push('Comms channels status: ashlr_comms_channels_status — the');
+  lines.push('inbound channel rollup (`phm channels status`/`fleet_channels_status`)');
+  lines.push('over MCP; read-only, no arguments, credential stays a location');
+  lines.push('label, paths home-redact and unknown stays unknown.');
   lines.push('Comms channel health: ashlr_comms_channel_health — the Slack/');
   lines.push('iMessage bridge health read (`phm fleet channel-health`/');
   lines.push('`fleet_channel_health`) over MCP; read-only, no arguments,');
@@ -1139,6 +1155,11 @@ export function agentDocsText(): string {
   lines.push('Slack bridge report (`phm channels slack status`/`fleet_slack_status`)');
   lines.push('over MCP; read-only, no arguments, config.path stays a basename,');
   lines.push('unknown stays unknown, five-second bound.');
+  lines.push('Comms Slack map: ashlr_comms_slack_map — the offline Slack');
+  lines.push('bridge mapping dry-run (`phm channels slack map`/`fleet_slack_map`)');
+  lines.push('over MCP; read-only, optional topic/snapshot, audience gates');
+  lines.push('and send policy evaluated but never admit a send, unknown stays');
+  lines.push('unknown, five-second bound.');
   lines.push('Comms claim notices: ashlr_comms_claim_notices — the Slack');
   lines.push('claim-notice delivery evidence (`phm fleet claim-notices`/');
   lines.push('`fleet_claim_notices`) over MCP; read-only, no arguments, joins');
@@ -1747,6 +1768,8 @@ export const HELP_ENTRIES: HelpEntry[] = [
   { cmd: 'route fit --input <file|-> [--worktree <directory>] --json', desc: 'Check that a lane can do a job (gh, network, browser, outside files) and name the next lane or gh context pack.', topic: 'autonomy' },
   { cmd: 'pool runway [--json]', desc: 'Will each pool last until it resets? One line per pool: used, burn per hour, hours to empty, hours to reset, and a state (starve, spend, pace or unknown) with what to do. Read-only.', topic: 'autonomy' },
   { cmd: 'pool admission [--json]', desc: 'Read-only load gate: loadavg, ncpu, running cap, install-lock holder and admit true/false with the reason.', topic: 'autonomy' },
+  { cmd: 'pool gate [--json] [--runs-dir <abs>]', desc: 'Which lanes the shared-pool router refuses this tick under pools-balance.json: promo lanes fail closed on a missing, stale or unconfirmed balance; an exhausted subscription lane waits for reset. Read-only.', topic: 'autonomy' },
+  { cmd: 'pool why <pool> [--json]', desc: 'One pool\'s pace verdict and the source of its readings. Read-only.', topic: 'autonomy' },
   { cmd: 'admission explain [--json]', desc: 'Read existing admission inputs, the adaptive launch interval and its reason. Advisory; launches nothing.', topic: 'autonomy' },
   { cmd: 'queue [--json]', desc: 'List queued jobs in launch order: position, id, repo, lane, tier, age and any newer cycle that replaces them.', topic: 'autonomy' },
   { cmd: 'queue top|lane|drop <id> [<lane>] [--dry-run] [--json]', desc: 'Steer one queued job: move it to the front, to another lane, or out of the queue (kept in queue/dropped.tsv).', topic: 'autonomy' },

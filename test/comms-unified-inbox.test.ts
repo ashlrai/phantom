@@ -6815,7 +6815,7 @@ describe('readUnifiedInbox claim drift', () => {
     expect(busOnly.detail).toContain('bus claims table');
     expect(busOnly.detail).toContain('agent:bus-owner');
     expect(busOnly.detail).toContain('cursor 3');
-    expect(busOnly.act).toEqual(['phm fleet claim-drift --json', 'phm agents bus show env-bus']);
+    expect(busOnly.act).toEqual(['phm fleet claim-drift --resolve', 'phm agents bus show env-bus']);
     expect(busOnly.jobIds).toBeUndefined();
 
     const coordOnly = items.find(i => i.id.startsWith('claim-drift:coord:env-coord:9:'))!;
@@ -6827,7 +6827,7 @@ describe('readUnifiedInbox claim drift', () => {
     });
     expect(coordOnly.detail).toContain('queue:env-coord');
     expect(coordOnly.detail).toContain('agent:coord-owner');
-    expect(coordOnly.act).toEqual(['phm fleet claim-drift --json', 'phm agents bus claim list --key queue:env-coord']);
+    expect(coordOnly.act).toEqual(['phm fleet claim-drift --resolve', 'phm agents bus claim list --key queue:env-coord']);
 
     const mismatch = items.find(i => i.id.startsWith('claim-drift:owner:env-owner:5:'))!;
     expect(mismatch).toMatchObject({
@@ -6837,7 +6837,7 @@ describe('readUnifiedInbox claim drift', () => {
     expect(mismatch.detail).toContain('agent:bus-side');
     expect(mismatch.detail).toContain('agent:coord-side');
     expect(mismatch.act).toEqual([
-      'phm fleet claim-drift --json',
+      'phm fleet claim-drift --resolve',
       'phm agents bus show env-owner',
       'phm agents bus claim list --key queue:env-owner',
     ]);

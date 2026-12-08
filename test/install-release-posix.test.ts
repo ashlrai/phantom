@@ -22,7 +22,7 @@ describe.skipIf(process.platform === 'win32')('release installer execution', () 
     const tarball = join(dir, 'package.tgz');
     writeFileSync(tarball, 'verified package bytes');
     const integrity = 'sha512-' + createHash('sha512').update(readFileSync(tarball)).digest('base64');
-    const phm = '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_DIR/phm.log"\nif [ "$1" = doctor ]; then exit "${TEST_DOCTOR_EXIT:-0}"; fi\n';
+    const phm = '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_DIR/phm.log"\nif [ "$1" = doctor ]; then exit "${TEST_DOCTOR_EXIT:-0}"; fi\nif [ "$1" = daemon ] && [ "$2" = install ]; then exit "${TEST_DAEMON_INSTALL_EXIT:-0}"; fi\n';
     writeFileSync(join(dir, 'native'), phm);
     const release = { tag_name: 'v1.2.3', draft: false, prerelease: false, assets: [{
       name: 'ashlr-linux-x64', digest: 'sha256:' + createHash('sha256').update(phm).digest('hex'),
@@ -156,6 +156,22 @@ if (tool === 'npm') {
     expect(result.status, result.stderr).toBe(0);
     expect(readFileSync(join(f.dir, 'phm.log'), 'utf8')).toBe('--version\ndoctor\n');
     expect(result.stdout).toContain('phm authority resident start');
+  });
+
+  it('preserves failed Linux systemd --user registration as a non-zero error with operator guidance', () => {
+    const f = fixture();
+    const result = f.run({
+      PHANTOM_TARBALL: f.tarball,
+      PHANTOM_INTEGRITY: f.integrity,
+      TEST_DAEMON_INSTALL_EXIT: '1',
+    });
+    expect(result.status).not.toBe(0);
+    expect(readFileSync(join(f.dir, 'installed.tgz'), 'utf8')).toBe('verified package bytes');
+    expect(readFileSync(join(f.dir, 'phm.log'), 'utf8')).toBe('--version\ndoctor\ndaemon install\n');
+    expect(result.stderr).toContain('CLI installed at');
+    expect(result.stderr).toContain('systemd --user daemon registration failed');
+    expect(result.stderr).toContain('daemon service-status --json');
+    expect(result.stdout).not.toContain('Installed. Per-user daemon:');
   });
 });
 
