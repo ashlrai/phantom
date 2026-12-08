@@ -2663,7 +2663,25 @@ preferred lane's blocking codes, each member once per distinct code —
 a recorded empty list and `batch_claim` rows' absent field stay out,
 the same gate the sibling applies. Advisory context never folded
 into the weight; every tally null or zero when no member recorded
-that evidence. The report
+that evidence. Each cohort also reports `phase_times_known` and a
+`phase_times` block over the recorded lifecycle phase durations the
+outcome fold already joined — the same per-group means
+`router.weight-proposals` carries as its
+`ttm`/`queue_wait`/`ci_wall`/`publish_wait` evidence, folded over
+every member outcome: `phase_times_known` counts members carrying at
+least one recorded phase figure, and inside the block
+`queue_wait_known`/`queue_wait_s_mean`,
+`publish_wait_known`/`publish_wait_s_mean`,
+`ci_wall_known`/`ci_wall_s_mean` and `ttm_known`/`ttm_s_mean` keep
+each signal's own coverage and mean — the arrival → first-dispatch
+admission wait, the finish → publish station wait, the
+exactly-one-pair CI check wall and the standing merge verdict's
+recorded opened-to-merged seconds (kept only on a merge verdict, so
+its coverage is the merged subset). Each mean stays null when
+nothing recorded that figure — never a zeroed duration and never
+another phase's seconds — advisory context never folded into the
+weight, the block null when no member recorded a phase figure. The
+report
 also carries the outside-PR community-seat
 tallies an optional `communitySeats` read supplies — an
 `OutsidePrCommunitySeatsRead` (`readOutsidePrCommunitySeats` over

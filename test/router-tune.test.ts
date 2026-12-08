@@ -1426,6 +1426,76 @@ describe('tuneRouterWeights', () => {
     expect(byLane['lane-a']!.weight).not.toBeNull();
   });
 
+  it('tallies lifecycle phase-time evidence per cohort without feeding the weight', async () => {
+    // The outcome fold derives three boundary-pair durations plus the
+    // merge verdict's own ttm_s — queue_wait_s (arrival → first
+    // dispatch), publish_wait_s (finish → publish), ci_wall_s (the
+    // exactly-one ci_start/ci_complete pair) and ttm_s (recorded
+    // opened-to-merged seconds, kept only on a merge verdict). The
+    // cohort keeps each signal's own coverage and mean — the same
+    // per-group figures router.weight-proposals carries — over every
+    // member outcome. lane-a exercises every gate: a member carrying
+    // all four figures, members carrying subsets, a merged member
+    // with no ttm figure, a closed member (no ttm by contract) and a
+    // pending member whose queue wait still counts; lane-b records
+    // none of it.
+    const row = (id: string, lane: string, event: string, ts: string): string =>
+      JSON.stringify({ job: id, event, lane, ts });
+    const jobs = [
+      // a1: every phase figure — 30s queue wait, 10s publish wait,
+      // 300s CI wall, 600s opened-to-merged.
+      row('a1', 'lane-a', 'enqueue', '2026-11-17T00:00:00Z'),
+      row('a1', 'lane-a', 'claim', '2026-11-17T00:00:30Z'),
+      row('a1', 'lane-a', 'finish', '2026-11-17T01:00:00Z'),
+      row('a1', 'lane-a', 'publish', '2026-11-17T01:00:10Z'),
+      row('a1', 'lane-a', 'ci_start', '2026-11-17T02:00:00Z'),
+      row('a1', 'lane-a', 'ci_complete', '2026-11-17T02:05:00Z'),
+      job('a1', 'lane-a', true, { ttm_s: 600 }),
+      // a2: queue wait + merge latency only.
+      row('a2', 'lane-a', 'enqueue', '2026-11-17T00:00:00Z'),
+      row('a2', 'lane-a', 'claim', '2026-11-17T00:01:00Z'),
+      job('a2', 'lane-a', true, { ttm_s: 120 }),
+      // a3: publish wait + CI wall on a closed verdict — no ttm,
+      // the fold keeps it only on a merge.
+      row('a3', 'lane-a', 'finish', '2026-11-17T01:00:00Z'),
+      row('a3', 'lane-a', 'publish', '2026-11-17T01:00:20Z'),
+      row('a3', 'lane-a', 'ci_start', '2026-11-17T02:00:00Z'),
+      row('a3', 'lane-a', 'ci_complete', '2026-11-17T02:01:00Z'),
+      job('a3', 'lane-a', false),
+      // a4: a held merge with no phase evidence at all.
+      job('a4', 'lane-a', true),
+      // a5: pending work still tallies its recorded queue wait.
+      row('a5', 'lane-a', 'enqueue', '2026-11-17T00:00:00Z'),
+      row('a5', 'lane-a', 'claim', '2026-11-17T00:00:05Z'),
+      job('a5', 'lane-a', null),
+      // lane-b: clean verdicts carrying no phase evidence.
+      job('b1', 'lane-b', true),
+      job('b2', 'lane-b', false),
+    ].join('\n');
+    const root = runsDir(jobs);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 5, resolved: 4, merged: 3, pending: 1,
+      // a1, a2, a3 and a5 each carry at least one phase figure; a4 none.
+      phase_times_known: 4,
+      phase_times: {
+        // a1 30s + a2 60s + a5 5s.
+        queue_wait_known: 3, queue_wait_s_mean: 31.666667,
+        // a1 10s + a3 20s.
+        publish_wait_known: 2, publish_wait_s_mean: 15,
+        // a1 300s + a3 60s.
+        ci_wall_known: 2, ci_wall_s_mean: 180,
+        // a1 600s + a2 120s — a3 closed and a4/a5 recorded no ttm.
+        ttm_known: 2, ttm_s_mean: 360,
+      },
+    });
+    // No recorded phase evidence: honest zero-known, null block.
+    expect(byLane['lane-b']).toMatchObject({ phase_times_known: 0, phase_times: null });
+    // Advisory only: the weight math never reads the phase record.
+    expect(byLane['lane-a']!.weight).not.toBeNull();
+  });
+
   it('reports an all-zero non_held block with null tallies when every outcome held', async () => {
     const root = runsDir(cohortJobs('a', 'lane-a', 6, 6).join('\n'));
     const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW });

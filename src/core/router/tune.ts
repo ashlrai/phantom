@@ -184,7 +184,25 @@ import {
 // later hysteresis release, batch move or lane change can
 // legitimately diverge — so a cohort's merge rate built partly on
 // rerouted work reads the recorded move mix beside it. Advisory
-// only — none of it feeds the weight.
+// only — none of it feeds the weight. Each cohort also tallies the
+// recorded lifecycle phase durations the outcome fold already joined
+// — the same per-group figures router.weight-proposals carries as its
+// ttm/queue_wait/ci_wall/publish_wait evidence, folded here over
+// every member outcome: `phase_times_known` counts members carrying
+// at least one recorded phase figure and `phase_times` keeps each
+// signal's own coverage and mean — `queue_wait` the jobs-ledger
+// arrival → first-dispatch admission wait, `publish_wait` the
+// finish → publish station wait, `ci_wall` the exactly-one-pair CI
+// check wall and `ttm` the standing merge verdict's recorded
+// opened-to-merged seconds (the fold keeps it only on a merge
+// verdict, so its coverage is the merged subset, never a non-merge
+// row's stale figure). A cohort whose merge rate rests on work that
+// sat hours in queue, waited on a behind publish station or burned
+// long CI walls reads the recorded phase mix beside `mean_wall_s`'s
+// run figure — the same dose evidence phase-times-outcomes bands
+// fleet-wide, scoped to the cohort. Advisory only — none of it
+// feeds the weight; the block is null when no member recorded a
+// phase figure, never zero-filled.
 
 export const ROUTER_TUNE_REPORT_SCHEMA = 'router.tune.report.v1';
 export const ROUTER_WEIGHTS_SCHEMA = 'router.weights.v1';
@@ -385,6 +403,51 @@ export interface RouterTuneCohort {
   /** Mean recorded cost over held-merge outcomes with a known cost; null when none. */
   cost_per_merged_usd: number | null;
   mean_wall_s: number | null;
+  /**
+   * Member outcomes carrying at least one recorded lifecycle phase
+   * duration — the outcome fold's `queue_wait_s`/`publish_wait_s`/
+   * `ci_wall_s`/`ttm_s` boundary-pair and merge-verdict figures, the
+   * same per-group evidence router.weight-proposals reports as its
+   * ttm/queue_wait/ci_wall/publish_wait means. `phase_times` keeps
+   * each signal's own coverage and mean over the same members:
+   * `queue_wait` the jobs-ledger arrival → first-dispatch admission
+   * wait (earliest dispatch minus the latest arrival at or before it,
+   * so a requeue's later arrivals never move it), `publish_wait` the
+   * finish → publish station wait, `ci_wall` the exactly-one
+   * `ci_start`/`ci_complete` pair's check wall and `ttm` the standing
+   * merge verdict's recorded opened-to-merged seconds — the fold
+   * keeps `ttm_s` only on a merge verdict, so its coverage is the
+   * cohort's merged subset, never a non-merge row's stale figure.
+   * Each `*_known` counts members whose standing figure for that
+   * phase is non-null and each `*_mean` the mean recorded seconds
+   * over it — null when nothing recorded that figure, never a zeroed
+   * duration and never another phase's seconds. Where `mean_wall_s`
+   * reports the run's own wall, this block reports the waits and
+   * check walls around it: a cohort whose merges sat hours in queue,
+   * waited on a behind publish station or burned long CI walls reads
+   * the recorded phase mix beside its merge rate. Advisory only —
+   * none of it feeds the weight. The block is null when no member
+   * recorded a phase figure, never zero-filled.
+   */
+  phase_times_known: number;
+  phase_times: {
+    /** Member outcomes whose standing queue-admission wait recorded seconds. */
+    queue_wait_known: number;
+    /** Mean recorded queue_wait_s over queue_wait_known; null when none recorded. */
+    queue_wait_s_mean: number | null;
+    /** Member outcomes whose standing publish-station wait recorded seconds. */
+    publish_wait_known: number;
+    /** Mean recorded publish_wait_s over publish_wait_known; null when none recorded. */
+    publish_wait_s_mean: number | null;
+    /** Member outcomes whose standing CI boundary pair recorded seconds. */
+    ci_wall_known: number;
+    /** Mean recorded ci_wall_s over ci_wall_known; null when none recorded. */
+    ci_wall_s_mean: number | null;
+    /** Member outcomes whose standing merge verdict recorded opened-to-merged seconds. */
+    ttm_known: number;
+    /** Mean recorded ttm_s over ttm_known; null when none recorded. */
+    ttm_s_mean: number | null;
+  } | null;
   /**
    * Member outcomes carrying a joined cross_review verdict — the standing
    * PR's newest recorded cross-model review verdict the outcome fold
@@ -1159,6 +1222,15 @@ interface CohortAcc {
   mergedCostN: number;
   wallSum: number;
   wallN: number;
+  phaseTimesKnown: number;
+  queueWaitKnown: number;
+  queueWaitSum: number;
+  publishWaitKnown: number;
+  publishWaitSum: number;
+  ciWallKnown: number;
+  ciWallSum: number;
+  ttmKnown: number;
+  ttmSum: number;
   crossReviewKnown: number;
   crossApprove: number;
   crossReject: number;
@@ -1280,6 +1352,11 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     marketViewLatencyKnown: 0, marketViewLatencySum: 0,
     marketViewPostures: new Map(), marketViewCostClasses: new Map(),
     ciKnown: 0, ciTrue: 0, mergedCostSum: 0, mergedCostN: 0, wallSum: 0, wallN: 0,
+    phaseTimesKnown: 0,
+    queueWaitKnown: 0, queueWaitSum: 0,
+    publishWaitKnown: 0, publishWaitSum: 0,
+    ciWallKnown: 0, ciWallSum: 0,
+    ttmKnown: 0, ttmSum: 0,
     crossReviewKnown: 0, crossApprove: 0, crossReject: 0, crossFailed: 0, crossSkipped: 0,
     reviewLoadKnown: 0, reviewLoadTriggered: 0, reviewLoadRefused: 0,
     reviewLoadFindingsKnown: 0, reviewLoadFindingsSum: 0,
@@ -1406,6 +1483,33 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
   }
   if (o.ci_first_pass !== null) { c.ciKnown++; if (o.ci_first_pass) c.ciTrue++; }
   if (o.wall_s !== null) { c.wallSum += o.wall_s; c.wallN++; }
+  // Lifecycle phase durations: the boundary-pair waits and check walls
+  // the outcome fold already derived — queue_wait_s the arrival →
+  // first-dispatch admission wait, publish_wait_s the finish → publish
+  // station wait, ci_wall_s the exactly-one ci_start/ci_complete pair
+  // and ttm_s the standing merge verdict's recorded opened-to-merged
+  // seconds (the fold keeps it only on a merge verdict, so non-merge
+  // members contribute the other three but never a stale ttm figure).
+  // Each signal keeps its own coverage like every sibling mean — a
+  // member whose boundary evidence aged out or stayed ambiguous
+  // contributes no cell for that phase, never a guessed duration —
+  // and phaseTimesKnown counts members carrying at least one recorded
+  // figure. The same per-group means router.weight-proposals carries,
+  // folded here over every member outcome (resolved or not, the
+  // cohort's attempts): where mean_wall_s reports the run's own wall,
+  // this block reports the waits and check walls around it, so a
+  // cohort whose merges sat hours in queue, waited on a behind
+  // publish station or burned long CI walls reads the recorded phase
+  // mix beside its merge rate. Advisory only — none of it feeds the
+  // weight. phaseTimesKnown counts members, not signals: a member
+  // carrying several phase figures still contributes once.
+  const hasPhaseTime = o.queue_wait_s !== null || o.publish_wait_s !== null
+    || o.ci_wall_s !== null || o.ttm_s !== null;
+  if (hasPhaseTime) c.phaseTimesKnown++;
+  if (o.queue_wait_s !== null) { c.queueWaitKnown++; c.queueWaitSum += o.queue_wait_s; }
+  if (o.publish_wait_s !== null) { c.publishWaitKnown++; c.publishWaitSum += o.publish_wait_s; }
+  if (o.ci_wall_s !== null) { c.ciWallKnown++; c.ciWallSum += o.ci_wall_s; }
+  if (o.ttm_s !== null) { c.ttmKnown++; c.ttmSum += o.ttm_s; }
   // The cross-review join is the standing PR's newest recorded
   // cross-model verdict — approve/reject are the reviewer's answers,
   // failed/skipped the recorded non-verdicts. Advisory context: it
@@ -1822,6 +1926,17 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
       ci_first_pass_rate: c.ciKnown > 0 ? r6(c.ciTrue / c.ciKnown) : null,
       cost_per_merged_usd: c.mergedCostN > 0 ? r6(c.mergedCostSum / c.mergedCostN) : null,
       mean_wall_s: c.wallN > 0 ? r6(c.wallSum / c.wallN) : null,
+      phase_times_known: c.phaseTimesKnown,
+      phase_times: c.phaseTimesKnown === 0 ? null : {
+        queue_wait_known: c.queueWaitKnown,
+        queue_wait_s_mean: c.queueWaitKnown === 0 ? null : r6(c.queueWaitSum / c.queueWaitKnown),
+        publish_wait_known: c.publishWaitKnown,
+        publish_wait_s_mean: c.publishWaitKnown === 0 ? null : r6(c.publishWaitSum / c.publishWaitKnown),
+        ci_wall_known: c.ciWallKnown,
+        ci_wall_s_mean: c.ciWallKnown === 0 ? null : r6(c.ciWallSum / c.ciWallKnown),
+        ttm_known: c.ttmKnown,
+        ttm_s_mean: c.ttmKnown === 0 ? null : r6(c.ttmSum / c.ttmKnown),
+      },
       cross_review_known: c.crossReviewKnown,
       cross_review: c.crossReviewKnown === 0 ? null
         : { approve: c.crossApprove, reject: c.crossReject, failed: c.crossFailed, skipped: c.crossSkipped },
