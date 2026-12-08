@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { diskGateReading, readRunsDiskGate, type RunsDiskGate } from '../core/fleet/disk-gate.js';
-import { readReadyRetryBlocks } from '../core/fleet/empty-retry.js';
+import { emptyGateSkips, readReadyRetryBlocks } from '../core/fleet/empty-retry.js';
 import { DISPATCHER_MAX_AGE_MS, StaleDispatcherTickError, diskGuardedJobIds, findStarvedLanes, type StarvedLane } from '../core/fleet/lane-starve.js';
 import { readTail } from '../core/metrics/loop-collect.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
@@ -199,11 +199,15 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
     : null;
   const retryBlocks = await readReadyRetryBlocks(root, ready, routerQueue,
     jobsRead?.text ?? null, { now: Date.now() });
+  // dispatchd's job-level empty gate is a pure fold over the same jobs tail:
+  // each ready row whose job the gate already declined is dead supply, so
+  // the market replay names the recorded reason instead of feedable slots.
+  const emptySkips = jobsRead?.text == null ? undefined : emptyGateSkips(jobsRead.text);
   let report: LaneStarveReport;
   try {
     const { lanes, openRows, openFiller, openReal, diskGuardedRows } = findStarvedLanes(status, ready, routerQueue, Date.now(), {
       slots, models, budget, adaptive, hold: operatorHold,
-      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks,
+      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips,
     }, runEntries === null ? null : diskGuardedJobIds(runEntries));
     report = {
       schema: FLEET_LANE_STARVE_SCHEMA,

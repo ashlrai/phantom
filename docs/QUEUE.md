@@ -754,11 +754,32 @@ typed set); `provider_authentication` additionally raises
 lane as `empty_retry_requires_included_capacity` — like the other
 destination gates it never overwrites an earlier `unavailable` verdict,
 so the recovery, Devin-scope and local gates still win when they apply.
-The fold consumes the same bounded jobs-ledger tail the claims fold
-uses; off the dispatchd host, without a readable ledger, or when a repo's
-`origin/HEAD` does not resolve the gate stays unmodelled and rows score
-exactly like before. `phm fleet lane-starve`, `phm fleet launchable` and
-`phm fleet autopilot` feed the same evidence into their market replays.
+The derived view also replays dispatchd's job-level empty gate
+(`launch_precheck.empty_reason`): each candidate evaluation the gate
+declines appends a `skipped_empty` row to `metrics/jobs.jsonl` and drops
+the ready line, so a job restock re-mints keeps arriving as dead supply.
+The same jobs tail folds each job's newest reason decline —
+`task_empty_repeat_24h`, `prompt_empty_same_base_24h`,
+`upkeep_empty_same_base`, the `rebase_*` verdicts — into a per-job code
+the market replay attaches to every lane view: the row records the
+recorded reason beside any genuine rejections and never
+`deferred_after_selection`, so it cannot count as feedable or launchable.
+Numeric-`code`/`precheck_code` rows are precheck DONE-NOOP declines, not
+the empty gate; an `applied:false` row is the gate's dry run and vetoes
+the verdict; a later finish, launch-terminal, publish, task-outcome or
+resolved outcome supersedes it (claims and launches do not — an
+in-flight attempt has produced no new finish evidence, and dispatchd's
+DONE-NOOP `outcome` rows carry `launched:false` and do not supersede
+either). Verdicts carry no freshness bound of their own: the gate
+re-emits one per evaluation and reasons like `upkeep_empty_same_base`
+have no 24-hour evidence horizon, so the bounded tail read is the
+window. The retry-block fold consumes the same bounded jobs-ledger tail
+the claims fold uses; off the dispatchd host, without a readable ledger,
+or when a repo's `origin/HEAD` does not resolve that gate stays
+unmodelled and rows score exactly like before, while the empty-gate
+verdict fold needs only the ledger itself. `phm fleet lane-starve`,
+`phm fleet launchable` and `phm fleet autopilot` feed the same evidence
+into their market replays.
 Ready rows are validated exactly like the dispatcher's
 `work_market.requirements`: a malformed job id, tier or requirements spec —
 including a spec-less row whose `queue/router-queue.md` `(attrs)` envelope

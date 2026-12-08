@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
-  emptyRetryBlocks, latestJobAttempts, readReadyRetryBlocks, taskHash,
+  emptyGateSkips, emptyRetryBlocks, latestJobAttempts, readReadyRetryBlocks, taskHash,
   type EmptyRetryIo,
 } from '../src/core/fleet/empty-retry.js';
 import {
@@ -237,6 +237,110 @@ describe('derivedRowCodes empty-retry gate', () => {
   it('leaves rows unchanged when no retry evidence is supplied', () => {
     const row = rowFor(null);
     expect(row.retryBlocks ?? null).toBeNull();
+    const codes = derivedRowCodes(row, 'claude', marketLaneView('claude', 0, 2, false, ctx));
+    expect(codes).toEqual(['deferred_after_selection']);
+  });
+});
+
+describe('emptyGateSkips', () => {
+  const skip = (over: Record<string, unknown> = {}) => JSON.stringify({
+    event: 'skipped_empty', job: 'RQ-T-1', repo: 'phantom', lane: 'claude',
+    reason: 'task_empty_repeat_24h', ts: iso(600_000), ...over,
+  });
+  const ledger = (...rows: string[]) => rows.join('\n') + '\n';
+
+  it('returns an empty map for a missing ledger and ignores unrelated rows', () => {
+    expect(emptyGateSkips(null).size).toBe(0);
+    expect(emptyGateSkips(ledger(
+      JSON.stringify({ event: 'claim', job: 'RQ-T-1' }),
+      'not json',
+      JSON.stringify({ event: 'skipped_empty', job: 'RQ-T-1', code: 11 }),
+    )).size).toBe(0);
+  });
+
+  it('records the newest reason decline per job', () => {
+    const skips = emptyGateSkips(ledger(
+      skip(), skip({ reason: 'prompt_empty_same_base_24h' }),
+      skip({ job: 'RQ-T-2', reason: 'upkeep_empty_same_base' }),
+    ));
+    expect(skips.get('RQ-T-1')).toBe('prompt_empty_same_base_24h');
+    expect(skips.get('RQ-T-2')).toBe('upkeep_empty_same_base');
+  });
+
+  it('ignores precheck declines, dry runs, unsafe ids and foreign producers', () => {
+    const skips = emptyGateSkips(ledger(
+      skip({ code: 11, reason: 'already_merged' }),
+      skip({ precheck_code: 12 }),
+      skip({ applied: false }),
+      skip({ job: 'bad id!' }),
+      skip({ schema: 'fleet.session-pool.v1' }),
+      skip({ reason: 'Has Spaces And CAPS' }),
+    ));
+    // Only the unsafe-reason row survives, collapsed to the generic code.
+    expect([...skips.entries()]).toEqual([['RQ-T-1', 'skipped_empty']]);
+    expect(skips.size).toBe(1);
+  });
+
+  it('lets applied:false veto an earlier verdict and a later skip re-arm it', () => {
+    const vetoed = emptyGateSkips(ledger(skip(), skip({ applied: false })));
+    expect(vetoed.size).toBe(0);
+    const rearmed = emptyGateSkips(ledger(skip(), skip({ applied: false }), skip()));
+    expect(rearmed.get('RQ-T-1')).toBe('task_empty_repeat_24h');
+  });
+
+  it('supersedes on resolution events but not on claims, launches or DONE-NOOP outcomes', () => {
+    for (const [event, over] of [
+      ['finish', {}], ['launch_terminal', {}], ['publish', {}], ['task_outcome', {}],
+      ['outcome', { state: 'MERGED' }],
+    ] as const) {
+      const skips = emptyGateSkips(ledger(skip(), JSON.stringify({ event, job: 'RQ-T-1', ...over })));
+      expect(skips.size, event).toBe(0);
+    }
+    // A claim or launch is an in-flight attempt, not a resolution: the gate's
+    // decline still stands until the attempt's finish evidence lands.
+    for (const event of ['claim', 'launch', 'batch_claim']) {
+      const skips = emptyGateSkips(ledger(skip(), JSON.stringify({ event, job: 'RQ-T-1' })));
+      expect(skips.get('RQ-T-1'), event).toBe('task_empty_repeat_24h');
+    }
+    // dispatchd's DONE-NOOP declines carry launched:false — refused, not resolved.
+    const declined = emptyGateSkips(ledger(
+      skip(), JSON.stringify({ event: 'outcome', state: 'DONE-NOOP', job: 'RQ-T-1', launched: false })));
+    expect(declined.get('RQ-T-1')).toBe('task_empty_repeat_24h');
+  });
+
+  it('reads the job id across the ledger dialect keys', () => {
+    const skips = emptyGateSkips(ledger(
+      JSON.stringify({ type: 'skipped_empty', job_id: 'RQ-T-9', reason: 'rebase_retry_exhausted_3x_inspect_claims_change_head_or_task' })));
+    expect(skips.get('RQ-T-9')).toBe('rebase_retry_exhausted_3x_inspect_claims_change_head_or_task');
+  });
+});
+
+describe('derivedRowCodes empty-gate skip', () => {
+  const ctx = marketContext({ slots: '{}', nowMs: NOW_MS })!;
+  const READY = 'RQ-T-1\tphantom\tclaude\twork\t/runs/queue/prompts/RQ-T-1.md\n';
+  const rowFor = (skips: ReadonlyMap<string, string> | null) =>
+    parseReadyMarketRows(READY, null, null, null, null, skips).rows[0]!;
+
+  it('replaces the post-selection deferral with the recorded decline', () => {
+    const row = rowFor(new Map([['RQ-T-1', 'task_empty_repeat_24h']]));
+    expect(row.emptySkip).toBe('task_empty_repeat_24h');
+    const codes = derivedRowCodes(row, 'claude', marketLaneView('claude', 0, 2, false, ctx));
+    expect(codes).toEqual(['task_empty_repeat_24h']);
+    expect(codes).not.toContain('deferred_after_selection');
+  });
+
+  it('keeps genuine market rejections beside the decline', () => {
+    const row = rowFor(new Map([['RQ-T-1', 'upkeep_empty_same_base']]));
+    // cursor is not a builtin lane in this ctx: it rejects the row on
+    // eligibility, and the empty-gate verdict still reports beside it.
+    const codes = derivedRowCodes(row, 'cursor', marketLaneView('cursor', 0, 2, false, ctx));
+    expect(codes[codes.length - 1]).toBe('upkeep_empty_same_base');
+    expect(codes).not.toContain('deferred_after_selection');
+  });
+
+  it('leaves rows unchanged when no skip evidence is supplied', () => {
+    const row = rowFor(null);
+    expect(row.emptySkip ?? null).toBeNull();
     const codes = derivedRowCodes(row, 'claude', marketLaneView('claude', 0, 2, false, ctx));
     expect(codes).toEqual(['deferred_after_selection']);
   });

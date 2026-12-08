@@ -2288,6 +2288,37 @@ describe('derived market reasons', () => {
     });
   });
 
+  it('names dispatchd\'s empty-gate declines and never counts them feedable', () => {
+    // RQ-F1's newest jobs.jsonl skipped_empty verdict is the dispatcher's own
+    // dead-supply record: the row still sits in ready.tsv between restock
+    // re-mints, but the gate already declined it on every lane.
+    const report = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, {
+      slots: SLOTS, emptySkips: new Map([['RQ-F1', 'task_empty_repeat_24h']]),
+    });
+    const byLane = Object.fromEntries(report.resources.map(r => [r.lane, r]));
+    // codex-personal loses RQ-F1's deferred_after_selection slot to the
+    // recorded decline; RQ-F2 still defers.
+    expect(byLane['codex-personal']!.blocked).toEqual({
+      local_execution_required: 1, missing_capability: 1,
+      deferred_after_selection: 1, task_empty_repeat_24h: 1,
+    });
+    expect(byLane['codex-personal']!.feedable).toBe(1);
+    // The decline reports beside genuine rejections on lanes that refuse
+    // the row anyway — dead supply is named, not hidden.
+    expect(byLane.cursor!.blocked).toMatchObject({
+      tier_unavailable: 2, cost_class_unknown: 4, task_empty_repeat_24h: 1,
+    });
+    expect(byLane['codex-local']!.blocked).toMatchObject({
+      local_opt_in_required: 3, tier_unavailable: 1, task_empty_repeat_24h: 1,
+    });
+    expect(report).toMatchObject({ feedableLanes: ['codex-personal'], feedableSlots: 1 });
+    // A verdict for a job ready.tsv does not carry changes nothing.
+    const absent = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, {
+      slots: SLOTS, emptySkips: new Map([['RQ-OTHER', 'task_empty_repeat_24h']]),
+    });
+    expect(absent.resources.find(r => r.lane === 'codex-personal')!.feedable).toBe(2);
+  });
+
   it('keeps feedable unknown when no market view evaluated the rows', () => {
     // slots.json absent: reasons stay unknown, so "does not reject" cannot
     // be told from "never checked" — feedable is null, never an invented 0.

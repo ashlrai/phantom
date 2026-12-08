@@ -171,6 +171,11 @@ export interface UnfedMarketInputs {
    * readReadyRetryBlocks computes them; absent or null keeps the gate
    * unmodelled and rows count exactly like before. */
   retryBlocks?: ReadonlyMap<string, ReadonlyMap<string, string>> | null;
+  /** dispatchd's job-level empty-gate declines — the reason code each job's
+   * newest live `skipped_empty` jobs.jsonl verdict records — keyed by job
+   * id. emptyGateSkips folds them; absent or null keeps the gate unmodelled
+   * and rows count exactly like before. */
+  emptySkips?: ReadonlyMap<string, string> | null;
   /** Evaluation instant (epoch ms); adaptive signals older than 300 s are ignored, status.json's last_tick freshness is judged against it, and the weekly-quota pacing gate measures each lane's reset_at window from it. */
   nowMs?: number;
   /** status.json admission.local_mid — codex-local mid-tier jobs holding slots at the tick; absent or null stays unknown. */
@@ -246,6 +251,10 @@ export interface ReadyMarketRow extends ReadyMarketFields {
    * same in derivedRowCodes, which needs only the lane lookup and the
    * map's non-emptiness for `empty_retry_requires_included_capacity`. */
   retryBlocks?: ReadonlyMap<string, string> | null;
+  /** dispatchd's empty-gate decline code for this job (its newest live
+   * `skipped_empty` ledger verdict), or null/absent when the gate has no
+   * recorded verdict — unmodelled and clean verdicts read the same. */
+  emptySkip?: string | null;
 }
 
 const parseJson = (text: string | null | undefined): unknown => {
@@ -448,6 +457,7 @@ export function readyMarketLine(
   line: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
   admission?: ReadyAdmission | null,
   retryBlocks?: ReadonlyMap<string, ReadonlyMap<string, string>> | null,
+  emptySkips?: ReadonlyMap<string, string> | null,
 ): ReadyMarketRow | 'invalid' | null {
   if (!line.trim() || line.startsWith('#')) return null;
   const cols = line.split('\t');
@@ -499,6 +509,7 @@ export function readyMarketLine(
   return {
     ...row, id: job, prompt: cols[4]!, tier, repoCell: cols[1] ?? '', sizeHint,
     retryBlocks: retryBlocks?.get(job) ?? null,
+    emptySkip: emptySkips?.get(job) ?? null,
   };
 }
 
@@ -514,16 +525,19 @@ export function readyMarketLine(
  * readyMarketLine; absent keeps the filesystem legs unmodelled.
  * `retryBlocks` carries dispatchd's per-job empty-retry lane blocks through
  * the same way (readReadyRetryBlocks); absent keeps that gate unmodelled.
+ * `emptySkips` carries dispatchd's job-level empty-gate decline codes the
+ * same way (emptyGateSkips); absent keeps that gate unmodelled.
  */
 export function parseReadyMarketRows(
   readyTsv: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
   admission?: ReadyAdmission | null,
   retryBlocks?: ReadonlyMap<string, ReadonlyMap<string, string>> | null,
+  emptySkips?: ReadonlyMap<string, string> | null,
 ): { rows: ReadyMarketRow[]; invalid: number } {
   const rows: ReadyMarketRow[] = [];
   let invalid = 0;
   for (const line of readyTsv.split('\n')) {
-    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks);
+    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips);
     if (row === 'invalid') invalid++;
     else if (row !== null) rows.push(row);
   }
@@ -1027,6 +1041,14 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
     }
   }
   if (unavailable !== null) reasons.push(unavailable);
+  // dispatchd's empty gate is the last per-job check before launch: a ready
+  // row whose job the gate already declined is dead supply on every lane.
+  // The recorded reason replaces the post-selection deferral — and the
+  // pacing verdict the row never meaningfully reaches — while genuine
+  // market rejections still report beside it.
+  if (row.emptySkip != null) {
+    return reasons.length ? [...reasons, row.emptySkip] : [row.emptySkip];
+  }
   // dispatchd's lane_admission pacing gate runs after the market chooses a
   // lane: routine claims defer while weekly_used_pct is ahead of its reset
   // window, and only P0/critical READY lines may spend the 95% reserve. The
