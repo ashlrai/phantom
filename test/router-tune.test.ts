@@ -869,6 +869,70 @@ describe('tuneRouterWeights', () => {
     expect(byLane['lane-a']!.status).toBe('proposed');
   });
 
+  it('tallies provider-wall pattern and lane detail on non-held outcomes', async () => {
+    // The outcome fold joins the autobackoff_hold triple — the derived
+    // trigger family, the bounded pattern signature and the held lane.
+    // non_held tallies all three: the pattern names which provider wall
+    // fired (finer than the family — an out-of-table pattern still
+    // tallies with no trigger cell) and the lane names the recorded hold
+    // lane, which can differ from the job's own lane. A held merge never
+    // enters the block.
+    const jobs = [
+      // h1 merged after an earlier wall receipt — held, so its wall
+      // evidence must not tally.
+      '{"job":"h1","event":"autobackoff_hold","lane":"lane-a","pattern":"claude_usage_limit","ts":"2026-11-01T00:30:00Z"}',
+      job('h1', 'lane-a', true),
+      // w1: a usage-limit wall on the job's own lane.
+      '{"job":"w1","event":"autobackoff_hold","lane":"lane-a","pattern":"claude_usage_limit","ts":"2026-11-01T00:40:00Z"}',
+      '{"job":"w1","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T02:40:00Z"}',
+      // w2: same trigger family, a different pattern — and the hold
+      // named lane-b while the job's standing lane stayed lane-a.
+      '{"job":"w2","event":"autobackoff_hold","lane":"lane-b","pattern":"devin_weekly_quota","ts":"2026-11-01T00:45:00Z"}',
+      '{"job":"w2","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T02:45:00Z"}',
+      // w3: a second claude_usage_limit hold recording no lane — the
+      // pattern count reaches 2 and no lane cell joins.
+      '{"job":"w3","event":"autobackoff_hold","pattern":"claude_usage_limit","ts":"2026-11-01T00:50:00Z"}',
+      '{"job":"w3","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T02:50:00Z"}',
+      // w4: a producer-side pattern outside the mirrored trigger tables
+      // — the hold still records and the pattern still tallies, but no
+      // trigger family derives.
+      '{"job":"w4","event":"autobackoff_hold","lane":"lane-a","pattern":"custom_provider_wall","ts":"2026-11-01T00:55:00Z"}',
+      '{"job":"w4","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T02:55:00Z"}',
+      // lane-b: one closed member with no wall evidence — honest nulls.
+      job('b1', 'lane-b', false),
+    ].join('\n');
+    const root = runsDir(jobs);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    const nh = byLane['lane-a']!.non_held;
+    // 5 attempts on lane-a: 1 held merge + 4 non-held wall carriers.
+    expect(nh).toMatchObject({ outcomes: 4, provider_walls: 4 });
+    // Every recorded pattern tallies, largest first then label order:
+    // 'claude_usage_limit' < 'custom_provider_wall' < 'devin_weekly_quota'.
+    expect(nh.provider_wall_patterns).toEqual([
+      { pattern: 'claude_usage_limit', jobs: 2 },
+      { pattern: 'custom_provider_wall', jobs: 1 },
+      { pattern: 'devin_weekly_quota', jobs: 1 },
+    ]);
+    // The held lane tallies independently of the job's lane: w2's hold
+    // named lane-b, w3 recorded none, w1/w4 named lane-a.
+    expect(nh.provider_wall_lanes).toEqual([
+      { lane: 'lane-a', jobs: 2 },
+      { lane: 'lane-b', jobs: 1 },
+    ]);
+    // The derived family still tallies only inside its vocabulary: the
+    // out-of-table pattern contributes a pattern cell but no trigger.
+    expect(nh.provider_wall_triggers).toEqual([{ trigger: 'usage-limit', jobs: 3 }]);
+    // lane-b's non-held member recorded no wall: honest null tallies.
+    expect(byLane['lane-b']!.non_held).toMatchObject({
+      outcomes: 1, provider_walls: 0,
+      provider_wall_patterns: null, provider_wall_lanes: null,
+      provider_wall_triggers: null,
+    });
+    // Advisory only: the tallies never feed the weight.
+    expect(byLane['lane-a']!.status).toBe('proposed');
+  });
+
   it('tallies joined merge-queue evidence per cohort without feeding the weight', async () => {
     // The outcome fold joins merge_queue from <runs>/metrics/merge-events.jsonl
     // through each job's standing PR claim — the same join
@@ -1761,7 +1825,8 @@ describe('tuneRouterWeights', () => {
       publish_inferred: 0, defer_covered: 0, noop_covered: 0,
       failure_classes: null, empty_classes: null, empty_tags: null, task_outcomes: null, publish_classes: null,
       handoff_triggers: null, handoff_lanes: null, handoff_targets: null,
-      provider_wall_triggers: null, pool_kinds: null,
+      provider_wall_triggers: null, provider_wall_patterns: null, provider_wall_lanes: null,
+      pool_kinds: null,
       skip_reasons: null, defer_reasons: null, noop_reasons: null,
     });
   });

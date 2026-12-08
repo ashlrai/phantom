@@ -2617,7 +2617,8 @@ no-ops whose standing verdict cited a non-self covering attempt, plus
 top-eight label tallies for the
 recorded `failure_class`, `empty_class`, `empty_tag`, `task_outcome`,
 `publish_class`, `handoff_trigger`, `handoff_lane`, `handoff_target`,
-`provider_wall_trigger` and `pool_kind`
+`provider_wall_trigger`, `provider_wall_pattern`, `provider_wall_lane`
+and `pool_kind`
 evidence and the
 launch-decision reasons behind the decline counts — `skip_reasons` (the
 standing `skip_reason`, or `code:<skip_code>` for a gate-code-only decline),
