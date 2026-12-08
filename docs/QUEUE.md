@@ -1027,6 +1027,44 @@ prompt-cell read, with each job's first valid ready row deciding like
 dispatchd's `seen` dedup. `phm fleet lane-starve`, `phm fleet
 launchable`, `phm fleet autopilot` and `phm fleet unfed` feed the same
 evidence into their market replays.
+The derived view also replays dispatchd's precheck park gate — the check
+the launch fill applies right after launch_hold and before the
+repair/land freshness checks, the empty gate, batch formation, the
+desktop interlock and the precheck itself, so only market-chosen,
+pacing-admitted, worktree-clear, hold-clear rows ever reach it. A
+market-chosen row whose empty-run precheck returns code 13 is not
+dropped: `park()` records `{key, count, retry_at, code, reason}` under
+the job id in `queue/precheck-parked.json` and requeues the line on
+exponential backoff — 1, 2, 4 … capped at 60 minutes, count capped at
+7 — while `parked()` defers the row (`rest.append`) every tick until
+`retry_at`, and a successful precheck pops the entry. The entry's `key`
+is the queue-input identity: `park_key`'s sha256 of the NORMALIZED ready
+line dispatchd built for the claim — the row's five original cells with
+the lane column overwritten by the market's chosen lane plus the sixth
+cell re-dumped as `json.dumps(spec, separators=(",",":"))` — a NUL
+separator and the prompt cell's text (`rd(f[4])` semantics). Any change
+to the line — a lane move or reroute included, since the chosen lane is
+inside the hash — the spec or the prompt produces a different key,
+`parked()` pops the stale entry and the job runs its precheck again
+instead of waiting out the backoff. Because the key embeds the chosen
+lane the verdict is per-lane: `readReadyParks` returns the job id ->
+lane whose normalized-line key still matches while `retry_at` is
+future, and `derivedRowCodes` emits `precheck_parked` only on that
+lane's view — the same lane dispatchd must re-choose for the park to
+keep holding — replacing `deferred_after_selection` there like the
+other post-selection gates while pacing, worktree, launch_hold and
+every earlier verdict keep their precedence. Reproducing the key
+byte-exact means re-dumping the requirements spec the way
+`work_market.requirements`/`from_envelope` leave it — member order
+preserved, `preferred_lane`/`needs` setdefault-appended, the repo fixup
+restating the row's bare repo column last, `impact` rendered from its
+JSON lexeme so `2` stays `2` and `2.0` stays `2.0` — and a row whose
+spec cannot be re-dumped that way contributes no verdict rather than a
+guessed park. The state file is a runs-root read with `jload`'s
+fail-open semantics, so every absent or malformed input degrades to no
+verdicts; the due-entry leg — a passed `retry_at` deferred only while
+the tick's precheck budget is spent — is tick-transient like every
+other budget gate and stays unmodelled.
 Ready rows are validated exactly like the dispatcher's
 `work_market.requirements`: a malformed job id, tier or requirements spec —
 including a spec-less row whose `queue/router-queue.md` `(attrs)` envelope

@@ -27,6 +27,7 @@ import { readReadyRepoPauses } from './ready-repo-pause.js';
 import { readReadyRecoveryWaits } from './ready-recovery-wait.js';
 import { readReadyTerminalNoops } from './ready-terminal.js';
 import { readReadyLaunchHolds } from './ready-launch-hold.js';
+import { readReadyParks } from './ready-precheck-park.js';
 import {
   currentUnfed, foldClaimOverrides, foldDecisionOutcomes, foldMarketOverrides,
   foldReroutes, foldRouteRejections, foldUnfedHistory, readyHints, type UnfedReport,
@@ -248,11 +249,22 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
   const launchHolds = publishedUnfed
     ? undefined
     : await readReadyLaunchHolds(root, ready, routerQueue, { now: nowMs });
+  // dispatchd's precheck park gate — a ready row whose job still sits
+  // inside its queue/precheck-parked.json backoff defers every tick, but
+  // only while the market re-chooses the lane the park key was minted
+  // under (park_key embeds the normalized line's chosen lane). The reader
+  // folds the state file plus each surviving row's spec cell and prompt
+  // cell like the sibling gates; like them it matters only on the derived
+  // view: a published unfed_capacity verdict is dispatchd's own and never
+  // replays.
+  const parks = publishedUnfed
+    ? undefined
+    : await readReadyParks(root, ready, routerQueue, { now: nowMs });
   let current: ReturnType<typeof currentUnfed>;
   try {
     current = currentUnfed(status, ready, {
       slots, models, budget, adaptive, hold, routerQueue,
-      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, nowMs,
+      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, nowMs,
     },
       runEntries === null ? null : diskGuardedJobIds(runEntries), diskGate);
   } catch (error) {
@@ -264,7 +276,7 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
     if (message === 'invalid status' || message === 'invalid lane') throw new Error('unfed-status-invalid');
     throw error;
   }
-  const advisory = capacity && ready !== null && current.statusFresh ? readyHints(ready, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds) : null;
+  const advisory = capacity && ready !== null && current.statusFresh ? readyHints(ready, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks) : null;
   const readyOpen = advisory?.byLane.get('') ?? 0;
   return {
     ...current,
