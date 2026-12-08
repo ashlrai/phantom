@@ -7,8 +7,8 @@
  * dispatch event log's reap-timeout kill verdicts, the stray-stop
  * reaper's termination journals, the merge pipeline's red-master
  * journal of recorded culprit merges, the cross-review ledger's
- * recorded reject verdicts, and the merge-events ledger's recorded
- * check failures) plus
+ * recorded reject verdicts and merge-decision records, and the
+ * merge-events ledger's recorded check failures) plus
  * `phm lanes health`, clusters the failures by
  * engine / tier / reason theme, and turns the worst clusters into at most
  * MAX_HYPOTHESES bounded HarnessConfigV1 patch hypotheses (prompt overlay,
@@ -36,7 +36,7 @@ import { isNodePoolLedgerRow } from '../fleet/jobs-ledger-dialect.js';
 import { STRAY_ID_PATTERN } from '../fleet/stray-slots.js';
 import { redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from '../improve/merge-bisect-backlog.js';
 import { firstLedgerString, isPlainRecord, LEDGER_EVENT_KEYS, LEDGER_JOB_KEYS, LEDGER_LANE_KEYS, LEDGER_URL_KEYS, parseLedgerTs } from '../metrics/loop.js';
-import { foldCrossReviews, foldMergeEvents, ROUTER_CROSS_REVIEW_LEDGER_RELATIVE, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE } from '../router/outcomes.js';
+import { foldCrossReviewDecisions, foldCrossReviews, foldMergeEvents, ROUTER_CROSS_REVIEW_LEDGER_RELATIVE, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE } from '../router/outcomes.js';
 import { LOCAL_EVAL_EXERCISABLE, startExperiment, unexercisableReason } from './experiments.js';
 import {
   activeHarnessConfig,
@@ -96,6 +96,17 @@ export interface ProposeReport {
   hypotheses: ProposedHypothesis[];
   refused: { id: string | null; reason: string }[];
   submitted: { hypothesisId: string; experimentId: string }[];
+}
+
+/**
+ * The standing per-PR merge-decision theme the fold joins — the newest
+ * dated `kind:'decision'` row's mapped failure theme plus its `at`
+ * stamp in ms, which orders the verdict against the job's terminal
+ * stamp exactly like the review-reject map's timestamps.
+ */
+export interface ReviewDecisionTheme {
+  at: number;
+  theme: FailureTheme;
 }
 
 // ---------------------------------------------------------------------------
@@ -344,6 +355,63 @@ const LAUNCH_GAVE_UP_THEMES: Readonly<Record<string, FailureTheme>> = {
 
 function launchGaveUpTheme(reason: string): FailureTheme {
   return LAUNCH_GAVE_UP_THEMES[reason] ?? failureTheme(reason);
+}
+
+/**
+ * The checks-gate hold codes a cross-review `kind:'decision'` row can
+ * carry (src/core/fleet/cross-review.ts DecisionCode): the checks
+ * gate's own unreadable/stale/missing/not-successful verdicts and the
+ * tier1 lane's full-suite wait. A `hold` decision carrying one is
+ * recorded CI-gate evidence — the merge pipeline's verdict that no
+ * green head stood — the same 'checks' theme the merge-events
+ * check-failure join reads, extended to the gates that fire without
+ * an observed `check_observed` failure conclusion (a PR whose checks
+ * never ran, went stale or could not be read records no failure for
+ * mergeQueueCheckKeys to find).
+ */
+const CROSS_REVIEW_DECISION_CHECKS_HOLD_CODES: ReadonlySet<string> = new Set([
+  'checks-unreadable', 'checks-stale', 'checks-missing', 'checks-not-successful', 'tier1-full-ci-missing',
+]);
+
+/**
+ * The tier1-verify deterministic failure codes a `reject` decision's
+ * `tier1-failed` lead code accompanies (src/core/fleet/tier1-verify.ts
+ * Tier1FailureCode, plus the lead code itself): test-tamper and the
+ * regression-* quality gates are verification evidence the 'checks'
+ * overlay addresses, not a reviewer verdict.
+ */
+const CROSS_REVIEW_DECISION_TIER1_FAILURES: ReadonlySet<string> = new Set([
+  'tier1-failed', 'test-tamper', 'regression-too-large', 'regression-tests-shrink', 'regression-untested',
+]);
+
+/**
+ * The cross-review decision record's merge action + reason codes →
+ * cluster theme, for the recorded gate verdicts that name a cause the
+ * theme vocabulary can act on. The `kind:'decision'` rows are the
+ * merge pipeline's own recorded action on the PR — the deterministic
+ * decideCrossReview verdict journaled beside every review — evidence
+ * the review-verdict and merge-events joins cannot see: a `reject`
+ * action's `verdict-reject`/`review:*` codes are the same
+ * review-bounce evidence the verdict map reads, plus
+ * `tier1-semantic-reject`/`semantic:*` — the second-pass semantic
+ * review's reject while the primary verdict approved, a shape the
+ * verdict map cannot express — while its `tier1-failed`/tier1 failure
+ * codes are deterministic verification failures ('checks'); a `hold`
+ * action carrying a checks-gate code is recorded CI-gate evidence
+ * ('checks'). Escalate, re-review and enable-auto-merge actions,
+ * kill-switch/paused/invalid-head holds, review-failed holds and
+ * every unmapped code return null — pipeline and
+ * reviewer-infrastructure states are evidence about the gate, never
+ * the producer's failure, so they never join.
+ */
+export function crossReviewDecisionTheme(action: string, codes: readonly string[]): FailureTheme | null {
+  if (action === 'reject') {
+    if (codes.some((c) => c === 'verdict-reject' || c === 'tier1-semantic-reject' || c.startsWith('review:') || c.startsWith('semantic:'))) return 'review';
+    if (codes.some((c) => CROSS_REVIEW_DECISION_TIER1_FAILURES.has(c))) return 'checks';
+    return null;
+  }
+  if (action === 'hold' && codes.some((c) => CROSS_REVIEW_DECISION_CHECKS_HOLD_CODES.has(c))) return 'checks';
+  return null;
 }
 
 /**
@@ -664,12 +732,36 @@ export function terminationOutcomeRows(
  * because the review join runs first, merged jobs are untouched, and a
  * contested or foreign claim never resolves. Absent, empty or
  * unmatched keys change nothing.
+ *
+ * `reviewDecisions` is the standing per-PR map (`owner/repo#n` ->
+ * {at, theme}) `crossReviewDecisionThemes` resolves over the same
+ * <ashlr>/fleet/cross-review.jsonl ledger — the `kind:'decision'`
+ * rows' merge actions and reason codes mapped through
+ * crossReviewDecisionTheme. A PR the merge pipeline recorded
+ * rejecting on review or semantic grounds, failing tier1
+ * verification, or holding on a checks-gate code is a gate-verdict
+ * failure the terminal row and the review-verdict/merge-events joins
+ * cannot always name: the semantic-pass reject leaves the primary
+ * verdict 'approve', the tier1 failure is deterministic assessment
+ * evidence, and a checks hold on missing/stale/unreadable checks
+ * records no `check_observed` failure conclusion. The same claim rule
+ * applies: a failed job whose standing verdict was an unmerged
+ * close/reject (`unmergedClose`), whose theme is still 'other' — a
+ * recorded cause always wins, and the review and merge-queue joins
+ * already claimed theirs — whose verdict row names exactly one PR key
+ * claimed by that job alone, and whose claimed PR's newest dated
+ * decision stamped at or before the job's terminal stamp carries a
+ * mapped theme reads that theme. Undated or unmapped decisions never
+ * join (the map builder drops them), merged jobs are untouched, and a
+ * contested or foreign claim never resolves. Absent, empty or
+ * unmatched decisions change nothing.
  */
 export function foldOutcomes(
   texts: readonly (string | null)[], now: number, windowMs: number,
   breakagePrKeys?: ReadonlySet<string> | null,
   reviewRejects?: ReadonlyMap<string, number> | null,
   mergeCheckKeys?: ReadonlySet<string> | null,
+  reviewDecisions?: ReadonlyMap<string, ReviewDecisionTheme> | null,
 ): Map<string, JobFact> {
   const jobs = new Map<string, JobFact>();
   const reverts = new Map<string, { at: number; theme: FailureTheme }>();
@@ -679,7 +771,8 @@ export function foldOutcomes(
   const breakKeys = breakagePrKeys != null && breakagePrKeys.size > 0 ? breakagePrKeys : null;
   const rejectKeys = reviewRejects != null && reviewRejects.size > 0 ? reviewRejects : null;
   const checkKeys = mergeCheckKeys != null && mergeCheckKeys.size > 0 ? mergeCheckKeys : null;
-  const needsClaims = breakKeys !== null || rejectKeys !== null || checkKeys !== null;
+  const decisionKeys = reviewDecisions != null && reviewDecisions.size > 0 ? reviewDecisions : null;
+  const needsClaims = breakKeys !== null || rejectKeys !== null || checkKeys !== null || decisionKeys !== null;
   const claims = needsClaims ? new Map<string, Set<string>>() : null;
   const verdictPrKeys = needsClaims ? new Map<string, string | null>() : null;
   for (const text of texts) {
@@ -861,6 +954,34 @@ export function foldOutcomes(
       if (checkKeys.has(prKey)) job.theme = 'checks';
     }
   }
+  // The cross-review decision rows are the merge pipeline's own
+  // recorded gate verdicts on the PR — a `reject` action's
+  // review/semantic codes or tier1 failure codes, a `hold` action's
+  // checks-gate codes — the merge-action evidence the review-verdict
+  // and merge-events joins cannot see: a semantic-pass reject leaves
+  // the primary verdict 'approve', a tier1 failure is deterministic
+  // assessment evidence, and a checks hold on missing/stale/unreadable
+  // checks records no `check_observed` failure. A failed job whose
+  // standing verdict was an unmerged close/reject, whose theme is
+  // still 'other' (a recorded cause always wins, and the review and
+  // merge-queue joins already claimed theirs), whose verdict row's
+  // pull URL is claimed by exactly that job, and whose claimed PR's
+  // newest dated decision stamped at or before the job's terminal
+  // stamp carries a mapped theme reads that theme. Undated or unmapped
+  // decisions never join (the map builder drops them), merged jobs are
+  // untouched, and a contested or foreign claim never resolves.
+  if (decisionKeys !== null) {
+    for (const [id, job] of jobs) {
+      if (!job.failed || !job.unmergedClose || job.theme !== 'other') continue;
+      const prKey = verdictPrKeys?.get(id) ?? null;
+      if (prKey === null) continue;
+      const claimants = claims?.get(prKey);
+      if (claimants?.size !== 1 || !claimants.has(id)) continue;
+      const decision = decisionKeys.get(prKey);
+      if (decision === undefined || decision.at > job.at) continue;
+      job.theme = decision.theme;
+    }
+  }
   // A publish-gate refusal is the job's terminal record when no merge or
   // earlier failure already stands: the newest recognized publish class
   // decides, so a republish's `pr`/`archived`/`empty`/`unknown` verdict
@@ -1033,7 +1154,9 @@ export interface ProposeOptions {
   /**
    * <ashlr>/fleet/cross-review.jsonl text override (tests); absent = read
    * the ledger under ashlrHome(). The recorded reject verdicts join the
-   * fold as review-theme evidence on unmerged-close failures.
+   * fold as review-theme evidence on unmerged-close failures, and the
+   * recorded `kind:'decision'` merge actions join as review/checks-theme
+   * evidence on the same failures.
    */
   crossReviewText?: string | null;
   /**
@@ -1109,6 +1232,31 @@ function mergeQueueCheckKeys(text: string): Set<string> {
 }
 
 /**
+ * The standing per-PR merge-decision themes one cross-review ledger
+ * text resolves: `owner/repo#n` -> the newest dated `kind:'decision'`
+ * row's mapped failure theme (`crossReviewDecisionTheme` over
+ * `foldCrossReviewDecisions` — the same collapse the outcome fold's
+ * decision joins read). Only a decision whose action and reason codes
+ * evidence a theme joins, and only a parseable `at` orders the verdict
+ * against the job's terminal stamp — an undated or unmapped decision
+ * is evidence without a usable verdict and never joins. The newest
+ * dated decision stands per PR.
+ */
+function crossReviewDecisionThemes(text: string): Map<string, ReviewDecisionTheme> {
+  const decisions = new Map<string, ReviewDecisionTheme>();
+  for (const [key, decision] of foldCrossReviewDecisions(text)) {
+    if (decision.at === null) continue;
+    const theme = crossReviewDecisionTheme(decision.action, decision.codes);
+    if (theme === null) continue;
+    const at = parseLedgerTs(decision.at);
+    if (at === null) continue;
+    const prev = decisions.get(key);
+    if (prev === undefined || at >= prev.at) decisions.set(key, { at, theme });
+  }
+  return decisions;
+}
+
+/**
  * Build the proposal report. Dry run (default) reads the ledgers and the
  * active harness and writes nothing; `apply` additionally queues each
  * accepted hypothesis through startExperiment().
@@ -1129,7 +1277,8 @@ export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<
     // a fix-forward breakage leaves no ledger row for.
     opts.redMasterText !== undefined ? opts.redMasterText : readTail(join(runsDir, RED_MASTER_JOURNAL_RELATIVE)),
     // The cross-review ledger under the ASHLR home — the recorded reject
-    // verdicts a closed-unmerged PR's 'other' theme cannot name itself.
+    // verdicts and merge-decision records a closed-unmerged PR's 'other'
+    // theme cannot name itself.
     opts.crossReviewText !== undefined ? opts.crossReviewText : readTail(join(ashlrHome(), ROUTER_CROSS_REVIEW_LEDGER_RELATIVE)),
     // The merge queue's sampled check ledger — the recorded check
     // failures a closed-unmerged PR's 'other' theme cannot name itself.
@@ -1143,6 +1292,7 @@ export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<
     redMasterText === null ? null : redMasterBreakageKeys(redMasterText),
     crossReviewText === null ? null : reviewRejectMap(crossReviewText),
     mergeEventsText === null ? null : mergeQueueCheckKeys(mergeEventsText),
+    crossReviewText === null ? null : crossReviewDecisionThemes(crossReviewText),
   );
   const health = opts.laneHealth ?? null;
   const clusters = clusterFailures(jobs, health);
