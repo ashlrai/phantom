@@ -61,6 +61,17 @@ export interface RouterEvalJob {
   /** Work class the market recorded at decision time (route_decision
    * work_class); absent when the outcome fold had no market read. */
   work_class?: string;
+  /**
+   * Prompt-experiment class id the dispatch recorded at decision time
+   * (routeSnapshot.promptVariant.classId on trajectory-sourced lines);
+   * absent on lane-population lines and on records no experiment stamped.
+   * When present it is the cohort label `phm eval prompts` groups by —
+   * the recorded dispatch-time classification, never re-derived — so a
+   * job whose task text the fold could not carry still lands in the
+   * class its dispatch actually ran under. Lines without it classify
+   * through the spec's matchers exactly as before.
+   */
+  prompt_class_id?: string;
   /** Arms the router could have picked, recorded at decision time. */
   candidates: string[];
   /** The arm actually used; null only for 'held' outcomes. */
@@ -212,6 +223,7 @@ export function parseRouterEvalDataset(text: string, file = 'jobs.jsonl'): Route
       priority: optString(file, line, rec, 'priority'),
       task: optString(file, line, rec, 'task'),
       work_class: optString(file, line, rec, 'work_class'),
+      prompt_class_id: optString(file, line, rec, 'prompt_class_id'),
       candidates: candidates ?? [],
       chosen,
       outcome: outcome as RouterOutcome,

@@ -573,6 +573,40 @@ describe('work-feed view filters', () => {
     expect(view.status === 'ok' && view.claims?.holds.map(hold => hold.jobId)).toEqual(['done-report']);
   });
 
+  it('keeps only jobs whose newest work.result diverges from the last status move under --diverged', () => {
+    const report = (outcome: 'reserved' | 'admitted' | 'complete' | 'failed', receivedAt: number) =>
+      ({ id: `m-${outcome}-${receivedAt}`, from: 'agent:worker', outcome, receivedAt });
+    const jobs = [
+      // A terminal report newer than the last status move on an open job —
+      // the reported-done-but-unreconciled verdict the unified inbox shares.
+      viewJob({ id: 'diverged', status: 'running', updatedAt: 100, result: report('complete', 200) }),
+      viewJob({ id: 'diverged-failed', result: report('failed', 150) }),
+      // The last status already reflects the report — or shares its instant.
+      viewJob({ id: 'reflected', status: 'running', updatedAt: 300, result: report('complete', 200) }),
+      viewJob({ id: 'same-instant', updatedAt: 200, result: report('complete', 200) }),
+      // In-flight outcomes never diverge.
+      viewJob({ id: 'in-flight', result: report('admitted', 200) }),
+      viewJob({ id: 'reserved-report', result: report('reserved', 200) }),
+      // A job already terminal has reconciled; no result has nothing to diverge.
+      viewJob({ id: 'done', status: 'done', updatedAt: 50, result: report('complete', 200) }),
+      viewJob({ id: 'no-report' }),
+    ];
+    const result = okResult(jobs);
+    expect(ids(projectBusWorkFeedView(result, { diverged: true }))).toEqual(['diverged', 'diverged-failed']);
+    // The verdict needs no claims join and composes with the other filters.
+    const claims: BusWorkFeedClaims = { source: 'available', truncated: false, holds: [
+      { jobId: 'diverged', claimKey: 'repo:ashlrai/phantom', owner: 'holder', leaseUntil: 200,
+        origin: 'resource', sourceId: 'work:x' },
+      { jobId: 'no-report', claimKey: 'repo:ashlrai/phantom', owner: 'holder', leaseUntil: 200,
+        origin: 'resource', sourceId: 'work:y' },
+    ] };
+    const view = projectBusWorkFeedView(okResult(jobs, claims), { diverged: true, result: 'complete' });
+    expect(ids(view)).toEqual(['diverged']);
+    expect(view.status === 'ok' && view.claims?.holds.map(hold => hold.jobId)).toEqual(['diverged']);
+    expect(ids(projectBusWorkFeedView(result, { diverged: true, status: 'running' }))).toEqual(['diverged']);
+    expect(ids(projectBusWorkFeedView(result, { diverged: true, result: 'failed' }))).toEqual(['diverged-failed']);
+  });
+
   it('keeps jobs whose retained envelope citations include the --id wire id', () => {
     const jobs = [
       viewJob({ id: 'one', postId: 'm-post-1', statusId: 'm-status-1',

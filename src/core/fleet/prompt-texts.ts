@@ -7,7 +7,7 @@
  * never disagree about a size-gated rejection.
  */
 import { readFile, realpath, stat } from 'node:fs/promises';
-import { isAbsolute, join, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { parseReadyMarketRows } from './unfed-market.js';
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
@@ -41,9 +41,41 @@ export interface PromptTextIo {
 }
 
 /**
+ * os.path.realpath is non-strict: a missing tail resolves through its deepest
+ * existing ancestor. Node's realpath rejects nonexistent paths outright, so
+ * the dispatchd prompts-prefix check needs the walk for prompt cells naming
+ * files not yet written — otherwise a missing custom prompt would compare
+ * literal and wrongly keep the row's own path.
+ */
+async function realpathNonStrict(
+  path: string,
+  resolveReal: (p: string) => Promise<string>,
+): Promise<string> {
+  try {
+    return await resolveReal(path);
+  } catch {
+    let dir = dirname(path);
+    let tail = basename(path);
+    for (;;) {
+      try {
+        return join(await resolveReal(dir), tail);
+      } catch {
+        const parent = dirname(dir);
+        if (parent === dir) return path;
+        tail = join(basename(dir), tail);
+        dir = parent;
+      }
+    }
+  }
+}
+
+/**
  * dispatchd's `_size_hint` prompt-file leg needs each envelope-less row's
  * prompt body: the row's own path when it sits under queue/prompts (the same
- * realpath check dispatchd applies), else the canonical queue/prompts/<job>.md,
+ * realpath check dispatchd applies — `realpath(prompt)` must still carry the
+ * LITERAL `Q + "/prompts/"` prefix, so a symlink anywhere between the runs
+ * root and the prompt file makes the dispatcher ignore the cell and read
+ * `queue/prompts/<job>.md`), else the canonical queue/prompts/<job>.md,
  * with the runs-root <job>.prompt serving when the first read comes back
  * empty — dispatchd's `rd(a) or rd(b)` treats a missing or empty file alike.
  * Returns job -> body text ('' when neither file served one, which the market
@@ -67,12 +99,12 @@ export async function readPromptTexts(
   }
   if (wanted.length === 0) return texts;
   const promptsDir = join(root, 'queue', 'prompts');
-  const promptsReal = await resolveReal(promptsDir).catch(() => promptsDir);
+  const promptsPrefix = promptsDir + sep;
   await Promise.all(wanted.map(async ({ job, prompt }) => {
     let primary = join(promptsDir, `${job}.md`);
     if (isAbsolute(prompt)) {
-      const real = await resolveReal(prompt).catch(() => prompt);
-      if (real.startsWith(promptsReal + sep)) primary = prompt;
+      const real = await realpathNonStrict(prompt, resolveReal);
+      if (real.startsWith(promptsPrefix)) primary = prompt;
     }
     const text = (await read(primary)) || (await read(join(root, `${job}.prompt`)));
     texts.set(job, text ?? '');

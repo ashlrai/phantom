@@ -346,6 +346,8 @@ describe('unrouted-job join fixes carry --watch on the standalone path', () => {
   }
   const fixOf = (out: Record<string, unknown>, jobId: string): string | undefined =>
     (out['routes'] as { jobId: string; fix?: string }[]).find(r => r.jobId === jobId)?.fix;
+  const jobFixOf = (out: Record<string, unknown>, jobId: string): string | undefined =>
+    (out['jobs'] as { id: string; route?: { fix?: string } }[]).find(j => j.id === jobId)?.route?.fix;
 
   it('the pool endpoint keeps the bare join hint; the standalone path adds --watch', () => {
     const { nodes } = seed();
@@ -371,11 +373,32 @@ describe('unrouted-job join fixes carry --watch on the standalone path', () => {
       // too. This node's zero came from a beat, not a --slots 0 join, so the
       // rejoin carries no --slots: printing the live zero would pin a
       // transient bound the next measured beat would have re-derived.
-      expect(fixOf(out, 'j2'), verb).toBe("No node owned by 'ops' advertises every required cap (build). On box, rejoin with: phm node join --node box --owner ops --caps build --watch");
+      expect(fixOf(out, 'j2'), verb).toBe("No node owned by 'ops' advertises every required cap (build). On box, leave and rejoin — phm node leave --node box --session 1; then rejoin with: phm node join --node box --owner ops --caps build --watch");
       // The capacity fix names no join command, so it is never rewritten —
       // and a beat-advertised zero gets the per-beat remedy, not the
       // declared-bound one.
       expect(fixOf(out, 'j3'), verb).toBe("Nodes owned by 'ops' advertise zero job slots. The zero came from the node's beats, not a --slots 0 it joined with — a measured hold the capacity sample cannot express (cpu or host-slot pressure) sends --slots 0 every keep-alive pass, and a deliberate beat --slots 0 records identically. Wait for the node's own capacity measurement to report free slots again — the next measured beat re-derives the advertised slots, so --slots on one beat or a rejoin changes only the bound that measurement then applies.");
+    }
+  });
+
+  it('jobs[].route.fix spells the same fix routes[] reports, --watch included', () => {
+    const { nodes } = seed();
+    for (const verb of ['status', 'list'] as const) {
+      const out = runNodeFleet(verb, parseNodeFleetFlags(verb, ['--owner', 'acme,ops']), nodes, () => 'unknown', { rejoinWatch: true });
+      // The JobView contract pins route.fix identical to the routes[] entry —
+      // a --json consumer reading the per-job field must get the keep-alive
+      // join, not the bare spelling that dies 30 s after its last beat.
+      for (const jobId of ['j1', 'j2', 'j3']) {
+        expect(jobFixOf(out, jobId), `${verb} ${jobId}`).toBe(fixOf(out, jobId));
+      }
+      expect(jobFixOf(out, 'j1'), verb).toContain('phm node join --owner acme --watch');
+      expect(jobFixOf(out, 'j2'), verb).toContain('phm node join --node box --owner ops --caps build --watch');
+      // The pool endpoint rewrites neither spelling: pool joins refuse --watch.
+      const pooled = executeNodeFleet(verb, ['--owner', 'acme,ops'], nodes);
+      for (const jobId of ['j1', 'j2', 'j3']) {
+        expect(jobFixOf(pooled, jobId), `pool ${verb} ${jobId}`).toBe(fixOf(pooled, jobId));
+      }
+      expect(jobFixOf(pooled, 'j1'), verb).not.toContain('--watch');
     }
   });
 

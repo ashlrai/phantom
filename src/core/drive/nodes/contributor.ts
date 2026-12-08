@@ -3,9 +3,9 @@ import { assessHostHeadroom, type HostHeadroom } from '../../run/host-headroom.j
 import type { OmlxLanePlan } from '../../local-runtime/omlx/models.js';
 import { compareReleaseVersions, isVersionCap, versionFromCaps, type DriftStatus } from './phm-version.js';
 import { joinHintCommand } from './commands.js';
-import { localLaneCaps, localLaneNodeState } from './local-model-caps.js';
+import { localLaneCaps, localLaneNodeState, type OmlxEndpointState } from './local-model-caps.js';
 import { NODE_PROVIDERS, signedOutProviderCaps, type NodeProvider } from './provider-binary.js';
-import { actionableClaim, nodeCanAcceptWork, openJobsForNode } from './router.js';
+import { actionableClaim, fencedJobsForNode, nodeCanAcceptWork, openJobsForNode } from './router.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
 import type { ProviderProbe } from './worker.js';
 
@@ -237,6 +237,16 @@ export interface ContributorLocalNode {
    *  decide which job a pull takes, and the count does not depend on this
    *  node's own liveness. */
   openJobs: number;
+  /** The fenced complement of `openJobs`: routable jobs in the node's owner
+   *  scopes that carry at least one cap, auth or decline fence — the same
+   *  `{ jobs, caps, auth, declined, capsNeeded }` breakdown `phm node
+   *  status`'s `fenced` field and an empty `pull` report. Present only when
+   *  at least one job is fenced, so an absent field reads "no fenced work" —
+   *  the standalone registry always computes the count, so a zero is a
+   *  verified empty, never unmeasured. `openJobs: 0` beside this field names
+   *  work waiting behind a fence the node does not satisfy; `openJobs: 0`
+   *  without it reads an empty queue. */
+  fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[] };
   /** Jobs this node is actively working: live claims the router's own
    *  actionable-claim rule still honors — unexpired, under the live leader
    *  epoch, on a live session of this node — the same count `phm node
@@ -346,6 +356,24 @@ export interface ContributorLocalNode {
    *  caps is the designed behavior — attach nothing, never a guessed stale
    *  lane. */
   localLaneState?: 'differs' | 'stale';
+  /** This node's advertised local-model caps against the machine's oMLX
+   *  endpoint — the loopback liveness half of the honesty check
+   *  `localLaneState` runs for plan drift. Caps are join-time state and the
+   *  endpoint is machine state: a node that advertises omlx lanes keeps
+   *  them after `omlx serve` stops (or was never started), so the record
+   *  still claims compute nothing can serve and jobs requiring those caps
+   *  route to it and fail — the same dishonest-capacity class
+   *  `unverifiedCaps`/`signedOutLanes`/`localLaneState` name for a missing
+   *  binary, a dead sign-in and a drifted plan. Set by the caller's
+   *  endpoint cross-check (contributorLocalLaneEndpoint), never by the
+   *  pure projection: present only for the proven-bad verdict — 'down'
+   *  (ECONNREFUSED, nothing listening) attaches; 'up' serves, 'unknown' is
+   *  a check that could not complete and an unprobed read marks nothing,
+   *  so an absent field reads "no proven-down endpoint" — never a guessed
+   *  verdict either way. Independent of localLaneState: a node can read
+   *  'current' against the plan and still advertise caps a stopped server
+   *  cannot serve. */
+  localLaneEndpoint?: 'down';
 }
 
 /** Project a node-store snapshot to the contributor status rows: every record
@@ -385,6 +413,7 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
     // (contributorNodeDrift) and a --json consumer need, read off the raw
     // caps before that filter drops it.
     const phmVersion = versionFromCaps(n.caps ?? []);
+    const fenced = fencedJobsForNode(state, n);
     return {
       nodeId: n.nodeId,
       owners: [...(n.owners ?? [])],
@@ -393,6 +422,11 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
       sessionLive,
       routingLive,
       openJobs: openJobsForNode(state, n),
+      // The fenced complement rides beside openJobs under the same
+      // standalone-registry rule: the record's own scopes, no caller filter —
+      // present only when work actually waits behind a fence, so an absent
+      // field reads a verified empty rather than an unmeasured zero.
+      ...(fenced.jobs > 0 ? { fenced } : {}),
       running: runningByNode.get(n.nodeId) ?? 0,
       ...(n.usage === undefined ? {} : { usage: n.usage }),
       ...(phmVersion === null ? {} : { phmVersion }),
@@ -498,6 +532,36 @@ export function contributorLocalLaneStaleness(
     if (!n.sessionLive) return n;
     const state = localLaneNodeState(localLaneCaps(n.lanes), plan);
     return state === 'differs' || state === 'stale' ? { ...n, localLaneState: state } : n;
+  });
+}
+
+/** status's per-node oMLX endpoint cross-check: `localLaneState` compares a
+ *  node's advertised local caps against the lane plan, but the plan staying
+ *  current says nothing about whether the server those caps claim is still
+ *  listening — caps are join-time state and `omlx serve` can stop (or never
+ *  have started) long after the join, leaving jobs that require the caps
+ *  routed to a node that cannot run them: the same dishonest-capacity class
+ *  the other per-node marks name. `endpoint` is the machine's loopback
+ *  probe verdict — the same `probeOmlxEndpoint` read `phm node lanes`, the
+ *  join reply and the localLanes clause pay — and only 'down' (the
+ *  connection refused, nothing listening) attaches `localLaneEndpoint` to
+ *  each session-live node advertising a local-model cap (`localLaneCaps`
+ *  over `lanes`). 'up' serves, 'unknown' is a check that could not
+ *  complete and undefined means the probe never ran, so none of them mark
+ *  — unknown stays unknown, never a guessed dead lane. Expired sessions
+ *  are skipped for the same reason contributorLocalLaneStaleness skips
+ *  them: the recovery re-join re-advertises caps regardless. Pure: rows
+ *  in, rows out — the CLI supplies the already-projected rows and the
+ *  endpoint verdict, so an injected localNodes seam gets the same
+ *  enrichment the real read does. */
+export function contributorLocalLaneEndpoint(
+  nodes: readonly ContributorLocalNode[],
+  endpoint: OmlxEndpointState | undefined,
+): ContributorLocalNode[] {
+  if (endpoint !== 'down') return [...nodes];
+  return nodes.map(n => {
+    if (!n.sessionLive || localLaneCaps(n.lanes).length === 0) return n;
+    return { ...n, localLaneEndpoint: 'down' };
   });
 }
 
@@ -1750,15 +1814,12 @@ function contributorOrderedFixes(v: ContributorReadiness): ContributorBlocker[] 
   if (gitRepoRoot !== null && v.gitRepo === 'blocked') {
     fixes.push({ verdict: 'gitRepo', fix: `Run \`git -C ${gitRepoRoot} status\` inside the checkout to see why git refuses it — a completed refusal blocks branch, commit and push until it is resolved.` });
   }
-  // The registry route gates the same `npm ci` the deps verdict prescribes:
-  // naming "run npm ci" while the registry is unreachable would send the
-  // contributor into a fetch failure, so the route fix leads.
-  if (v.npmRegistry === 'unreachable') {
-    fixes.push({ verdict: 'npmRegistry', fix: 'Restore the route to the npm registry — `npm ci`, `npm install -g` and `npx` fail the same way the status read did; check the network, proxy, SSL-inspection settings and any registry override (`.npmrc`, `npm_config_registry`), then re-run status.' });
-  }
-  // The tree verdict leads the deps verdict it gates: `npm ci` installs
-  // node_modules but cannot produce the entries a partial
-  // checkout never materialized, so naming "run npm ci" on a sparse or
+  // The tree verdict leads the deps verdict it gates — and the registry
+  // route fix that sits between them: `npm ci` installs node_modules but
+  // cannot produce the entries a partial checkout never materialized, and
+  // a tree missing package.json or the lockfile dead-ends `npm ci` at the
+  // manifest read before the registry is ever contacted, so naming "run
+  // npm ci" — or only restoring the registry route — on a sparse or
   // incomplete tree prescribes a fix that leaves every documented command
   // still unable to run. 'sparse' names the materialize fix outright;
   // 'partial' covers the causes sparse-checkout cannot explain.
@@ -1767,6 +1828,14 @@ function contributorOrderedFixes(v: ContributorReadiness): ContributorBlocker[] 
   }
   if (v.tree === 'partial') {
     fixes.push({ verdict: 'tree', fix: 'Restore the checkout\'s source tree — entries the documented commands run from are absent and sparse-checkout does not explain it (a tarball, copied directory or deleted files); re-clone `git clone https://github.com/ashlrai/phantom.git` or restore the missing entries, then `npm ci`.' });
+  }
+  // The registry route gates the same `npm ci` the deps verdict prescribes:
+  // naming "run npm ci" while the registry is unreachable would send the
+  // contributor into a fetch failure, so the route fix leads deps — but it
+  // follows the tree verdict, since a partial tree can lack the manifest
+  // `npm ci` reads before the registry route ever matters.
+  if (v.npmRegistry === 'unreachable') {
+    fixes.push({ verdict: 'npmRegistry', fix: 'Restore the route to the npm registry — `npm ci`, `npm install -g` and `npx` fail the same way the status read did; check the network, proxy, SSL-inspection settings and any registry override (`.npmrc`, `npm_config_registry`), then re-run status.' });
   }
   if (v.checkout?.present === true && v.checkout.deps === 'missing') {
     fixes.push({ verdict: 'deps', fix: 'Run `npm ci` inside the checkout — dependencies are not installed, so `npm test`, `npm run dev` and `npx tsx` cannot resolve packages yet.' });

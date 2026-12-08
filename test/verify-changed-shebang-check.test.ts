@@ -32,6 +32,35 @@ describe('shebangInterpreter', () => {
       ['#!/usr/bin/env --unset=FOO node', 'node'],
       ['#!/usr/bin/env -u FOO -C /tmp node', 'node'],
       ['#!/usr/bin/env -u', null],
+      // TypeScript runners classify to the bundled-parser bucket.
+      ['#!/usr/bin/env tsx', 'typescript'],
+      ['#!/usr/bin/env ts-node', 'typescript'],
+      ['#!/usr/bin/env ts-node-esm', 'typescript'],
+      ['#!/usr/bin/env vite-node', 'typescript'],
+      ['#!/usr/bin/env bun', 'typescript'],
+      ['#!/usr/bin/env deno', 'typescript'],
+      ['#!/usr/bin/env -S npx tsx', 'typescript'],
+      ['#!/usr/bin/env -S npx -y tsx', 'typescript'],
+      ['#!/usr/bin/env -S npx tsx@4', 'typescript'],
+      ['#!/usr/bin/env -S npx -p tsx tsx', 'typescript'],
+      ['#!/usr/bin/env -S bunx ts-node', 'typescript'],
+      ['#!/usr/bin/env npx tsx', 'typescript'],
+      // Package executors unwrap to the real command's grammar.
+      ['#!/usr/bin/env -S npx node', 'node'],
+      ['#!/usr/bin/env -S npx python3', 'python'],
+      ['#!/usr/bin/env -S npx -y bash', 'shell'],
+      // Unknown package bins, shell-string payloads and other package
+      // managers' subcommand grammars stay unclassified.
+      ['#!/usr/bin/env -S npx cowsay', null],
+      ['#!/usr/bin/env -S npx prettier', null],
+      ['#!/usr/bin/env -S npx -c tsx', null],
+      ['#!/usr/bin/env -S npx --call tsx', null],
+      ['#!/usr/bin/env -S npx', null],
+      ['#!/usr/bin/env -S npx @scope/tool', null],
+      ['#!/usr/bin/env -S npx @scope/tsx', null],
+      ['#!/usr/bin/env npm exec tsx', null],
+      ['#!/usr/bin/env pnpm dlx tsx', null],
+      ['#!/usr/bin/env yarn dlx tsx', null],
     ];
     for (const [line, kind] of cases) expect(shebangInterpreter(line), line).toBe(kind);
   });
@@ -69,7 +98,7 @@ describe('selectShebangScripts', () => {
     const selection = selectShebangScripts(
       ['bin/tool', 'contrib/mac/metrics-outcomes', 'contrib/router/ashlr-router', 'scripts/changelog-sync', 'scripts/scrub-fixtures', 'LICENSE', 'checksums/SHA256SUMS', 'docs/guide.md', 'gone', 'src/core/x.ts'],
       ['bin/tool', 'contrib/mac/metrics-outcomes', 'contrib/router/ashlr-router', 'scripts/changelog-sync', 'scripts/scrub-fixtures', 'LICENSE', 'checksums/SHA256SUMS', 'docs/guide.md', 'src/core/x.ts'],
-      (path) => lines[path] ?? '',
+      (path: string) => lines[path] ?? '',
     );
     expect(selection.node).toEqual(['bin/tool']);
     expect(selection.python).toEqual(['contrib/mac/metrics-outcomes']);
@@ -83,7 +112,7 @@ describe('selectShebangScripts', () => {
       ['script.sh', 'tool.py', 'run.command', '.envrc'],
       () => '#!/usr/bin/env python3\n',
     );
-    expect(selection).toEqual({ python: [], shell: [], node: [], perl: [] });
+    expect(selection).toEqual({ python: [], shell: [], node: [], perl: [], typescript: [] });
   });
 
   it('classifies an unreadable first line to nothing', () => {
@@ -92,7 +121,26 @@ describe('selectShebangScripts', () => {
       ['bin/tool'],
       () => { throw new Error('EACCES'); },
     );
-    expect(selection).toEqual({ python: [], shell: [], node: [], perl: [] });
+    expect(selection).toEqual({ python: [], shell: [], node: [], perl: [], typescript: [] });
+  });
+
+  it('buckets TypeScript-runner shebangs, including the npx/bunx unwrap', () => {
+    const lines: Record<string, string> = {
+      'tools/ts-tool': '#!/usr/bin/env -S npx tsx\n',
+      'tools/bun-tool': '#!/usr/bin/env bun\n',
+      'tools/node-tool': '#!/usr/bin/env node\n',
+      'tools/cowsay-tool': '#!/usr/bin/env -S npx cowsay\n',
+    };
+    const selection = selectShebangScripts(
+      ['tools/ts-tool', 'tools/bun-tool', 'tools/node-tool', 'tools/cowsay-tool'],
+      ['tools/ts-tool', 'tools/bun-tool', 'tools/node-tool', 'tools/cowsay-tool'],
+      (path: string) => lines[path] ?? '',
+    );
+    expect(selection.typescript).toEqual(['tools/bun-tool', 'tools/ts-tool']);
+    expect(selection.node).toEqual(['tools/node-tool']);
+    expect(selection.python).toEqual([]);
+    expect(selection.shell).toEqual([]);
+    expect(selection.perl).toEqual([]);
   });
 });
 

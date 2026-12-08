@@ -165,7 +165,12 @@ keeps the session live (a pool store's fix stays the plain join — `join
 --watch` is refused there) — unless a node in the scope holds a live session
 whose heartbeat went stale and could take the job once it beats, when the fix
 is the `phm node beat --watch` that restores routing instead, since a join
-there fails `node-live` while the session lives.
+there fails `node-live` while the session lives; or the scope's session has
+expired outright, when the fix is that dead record's own rejoin —
+`phm node join --node <id>` carrying every owner scope, the record's caps
+merged with the job's `--requires` and its `--slots` bound — since the bare
+first join would run but silently drop the profile the record last
+advertised.
 
 To send real work instead of an empty claim, embed the task text in the job:
 
@@ -319,7 +324,13 @@ report (routable jobs in the intersection of the node's owner scopes and the
 read's `--owner` scope carrying no cap, auth or decline fence, whether the
 router sent them elsewhere or they wait on a free slot; a pool witness's jobs
 claim through the pool worker, so the field stays absent there rather than
-reading as an all-clear) — so status answers "is work waiting for this node"
+reading as an all-clear), and its fenced complement as `fenced=N` with the
+fence kinds and the caps a `--caps` rejoin could advertise (`fenced=N (caps)
+needs beta`) — the scoped routable jobs this node cannot take because of a
+cap, auth or decline fence, the same breakdown an empty `pull`'s `fenced`
+block reports and the reason `open=0` can mean a fenced queue rather than an
+empty one (absent on a pool witness, matching `open`) — so status answers
+"is work waiting for this node"
 without a separate plan or a speculative pull, name the `phm node join … --watch`
 command that restores each expired node's last advertised profile and keeps it
 live (the same hint a session-expired error prints; the join-managed
@@ -347,7 +358,11 @@ pack and secret NAMES on its line (`requires=`, `pack=`, `secrets=` — names on
 never values, and only the fields the job carries, so a bare connectivity-ping
 job keeps its one-word state) so a queue survey answers what a job demands
 without claiming it, name each routable job's assignment the way `phm node plan`
-prints it (`-> <node>` when a live node takes it, the fix when none can), name a
+prints it (`-> <node>` when a live node takes it, the fix when none can) — and in
+`--json` carry that same verdict on the job itself as `route` (`{nodeId}` for an
+assigned node, `{nodeId: null, fix}` for one no live node can take, absent on a
+completed or unrouted-this-read job, so a consumer never joins `jobs[]` to
+`routes[]`), name a
 pending job's wait age (`enqueued 5 min ago`, against the read's own `asOf`
 clock — a fresh job, a pre-field job or an unorderable timestamp stays bare),
 annotate a
@@ -371,7 +386,13 @@ that asks for the next job on the still-live session (its `next` field in
 `--json`) — a refused `leave` names the
 live session and its command, a successful `leave` names the running jobs
 its session still held under `fenced` — they stay fenced until each lease
-expires, then route again — and `release` says the job is pending again —
+expires, then route again — and, on the standalone registry, the advertised
+profile the departure carried away under `departed` (owners, caps and the
+`--slots` bound, minus the join-managed `phm-<version>` marker) with the
+`restore` re-join that advertises it again — leave removes the record, so a
+later join has no prior for the dropped-profile report to diff against and
+this is the only warning a narrower re-join gets — and `release` says the
+job is pending again —
 with `--decline`, that this session is barred from being offered it.
 
 A `beat` answers `Beat <node>; leader` or `Beat <node>; follower`, appending
@@ -495,9 +516,12 @@ an agent polling beats can tell a fed node from an alive-but-held one without a
 separate `status`. On the standalone registry the reply can also carry `open`,
 the count of routable jobs in the node's owner scopes that fit its caps, auth
 and decline fences — the same `open` an empty `phm node pull` reports, so a
-keep-alive pass learns work is waiting without a separate `plan`; it is absent
-while zero and never appears on a pool witness, whose jobs claim through the
-pool worker rather than `phm node pull`.
+keep-alive pass learns work is waiting without a separate `plan` — and `fenced`,
+open's complement in the same `{ jobs, caps, auth, declined, capsNeeded }`
+shape an empty `pull` reports (`capsNeeded` omitted while empty), so a fenced
+queue reads apart from an empty one; both stay absent while zero and never
+appear on a pool witness, whose jobs claim through the pool worker rather than
+`phm node pull`.
 
 `phm node join --watch [--every <seconds>]` is the one-command first run on
 the standalone registry: it performs the ordinary join — same flags, same
@@ -611,7 +635,9 @@ that session and the exact `leave` command instead, so an operator who lost
 track of the number can resume without re-joining again; a claim verb's fix
 instead ends at re-pull — the claim's tokens died with the old session — and
 names the live session when one exists. A `node-live` error from a standalone `join`
-names the live session the same way; a pool `join` reports `node-live` when
+names the live session the same way and prints the leave-then-rejoin recovery —
+the rejoin unions the refused join's owners, caps and slot bound with the live
+record's, so nothing the node already served is silently dropped; a pool `join` reports `node-live` when
 this computer's node id already holds a live session (a running worker or an
 unexpired join) and its fix points at `phm node status --json`. `leave` under
 a stale session answers `"left":false` with
@@ -671,12 +697,6 @@ filters to it exactly as an explicit flag would. Several known scopes stay
 ambiguous and keep the refusal, and the write verbs (`join`, `enqueue`,
 `withdraw`) always require the flag — a defaulted scope could file work
 under the wrong owner's queue.
-caps (rejoin with them), or no node with a local `gh` login (`gh auth login`,
-then `phm node beat --probe-auth`). A `session-expired` error — from `beat` or
-`pull` — means the node's heartbeat lapsed: rejoin and use the new session.
-`pull` answers `{"pulled":false}` only while the session is live, so "no job"
-never masks a dead session. A `lease-lost` error means stop work on that job
-and pull again.
 
 ## Version drift
 
@@ -1007,6 +1027,11 @@ in `reasons` how many rows it skipped. `unassigned_reasons` groups the
 waiting rows by lane *and* reason, so one lane's host-bound, code-writing
 and read-only rows each report the count and plain reason that actually
 applies to them — `jobs` never counts rows a different `why` explains.
+`phm nodes offload`'s `stays` name which "no computer took it" case a
+waiting row hit: serving computers' slots are full, computers advertise
+the lane's cap but none is ready with a free slot, or no other computer
+advertises the cap at all — the last names the `phm node join --caps`
+fix for adding one.
 
 ## Measured capacity and (node, provider, model) routing
 
@@ -1216,7 +1241,12 @@ No public broker is deployed, so the command is a plan, not a service:
   `beat` and `pull` report — `running` counts the jobs whose claims the node
   still holds live, the same actionable-claim count `phm node status` reports
   as `routerSlots.running`, so work in flight reads apart from the `openJobs`
-  still waiting — and `usage`, `slots`, `slotsBound`, `held` and `auth` appear
+  still waiting — `fenced` carries the fenced complement beside `openJobs`
+  (the same `{ jobs, caps, auth, declined, capsNeeded }` breakdown an empty
+  `pull` reports, present only when at least one job waits behind a cap,
+  auth or decline fence, so `openJobs: 0` beside it names a fenced queue
+  while `openJobs: 0` without it reads an empty queue) — and `usage`,
+  `slots`, `slotsBound`, `held` and `auth` appear
   only when a join or beat recorded them, so an unmeasured node stays unknown
   rather than reading as an all-clear. `usage` is the live load the node last
   self-reported on a heartbeat, in permille (0-1000) — the same `usage`
@@ -1268,7 +1298,22 @@ No public broker is deployed, so the command is a plan, not a service:
   attaches nothing: an expired session's `recovery` re-join refreshes caps
   regardless. `current`, a passing `transient` memory-pressure/telemetry hold
   and a probe that could not run all stay absent — unknown is never a guessed
-  stale lane. The field is `[]`
+  stale lane. `localLaneEndpoint` carries the liveness half of the same
+  honesty check: caps are join-time state but the oMLX endpoint is machine
+  state, so a node that advertised local-model caps keeps them after
+  `omlx serve` stops (or was never started) — including under a `transient`
+  hold that correctly keeps the advertised set and a plan that still
+  matches — while jobs requiring those caps route to it and fail at run
+  time. Present only as `down`, the proven verdict (the loopback
+  `/v1/models` read refused — nothing listening): `up` serves, `unknown`
+  is a check that could not complete and an unprobed read marks nothing,
+  so an absent field reads "no proven-down endpoint", never a guessed
+  verdict either way. Session-live nodes advertising a local-model cap are
+  the only rows checked — the same live-session skip `localLaneState`
+  applies — and the probe is the same `probeOmlxEndpoint` GET `phm node
+  lanes`, the join reply and the `localLanes.endpoint` field pay, run once
+  per status and reused from the lane reply when the plan advertised so
+  one read never pays it twice. The field is `[]`
   when the machine holds none and `null` when the registry cannot be
   reported — a pool-configured Mac keeps its nodes on the primary's witness,
   and a corrupt or unreadable store stays unknown rather than claiming "no
@@ -1624,9 +1669,9 @@ No public broker is deployed, so the command is a plan, not a service:
   also reports `nextStep`:
   the single highest-priority missing prerequisite the same verdicts
   imply, in the order the documented fork pull-request path hits them —
-  the runtime floor, git, npm, the github.com route, the checkout's presence and repo access,
-  the npm-registry route, the checkout's deps, git identity,
-  the api.github.com route, gh sign-in, the gh credential's repo scope, the fork, the upstream remote, the fork remote, push auth, memory, disk and phm drift — checkout drift first, then
+  the runtime floor, git, npm, the github.com route, the checkout's presence, repo access and source tree,
+  the npm-registry route, the checkout's deps, the api.github.com route, gh sign-in,
+  the gh credential's repo scope, the fork, the upstream remote, the fork remote, push auth, git identity, commit signing, origin sync, memory, disk and phm drift — checkout drift first, then
   the published-release fallback when no checkout target exists — as one
   fix string, or `null`
   when no reported verdict names a blocker. Only a positive `missing`,

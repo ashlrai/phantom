@@ -21,7 +21,7 @@
  * the fleet-wide worker-handoff assignment backlog, context-reply spool,
  * session handoffs, fleet coordination, org outbox, the subagent record
  * store, the stigmergy trail store, the dispatch→bus mirror lag, channel
- * adapters and the outbound
+ * adapters, the owner-channel bridge health verdicts and the outbound
  * send gate — had to shell out to
  * `phm agents bus status` or reach for the isolated fleet server.
  *
@@ -44,7 +44,8 @@
  * routing labels are data, never authenticated identity, and the read
  * grants no claim, post, send, dispatch or execution authority.
  */
-import { readUnifiedBusStatus, type UnifiedBusStatus } from './bus-status.js';
+import { readUnifiedBusStatusWithChannelHealth } from './bus-status-channels.js';
+import type { UnifiedBusStatus } from './bus-status.js';
 
 /** The probe takes no caller input — every store root stays server-owned. */
 export type AgentBusStatusArgs = Record<string, never>;
@@ -59,7 +60,13 @@ export function parseAgentBusStatusArgs(args: Record<string, unknown>): AgentBus
 }
 
 export interface AgentBusStatusDeps {
-  status?: typeof readUnifiedBusStatus;
+  /** The shared probe read — sync or async; the default is the
+   * `readUnifiedBusStatusWithChannelHealth` composition `phm agents bus
+   * status` serves, so this tool and the CLI report the same sections
+   * including `channelHealth`. A synchronous `readUnifiedBusStatus`
+   * substitute stays assignable: its result simply lacks the optional
+   * section, the same absent-section contract the sync read keeps. */
+  status?: () => UnifiedBusStatus | Promise<UnifiedBusStatus>;
 }
 
 interface AgentBusStatusMeta {
@@ -76,23 +83,24 @@ export type AgentBusStatusResult = AgentBusStatusMeta & (
 );
 
 /**
- * One health probe through the shared `readUnifiedBusStatus` read — the
- * identical probe `phm agents bus status` runs, so per-section states,
- * null-count honesty and the send-gate verdict can never diverge between
- * the CLI and this tool. The probe composes its own section reads and
- * never throws by contract; `asOf` stays the probe's internally
- * consistent read time beside the envelope's `generatedAt`.
+ * One health probe through the shared `readUnifiedBusStatusWithChannelHealth`
+ * read — the identical probe `phm agents bus status` runs, so per-section
+ * states, null-count honesty, the owner-channel health verdicts and the
+ * send-gate verdict can never diverge between the CLI and this tool. The
+ * probe composes its own section reads and never throws by contract;
+ * `asOf` stays the probe's internally consistent read time beside the
+ * envelope's `generatedAt`.
  */
 export async function readAgentBusStatus(
   deps: AgentBusStatusDeps = {},
 ): Promise<AgentBusStatusResult> {
-  const read = deps.status ?? readUnifiedBusStatus;
+  const read = deps.status ?? readUnifiedBusStatusWithChannelHealth;
   const meta: AgentBusStatusMeta = {
     schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
     generatedAt: new Date().toISOString(),
   };
   try {
-    return { ...meta, ...read() };
+    return { ...meta, ...(await read()) };
   } catch {
     return { ...meta, status: 'unavailable' as const, reason: 'bus-status-unreadable' as const };
   }

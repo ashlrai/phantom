@@ -224,6 +224,34 @@ export interface RouterWeightEvidence {
   launch_swap_known: number;
   launch_swap_gb_mean: number | null;
   launch_pressured: number;
+  /**
+   * Group outcomes (the known cohort) carrying the fleet's recorded
+   * classified launch-death receipt — dispatchd's `launch_failed`
+   * rows joined as `launch_fail_reason`/`launch_fail_class`/
+   * `launch_fail_action`/`launch_fail_attempt`. The outcome fold keeps
+   * the newest recognized row and a later successful launch does not
+   * supersede it, so a resolved job still carries the recorded death
+   * of an earlier attempt — launch churn the group's held-merge tally
+   * otherwise hides: a cohort whose merges each burned recorded
+   * launch failures reads differently than one built on first-try
+   * launches. `launch_fail_reasons`/`launch_fail_classes`/
+   * `launch_fail_actions` tally the recorded reason, retryability
+   * class and retry/give_up action over the same cohort, most jobs
+   * first — class and action join only inside their closed
+   * vocabularies, matching the unknown cohort's
+   * `unknown_launch_fail_*` tallies. `launch_fail_attempt_known`/
+   * `launch_fail_attempt_mean` keep the receipt's recorded cumulative
+   * failure count under the job+prompt key as coverage and mean —
+   * the retry-depth figure — null when no receipt recorded one,
+   * never a zeroed depth. Advisory context like every other evidence
+   * field, never the weight.
+   */
+  launch_failures_known: number;
+  launch_fail_reasons: { reason: string; jobs: number }[] | null;
+  launch_fail_classes: { class: string; jobs: number }[] | null;
+  launch_fail_actions: { action: string; jobs: number }[] | null;
+  launch_fail_attempt_known: number;
+  launch_fail_attempt_mean: number | null;
   /** Group outcomes with a recorded finish-row `diff_files` count. */
   diff_files_known: number;
   /** Mean recorded diff_files over diff_files_known; null when none recorded. */
@@ -436,6 +464,21 @@ export interface RouterWeightEvidence {
   dupcheck_actions: { action: string; jobs: number }[] | null;
   dupcheck_tags: { tag: string; jobs: number }[] | null;
   /**
+   * Group outcomes (the known cohort) whose standing pull request was
+   * a recorded red-master culprit — the merge pipeline's
+   * red-default-branch incident journal joined as `red_master`: proof
+   * the group's merge observably broke main, beside the clean
+   * held-merge tally it still feeds. `red_master_unresolved` counts
+   * the subset whose incident still records no fix at report time,
+   * and `red_master_minutes_to_fix_mean` the mean recorded
+   * detection→fix span over the resolved incidents — null when none
+   * resolved, never a zeroed figure. Advisory context like every
+   * other evidence field, never the weight.
+   */
+  red_master_known: number;
+  red_master_unresolved: number;
+  red_master_minutes_to_fix_mean: number | null;
+  /**
    * Group outcomes (the known cohort) carrying recorded merge-queue
    * evidence — the merge-events.jsonl observations joined as
    * `merge_queue` for the job's standing PR. `merge_queue_blocked_known`
@@ -450,13 +493,21 @@ export interface RouterWeightEvidence {
    * same cohort's outcomes whose PR recorded at least one failed check
    * observation, merge conflict, merge-retry request or recut request —
    * post-publish queue-side friction, advisory context like every other
-   * evidence field, never weight input. All stay 0 or null when no
+   * evidence field, never weight input. `merge_queue_required_check_
+   * failures_known` counts the subset whose recorded check failures were
+   * merge-blocking (`required: true` on the check_observed row) rather
+   * than unrelated-suite noise, and `merge_queue_checks_passed_known`
+   * counts those whose PR recorded the observer's `checks_passed`
+   * boundary verdict — every required check known green — the positive
+   * sibling of the failure tallies. All stay 0 or null when no
    * outcome recorded merge-queue evidence — never zero-filled means.
    */
   merge_queue_known: number;
   merge_queue_blocked_known: number;
   merge_queue_blocked_reasons: { reason: string; jobs: number }[] | null;
   merge_queue_check_failures_known: number;
+  merge_queue_required_check_failures_known: number;
+  merge_queue_checks_passed_known: number;
   merge_queue_conflicts_known: number;
   merge_queue_retries_known: number;
   merge_queue_recuts_known: number;
@@ -595,6 +646,21 @@ export interface RouterWeightEvidence {
   batch_members_known: number;
   batch_size_known: number;
   batch_size_mean: number | null;
+  /**
+   * Group outcomes (the known cohort) carrying the batch claim's
+   * recorded source-area label — `o.area`, the `area_of` word the
+   * member's standing `batch_claim` row wrote for the shared batch
+   * (`src/<a>/<b>`, `<top>/<a>`, `test/<a>` or `family:<PFX>`),
+   * joined newest-claim-stands like the batch session id itself: a
+   * later solo claim clears it and solo claims record no label, so
+   * the count never exceeds the batched share. `areas` tallies the
+   * recorded labels over the same cohort, most jobs first — the
+   * code surface the group's batched merges touched shows here as
+   * advisory context beside the repo mix, never the weight. Null
+   * when no outcome recorded an area — never zero-filled.
+   */
+  areas_known: number;
+  areas: { area: string; jobs: number }[] | null;
   /**
    * Group outcomes (the known cohort) carrying the work market's
    * recorded lane view — the newest route_decision row's
@@ -1076,9 +1142,25 @@ export interface RouterWeightProposalSet {
   unknown_merge_queue_blocked: number;
   unknown_merge_queue_blocked_reasons: { reason: string; jobs: number }[];
   unknown_merge_queue_check_failures: number;
+  /** Of unknown_merge_queue, jobs whose PR recorded a merge-blocking (`required: true`) check failure. */
+  unknown_merge_queue_required_check_failures: number;
+  /** Of unknown_merge_queue, jobs whose PR recorded the `checks_passed` boundary verdict. */
+  unknown_merge_queue_checks_passed: number;
   unknown_merge_queue_conflicts: number;
   unknown_merge_queue_retries: number;
   unknown_merge_queue_recuts: number;
+  /**
+   * Jobs inside the unknown cohort whose standing pull request was a
+   * recorded red-master culprit — the merge pipeline's
+   * red-default-branch incident journal joined as `red_master`: the
+   * incident is itself proof the merge landed and broke main, so it
+   * reads beside the merge-queue history as queue-side diagnostic
+   * context. It never feeds `unknown_unresolved` — the merge verdict
+   * still belongs to the jobs and reward ledgers. Reads the
+   * red-master side ledger, so the tally is real only when that tail
+   * was read.
+   */
+  unknown_red_masters: number;
   /**
    * Jobs inside the unknown cohort carrying the node runner's recorded
    * execution verdict — `phm-node-runner.v1` finish rows joined as
@@ -1322,6 +1404,11 @@ interface WeightEvidenceTally {
   launchMemFreeSum: number; launchMemFreeKnown: number;
   launchSwapSum: number; launchSwapKnown: number;
   launchPressured: number;
+  launchFailures: number;
+  launchFailReasons: Map<string, number>;
+  launchFailClasses: Map<string, number>;
+  launchFailActions: Map<string, number>;
+  launchFailAttemptSum: number; launchFailAttemptKnown: number;
   diffFilesSum: number; diffFilesKnown: number;
   diffLinesSum: number; diffLinesKnown: number;
   usageMissingKnown: number;
@@ -1353,10 +1440,15 @@ interface WeightEvidenceTally {
   dupcheck: number;
   dupcheckActions: Map<string, number>;
   dupcheckTags: Map<string, number>;
+  redMaster: number;
+  redMasterUnresolved: number;
+  redMasterFixSum: number; redMasterFixKnown: number;
   mergeQueue: number;
   mergeQueueBlocked: number;
   mergeQueueBlockedReasons: Map<string, number>;
   mergeQueueCheckFailures: number;
+  mergeQueueRequiredCheckFailures: number;
+  mergeQueueChecksPassed: number;
   mergeQueueConflicts: number;
   mergeQueueRetries: number;
   mergeQueueRecuts: number;
@@ -1378,6 +1470,8 @@ interface WeightEvidenceTally {
   batchMembers: number;
   batchSizeKnown: number;
   batchSizeSum: number;
+  areasKnown: number;
+  areaLabels: Map<string, number>;
   marketViewKnown: number;
   marketViewUtilKnown: number; marketViewUtilSum: number;
   marketViewEmptyKnown: number; marketViewEmptySum: number;
@@ -1408,6 +1502,8 @@ const freshTally = (): WeightEvidenceTally => ({
   launchCpuPeakSum: 0, launchCpuPeakKnown: 0,
   launchMemFreeSum: 0, launchMemFreeKnown: 0,
   launchSwapSum: 0, launchSwapKnown: 0, launchPressured: 0,
+  launchFailures: 0, launchFailReasons: new Map(), launchFailClasses: new Map(),
+  launchFailActions: new Map(), launchFailAttemptSum: 0, launchFailAttemptKnown: 0,
   diffFilesSum: 0, diffFilesKnown: 0, diffLinesSum: 0, diffLinesKnown: 0, usageMissingKnown: 0,
   laneOverrides: 0, overrideReasons: new Map(),
   marketRejected: 0, rejectedReasons: new Map(),
@@ -1422,8 +1518,10 @@ const freshTally = (): WeightEvidenceTally => ({
   poolMemFreeSum: 0, poolMemFreeKnown: 0,
   poolSwapSum: 0, poolSwapKnown: 0, poolPressured: 0,
   dupcheck: 0, dupcheckActions: new Map(), dupcheckTags: new Map(),
+  redMaster: 0, redMasterUnresolved: 0, redMasterFixSum: 0, redMasterFixKnown: 0,
   mergeQueue: 0, mergeQueueBlocked: 0, mergeQueueBlockedReasons: new Map(),
-  mergeQueueCheckFailures: 0, mergeQueueConflicts: 0, mergeQueueRetries: 0,
+  mergeQueueCheckFailures: 0, mergeQueueRequiredCheckFailures: 0, mergeQueueChecksPassed: 0,
+  mergeQueueConflicts: 0, mergeQueueRetries: 0,
   mergeQueueRecuts: 0, repos: 0, repoLabels: new Map(),
   nodeOutcomes: 0, nodeVerdicts: new Map(),
   sessionPoolOutcomes: 0, sessionPoolVerdicts: new Map(),
@@ -1431,6 +1529,7 @@ const freshTally = (): WeightEvidenceTally => ({
   modelsKnown: 0, modelLabels: new Map(), tiersKnown: 0, tierLabels: new Map(),
   sublanesKnown: 0, sublaneLabels: new Map(),
   batchMembers: 0, batchSizeKnown: 0, batchSizeSum: 0,
+  areasKnown: 0, areaLabels: new Map(),
   marketViewKnown: 0,
   marketViewUtilKnown: 0, marketViewUtilSum: 0,
   marketViewEmptyKnown: 0, marketViewEmptySum: 0,
@@ -1506,6 +1605,12 @@ const MAX_CROSS_REVIEW_VERDICTS = 8;
 const MAX_REVIEW_LOAD_STATES = 8;
 /** Top recorded publish_class words kept in the unknown cohort, most jobs first. */
 const MAX_PUBLISH_CLASSES = 8;
+/** Top recorded launch_failed `reason` labels kept per group, most jobs first. */
+const MAX_LAUNCH_FAIL_REASONS = 8;
+/** Top recorded launch_failed `class` words kept per group, most jobs first. */
+const MAX_LAUNCH_FAIL_CLASSES = 8;
+/** Top recorded launch_failed `action` words kept per group, most jobs first. */
+const MAX_LAUNCH_FAIL_ACTIONS = 8;
 /** Top recorded market chosen/preferred lane labels kept in the unknown cohort, most jobs first. */
 const MAX_UNKNOWN_MARKET_LANES = 8;
 /** Top recorded executor model labels kept per group, most jobs first. */
@@ -1514,6 +1619,8 @@ const MAX_MODELS = 8;
 const MAX_TIERS = 8;
 /** Top recorded sublane labels kept per group, most jobs first. */
 const MAX_SUBLANES = 8;
+/** Top recorded batch source-area labels kept per group, most jobs first. */
+const MAX_AREAS = 8;
 /** Top recorded market-view posture/cost_class labels kept per group, most jobs first. */
 const MAX_MARKET_VIEW_LABELS = 8;
 /** Top recorded (ab, arm) experiment cells kept per group, most jobs first. */
@@ -1590,6 +1697,12 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   launch_swap_known: t.launchSwapKnown,
   launch_swap_gb_mean: t.launchSwapKnown === 0 ? null : round6(t.launchSwapSum / t.launchSwapKnown),
   launch_pressured: t.launchPressured,
+  launch_failures_known: t.launchFailures,
+  launch_fail_reasons: t.launchFailures === 0 ? null : topJobs(t.launchFailReasons, 'reason', MAX_LAUNCH_FAIL_REASONS),
+  launch_fail_classes: t.launchFailures === 0 ? null : topJobs(t.launchFailClasses, 'class', MAX_LAUNCH_FAIL_CLASSES),
+  launch_fail_actions: t.launchFailures === 0 ? null : topJobs(t.launchFailActions, 'action', MAX_LAUNCH_FAIL_ACTIONS),
+  launch_fail_attempt_known: t.launchFailAttemptKnown,
+  launch_fail_attempt_mean: t.launchFailAttemptKnown === 0 ? null : round6(t.launchFailAttemptSum / t.launchFailAttemptKnown),
   diff_files_known: t.diffFilesKnown,
   diff_files_mean: t.diffFilesKnown === 0 ? null : round6(t.diffFilesSum / t.diffFilesKnown),
   diff_lines_known: t.diffLinesKnown,
@@ -1625,10 +1738,15 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   dupcheck_known: t.dupcheck,
   dupcheck_actions: t.dupcheck === 0 ? null : topJobs(t.dupcheckActions, 'action', MAX_DUPCHECK_LABELS),
   dupcheck_tags: t.dupcheck === 0 ? null : topJobs(t.dupcheckTags, 'tag', MAX_DUPCHECK_LABELS),
+  red_master_known: t.redMaster,
+  red_master_unresolved: t.redMasterUnresolved,
+  red_master_minutes_to_fix_mean: t.redMasterFixKnown === 0 ? null : round6(t.redMasterFixSum / t.redMasterFixKnown),
   merge_queue_known: t.mergeQueue,
   merge_queue_blocked_known: t.mergeQueueBlocked,
   merge_queue_blocked_reasons: t.mergeQueueBlocked === 0 ? null : topJobs(t.mergeQueueBlockedReasons, 'reason', MAX_MERGE_QUEUE_REASONS),
   merge_queue_check_failures_known: t.mergeQueueCheckFailures,
+  merge_queue_required_check_failures_known: t.mergeQueueRequiredCheckFailures,
+  merge_queue_checks_passed_known: t.mergeQueueChecksPassed,
   merge_queue_conflicts_known: t.mergeQueueConflicts,
   merge_queue_retries_known: t.mergeQueueRetries,
   merge_queue_recuts_known: t.mergeQueueRecuts,
@@ -1650,6 +1768,8 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   batch_members_known: t.batchMembers,
   batch_size_known: t.batchSizeKnown,
   batch_size_mean: t.batchSizeKnown === 0 ? null : round6(t.batchSizeSum / t.batchSizeKnown),
+  areas_known: t.areasKnown,
+  areas: t.areasKnown === 0 ? null : topJobs(t.areaLabels, 'area', MAX_AREAS),
   market_view_known: t.marketViewKnown,
   market_view: t.marketViewKnown === 0 ? null : {
     utilization_known: t.marketViewUtilKnown,
@@ -1676,7 +1796,7 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
  * time, merge latency, queue-admission wait, CI wall, publish-station
  * wait, token usage and its recorded breakdown composition, pass^k, dispatch lane
  * overrides, lane-hint blocking codes, market decision fidelity,
- * session-handoff advisories,
+ * session-handoff advisories, classified launch-failure receipts,
  * provider-wall lane holds, slot-throttle detections, node-runner
  * and session-pool execution verdicts, claude-recovery spawn links,
  * merge-queue friction, the recorded repo mix, the recorded executor
@@ -1767,7 +1887,10 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   let unknownReviewLoadFindingsKnown = 0;
   let unknownMergeQueue = 0;
   let unknownMergeQueueBlocked = 0;
+  let unknownRedMasters = 0;
   let unknownMergeQueueCheckFailures = 0;
+  let unknownMergeQueueRequiredCheckFailures = 0;
+  let unknownMergeQueueChecksPassed = 0;
   let unknownMergeQueueConflicts = 0;
   let unknownMergeQueueRetries = 0;
   let unknownMergeQueueRecuts = 0;
@@ -2018,10 +2141,19 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
           }
         }
         if (o.merge_queue.check_failures > 0) unknownMergeQueueCheckFailures++;
+        if (o.merge_queue.required_check_failures > 0) unknownMergeQueueRequiredCheckFailures++;
+        if (o.merge_queue.checks_passed > 0) unknownMergeQueueChecksPassed++;
         if (o.merge_queue.conflicts > 0) unknownMergeQueueConflicts++;
         if (o.merge_queue.retries > 0) unknownMergeQueueRetries++;
         if (o.merge_queue.recuts > 0) unknownMergeQueueRecuts++;
       }
+      // The red-master join is post-merge breakage evidence on the same
+      // standing PR claim: an unknown-cohort job whose PR the merge
+      // pipeline recorded as a red-default-branch culprit carries the
+      // incident's own proof the merge landed — queue-side diagnostic
+      // like the merge-queue join, never a merge verdict and never a
+      // reduction of unknown_unresolved.
+      if (o.red_master != null) unknownRedMasters++;
       // The cross-review join is review-gate context like the merge-queue
       // join: the standing PR's newest recorded cross-model verdict
       // (approve/reject the reviewer's answers, failed/skipped the
@@ -2212,6 +2344,28 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     if (o.launch_swap_gb !== null) { t.launchSwapKnown++; t.launchSwapSum += o.launch_swap_gb; }
     if ((o.launch_mem_free_pct !== null && o.launch_mem_free_pct < MEMORY_GUARD.lowFreePct)
         || (o.launch_swap_gb !== null && o.launch_swap_gb > MEMORY_GUARD.swapBackstopGb)) t.launchPressured++;
+    // The launch_failed receipt is attempt evidence like the pool and
+    // provider-wall joins: the outcome fold keeps the newest recognized
+    // row and a later successful launch does not supersede it, so a
+    // resolved job still carries the recorded death of an earlier
+    // attempt — the launch churn the group's held-merge tally
+    // otherwise hides. Each recorded word tallies once per job;
+    // class, action and attempt join only inside their closed
+    // vocabularies, matching the unknown cohort's tallies, and the
+    // attempt mean reports the receipt's recorded cumulative failure
+    // depth under the job+prompt key. Advisory context, never the
+    // weight.
+    if (o.launch_fail_reason !== null) {
+      t.launchFailures++;
+      t.launchFailReasons.set(o.launch_fail_reason, (t.launchFailReasons.get(o.launch_fail_reason) ?? 0) + 1);
+      if (o.launch_fail_class !== null) {
+        t.launchFailClasses.set(o.launch_fail_class, (t.launchFailClasses.get(o.launch_fail_class) ?? 0) + 1);
+      }
+      if (o.launch_fail_action !== null) {
+        t.launchFailActions.set(o.launch_fail_action, (t.launchFailActions.get(o.launch_fail_action) ?? 0) + 1);
+      }
+      if (o.launch_fail_attempt !== null) { t.launchFailAttemptKnown++; t.launchFailAttemptSum += o.launch_fail_attempt; }
+    }
     if (o.diff_files !== null) { t.diffFilesKnown++; t.diffFilesSum += o.diff_files; }
     if (o.diff_lines !== null) { t.diffLinesKnown++; t.diffLinesSum += o.diff_lines; }
     if (o.usage_missing !== null) t.usageMissingKnown++;
@@ -2376,9 +2530,23 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
         }
       }
       if (o.merge_queue.check_failures > 0) t.mergeQueueCheckFailures++;
+      if (o.merge_queue.required_check_failures > 0) t.mergeQueueRequiredCheckFailures++;
+      if (o.merge_queue.checks_passed > 0) t.mergeQueueChecksPassed++;
       if (o.merge_queue.conflicts > 0) t.mergeQueueConflicts++;
       if (o.merge_queue.retries > 0) t.mergeQueueRetries++;
       if (o.merge_queue.recuts > 0) t.mergeQueueRecuts++;
+    }
+    // The red-master join is post-merge breakage evidence on the same
+    // standing PR claim: a group's merges that observably broke the
+    // default branch tally here — unresolved incidents and the
+    // recorded fix spans as advisory context like every other
+    // evidence field, never the weight. A recorded culprit is proof
+    // the merge landed; the held-merge tally it still feeds is the
+    // weight's own business.
+    if (o.red_master != null) {
+      t.redMaster++;
+      if (o.red_master.minutes_to_fix === null) t.redMasterUnresolved++;
+      else { t.redMasterFixKnown++; t.redMasterFixSum += o.red_master.minutes_to_fix; }
     }
     if (o.repo !== null) {
       t.repos++;
@@ -2427,6 +2595,18 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     // advisory context, never the weight.
     if (o.batch !== null) t.batchMembers++;
     if (o.batch_size !== null) { t.batchSizeKnown++; t.batchSizeSum += o.batch_size; }
+    // The batch claim's source-area label is the same receipt's
+    // recorded code surface: `area_of` names the `src/<a>/<b>`,
+    // `<top>/<a>`, `test/<a>` or `family:<PFX>` slice the shared
+    // batch targeted, and the outcome fold already bounds it through
+    // the telemetry channel's area-label shape, so it tallies
+    // verbatim like the other bounded labels. Solo claims record no
+    // area, so the count never exceeds the batched share — advisory
+    // context, never the weight.
+    if (o.area !== null) {
+      t.areasKnown++;
+      t.areaLabels.set(o.area, (t.areaLabels.get(o.area) ?? 0) + 1);
+    }
     // The dispatch-stamped experiment labels are attempt provenance like
     // the executor composition: `ab`/`arm` are the router-queue line's
     // A/B experiment tag and arm name (the TERRA-AB-1 vocabulary
@@ -2537,9 +2717,12 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     unknown_merge_queue_blocked: unknownMergeQueueBlocked,
     unknown_merge_queue_blocked_reasons: topMergeQueueBlockedReasons,
     unknown_merge_queue_check_failures: unknownMergeQueueCheckFailures,
+    unknown_merge_queue_required_check_failures: unknownMergeQueueRequiredCheckFailures,
+    unknown_merge_queue_checks_passed: unknownMergeQueueChecksPassed,
     unknown_merge_queue_conflicts: unknownMergeQueueConflicts,
     unknown_merge_queue_retries: unknownMergeQueueRetries,
     unknown_merge_queue_recuts: unknownMergeQueueRecuts,
+    unknown_red_masters: unknownRedMasters,
     unknown_publish_verdicts: unknownPublishVerdicts,
     unknown_publish_classes: topPublishClasses,
     unknown_launch_failures: unknownLaunchFailures,
@@ -2622,6 +2805,15 @@ export interface RouterWeightProposalReport {
   merge_events_state: RouterOutcomeRead['merge_events_state'];
   /** True when the merge-events tail was cut; joined evidence covers only the newest bytes. */
   merge_events_truncated: boolean;
+  /**
+   * Health of the red-master.jsonl tail behind the red_master outcome
+   * joins and the unknown_red_masters tally. Anything but 'read' means
+   * no incident evidence joined — the tally is then null (coverage
+   * unknown), never 0 claiming no breakage was recorded.
+   */
+  red_master_state: RouterOutcomeRead['red_master_state'];
+  /** True when the red-master tail was cut; joined incidents cover only the newest bytes. */
+  red_master_truncated: boolean;
   /**
    * Health of the revert-outcomes.jsonl ledger behind scan-detected
    * revert joins. Anything but 'read' means no `phm fleet reverts
@@ -3036,12 +3228,25 @@ export interface RouterWeightProposalReport {
   unknown_merge_queue_blocked_reasons: { reason: string; jobs: number }[] | null;
   /** Of unknown_merge_queue, jobs whose PR recorded at least one failed check observation. */
   unknown_merge_queue_check_failures: number | null;
+  /** Of unknown_merge_queue, jobs whose PR recorded a merge-blocking (`required: true`) check failure. */
+  unknown_merge_queue_required_check_failures: number | null;
+  /** Of unknown_merge_queue, jobs whose PR recorded the `checks_passed` boundary verdict. */
+  unknown_merge_queue_checks_passed: number | null;
   /** Of unknown_merge_queue, jobs whose PR recorded at least one merge conflict. */
   unknown_merge_queue_conflicts: number | null;
   /** Of unknown_merge_queue, jobs whose PR recorded at least one merge-retry request. */
   unknown_merge_queue_retries: number | null;
   /** Of unknown_merge_queue, jobs whose PR recorded at least one recut request. */
   unknown_merge_queue_recuts: number | null;
+  /**
+   * Jobs inside the unknown cohort whose standing pull request was a
+   * recorded red-master culprit — the merge pipeline's
+   * red-default-branch incident journal joined as `red_master`, proof
+   * the merge landed and broke main. Reads the red-master side
+   * ledger, so the tally is real only when that tail was read; null
+   * when it was not, never 0 claiming no breakage was recorded.
+   */
+  unknown_red_masters: number | null;
   /**
    * Jobs inside the unknown cohort whose standing publish-station
    * verdict is a recorded non-PR disposition — see
@@ -3226,6 +3431,7 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
     empty_tag_state: read.empty_tag_state, empty_tag_truncated: read.empty_tag_truncated,
     dupcheck_state: read.dupcheck_state, dupcheck_truncated: read.dupcheck_truncated,
     merge_events_state: read.merge_events_state, merge_events_truncated: read.merge_events_truncated,
+    red_master_state: read.red_master_state, red_master_truncated: read.red_master_truncated,
     revert_ledger_state: read.revert_ledger_state,
     authority_state: read.authority_state,
     reward_state: read.reward_state, reward_truncated: read.reward_truncated,
@@ -3272,8 +3478,10 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
       unknown_review_load_findings_sum: null, unknown_review_load_findings_known: null,
       unknown_merge_queue: null, unknown_merge_queue_blocked: null,
       unknown_merge_queue_blocked_reasons: null,
-      unknown_merge_queue_check_failures: null, unknown_merge_queue_conflicts: null,
+      unknown_merge_queue_check_failures: null, unknown_merge_queue_required_check_failures: null,
+      unknown_merge_queue_checks_passed: null, unknown_merge_queue_conflicts: null,
       unknown_merge_queue_retries: null, unknown_merge_queue_recuts: null,
+      unknown_red_masters: null,
       unknown_publish_verdicts: null, unknown_publish_classes: null,
       unknown_launch_failures: null, unknown_launch_fail_reasons: null,
       unknown_launch_fail_classes: null, unknown_launch_fail_actions: null,
@@ -3381,9 +3589,12 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
     unknown_merge_queue_blocked: read.merge_events_state === 'read' ? set.unknown_merge_queue_blocked : null,
     unknown_merge_queue_blocked_reasons: read.merge_events_state === 'read' ? set.unknown_merge_queue_blocked_reasons : null,
     unknown_merge_queue_check_failures: read.merge_events_state === 'read' ? set.unknown_merge_queue_check_failures : null,
+    unknown_merge_queue_required_check_failures: read.merge_events_state === 'read' ? set.unknown_merge_queue_required_check_failures : null,
+    unknown_merge_queue_checks_passed: read.merge_events_state === 'read' ? set.unknown_merge_queue_checks_passed : null,
     unknown_merge_queue_conflicts: read.merge_events_state === 'read' ? set.unknown_merge_queue_conflicts : null,
     unknown_merge_queue_retries: read.merge_events_state === 'read' ? set.unknown_merge_queue_retries : null,
     unknown_merge_queue_recuts: read.merge_events_state === 'read' ? set.unknown_merge_queue_recuts : null,
+    unknown_red_masters: read.red_master_state === 'read' ? set.unknown_red_masters : null,
     // Publish verdicts are jobs-ledger rows like the skip, keep-queued,
     // no-op, handoff, provider-wall, pool and node verdicts — no
     // side-ledger join — so the tallies are real whenever the jobs

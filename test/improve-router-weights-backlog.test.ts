@@ -140,6 +140,10 @@ describe('routerWeightBacklogItems', () => {
       J({ job: 'RQ-BATCH-ev0001', event: 'launch', lane: 'codex', batch_size: 4 }),
       J({ event: 'batch_claim', job: 'ev-m-codex-judgment-0', batch: 'RQ-BATCH-ev0001' }),
       J({ schema: 'fleet.session-pool.v1', event: 'finish', job: 'sess-1:3', jobId: 'ev-m-codex-judgment-1', sessionId: 'sess-1', outcome: 'lease-expiry' }),
+      // A merged job that burned a recorded launch attempt before
+      // resolving carries the receipt into the same group evidence —
+      // launch churn the held-merge tally otherwise hides.
+      J({ event: 'launch_failed', reason: 'provider_unavailable', class: 'retryable', action: 'retry', attempt: 2, job: 'ev-m-codex-judgment-2', lane: 'codex', model: 'synthetic-model', tier: 'work', work_class: 'judgment' }),
       // A pooled job inside the unknown cohort whose standing verdict
       // is the pool's recorded `completed` — its terminal success
       // explains the missing merge verdict like a node `succeeded`.
@@ -156,6 +160,7 @@ describe('routerWeightBacklogItems', () => {
       'models=20(synthetic-model:20)', 'tiers=20(work:20)', 'sublanes=20(fable:20)',
       'batch=1(sized:1,size_mean:4)',
       'session_pool=1(lease-expiry:1)',
+      'launch_fail=1(reasons:provider_unavailable:1,classes:retryable:1,actions:retry:1,attempt_mean:2(1))',
       'experiment_arms=20(TERRA-AB-1/control:10,TERRA-AB-1/treatment:10)',
     ]) {
       expect(up!.prompt).toContain(signal);

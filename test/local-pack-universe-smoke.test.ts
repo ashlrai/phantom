@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 
 // Keep the child program's native import() syntax out of Vite's SSR transform.
-const { installedUniverseSmokeArgs, runLocalPackSmoke } = createRequire(import.meta.url)('../scripts/run-local-pack-smoke.mjs');
+const { assertPackableNodeModules, installedUniverseSmokeArgs, runLocalPackSmoke } = createRequire(import.meta.url)('../scripts/run-local-pack-smoke.mjs');
 
 // Transpile the current reachable graph once, preserving its file layout rather
 // than bundling it: import.meta-relative paths and external ESM dependencies
@@ -317,5 +317,59 @@ describe('installed Universe package smoke', () => {
     expect(args[2]).toContain(JSON.stringify('@ashlr/hub'));
     expect(installedUniverseSmokeArgs('/private/smoke', '/private/bin', '@ashlr/phantom')[2])
       .toContain(JSON.stringify('@ashlr/phantom'));
+  });
+
+  it('refuses to pack from a pnpm worktree or symlinked bundled dependency layout before invoking npm pack', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'pack-layout-guard-')));
+    scratch.push(root);
+    const pkg = { name: '@ashlr/phantom', version: '3.30.120', bundledDependencies: ['zod'] };
+    writeFileSync(join(root, 'package.json'), JSON.stringify(pkg));
+    mkdirSync(join(root, 'node_modules', 'zod'), { recursive: true, mode: 0o700 });
+    expect(() => assertPackableNodeModules(root, pkg)).not.toThrow();
+
+    // pnpm worktree marker (.modules.yaml) must fail before npm pack runs.
+    writeFileSync(join(root, 'node_modules', '.modules.yaml'), 'packageManager: pnpm@10.28.2\n');
+    expect(() => runLocalPackSmoke({
+      repo: root,
+      workDir: join(root, 'work'),
+      output: join(root, 'evidence.json'),
+    })).toThrow(/pnpm worktree node_modules layout.*npm ci/);
+    rmSync(join(root, 'node_modules', '.modules.yaml'));
+
+    // Symlinked bundled dependency must also be refused before npm pack runs.
+    const externalStore = join(root, 'external-zod');
+    mkdirSync(externalStore, { recursive: true, mode: 0o700 });
+    rmSync(join(root, 'node_modules', 'zod'), { recursive: true });
+    symlinkSync(externalStore, join(root, 'node_modules', 'zod'), process.platform === 'win32' ? 'junction' : 'dir');
+    expect(() => assertPackableNodeModules(root, pkg)).toThrow(/symlinked bundled dependency node_modules\/zod.*npm ci/);
+  });
+
+  it('reports the failing npm subcommand and missing packed tarball clearly', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'pack-error-report-')));
+    scratch.push(root);
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: '@ashlr/phantom', version: '3.30.120' }));
+    const stubNpm = join(root, 'stub-npm.cjs');
+    const prevNpmCli = process.env.ASHLR_NPM_CLI;
+    try {
+      // Case 1: npm pack exits non-zero (must name `npm pack` and not pass --silent)
+      writeFileSync(stubNpm, 'if (process.argv.includes("--silent")) process.exit(99); process.stderr.write("pack boom\\n"); process.exit(2);\n');
+      process.env.ASHLR_NPM_CLI = stubNpm;
+      expect(() => runLocalPackSmoke({
+        repo: root,
+        workDir: join(root, 'work-fail'),
+        output: join(root, 'out-fail.json'),
+      })).toThrow(/local pack smoke: npm pack exited 2/);
+
+      // Case 2: npm pack exits 0 without creating the expected tarball
+      writeFileSync(stubNpm, 'process.exit(0);\n');
+      expect(() => runLocalPackSmoke({
+        repo: root,
+        workDir: join(root, 'work-missing'),
+        output: join(root, 'out-missing.json'),
+      })).toThrow(/expected packed tarball ashlr-phantom-3\.30\.120\.tgz was not produced/);
+    } finally {
+      if (prevNpmCli === undefined) delete process.env.ASHLR_NPM_CLI;
+      else process.env.ASHLR_NPM_CLI = prevNpmCli;
+    }
   });
 });

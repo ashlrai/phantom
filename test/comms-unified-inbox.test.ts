@@ -13,7 +13,7 @@ import { join } from 'node:path';
 
 import { createDraft } from '../src/core/cos/drafts.js';
 import { appendDraft as appendCommsDraft, writeInbox as writeCommsInbox, type CommsDraft } from '../src/core/comms-agent/store.js';
-import { acquireCoordination, setWorkStatus } from '../src/core/agents/claim-store.js';
+import { acquireCoordination, COORDINATION_MAX_ROWS, setWorkStatus, type CoordinationView } from '../src/core/agents/claim-store.js';
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
 import { readUnifiedInbox, UNIFIED_INBOX_KINDS, UNIFIED_INBOX_MAX_ITEMS, UNIFIED_INBOX_SOURCES, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type NodePoolJobRow, type NodePoolSourceRead, type OrchestrationJournalRead, type OrchestrationSourceRead, type QueueDefectsRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions, type CosDeliveryPending, type CosDeliveryPendingRead, type AutofixIncidentPending, type AutofixIncidentsSourceRead} from '../src/core/comms/unified-inbox.js';
@@ -40,10 +40,12 @@ import { markTeammateTextsAnswered, recordTeammateText } from '../src/core/comms
 import { PATCH_RECEIPT_SCAN_MAX, type PatchReceipt } from '../src/core/comms/imessage-patch-transfer.js';
 import { writeEmailDropConfig, type EmailDropConfig } from '../src/core/comms/email-drop-config.js';
 import { EMAIL_OUTBOX_MAX_BYTES } from '../src/core/comms/email-outbox.js';
-import { appendBusInbox, listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
+import { appendBusInbox, BUS_INBOX_ORDINARY_CAPACITY, listBusInboxAfter, type BusInboxReceipt, type BusInboxScan } from '../src/core/fleet/bus-inbox.js';
 import { createChannelReceiver } from '../src/core/fleet/channel-envelope.js';
-import type { ChannelReceipt, ChannelReceiptsRead } from '../src/core/fleet/channel-dedupe-store.js';
+import { CHANNEL_RECEIPT_LIMIT, type ChannelReceipt, type ChannelReceiptsRead } from '../src/core/fleet/channel-dedupe-store.js';
 import { savePendingContextReply } from '../src/core/fleet/context-reply-spool.js';
+import { SPOOL_MAX_RECORDS, type ContextReplySpoolListing } from '../src/core/fleet/context-reply-spool-read.js';
+import type { PeerLedgerReport } from '../src/core/agentnet/peer-ledger.js';
 import { createAgentChannel, registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 import { createBusMailbox, type BusMailboxPendingMessage } from '../src/core/fleet/bus-mailbox.js';
 import { BusBoard, type BusBoardPendingPeers, type BusBoardPendingTask, type BusBoardTaskHold } from '../src/core/fleet/bus-board.js';
@@ -64,18 +66,20 @@ import type { ClaimDriftRow, ClaimStoreDrift } from '../src/core/fleet/claim-sto
 import { CLAIM_NOTICE_VIEW_ROWS, type ClaimNoticeView } from '../src/core/fleet/claim-notice-view.js';
 import type { OwnerChatReceipt } from '../src/core/agents/chat-owner-receipts.js';
 import type { SessionHandoffList, SessionHandoffListEntry } from '../src/core/agents/session-handoff.js';
+import { createAgentSession, type AgentSession, type SessionInspection } from '../src/core/agents/session.js';
+import { QueueStore } from '../src/core/queue/store.js';
 import type { LeaderAssignment } from '../src/core/agents/leader-office.js';
 import type { WorkBoardItem, WorkBoardResult } from '../src/core/comms/work-board.js';
 import type { InboxAcksRead, InboxAckReportRow } from '../src/core/fleet/inbox-acks-read.js';
 import type { WorkItemState } from '../src/core/comms/work-item-state.js';
 import type { ChannelHealth, ChannelHealthReport } from '../src/core/fleet/channel-health.js';
-import { emptyState, writeState } from '../src/core/fleet/forum/store.js';
+import { emptyState, writeState, type ForumStoreInspection } from '../src/core/fleet/forum/store.js';
 import { claimTrail, type TrailClaimView, type TrailClaimsRead } from '../src/core/stigmergy.js';
 import type { ForumMentionAwaiting } from '../src/core/fleet/forum/pending.js';
-import type { ForumPayload, ForumPost } from '../src/core/fleet/forum/types.js';
+import { FORUM_POST_MAX, FORUM_THREAD_MAX, type ForumPayload, type ForumPost } from '../src/core/fleet/forum/types.js';
 import type { BusEnvelope, BusJsonValue } from '../src/core/fleet/bus-envelope.js';
 import type { AgentWakeRow, AllWakesPage } from '../src/core/agents/bus-unified.js';
-import { inspectBusWorkClaims, mutateBusWorkClaim, type BusWorkClaimView} from '../src/core/fleet/bus-work-claims.js';
+import { CLAIM_MAX_ROWS, inspectBusWorkClaims, mutateBusWorkClaim, type BusWorkClaimView} from '../src/core/fleet/bus-work-claims.js';
 import type { BusMirrorLagRead } from '../src/core/fleet/bus-mirror-dispatch.js';
 import { listNeedsMason } from '../src/core/fleet/needs-mason-resolve.js';
 import { writeDelivery } from '../src/core/fleet/needs-mason-reply-delivery.js';
@@ -182,6 +186,16 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
   // temp dirs; pin a verified-settled read so the suite stays hermetic.
   // The source has its own describe block below with injected verdicts.
   readDevinConsumptionUnconfirmed: () => false,
+  // The peer admission ledger resolves under the real-home fleet root and
+  // the forum store probe under ASHLR_HOME — both outside this file's temp
+  // dirs; pin verified-absent reads so the suite stays hermetic. The
+  // store-capacity source has its own describe block below — injected
+  // reads plus real bus-plane fixture files under the temp busRoot.
+  readPeerLedger: () => ({ v: 1 as const, authority: 'none' as const, status: 'empty' as const,
+    asOf: new Date(now).toISOString(), liveRows: 0, capacity: 1024,
+    windowMs: 86_400_000, pairLimit: 8, maxHops: 8, pairs: [], origins: [],
+    truncated: { pairs: false, origins: false } }),
+  readForumStore: () => ({ source: 'missing' as const, posts: 0, threads: 0, channels: 0, wakes: 0 }),
   ...extra,
 });
 
@@ -269,6 +283,7 @@ describe('readUnifiedInbox sources', () => {
         'main-health': { state: 'healthy', pending: 0 },
         'node-pool': { state: 'missing', pending: 0 },
         'leader-office': { state: 'missing', pending: 0 },
+        'store-capacity': { state: 'missing', pending: 0 },
       },
     });
   });
@@ -6800,7 +6815,7 @@ describe('readUnifiedInbox claim drift', () => {
     expect(busOnly.detail).toContain('bus claims table');
     expect(busOnly.detail).toContain('agent:bus-owner');
     expect(busOnly.detail).toContain('cursor 3');
-    expect(busOnly.act).toEqual(['phm fleet claim-drift --json', 'phm agents bus show env-bus']);
+    expect(busOnly.act).toEqual(['phm fleet claim-drift --resolve', 'phm agents bus show env-bus']);
     expect(busOnly.jobIds).toBeUndefined();
 
     const coordOnly = items.find(i => i.id.startsWith('claim-drift:coord:env-coord:9:'))!;
@@ -6812,7 +6827,7 @@ describe('readUnifiedInbox claim drift', () => {
     });
     expect(coordOnly.detail).toContain('queue:env-coord');
     expect(coordOnly.detail).toContain('agent:coord-owner');
-    expect(coordOnly.act).toEqual(['phm fleet claim-drift --json', 'phm agents bus claim list --key queue:env-coord']);
+    expect(coordOnly.act).toEqual(['phm fleet claim-drift --resolve', 'phm agents bus claim list --key queue:env-coord']);
 
     const mismatch = items.find(i => i.id.startsWith('claim-drift:owner:env-owner:5:'))!;
     expect(mismatch).toMatchObject({
@@ -6822,7 +6837,7 @@ describe('readUnifiedInbox claim drift', () => {
     expect(mismatch.detail).toContain('agent:bus-side');
     expect(mismatch.detail).toContain('agent:coord-side');
     expect(mismatch.act).toEqual([
-      'phm fleet claim-drift --json',
+      'phm fleet claim-drift --resolve',
       'phm agents bus show env-owner',
       'phm agents bus claim list --key queue:env-owner',
     ]);
@@ -9779,6 +9794,111 @@ describe('readUnifiedInbox subagents', () => {
   });
 });
 
+describe('readUnifiedInbox agent-sessions', () => {
+  const AT = '2026-11-07T10:00:00.000Z';
+  const turn = (jobId: string, queueStatus: AgentSession['turns'][number]['queueStatus']) =>
+    ({ turn: 1, jobId, source: 'create' as const, queuedAt: AT, queueStatus });
+  const session = (id: string, over: Partial<AgentSession> = {}): AgentSession => ({
+    schema: 'agent-session.v1', id, status: 'rescheduling',
+    agent: { id: 'helper', version: 2 }, environmentId: 'local', queueDir: '/tmp/q',
+    createdAt: AT, updatedAt: AT, turns: [turn('J1', 'BLOCKED')], skippedLines: 0,
+    ...over,
+  });
+  const inspection = (sessions: AgentSession[], over: Partial<SessionInspection> = {}): SessionInspection =>
+    ({ state: 'available', sessions, errors: [], ...over });
+
+  it('lists rescheduling sessions and hides in-flight or settled ones', async () => {
+    const inbox = await read({
+      readAgentSessions: async () => inspection([
+        session('sesn_1111111111111111'),
+        session('sesn_2222222222222222', { status: 'running', turns: [turn('J2', 'READY')] }),
+        session('sesn_3333333333333333', { status: 'idle', turns: [turn('J3', 'DONE')] }),
+        session('sesn_4444444444444444', { status: 'terminated', terminatedAt: AT, turns: [turn('J4', 'DONE')] }),
+      ]),
+    });
+    expect(inbox.sources['agent-sessions']).toEqual({ state: 'healthy', pending: 1 });
+    const items = inbox.items.filter(i => i.source === 'agent-sessions');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      id: 'agent-sessions:sesn_1111111111111111',
+      kind: 'agent-session-rescheduling', severity: 'warn', blocking: false,
+      title: 'Agent session sesn_1111111111111111: rescheduling',
+      since: AT, expiresAt: null, jobIds: ['J1'],
+      act: ['phm sessions resume sesn_1111111111111111', 'phm sessions show sesn_1111111111111111'],
+    });
+    expect(items[0]!.detail).toContain('helper v2');
+    expect(items[0]!.detail).toContain('turn 1 job J1 BLOCKED');
+    // The blocked turn's queue job is the item's --job citation.
+    const byJob = await read({
+      readAgentSessions: async () => inspection([session('sesn_1111111111111111')]),
+      filter: { job: 'J1' },
+    });
+    expect(byJob.items.filter(i => i.source === 'agent-sessions')).toHaveLength(1);
+    const byOtherJob = await read({
+      readAgentSessions: async () => inspection([session('sesn_1111111111111111')]),
+      filter: { job: 'J9' },
+    });
+    expect(byOtherJob.items.filter(i => i.source === 'agent-sessions')).toHaveLength(0);
+  });
+
+  it('reports missing, degraded and unavailable honestly, never an empty pass-off', async () => {
+    const missing = await read({ readAgentSessions: async () => ({ state: 'missing' as const, sessions: [], errors: [] }) });
+    expect(missing.sources['agent-sessions']).toEqual({ state: 'missing', pending: 0 });
+
+    // An unreadable session log could hide a rescheduling verdict — degraded.
+    const errored = await read({
+      readAgentSessions: async () => inspection([session('sesn_1111111111111111')], { errors: [{ id: 'sesn_ffffffffffffffff', error: 'torn' }] }),
+    });
+    expect(errored.sources['agent-sessions']).toEqual({ state: 'degraded', pending: 1 });
+    expect(errored.items.filter(i => i.source === 'agent-sessions')).toHaveLength(1);
+
+    // A session whose queue cannot be read keeps its last observed verdict
+    // and says so; the unverified state degrades the source.
+    const queueDown = await read({
+      readAgentSessions: async () => inspection([session('sesn_1111111111111111', { queueError: 'queue.v1.json unreadable' })]),
+    });
+    expect(queueDown.sources['agent-sessions']).toEqual({ state: 'degraded', pending: 1 });
+    const item = queueDown.items.find(i => i.source === 'agent-sessions')!;
+    expect(item.detail).toContain('queue unreadable');
+
+    const unavailable = await read({ readAgentSessions: async () => ({ state: 'unavailable' as const, sessions: [], errors: [] }) });
+    expect(unavailable.sources['agent-sessions']).toEqual({ state: 'unavailable', pending: null });
+    expect(unavailable.items.filter(i => i.source === 'agent-sessions')).toHaveLength(0);
+
+    const throwing = await read({ readAgentSessions: async () => { throw new Error('boom'); } });
+    expect(throwing.sources['agent-sessions']).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'agent-sessions')).toHaveLength(0);
+  });
+
+  it('reads real session logs and live queue state through agentSessionsDir', async () => {
+    const sessionsDir = join(root, 'agent-sessions');
+    const queueDir = join(root, 'queue');
+    const queue = new QueueStore(queueDir);
+    await queue.add({ id: 'J1', status: 'READY', priority: 'P1', pool: 'claude', tier: 'work', repo: 'phantom',
+      scope: 'Write the session doc', acceptance: 'Doc exists', deps: [], claims: [] });
+    const { id } = await createAgentSession(
+      { agentId: 'helper', agentVersion: 1, environmentId: 'local', jobId: 'J1', queueDir }, { dir: sessionsDir });
+
+    // A running turn is in flight, not pending.
+    let inbox = await read({ agentSessionsDir: sessionsDir });
+    expect(inbox.sources['agent-sessions']).toEqual({ state: 'healthy', pending: 0 });
+
+    await queue.claim('J1', 'worker');
+    await queue.finish('J1', 'worker', { reason: 'flaky test' });
+    inbox = await read({ agentSessionsDir: sessionsDir });
+    expect(inbox.sources['agent-sessions']).toEqual({ state: 'healthy', pending: 1 });
+    const item = inbox.items.find(i => i.source === 'agent-sessions')!;
+    expect(item).toMatchObject({ id: `agent-sessions:${id}`, kind: 'agent-session-rescheduling', jobIds: ['J1'] });
+
+    // An external `phm queue replay` adopts the retry as the next turn —
+    // the fresh fold sees running, so the item clears without any log write.
+    await queue.replay({ ids: ['J1'] });
+    inbox = await read({ agentSessionsDir: sessionsDir });
+    expect(inbox.sources['agent-sessions']).toEqual({ state: 'healthy', pending: 0 });
+    expect(inbox.items.filter(i => i.source === 'agent-sessions')).toHaveLength(0);
+  });
+});
+
 describe('fleet forum pending work in the unified inbox', () => {
   type CommitmentPayload = Extract<ForumPayload, { kind: 'commitment' }>;
   const forumPost = (id: string, payload: ForumPayload, over: Partial<ForumPost> = {}): ForumPost => ({
@@ -11549,5 +11669,203 @@ describe('readUnifiedInbox leader office', () => {
     expect(byJob.items.filter(i => i.source === 'leader-office').map(i => i.id)).toEqual(['leader-office:RQ-NEW-1']);
     const byBlocking = await readOffice(officeOk(assignments), { filter: { blocking: true } });
     expect(byBlocking.items.filter(i => i.source === 'leader-office').map(i => i.id)).toEqual(['leader-office:RQ-ESC-1']);
+  });
+});
+
+describe('readUnifiedInbox store capacity', () => {
+  /** Write a valid v2 inbox snapshot whose rows carry `pad` bytes of note text
+   * each — the same direct-write trick as postWorkSnapshot, sized to reach the
+   * ordinary post bound without thousands of appends. `expired` backdates every
+   * row past its TTL so the live-set measure must exclude them. */
+  const capacitySnapshot = (count: number, pad: number, opts: { expired?: boolean } = {}) => {
+    mkdirSync(join(busRoot, 'bus-inbox'), { recursive: true, mode: 0o700 });
+    const rows = Array.from({ length: count }, (_, i) => ({
+      cursor: i + 1,
+      receivedAt: opts.expired ? now - 100 * 86_400_000 : now,
+      envelope: { id: `cap-${i}`, from: 'leader', to: 'worker', priority: 'P2',
+        ttl: opts.expired ? 3_600_000 : 48 * 3_600_000,
+        body: { kind: 'note', text: 'x'.repeat(pad) } },
+    }));
+    writeFileSync(join(busRoot, 'bus-inbox', 'messages.json'),
+      JSON.stringify({ version: 2, highWater: count, rows }), { mode: 0o600 });
+  };
+  const capacityItems = (inbox: UnifiedInbox) => inbox.items.filter(i => i.source === 'store-capacity');
+  const coordRow = (i: number, live: boolean): CoordinationView => ({
+    origin: 'message', key: `coord-${i}`, owner: 'agent:x', leaseUntil: now + 60_000,
+    sourceId: `src-${i}`, live, repo: null, branch: null, path: null, started: null,
+  });
+  const coordRead = (claims: CoordinationView[]) => () => ({ source: 'available' as const, claims, statuses: [] });
+  /** One claim row plus the live inbox receipt it joins on — the work-claim
+   * journal's stored `ttl` equals the envelope's, so a row survives the
+   * mutation sweep exactly while this receipt is live. */
+  const claimPair = (i: number): { claim: BusWorkClaimView; receipt: BusInboxReceipt } => {
+    const receivedAt = now - i * 1_000;
+    return {
+      claim: { id: `m-${i}`, cursor: i + 1, receivedAt, owner: 'agent:x', leaseUntil: now + 60_000, completedAt: null },
+      receipt: { cursor: i + 1, receivedAt,
+        envelope: { id: `m-${i}`, from: 'leader', to: 'worker', priority: 'P2', ttl: 48 * 3_600_000, body: { kind: 'note', text: 'x' } } },
+    };
+  };
+  const scanOf = (receipts: BusInboxReceipt[]): BusInboxScan =>
+    ({ source: 'available', rows: receipts, skipped: 0, highWater: receipts.length });
+  const peerReport = (liveRows: number, status: PeerLedgerReport['status'] = liveRows > 0 ? 'ok' : 'empty'): PeerLedgerReport => ({
+    v: 1, authority: 'none', status, asOf: new Date(now).toISOString(), liveRows, capacity: 1_024,
+    windowMs: 86_400_000, pairLimit: 8, maxHops: 8, pairs: [], origins: [],
+    truncated: { pairs: false, origins: false },
+  });
+  const spoolOk = (pending: number, expired = 0, corrupt = 0): ContextReplySpoolListing => ({
+    status: 'ok', scanned: pending + expired + corrupt, pending, expired, corrupt,
+    truncated: false, entries: [],
+  });
+  const receiptEntries = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({ hash: `h-${i}`, receipt: { at: now, key: `k-${i}` } }));
+  const forumInsp = (posts: number | null, threads: number | null): ForumStoreInspection =>
+    ({ source: 'available', posts, threads, channels: 0, wakes: 0 });
+
+  it('warns as the bus inbox live set crosses 80% of the ordinary post bound and goes high at it', async () => {
+    // ~810KB of live receipts: past the 80% warn floor, under the ordinary bound.
+    capacitySnapshot(13, 62_000);
+    const warn = await read();
+    const warnItem = warn.items.find(i => i.id === 'store-capacity:bus-inbox');
+    expect(warnItem).toMatchObject({
+      source: 'store-capacity', kind: 'store-capacity', severity: 'warn', blocking: false,
+      since: null, expiresAt: null,
+    });
+    expect(warnItem!.detail).toContain(`${BUS_INBOX_ORDINARY_CAPACITY}`);
+    expect(warnItem!.act).toContain('phm agents bus status --json');
+    expect(warn.sources['store-capacity']).toEqual({ state: 'healthy', pending: 1 });
+
+    // ~996KB live: the next ordinary append answers 'full' — proven, not projected.
+    capacitySnapshot(16, 62_000);
+    const high = await read();
+    expect(high.items.find(i => i.id === 'store-capacity:bus-inbox')).toMatchObject({ severity: 'high' });
+    expect(high.sources['store-capacity']).toEqual({ state: 'healthy', pending: 1 });
+  });
+
+  it('excludes TTL-expired rows — a retained file near the byte bound with no live rows stays silent', async () => {
+    capacitySnapshot(16, 62_000, { expired: true });
+    const inbox = await read();
+    expect(capacityItems(inbox)).toHaveLength(0);
+    // The store itself reads fine — the capacity question is honestly empty.
+    expect(inbox.sources['store-capacity']).toEqual({ state: 'healthy', pending: 0 });
+  });
+
+  it('counts only live coordination claims toward the table bound', async () => {
+    const warnClaims = [
+      ...Array.from({ length: Math.floor(COORDINATION_MAX_ROWS * 0.8) }, (_, i) => coordRow(i, true)),
+      ...Array.from({ length: 400 }, (_, i) => coordRow(2_000 + i, false)),
+    ];
+    const warn = await read({ readCoordination: coordRead(warnClaims) });
+    expect(warn.items.find(i => i.id === 'store-capacity:coordination')).toMatchObject({ severity: 'warn' });
+
+    // Dead rows never count: 500 live of 1,400 stored stays silent.
+    const silent = await read({ readCoordination: coordRead([
+      ...Array.from({ length: 500 }, (_, i) => coordRow(i, true)),
+      ...Array.from({ length: 900 }, (_, i) => coordRow(3_000 + i, false)),
+    ]) });
+    expect(silent.items.filter(i => i.id === 'store-capacity:coordination')).toHaveLength(0);
+
+    const high = await read({ readCoordination: coordRead(
+      Array.from({ length: COORDINATION_MAX_ROWS }, (_, i) => coordRow(i, true))) });
+    expect(high.items.find(i => i.id === 'store-capacity:coordination')).toMatchObject({ severity: 'high' });
+  });
+
+  it('measures work-claim retention through the inbox scan — dead rows never warn', async () => {
+    // 1,024 retained rows at the bound: the next acquire on a new envelope answers 'full'.
+    const pairs = Array.from({ length: CLAIM_MAX_ROWS }, (_, i) => claimPair(i));
+    const high = await read({
+      scanBus: () => scanOf(pairs.map(p => p.receipt)),
+      readClaims: () => ({ source: 'available', claims: pairs.map(p => p.claim) }),
+    });
+    expect(high.items.find(i => i.id === 'store-capacity:work-claims')).toMatchObject({ severity: 'high' });
+
+    // 900 stored rows whose receipts are all dead: the sweep drops them, so
+    // the retained count is 0 and nothing warns.
+    const dead = Array.from({ length: 900 }, (_, i) => claimPair(i));
+    const silent = await read({
+      scanBus: () => scanOf([]),
+      readClaims: () => ({ source: 'available', claims: dead.map(p => p.claim) }),
+    });
+    expect(silent.items.filter(i => i.id === 'store-capacity:work-claims')).toHaveLength(0);
+
+    // An unreadable inbox scan leaves only the stored count — warn, never prove.
+    const unproven = await read({
+      scanBus: () => ({ source: 'unavailable', rows: [], skipped: 0, highWater: null }),
+      readClaims: () => ({ source: 'available', claims: dead.map(p => p.claim) }),
+    });
+    const item = unproven.items.find(i => i.id === 'store-capacity:work-claims');
+    expect(item).toMatchObject({ severity: 'warn' });
+    expect(item!.detail).toContain('unproven');
+    expect(unproven.sources['store-capacity']).toEqual({ state: 'degraded', pending: 1 });
+  });
+
+  it('warns on the context-reply spool record count', async () => {
+    const high = await read({ readContextReplies: () => spoolOk(SPOOL_MAX_RECORDS) });
+    expect(high.items.find(i => i.id === 'store-capacity:context-replies')).toMatchObject({ severity: 'high' });
+
+    const warn = await read({ readContextReplies: () => spoolOk(Math.floor(SPOOL_MAX_RECORDS * 0.8), 1) });
+    expect(warn.items.find(i => i.id === 'store-capacity:context-replies')).toMatchObject({ severity: 'warn' });
+
+    const unsafe = await read({ readContextReplies: () => ({ ...spoolOk(0), status: 'unsafe' as const }) });
+    expect(unsafe.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
+    expect(capacityItems(unsafe)).toHaveLength(0);
+  });
+
+  it('warns on the peer admission ledger live rows', async () => {
+    const warn = await read({ readPeerLedger: () => peerReport(Math.floor(1_024 * 0.8)) });
+    expect(warn.items.find(i => i.id === 'store-capacity:peer-ledger')).toMatchObject({ severity: 'warn' });
+
+    const high = await read({ readPeerLedger: () => peerReport(1_024) });
+    expect(high.items.find(i => i.id === 'store-capacity:peer-ledger')).toMatchObject({ severity: 'high' });
+
+    const down = await read({ readPeerLedger: () => peerReport(0, 'unavailable') });
+    expect(down.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
+  });
+
+  it('warns on channel dedupe receipts — they never prune', async () => {
+    const warn = await read({ readChannelReceipts: () => ({ status: 'ok', receipts: receiptEntries(Math.floor(CHANNEL_RECEIPT_LIMIT * 0.8)) }) });
+    expect(warn.items.find(i => i.id === 'store-capacity:channel-receipts')).toMatchObject({ severity: 'warn' });
+
+    const high = await read({ readChannelReceipts: () => ({ status: 'ok', receipts: receiptEntries(CHANNEL_RECEIPT_LIMIT) }) });
+    expect(high.items.find(i => i.id === 'store-capacity:channel-receipts')).toMatchObject({ severity: 'high' });
+  });
+
+  it('itemizes forum posts and threads independently — posts refuse everything, threads only new threads', async () => {
+    const both = await read({ readForumStore: () => forumInsp(FORUM_POST_MAX, FORUM_THREAD_MAX) });
+    const items = capacityItems(both);
+    expect(items.map(i => i.id).sort()).toEqual(['store-capacity:forum-posts', 'store-capacity:forum-threads']);
+    expect(items.find(i => i.id === 'store-capacity:forum-posts')).toMatchObject({ severity: 'high' });
+    expect(items.find(i => i.id === 'store-capacity:forum-threads')).toMatchObject({ severity: 'warn' });
+    expect(both.sources['store-capacity']).toEqual({ state: 'healthy', pending: 2 });
+
+    // Approaching bounds warn without proving a refusal.
+    const warn = await read({ readForumStore: () => forumInsp(Math.floor(FORUM_POST_MAX * 0.8), Math.floor(FORUM_THREAD_MAX * 0.8)) });
+    expect(capacityItems(warn).map(i => i.id).sort()).toEqual(['store-capacity:forum-posts', 'store-capacity:forum-threads']);
+    expect(capacityItems(warn).every(i => i.severity === 'warn')).toBe(true);
+  });
+
+  it('reports unavailable when every store read fails — never an empty capacity report', async () => {
+    const inbox = await read({
+      scanBus: () => ({ source: 'unavailable', rows: [], skipped: 0, highWater: null }),
+      readCoordination: () => ({ source: 'unavailable', claims: [], statuses: [] }),
+      readClaims: () => ({ source: 'unavailable', claims: [] }),
+      readContextReplies: () => ({ status: 'unavailable', scanned: null, pending: null, expired: null, corrupt: null, truncated: null, entries: [] }),
+      readPeerLedger: () => peerReport(0, 'unavailable'),
+      readChannelReceipts: () => ({ status: 'unavailable' }),
+      readForumStore: () => ({ source: 'unavailable', posts: null, threads: null, channels: null, wakes: null }),
+    });
+    expect(inbox.sources['store-capacity']).toEqual({ state: 'unavailable', pending: null });
+    expect(capacityItems(inbox)).toHaveLength(0);
+  });
+
+  it('narrows under --source and --kind like every other source', async () => {
+    capacitySnapshot(16, 62_000);
+    const bySource = await read({ filter: { source: 'store-capacity' } });
+    expect(capacityItems(bySource).map(i => i.id)).toEqual(['store-capacity:bus-inbox']);
+    expect(bySource.sources['store-capacity']).toEqual({ state: 'healthy', pending: 1 });
+    const byKind = await read({ filter: { kind: 'store-capacity' } });
+    expect(capacityItems(byKind).map(i => i.id)).toEqual(['store-capacity:bus-inbox']);
+    const otherKind = await read({ filter: { kind: 'work-claim-expired' } });
+    expect(capacityItems(otherKind)).toHaveLength(0);
   });
 });

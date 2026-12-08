@@ -84,6 +84,21 @@ export interface NodeRow {
    * against — an offline or never-joined computer has no open work to
    * report, not a verified zero. */
   openJobs: number | Unknown;
+  /** The fenced complement of `openJobs`: routable jobs inside the union of
+   * this computer's live sessions' owner scopes that every covering live
+   * session has at least one cap, auth or decline fence on — work waiting
+   * that this computer's sessions cannot claim, so `openJobs: 0` beside a
+   * nonzero count names a fenced queue while `openJobs: 0` with `jobs: 0`
+   * reads an empty one. `jobs` counts fenced jobs while `caps`/`auth`/
+   * `declined` count the fence kinds of each job's best-positioned covering
+   * session — the one with fewest blockers, ties by node id then session —
+   * and `capsNeeded` is the sorted union of required caps a `--caps`
+   * rejoin could advertise, version-report caps excluded: the same
+   * breakdown `phm node status`'s per-node `fenced` and an empty `pull`
+   * report, joined to the machine row. "unknown" under the same coverage
+   * rule `openJobs` follows: where the registry cannot see the machine's
+   * jobs or no live session exists to evaluate fences against. */
+  fencedJobs: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[] } | Unknown;
   freeSlots: number | Unknown;
   stateCode: NodeStateCode;
   /** The same state in plain words. */
@@ -357,23 +372,53 @@ function buildNodesView(
       }
       slots = Math.max(0, total + [...byHost.values()].reduce((sum, free) => sum + free, 0));
     }
-    // Open work this computer's live sessions could claim: routable jobs in
-    // the union of their owner scopes that at least one live record has no
-    // cap, auth or decline fence on — the same eligibility `phm node status`'s
-    // openJobs and an empty `pull` report, deduplicated across sessions so a
-    // job two live records could both take counts once. Unknown under the
-    // same coverage rule `jobs` applies, and when no live session exists to
-    // evaluate fences against: an offline or expired node has no open work
-    // to report, not a verified zero.
-    const openJobs = state === null || mirrorStale || !covered || live.length === 0 ? UNKNOWN : (() => {
-      const ids = new Set<string>();
+    // Open work this computer's live sessions could claim and its fenced
+    // complement, in one pass over the same eligibility `phm node status`'s
+    // openJobs and an empty `pull` report: a routable job inside the union of
+    // the live records' owner scopes is open when at least one covering
+    // record has no cap, auth or decline fence, and fenced when every
+    // covering record has at least one — deduplicated across sessions so a
+    // job two live records could both take counts once either way. Unknown
+    // under the same coverage rule `jobs` applies, and when no live session
+    // exists to evaluate fences against: an offline or expired node has no
+    // open work to report, not a verified zero.
+    const jobCounts = state === null || mirrorStale || !covered || live.length === 0 ? null : (() => {
+      let open = 0, fenced = 0;
+      const fencedBy = { caps: 0, auth: 0, declined: 0 };
+      const capsNeeded = new Set<string>();
       for (const job of state.jobs) {
         const owner = job.owner;
         if (owner === undefined || !routable(job, nowMs)) continue;
-        if (live.some(record => record.owners?.includes(owner) === true && jobBlockers(record, job).length === 0)) ids.add(job.id);
+        const covering = live.filter(record => record.owners?.includes(owner) === true);
+        if (covering.length === 0) continue;
+        if (covering.some(record => jobBlockers(record, job).length === 0)) { open++; continue; }
+        fenced++;
+        // The fence kinds and needed caps come from the covering session
+        // closest to taking the job — fewest blockers, ties by node id then
+        // session — so the row names one coherent fix (that session's
+        // --caps rejoin) rather than mixing blockers across sessions whose
+        // fences could never combine into a single claim.
+        const best = covering
+          .map(record => ({ record, blockers: jobBlockers(record, job) }))
+          .sort((a, b) => a.blockers.length - b.blockers.length
+            || (a.record.nodeId < b.record.nodeId ? -1 : a.record.nodeId > b.record.nodeId ? 1 : 0)
+            || a.record.session - b.record.session)[0]!;
+        for (const b of best.blockers) {
+          const kind = b.split(':')[0];
+          if (kind === 'caps') {
+            fencedBy.caps++;
+            if (b.startsWith('caps:')) {
+              for (const cap of b.slice(5).split(',')) if (!isVersionCap(cap)) capsNeeded.add(cap);
+            }
+          } else if (kind === 'auth') fencedBy.auth++;
+          else if (kind === 'declined') fencedBy.declined++;
+        }
       }
-      return ids.size;
+      return { open, fenced: { jobs: fenced, caps: fencedBy.caps, auth: fencedBy.auth,
+        declined: fencedBy.declined, capsNeeded: [...capsNeeded].sort() } };
     })();
+    const openJobs = jobCounts === null ? UNKNOWN : jobCounts.open;
+    const fencedJobs = jobCounts === null ? UNKNOWN : jobCounts.fenced;
     const held = live.map(record => record.capacity?.held).find(Boolean);
     const newest = [...live].sort((a, b) => b.heartbeatAt - a.heartbeatAt)[0];
     const joined = machine.isSelf || machine.records.length > 0;
@@ -423,7 +468,7 @@ function buildNodesView(
       // refused but none passed, and 'unknown' when nothing live reported.
       auth: live.some(record => record.auth === 'ok') ? 'ok'
         : live.some(record => record.auth === 'missing') ? 'missing' : 'unknown',
-      jobsRunning: jobs, openJobs, freeSlots: slots, stateCode, state: words,
+      jobsRunning: jobs, openJobs, fencedJobs, freeSlots: slots, stateCode, state: words,
       joined, joinCommand: joined ? null : enroll,
       ...(phmVersion === null ? {} : { phmVersion }),
       ...(drift === undefined ? {} : { drift }),

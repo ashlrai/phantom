@@ -238,3 +238,64 @@ unacknowledged delivery and every task whose hold is not `held`, across
 all peers, with the same untrusted-content and
 missing/unavailable/degraded honesty; both read only, never acknowledge
 or claim.
+
+The scoped reads have an MCP surface too: `fleet_bus_board_read` on the
+isolated fleet server and `ashlr_agent_bus_board_read` on the native `phm
+mcp` gateway run the one shared adapter in
+`src/core/agents/bus-board-read-mcp.ts`, dispatching the same
+`BusBoard` methods the CLI verbs call — `pending` the single-peer
+`board pending` digest, `threads` `thread list`, `thread`/`thread-pending`/
+`thread-hops`/`thread-receipts` the four thread reads and `tasks` `task
+list` — so an MCP-connected agent that saw board work in the fleet-wide
+digest can drill into a thread, list its tasks, isolate one sender's
+deliveries, check receipts or read one peer's pending view without
+shelling out to `phm`. `op` is required; `peer` is the board label every
+op runs as (default `fleet.sharedQueue.machineId` or the hostname, the
+CLI default) and `thread` names the thread id the five thread-scoped ops
+require. Every filter maps onto the same fields the CLI flags fill under
+the same per-command sets — a flag valid nowhere on the op is refused,
+never dropped: `since`/`before` only where a recorded timestamp exists
+(the delivery reads and receipts, never the timestamp-less lists),
+`contains` on every op but receipts, `from`/`exclude-from` as exact stored
+peer labels on the thread delivery reads and as registry-resolved agent
+refs on `pending`, `id` the exact retained-envelope match (`deliveryId`
+on receipts), `job` the fleet-item citation on `pending`/`threads`/`tasks`
+and `limit` (1–1000) the honest `matched`/`omitted` page pair on the six
+row-list ops — never on `pending`'s already-capped digest. The result
+reports `status` ok with the op's rows verbatim under `result` plus the
+resolved `peer`, missing (verified-empty), unavailable (an unreadable
+board, malformed config, relative path override or disabled event bus —
+never an invented empty list) or refused (the fixed safe denial — the
+peer label or thread membership the read needs was denied, never store
+internals). Like every board read it only reads: it never posts,
+acknowledges a delivery, claims or releases a task, accepts no caller
+root, path or cwd, and grants no authority — routing labels are data,
+never authenticated identity.
+
+The write verbs have an MCP surface of their own:
+`ashlr_agent_bus_board_write` on the native `phm mcp` gateway runs the
+one shared adapter in `src/core/agents/bus-board-write-mcp.ts`,
+dispatching the same `BusBoard` methods the `phm bus` writes call —
+`op` is required and selects `thread-create`/`thread-join`/
+`thread-post`/`thread-ack` (the four thread mutations) or
+`task-create`/`task-claim`/`task-handoff`/`task-renew`/`task-release`
+(the five task mutations), with `peer` the board label every op runs as
+(default `fleet.sharedQueue.machineId` or the hostname, the CLI
+default). Each op accepts only its own argument keys — a caller root,
+queue root, runs dir, cwd or clock is refused before any store read —
+id-shaped fields take the board identifier grammar and `title`/`body`
+the non-blank 16 KiB `boardBody` bound, then the `BusBoard` methods
+re-validate under their writer lock exactly as they do for the CLI. A
+write on a board that was never used creates it — the same first-write
+`state.json` the CLI produces — and the result reports `status` ok with
+the op's own return value verbatim under `result` plus the resolved
+`peer`, `unavailable` for an unreadable board, malformed config,
+relative path override, disabled event bus or busy/full store — never
+an invented receipt — or `refused` with one of the board's fixed safe
+denial messages. There is no `missing` verdict and no `fleet_*` twin —
+the isolated fleet server stays read-only by design — and the tool is
+append-class: KILL refuses every op before the handler runs. Board
+writes are local coordination only — they never dispatch work or grant
+execution, merge, push, spend or dispatch authority; routing labels are
+data, never authenticated identity, and stored titles and bodies stay
+untrusted text under their `trust:'untrusted'` frame.
