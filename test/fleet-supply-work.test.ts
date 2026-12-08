@@ -1834,6 +1834,34 @@ describe('fleet supply work', () => {
     for (const call of err.mock.calls) expect(call[0]).toContain('phm fleet supply --lane <lane>');
   });
 
+  it('prints the work usage and exits 0 for --help/-h beside the work flags', async () => {
+    // `phm fleet supply --contributor` is the work-discovery command the
+    // contributor plan and report footer point an outside contributor's
+    // agent at; `--help` is how that agent asks what the flags mean. Every
+    // other verb answers --help wherever it appears — only this parser gated
+    // it to the sole argument, so `--contributor --help` read as a usage
+    // error (exit 2) instead of help. --help/-h can never be a legitimate
+    // value (lane ids and --n spellings reject them), so the flag wins in
+    // any position, before or after the mode flags.
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      for (const args of [
+        ['--contributor', '--help'],
+        ['--contributor', '-h'],
+        ['--contributor', '--n', '5', '--help'],
+        ['--lane', 'build', '--help'],
+        ['--lane', 'build', '-h'],
+        ['--json', '--contributor', '--help'],
+        ['--help', '--contributor'],
+        ['--lane', '--help'],
+      ]) {
+        log.mockClear();
+        expect(await cmdFleetSupplyWork(args)).toBe(0);
+        expect(log.mock.calls.flat().join('\n')).toContain('phm fleet supply --lane <lane>');
+      }
+    } finally { log.mockRestore(); }
+  });
+
   describe('contributor mode', () => {
     // The fixture guidance matches readIssues' real template so the emitted
     // item carries exactly what production attaches.
