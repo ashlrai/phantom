@@ -4288,6 +4288,152 @@ export function foldMergeEventsCiFirstPass(
 }
 
 /**
+ * The merge-event types that can move a PR's standing queue-blocker stage —
+ * the types mergeQueueStatus (src/core/fleet/merge-queue-status.ts) replays:
+ * queue admission, eligibility, recorded blocks, conflicts, the
+ * all-required-green boundary and check observations (only a required
+ * non-success one moves the stage). Every one of them requires a parseable
+ * `at` under the ledger contract, so a stage row is always dated.
+ */
+const MERGE_STAGE_TYPES: ReadonlySet<string> = new Set([
+  'queued', 'eligible', 'blocked', 'conflict', 'checks_passed', 'check_observed',
+]);
+
+/**
+ * One PR's standing merge-queue blocker stage — the stage in effect after
+ * the ledger's newest stage-setting observation, in the queue's own blocker
+ * vocabulary (`queue`/`required_checks`/`conflict`/`review`/`other`). `at`
+ * is the canonical ISO stamp of the instant that stage began — the same
+ * `since` mergeQueueStatus reports — and is the staleness signal a consumer
+ * orders against a job's terminal stamp: stage evidence that began after
+ * the close cannot have caused it.
+ */
+export interface MergeQueueStageEvidence {
+  stage: string;
+  at: string;
+}
+
+/**
+ * One stage-candidate merge-event row after ledger validation — the fields
+ * mergeQueueStatus's replay reads, with `atMs` the parsed instant rows
+ * group under.
+ */
+interface MergeStageRow {
+  atMs: number;
+  type: string;
+  reason: string | null;
+  required: boolean;
+  conclusion: string | null;
+}
+
+/**
+ * Folds merge-events.jsonl text into each PR's standing queue-blocker stage,
+ * keyed `owner/repo#n` (lowercase repo — the same prKey shape
+ * pullRequestKey and foldMergeEvents produce). The fold replays the PR's
+ * stage-relevant rows exactly as mergeQueueStatus
+ * (src/core/fleet/merge-queue-status.ts) does: rows group by parsed `at`
+ * millisecond, groups replay oldest-first, `queued` admits only from no
+ * recorded stage and never clears a blocker, `blocked` asserts its recorded
+ * in-vocabulary `reason`, `conflict` asserts `conflict`, `eligible` and a
+ * `required_checks`-stage `checks_passed` assert `queue`, and a required
+ * non-success `check_observed` asserts `required_checks` (or re-asserts a
+ * standing `conflict`). A group whose rows assert more than one distinct
+ * stage withholds the PR's evidence entirely — contradictory same-instant
+ * observations are never ordered by guess. Only rows passing the same
+ * validation parseMergeEvents applies count — `blocked` needs a recorded
+ * in-vocabulary `reason`, `check_observed` a recorded `conclusion`
+ * (`success`/`failure`/`pending`) and a boolean-or-absent `required`, and
+ * every stage type a parseable `at`; anything else is skipped, never
+ * guessed. `at` on the evidence is the canonical ISO stamp of the instant
+ * the standing stage began — the same `since` mergeQueueStatus reports —
+ * so a consumer can order stage evidence against a job's terminal stamp:
+ * a stage that began after the close cannot have caused it. Rows for PRs
+ * no jobs outcome claims unambiguously join nothing — the map itself
+ * never creates outcomes.
+ */
+export function foldMergeQueueStages(text: string): Map<string, MergeQueueStageEvidence> {
+  const rowsByPr = new Map<string, MergeStageRow[]>();
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    const row = parseJsonObjectLine(line);
+    if (row === null) continue;
+    const repo = row['repo'];
+    const pr = row['pr'];
+    const type = row['type'];
+    if (typeof type !== 'string' || !MERGE_STAGE_TYPES.has(type)) continue;
+    if (typeof repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo) ||
+        typeof pr !== 'number' || !Number.isSafeInteger(pr) || pr < 1) continue;
+    const at = row['at'];
+    if (typeof at !== 'string') continue;
+    const atMs = Date.parse(at);
+    if (!Number.isFinite(atMs)) continue;
+    let reason: string | null = null;
+    if (type === 'blocked') {
+      const r = row['reason'];
+      if (typeof r !== 'string' || !MERGE_BLOCKER_REASONS.has(r)) continue;
+      reason = r;
+    }
+    let conclusion: string | null = null;
+    let required = false;
+    if (type === 'check_observed') {
+      const c = row['conclusion'];
+      const req = row['required'];
+      if ((c !== 'success' && c !== 'failure' && c !== 'pending') ||
+          (req !== undefined && typeof req !== 'boolean')) continue;
+      conclusion = c;
+      required = req === true;
+    }
+    const key = `${repo.toLowerCase()}#${pr}`;
+    const list = rowsByPr.get(key);
+    const stageRow: MergeStageRow = { atMs, type, reason, required, conclusion };
+    if (list === undefined) rowsByPr.set(key, [stageRow]);
+    else list.push(stageRow);
+  }
+  const evidence = new Map<string, MergeQueueStageEvidence>();
+  for (const [key, rows] of rowsByPr) {
+    const groups = new Map<number, MergeStageRow[]>();
+    for (const r of rows) {
+      const g = groups.get(r.atMs);
+      if (g === undefined) groups.set(r.atMs, [r]);
+      else g.push(r);
+    }
+    // mergeQueueStatus's stage domain: null stands for 'unknown' — no
+    // stage-setting row has been seen yet.
+    let stage: string | null = null;
+    let stageAtMs: number | null = null;
+    let withheld = false;
+    for (const atMs of [...groups.keys()].sort((a, b) => a - b)) {
+      const group = groups.get(atMs)!;
+      const explicit: string[] = [];
+      let queued = false;
+      for (const e of group) {
+        if (e.type === 'queued') { queued = true; continue; }
+        if (e.type === 'checks_passed') {
+          if (stage === 'required_checks') explicit.push('queue');
+          continue;
+        }
+        if (e.type === 'blocked') explicit.push(e.reason!);
+        else if (e.type === 'conflict') explicit.push('conflict');
+        else if (e.type === 'eligible') explicit.push('queue');
+        else if (e.required && e.conclusion !== 'success') {
+          explicit.push(stage === 'conflict' ? 'conflict' : 'required_checks');
+        }
+      }
+      const verdicts = [...new Set(explicit)];
+      if (verdicts.length > 1) { withheld = true; break; }
+      const next: string | null = verdicts[0] ?? (stage === null && queued ? 'queue' : stage);
+      if (next === stage) continue;
+      stage = next;
+      stageAtMs = atMs;
+    }
+    if (!withheld && stage !== null && stageAtMs !== null) {
+      evidence.set(key, { stage, at: new Date(stageAtMs).toISOString() });
+    }
+  }
+  return evidence;
+}
+
+/**
  * The red-master incident journal's row contract — metrics/red-master.jsonl,
  * the ops-side merge pipeline's red-default-branch incident log appended by
  * redMasterRow (src/core/fleet/merge-bisect.ts, the RQ-MERGE-THROUGHPUT-2
