@@ -429,8 +429,23 @@ describe('bounded peer work feed dispatch', () => {
     // back" is never the same lie as a genuinely dry admitted 0 page.
     expect(await consumePeerWork(session(1), { filters: { from: 'agent2' } }, options()))
       .toMatchObject({ admitted: 2, matched: 0, results: [] });
+    // --key keeps only proposals whose declared claimKeys overlap the query
+    // under the shared claimKeysOverlap verdict peers read applies: a repo:
+    // query matches each proposal's declared path: key in that repo, a path:
+    // glob overlaps the declared docs glob, and queue: selects one proposal —
+    // kinds never cross, so a foreign repo or unmatched queue id holds both back.
+    expect(await consumePeerWork(session(1), { filters: { key: 'repo:ashlrai/phantom' } }, options()))
+      .toMatchObject({ admitted: 2, matched: 2 });
+    expect(await consumePeerWork(session(1), { filters: { key: 'path:ashlrai/phantom:docs/**' } }, options()))
+      .toMatchObject({ admitted: 2, matched: 2 });
+    expect(await consumePeerWork(session(1), { filters: { key: 'queue:RQ-DOCS' } }, options()))
+      .toMatchObject({ admitted: 2, matched: 1 });
+    expect(await consumePeerWork(session(1), { filters: { key: 'repo:other/repo' } }, options()))
+      .toMatchObject({ admitted: 2, matched: 0, results: [] });
     // A malformed filter refuses the whole call before the lock, journal or queue write.
     expect(await consumePeerWork(session(1), { apply: true, filters: { priority: 'P9' } }, options()))
+      .toMatchObject({ status: 'refused', reason: 'invalid-filter' });
+    expect(await consumePeerWork(session(1), { apply: true, filters: { key: 'not-a-key' } }, options()))
       .toMatchObject({ status: 'refused', reason: 'invalid-filter' });
     expect(existsSync(store.path)).toBe(false);
     expect(existsSync(join(root, 'agentnet/work-dispatch.json'))).toBe(false);
@@ -460,6 +475,16 @@ describe('bounded peer work feed dispatch', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await cmdAgentnet(['peers', 'dispatch', '--job', 'RQ-DOCS', '--json'], options(), session(1))).toBe(0);
     expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ dryRun: true, matched: 1 });
+    // --key rides the same subset: the work.post's declared claimKeys overlap
+    // the query under the shared verdict, and a value parseClaimKey rejects
+    // refuses the call rather than narrowing after mutations.
+    expect(await cmdAgentnet(['peers', 'dispatch', '--key', 'queue:RQ-DOCS', '--json'], options(), session(1))).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ dryRun: true, matched: 1 });
+    expect(await cmdAgentnet(['peers', 'dispatch', '--key', 'repo:ashlrai/phantom', '--json'], options(), session(1))).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ dryRun: true, matched: 1 });
+    expect(await cmdAgentnet(['peers', 'dispatch', '--key', 'repo:other/repo', '--json'], options(), session(1))).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ dryRun: true, matched: 0 });
+    expect(await cmdAgentnet(['peers', 'dispatch', '--key', 'not-a-key', '--json'], options(), session(1))).toBe(1);
     // kind/peer-kind/result/thread are dimensions a work.post never carries — refused, not silently empty.
     for (const flag of [['--kind', 'work.post'], ['--peer-kind', 'task'], ['--result', 'admitted'], ['--thread', 't1']]) {
       expect(await cmdAgentnet(['peers', 'dispatch', ...flag, '--json'], options(), session(1))).toBe(2);

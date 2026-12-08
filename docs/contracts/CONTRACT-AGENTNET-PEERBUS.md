@@ -67,10 +67,10 @@ accepts the optional filters `--from`, `--exclude-from`, `--to`, `--with`,
 `--before`, `--contains`, `--id`, `--kind`, `--body-kind`, `--priority`,
 `--peer-kind`, `--thread` (the
 same flag `send` uses to stamp a thread), `--reply-to` (the same flag `send`
-uses to stamp the parent citation), `--job` and `--result`; they parse
+uses to stamp the parent citation), `--job`, `--result` and `--key`; they parse
 through `parsePeerInboxFilters` — the same printable-label bound, `parseSince`
-time grammar, `busReadContains` needle, `BUS_PRIORITIES` band and
-`WORK_RESULT_OUTCOMES` enum every
+time grammar, `busReadContains` needle, `BUS_PRIORITIES` band,
+`WORK_RESULT_OUTCOMES` enum and `parseClaimKey` claim-key grammar every
 other bus read applies — and narrow only the admitted page
 `peerInboxMessageMatches` returns. `from`/`excludeFrom`/`to`/`with` compare the
 envelope's own callsign/topic labels verbatim and never resolve through the
@@ -87,7 +87,12 @@ the inner kind of a `peer.message` body only, `thread` the `peer.message`
 payload's `threadId` or a note/context body's `thread`, `replyTo` the
 `peer.message` payload's own `replyTo` parent citation — the exact
 own-field match that answers "who replied to envelope X" — `job` the shared
-`busBodyJobMatch` citation and `result` the `work.result` outcome. Filters are
+`busBodyJobMatch` citation, `result` the `work.result` outcome and `key` the
+shared `busBodyClaimKeyMatch`/`claimKeysOverlap` overlap: a `work.post` body's
+`claimKeys` entry or a `work.result`/`work.claim`/`work.release` body's own
+`claimKey`, where a `repo:` query also matches declared `path:` keys in that
+repo, other kinds never cross, a body declaring no key never matches and a
+value `parseClaimKey` rejects is a usage error. Filters are
 a read convenience applied after admission: they never admit an envelope the
 ledger or journal refused, and `nextCursor` still advances over every scanned
 row, so a filtered read is a view of the page, not a subscription. An ok page
@@ -118,7 +123,8 @@ labels, a non-ok page carries no frame, and `--frame` outside the bus CLI
 vocabulary is a usage error. `peers dispatch` accepts the subset of those
 read-only flags that can match a `work.post` proposal — `--from`,
 `--exclude-from`, `--to`, `--since`, `--before`, `--contains`, `--id`,
-`--priority` and `--job` — and applies them through the same
+`--priority`, `--job` and `--key` (a `work.post` body declares `claimKeys`,
+so the claim-key overlap can match it) — and applies them through the same
 `parsePeerInboxFilters`/`peerInboxMessageMatches` pair to narrow which admitted
 proposals `consumePeerWork` consumes; the kind/peer-kind/thread/reply-to/result
 dimensions a `work.post` never carries and `--frame`

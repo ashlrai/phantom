@@ -168,6 +168,7 @@ describe('ashlr_agent_bus_peer_inbox registration', () => {
         peerKind: { enum: ['task', 'review', 'handoff', 'query', 'social'] },
         thread: { type: 'string' }, replyTo: { type: 'string' }, job: { type: 'string' },
         result: { enum: ['reserved', 'admitted', 'complete', 'failed'] },
+        key: { type: 'string' },
       },
     });
   });
@@ -204,6 +205,7 @@ describe('ashlr_agent_bus_peer_inbox argument gates', () => {
       { result: 'bogus' }, { result: 'released' }, { result: '' }, { result: 5 },
       { thread: 'has space' }, { thread: '' }, { replyTo: 'has space' }, { replyTo: 5 },
       { job: 'has space' }, { job: '' }, { id: 'has space' }, { id: '' },
+      { key: 'not-a-key' }, { key: 'repo:' }, { key: 'queue:' }, { key: '' }, { key: 5 }, { key: null },
       { since: 'not-a-time' }, { since: 5 }, { before: 'not-a-time' }, { before: 5 },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 42 },
     ]) {
@@ -292,7 +294,7 @@ describe('ashlr_agent_bus_peer_inbox read', () => {
       body: { kind: 'note', thread: 'conv-alpha', text: 'note on alpha' } });
     postPeerMail({ id: peerId(13), at: PEER_AT - 300,
       body: { kind: 'work.post', jobId: 'RQ-PEER-9', title: 'Peer job', repo: 'a/b',
-        claimKeys: [], provider: 'codex-cmp' } });
+        claimKeys: ['repo:a/b', 'path:a/b:src/**'], provider: 'codex-cmp' } });
     postPeerMail({ id: peerId(14), at: PEER_AT - 400, priority: 'P0', text: 'urgent note' });
     // Admitted-looking mail with no proof never lists under any filter.
     postPeerMail({ id: peerId(15), text: 'unproven', admit: false });
@@ -324,6 +326,18 @@ describe('ashlr_agent_bus_peer_inbox read', () => {
     // "Who answered envelope X" — the payload's own replyTo citation.
     expect(await ids({ replyTo: peerId(10) })).toEqual([peerId(11)]);
     expect(await ids({ job: 'RQ-PEER-9' })).toEqual([peerId(13)]);
+    // --key keeps bodies whose declared claim keys overlap the query under
+    // the shared claimKeysOverlap verdict: the work.post's repo:/path:
+    // claimKeys answer repo:/path: queries in a/b, while queue: and foreign
+    // repos match nothing and every peer.message body declares no key.
+    expect(await ids({ key: 'repo:a/b' })).toEqual([peerId(13)]);
+    expect(await ids({ key: 'repo:A/B' })).toEqual([peerId(13)]);
+    expect(await ids({ key: 'path:a/b:src/x.ts' })).toEqual([peerId(13)]);
+    expect(await ids({ key: 'path:a/b:docs/**' })).toEqual([peerId(13)]);
+    expect(await ids({ key: 'queue:RQ-PEER-9' })).toEqual([]);
+    expect(await ids({ key: 'repo:c/d' })).toEqual([]);
+    expect(await ids({ key: 'repo:a/b', kind: 'work.post' })).toEqual([peerId(13)]);
+    expect(await ids({ key: 'repo:a/b', kind: 'peer.message' })).toEqual([]);
     // A filter nothing carries is an honest empty page, never an error.
     expect(await ids({ thread: 'conv-none' })).toEqual([]);
     expect(await ids({ result: 'failed' })).toEqual([]);
@@ -351,6 +365,18 @@ describe('ashlr_agent_bus_peer_inbox read', () => {
     expect(result.envelope.body).toMatchObject({ kind: 'work.result', outcome: 'complete' });
     expect(page.matched).toBe(2);
     expect(page.omitted).toBe(0);
+
+    // --key reads the work.result body's own claimKey the same way — the
+    // journal-admitted row matches its queue: key while the peer.message
+    // mail beside it declares none and drops out.
+    const keyed = await read(args({ filters: { key: `queue:${queueId('a')}` } }));
+    expect(keyed.status).toBe('ok');
+    if (keyed.status !== 'ok') throw new Error('unreachable');
+    expect(keyed.messages.map(row => row.envelope.id)).toEqual([resultId]);
+    const unkeyed = await read(args({ filters: { key: 'repo:a/b' } }));
+    expect(unkeyed.status).toBe('ok');
+    if (unkeyed.status !== 'ok') throw new Error('unreachable');
+    expect(unkeyed.messages).toEqual([]);
 
     // An unreadable journal proves only the work.result half: the
     // ledger-admitted page still serves, coverage names the gap and the
