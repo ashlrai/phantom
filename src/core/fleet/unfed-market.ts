@@ -1113,6 +1113,16 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
     }
   }
   if (unavailable !== null) reasons.push(unavailable);
+  // dispatchd's claude-recovery drop runs before ACTIVE_LAUNCHES and every
+  // later candidate gate: a ready row that is a recovery parent superseded
+  // by its -CR1 child, or a -CR1 child whose recovery already finished, is
+  // dead supply on every lane — ahead of the active-attempt, retired,
+  // duplicate-request and RESULT/lease verdicts dispatchd checks after it.
+  // Like the dead-supply verdicts it keeps genuine market rejections beside
+  // it and supersedes deferred_after_selection.
+  if (row.deadCode === 'recovery_superseded' || row.deadCode === 'recovery_done') {
+    return reasons.length ? [...reasons, row.deadCode] : [row.deadCode];
+  }
   // dispatchd's ACTIVE_LAUNCHES gate runs per ready row before the market
   // chooses: a row whose job still has an unfinished launch or
   // launch_dedupe-claim receipt defers as active-attempt on every lane —

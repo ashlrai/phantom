@@ -160,8 +160,9 @@ evidence and when the job has no live verdict; a live verdict makes
 `deferred_after_selection`, so the row never counts as feedable or
 launchable; absent keeps the gate unmodelled.
 `deadJobs` optionally carries dispatchd's pre-market dead-supply drop
-codes (`readReadyDeadJobs`, keyed by job id to `retired`, `result_pr`,
-`result_empty` or `batch_leased`) onto each row's `deadCode` field —
+codes (`readReadyDeadJobs`, keyed by job id to `recovery_superseded`,
+`recovery_done`, `retired`, `result_pr`, `result_empty` or
+`batch_leased`) onto each row's `deadCode` field —
 null both when the caller supplied no evidence and when the dispatcher
 has no recorded drop for the job; a live code makes `derivedRowCodes`
 emit it on every lane view instead of `deferred_after_selection`,
@@ -185,7 +186,10 @@ row's `activeAttempt` field — null both when the caller supplied no
 evidence and when the job has no live attempt; a live membership makes
 `derivedRowCodes` emit `active_attempt` on every lane view instead of
 `deferred_after_selection`, ahead of the dead-supply, empty-gate,
-pacing and worktree verdicts dispatchd's pre-market check precedes, so
+pacing and worktree verdicts dispatchd's pre-market check precedes —
+except the `recovery_superseded`/`recovery_done` dead codes, which
+dispatchd's claude-recovery drop evaluates before ACTIVE_LAUNCHES and
+which therefore keep their own earlier precedence — so
 the row never counts as feedable or launchable; absent keeps the gate
 unmodelled.
 `duplicateRequests` optionally carries dispatchd's duplicate-request
@@ -219,16 +223,22 @@ dispatchd's fail-open identity. Its `io` seams (`isDirectory`,
 `readPrompt`, `statFile`, `readTail`, `gitBase`) keep the whole read
 hermetic. `readReadyDeadJobs(root, ready, routerQueue, runEntries,
 options?)` (`src/core/fleet/ready-dead.ts`) computes the dead-supply
-drops dispatchd applies before the market sees a row — `retired` from
+drops dispatchd applies before the market sees a row — `recovery_superseded`
+for a job that owns a `queue/claude-recoveries.json` entry (superseded by
+its `-CR1` child) and `recovery_done` for a `-CR1` child whose recovery
+already finished, both from the same recoveries file dispatchd builds
+`recovery_children`/`j in recoveries` from; `retired` from
 queue/RETIRED plus `- RETIRED` router-queue.md lines, `result_pr` from a
 publish receipt whose last RESULT line starts `RESULT PR`,
 `result_empty` from a `RESULT EMPTY` receipt on an `RQ-DRAIN-<repo>-<pr>-
 <sha>` job, and `batch_leased` from a `queue/run/<job>.batched` lease —
 in dispatchd's first-match order, reading only runs-root files so it
-evaluates on any host; a missing input degrades only its own leg, but a
-null router-queue returns an empty map because dispatchd's retired()
-fails closed for the whole tick. It returns `undefined` without ready
-text, and its `io.readText` seam keeps the read hermetic.
+evaluates on any host; a missing input degrades only its own leg. The
+claude-recovery drop precedes retired()'s fail-close, so a null
+router-queue returns the recovery verdicts alone rather than an empty
+map, while every later leg still fails closed for the whole tick. It
+returns `undefined` without ready text, and its `io.readText` seam keeps
+the read hermetic.
 `readReadyWorktrees(root, ready, routerQueue, options?)`
 (`src/core/fleet/ready-worktree.ts`) computes the finished-worktree
 deferral dispatchd applies after market selection — a job whose
