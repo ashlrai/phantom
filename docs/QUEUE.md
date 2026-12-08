@@ -2352,28 +2352,42 @@ still records on the timeline. An item with merged references may already
 be partly or fully on master, so it ranks behind verified-clean supply,
 text mode prints a `merged PR #N … references this issue` line under it,
 and the contributor verifies the acceptance criteria before starting; a
-PR closed unmerged or still open never counts, because `merged_at` is what
-separates landed work from a reference that delivered nothing.
+still-open PR never counts as landed work, because `merged_at` is what
+separates landed work from a reference that delivered nothing. The same
+walk's closed-unmerged half is reported separately as `unmergedRefs`: a
+pull request that referenced the issue, closed, and never merged is a
+completed attempt that did not land through it — for a still-open issue
+the work either arrived another way or the approach was rejected, so the
+item names the PRs, text mode prints an `unmerged PR #N … referenced this
+issue but closed without merging` line, and the contributor checks master
+and the closed PR before assuming untouched supply. Unlike `mergedRefs`
+it never demotes — nothing landed through that PR, so the item keeps its
+tier and the mark stays check-first evidence.
 `sources.timelines` reports that per-issue read — `ok` with the number of
 issue timelines read, `unknown` when none could be read, in which case
-`mergedRefs` stays empty rather than guessing nothing merged; a partial
-read reports the real count. `mergedRefs` names every checked candidate
-found with merged references — including issues the page bound kept off
-the list, so the demotion's evidence stays inspectable — and
-`mergedRefsUnknown` names the checked issues whose timeline check did not
-complete — the read failed, or the walk hit its page bound with later
-pages unread: for those, the absence of a `mergedRefs` entry is an unrun
-check, not a verified-clean one, and text mode prints a
-`merged-refs unknown` caveat under each listed item affected plus a
-footer notice counting every unchecked candidate. A walk that found
-references inside the bound before truncating still marks, but its
-`mergedRefs` entry carries `truncated: true` — the found set is a lower
-bound on what referenced the issue, never the whole set — and text mode
-prints the mark as partial. The same evidence also rides each emitted
-item in `--json` — `inFlightPrs` (with `claimActivity`) for an open-PR
-claim, `landedRefs` for merged references and `mergedRefsUnknown` when
-the issue's timeline check did not complete — so a consumer need not
-join the report arrays by parsing each item's `ref`; the arrays still
+`mergedRefs` and `unmergedRefs` stay empty rather than guessing no
+references; a partial read reports the real count. `mergedRefs` names
+every checked candidate found with merged references — including issues
+the page bound kept off the list, so the demotion's evidence stays
+inspectable — and `mergedRefsUnknown` names the checked issues whose
+timeline check did not complete — the read failed, or the walk hit its
+page bound with later pages unread: for those, the absence of a
+`mergedRefs` entry is an unrun check, not a verified-clean one, and text
+mode prints a `merged-refs unknown` caveat under each listed item
+affected plus a footer notice counting every unchecked candidate. A walk
+that found references inside the bound before truncating still marks,
+but its `mergedRefs` entry carries `truncated: true` — the found set is a
+lower bound on what referenced the issue, never the whole set — and text
+mode prints the mark as partial. `unmergedRefs` names every checked
+candidate found with closed-unmerged references in the same `{issue, prs}`
+shape — `truncated: true` under the same page-bound rule — covering issues
+the page bound kept off the list too, so the attempt evidence stays
+inspectable. The same evidence also rides each emitted item in `--json` —
+`inFlightPrs` (with `claimActivity`) for an open-PR
+claim, `landedRefs` for merged references, `unmergedRefs` for
+closed-unmerged references and `mergedRefsUnknown` when the issue's
+timeline check did not complete — so a consumer need not join the report
+arrays by parsing each item's `ref`; the arrays still
 cover every checked candidate, including issues the page bound kept off
 the list. Each `sources` entry that reports `unknown` also
 carries `fix`, naming what would let that scan read — the GitHub scans
@@ -2396,8 +2410,8 @@ two GitHub search scans (`issues`, `prs`) pass through the tracker's own
 backend could not cover the matching set — while `timelines` reads the
 core API per issue and carries `partial` for a different reason: when
 some of those per-issue reads did not complete (the read failed, or the
-walk hit its page bound), the `mergedRefs`/`landedRefs` marks derived
-from it are a lower bound on the references that exist —
+walk hit its page bound), the `mergedRefs`/`landedRefs`/`unmergedRefs`
+marks derived from it are a lower bound on the references that exist —
 `mergedRefsUnknown` still names which issues had no complete check. The
 returned rows are real — the scan did read — but the matching set is
 larger than what came back, so the count and every item, mark or

@@ -176,11 +176,19 @@ hit its scan's page bound — is named under `mergedRefsUnknown` instead:
 for those, no mark means unverified, not clean, and a `mergedRefs` entry
 flagged `truncated` (printed `partial` in text mode) is a lower bound on
 the references found, not the whole set — check `master` yourself before
-starting. In `--json` each emitted issue item carries these vetting marks
+starting. An item a pull request referenced but that closed without
+merging is marked `unmergedRefs` and named in the report's `unmergedRefs`
+list: a completed attempt that landed nothing through that PR, so the
+work either arrived another way or the approach was rejected — check
+`master` and the closed PR before assuming untouched supply. Unlike
+`mergedRefs` it never reorders the list, since nothing landed through
+that PR. In `--json` each emitted issue item carries these vetting marks
 itself — `inFlightPrs` (with `claimActivity`) for an open-PR claim,
-`landedRefs` for merged references, `mergedRefsUnknown` when the
+`landedRefs` for merged references, `unmergedRefs` for closed-unmerged
+references, `mergedRefsUnknown` when the
 landed-work check did not complete — so a consumer need not join the
-report's `inFlight`, `mergedRefs` and `mergedRefsUnknown` arrays by
+report's `inFlight`, `mergedRefs`, `unmergedRefs` and
+`mergedRefsUnknown` arrays by
 parsing each item's `ref`; those arrays still cover every checked
 candidate, including issues the page bound kept off the list. A source
 that cannot be read reports `unknown` — never zero —
