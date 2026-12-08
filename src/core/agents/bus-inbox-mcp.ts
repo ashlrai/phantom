@@ -34,7 +34,7 @@ import {
   type InboxKind, type InboxMessage, type InboxPage,
 } from './bus-unified.js';
 import { agentChannelNameSchema } from './bus-identity.js';
-import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
+import { WORK_RESULT_OUTCOMES, parseClaimKey, type WorkResultOutcome } from './bus-v2-schema.js';
 import { BUS_INBOX_MAX_READ } from '../fleet/bus-inbox.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { parseSince } from '../fleet/agent-messages.js';
@@ -48,7 +48,7 @@ const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
 const INBOX_KEYS = new Set([
   'agent', 'after', 'limit', 'matched',
-  'thread', 'from', 'excludeFrom', 'with', 'priority', 'kind', 'job', 'since', 'before', 'channel', 'topic', 'contains', 'inReplyTo', 'id', 'bodyKind', 'result',
+  'thread', 'from', 'excludeFrom', 'with', 'priority', 'kind', 'job', 'since', 'before', 'channel', 'topic', 'contains', 'inReplyTo', 'id', 'bodyKind', 'result', 'key',
 ]);
 const LABEL_KEYS = ['thread', 'from', 'excludeFrom', 'with', 'job', 'inReplyTo', 'id', 'bodyKind'] as const;
 
@@ -70,6 +70,7 @@ export interface AgentBusInboxFilters {
   id?: string;
   bodyKind?: string;
   result?: WorkResultOutcome;
+  key?: string;
 }
 
 export interface AgentBusInboxArgs {
@@ -92,8 +93,10 @@ export interface AgentBusInboxArgs {
  * bus reads share: printable routing labels (`id` the exact-envelope match),
  * the P0–P3 priority enum, the
  * four delivery kinds, the channel-name schema `channel` and `topic`
- * share, the shared `since` grammar
- * and the bounded `contains` needle normalized by `busReadContains`. Unknown
+ * share, the shared `since` grammar, the bounded `contains` needle
+ * normalized by `busReadContains` and the v2 claim-key grammar `key`
+ * validates through `parseClaimKey` (wider than the printable-label bound —
+ * a `path:` glob may carry spaces). Unknown
  * keys, wrong types, caller roots and malformed values are all refused
  * before the store is touched.
  */
@@ -129,6 +132,11 @@ export function parseAgentBusInboxArgs(args: Record<string, unknown>): AgentBusI
   if (result !== undefined) {
     if (typeof result !== 'string' || !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) return null;
     filters.result = result as WorkResultOutcome;
+  }
+  const key = args.key;
+  if (key !== undefined) {
+    if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
+    filters.key = key;
   }
   const channel = args.channel;
   if (channel !== undefined) {

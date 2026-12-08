@@ -976,7 +976,7 @@ post, so inbox and thread reads never show it as mail.
 [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>]
 [--topic <topic>]
 [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>]
-[--result <reserved|admitted|complete|failed>]`
+[--result <reserved|admitted|complete|failed>] [--key <claimKey>]`
 returns one page of
 DMs, handoffs,
 posts in the agent's channels (minus its own and minus `group.presence`
@@ -1093,7 +1093,22 @@ own-field match, so every other body kind (a `work.release` body's own
 outcome never matches: "which of my pending result receipts failed" is
 one filtered read, the envelope-level audit trail the feed's per-job
 newest-result `--result` cannot show. It composes
-with every other inbox filter.
+with every other inbox filter. `--key` keeps only mail whose body
+declares a claim key overlapping the query — the same
+`busBodyClaimKeyMatch`/`claimKeysOverlap` verdict `comms bus read|watch
+--key`, `fleet job --bus --key`, `fleet_bus_inbox`'s `key` and `claim
+list --key` apply, read verbatim through `busBodyClaimKeys` (a
+`work.post` body's `claimKeys` list, a `work.result`/`work.claim`/
+`work.release` body's own `claimKey`; every other body kind declares
+none and never matches) — so "which of my pending mail touches this
+repo or path" and "which result receipts cite this claim scope" are
+each one filtered read on the addressed inbox, the mail-plane
+counterpart of the retained-page reads' `--key`; the value takes the
+v2 claim-key grammar `parseClaimKey` owns (wider than the
+printable-label bound — a `path:` glob may run to 256 chars and carry
+spaces), a malformed key is a usage error here and an `invalid` result
+inside the core read, and it counts in `matched` like every other
+filter.
 `--matched` additionally reports `matched`, the true pending total — every
 row the same filters accept across the whole retained store, the same count
 `work mine`'s inbox section reports — while `messages` still caps at
@@ -4836,7 +4851,8 @@ default 50) and `nextCursor` is the honest resume point, while
 `matched:true` also reports the true filtered total across the whole
 retained store with `omitted` the unshown tail. `thread`, `from`,
 `excludeFrom`, `with`, `priority`, `kind`, `job`, `since`, `before`,
-`channel`, `topic`, `contains`, `inReplyTo`, `id`, `bodyKind` and `result`
+`channel`, `topic`, `contains`, `inReplyTo`, `id`, `bodyKind`, `result`
+and `key`
 apply the same rules the `agents bus inbox` flags and `fleet_agent_inbox`
 share — `since` inclusive and `before` exclusive on `receivedAt`, one
 `[since, before)` window; `channel`/`topic` the room and exact

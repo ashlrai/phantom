@@ -12,7 +12,7 @@ import {
   type InboxPage, type UnifiedBusOptions,
 } from '../src/core/agents/bus-unified.js';
 import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
-import type { BusInboxReceipt } from '../src/core/fleet/bus-inbox.js';
+import { appendBusInbox, type BusInboxReceipt } from '../src/core/fleet/bus-inbox.js';
 import { runAgentsBusUnified } from '../src/cli/agents-bus-unified.js';
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
@@ -388,5 +388,34 @@ describe('agents bus follow CLI', () => {
     const lines = out.join('\n').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
     expect(lines.filter(record => record.type === 'message')).toHaveLength(0);
     expect(lines.at(-1)).toMatchObject({ type: 'checkpoint' });
+  });
+
+  it('applies --key claim-key overlap inside the watch', async () => {
+    const options = cliSetup();
+    register(options, 'atlas', 'nova');
+    const post = (id: string, body: unknown) =>
+      expect(appendBusInbox({ id, from: 'atlas', to: 'agent:nova', priority: 'P3', ttl: 10 ** 15, body },
+        { root: options.root! }).status).toBe('posted');
+    post('k-post', { kind: 'work.post', jobId: 'RQ-K-1', title: 't', repo: 'o/n', claimKeys: ['repo:o/n'] });
+    post('k-res', { kind: 'work.result', jobId: 'RQ-K-1', claimKey: 'repo:o/n', queueId: 'q', receiptId: 'r', outcome: 'complete' });
+    post('k-queue', { kind: 'work.post', jobId: 'RQ-K-2', title: 't', repo: 'o/n', claimKeys: ['queue:RQ-K-2'] });
+    post('k-note', { kind: 'note', text: 'plain' });
+    const watch = async (key: string) => {
+      const { code, out } = await cli(['follow', 'nova', '--json', '--duration-ms', '250', '--interval-ms', '100',
+        '--key', key, '--root', options.root!]);
+      expect(code).toBe(0);
+      return out.join('\n').trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
+        .filter((record: { type: string }) => record.type === 'message')
+        .map((record: { envelope: { id: string } }) => record.envelope.id).sort();
+    };
+    expect(await watch('repo:o/n')).toEqual(['k-post', 'k-res']);
+    expect(await watch('queue:RQ-K-2')).toEqual(['k-queue']);
+    expect(await watch('repo:other/repo')).toEqual([]);
+    // The key grammar is the shared v2 claim-key grammar; anything
+    // parseClaimKey rejects is a usage error before the watch runs.
+    for (const bad of ['bogus', 'repo:', 'has space']) {
+      expect((await cli(['follow', 'nova', '--json', '--duration-ms', '100', '--key', bad,
+        '--root', options.root!])).code).toBe(2);
+    }
   });
 });

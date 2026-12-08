@@ -854,6 +854,81 @@ describe('result-outcome-filtered reads', () => {
   });
 });
 
+describe('claim-key-filtered inbox reads', () => {
+  it('narrows inbox pages to mail whose body declares an overlapping claim key', async () => {
+    const options = setup();
+    register(options, 'atlas', 'nova');
+    createAgentChannel({ name: 'release', createdBy: 'atlas', members: ['nova'] }, options);
+    const post = (id: string, to: string, body: unknown) =>
+      expect(appendBusInbox({ id, from: 'atlas', to, priority: 'P3', ttl: 60_000, body }, options).status).toBe('posted');
+    // work.post declares a claimKeys list; the result/claim/release bodies
+    // declare their own claimKey — every other kind declares none.
+    post('k-post-repo', 'agent:nova', { kind: 'work.post', jobId: 'RQ-K-1', title: 't', repo: 'o/n',
+      claimKeys: ['repo:o/n', 'path:o/n:src/**'] });
+    post('k-post-queue', 'agent:nova', { kind: 'work.post', jobId: 'RQ-K-2', title: 't', repo: 'o/n',
+      claimKeys: ['queue:RQ-K-2'] });
+    post('k-post-none', 'agent:nova', { kind: 'work.post', jobId: 'RQ-K-3', title: 't', repo: 'o/n' });
+    post('k-res', 'agent:nova', { kind: 'work.result', jobId: 'RQ-K-1', claimKey: 'repo:o/n',
+      queueId: 'q', receiptId: 'r', outcome: 'complete' });
+    post('k-claim', 'agent:nova', { kind: 'work.claim', op: 'acquire', jobId: 'RQ-K-1', claimKey: 'queue:RQ-K-1',
+      owner: 'atlas', leaseMs: 60_000 });
+    post('k-release', 'agent:nova', { kind: 'work.release', claimKey: 'path:o/n:src/core/**', token: 't',
+      outcome: 'released' });
+    post('k-note', 'agent:nova', { kind: 'note', text: 'plain note', claimKey: 'repo:o/n' });
+    post('k-ch-post', 'group:release:general', { kind: 'work.post', jobId: 'RQ-K-4', title: 't', repo: 'o/n',
+      claimKeys: ['repo:o/n'] });
+    post('k-ch-note', 'group:release:general', { kind: 'note', text: 'room note' });
+
+    const inbox = (key: string) => {
+      const page = readAgentInbox('nova', { key }, options);
+      if (page.status !== 'ok') throw new Error(`unexpected ${page.status}`);
+      return page.messages.map(m => m.envelope.id).sort();
+    };
+    // A repo query overlaps declared repo and path keys in that repo —
+    // across every body kind that declares one, channel mail included.
+    expect(inbox('repo:o/n')).toEqual(['k-ch-post', 'k-post-repo', 'k-release', 'k-res']);
+    // A path query overlaps same-repo path globs and the repo claim itself.
+    expect(inbox('path:o/n:src/core/x.ts')).toEqual(['k-ch-post', 'k-post-repo', 'k-release', 'k-res']);
+    expect(inbox('path:o/n:docs/**')).toEqual(['k-ch-post', 'k-post-repo', 'k-res']);
+    // Queue keys match only the same queue — the work.claim body's own
+    // claimKey and the work.post claimKeys entry each count.
+    expect(inbox('queue:RQ-K-2')).toEqual(['k-post-queue']);
+    expect(inbox('queue:RQ-K-1')).toEqual(['k-claim']);
+    // A key nothing declares is an honest empty page; the note body carries
+    // a claimKey field the kind-scoped read never trusts, and the keyless
+    // work.post declares none — neither matches.
+    expect(inbox('repo:other/repo')).toEqual([]);
+    expect(inbox('pr:o/n#7')).toEqual([]);
+
+    // The filter composes with the other envelope filters.
+    expect(readAgentInbox('nova', { key: 'repo:o/n', kind: 'dm' }, options))
+      .toMatchObject({ status: 'ok', messages: [{ envelope: { id: 'k-post-repo' } },
+        { envelope: { id: 'k-res' } }, { envelope: { id: 'k-release' } }] });
+    expect(readAgentInbox('nova', { key: 'repo:o/n', kind: 'channel' }, options))
+      .toMatchObject({ status: 'ok', messages: [{ envelope: { id: 'k-ch-post' } }] });
+    expect(readAgentInbox('nova', { key: 'repo:o/n', bodyKind: 'work.result' }, options))
+      .toMatchObject({ status: 'ok', messages: [{ envelope: { id: 'k-res' } }] });
+    // The matched total counts only rows the key filter kept.
+    const counted = readAgentInbox('nova', { key: 'repo:o/n', matched: true }, options);
+    if (counted.status !== 'ok') throw new Error(`unexpected ${counted.status}`);
+    expect(counted.matched).toBe(4);
+
+    // The key grammar is the v2 claim-key grammar, wider than the
+    // printable-label bound: a path glob may carry spaces and run to 256
+    // chars, and anything parseClaimKey rejects is invalid, never a
+    // silently widened match.
+    expect(readAgentInbox('nova', { key: 'repo:o/n' }, options).status).toBe('ok');
+    expect(readAgentInbox('nova', { key: 'path:o/n:src/my dir/**' }, options).status).toBe('ok');
+    for (const bad of ['bogus', 'repo:', 'repo:o', 'repo:o/n extra', 'path:o/n:/abs', 'path:o/n:../up',
+      'queue:', 'pr:o/n#0', 'pr:o/n#x', '', 'has space', 'x'.repeat(300)]) {
+      expect(readAgentInbox('nova', { key: bad }, options)).toMatchObject({ status: 'invalid' });
+    }
+    // A non-string key can never reach the filter through typed callers but
+    // the runtime guard keeps the read honest anyway.
+    expect(readAgentInbox('nova', { key: 5 as never }, options)).toMatchObject({ status: 'invalid' });
+  });
+});
+
 describe('sender-filtered inbox reads', () => {
   it('narrows an inbox page to one sender under every label of its identity', async () => {
     const options = setup();
