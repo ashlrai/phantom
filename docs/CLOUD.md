@@ -1813,6 +1813,17 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   unremarked. Degraded corpora yield no items, truncated tails are
   stated as lower bounds, and items emit only for the fleet's own
   repository since the corpus describes this install's phantom
+  checkout — and the regression-test supply seam's dormancy, the
+  DRIVER-3 restockTestQueue/generateTestSupply pair that mints
+  RQ-TESTSUPPLY- P1 missing-case batches but has no production caller
+  and no candidate producer (candidates are caller-supplied {repo,
+  file, title} triples no journal records), read against the runs
+  dir's retained queue/router-queue.md window: zero recorded
+  RQ-TESTSUPPLY- job ids means the designed supply never queued work,
+  otherwise only visible by reading the seam's source and the queue
+  by hand. A degraded queue yields no items, a truncated tail is
+  stated as a lower bound, and the item emits only for the fleet's own
+  repository since the runs dir describes this install's phantom
   checkout.
   Fleet, nightly, policy, local-gate, gate-latency, pass^k, friction, tick-health,
   daemon-activity, automerge-canary, credit-release, cross-review, empty-tag, post-merge, ci-rerun, lost-launch,
@@ -1824,7 +1835,7 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   recut-loop, judge-verdicts, disk-pressure, devin-autoland, host-load,
   audit-trail, desktop-console, fleet-self-tick, repair-handoff,
   catalog-refresh, mcp-gateway, routines, rate-limit, queue-visit,
-  devin-review, custody, launch-cost, knowledge-outcome, knowledge-serve, playbook-outcome, landed-close, live-config, delivery-receipts, postrun, git-contention, job-latency, job-reissue, route-shadow, producer-maintenance, session-handoff, session-lease, disk-maintenance, self-tick-log, batch-tuning, batch-lifecycle and research-intake items carry priority 3;
+  devin-review, custody, launch-cost, knowledge-outcome, knowledge-serve, playbook-outcome, landed-close, live-config, delivery-receipts, postrun, git-contention, job-latency, job-reissue, route-shadow, producer-maintenance, session-handoff, session-lease, disk-maintenance, self-tick-log, batch-tuning, batch-lifecycle, research-intake and test-supply items carry priority 3;
   and the typed-routing observation journal's recurring failures, the
   dispatcher's per-tick `phm route decide` samples journaled to
   `metrics/route.explain.jsonl` under the fleet runs directory (otherwise
