@@ -311,6 +311,30 @@ describe('agents bus work claims', () => {
     expect(human.text).not.toContain('msg-done');
   });
 
+  it('filters by --job on the leased body\'s citations', async () => {
+    // The leased envelope's work.post body cites job-cli; the plain claim
+    // names no job, so --job keeps only the citing row — the same verdict
+    // the core read and the MCP surface already report.
+    const posted = appendBusInbox({ id: 'msg-job-cli', from: 'planner', to: 'worker', priority: 'P1',
+      ttl: 3_600_000, body: { kind: 'work.post', jobId: 'job-cli', title: 'Ship the lane' } },
+      { root, now: () => NOW - 5_000 });
+    expect(posted.status).toBe('posted');
+    now = NOW - 4_000;
+    expect(mutateBusWorkClaim({ action: 'acquire', id: 'msg-job-cli', owner: 'worker-cli',
+      leaseMs: 60_000, root }).status).toBe('acquired');
+    now = NOW;
+    seedClaim(root, 'msg-plain', 'worker-cli', { receivedAt: NOW - 3_000 });
+    const byJob = await cli(['work', 'claims', '--job', 'job-cli']);
+    expect(byJob.code).toBe(0);
+    expect(byJob.json.claims.map((row: { id: string }) => row.id)).toEqual(['msg-job-cli']);
+    const absent = await cli(['work', 'claims', '--job', 'job-absent']);
+    expect(absent.code).toBe(0);
+    expect(absent.json.claims).toEqual([]);
+    // A malformed --job is a core 'invalid', still exit 2 — the same
+    // routing-label grammar --id validates under.
+    expect(await cli(['work', 'claims', '--job', 'bad job'])).toMatchObject({ code: 2 });
+  });
+
   it('frames the list as untrusted data and reports usage errors', async () => {
     seedClaim(root, 'msg-frame', 'worker-frame', { receivedAt: NOW - 5_000 });
     const framed = await cli(['work', 'claims', '--frame', 'claude'], false);
