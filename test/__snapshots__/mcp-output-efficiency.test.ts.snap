@@ -4606,6 +4606,11 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
         },
+        "job": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
         "limit": {
           "description": "<description>",
           "maximum": 1024,
@@ -4643,6 +4648,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "before": {
           "description": "<description>",
           "type": "string",
+        },
+        "claims": {
+          "description": "<description>",
+          "type": "boolean",
         },
         "contains": {
           "description": "<description>",
