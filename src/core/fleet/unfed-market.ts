@@ -259,6 +259,15 @@ export interface UnfedMarketInputs {
    * feedable or launchable there. Absent or null keeps the gate
    * unmodelled and rows count exactly like before. */
   launchHolds?: ReadonlyMap<string, string> | null;
+  /** dispatchd's precheck park verdicts — the job id -> lane whose
+   * normalized-line key still matches the job's queue/precheck-parked.json
+   * entry while its retry_at backoff is future (readReadyParks). Because
+   * park_key embeds the market's chosen lane, the park holds only while
+   * dispatchd re-chooses that lane: derivedRowCodes emits `precheck_parked`
+   * only on the matching lane's view, replacing `deferred_after_selection`
+   * there like the other post-choose gates. Absent or null keeps the gate
+   * unmodelled and rows count exactly like before. */
+  parks?: ReadonlyMap<string, string> | null;
   /** Evaluation instant (epoch ms); adaptive signals older than 300 s are ignored, status.json's last_tick freshness is judged against it, and the weekly-quota pacing gate measures each lane's reset_at window from it. */
   nowMs?: number;
   /** status.json admission.local_mid — codex-local mid-tier jobs holding slots at the tick; absent or null stays unknown. */
@@ -320,6 +329,10 @@ export interface ReadyMarketRow extends ReadyMarketFields {
    * which can differ from the resolved `repo` when the column is empty and the
    * requirements spec names one. */
   repoCell: string;
+  /** The raw ready.tsv line the row parsed from — dispatchd's per-job gates
+   * that hash queue input (the precheck park key's normalized line) rebuild
+   * from these exact cells, so the replay keeps them verbatim. */
+  line: string;
   /** dispatchd's `_size_hint`: the `size<=N` bound of the job's
    * router-queue.md `(attrs)` envelope — N when declared, Infinity when the
    * envelope exists without one (it shadows the prompt-file fallback) — or,
@@ -399,6 +412,15 @@ export interface ReadyMarketRow extends ReadyMarketFields {
    * when the caller supplied no evidence or the job carries no live hold
    * — unmodelled and clean read the same. */
   launchHold?: string | null;
+  /** dispatchd's precheck park verdict for this job — the lane whose
+   * normalized-line key still matches the job's queue/precheck-parked.json
+   * entry while its retry_at backoff is future (readReadyParks). Because
+   * park_key embeds the market's chosen lane, the park holds only while
+   * dispatchd re-chooses that lane, so the verdict is per-lane: derivedRowCodes
+   * emits `precheck_parked` only on this lane's view. Null/absent when the
+   * caller supplied no evidence, the key no longer matches, or the backoff
+   * is due — unmodelled and clean read the same. */
+  parkedLane?: string | null;
 }
 
 const parseJson = (text: string | null | undefined): unknown => {
@@ -611,6 +633,7 @@ export function readyMarketLine(
   terminalNoops?: ReadonlyMap<string, string> | null,
   precheckSkips?: ReadonlySet<string> | null,
   launchHolds?: ReadonlyMap<string, string> | null,
+  parks?: ReadonlyMap<string, string> | null,
 ): ReadyMarketRow | 'invalid' | null {
   if (!line.trim() || line.startsWith('#')) return null;
   const cols = line.split('\t');
@@ -660,7 +683,7 @@ export function readyMarketLine(
     if (promptText !== undefined) sizeHint = promptSizeHint(job, promptText);
   }
   return {
-    ...row, id: job, prompt: cols[4]!, tier, repoCell: cols[1] ?? '', sizeHint,
+    ...row, id: job, prompt: cols[4]!, tier, repoCell: cols[1] ?? '', line, sizeHint,
     retryBlocks: retryBlocks?.get(job) ?? null,
     emptySkip: emptySkips?.get(job) ?? null,
     deadCode: deadJobs?.get(job) ?? null,
@@ -672,6 +695,7 @@ export function readyMarketLine(
     terminalCode: terminalNoops?.get(job) ?? null,
     precheckSkip: precheckSkips?.has(job) === true ? true : null,
     launchHold: launchHolds?.get(job) ?? null,
+    parkedLane: parks?.get(job) ?? null,
   };
 }
 
@@ -716,6 +740,10 @@ export function readyMarketLine(
  * (readReadyLaunchHolds) — the job id -> `launch_retry_wait`/
  * `launch_gave_up` code keyed by launch_retry_key(job, prompt); absent
  * keeps that gate unmodelled.
+ * `parks` carries dispatchd's precheck park verdicts the same way
+ * (readReadyParks) — the job id -> lane whose normalized-line key still
+ * matches the job's queue/precheck-parked.json entry while retry_at is
+ * future; absent keeps that gate unmodelled.
  */
 export function parseReadyMarketRows(
   readyTsv: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
@@ -731,11 +759,12 @@ export function parseReadyMarketRows(
   terminalNoops?: ReadonlyMap<string, string> | null,
   precheckSkips?: ReadonlySet<string> | null,
   launchHolds?: ReadonlyMap<string, string> | null,
+  parks?: ReadonlyMap<string, string> | null,
 ): { rows: ReadyMarketRow[]; invalid: number } {
   const rows: ReadyMarketRow[] = [];
   let invalid = 0;
   for (const line of readyTsv.split('\n')) {
-    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds);
+    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks);
     if (row === 'invalid') invalid++;
     else if (row !== null) rows.push(row);
   }
@@ -1376,6 +1405,23 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
   // the worktree check clears.
   if (reasons.length === 0 && row.launchHold != null) {
     reasons.push(row.launchHold);
+  }
+  // dispatchd's precheck park gate runs right after launch_hold and before
+  // the repair/land freshness checks, the empty gate, batch formation, the
+  // desktop interlock and the precheck itself: a market-chosen,
+  // worktree-clear, hold-clear row whose job still sits inside its
+  // precheck-parked.json backoff defers (`rest.append`) every tick — but
+  // only while the market re-chooses the lane the park key was minted
+  // under, since park_key embeds the normalized line's chosen lane. Like
+  // launch_hold it only sees rows the market passed, so it replaces
+  // deferred_after_selection alone and yields to every earlier verdict —
+  // and it emits only on the lane whose key still matches, the same lane
+  // dispatchd must pick for the park to keep holding. The due-entry leg
+  // (a passed retry_at deferred only while the tick's precheck budget is
+  // spent) is tick-transient like every other budget gate and stays
+  // unmodelled.
+  if (reasons.length === 0 && row.parkedLane != null && row.parkedLane === lane) {
+    reasons.push('precheck_parked');
   }
   return reasons.length ? reasons : ['deferred_after_selection'];
 }
