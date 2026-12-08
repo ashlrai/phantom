@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { DriveNodes, LocalNodesStore, type NodeProfile, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
-import { executeNodeFleet } from '../src/core/drive/nodes/commands.js';
+import { executeNodeFleet, joinHintCommand } from '../src/core/drive/nodes/commands.js';
 import { emptyState, parseState } from '../src/core/drive/nodes/state.js';
 import { nodeCapacityView } from '../src/core/drive/nodes/router.js';
 import { versionFromCaps } from '../src/core/drive/nodes/phm-version.js';
@@ -1770,6 +1770,41 @@ describe('join dropped-profile report', () => {
       expect(out['caps']).toEqual(['build', 'phm-2.0.0']);
       expect(out).not.toHaveProperty('dropped');
     } finally { vi.restoreAllMocks(); }
+  });
+  it('never counts the plan-owned omlx lane caps as dropped or restorable', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    const dir = mkdtempSync(join(tmpdir(), 'phm-join-drops-lanes-'));
+    const configPath = join(dir, 'local-lanes.json');
+    try {
+      const store = new MemoryStore();
+      let now = 1_000_000;
+      // An enabled 16 GB arm64 plan advertises omlx + omlx-work; the join merges
+      // them exactly like a real `phm node join` on a configured Mac.
+      const localLanes = { configPath, totalBytes: () => 16 * 1024 ** 3, platform: 'darwin', arch: 'arm64',
+        headroom: () => ({ freePercent: 60, swapGb: 0, pressureLevel: 1 as const }) };
+      const deps = { store, now: () => now, phmVersion: () => '9.9.9', localLanes };
+      writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, enabled: true }));
+      await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', 'build,mango', '--json'], deps);
+      expect(JSON.parse(lines.at(-1)!)['caps']).toEqual(['build', 'mango', 'omlx', 'omlx-work', 'phm-9.9.9']);
+      // Past the TTL the lanes config is disabled, so the re-join's plan merges
+      // no omlx caps. The dropped report names only the operator cap 'mango' —
+      // the plan-owned omlx tiers are re-derived at join, never a --caps restore.
+      now += 31_000;
+      writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, enabled: false }));
+      await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', 'build', '--json'], deps);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out['caps']).toEqual(['build', 'phm-9.9.9']);
+      expect(out['dropped']).toEqual({ caps: ['mango'],
+        restore: 'phm node join --node laptop --owner acme --caps build,mango --watch' });
+    } finally { vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true }); }
+  });
+  it('joinHintCommand leaves plan-owned omlx lane caps out of the rejoin --caps', () => {
+    // The lane plan re-derives omlx caps at every join — standalone merges the
+    // plan's set, a pool worker sends its own — so a rejoin hint must not teach
+    // carrying them via --caps, the same rule the version marker already follows.
+    expect(joinHintCommand('laptop', { owners: ['acme'], caps: ['build', 'omlx', 'omlx-work', 'phm-9.9.9'] }, { watch: true }))
+      .toBe('phm node join --node laptop --owner acme --caps build --watch');
   });
   it('prints the drop note and restore command in text mode', async () => {
     const lines: string[] = [];
