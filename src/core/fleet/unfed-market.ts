@@ -268,6 +268,18 @@ export interface UnfedMarketInputs {
    * there like the other post-choose gates. Absent or null keeps the gate
    * unmodelled and rows count exactly like before. */
   parks?: ReadonlyMap<string, string> | null;
+  /** dispatchd's recut admission verdicts — the job id -> reason code
+   * (`recut_already_merged` when another identity sharing the row's
+   * (pr, headSha) key already has a merged_jobs receipt, `recut_in_flight`
+   * while a different identity job holding the key is still active)
+   * readReadyRecuts derives from queue/recut-loop.jsonl plus the jobs
+   * ledger's merged fold and ACTIVE_LAUNCHES. dispatchd asks decide() per
+   * ready row right after retired() and before the duplicate-request
+   * check — only the literal `phantom` repo column reaches it — so a live
+   * verdict makes derivedRowCodes emit the code on every lane view like
+   * the other pre-market gates. Absent or null keeps the gate unmodelled
+   * and rows count exactly like before. */
+  recuts?: ReadonlyMap<string, string> | null;
   /** Evaluation instant (epoch ms); adaptive signals older than 300 s are ignored, status.json's last_tick freshness is judged against it, and the weekly-quota pacing gate measures each lane's reset_at window from it. */
   nowMs?: number;
   /** status.json admission.local_mid — codex-local mid-tier jobs holding slots at the tick; absent or null stays unknown. */
@@ -421,6 +433,15 @@ export interface ReadyMarketRow extends ReadyMarketFields {
    * caller supplied no evidence, the key no longer matches, or the backoff
    * is due — unmodelled and clean read the same. */
   parkedLane?: string | null;
+  /** dispatchd's recut admission verdict for this job — `recut_already_merged`
+   * when another identity sharing its (pr, headSha) key already has a
+   * merged_jobs receipt (the skip leg drops the row before the market), or
+   * `recut_in_flight` while a different identity job holding the key is
+   * still active (the defer leg requeues it every tick). Only the literal
+   * `phantom` repo column reaches decide(), and a job never defers against
+   * itself. Null/absent when the caller supplied no evidence or the row is
+   * not gated — unmodelled and clean read the same. */
+  recutCode?: string | null;
 }
 
 const parseJson = (text: string | null | undefined): unknown => {
@@ -634,6 +655,7 @@ export function readyMarketLine(
   precheckSkips?: ReadonlySet<string> | null,
   launchHolds?: ReadonlyMap<string, string> | null,
   parks?: ReadonlyMap<string, string> | null,
+  recuts?: ReadonlyMap<string, string> | null,
 ): ReadyMarketRow | 'invalid' | null {
   if (!line.trim() || line.startsWith('#')) return null;
   const cols = line.split('\t');
@@ -696,6 +718,7 @@ export function readyMarketLine(
     precheckSkip: precheckSkips?.has(job) === true ? true : null,
     launchHold: launchHolds?.get(job) ?? null,
     parkedLane: parks?.get(job) ?? null,
+    recutCode: recuts?.get(job) ?? null,
   };
 }
 
@@ -744,6 +767,10 @@ export function readyMarketLine(
  * (readReadyParks) — the job id -> lane whose normalized-line key still
  * matches the job's queue/precheck-parked.json entry while retry_at is
  * future; absent keeps that gate unmodelled.
+ * `recuts` carries dispatchd's recut admission verdicts the same way
+ * (readReadyRecuts) — the job id -> `recut_already_merged`/
+ * `recut_in_flight` code decide() records for phantom-column rows; absent
+ * keeps that gate unmodelled.
  */
 export function parseReadyMarketRows(
   readyTsv: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
@@ -760,11 +787,12 @@ export function parseReadyMarketRows(
   precheckSkips?: ReadonlySet<string> | null,
   launchHolds?: ReadonlyMap<string, string> | null,
   parks?: ReadonlyMap<string, string> | null,
+  recuts?: ReadonlyMap<string, string> | null,
 ): { rows: ReadyMarketRow[]; invalid: number } {
   const rows: ReadyMarketRow[] = [];
   let invalid = 0;
   for (const line of readyTsv.split('\n')) {
-    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks);
+    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts);
     if (row === 'invalid') invalid++;
     else if (row !== null) rows.push(row);
   }
@@ -1331,6 +1359,20 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
   // fill's order.
   if (row.deadCode === 'retired') {
     return reasons.length ? [...reasons, row.deadCode] : [row.deadCode];
+  }
+  // dispatchd's recut admission gate runs right after retired() and before
+  // the duplicate-request check: RecutAdmission.decide asks each phantom-
+  // column ready row whether another identity sharing its (pr, headSha)
+  // key already merged (`recut-already-merged` — the row drops out of
+  // ready.tsv like the other dead-supply verdicts, ahead of the market)
+  // or is still alive under a different job id (`recut-in-flight` — the
+  // row requeues every tick until the owner finishes; a job never defers
+  // against itself). Like the other pre-market verdicts it keeps genuine
+  // market rejections beside it and supersedes deferred_after_selection —
+  // and it precedes the duplicate-request, RESULT/lease and empty-gate
+  // verdicts dispatchd evaluates only after it passes.
+  if (row.recutCode != null) {
+    return reasons.length ? [...reasons, row.recutCode] : [row.recutCode];
   }
   // dispatchd's duplicate-request check hashes each candidate's request
   // (launch_precheck.request_hash over the repo cell, sorted non-scheduling
