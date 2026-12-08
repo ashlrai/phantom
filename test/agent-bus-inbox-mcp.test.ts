@@ -78,6 +78,7 @@ describe('ashlr_agent_bus_inbox registration', () => {
         kind: { enum: ['dm', 'channel', 'handoff', 'legacy'] },
         priority: { enum: ['P0', 'P1', 'P2', 'P3'] },
         result: { enum: ['reserved', 'admitted', 'complete', 'failed'] },
+        key: { type: 'string' },
       },
     });
   });
@@ -111,6 +112,7 @@ describe('ashlr_agent_bus_inbox argument gates', () => {
       { since: 'not-a-time' }, { before: 'not-a-time' },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 42 },
       { inReplyTo: 'has space' }, { id: 'has space' }, { bodyKind: 'has space' },
+      { key: 'bogus' }, { key: 'repo:' }, { key: 'has space' }, { key: 'path:o/n:../up' }, { key: 5 }, { key: '' },
     ]) {
       const result = await callNativeTool(NAME, { agent: 'worker-a', ...args });
       expect(result.isError, JSON.stringify(args)).toBe(true);
@@ -173,13 +175,20 @@ describe('ashlr_agent_bus_inbox read', () => {
     postMail('m-alpha', 'agent:worker-a', { body: { kind: 'note', text: 'parser fix' } });
     postMail('m-beta', 'agent:worker-a', { body: { kind: 'note', text: 'unrelated' } });
     postMail('m-b', 'agent:worker-b', { body: { kind: 'note', text: 'parser fix' } });
+    postMail('m-post', 'agent:worker-a', { body: { kind: 'work.post', jobId: 'RQ-1', title: 't', repo: 'o/n',
+      claimKeys: ['repo:o/n', 'path:o/n:src/**'] } });
+    postMail('m-res', 'agent:worker-a', { body: { kind: 'work.result', jobId: 'RQ-1', claimKey: 'queue:RQ-9',
+      queueId: 'q', receiptId: 'r', outcome: 'complete' } });
+    // A note body's stray claimKey field is never trusted — only the
+    // kind-scoped claim-key read counts.
+    postMail('m-note-key', 'agent:worker-a', { body: { kind: 'note', text: 'x', claimKey: 'repo:o/n' } });
 
     const byContains = payload(await callNativeTool(NAME, { agent: 'worker-a', contains: 'parser' }));
     expect(byContains['status']).toBe('ok');
     expect((byContains['messages'] as { envelope: { id: string } }[]).map(m => m.envelope.id)).toEqual(['m-alpha']);
 
     const byFrom = payload(await callNativeTool(NAME, { agent: 'worker-a', from: 'agent:nova' }));
-    expect((byFrom['messages'] as unknown[])).toHaveLength(2);
+    expect((byFrom['messages'] as unknown[])).toHaveLength(5);
     const byExclude = payload(await callNativeTool(NAME, { agent: 'worker-a', excludeFrom: 'agent:nova' }));
     expect((byExclude['messages'] as unknown[])).toHaveLength(0);
 
@@ -187,5 +196,16 @@ describe('ashlr_agent_bus_inbox read', () => {
     expect((byKind['messages'] as unknown[])).toHaveLength(0);
     const byId = payload(await callNativeTool(NAME, { agent: 'worker-a', id: 'm-beta' }));
     expect((byId['messages'] as { envelope: { id: string } }[]).map(m => m.envelope.id)).toEqual(['m-beta']);
+
+    // key keeps only mail whose body declares an overlapping claim key —
+    // the work.post claimKeys list and the work.result claimKey each count.
+    const byKey = payload(await callNativeTool(NAME, { agent: 'worker-a', key: 'repo:o/n' }));
+    expect((byKey['messages'] as { envelope: { id: string } }[]).map(m => m.envelope.id)).toEqual(['m-post']);
+    const byPath = payload(await callNativeTool(NAME, { agent: 'worker-a', key: 'path:o/n:src/a.ts' }));
+    expect((byPath['messages'] as { envelope: { id: string } }[]).map(m => m.envelope.id)).toEqual(['m-post']);
+    const byQueue = payload(await callNativeTool(NAME, { agent: 'worker-a', key: 'queue:RQ-9' }));
+    expect((byQueue['messages'] as { envelope: { id: string } }[]).map(m => m.envelope.id)).toEqual(['m-res']);
+    const byMiss = payload(await callNativeTool(NAME, { agent: 'worker-a', key: 'repo:other/repo' }));
+    expect((byMiss['messages'] as unknown[])).toHaveLength(0);
   });
 });

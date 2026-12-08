@@ -37,7 +37,7 @@
  * page fields `ashlr_agent_bus_inbox` fills — `thread`, `from`,
  * `excludeFrom`, `with`, `priority`, `kind`, `job`, the `[since, before)`
  * receivedAt window, `channel`, `topic`, `contains`, `inReplyTo`, `id`,
- * `bodyKind` and `result` — the shared `AgentBusInboxFilters` vocabulary,
+ * `bodyKind`, `result` and `key` — the shared `AgentBusInboxFilters` vocabulary,
  * so an MCP client can never disagree with the CLI or the page read
  * about what a value means. `untilReply` is the one non-filter key — the
  * bounded wait-for-reply `phm agents bus follow --until-reply` and the raw
@@ -63,7 +63,7 @@ import {
 } from './bus-follow.js';
 import { BUS_FOLLOW_MAX_INTERVAL_MS, BUS_FOLLOW_MIN_INTERVAL_MS } from '../fleet/bus-follow-stream.js';
 import { agentChannelNameSchema } from './bus-identity.js';
-import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
+import { WORK_RESULT_OUTCOMES, parseClaimKey, type WorkResultOutcome } from './bus-v2-schema.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { INBOX_KINDS, busReadContains, type InboxKind } from './bus-unified.js';
 import { parseSince } from '../fleet/agent-messages.js';
@@ -79,7 +79,7 @@ const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
 const FOLLOW_KEYS = new Set([
   'agent', 'after', 'durationMs', 'intervalMs', 'untilReply',
-  'thread', 'from', 'excludeFrom', 'with', 'priority', 'kind', 'job', 'since', 'before', 'channel', 'topic', 'contains', 'inReplyTo', 'id', 'bodyKind', 'result',
+  'thread', 'from', 'excludeFrom', 'with', 'priority', 'kind', 'job', 'since', 'before', 'channel', 'topic', 'contains', 'inReplyTo', 'id', 'bodyKind', 'result', 'key',
 ]);
 const LABEL_KEYS = ['thread', 'from', 'excludeFrom', 'with', 'job', 'inReplyTo', 'id', 'bodyKind'] as const;
 
@@ -107,7 +107,8 @@ export interface AgentBusFollowArgs {
  * flags, `ashlr_agent_bus_inbox` and the other bus reads share: printable
  * routing labels, the P0–P3 priority enum, the four delivery kinds, the
  * channel-name schema, the shared `since` grammar, the bounded `contains`
- * needle normalized by `busReadContains`, and the follower's own
+ * needle normalized by `busReadContains`, the v2 claim-key grammar `key`
+ * validates through `parseClaimKey` and the follower's own
  * interval bounds. Unknown keys, wrong types, caller roots and malformed
  * values are all refused before the store is touched.
  */
@@ -145,6 +146,11 @@ export function parseAgentBusFollowArgs(args: Record<string, unknown>): AgentBus
   if (result !== undefined) {
     if (typeof result !== 'string' || !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) return null;
     filters.result = result as WorkResultOutcome;
+  }
+  const key = args.key;
+  if (key !== undefined) {
+    if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
+    filters.key = key;
   }
   const channel = args.channel;
   if (channel !== undefined) {

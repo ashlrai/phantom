@@ -56,8 +56,8 @@ ashlr agents bus channel presence <name> [--topic <t>] [--member <agent>]
 ashlr agents bus handoff --to <agent> --task <job id> --prompt <text> [--from <agent>] [--priority ..] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
 ashlr agents bus wake --to <agent> --reason <text> [--job <id>] [--from <agent>] [--priority P0..P3] [--id <id>] [--ttl <ms>]
 ashlr agents bus send --provider <codex|devin|grok|claude> --to <allowlisted-id> --text <text> [--thread <id> | --task <id> | --org <id> --session <id>]
-ashlr agents bus inbox [<agent>] [--after <cursor>] [--limit <1..100>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--matched] [--frame <cli>]
-ashlr agents bus follow [<agent>] [--after <cursor>] --duration-ms <1..3600000> [--interval-ms <100..60000>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--until-reply] --json
+ashlr agents bus inbox [<agent>] [--after <cursor>] [--limit <1..100>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--key <claimKey>] [--matched] [--frame <cli>]
+ashlr agents bus follow [<agent>] [--after <cursor>] --duration-ms <1..3600000> [--interval-ms <100..60000>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--key <claimKey>] [--until-reply] --json
 ashlr agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--from <agent>] [--exclude-from <agent>] [--to <ref>] [--with <agent>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--referent <resolved|unresolved>] [--frame <cli>]
 ashlr agents bus hops [--from <agent>] [--to <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--channel <name>] [--topic <topic>] [--limit <1-${AGENT_BUS_HOPS_MAX_LIMIT}>] [--frame <cli>]
 ashlr agents bus dead-letters [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--priority P0..P3] [--id <id>] [--reason <${BUS_DEAD_LETTER_REASONS.join('|')}>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>] [--topic <topic>] [--body-kind <kind>] [--limit <1-100>] [--frame <cli>]
@@ -296,6 +296,20 @@ receipt is a work.status body, which provably reports no result
 outcome, so those hints never match, and an unresolved or unknown
 referent names no provable outcome and never matches either. It
 composes with every other filter and counts in matched like the rest.
+--key on inbox and follow keeps only mail whose body declares a claim key
+overlapping the query — the same busBodyClaimKeyMatch/claimKeysOverlap
+verdict comms bus read|watch --key, fleet job --bus --key,
+fleet_bus_inbox's key and claim list --key apply, read
+verbatim through busBodyClaimKeys (a work.post body's claimKeys list, a
+work.result/work.claim/work.release body's own claimKey; every other
+body kind declares none and never matches) — so "which of my pending
+mail touches this repo or path" and "which result receipts cite this
+claim scope" are each one filtered read on the addressed inbox, the
+mail-plane counterpart of the feed's per-job --key join; the value takes
+the v2 claim-key grammar parseClaimKey owns (wider than the
+printable-label bound — a path: glob may carry spaces), a malformed key
+is a usage error here and an 'invalid' result inside the core read, and
+it counts in matched like every other filter.
 --referent on wakes keeps only hints whose own resolution verdict equals
 the value — resolved when the hint's referent is live evidence (the
 triggering envelope a bus.send hint points at, or the citing
@@ -1460,6 +1474,17 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       }
       return value as WorkResultOutcome | undefined;
     };
+    // Read-side --key is the v2 claim-key grammar `parseClaimKey` owns —
+    // wider than the printable-label bound a `path:` glob needs (it may run
+    // to 256 chars and carry spaces): a bad value is a usage error here and
+    // an 'invalid' result inside the core read.
+    const keyArg = (): string | undefined => {
+      const value = one('--key');
+      if (value !== undefined && parseClaimKey(value) === undefined) {
+        throw new UsageError('--key must be a v2 claim key (repo:, path:, queue: or pr:).');
+      }
+      return value;
+    };
     // Send-side --kind on dm, post and channel post is the v2 body-kind enum:
     // a bad value is a usage error here and an 'invalid' result inside the
     // core send, the same split the read-side enum keeps.
@@ -1832,7 +1857,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         kind: kindArg(), job: one('--job'), since: sinceArg(), before: beforeArg(), channel: one('--channel'),
         topic: one('--topic'),
         contains: one('--contains'), inReplyTo: one('--in-reply-to'), id: one('--id'), bodyKind: one('--body-kind'),
-        result: resultArg(),
+        result: resultArg(), key: keyArg(),
         matched: p.bools.has('--matched') }, options);
       if (page.status !== 'ok') return finish(page, '');
       // --matched scans the whole store, so the core nextCursor is the store's
@@ -1872,7 +1897,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         priority: priorityArg(), kind: kindArg(), job: one('--job'), since: sinceArg(), before: beforeArg(),
         channel: one('--channel'), topic: one('--topic'), contains: one('--contains'), inReplyTo, id: one('--id'),
             
-        bodyKind: one('--body-kind'), result: resultArg(),
+        bodyKind: one('--body-kind'), result: resultArg(), key: keyArg(),
         ...(untilReply ? { untilReply: true } : {}),
       };
       const controller = new AbortController();

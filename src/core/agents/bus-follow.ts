@@ -55,6 +55,8 @@ export interface AgentBusFollowFilters {
   bodyKind?: string;
   /** Keep only `work.result` bodies whose own outcome strictly equals this code. */
   result?: WorkResultOutcome;
+  /** Keep only mail whose body declares a claim key overlapping this v2 claim key under `claimKeysOverlap`. */
+  key?: string;
 }
 
 export interface AgentBusFollowRequest extends AgentBusFollowFilters {
@@ -194,6 +196,7 @@ export async function followAgentBus(
     contains: request.contains,
        
     inReplyTo: request.inReplyTo, id: request.id, bodyKind: request.bodyKind, result: request.result,
+    key: request.key,
   };
   let cursor = request.after ?? 0, delivered = 0, status: AgentBusFollowStatus = 'expired';
   // The damaged-row count the latest ok page verified; absent until one runs

@@ -113,7 +113,7 @@ describe('fleet_agent_follow argument parsing', () => {
       thread: 't-1', from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P1', kind: 'handoff', job: 'RQ-9',
       since: '1800000000000', before: '1700000000000', channel: 'ops', topic: 'deploy', contains: '  Parser   Fix ',
-      inReplyTo: 'm-0', id: 'm-9', bodyKind: 'work.result', result: 'failed',
+      inReplyTo: 'm-0', id: 'm-9', bodyKind: 'work.result', result: 'failed', key: 'repo:o/n',
     });
     expect(parsed).toMatchObject({
       agent: 'agent:planner', after: 3, durationMs: 2_000, intervalMs: 100,
@@ -121,7 +121,7 @@ describe('fleet_agent_follow argument parsing', () => {
         thread: 't-1', from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
         priority: 'P1', kind: 'handoff', job: 'RQ-9',
         since: 1800000000000, before: 1700000000000, channel: 'ops', topic: 'deploy', contains: 'parser fix',
-        inReplyTo: 'm-0', id: 'm-9', bodyKind: 'work.result', result: 'failed',
+        inReplyTo: 'm-0', id: 'm-9', bodyKind: 'work.result', result: 'failed', key: 'repo:o/n',
       },
     });
   });
@@ -139,6 +139,8 @@ describe('fleet_agent_follow argument parsing', () => {
       { agent: 'a', durationMs: 1, since: 'never' }, { agent: 'a', durationMs: 1, before: 'never' },
       { agent: 'a', durationMs: 1, contains: '' }, { agent: 'a', durationMs: 1, contains: '   ' },
       { agent: 'a', durationMs: 1, id: 'has space' }, { agent: 'a', durationMs: 1, inReplyTo: 5 },
+      { agent: 'a', durationMs: 1, key: 'bogus' }, { agent: 'a', durationMs: 1, key: 'repo:' },
+      { agent: 'a', durationMs: 1, key: 'has space' }, { agent: 'a', durationMs: 1, key: 5 },
     ]) expect(parseFleetAgentFollowArgs(bad)).toBeNull();
   });
 });
@@ -183,12 +185,14 @@ describe('fleet_agent_follow reader', () => {
       thread: 't-9', from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P0', kind: 'channel', job: 'RQ-1', since: '1800000000000', before: '1700000000000',
       channel: 'ops', topic: 'deploy', contains: 'Parser Fix', inReplyTo: 'm-0', id: 'm-9', bodyKind: 'wake', result: 'complete',
+      key: 'repo:o/n',
     })!, undefined, { follow });
     expect(seenRequest).toMatchObject({
       agent: 'a', durationMs: 1_000,
       thread: 't-9', from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P0', kind: 'channel', job: 'RQ-1', since: 1800000000000, before: 1700000000000,
       channel: 'ops', topic: 'deploy', contains: 'parser fix', inReplyTo: 'm-0', id: 'm-9', bodyKind: 'wake', result: 'complete',
+      key: 'repo:o/n',
     });
   });
 
@@ -252,6 +256,7 @@ describe('fleet_agent_follow MCP tool', () => {
     expect(tool?.inputSchema.properties?.['result'])
       .toMatchObject({ type: 'string', enum: expect.arrayContaining(['reserved', 'admitted', 'complete', 'failed']) });
     expect(tool?.inputSchema.properties?.['with']).toMatchObject({ type: 'string' });
+    expect(tool?.inputSchema.properties?.['key']).toMatchObject({ type: 'string' });
   });
 
   it('is documented in the fleet MCP tools table', () => {
@@ -267,6 +272,7 @@ describe('fleet_agent_follow MCP tool', () => {
     [{ agent: 'a', durationMs: 1, root: '/tmp/fake-root' }], [{ agent: 'a', durationMs: 1, path: '/tmp/x' }],
     [{ agent: 'a', durationMs: 1, cwd: '/tmp' }], [{ agent: 'a', durationMs: 1, kind: 'bogus' }],
     [{ agent: 'a', durationMs: 1, priority: 'P9' }], [{ agent: 'a', durationMs: 1, result: 'bogus' }],
+    [{ agent: 'a', durationMs: 1, key: 'bogus' }], [{ agent: 'a', durationMs: 1, key: 'repo:' }], [{ agent: 'a', durationMs: 1, key: 5 }],
     [{ agent: 'a', durationMs: 1, channel: 'Bad Channel!' }], [{ agent: 'a', durationMs: 1, since: 'never' }],
     [{ agent: 'a', durationMs: 1, contains: '' }], [{ agent: 'a', durationMs: 1, extra: 1 }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {

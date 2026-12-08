@@ -92,7 +92,7 @@ describe('fleet_agent_inbox argument parsing', () => {
       thread: 't-1', from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P1', kind: 'handoff', job: 'RQ-9',
       since: '1800000000000', before: '1700000000000', channel: 'ops', topic: 'deploy', contains: '  Parser   Fix ',
-      inReplyTo: 'm-0', id: 'm-9', bodyKind: 'work.result', result: 'failed',
+      inReplyTo: 'm-0', id: 'm-9', bodyKind: 'work.result', result: 'failed', key: 'repo:o/n',
     });
     expect(parsed).toMatchObject({
       agent: 'agent:planner', after: 3, limit: 10, matched: true,
@@ -100,7 +100,7 @@ describe('fleet_agent_inbox argument parsing', () => {
         thread: 't-1', from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
         priority: 'P1', kind: 'handoff', job: 'RQ-9',
         since: 1800000000000, before: 1700000000000, channel: 'ops', topic: 'deploy', contains: 'parser fix',
-        inReplyTo: 'm-0', id: 'm-9', bodyKind: 'work.result', result: 'failed',
+        inReplyTo: 'm-0', id: 'm-9', bodyKind: 'work.result', result: 'failed', key: 'repo:o/n',
       },
     });
   });
@@ -128,6 +128,8 @@ describe('fleet_agent_inbox argument parsing', () => {
       { agent: 'a', before: '1960-01-01T00:00:00.000Z' },
       { agent: 'a', contains: '' }, { agent: 'a', contains: '   ' },
       { agent: 'a', contains: 'x'.repeat(513) }, { agent: 'a', contains: 42 },
+      { agent: 'a', key: 'bogus' }, { agent: 'a', key: 'repo:' }, { agent: 'a', key: 'has space' },
+      { agent: 'a', key: 'path:o/n:../up' }, { agent: 'a', key: 5 }, { agent: 'a', key: '' },
     ]) expect(parseFleetAgentInboxArgs(bad)).toBeNull();
   });
 });
@@ -194,11 +196,13 @@ describe('fleet_agent_inbox reader', () => {
       agent: 'a', since: '1800000000000', before: '1700000000000', contains: 'Parser Fix', channel: 'ops', topic: 'deploy',
       thread: 't-9', from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P0', kind: 'channel', job: 'RQ-1', inReplyTo: 'm-0', id: 'm-9', bodyKind: 'wake', result: 'complete',
+      key: 'repo:o/n',
     })!, { read });
     expect(seenPage).toMatchObject({
       since: 1800000000000, before: 1700000000000, contains: 'parser fix', channel: 'ops', topic: 'deploy',
       thread: 't-9', from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P0', kind: 'channel', job: 'RQ-1', inReplyTo: 'm-0', id: 'm-9', bodyKind: 'wake', result: 'complete',
+      key: 'repo:o/n',
     });
   });
 
@@ -242,6 +246,7 @@ describe('fleet_agent_inbox MCP tool', () => {
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
     expect(tool?.inputSchema.properties?.['result'])
       .toMatchObject({ type: 'string', enum: expect.arrayContaining(['reserved', 'admitted', 'complete', 'failed']) });
+    expect(tool?.inputSchema.properties?.['key']).toMatchObject({ type: 'string' });
   });
 
   it.each([
@@ -250,6 +255,7 @@ describe('fleet_agent_inbox MCP tool', () => {
     [{ agent: 'a', limit: 0 }], [{ agent: 'a', limit: 101 }], [{ agent: 'a', limit: '5' }],
     [{ agent: 'a', after: -1 }], [{ agent: 'a', matched: 'yes' }],
     [{ agent: 'a', kind: 'bogus' }], [{ agent: 'a', priority: 'P9' }], [{ agent: 'a', result: 'bogus' }],
+    [{ agent: 'a', key: 'bogus' }], [{ agent: 'a', key: 'repo:' }], [{ agent: 'a', key: 5 }],
     [{ agent: 'a', channel: 'Bad Channel!' }], [{ agent: 'a', since: 'never' }], [{ agent: 'a', before: 'never' }],
     [{ agent: 'a', contains: '' }], [{ agent: 'a', extra: 1 }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {

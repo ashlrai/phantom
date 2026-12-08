@@ -367,16 +367,20 @@ describe('native MCP tool inventory', () => {
     expect(agentBusWorkFeedBytes).toBeLessThanOrEqual(8437);
     const agentBusInbox = addedTools.find(tool => tool.name === 'ashlr_agent_bus_inbox')!;
     const agentBusInboxBytes = Buffer.byteLength(JSON.stringify(agentBusInbox)) + 1;
-    // ashlr_agent_bus_inbox measured 7,739 bytes with its comma; no headroom.
-    expect(agentBusInboxBytes).toBeLessThanOrEqual(7739);
+    // ashlr_agent_bus_inbox measures 8,658 bytes with its comma after its
+    // key claim-overlap filter joined the argument set; no headroom.
+    expect(agentBusInboxBytes).toBeLessThanOrEqual(8658);
     const agentBusPeerInbox = addedTools.find(tool => tool.name === 'ashlr_agent_bus_peer_inbox')!;
     const agentBusPeerInboxBytes = Buffer.byteLength(JSON.stringify(agentBusPeerInbox)) + 1;
     // ashlr_agent_bus_peer_inbox measured 8,743 bytes with its comma; no headroom.
     expect(agentBusPeerInboxBytes).toBeLessThanOrEqual(8743);
     const agentBusFollow = addedTools.find(tool => tool.name === 'ashlr_agent_bus_follow')!;
     const agentBusFollowBytes = Buffer.byteLength(JSON.stringify(agentBusFollow)) + 1;
-    // ashlr_agent_bus_follow measured 9,720 bytes with its comma; no headroom.
-    expect(agentBusFollowBytes).toBeLessThanOrEqual(9720);
+    // ashlr_agent_bus_follow measures 8,558 bytes with its comma after its
+    // key claim-overlap filter joined the argument set — the stale 9,720
+    // ceiling predated description trims, so this restores the honest
+    // bound. No headroom.
+    expect(agentBusFollowBytes).toBeLessThanOrEqual(8558);
     const agentBusStream = addedTools.find(tool => tool.name === 'ashlr_agent_bus_stream')!;
     const agentBusStreamBytes = Buffer.byteLength(JSON.stringify(agentBusStream)) + 1;
     // ashlr_agent_bus_stream measures 9,837 bytes with its comma after its

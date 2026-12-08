@@ -1304,7 +1304,20 @@ export function busBodyInReplyToMatch(body: unknown, inReplyTo: string): boolean
  * a `work.result` carrying no outcome never matches: "which of my
  * pending result receipts failed" is one filtered read, the
  * envelope-level audit trail the feed's per-job newest-result `--result`
- * cannot show.
+ * cannot show. `key` keeps only mail whose body declares a claim key
+ * overlapping the query — the same `busBodyClaimKeyMatch`/`claimKeysOverlap`
+ * verdict `comms bus read|watch --key`, `fleet job --bus --key`,
+ * `fleet_bus_inbox`'s `key` and `claim list --key` apply, read verbatim
+ * through `busBodyClaimKeys` (a `work.post` body's
+ * `claimKeys` list, a `work.result`/`work.claim`/`work.release` body's own
+ * `claimKey`; every other body kind declares none and never matches) — so
+ * "which of my pending mail touches this repo or path" and "which result
+ * receipts cite this claim scope" are each one filtered read on the
+ * addressed inbox, the mail-plane counterpart of the feed's per-job
+ * `--key` join; the value takes the v2 claim-key grammar `parseClaimKey`
+ * owns (wider than the printable-label bound — a `path:` glob may run to
+ * 256 chars and carry spaces), and a malformed key is `invalid`, never an
+ * error or a silently widened match.
  * `with` narrows the page to the two-way exchange the addressed agent and
  * one peer name — the same pairwise rule `phm messages --with` and
  * `agents conversations --with` apply. Every inbox row is already
@@ -1338,12 +1351,13 @@ export function busBodyInReplyToMatch(body: unknown, inReplyTo: string): boolean
 export function readAgentInbox(ref: string, page: { after?: number; limit?: number; thread?: string; from?: string;
     excludeFrom?: string; with?: string; matched?: boolean; priority?: BusPriority; kind?: InboxKind; job?: string; since?: number;
     before?: number; channel?: string; topic?: string; contains?: string; inReplyTo?: string; id?: string; bodyKind?: string;
-    result?: WorkResultOutcome } = {},
+    result?: WorkResultOutcome; key?: string } = {},
   options: UnifiedBusOptions = {}): InboxPage {
   const after = page.after ?? 0, limit = page.limit ?? 50, thread = page.thread, priority = page.priority;
   const countMatched = page.matched === true;
   const kindFilter = page.kind, jobFilter = page.job, since = page.since, before = page.before, channelFilter = page.channel;
   const inReplyTo = page.inReplyTo, idFilter = page.id, bodyKindFilter = page.bodyKind, resultOutcome = page.result;
+  const keyFilter = page.key;
   const topicFilter = page.topic;
   if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > BUS_INBOX_MAX_READ) {
     return { status: 'invalid', reason: 'after must be >= 0 and limit 1-100.' };
@@ -1382,6 +1396,9 @@ export function readAgentInbox(ref: string, page: { after?: number; limit?: numb
   }
   if (resultOutcome !== undefined && !(WORK_RESULT_OUTCOMES as readonly string[]).includes(resultOutcome)) {
     return { status: 'invalid', reason: 'Invalid result outcome.' };
+  }
+  if (keyFilter !== undefined && (typeof keyFilter !== 'string' || parseClaimKey(keyFilter) === undefined)) {
+    return { status: 'invalid', reason: 'Invalid key.' };
   }
   if (since !== undefined && (!Number.isSafeInteger(since) || since < 0)) {
     return { status: 'invalid', reason: 'Invalid since.' };
@@ -1489,6 +1506,7 @@ export function readAgentInbox(ref: string, page: { after?: number; limit?: numb
       (topicFilter === undefined || groupAddressTopicOf(envelope.to) === topicFilter) &&
       (bodyKindFilter === undefined || busBodyKind(envelope.body) === bodyKindFilter) &&
       (resultOutcome === undefined || busBodyResultOutcome(envelope.body) === resultOutcome) &&
+      (keyFilter === undefined || busBodyClaimKeyMatch(envelope.body, keyFilter)) &&
       (containsNeedle === undefined || busReadContainsMatch(envelope.body, containsNeedle)) ? kind : null;
     if (matchedKind !== null && envelope.origin_bridge === 'agent-chat-owner') {
       try { ownerReceipts ??= readOwnerChatReceipts(ownerChatRoot(options.root)); }
