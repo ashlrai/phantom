@@ -846,6 +846,35 @@ earlier precedence since the recorded decline is the job's terminal
 truth once the worktree clears. `phm fleet lane-starve`, `phm fleet
 launchable`, `phm fleet autopilot` and `phm fleet unfed` feed the same
 evidence into their market replays.
+The derived view also replays dispatchd's duplicate-request deferral —
+the `launch_precheck.request_hash` identity plus the `claimed_requests`
+fold the launch fill builds before the market chooses. Each surviving
+candidate's request — repo cell, the sorted non-scheduling `(attrs)`
+tokens (`P\d+` and `pool=`/`tier=`/`repo=` excluded), the task text
+after `): ` and the prompt's before/after context around the task line,
+with the standard router-queue preamble stripped — hashes to the digest
+the claim row's `request_hashes` list records at launch;
+`RQ-DRAIN-PHX-REB-<n>` jobs on the phantom repo normalize their own id
+to `<job>` and `RQ-(FIXUP|REBASE|RECUT)-<repo>-<pr>` repair targets
+carry their kind/pr identity. A ready row whose digest an active claim
+already owns defers every tick (`dispatch_deferred` with reason
+`duplicate-request`, `repeatOf` naming the owner) unless the owner is
+the row's own job, and the replay records `duplicate_request` instead
+of `deferred_after_selection` on every lane view — after the `retired`
+drop and before the RESULT/lease dead-supply codes, exactly dispatchd's
+order — beside any genuine market rejections, so already-claimed
+duplicate work never counts as feedable or launchable. The owner set is
+`alive | ACTIVE_LAUNCHES`; the replay sees only the ledger-evidenced
+half — claims whose job `activeLaunchJobs` still counts in flight — so
+a duplicate owned solely by host-process liveness stays unmodelled, the
+same lower-bound caveat the sibling folds carry. The hash needs each
+row's own prompt cell (`rd(f[4])` semantics: strict UTF-8, universal
+newlines, `''` on failure — a cell that does not resolve produces no
+verdict, never a guessed duplicate), and the fold reads the same
+bounded jobs tail plus those cells, so it stays unmodelled without
+ready text or a readable ledger. `phm fleet lane-starve`, `phm fleet
+launchable`, `phm fleet autopilot` and `phm fleet unfed` feed the same
+evidence into their market replays.
 Ready rows are validated exactly like the dispatcher's
 `work_market.requirements`: a malformed job id, tier or requirements spec —
 including a spec-less row whose `queue/router-queue.md` `(attrs)` envelope

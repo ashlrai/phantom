@@ -39,6 +39,7 @@ import { readReadyAdmission } from './ready-admission.js';
 import { readReadyDeadJobs } from './ready-dead.js';
 import { readReadyWorktrees } from './ready-worktree.js';
 import { activeLaunchJobs } from './active-attempts.js';
+import { readReadyDuplicateRequests } from './duplicate-request.js';
 import { readyHints } from './unfed-capacity.js';
 import { readFleetQueue, readSource, type FleetQueueV1, type Source } from './runs-parked-queue.js';
 import { clampLocalTarget, LOCAL_LANE } from './local-capacity.js';
@@ -278,6 +279,13 @@ export async function readFleetAutopilotState(
   const activeAttempts = readyMarket.state === 'healthy' && jobsMarket.state === 'healthy'
     ? activeLaunchJobs(jobsMarket.text)
     : null;
+  // dispatchd's duplicate-request deferral — a ready row whose request_hash
+  // an ACTIVE_LAUNCHES claim already owns defers every tick — folds the same
+  // jobs tail plus each row's own prompt cell; undefined without a
+  // verifiably readable ledger pair, like the other ledger gates.
+  const duplicateRequests = readyMarket.state === 'healthy' && jobsMarket.state === 'healthy'
+    ? await readReadyDuplicateRequests(readyMarket.text, routerQueueMd.text || null, jobsMarket.text)
+    : null;
   // dispatchd's pre-market dead-supply drops — RETIRED listings, RESULT
   // receipts and .batched leases — are runs-root reads like the other gate
   // inputs; the queue/run listing feeds the lease leg and stays optional.
@@ -311,10 +319,11 @@ export async function readFleetAutopilotState(
           deadJobs: deadJobs ?? null,
           worktrees: worktrees ?? null,
           activeAttempts,
+          duplicateRequests: duplicateRequests ?? null,
           nowMs: generatedAt.getTime(),
           ...(status.localGates ?? {}),
         },
-        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null, worktrees ?? null, activeAttempts).rows,
+        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null, worktrees ?? null, activeAttempts, duplicateRequests ?? null).rows,
         ...(status.healthy !== undefined && status.healthy.size > 0 ? { healthy: status.healthy } : {}),
       }
     : null;
