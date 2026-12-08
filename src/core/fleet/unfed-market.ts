@@ -214,6 +214,18 @@ export interface UnfedMarketInputs {
    * every tick on every lane; absent or null keeps the gate unmodelled and
    * rows count exactly like before. */
   repoPauses?: ReadonlySet<string> | null;
+  /** dispatchd's parent-active deferrals — the job ids that are undone
+   * `-CR1` recovery children whose parent is provably still active: in
+   * queue/run's `.reaping` set, in ACTIVE_LAUNCHES, or holding a
+   * ~/Projects/ashlrai/wt/<parent> dir (readReadyRecoveryWaits). dispatchd
+   * checks the child right after the claude-recovery drop and before
+   * ACTIVE_LAUNCHES, deferring it every tick while the parent union —
+   * alive | reaping | publishing | ACTIVE_LAUNCHES | wt/<parent> — holds;
+   * the replay models the runs-root and host legs, so a parent alive only
+   * through dispatchd's process scan stays unmodelled — a lower bound,
+   * never a guessed wait. Absent or null keeps the gate unmodelled and
+   * rows count exactly like before. */
+  recoveryWaits?: ReadonlySet<string> | null;
   /** Evaluation instant (epoch ms); adaptive signals older than 300 s are ignored, status.json's last_tick freshness is judged against it, and the weekly-quota pacing gate measures each lane's reset_at window from it. */
   nowMs?: number;
   /** status.json admission.local_mid — codex-local mid-tier jobs holding slots at the tick; absent or null stays unknown. */
@@ -323,6 +335,14 @@ export interface ReadyMarketRow extends ReadyMarketFields {
    * supplied no evidence or the repo is not paused — unmodelled and clean
    * read the same. */
   repoPaused?: boolean | null;
+  /** dispatchd's parent-active deferral verdict for this job — true while
+   * the row is an undone `-CR1` recovery child whose parent is provably
+   * still active (readReadyRecoveryWaits: `.reaping`, ACTIVE_LAUNCHES or a
+   * live wt/<parent> dir — the replay's modelled legs of dispatchd's
+   * alive|reaping|publishing|ACTIVE_LAUNCHES|wt union). Null/absent when
+   * the caller supplied no evidence or no modelled leg holds the parent —
+   * unmodelled and clean read the same. */
+  parentActive?: boolean | null;
 }
 
 const parseJson = (text: string | null | undefined): unknown => {
@@ -531,6 +551,7 @@ export function readyMarketLine(
   activeAttempts?: ReadonlySet<string> | null,
   duplicateRequests?: ReadonlyMap<string, string> | null,
   repoPauses?: ReadonlySet<string> | null,
+  recoveryWaits?: ReadonlySet<string> | null,
 ): ReadyMarketRow | 'invalid' | null {
   if (!line.trim() || line.startsWith('#')) return null;
   const cols = line.split('\t');
@@ -588,6 +609,7 @@ export function readyMarketLine(
     activeAttempt: activeAttempts?.has(job) === true ? true : null,
     duplicateOwner: duplicateRequests?.get(job) ?? null,
     repoPaused: repoPauses?.has(job) === true ? true : null,
+    parentActive: recoveryWaits?.has(job) === true ? true : null,
   };
 }
 
@@ -617,6 +639,10 @@ export function readyMarketLine(
  * `repoPauses` carries dispatchd's repo-priority pause verdicts the same
  * way (readReadyRepoPauses) — the job ids whose repo the owner paused;
  * absent keeps that gate unmodelled.
+ * `recoveryWaits` carries dispatchd's parent-active deferral verdicts the
+ * same way (readReadyRecoveryWaits) — the job ids of undone recovery
+ * children whose parent is provably still active; absent keeps that gate
+ * unmodelled.
  */
 export function parseReadyMarketRows(
   readyTsv: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
@@ -628,11 +654,12 @@ export function parseReadyMarketRows(
   activeAttempts?: ReadonlySet<string> | null,
   duplicateRequests?: ReadonlyMap<string, string> | null,
   repoPauses?: ReadonlySet<string> | null,
+  recoveryWaits?: ReadonlySet<string> | null,
 ): { rows: ReadyMarketRow[]; invalid: number } {
   const rows: ReadyMarketRow[] = [];
   let invalid = 0;
   for (const line of readyTsv.split('\n')) {
-    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses);
+    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits);
     if (row === 'invalid') invalid++;
     else if (row !== null) rows.push(row);
   }
@@ -1157,6 +1184,20 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
   // it and supersedes deferred_after_selection.
   if (row.deadCode === 'recovery_superseded' || row.deadCode === 'recovery_done') {
     return reasons.length ? [...reasons, row.deadCode] : [row.deadCode];
+  }
+  // dispatchd's parent-active deferral runs right after the
+  // claude-recovery drop and before ACTIVE_LAUNCHES: a ready row that is
+  // an undone -CR1 recovery child waits (`rest.append`) every tick while
+  // its parent job is still active — dispatchd's union is alive | reaping
+  // | publishing | ACTIVE_LAUNCHES | wt/<parent>, of which the replay
+  // models the queue/run .reaping listing, the jobs-ledger
+  // ACTIVE_LAUNCHES fold and the host wt/<parent> probe; a parent alive
+  // only through dispatchd's process scan stays unmodelled, the same
+  // lower-bound caveat the sibling folds carry. Like the other
+  // pre-market verdicts it keeps genuine market rejections beside it and
+  // supersedes deferred_after_selection.
+  if (row.parentActive === true) {
+    return reasons.length ? [...reasons, 'parent_active'] : ['parent_active'];
   }
   // dispatchd's ACTIVE_LAUNCHES gate runs per ready row before the market
   // chooses: a row whose job still has an unfinished launch or

@@ -182,8 +182,9 @@ export function recoveryRelations(text: string | null | undefined): RecoveryRela
  * by its `-CR1` child, and a recovery child whose attempt already finished is
  * stale. Returns the dead-supply code, or null when the row is not a recovery
  * drop. The sibling parent-active deferral (`parent in alive | reaping |
- * publishing | ACTIVE_LAUNCHES or wt/<parent>` exists) stays unmodelled — it is
- * a `rest.append` wait, not a drop, so those rows keep scoring like before.
+ * publishing | ACTIVE_LAUNCHES or wt/<parent>` exists) is a `rest.append`
+ * wait, not a drop — readReadyRecoveryWaits models its runs-root and host
+ * legs as the `parent_active` verdict.
  */
 export function recoveryDeadCode(job: string, relations: RecoveryRelations): string | null {
   if (relations.parents.has(job)) return DEAD_SUPPLY_RECOVERY_PARENT;
