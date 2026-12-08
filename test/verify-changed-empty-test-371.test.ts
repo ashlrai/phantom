@@ -33,7 +33,9 @@ describe('emptyChangedTests', () => {
     "const suite = await import('../src/core/verse/fleet-graph-api.test.ts');\n",
     "import '../src/core/fleet/red-pr-fix-job.test.tsx';\n",
   ])('accepts a registration shim whose only payload is a suite import', (text) => {
-    expect(emptyChangedTests(['test/shim.test.ts'], () => text)).toEqual([]);
+    expect(emptyChangedTests(['test/shim.test.ts'], (actual: string) => (
+      actual === resolve('test/shim.test.ts') ? text : 'it("works", () => {});\n'
+    ))).toEqual([]);
   });
 
   it.each([
