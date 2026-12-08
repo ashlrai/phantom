@@ -1912,6 +1912,7 @@
     "src/core/learning/agent-work-transitions.ts",
     "src/core/learning/attempt-shape.ts",
     "src/core/learning/causal.ts",
+    "src/core/learning/learning-eligibility.ts",
     "src/core/learning/policy-assignment-identity.ts",
     "src/core/learning/policy-assignment-receipts.ts",
     "src/core/learning/routing-assignment-receipt.ts",
