@@ -123,7 +123,8 @@ Both views still require a live peer session and write nothing.
 `phm agentnet peers work-feed` accepts the same query every other work-feed
 surface validates — the `parseBusWorkFeedQuery` contract `phm fleet
 work-feed`, `phm agents bus work feed`, `GET /api/verse/agent-bus/work-feed`
-and `fleet_work_feed` share: `--claims`, `--open`, `--claimable`, `--status`,
+and `fleet_work_feed` share: `--claims`, `--open`, `--claimable`,
+`--diverged`, `--status`,
 `--job`, `--repo`, `--provider`, `--tier`, `--to`, `--with`, `--owner`,
 `--exclude-owner`, `--channel`, `--topic`, `--result`, `--id`, `--since`,
 `--before`, `--contains` and `--limit`,

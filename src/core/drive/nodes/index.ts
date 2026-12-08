@@ -1,6 +1,6 @@
 import type { JobClaim, LeaderLease, NodeSession, QueueJobV1, QueueV1 } from './queue-v1.js';
 import { validNodeTask, type EmbeddedNodeTask } from './task.js';
-import { NODE_OFFLINE_MS, actionableClaim, jobBlockers, nodeCapacityView, nodeCanAcceptWork, openJobsForNode, planRoutes, routable, type RouteAssignment } from './router.js';
+import { NODE_OFFLINE_MS, actionableClaim, fencedJobsForNode, jobBlockers, nodeCapacityView, nodeCanAcceptWork, openJobsForNode, planRoutes, routable, type RouteAssignment } from './router.js';
 import { validCap, validId, validSecretName, type NodeAuth, type NodesState, type NodesStore } from './state.js';
 import { isLocalModelCap } from '../../local-runtime/omlx/models.js';
 import { isVersionCap } from './phm-version.js';
@@ -68,6 +68,15 @@ export interface JobView {
    * as zero. Kept off pull's job payload, which feeds the runner's closed
    * request protocol. */
   enqueuedAt?: number;
+  /** Status views only: this job's route assignment, inlined so a `--json`
+   * consumer reads the routing verdict on the job itself instead of joining
+   * `jobs[]` to `routes[]` by id. `nodeId` names the node the plan assigned —
+   * null when no live node can take it — and `fix` carries the same
+   * unroutable-job fix `routes[]` reports (absent on an assigned route).
+   * Present only for jobs `planRoutes` routed this read: a completed job, an
+   * ownerless legacy job or one outside the caller's scope has no assignment
+   * and the field stays absent rather than claiming "unrouted". */
+  route?: { nodeId: string | null; fix?: string };
 }
 
 /** Withdrawal result text; producerWithdrawn distinguishes it from a node result. */
@@ -157,6 +166,12 @@ export interface NodeView {
    * same rule beat's `open` follows — so the field stays absent there
    * rather than reading as an all-clear. */
   openJobs?: number;
+  /** The fenced complement of `openJobs`: scoped routable jobs this node
+   * cannot take because of a cap, auth or decline fence, with the same
+   * breakdown an empty `pull` reports. Standalone registries only, the
+   * same rule `openJobs` follows — absent on a pool witness and whenever
+   * `openJobs` is. */
+  fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[] };
 }
 
 export interface Pulled {
@@ -514,6 +529,13 @@ export class DriveNodes implements QueueV1 {
         increment(reservedByNode, route.nodeId);
         increment(reservedByHost, hosts.get(route.nodeId) ?? route.nodeId);
       }
+      const scopedRoutes = routes.filter(a => scope.has(a.owner));
+      // Inline each job's route verdict so a --json consumer reads it on the
+      // job itself: routes[] stays the authoritative per-owner list, and this
+      // map only joins it back onto the jobs it already covers — a job with no
+      // assignment (completed, unroutable-this-read or out of scope) keeps the
+      // field absent rather than reading as unrouted.
+      const routeByJob = new Map(scopedRoutes.map(a => [a.jobId, a]));
       return {
         owners: [...scope], asOf: now, hostLatency,
         nodes: scopedRecords
@@ -535,17 +557,28 @@ export class DriveNodes implements QueueV1 {
               // the pool worker, not `phm node pull`, so the open count would
               // name work this node cannot take — the same rule beat's `open`
               // follows. The caller's scope bounds the count so a scoped read
-              // never reports another owner scope's queue depth.
-              ...(state.pool === undefined ? { openJobs: openJobsForNode(state, n, scope) } : {}) };
+              // never reports another owner scope's queue depth. The fenced
+              // complement rides beside it so a scoped read can tell "queue
+              // empty" from "work waits behind a fence this node does not
+              // satisfy" — the same breakdown an empty pull reports.
+              ...(state.pool === undefined ? { openJobs: openJobsForNode(state, n, scope),
+                fenced: fencedJobsForNode(state, n, scope) } : {}) };
           })
           .sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1)),
-        jobs: state.jobs.filter(j => j.owner && scope.has(j.owner)).map(j => ({ ...this.jobView(j),
-          // enqueuedAt rides the status view only: pull's job payload feeds the
-          // runner's closed request protocol, which a claimed job has no wait
-          // age for anyway.
-          ...(j.enqueuedAt === undefined ? {} : { enqueuedAt: j.enqueuedAt }),
-          ...(actionableClaim(state, j, now) ? { claimedBy: j.claim!.nodeId } : {}) })),
-        routes: routes.filter(a => scope.has(a.owner)),
+        jobs: state.jobs.filter(j => j.owner && scope.has(j.owner)).map(j => {
+          const route = routeByJob.get(j.id);
+          return { ...this.jobView(j),
+            // enqueuedAt rides the status view only: pull's job payload feeds the
+            // runner's closed request protocol, which a claimed job has no wait
+            // age for anyway.
+            ...(j.enqueuedAt === undefined ? {} : { enqueuedAt: j.enqueuedAt }),
+            ...(actionableClaim(state, j, now) ? { claimedBy: j.claim!.nodeId } : {}),
+            // route rides the status view only for the same reason: it is the
+            // plan's verdict on this job, never part of the pull contract.
+            ...(route === undefined ? {} : { route: { nodeId: route.nodeId,
+              ...(route.fix === undefined ? {} : { fix: route.fix }) } }) };
+        }),
+        routes: scopedRoutes,
       };
     });
   }

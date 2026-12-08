@@ -150,6 +150,21 @@ function gateVerdict(control: PromptArmEval, challenger: PromptArmEval, gate: Pr
 }
 
 /**
+ * The class a dataset line belongs to. Lines carrying `prompt_class_id` —
+ * trajectory-sourced folds stamp the dispatch-time classification because
+ * they never retain the task text the spec's matchers would need — group
+ * by that recorded id, never by re-derivation. A recorded id matching no
+ * spec class excludes the line from every cohort: it belongs to a
+ * different experiment, and guessing would fabricate membership. Lines
+ * without it classify through the spec's decision-time matchers exactly
+ * as before.
+ */
+function datasetJobClassId(job: RouterEvalDataset['jobs'][number], spec: PromptExperimentSpec): string | null {
+  if (typeof job.prompt_class_id === 'string' && job.prompt_class_id !== '') return job.prompt_class_id;
+  return classifyPromptJob(policyJobView(job), spec);
+}
+
+/**
  * Replay the experiment: group the dataset into classes, evaluate the control
  * and every challenger over each cohort, and gate each pairing. Deterministic
  * given the dataset — `generatedAt` is the only wall-clock field.
@@ -165,7 +180,7 @@ export function evaluatePromptExperiment(
   const promotions: PromptPromotionRecord[] = [];
 
   for (const cls of spec.classes) {
-    const cohort = dataset.jobs.filter((j) => classifyPromptJob(policyJobView(j), spec) === cls.id);
+    const cohort = dataset.jobs.filter((j) => datasetJobClassId(j, spec) === cls.id);
     const control = armEval(dataset, cohort, cls.control);
     const challengers: PromptChallengerResult[] = cls.challengers.map((arm) => {
       const evaluation = armEval(dataset, cohort, arm);

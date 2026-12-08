@@ -101,6 +101,50 @@ export function openJobsForNode(state: NodesState, node: NodeRecord, owners?: Re
   return open;
 }
 
+/** The fenced complement of `openJobsForNode`: routable jobs inside the
+ * node's owner scopes (and the caller's `owners` filter, when given) that
+ * carry at least one cap, auth or decline fence — the work `open` leaves
+ * out and the reason an empty pull can read as a fenced queue rather than
+ * an empty one. The breakdown mirrors the `fenced` block an empty `pull`
+ * reports: `jobs` counts fenced jobs while `caps`/`auth`/`declined` count
+ * the fence kinds (a job fenced on two kinds counts once in `jobs` and once
+ * in each kind), and `capsNeeded` is the sorted union of required caps a
+ * `--caps` rejoin could advertise — version-report caps excluded, the same
+ * rule pull applies. `declined` is session-scoped: it names jobs this
+ * node's CURRENT session declined, so an expired record's stale session
+ * still answers for the record it carries. Present only where the registry
+ * is standalone — the same rule `openJobs` follows. */
+export function fencedJobsForNode(
+  state: NodesState,
+  node: NodeRecord,
+  owners?: ReadonlySet<string>,
+): { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[] } {
+  const now = state.observedAt;
+  const fencedBy = { caps: 0, auth: 0, declined: 0 };
+  const capsNeeded = new Set<string>();
+  let jobs = 0;
+  for (const job of state.jobs) {
+    if (job.owner === undefined || node.owners?.includes(job.owner) !== true) continue;
+    if (owners !== undefined && !owners.has(job.owner)) continue;
+    if (!routable(job, now)) continue;
+    const blockers = jobBlockers(node, job);
+    if (blockers.length === 0) continue;
+    jobs++;
+    for (const b of blockers) {
+      const kind = b.split(':')[0];
+      if (kind === 'caps') {
+        fencedBy.caps++;
+        if (b.startsWith('caps:')) {
+          for (const cap of b.slice(5).split(',')) if (!isVersionCap(cap)) capsNeeded.add(cap);
+        }
+      } else if (kind === 'auth') fencedBy.auth++;
+      else if (kind === 'declined') fencedBy.declined++;
+    }
+  }
+  return { jobs, caps: fencedBy.caps, auth: fencedBy.auth, declined: fencedBy.declined,
+    capsNeeded: [...capsNeeded].sort() };
+}
+
 /** The parenthetical plan/status note for a job still awaiting a taker that
  * declares secret NAMES, or null when it declares none. Every shipped
  * automated runner — the pool worker, the reference runner and the light
@@ -184,9 +228,24 @@ function capsRejoinFix(job: QueueJobV1, candidates: NodeRecord[], pooled: boolea
   const capsArg = caps.length ? ` --caps ${caps.join(',')}` : '';
   const slots = best.slotsBound === undefined ? '' : ` --slots ${best.slotsBound}`;
   const rejoin = `phm node join --node ${best.nodeId} --owner ${owners}${capsArg}${slots}`;
+  // The candidate is always a live node (inScope filters liveNodes), and a live
+  // node refuses join as node-already-live — so the printed recovery is
+  // leave-then-join, the same sequence capacityFix's zero-bound remedy and the
+  // join refusal itself name. On the standalone registry both commands run on
+  // this machine, so the fix prints the leave — session included, the same
+  // evidence staleBeatFix names — ahead of the join rather than letting the
+  // first paste dead-end on the refusal; the join still closes the fix, so
+  // routesWithJoinWatch appends --watch exactly as before. A pool node's
+  // session lives on the primary's witness a local leave cannot reach, and its
+  // worker rejoins on its own expired-session path, so the pool fix stays the
+  // bare rejoin guidance — the same boundary ghAuthNote draws for beat
+  // commands.
+  const recovery = pooled
+    ? `rejoin with: ${rejoin}`
+    : `leave and rejoin — ${`phm node leave --node ${best.nodeId} --session ${best.session}`}; then rejoin with: ${rejoin}`;
   // The caveat precedes the command so the fix still ends in the join — the
   // shape routesWithJoinWatch rewrites with --watch on the standalone path.
-  return `No node owned by '${job.owner}' advertises every required cap (${requires.join(',')}).${versionCapNote(versioned)}${ghAuthNote(requires, pooled)} On ${best.nodeId}, rejoin with: ${rejoin}`;
+  return `No node owned by '${job.owner}' advertises every required cap (${requires.join(',')}).${versionCapNote(versioned)}${ghAuthNote(requires, pooled)} On ${best.nodeId}, ${recovery}`;
 }
 
 /** The fix when no live node belongs to the job's owner scope at all: a first
@@ -230,6 +289,48 @@ function staleBeatFix(job: QueueJobV1, state: NodesState, now: number): string |
   const node = stale[0];
   if (node === undefined) return undefined;
   return `Node '${node.nodeId}' has a live session but a stale heartbeat, so the router offers it no work. Run: phm node beat --node ${node.nodeId} --session ${node.session} --watch`;
+}
+
+/** The fix when no routing-live node belongs to the job's owner scope but the
+ * store still holds that scope's expired records: the bare first join would
+ * run — a dead record never refuses it — yet it re-advertises only the job's
+ * caps, so every other cap, owner scope and the slot bound the record carried
+ * drops silently (the join reply's joinDrops warning only reports the loss
+ * after it happened). The standalone registry is single-host authority — every
+ * record in it is a session this computer once ran, whatever id it joined
+ * under — so naming the record's own rejoin restores the profile it last
+ * advertised: all its owners, its caps unioned with the job's requires (the
+ * same merge capsRejoinFix applies, minus version-report caps join re-derives
+ * from the running build), and the durable slotsBound — never the live
+ * `slots` a measured hold or a beat-level --slots zeroed, the same rule
+ * joinHintCommand and nodeProfile follow. No leave precedes the join: the
+ * dead session holds nothing, so join replaces the record outright. The
+ * candidate is the expired record missing the fewest required caps, ties
+ * keeping the lowest node id — the same ordering capsRejoinFix uses; the
+ * record's stale auth verdict does not rank it because the join re-probes the
+ * gh login itself, which is also why ghAuthNote still applies. Standalone
+ * only: a pool node's session lives on the primary's witness and its worker
+ * rejoins on its own expired-session path, so the generic first-join fix
+ * stands there — the same boundary staleBeatFix draws. The fix ends in the
+ * join command, so routesWithJoinWatch adds --watch exactly as it does for
+ * the owner fix. Undefined when no expired record serves the scope, leaving
+ * firstJoinFix. */
+function expiredRejoinFix(job: QueueJobV1, state: NodesState, now: number): string | undefined {
+  if (state.pool !== undefined) return undefined;
+  const requires = job.requires ?? [];
+  const missing = (n: NodeRecord) => requires.filter(c => !(n.caps ?? []).includes(c)).length;
+  const candidates = state.nodes
+    .filter(n => n.owners?.includes(job.owner!) === true && n.expiresAt <= now)
+    .sort((a, b) => (a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0));
+  const best = candidates.length === 0 ? undefined
+    : candidates.reduce((a, b) => (missing(b) < missing(a) ? b : a));
+  if (best === undefined) return undefined;
+  const caps = [...new Set([...(best.caps ?? []).filter(c => !isVersionCap(c)),
+    ...requires.filter(c => !isVersionCap(c))])];
+  const capsArg = caps.length ? ` --caps ${caps.join(',')}` : '';
+  const slots = best.slotsBound === undefined ? '' : ` --slots ${best.slotsBound}`;
+  const owners = best.owners?.join(',') ?? job.owner!;
+  return `No live node belongs to owner '${job.owner}'.${versionCapNote(requires.filter(isVersionCap))}${ghAuthNote(requires, false)} On ${best.nodeId}, rejoin with: phm node join --node ${best.nodeId} --owner ${owners}${capsArg}${slots}`;
 }
 
 /** An observation timestamp is evidence only inside two heartbeat intervals:
@@ -525,7 +626,8 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
     // capacity-blocked nodes passed every fence and stay the fallback once a
     // slot frees, so naming auth first loses nothing and hides no real wait.
     const fix = inScope.length === 0
-      ? staleBeatFix(job, state, now) ?? firstJoinFix(job, requires, state.pool !== undefined)
+      ? staleBeatFix(job, state, now) ?? expiredRejoinFix(job, state, now)
+        ?? firstJoinFix(job, requires, state.pool !== undefined)
       : reasons.has('auth')
         ? authFix(job, nodes, state, authStates)
         : reasons.has('capacity')

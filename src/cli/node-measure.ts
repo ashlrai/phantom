@@ -12,9 +12,9 @@ Default output is the bare sample, so command substitution pastes it directly; -
 wraps it in the standard {schemaVersion,command} envelope, which 'phm node beat --capacity'
 accepts as the same sample. Every number is measured on
 this machine; nothing is invented, nothing leaves it. A node whose measured hold the
-sample schema cannot express (cpu-*, host-slots-*) exits 1: omit --capacity on that
-beat, as the pool worker does, so the node holds admission rather than reading
-wrongly ready. The paste stays safe either way — an empty --capacity value (this
+sample schema cannot express (cpu-*, host-slots-*) exits 1. Omit --capacity to let
+a local beat measure again. For an explicitly held beat, pass --slots 0 so the
+node does not reuse a previous positive slot bound. The paste stays safe either way — an empty --capacity value (this
 exit-1 case under command substitution) pins no sample, so the beat measures
 fresh exactly as if the flag were omitted.`;
 

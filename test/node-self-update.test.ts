@@ -225,6 +225,32 @@ describe('phm node self-update', () => {
     expect(text).toContain('phm node join --node n2 --owner ashlr --watch');
     expect(text).not.toContain('reuses its stored profile');
   });
+  it('restores every advertised owner scope in the standalone rejoin hint', async () => {
+    // The real defaultNodes path: view() scopes NodeView.owners to the queried
+    // scope, so without the snapshot recovery a node joined under two scopes
+    // would get a re-join naming only the queried one — silently dropping the
+    // other from the advertised profile the plan claims to keep.
+    const [{ DriveNodes, LocalNodesStore }, { ashlrHome }, { canonicalPath, privateDirectory }, { join: joinPath }] = await Promise.all([
+      import('../src/core/drive/nodes/index.js'), import('../src/core/cloud/store.js'),
+      import('../src/core/universe/artifacts.js'), import('node:path')]);
+    const drive = new DriveNodes({ transaction: fn => new LocalNodesStore(privateDirectory(canonicalPath(joinPath(ashlrHome(), 'nodes')))).transaction(fn) });
+    const session = drive.join('n1', { owners: ['acme', 'ops'], caps: ['codex', 'phm-3.30.20'] });
+    expect(session).not.toBeNull();
+    try {
+      const out: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+      vi.spyOn(console, 'error').mockImplementation((s: string) => { out.push(s); });
+      // No deps.nodes: defaultNodes reads the relocated standalone store, so
+      // the scoped view's owner filter is the production code path under test.
+      const code = await cmdNodeSelfUpdate(['--owner', 'acme', '--target', '3.30.34'], { localVersion: () => '3.30.34' });
+      expect(code).toBe(0);
+      const text = out.join('\n');
+      expect(text).toContain('phm node join --node n1 --owner acme,ops --caps codex --watch');
+      expect(text).not.toContain('--owner acme ');
+    } finally {
+      if (session) drive.leave(session);
+    }
+  });
   it('returns a fixed error when the registry cannot be read', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdNodeSelfUpdate(['--owner', 'ashlr'], { nodes: async () => { throw new Error('ssh secret detail'); }, localVersion: () => '1.0.0' })).toBe(1);

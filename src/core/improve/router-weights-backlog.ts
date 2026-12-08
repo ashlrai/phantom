@@ -175,6 +175,20 @@ function evidenceText(e: RouterWeightEvidence): string {
     host.push(`pressured:${e.launch_pressured}`);
     parts.push(`launch_host=${host.join(',')}`);
   }
+  if (e.launch_failures_known > 0) {
+    const bits: string[] = [];
+    if (e.launch_fail_reasons !== null && e.launch_fail_reasons.length > 0) {
+      bits.push(`reasons:${e.launch_fail_reasons.map((r) => `${r.reason}:${r.jobs}`).join(',')}`);
+    }
+    if (e.launch_fail_classes !== null && e.launch_fail_classes.length > 0) {
+      bits.push(`classes:${e.launch_fail_classes.map((r) => `${r.class}:${r.jobs}`).join(',')}`);
+    }
+    if (e.launch_fail_actions !== null && e.launch_fail_actions.length > 0) {
+      bits.push(`actions:${e.launch_fail_actions.map((r) => `${r.action}:${r.jobs}`).join(',')}`);
+    }
+    if (e.launch_fail_attempt_mean !== null) bits.push(`attempt_mean:${round(e.launch_fail_attempt_mean)}(${e.launch_fail_attempt_known})`);
+    parts.push(`launch_fail=${e.launch_failures_known}` + (bits.length > 0 ? `(${bits.join(',')})` : ''));
+  }
   if (e.wall_s_mean !== null) parts.push(`wall_s=${round(e.wall_s_mean)}(${e.wall_known})`);
   if (e.ttm_s_mean !== null) parts.push(`ttm_s=${round(e.ttm_s_mean)}(${e.ttm_known})`);
   if (e.queue_wait_s_mean !== null) parts.push(`queue_wait_s=${round(e.queue_wait_s_mean)}(${e.queue_wait_known})`);
@@ -270,13 +284,19 @@ function evidenceText(e: RouterWeightEvidence): string {
         ? `(${e.recovery_reasons.map((r) => `${r.reason}:${r.jobs}`).join(',')})` : ''));
   }
   if (e.spawned_recovery_known > 0) parts.push(`spawned_recovery=${e.spawned_recovery_known}`);
+  if (e.red_master_known > 0) {
+    parts.push(`red_master=${e.red_master_known}` +
+      `(unresolved:${e.red_master_unresolved},minutes_to_fix:${e.red_master_minutes_to_fix_mean ?? 'unknown'})`);
+  }
   if (e.merge_queue_known > 0) {
     parts.push(`merge_queue=${e.merge_queue_known}` +
       (e.merge_queue_blocked_reasons !== null && e.merge_queue_blocked_reasons.length > 0
         ? `(blocked:${e.merge_queue_blocked_known}[${e.merge_queue_blocked_reasons.map((r) => `${r.reason}:${r.jobs}`).join(',')}],` +
-          `check_failures:${e.merge_queue_check_failures_known},conflicts:${e.merge_queue_conflicts_known},` +
+          `check_failures:${e.merge_queue_check_failures_known},required_check_failures:${e.merge_queue_required_check_failures_known},` +
+          `checks_passed:${e.merge_queue_checks_passed_known},conflicts:${e.merge_queue_conflicts_known},` +
           `retries:${e.merge_queue_retries_known},recuts:${e.merge_queue_recuts_known})`
-        : `(check_failures:${e.merge_queue_check_failures_known},conflicts:${e.merge_queue_conflicts_known},` +
+        : `(check_failures:${e.merge_queue_check_failures_known},required_check_failures:${e.merge_queue_required_check_failures_known},` +
+          `checks_passed:${e.merge_queue_checks_passed_known},conflicts:${e.merge_queue_conflicts_known},` +
           `retries:${e.merge_queue_retries_known},recuts:${e.merge_queue_recuts_known})`));
   }
   if (e.repos_known > 0 && e.repos !== null) {
@@ -295,6 +315,9 @@ function evidenceText(e: RouterWeightEvidence): string {
     parts.push(`batch=${e.batch_members_known}` +
       `(sized:${e.batch_size_known}` +
       (e.batch_size_mean !== null ? `,size_mean:${round(e.batch_size_mean)}` : '') + ')');
+  }
+  if (e.areas_known > 0 && e.areas !== null) {
+    parts.push(`areas=${e.areas_known}(${e.areas.map((a) => `${a.area}:${a.jobs}`).join(',')})`);
   }
   if (e.experiment_arms_known > 0 && e.experiment_arms !== null) {
     parts.push(`experiment_arms=${e.experiment_arms_known}` +
@@ -406,7 +429,10 @@ function resolutionText(set: RouterWeightProposalSet, read: RouterOutcomeRead): 
     parts.push(`lane_blocked=${set.unknown_lane_blocked}` + (codes === '' ? '' : `(${codes})`));
   }
   if (read.merge_events_state === 'read' && set.unknown_merge_queue > 0) {
-    const queue = `check_failures:${set.unknown_merge_queue_check_failures},conflicts:${set.unknown_merge_queue_conflicts},` +
+    const queue = `check_failures:${set.unknown_merge_queue_check_failures},` +
+      `required_check_failures:${set.unknown_merge_queue_required_check_failures},` +
+      `checks_passed:${set.unknown_merge_queue_checks_passed},` +
+      `conflicts:${set.unknown_merge_queue_conflicts},` +
       `retries:${set.unknown_merge_queue_retries},recuts:${set.unknown_merge_queue_recuts}`;
     const blocked = set.unknown_merge_queue_blocked > 0
       ? `blocked:${set.unknown_merge_queue_blocked}` +
@@ -414,6 +440,14 @@ function resolutionText(set: RouterWeightProposalSet, read: RouterOutcomeRead): 
           ? `[${set.unknown_merge_queue_blocked_reasons.map((r) => `${r.reason}:${r.jobs}`).join(',')}]` : '') + ','
       : '';
     parts.push(`merge_queue=${set.unknown_merge_queue}(${blocked}${queue})`);
+  }
+  // The red-master incident join is post-merge breakage evidence on the
+  // same standing PR claim: the incident's own record proves the merge
+  // landed and broke main, so it reads beside merge_queue as
+  // queue-side diagnostic context — never a merge verdict, never a
+  // reduction of the unresolved remainder.
+  if (read.red_master_state === 'read' && set.unknown_red_masters > 0) {
+    parts.push(`red_masters=${set.unknown_red_masters}`);
   }
   if (read.cross_review_state === 'read' && set.unknown_cross_reviews > 0) {
     const verdicts = tallyText(set.unknown_cross_review_verdicts, (r) => r.verdict);
@@ -502,6 +536,11 @@ function coverageText(read: RouterOutcomeRead): string {
     parts.push(`the merge-events ledger is ${read.merge_events_state}, so merge-queue tallies are unrecorded`);
   } else if (read.merge_events_truncated) {
     parts.push('the merge-events read is a bounded newest-bytes tail, so merge-queue joins cover only the newest bytes');
+  }
+  if (read.red_master_state !== 'read') {
+    parts.push(`the red-master ledger is ${read.red_master_state}, so red-master tallies are unrecorded`);
+  } else if (read.red_master_truncated) {
+    parts.push('the red-master read is a bounded newest-bytes tail, so red_master joins cover only the newest bytes');
   }
   // Revert coverage decides whether a recorded merge counts as held:
   // a degraded revert join lets reverted merges read as held, so the

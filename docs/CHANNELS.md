@@ -202,6 +202,16 @@ for `pendingOutbound` — `phm imessage doctor` is its next step when not
 ready. `phm channels add imessage` refuses: iMessage setup needs macOS Full
 Disk Access and handle detection a config write cannot grant.
 
+The same `ChannelsStatus` rollup is served to MCP-connected agents as
+`ashlr_comms_channels_status` on the native `phm mcp` gateway and as
+`fleet_channels_status` on the isolated fleet server — one shared
+`buildChannelsStatus` read through `src/core/comms/channels-status-mcp.ts`,
+no arguments, `unknown` stays `unknown`. Each row's `credential` enum
+serves as `credentialLocation` — the only key form both surfaces'
+wire scrubbers pass identically — and `next`/`lastSeenAt` are
+home/IP-sanitized with any remaining absolute-path token reduced to
+its basename, so a path or address never leaves.
+
 ## Where to watch it
 
 - **Desktop console** — the Channels pane (one card per channel), the
@@ -796,6 +806,27 @@ scan could hide a held plan, so `unreadable`/`truncated` degrade the
 source — pending stays a stated floor, never a complete count passed off
 as fact; an absent store is `missing` and an uninspectable or
 non-private one `unavailable`) — plus
+resumable `agent-session.v1` sessions (`<ASHLR_HOME>/agent-sessions/*.jsonl`,
+the `phm sessions` store) whose latest turn's queue job is BLOCKED —
+`rescheduling`, the one session status that is pending work; until now the
+only surfaces were `phm sessions list|show`, which an agent had to already
+know to run, so a blocked turn waiting on `phm sessions resume <id>`
+accumulated invisibly beside the queue sources that see only the bare job,
+not the session wrapper that owns the retry. The read is
+`inspectAgentSessions` — each log folded against its queue's CURRENT state
+in memory, the same observation `phm sessions list` applies minus the log
+writes — so an externally replayed or finished turn never lists as
+pending; each rescheduling session lists one warn, non-blocking
+`agent-session-rescheduling` item with `since` the log's last recorded
+time, `expiresAt` null (a blocked turn waits for resume, never a guessed
+deadline), the last turn's queue job id as its `--job` citation and acts
+`phm sessions resume <id>` / `phm sessions show <id>`; `running` turns
+are in flight and `idle`/`terminated` sessions owe nothing. A session
+whose queue cannot be read keeps its last observed status and the detail
+says so, and unreadable session logs or any `queueError` degrade the
+source — pending stays a stated floor, never a complete count passed off
+as fact; an absent store is `missing` and an untrustworthy one
+`unavailable`) — plus
 Gmail archive-plan overages, LinkedIn messages saved as
 JSON files under `<runsDir>/comms/linkedin/inbox/` (answered when a file of the
 same id exists in `.../linkedin/answered/`; replies stay drafts) and live
@@ -1004,8 +1035,9 @@ items naming envelope id, owner labels, cursor and lease deadline,
 expiry that ends the disagreement; `UNKNOWN` — a claim store that could
 not be read — reports `unavailable` with a null pending, never an empty
 verdict passed off as fact, and VERIFIED with both stores absent is
-`missing`; deep links `phm fleet claim-drift`, `phm agents bus show`,
-`phm agents bus claim list --key`) — and the Slack claim-transition
+`missing`; deep links `phm fleet claim-drift --resolve` — the write path
+that heals each reported row and re-reads the verdict — `phm agents bus
+show`, `phm agents bus claim list --key`) — and the Slack claim-transition
 notices the claim-notice pass still owes or can never deliver (the same
 `readClaimNoticeView` projection `ashlr_comms_claim_notices`, `phm fleet
 claim-notices`, the fleet-claim-notices API and the Verse
@@ -1673,7 +1705,40 @@ work item id `--job` already matches; a verified-absent office file is
 `missing` (no assignment can exist) and an unreadable or invalid one
 `unavailable` — an open assignment it may hide stays unknown, never an
 empty office passed off as fact; deep links `phm leader status`, `phm
-leader assign`) — and each
+leader assign`) — and the bounded comms stores' capacity walls (seven
+durable stores refuse or throw once they fill, and until now an agent
+polling this inbox saw a healthy feed right up until `agents bus
+send`/`post` answered 'full', every claim acquire failed, channel
+receives could not commit a dedupe receipt, peer sends refused
+'peer-store-full', context replies had nowhere to spool and the forum
+stopped accepting posts; each leg reads through the same seam its
+sibling source uses — the bus inbox snapshot's post-prune live set
+reconstructs the next append's serialized size byte-exactly (expired
+rows are excluded, never counted as free space, and a skipped row
+means the strict writer fails 'unavailable' before capacity, so the
+'full' bound only proves on a clean store), the coordination claims
+table's live count is the exact row count `persist` writes since dead
+claims drop first, the bus work-claim journal's retained rows join
+each claim to its still-live inbox receipt — the claim's stored ttl
+equals the envelope's, so the mutation sweep lands on the same scan —
+and an unreadable scan leaves only the stored count, which warns
+without proving; the context-reply spool's record files, the peer
+admission ledger's `liveRows` against its own capacity, the channel
+dedupe receipts that never prune and the forum's never-pruned posts
+and threads each warn at 80% of their bound and go high once the
+store's own verdict proves writes refuse now — warn approaching, high
+at the wall, `since`/`expiresAt` null since a capacity snapshot has
+no recorded start and lifts only when the store drains or a bound
+changes, and no item is Mason-blocking — capacity relief is agent or
+operator work; a leg whose store is verified absent counts absent,
+one whose read fails degrades the source with the proven items as a
+floor — never an empty capacity report passed off as fact — every leg
+failed is `unavailable`, and the forum's thread bound refuses only
+new threads while replies to existing ones still land, so it stays
+warn even at the cap; deep links `phm agents bus status`, `phm agents
+bus work claims`, `phm agents bus claim list`, `phm fleet
+context-drain`, `phm agentnet peers read`, `phm channels`, `phm forum
+read`, `phm comms inbox --source store-capacity --json`) — and each
 item carries `act` deep-link commands (`phm fleet
 needs-resolve`, `phm fleet teammate-texts --answered`, `phm fleet
 imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms thread`,
@@ -1743,7 +1808,8 @@ that provably name that job — a bus, mailbox or peer-mail body's
 delivery on a
 job-carrying thread, a conversation thread's jobs, a teammate task's job, a
 seat's `node-job` handoff (a `bus-claim` ref is a claim key, never a job), a
-peer-dispatch receipt's job, a session-handoff journal's job id, a
+peer-dispatch receipt's job, a session-handoff journal's job id, an
+agent session's last-turn queue job id, a
 router-queue row's own READY id, a jobs-stuck marker's own job id, a
 queue-parked row's own job id, one of the gate ids its detail names, or
 one of a parked group's listed job ids, a queue-defect row's own job id

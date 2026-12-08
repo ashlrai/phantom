@@ -1265,6 +1265,61 @@ describe('work-feed --tier filter', () => {
   });
 });
 
+describe('work-feed --diverged filter', () => {
+  it('keeps only jobs whose newest work.result diverges from the last status move', async () => {
+    // fake-job: a complete report lands after the post with no status move —
+    // reported done but never reconciled.
+    append(post, 1, 'fake-agent');
+    now += 10;
+    append({ kind: 'work.result', jobId: post.jobId, claimKey: 'queue:fake-job',
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', outcome: 'complete' }, 2, 'agent:worker');
+    // fake-reflected: the report lands first, then the running status the
+    // announcer posts to reconcile it — the result no longer diverges.
+    now += 10;
+    append({ ...post, jobId: 'fake-reflected' }, 3, 'fake-agent');
+    now += 10;
+    append({ kind: 'work.result', jobId: 'fake-reflected', claimKey: 'queue:fake-reflected',
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', outcome: 'complete' }, 4, 'agent:worker');
+    now += 10;
+    append({ kind: 'work.status', jobId: 'fake-reflected', status: 'running' }, 5, 'fake-agent');
+    // fake-plain: announced with no result at all — nothing to diverge.
+    now += 10;
+    append({ ...post, jobId: 'fake-plain' }, 6, 'fake-agent');
+
+    const log = output();
+    const jobLines = () => log.mock.calls.map(call => String(call[0])).filter(line => line.startsWith('fake-'));
+    expect(await cmdFleetWorkFeed(['--root', root, '--diverged'])).toBe(0);
+    expect(jobLines()).toEqual([expect.stringContaining(`${post.jobId} queued`)]);
+    expect(log.mock.calls.at(-1)?.[0]).toContain('jobs=1');
+    log.mockClear();
+    expect(await cmdFleetWorkFeed(['--root', root, '--diverged', '--json'])).toBe(0);
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).jobs.map((job: { id: string }) => job.id))
+      .toEqual([post.jobId]);
+    // The verdict composes with the other filters and an honest empty page
+    // means nothing diverges — it never implies the claims join.
+    log.mockClear();
+    expect(await cmdFleetWorkFeed(['--root', root, '--diverged', '--result', 'failed', '--json'])).toBe(0);
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).jobs).toEqual([]);
+    log.mockClear();
+    expect(await cmdFleetWorkFeed(['--root', root, '--diverged', '--job', 'fake-plain', '--json'])).toBe(0);
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).jobs).toEqual([]);
+  });
+
+  it('rejects a valued or repeated --diverged with usage on stderr and exit 2', async () => {
+    const log = output();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const args of [['--diverged', 'true'], ['--diverged=false'], ['--diverged', '--diverged'],
+      ['--root', root, '--diverged', '--claims=false']]) {
+      expect(await cmdFleetWorkFeed(args)).toBe(2);
+    }
+    expect(log).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledTimes(4);
+    expect(error.mock.calls[0]?.[0]).toContain('Usage: ashlr fleet work-feed');
+  });
+});
+
 describe('busWorkFeedJobHold', () => {
   const feedJob = (claimKeys: string[]): BusWorkFeedJob => ({ id: 'J', owner: 'agent:o', to: 'leaders',
     provider: 'devin', repo: 'a/b', title: 'T', claimKeys, status: 'queued', updatedAt: 1,

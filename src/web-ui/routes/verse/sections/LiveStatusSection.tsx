@@ -49,7 +49,7 @@ export function LiveStatusSection() {
       <p>{data.state} · {data.reason} · Updated <time dateTime={data.generatedAt}>{new Date(data.generatedAt).toLocaleString()}</time></p>
       {data.summary && <p>Running: {data.summary.building ?? 'unknown'} · Queued: {data.summary.queued ?? 'unknown'} · Parked: {data.summary.parked ?? 'unknown'}</p>}
       <h2>Lanes</h2>
-      {!data.lanes ? <p>Lane readings unavailable</p> : <ul>{data.lanes.map(row => <li key={row.lane}>{row.lane}: {row.busy} busy / {row.slots} slots{row.capReason ? ` · ${row.capReason}` : ''}</li>)}{!data.lanes.length && <li>None recorded</li>}</ul>}
+      {!data.lanes ? <p>Lane readings unavailable</p> : <ul>{data.lanes.map(row => <li key={row.lane}>{row.lane}: {row.busy ?? 'unknown'} busy / {row.slots === null ? 'capacity unknown' : `${row.slots} slots`}{row.capReason ? ` · ${row.capReason}` : ''}</li>)}{!data.lanes.length && <li>None recorded</li>}</ul>}
       <h2>Repositories</h2>
       {!data.repos ? <p>Repository readings unavailable</p> : <ul>{data.repos.map(row => <li key={row.repo}>{row.repo}: {row.openFleetPrs ?? 'unknown'} open fleet PRs · Post-merge green {row.greenPct7d === null ? 'unknown' : `${row.greenPct7d}%`}</li>)}{!data.repos.length && <li>None recorded</li>}</ul>}
       <h2>Fleet health</h2>

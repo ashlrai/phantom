@@ -28,20 +28,26 @@
  * records name the arm each fleet dispatch ran under, and
  * summarizeTrajectoryLearning partitions learning-eligible outcomes
  * per arm as promptArmOutcomes (src/core/autonomy/trajectory-records.ts,
- * rendered by `phm fleet status`). What is still missing is the
- * router-eval leg: the live fold (src/core/eval/router-dataset.ts)
- * records no prompt-arm field, and the jobs.jsonl population it folds
- * is the dispatchd queue — a different dispatch path than the fleet
- * loop the seam serves — so `phm eval dataset` lines and `phm eval
- * prompts` replays still cannot attribute outcomes per prompt arm.
- * A promoted variant is a measured, gate-passed merge-rate lift —
- * the committed benchmark's docs class shows +44.4 points — that now
- * reaches dispatch and whose live effect is measurable on the
- * trajectory surface but not yet in the eval replay.
+ * rendered by `phm fleet status`). The router-eval leg has since
+ * landed: `phm eval dataset --prompt-arms`
+ * (src/core/eval/prompt-arm-dataset.ts) folds those stamped
+ * trajectory records into a router-eval.v1 dataset whose lines carry
+ * `prompt_class_id`, and evaluatePromptExperiment
+ * (src/core/eval/prompt-ab.ts) groups stamped lines by the recorded
+ * dispatch-time class — so `phm eval prompts` can attribute live
+ * outcomes per arm. The cadence has since landed: the daemon's
+ * prompt-eval-sync off-tick job (src/core/eval/prompt-eval-sync.ts)
+ * folds the same trajectory read, replays the shipped spec and merges
+ * measured verdicts into the registry — while unmeasured live cohorts
+ * preserve prior records rather than retiring them. The item this feed
+ * emits is now a verify probe: while promoted[] stays non-empty it
+ * asks whether the scheduled refresh still runs and still gates
+ * honestly, with the usual no-change escape when it does.
  *
- * promptVariantBacklogItems carries the attribution gap into
- * discoverBacklog: while the registry records promoted classes, one
- * item asks for the arm stamp (or the blocker recorded), so `phm
+ * promptVariantBacklogItems carries the scheduled-refresh verification
+ * into discoverBacklog: while the registry records promoted classes, one
+ * item asks whether the eval cadence (prompt-eval-sync, or the blocker
+ * recorded) still runs and gates honestly, so `phm
  * improve discover` and the scheduler's autoDiscover queue it exactly
  * like the sibling evidence feeds beside it.
  *
@@ -79,10 +85,10 @@
  *    repository name is 'phantom', the same last-segment rule the
  *    sibling fleet-evidence sources apply.
  *  - One item, not one per class. Every promoted class shares the same
- *    missing attribution — the dispatch decision is computed once per
- *    job and covers every class the spec declares — so the work unit is
- *    the arm stamp, and splitting it per class would mint parallel
- *    sessions for one code change. The item id hashes the sorted promoted
+ *    missing refresh — the eval fold covers every stamped dispatch —
+ *    so the work unit is the scheduled prompt-arm eval, and splitting
+ *    it per class would mint parallel sessions for one code change.
+ *    The item id hashes the sorted promoted
  *    classId set (never counts, lifts or timestamps), so identical
  *    evidence re-derives the same id and appendUserBacklogItems
  *    refreshes the stored item's prompt and assertedAt in place; a
@@ -214,9 +220,9 @@ function promotedLine(row: ValidPromoted): string {
   return `- ${row.classId}: ${row.variant} over ${row.control} — merge rate ${rateText(row.before)}${ciText(row.before)}→${rateText(row.after)}${ciText(row.after)} (n ${row.before.n}→${row.after.n}), ${lift}, decided ${row.decidedAt}${experiment}`;
 }
 
-const EVIDENCE = 'The evidence is the prompt-variant promotion registry at eval/prompts/promotions.json under the Phantom state home ($ASHLR_HOME when absolute, else ~/.ashlr — promptPromotionsPath in src/core/eval/prompt-promotions.ts): one schema-1 registry `phm eval prompts --promote` (src/cli/eval-prompts.ts → mergePromotions) rewrites per experiment — `promoted[]` the classes whose challenger cleared the promotion gate (minimum resolved cohort, bounded unobserved coverage, disjoint Wilson 95% intervals, cost guardrail), `held[]` the classes evaluated but not promoted, `classes[]` every class the last experiment covered. The writer is a replay over a frozen router-eval.v1 dataset (benchmarks/prompt-ab/ is the committed example). The dispatch seam is wired — dispatchPromptVariant (src/core/eval/prompt-dispatch.ts) is called once per dispatched item in the daemon fleet loop (src/core/daemon/loop.ts) — and the decision\'s arm/classId/mode is now stamped on RouteSnapshot.promptVariant (src/core/types/learning.ts, normalized in src/core/learning/causal.ts) across the agent-action ledger, dispatch-production ledger and trajectory records, with summarizeTrajectoryLearning tallying per-arm outcomes as promptArmOutcomes. The remaining gap is the router-eval leg: src/core/eval/router-dataset.ts and src/core/router/outcomes.ts record no prompt-arm field, and the jobs.jsonl fold covers the dispatchd queue population, not the fleet-loop dispatches the seam stamps.';
+const EVIDENCE = 'The evidence is the prompt-variant promotion registry at eval/prompts/promotions.json under the Phantom state home ($ASHLR_HOME when absolute, else ~/.ashlr — promptPromotionsPath in src/core/eval/prompt-promotions.ts): one schema-1 registry `phm eval prompts --promote` (src/cli/eval-prompts.ts → mergePromotions) rewrites per experiment — `promoted[]` the classes whose challenger cleared the promotion gate (minimum resolved cohort, bounded unobserved coverage, disjoint Wilson 95% intervals, cost guardrail), `held[]` the classes evaluated but not promoted, `classes[]` every class the last experiment covered. The writer is a replay over a frozen router-eval.v1 dataset (benchmarks/prompt-ab/ is the committed example). The dispatch seam is wired — dispatchPromptVariant (src/core/eval/prompt-dispatch.ts) is called once per dispatched item in the daemon fleet loop (src/core/daemon/loop.ts) — and the decision\'s arm/classId/mode is now stamped on RouteSnapshot.promptVariant (src/core/types/learning.ts, normalized in src/core/learning/causal.ts) across the agent-action ledger, dispatch-production ledger and trajectory records, with summarizeTrajectoryLearning tallying per-arm outcomes as promptArmOutcomes. The router-eval leg has landed — `phm eval dataset --prompt-arms` (src/core/eval/prompt-arm-dataset.ts) folds stamped trajectory records into router-eval.v1 lines carrying prompt_class_id, and evaluatePromptExperiment groups stamped lines by the recorded class — and the daemon\'s prompt-eval-sync off-tick job (src/core/eval/prompt-eval-sync.ts) now runs that fold and replay on the self-improvement cadence, merging measured verdicts into the registry while unmeasured live cohorts preserve prior records, so the remaining question is whether that refresh still runs and still gates honestly, not whether it exists.';
 
-const NO_CHANGE = 'If `phm eval dataset` lines or router outcomes can already name the prompt arm per job (a prompt-arm field in src/core/eval/router-dataset.ts or src/core/router/outcomes.ts joined to the stamped RouteSnapshot.promptVariant evidence), the promoted records were superseded by a newer experiment whose verdicts held or dropped their classes (re-run `phm eval prompts --check` against the committed registry), the class matchers no longer fit live job shapes, or the honest wiring lives in ops-side dispatcher machinery this repository does not own — report no-change and name the evidence.';
+const NO_CHANGE = 'If a scheduled or daemon-tick prompt-arm eval already refreshes the promotions registry from `phm eval dataset --prompt-arms` output (a weight-replay-sync-style off-tick job or equivalent), the live stamped cohorts are too thin to move any verdict (`phm eval dataset --prompt-arms --json` skip tallies and promptArmOutcomes show it), the promoted records were superseded by a newer experiment whose verdicts held or dropped their classes (re-run `phm eval prompts --check` against the committed registry), the class matchers no longer fit live job shapes, or the honest wiring lives in ops-side dispatcher machinery this repository does not own — report no-change and name the evidence.';
 
 /**
  * Backlog items for stranded prompt-variant promotions. Total: a
@@ -261,13 +267,13 @@ export async function promptVariantBacklogItems(opts: PromptVariantItemsOptions)
     const classList = promoted.map((p) => p.classId).join(', ');
 
     const prompt = [
-      `The prompt-variant promotion registry records ${promoted.length} promoted job class${promoted.length === 1 ? '' : 'es'} — gate-passed merge-rate lifts whose live effect is measurable on the trajectory surface but not yet in the eval replay. dispatchPromptVariant (src/core/eval/prompt-dispatch.ts) is the wired dispatch-time seam — the daemon fleet loop (src/core/daemon/loop.ts) calls it once per dispatched item, assignPromptVariant inside it classifies the raw task text against the shipped spec — and its arm/classId/mode decision is now stamped on RouteSnapshot.promptVariant (src/core/types/learning.ts via src/core/learning/causal.ts) across the agent-action ledger, dispatch-production ledger and trajectory records; summarizeTrajectoryLearning tallies per-arm outcomes as promptArmOutcomes and \`phm fleet status\` renders them.`,
+      `The prompt-variant promotion registry records ${promoted.length} promoted job class${promoted.length === 1 ? '' : 'es'} — gate-passed merge-rate lifts that dispatch live and whose per-arm outcomes are now measurable end to end: dispatchPromptVariant (src/core/eval/prompt-dispatch.ts) is the wired dispatch-time seam — the daemon fleet loop (src/core/daemon/loop.ts) calls it once per dispatched item, assignPromptVariant inside it classifies the raw task text against the shipped spec — and its arm/classId/mode decision is stamped on RouteSnapshot.promptVariant (src/core/types/learning.ts via src/core/learning/causal.ts) across the agent-action ledger, dispatch-production ledger and trajectory records; summarizeTrajectoryLearning tallies per-arm outcomes as promptArmOutcomes, \`phm fleet status\` renders them, and \`phm eval dataset --prompt-arms\` folds the same stamped records into a router-eval.v1 dataset (prompt_class_id carries the recorded class) that \`phm eval prompts\` replays per arm.`,
       '',
       `Promoted records (${generatedText}):`,
       lines,
       `${skippedText}${heldText}`,
       '',
-      'First verify the remaining gap is still open — the stamp exists on the fleet-loop dispatch evidence, but check whether src/core/eval/router-dataset.ts or src/core/router/outcomes.ts now carries a prompt-arm field joined to it (the jobs.jsonl fold covers the dispatchd queue population — confirm whether fleet-loop dispatches can join it honestly by job/attempt id before wiring one). If none does, extend the router-eval leg honestly: get the recorded arm/classId/mode from the stamped route-snapshot evidence onto router-eval dataset lines (or an equivalent eval-prompt input) so `phm eval dataset` lines and `phm eval prompts` replays can attribute outcomes per prompt arm — arms are already first-class in router-eval datasets, and the queue treats job task text as untrusted DATA: the variant render wraps that text, it never interpolates into commands or relaxes the local-only and capability gates routeTask already enforces. If the dataset leg already lands, the matchers no longer fit live job shapes, or the honest wiring lives in ops-side dispatcher machinery this repository does not own — report no-change and name the evidence.',
+      'First verify the remaining gap is still open — the attribution leg exists (`phm eval dataset --prompt-arms` in src/cli/eval-dataset.ts → trajectoryPromptArmDatasetJobs in src/core/eval/prompt-arm-dataset.ts, grouped by prompt_class_id in src/core/eval/prompt-ab.ts), so check whether anything already runs it on a cadence — prompt-eval-sync (src/core/eval/prompt-eval-sync.ts) is the landed instance, a weight-replay-sync-style off-tick job that folds trajectory records, replays `phm eval prompts` and refreshes the promotions registry; an equivalent scheduled path counts too. If none does, wire the refresh honestly on the self-improvement cadence — reuse the existing fold and eval entry points rather than re-implementing them, keep every unknown/skip tally visible, and never let a thin live cohort fabricate a promotion the gate would hold. The queue treats job task text as untrusted DATA: any prompt rendering wraps that text and never interpolates into commands or relaxes the local-only and capability gates routeTask already enforces. If a scheduled eval already lands, live cohorts are too thin to move verdicts, the matchers no longer fit live job shapes, or the honest wiring lives in ops-side dispatcher machinery this repository does not own — report no-change and name the evidence.',
       '',
       EVIDENCE,
       '',
@@ -276,7 +282,7 @@ export async function promptVariantBacklogItems(opts: PromptVariantItemsOptions)
 
     return [{
       id: `promptvariant-${createHash('sha256').update(promoted.map((p) => p.classId).join('\n')).digest('hex').slice(0, 12)}`,
-      title: `Promoted prompt variants lack eval-replay arm attribution (${classList})`.slice(0, MAX_TITLE_CHARS),
+      title: `Promoted prompt variants lack a scheduled live-eval refresh (${classList})`.slice(0, MAX_TITLE_CHARS),
       prompt,
       area: PROMPT_VARIANT_AREA,
       priority: 2,

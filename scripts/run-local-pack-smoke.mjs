@@ -2,7 +2,7 @@
 
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, statSync, writeFileSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, statSync, writeFileSync,
 } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -23,15 +23,20 @@ function run(command, args, options = {}) {
   });
   if (result.stdout) process.stdout.write(result.stdout);
   if (result.stderr) process.stderr.write(result.stderr);
-  if (result.error) fail(`${command} could not start: ${result.error.message}`);
-  if (result.status !== 0) fail(`${command} exited ${result.status ?? 'without a status'}`);
+  const label = options.label ?? (args[0] ? `${command} ${args[0]}` : command);
+  if (result.error) fail(`${label} could not start: ${result.error.message}`);
+  if (result.status !== 0) {
+    const outcome = result.signal ? `terminated by signal ${result.signal}` : `exited ${result.status ?? 'without a status'}`;
+    fail(`${label} ${outcome}`);
+  }
   return result.stdout;
 }
 
 function runNpm(args, options) {
   const npmCli = process.env.ASHLR_NPM_CLI;
-  if (npmCli) return run(process.execPath, [npmCli, ...args], options);
-  return run('npm', args, options);
+  const label = args[0] ? `npm ${args[0]}` : 'npm';
+  if (npmCli) return run(process.execPath, [npmCli, ...args], { ...options, label });
+  return run('npm', args, { ...options, label });
 }
 
 function parseCli(argv) {
@@ -354,18 +359,44 @@ export function installPackedTarballOffline({ tarballPath, installDir, workDir }
   { cwd: installDir });
 }
 
+export function assertPackableNodeModules(repo, pkg) {
+  const nodeModules = join(repo, 'node_modules');
+  if (existsSync(join(nodeModules, '.modules.yaml'))) {
+    fail('refusing to pack from a pnpm worktree node_modules layout (node_modules/.modules.yaml present); run npm ci in a clean clone before packing');
+  }
+  const bundled = Array.isArray(pkg.bundledDependencies)
+    ? pkg.bundledDependencies
+    : (Array.isArray(pkg.bundleDependencies) ? pkg.bundleDependencies : []);
+  for (const dep of bundled) {
+    if (typeof dep !== 'string' || !dep) continue;
+    const depPath = join(nodeModules, ...dep.split('/'));
+    if (existsSync(depPath) && lstatSync(depPath).isSymbolicLink()) {
+      fail(`refusing to pack symlinked bundled dependency node_modules/${dep}; run npm ci in a clean clone before packing`);
+    }
+  }
+}
+
 export function runLocalPackSmoke({ repo, workDir, output }) {
   const pkg = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'));
   const profile = sourceDesktopUpdateProfile(pkg.name);
   if (typeof pkg.version !== 'string') fail('unexpected package version');
+  assertPackableNodeModules(repo, pkg);
   const tarballName = `${profile.archivePrefix}-${pkg.version}.tgz`;
   const packDir = join(workDir, 'pack');
   const installDir = join(workDir, 'install');
   mkdirSync(packDir, { recursive: true, mode: 0o700 });
   mkdirSync(installDir, { recursive: true, mode: 0o700 });
-  runNpm(['pack', '--silent', '--ignore-scripts', '--pack-destination', packDir], { cwd: repo });
+  runNpm(['pack', '--ignore-scripts', '--pack-destination', packDir], { cwd: repo });
   const tarballPath = join(packDir, tarballName);
-  const tarball = statSync(tarballPath);
+  let tarball;
+  try {
+    tarball = statSync(tarballPath);
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
+      fail(`expected packed tarball ${tarballName} was not produced in ${packDir}`);
+    }
+    throw error;
+  }
   if (!tarball.isFile() || tarball.size < 1 || tarball.size > 64 * 1024 * 1024) {
     fail('packed tarball must be a regular file between 1 byte and 64 MiB');
   }

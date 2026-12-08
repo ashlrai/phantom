@@ -302,18 +302,146 @@ ashlr benchmark run --task multi-file-rename --trials 1 --concurrency 1 \
 harness experiments. It never adopts a harness, never spends, and touches no
 authority surface (`src/core/learn/propose.ts`).
 
-1. **Read.** The last 7 days of `metrics/jobs.jsonl` and the dispatch event
-   log under the runs dir, plus `phm lanes health` (error rate per lane). Rows
+1. **Read.** The last 7 days of `metrics/jobs.jsonl` and the runs-root
+   `dispatch-events.log`, plus `phm lanes health` (error rate per lane). Rows
    that are not job outcomes — declined launches (`launched:false`),
-   node-pool/session-pool producer rows and `RQ-BATCH-*` session wrappers —
-   never count; the same exclusions the sibling jobs-ledger folds apply. One
-   fact per job: the newest terminal row wins and a merge is final — unless
-   revert evidence (`reverted:true`, a `reverted_at`/`revertedAt` stamp, or a
-   `revert`/`reverted` event or phase name, the vocabulary the sibling
+   node-pool/session-pool producer rows, `RQ-BATCH-*` session wrappers and
+   member `task_outcome` rows (batch bookkeeping whose `outcome` word
+   requeues the line, never a lifecycle verdict) — never count; the same
+   exclusions the sibling jobs-ledger folds apply. A
+   dispatchd `event:'finish'` receipt counts as failed on its own recorded
+   evidence — a nonzero exit status (the watchdog's 124 themes `timeout`,
+   matching its `launch_timeout` label), a pool error or a classified cause
+   (`failure_reason`/`failure_class`), or an `empty:true` flag that does not
+   carry the producer's `no_diff` verdict — the solo job's only terminal
+   record when no PR publishes; a clean exit-0 finish with a diff stays in
+   flight, and so does the legitimate no-op empty `classify_empty` calls
+   "never a failure" (the recorded `empty_class` wins, rows predating the
+   field re-derive from `exit_code`/`pool_error`, and `error`/`unknown` or
+   unproven empties still count).
+   A `launch_failed` receipt whose `action` is `give_up` counts the same
+   way — dispatchd's bounded launch retry budget spent or the failure
+   judged permanent (`launch_precheck.launch_failure`), the ready line
+   dropped and the job's only terminal record when the launcher itself
+   kept dying; `retry` receipts are transient backoff and stay in flight,
+   and `launch_terminal` rows are queue machinery beside the classified
+   receipt, never a verdict. Its `reason` label feeds the theme through
+   the closed launch vocabulary: provider, host and local-backend
+   exhaustion map to `capacity`, `launch_timeout` themes `timeout`, and
+   the rest stay `other`.
+   The publish station's recorded verdict joins the same way the outcome
+   fold's `publish_class` does: the newest recognized `class` per job wins,
+   and a `denied`/`abort_*` refusal — produced work that never became a PR —
+   counts the job failed when no merge or earlier failure already stands;
+   `pr`/`archived`/`empty`/`unknown` verdicts stay non-failure, and the
+   refusal's class label feeds the reason theme (`abort_timeout` themes
+   `timeout`, `abort_quota` `capacity`).
+   The event log contributes its `REAP TIMEOUT <job> lane=… age=… limit=…`
+   kill verdicts as timeout failures — the fleet's terminal record for jobs
+   the watchdog killed past their lane's runtime limit whose finish rows
+   aged out of the retained tail; admission and skip lines
+   (`DONE-NOOP`, `SKIP_*`) and the event log's launch-side markers
+   (`LAUNCH_GAVE_UP`, `LAUNCH_DEFERRED`, `LAUNCH_SKIPPED`,
+   `LAUNCH_INTERRUPTED`, `LAUNCH_FAILED`, `FORK_FAILED`) stay out — a
+   terminal launch death's counted form is the jobs.jsonl `launch_failed`
+   `give_up` receipt described above. The verdict names the lane that timed
+   out but never a tier, and a `lane=?` verdict names no lane, so tier —
+   and a missing lane — join from the job's newest stamped jobs.jsonl row,
+   the same attribution join the reaper journals below make.
+   The stray-stop reaper's own audit ledgers contribute the terminations
+   jobs.jsonl never records: `queue/job-stops.jsonl` rows the reaper
+   itself wrote (`by:'stuck-jobs'`, `outcome:'stopped'` — jobs hung past
+   the stuck bar and SIGKILLed) count as timeout failures, and
+   `queue/stuck-jobs.jsonl` `ghost-closed` rows — run markers the reaper
+   closed after the pid was already gone, the only terminal record of a
+   job that died before writing finish evidence — count as `other`-theme
+   failures. Neither ledger records a lane, so engine and tier join from
+   the job's newest stamped jobs.jsonl row; operator, mobile and desktop
+   stops are deliberate acts and never count, and a recorded kill stands
+   over the ghost close that bookkeeping-follows it for the same job.
+   One fact per job: the newest terminal row wins and a merge is
+   final — unless revert evidence (`reverted:true`, a `reverted_at`/`revertedAt`
+   stamp, or a `revert`/`reverted` event or phase name, the vocabulary the sibling
    outcome folds share) is stamped at or after the merge, in which case the
-   merge did not hold and the job counts as failed.
+   merge did not hold and the job counts as failed. The merge pipeline's
+   red-master journal (`metrics/red-master.jsonl`) contributes the
+   breakage those rows never spell: a fix-forward resolution leaves no
+   revert row and no REVERTED verdict, so the fold joins the standing
+   culprit set (`redMasterBreakageKeys`, resolved under both reviewed
+   repo labels — the same keys `learnFleetOutcomes` joins): a merged job
+   whose verdict row names exactly one `owner/repo#n` pull URL claimed by
+   that job alone and standing in the set counts as failed, theme
+   `checks` — the incident is default-branch check breakage. The set
+   carries no timestamp, so the merge's own stamp stays, and a contested
+   or foreign claim never resolves.
+   The standing revert sets every sibling outcome consumer joins —
+   `improve/reverted.ts`'s `revertedPrKeys()` union of the outcome
+   ledger's reverted outcomes, cloud tasks' `outcome.revertedBy`, the
+   `improve/revert-outcomes.jsonl` scan detections (`phm fleet reverts
+   --record`, reverts only git history proves) and the daemon's
+   post-merge observation ledger's git-revert detections — contribute
+   the reverted merges the jobs ledger never spells: a reverted merge
+   often leaves no `jobs.jsonl` row for the original job (a hand-landed
+   revert commit, or a revert PR that never wrote one), so without the
+   join a merged-then-reverted job reads merged forever and its failure
+   never clusters. A merged job whose verdict row names exactly one
+   `owner/repo#n` pull URL claimed by that job alone and standing in
+   the set counts as failed, theme `checks` — the same theme the
+   fold's own `reverted` fallback produces (`failureTheme` maps the
+   revert word to checks): recorded evidence the merge failed
+   verification downstream. The set carries no per-revert timestamp the
+   fold can order, so the merge's own stamp stays; a re-landed change
+   is already absent from the standing set upstream
+   (`standingRevertKeys` keeps only newest records with no
+   `relandedBy`); jobs an inline revert already flipped keep that
+   evidence's theme; and a contested or foreign claim never resolves.
+   The cross-review ledger (`<ashlr>/fleet/cross-review.jsonl`, the same
+   audit journal the outcome fold's `cross_review` join reads through
+   `foldCrossReviews`) contributes the review verdicts a bare CLOSED row
+   cannot name: a failed job whose standing terminal verdict was an
+   unmerged close/reject, whose theme is still `other` — a recorded
+   timeout, empty, capacity, checks or format cause always wins — whose
+   verdict row names exactly one `owner/repo#n` pull URL claimed by that
+   job alone, and whose claimed PR's newest recorded verdict is a `reject`
+   stamped at or before the job's terminal stamp reads theme `review`.
+   `approve`, `failed` and `skipped` outcomes are non-rejections, an
+   undated verdict orders nothing and never joins, a reject recorded
+   after the close cannot have caused it, merged jobs are untouched, and
+   a contested or foreign claim never resolves.
+   The merge queue's sampled check ledger (`metrics/merge-events.jsonl`,
+   the same `foldMergeEvents` collapse the outcome fold's `merge_queue`
+   join reads) contributes the red rollups a bare CLOSED row cannot
+   name: a failed job whose standing terminal verdict was an unmerged
+   close/reject, whose theme is still `other` — a recorded cause always
+   wins, and a review reject already claimed `review` — whose verdict
+   row names exactly one `owner/repo#n` pull URL claimed by that job
+   alone, and whose claimed PR recorded at least one `check_observed`
+   failure conclusion reads theme `checks`. Pending and success
+   observations, `blocked` reasons that fire on an in-flight wait,
+   conflicts, retries and recuts are not check failures and never join;
+   the fold keeps no per-failure timestamp, so the job's own stamp
+   stays, merged jobs are untouched, and a contested or foreign claim
+   never resolves.
+   The same ledger's `kind:'decision'` rows — the merge pipeline's own
+   recorded action on the PR (`foldCrossReviewDecisions`, consumed
+   through `crossReviewDecisionThemes`) — contribute the gate verdicts
+   neither the review-verdict nor the merge-events join can always
+   name: a `reject` action's `verdict-reject`/`review:*` codes theme
+   `review` (plus `tier1-semantic-reject`/`semantic:*`, the second-pass
+   semantic review's reject while the primary verdict approved), its
+   `tier1-failed`/tier1 failure codes theme `checks` as deterministic
+   verification evidence, and a `hold` action carrying a checks-gate
+   code (`checks-unreadable`/`checks-stale`/`checks-missing`/
+   `checks-not-successful`/`tier1-full-ci-missing`) themes `checks` —
+   recorded CI-gate evidence for the heads that never produced a
+   `check_observed` failure conclusion. Escalate, re-review and
+   enable-auto-merge actions, kill-switch/paused/invalid-head holds,
+   review-failed holds and every unmapped code are pipeline or
+   reviewer-infrastructure states and never join; only a dated decision
+   stamped at or before the job's terminal stamp orders against the
+   close, the same claim rule applies, and merged jobs are untouched.
 2. **Cluster.** Failed jobs group by engine, tier and reason theme (`timeout`,
-   `empty`, `capacity`, `checks`, `format`, `other`). A cluster needs at least
+   `empty`, `capacity`, `checks`, `format`, `review`, `other`). A cluster needs at least
    3 failures; its score is failures weighted by the lane's error rate (an
    unknown rate counts as 0, and the report says so).
 3. **Hypothesize.** Each cluster maps to one bounded patch: a producer prompt
@@ -344,7 +472,11 @@ hypotheses as OPEN through `recordHypotheses`
 cycle's tuning derivation already uses, so dispatch-outcome failure
 clusters reach the hypothesis pool without a human running the CLI. It is
 a dry run only: no experiment is started, nothing is adopted, and cluster
-scoring runs without lane health (raw failure counts). Hypothesis ids are
+scoring runs without lane health — each engine's score then weights by its
+share of failed outcomes inside the same proposal window
+(`engineFailureShare`), real ledger evidence rather than raw counts
+(`laneHealthKnown: false` stays honest: no fleet snapshot was read).
+Hypothesis ids are
 content-stable (`loop-<digest>` over the cluster key and patch), so a
 cadence re-deriving the same evidence is refused 'already recorded'
 instead of accumulating daily duplicates; a hypothesis the Leader or

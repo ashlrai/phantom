@@ -326,6 +326,17 @@ export async function getAgentSession(id: string, options: SessionStoreOptions =
 
 export interface ListResult { sessions: AgentSession[]; errors: Array<{ id: string; error: string }> }
 
+export interface SessionInspection {
+  /** 'missing' is a verified-absent session dir — no session was ever created;
+   * 'available' means the dir listed and `sessions`/`errors` carry what it
+   * held; 'unavailable' means the store exists but cannot be trusted (a
+   * symlink, a non-directory, an unreadable dir) — never an empty store
+   * passed off as fact. */
+  state: 'missing' | 'available' | 'unavailable';
+  sessions: AgentSession[];
+  errors: Array<{ id: string; error: string }>;
+}
+
 /** Every session, newest first. `observe: false` folds logs without reading the queue or writing. */
 export async function listAgentSessions(options: SessionStoreOptions & { observe?: boolean } = {}): Promise<ListResult> {
   const dir = sessionsDir(options);
@@ -350,6 +361,63 @@ export async function listAgentSessions(options: SessionStoreOptions & { observe
         const doc = await queues.get(created.queueDir)!.catch(() => undefined);
         return syncLocked(dir, id, doc);
       })).session);
+    } catch (error) {
+      result.errors.push({ id, error: error instanceof Error ? error.message : 'Unreadable session' });
+    }
+  }
+  result.sessions.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
+  return result;
+}
+
+/**
+ * Read-only census of every session, each folded against its queue's CURRENT
+ * state without appending `turn.observed` events, taking locks or writing —
+ * the same observation `syncLocked` performs, minus the log writes, so status
+ * surfaces see what `phm sessions list` would report after its refresh
+ * without mutating the logs. A session whose queue cannot be read keeps its
+ * last observed status and reports `queueError`, the same contract the
+ * mutating reads apply. Queue documents are read once per `queueDir`, shared
+ * across sessions like `listAgentSessions` does.
+ */
+export async function inspectAgentSessions(options: SessionStoreOptions = {}): Promise<SessionInspection> {
+  const dir = sessionsDir(options);
+  let names: string[];
+  try {
+    const stat = await lstat(dir);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) return { state: 'unavailable', sessions: [], errors: [] };
+    names = await readdir(dir);
+  } catch (error) {
+    return missing(error) ? { state: 'missing', sessions: [], errors: [] } : { state: 'unavailable', sessions: [], errors: [] };
+  }
+  const ids = names.filter(name => /^sesn_[0-9a-f]{16}\.jsonl$/.test(name)).map(name => name.slice(0, -'.jsonl'.length));
+  const queues = new Map<string, Promise<{ doc?: QueueDocument; error?: string }>>();
+  const result: SessionInspection = { state: 'available', sessions: [], errors: [] };
+  for (const id of ids) {
+    try {
+      const read = await readLog(dir, id);
+      let session = foldSession(id, read.events, read.skipped);
+      if (session.status !== 'terminated') {
+        const created = read.events[0] as Extract<SessionEvent, { type: 'session.created' }>;
+        if (!queues.has(created.queueDir)) {
+          queues.set(created.queueDir, readQueue(created.queueDir)
+            .then(doc => ({ doc }))
+            .catch(error => ({ error: error instanceof Error ? error.message : 'Queue read failed' })));
+        }
+        const queued = await queues.get(created.queueDir)!;
+        if (queued.doc) {
+          // Apply the drafts syncLocked would append in memory: same seq/ts
+          // construction, same post-observation fold, nothing written.
+          const drafts = observeQueue(session, queued.doc);
+          if (drafts.length) {
+            let seq = read.events.reduce((max, event) => Math.max(max, event.seq), 0);
+            const ts = new Date().toISOString();
+            session = foldSession(id, [...read.events, ...drafts.map(draft => ({ seq: ++seq, ts, ...draft }) as SessionEvent)], read.skipped);
+          }
+        } else if (queued.error) {
+          session.queueError = queued.error;
+        }
+      }
+      result.sessions.push(session);
     } catch (error) {
       result.errors.push({ id, error: error instanceof Error ? error.message : 'Unreadable session' });
     }
