@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 3.30.132 |
-| Latest dated changelog release (2026-12-08) | 3.30.132 |
+| Source package | 3.30.133 |
+| Latest dated changelog release (2026-12-08) | 3.30.133 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -15,18 +15,6 @@ Versions map to milestone series: **2.1.0** = v2.1 "Harden & Prove" (H1–H8),
 hub (M1–M20). Entries below detail each milestone; dates are merge dates into `master`.
 
 ---
-
-## [3.30.133](https://github.com/ashlrai/phantom/compare/v3.30.132...v3.30.133) (2026-12-08)
-
-
-### Features
-
-* **tune:** recut [#12828](https://github.com/ashlrai/phantom/issues/12828) tool-drill CLI/docs and mock mcp-native-fleet in cli-help-safety-core ([#12830](https://github.com/ashlrai/phantom/issues/12830)) ([d25a5ba](https://github.com/ashlrai/phantom/commit/d25a5ba549b5b3cb956f4fe691249336e38e9446))
-
-
-### Changes
-
-* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796766251-N17:** ([#12832](https://github.com/ashlrai/phantom/issues/12832)) ([755b948](https://github.com/ashlrai/phantom/commit/755b9486d66dbacab712ca20bee2a0f83e746f00))
 
 ## [Unreleased]
 
@@ -180,6 +168,18 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [3.30.133] - 2026-12-08
+
+
+### Features
+
+* **tune:** recut [#12828](https://github.com/ashlrai/phantom/issues/12828) tool-drill CLI/docs and mock mcp-native-fleet in cli-help-safety-core ([#12830](https://github.com/ashlrai/phantom/issues/12830)) ([d25a5ba](https://github.com/ashlrai/phantom/commit/d25a5ba549b5b3cb956f4fe691249336e38e9446))
+
+
+### Changes
+
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796766251-N17:** ([#12832](https://github.com/ashlrai/phantom/issues/12832)) ([755b948](https://github.com/ashlrai/phantom/commit/755b9486d66dbacab712ca20bee2a0f83e746f00))
 
 ## [3.30.132] - 2026-12-08
 
