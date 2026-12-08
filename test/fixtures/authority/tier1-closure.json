@@ -611,6 +611,7 @@
     "src/core/agents/bot-templates.ts",
     "src/core/agents/bus-board-mcp.ts",
     "src/core/agents/bus-board-read-mcp.ts",
+    "src/core/agents/bus-board-write-mcp.ts",
     "src/core/agents/bus-bot-seats-mcp.ts",
     "src/core/agents/bus-channel-mcp.ts",
     "src/core/agents/bus-channels-mcp.ts",
