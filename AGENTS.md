@@ -403,7 +403,7 @@ treats an approved draft as send authority. Drafts live in
 
 ## Comms agent
 
-`phm comms-agent status|run|drafts --json` runs the Comms role under the
+`phm comms-agent status|run|drafts|inbox|runs|intake --json` runs the Comms role under the
 Leader. The router picks the lane; the role names none. Bulk and bot mail is
 archived, never deleted; a delivered reply resolves its message into the
 archive without resending. A send needs an owner standing approval. See

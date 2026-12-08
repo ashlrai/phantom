@@ -116,7 +116,17 @@ import {
 // lanes the market read as saturated, slow or costly reads
 // differently than one built on lanes it read as free. The same
 // per-group figures router.weight-proposals carries, advisory only —
-// none of it feeds the weight.
+// none of it feeds the weight. A second market block,
+// `market_decisions`, tallies the same newest route_decision's verdict
+// detail the hinted/overridden/diverged counts summarize — the
+// chosen-lane agree/diverge/none split, the preferred-lane, override-
+// code, reason-code and per-lane rejection tallies — the same
+// per-group figures router.weight-proposals' market_decisions_*,
+// market_lane_*, market_lanes, market_preferred*, market_override_*,
+// market_reason* and market_rejected* evidence reports, so a cohort's
+// merge rate resting on hinted, overridden or off-market arrivals
+// reads the market's recorded routing intent beside it. Advisory
+// only — none of it feeds the weight.
 
 export const ROUTER_TUNE_REPORT_SCHEMA = 'router.tune.report.v1';
 export const ROUTER_WEIGHTS_SCHEMA = 'router.weights.v1';
@@ -200,6 +210,72 @@ export interface RouterTuneCohort {
    * diverge, so this counts decision-vs-launch fidelity, never a defect.
    */
   diverged: number;
+  /**
+   * Member outcomes whose newest work-market `route_decision` named the
+   * job — any of the decision verdict fields the outcome fold joined
+   * (`market_lane`/`market_preferred`/`market_override`/`market_reasons`/
+   * `market_rejected`) recorded. A decision whose every field failed to
+   * parse is indistinguishable from none and stays uncounted, the same
+   * gate router.weight-proposals' `market_decisions_known` applies.
+   * `market_decisions` carries the decision's detail the hinted/
+   * overridden/diverged counts only summarize: the chosen-lane split
+   * (`lane_known`/`lane_agree`/`lane_diverge`/`lane_none` and the
+   * `lanes` tally), the declared-hint and override-code tallies
+   * (`preferred_lanes`/`override_reasons` — `hinted`/`overridden` stay
+   * the coverage counts), the decision `reason_codes` tallies and the
+   * per-lane `rejected_lanes` codes behind a no-lane verdict. The same
+   * per-group figures router.weight-proposals reports, folded here over
+   * every member outcome. Advisory only — none of it feeds the weight.
+   * The block is null when no member recorded a decision, never
+   * zero-filled.
+   */
+  market_decisions_known: number;
+  market_decisions: {
+    /** Member outcomes whose decision recorded a chosen lane. */
+    lane_known: number;
+    /**
+     * Member outcomes whose recorded running lane (`o.lane`) equals the
+     * decision's chosen lane. Members attributed through the
+     * chosen-lane fallback recorded no running lane, so they hold
+     * `lane_known` coverage without an agree/diverge verdict — the same
+     * recorded-lane gate `diverged` applies.
+     */
+    lane_agree: number;
+    /**
+     * Member outcomes whose recorded running lane differs from the
+     * chosen lane — the same count the cohort's top-level `diverged`
+     * reports.
+     */
+    lane_diverge: number;
+    /** Member outcomes whose decision named the job but chose no lane. */
+    lane_none: number;
+    /** Recorded chosen-lane tallies; null when none recorded. */
+    lanes: { lane: string; jobs: number }[] | null;
+    /**
+     * Recorded preferred-lane tallies — the lane hints the market
+     * evaluated; `hinted` is the coverage count. Null when no member
+     * recorded a hint.
+     */
+    preferred_lanes: { lane: string; jobs: number }[] | null;
+    /**
+     * Recorded override-code tallies — the market's reason for picking
+     * off-preference; `overridden` is the coverage count. Null when no
+     * member recorded an override.
+     */
+    override_reasons: { reason: string; jobs: number }[] | null;
+    /** Member outcomes whose decision recorded non-empty `reason_codes`. */
+    reasons_known: number;
+    /** Recorded decision reason-code tallies; null when none recorded. */
+    reasons: { reason: string; jobs: number }[] | null;
+    /** Member outcomes whose decision recorded per-lane rejections. */
+    rejected_known: number;
+    /**
+     * Recorded rejection-code tallies — each member contributes each
+     * distinct code once however many lanes rejected it for it; null
+     * when no member recorded rejections.
+     */
+    rejected_reasons: { reason: string; jobs: number }[] | null;
+  } | null;
   /**
    * Member outcomes carrying the market's recorded lane view — the
    * newest route_decision row's `ranking_inputs` entry for the lane
@@ -819,6 +895,18 @@ interface CohortAcc {
   hinted: number;
   overridden: number;
   diverged: number;
+  marketDecisionsKnown: number;
+  marketLaneKnown: number;
+  marketLaneAgree: number;
+  marketLaneDiverge: number;
+  marketLaneNone: number;
+  marketLaneLabels: Map<string, number>;
+  marketPreferredLabels: Map<string, number>;
+  marketOverrideReasons: Map<string, number>;
+  marketReasonsKnown: number;
+  marketReasonLabels: Map<string, number>;
+  marketRejectedKnown: number;
+  marketRejectedReasons: Map<string, number>;
   marketViewKnown: number;
   marketViewUtilKnown: number;
   marketViewUtilSum: number;
@@ -931,6 +1019,12 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
   const c = acc.get(key) ?? {
     work_class: workClass, lane, attempts: 0, resolved: 0, merged: 0, reverted: 0,
     hinted: 0, overridden: 0, diverged: 0,
+    marketDecisionsKnown: 0, marketLaneKnown: 0, marketLaneAgree: 0,
+    marketLaneDiverge: 0, marketLaneNone: 0,
+    marketLaneLabels: new Map(), marketPreferredLabels: new Map(),
+    marketOverrideReasons: new Map(), marketReasonsKnown: 0,
+    marketReasonLabels: new Map(), marketRejectedKnown: 0,
+    marketRejectedReasons: new Map(),
     marketViewKnown: 0, marketViewUtilKnown: 0, marketViewUtilSum: 0,
     marketViewEmptyKnown: 0, marketViewEmptySum: 0,
     marketViewYieldKnown: 0, marketViewYieldSum: 0,
@@ -979,6 +1073,47 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
   if (o.market_preferred !== null) c.hinted++;
   if (o.market_override !== null) c.overridden++;
   if (o.lane !== null && o.market_lane !== null && o.lane !== o.market_lane) c.diverged++;
+  // The market's route_decision verdict detail — the same newest
+  // decision's chosen/preferred lanes, override and reason codes and
+  // per-lane rejections router.weight-proposals tallies per group,
+  // folded here over every member outcome. The decision gate matches
+  // the sibling: any recorded market_* field means the job's newest
+  // decision row named it, and a decision whose every field failed to
+  // parse stays uncounted. The lane split keeps the recorded-running-
+  // lane gate `diverged` applies — a member attributed through the
+  // chosen-lane fallback recorded no running lane, so it holds
+  // lane_known coverage without an agree/diverge verdict. Rejected
+  // lanes fold under the same gate (a non-empty list satisfies it) and
+  // each member contributes each distinct code once however many lanes
+  // rejected it for it. Advisory only — none of it feeds the weight.
+  if (o.market_lane !== null || o.market_preferred !== null || o.market_override !== null ||
+      o.market_reasons !== null || o.market_rejected !== null) {
+    c.marketDecisionsKnown++;
+    if (o.market_lane === null) c.marketLaneNone++;
+    else {
+      c.marketLaneKnown++;
+      if (o.lane !== null) {
+        if (o.market_lane === o.lane) c.marketLaneAgree++;
+        else c.marketLaneDiverge++;
+      }
+      incrementTally(c.marketLaneLabels, o.market_lane);
+    }
+    if (o.market_preferred !== null) incrementTally(c.marketPreferredLabels, o.market_preferred);
+    if (o.market_override !== null) incrementTally(c.marketOverrideReasons, o.market_override);
+    if (o.market_reasons !== null && o.market_reasons.length > 0) {
+      c.marketReasonsKnown++;
+      for (const code of o.market_reasons) incrementTally(c.marketReasonLabels, code);
+    }
+    if (o.market_rejected !== null && o.market_rejected.length > 0) {
+      c.marketRejectedKnown++;
+      const rejectedCodes = new Set<string>();
+      for (const entry of o.market_rejected) {
+        if (entry.reasons === null) continue;
+        for (const code of entry.reasons) rejectedCodes.add(code);
+      }
+      for (const code of rejectedCodes) incrementTally(c.marketRejectedReasons, code);
+    }
+  }
   // The market's recorded lane view is decision-time market evidence
   // about the executor behind each outcome's merge verdict — the same
   // newest route_decision's ranking_inputs entry for the lane that ran,
@@ -1320,6 +1455,20 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
       hinted: c.hinted,
       overridden: c.overridden,
       diverged: c.diverged,
+      market_decisions_known: c.marketDecisionsKnown,
+      market_decisions: c.marketDecisionsKnown === 0 ? null : {
+        lane_known: c.marketLaneKnown,
+        lane_agree: c.marketLaneAgree,
+        lane_diverge: c.marketLaneDiverge,
+        lane_none: c.marketLaneNone,
+        lanes: topJobs(c.marketLaneLabels, 'lane'),
+        preferred_lanes: topJobs(c.marketPreferredLabels, 'lane'),
+        override_reasons: topJobs(c.marketOverrideReasons, 'reason'),
+        reasons_known: c.marketReasonsKnown,
+        reasons: topJobs(c.marketReasonLabels, 'reason'),
+        rejected_known: c.marketRejectedKnown,
+        rejected_reasons: topJobs(c.marketRejectedReasons, 'reason'),
+      },
       market_view_known: c.marketViewKnown,
       market_view: c.marketViewKnown === 0 ? null : {
         utilization_known: c.marketViewUtilKnown,

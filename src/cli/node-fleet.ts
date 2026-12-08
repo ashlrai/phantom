@@ -1215,10 +1215,14 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   }
   if (verb === 'release') {
     // The claim is already fenced dead by the time this prints; declined means
-    // this session is barred from the job, not that the job is gone.
+    // this session is barred from the job, not that the job is gone. next rides
+    // only a declined release — the declined job is fenced from this session,
+    // so the pull it names returns different work; a plain release leaves its
+    // job routable here, where a pull could hand the same job straight back.
     const jobId = String(out['jobId']);
+    const next = typeof out['next'] === 'string' ? ` Run: ${out['next']} for the next job.` : '';
     return out['declined'] === true
-      ? `Released ${jobId}; it is pending again and this session will not be offered it.`
+      ? `Released ${jobId}; it is pending again and this session will not be offered it.${next}`
       : `Released ${jobId}; it is pending again.`;
   }
   if (verb === 'leave') {
@@ -2134,6 +2138,20 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // next: runNodeFleet is shared with the SSH endpoint, where a pool worker
     // pulls on its own loop and a hand-typed `phm node pull` would mislead.
     if (verb === 'complete') {
+      const nodeId = flags.get('--node'), session = flags.get('--session');
+      if (nodeId !== undefined && session !== undefined) {
+        out['next'] = `phm node pull --node ${nodeId} --session ${session}`;
+      }
+    }
+    // A declined release frees this session the same way complete does, and
+    // the declined job is fenced from it — so the pull that asks for the next
+    // job can only return different work, the guarantee complete's next
+    // relies on. A plain release leaves its job routable to this session,
+    // where a pull could hand the same job straight back, so it names no
+    // next. This stays in the CLI layer like complete's: runNodeFleet is
+    // shared with the SSH endpoint, where a pool worker pulls on its own loop
+    // and a hand-typed `phm node pull` would mislead.
+    if (verb === 'release' && out['released'] === true && out['declined'] === true) {
       const nodeId = flags.get('--node'), session = flags.get('--session');
       if (nodeId !== undefined && session !== undefined) {
         out['next'] = `phm node pull --node ${nodeId} --session ${session}`;

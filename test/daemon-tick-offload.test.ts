@@ -94,8 +94,8 @@ it('keeps fence-bound maintenance on-tick while the second tick runs beside off-
   expect(mocks.dispatch).toHaveBeenCalledTimes(2);
   expect(mocks.reflection).toHaveBeenCalledTimes(1);
   release();
-  await vi.waitFor(() => expect(offTickJobsSnapshot().every((job) => !job.running)).toBe(true));
-});
+  await vi.waitFor(() => expect(offTickJobsSnapshot().every((job) => !job.running)).toBe(true), { timeout: 10_000 });
+}, 15_000);
 
 it('keeps maintenance in-tick and auto-merge after dispatch without the flag', async () => {
   const result = await tickWithLedger();

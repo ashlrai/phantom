@@ -316,6 +316,7 @@ export const ROUTER_OUTCOME_LEDGER_RELATIVE = join('metrics', 'jobs.jsonl');
 export const ROUTER_SPEND_LEDGER_RELATIVE = join('metrics', 'api-spend.jsonl');
 export const ROUTER_MARKET_LEDGER_RELATIVE = join('metrics', 'work-market.jsonl');
 export const ROUTER_EMPTY_TAGS_LEDGER_RELATIVE = join('metrics', 'empty-tags.jsonl');
+export const ROUTER_DUPCHECK_LEDGER_RELATIVE = join('metrics', 'dupcheck.jsonl');
 export const ROUTER_MERGE_EVENTS_LEDGER_RELATIVE = join('metrics', 'merge-events.jsonl');
 export const ROUTER_RED_MASTER_LEDGER_RELATIVE = join('metrics', 'red-master.jsonl');
 /**
@@ -728,6 +729,41 @@ export interface RouterOutcome {
    * never a guessed cause.
    */
   empty_tag: string | null;
+  /**
+   * The pre-launch dupcheck gate's standing recorded decision for the
+   * job — the `queue.dupcheck-event.v1` decision rows
+   * `phm queue dupcheck --gate` appends to metrics/dupcheck.jsonl
+   * (src/core/queue/dupcheck-gate.ts, run by the dispatcher before it
+   * claims a row): `skip` is the high-confidence already-on-master
+   * decline, `warn` the medium-confidence launch-with-check-first
+   * verdict, `launch` the clean pass. The newest recognized decision
+   * row stands — a skip later superseded by a warn or launch reads as
+   * that later verdict, matching the gate's own relaunch accounting.
+   * Null when no decision row joined — unknown, never a guessed gate
+   * verdict. The jobs-ledger `dupcheck_skip` receipt is deliberately
+   * not this field: it is the decline's paired detail row, already
+   * covered by skipped/skip_reason/skip_code.
+   */
+  dupcheck_action: 'skip' | 'warn' | 'launch' | null;
+  /**
+   * The standing decision row's recorded confidence — the gate's
+   * closed high/medium/low/none vocabulary. Joins independently of
+   * dupcheck_action: an out-of-vocabulary or absent confidence leaves
+   * this null while the action still stands. Null when no decision
+   * row joined or none recorded a recognized confidence.
+   */
+  dupcheck_confidence: 'high' | 'medium' | 'low' | 'none' | null;
+  /**
+   * The dupcheck ledger's recorded post-hoc outcome tag for the job —
+   * the `action:"outcome"` rows `recordDupcheckOutcomes` appends when a
+   * warned launch finishes empty, confirming the gate's already-done
+   * suspicion (`already_done` today; the bounded tag pattern admits
+   * the producer's future words without leaking arbitrary text).
+   * Independent of the decision triple: a job can carry a warn
+   * decision and an already_done confirmation, or a launch decision
+   * and no outcome row. Null when no outcome row joined.
+   */
+  dupcheck_tag: string | null;
   /**
    * The batch member's recorded end-of-session word — a `task_outcome`
    * event row's `outcome` field in dispatchd's closed batcher.OUTCOMES
@@ -2718,6 +2754,7 @@ function foldRouterOutcomesWithCiCoverage(
       publish_wait_s: publishWaitS.get(j) ?? null,
       empty: null, diff_files: null, diff_lines: null,
       exit_code: null, failure_class: null, empty_class: null, empty_tag: null,
+      dupcheck_action: null, dupcheck_confidence: null, dupcheck_tag: null,
       task_outcome: null, lane_hint_blocked_by: null,
       skipped: null, skip_reason: null, skip_code: null,
       deferred: null, defer_reason: null, defer_repeat_of: null,
@@ -3827,6 +3864,106 @@ export function foldEmptyTags(text: string, throughMs = Infinity): Map<string, s
 }
 
 /**
+ * The dupcheck event ledger's schema — `queue.dupcheck-event.v1`, the
+ * rows `recordDupcheckGate` and `recordDupcheckOutcomes` append to
+ * metrics/dupcheck.jsonl (src/core/queue/dupcheck-gate.ts). Kept as a
+ * local literal for the same reason the merge-event vocabulary is:
+ * a producer-side rename can never leak an unrecognized row into
+ * router.outcome.v1.
+ */
+const DUPCHECK_EVENT_SCHEMA = 'queue.dupcheck-event.v1';
+/** The decision actions `phm queue dupcheck --gate` records; `outcome` rows are the post-hoc confirmations. */
+const DUPCHECK_DECISION_ACTIONS: ReadonlySet<string> = new Set(['skip', 'warn', 'launch']);
+/** The gate's closed confidence vocabulary (DupcheckConfidence). */
+const DUPCHECK_CONFIDENCES: ReadonlySet<string> = new Set(['high', 'medium', 'low', 'none']);
+/**
+ * Outcome tags join as bounded lowercase identifiers — `already_done`
+ * today. The producer types `tag` as an open string, so the fold keeps
+ * a shape bound (1-64 chars, `[a-z0-9_]`) rather than a closed
+ * vocabulary: a future tag word joins honestly, arbitrary text never
+ * does.
+ */
+const DUPCHECK_TAG = /^[a-z0-9_]{1,64}$/;
+
+/**
+ * One job's joined dupcheck evidence — the standing gate decision
+ * (action + confidence, newest recognized decision row wins) beside
+ * the newest recognized outcome tag, the two evidence kinds folding
+ * independently so a warn decision and an already_done confirmation
+ * can stand together.
+ */
+export interface DupcheckEvidence {
+  action: 'skip' | 'warn' | 'launch' | null;
+  confidence: 'high' | 'medium' | 'low' | 'none' | null;
+  tag: string | null;
+}
+
+/**
+ * Folds metrics/dupcheck.jsonl text into each job's recorded dupcheck
+ * evidence. Only rows with the exact queue.dupcheck-event.v1 schema, a
+ * bounded job id and a recognized action count; malformed JSON, other
+ * schemas and out-of-vocabulary actions are skipped, never guessed.
+ *
+ * Ordering: each evidence kind keeps its newest recognized row. A
+ * parseable `at` at or before the cutoff dates the row; rows without
+ * one sort oldest (-Infinity) so dated evidence always stands over
+ * undated, while undated rows still order among themselves by ledger
+ * position — append order is the ledger's own chronology. Ties at the
+ * same timestamp resolve to the later appended row. The decision
+ * triple and the outcome tag fold independently: an `action:"outcome"`
+ * row never touches the decision, and a decision row never touches
+ * the tag. Confidence joins only in the gate's closed vocabulary —
+ * absent or unrecognized stays null while the action still stands.
+ * A job absent from the map carries no dupcheck evidence at all, so
+ * its outcome keeps every dupcheck_* field null — unknown, never a
+ * guessed gate verdict.
+ */
+export function foldDupcheckEvents(text: string, throughMs = Infinity): Map<string, DupcheckEvidence> {
+  const decisions = new Map<string, { at: number; action: 'skip' | 'warn' | 'launch'; confidence: 'high' | 'medium' | 'low' | 'none' | null }>();
+  const tags = new Map<string, { at: number; tag: string }>();
+  for (const line of text.split('\n')) {
+    // Cheap prefilter: every recognized row carries the event schema.
+    if (!line.includes('dupcheck-event')) continue;
+    const row = parseJsonObjectLine(line);
+    if (row === null) continue;
+    if (row['schema'] !== DUPCHECK_EVENT_SCHEMA) continue;
+    const job = row['job'];
+    if (typeof job !== 'string' || job.length === 0 || job.length > 200) continue;
+    const at = ledgerEventTs(row, null);
+    const atMs = at ?? -Infinity;
+    if (atMs > throughMs) continue;
+    const action = row['action'];
+    if (action === 'outcome') {
+      const tag = row['tag'];
+      if (typeof tag !== 'string' || !DUPCHECK_TAG.test(tag)) continue;
+      const prev = tags.get(job);
+      if (prev !== undefined && prev.at > atMs) continue;
+      tags.set(job, { at: atMs, tag });
+      continue;
+    }
+    if (typeof action !== 'string' || !DUPCHECK_DECISION_ACTIONS.has(action)) continue;
+    const confidence = row['confidence'];
+    const conf = typeof confidence === 'string' && DUPCHECK_CONFIDENCES.has(confidence)
+      ? confidence as 'high' | 'medium' | 'low' | 'none' : null;
+    const prev = decisions.get(job);
+    if (prev !== undefined && prev.at > atMs) continue;
+    decisions.set(job, { at: atMs, action: action as 'skip' | 'warn' | 'launch', confidence: conf });
+  }
+  const evidence = new Map<string, DupcheckEvidence>();
+  const jobs = new Set([...decisions.keys(), ...tags.keys()]);
+  for (const job of jobs) {
+    const d = decisions.get(job);
+    const t = tags.get(job);
+    evidence.set(job, {
+      action: d?.action ?? null,
+      confidence: d?.confidence ?? null,
+      tag: t?.tag ?? null,
+    });
+  }
+  return evidence;
+}
+
+/**
  * One PR's recorded merge-queue evidence — the merge-events.jsonl
  * observations `foldMergeEvents` collapses per `owner/repo#n` key. Every
  * figure counts recorded rows under the same validation the fleet
@@ -4904,6 +5041,18 @@ export interface RouterOutcomeRead extends RouterOutcomeFold {
    */
   empty_tag_truncated: boolean;
   /**
+   * Health of the dupcheck.jsonl tail behind the dupcheck_* joins.
+   * Anything but 'read' means no gate evidence joined — outcomes keep
+   * every dupcheck_* field null, never a guessed gate verdict.
+   */
+  dupcheck_state: Exclude<LedgerReadState, 'too-large'>;
+  /**
+   * True when the dupcheck ledger exceeded the retained tail: joined
+   * evidence covers only the newest bytes, so older gate decisions and
+   * outcome confirmations read unrecorded.
+   */
+  dupcheck_truncated: boolean;
+  /**
    * Health of the merge-events.jsonl tail behind merge_queue joins.
    * Anything but 'read' means no merge-queue evidence was joined —
    * outcomes keep merge_queue null, never a guessed queue history.
@@ -5293,6 +5442,9 @@ export async function readRouterOutcomes(opts: {
   const emptyTagRead = await readLedgerTail(join(runsDir, ROUTER_EMPTY_TAGS_LEDGER_RELATIVE));
   const emptyTagState = emptyTagRead.state;
   const emptyTagTruncated = tailTruncated(emptyTagRead);
+  const dupcheckRead = await readLedgerTail(join(runsDir, ROUTER_DUPCHECK_LEDGER_RELATIVE));
+  const dupcheckState = dupcheckRead.state;
+  const dupcheckTruncated = tailTruncated(dupcheckRead);
   const mergeEventsRead = await readLedgerTail(join(runsDir, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE));
   const mergeEventsState = mergeEventsRead.state;
   const mergeEventsTruncated = tailTruncated(mergeEventsRead);
@@ -5338,6 +5490,7 @@ export async function readRouterOutcomes(opts: {
       spend_state: spendState, spend_truncated: spendTruncated,
       market_state: marketState, market_truncated: marketTruncated,
       empty_tag_state: emptyTagState, empty_tag_truncated: emptyTagTruncated,
+      dupcheck_state: dupcheckState, dupcheck_truncated: dupcheckTruncated,
       merge_events_state: mergeEventsState, merge_events_truncated: mergeEventsTruncated,
       revert_ledger_state: revertLedger.state,
       authority_state: authorityJoin.state,
@@ -5372,6 +5525,16 @@ export async function readRouterOutcomes(opts: {
     for (const o of folded.outcomes) {
       const tag = tags.get(o.job_id);
       if (tag !== undefined) o.empty_tag = tag;
+    }
+  }
+  if (dupcheckRead.state === 'read') {
+    const evidence = foldDupcheckEvents(dupcheckRead.text, reportStartedAt);
+    for (const o of folded.outcomes) {
+      const d = evidence.get(o.job_id);
+      if (d === undefined) continue;
+      o.dupcheck_action = d.action;
+      o.dupcheck_confidence = d.confidence;
+      o.dupcheck_tag = d.tag;
     }
   }
   if (launchCostRead.state === 'read') {
@@ -5457,6 +5620,7 @@ export async function readRouterOutcomes(opts: {
     spend_state: spendState, spend_truncated: spendTruncated,
     market_state: marketState, market_truncated: marketTruncated,
     empty_tag_state: emptyTagState, empty_tag_truncated: emptyTagTruncated,
+    dupcheck_state: dupcheckState, dupcheck_truncated: dupcheckTruncated,
     merge_events_state: mergeEventsState, merge_events_truncated: mergeEventsTruncated,
     revert_ledger_state: revertLedger.state,
     authority_state: authorityJoin.state,

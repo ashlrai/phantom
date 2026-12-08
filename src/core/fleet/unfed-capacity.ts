@@ -10,7 +10,7 @@ import { foldRouterOutcomes } from '../router/outcomes.js';
 import { diskGateReading, type RunsDiskGate } from './disk-gate.js';
 import { laneLaunchTarget, validDispatcherAdmissionDecision } from './lane-launch-target.js';
 import { parsePauseFile } from './pause-state.js';
-import { derivedRowCodes, marketContext, marketLaneView, marketBlockedCodes as codes, MARKET_REASON_CODE as CODE, MARKET_RECORDED_LANE as LANE, MAX_MARKET_CODES as MAX_CODES, unfedTickLanes, parseReadyMarketRows, stoppedReadyHints, type ReadyAdmission, type ReadyMarketRow, type UnfedMarketInputs } from './unfed-market.js';
+import { admissionLocalGates, derivedRowCodes, marketContext, marketLaneView, marketBlockedCodes as codes, MARKET_REASON_CODE as CODE, MARKET_RECORDED_LANE as LANE, MAX_MARKET_CODES as MAX_CODES, unfedTickLanes, parseReadyMarketRows, stoppedReadyHints, type ReadyAdmission, type ReadyMarketRow, type UnfedMarketInputs } from './unfed-market.js';
 
 export const FLEET_UNFED_SCHEMA = 'fleet.unfed.v1';
 
@@ -551,7 +551,14 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
   const statusFresh = nowMs === undefined || !Number.isFinite(nowMs) ? null
     : data.schema === 'dispatchd.status.v1' && Number.isFinite(tickMs) && nowMs >= tickMs && nowMs - tickMs <= STATUS_FRESH_MS;
   const published = isRecord(data.unfed_capacity) ? data.unfed_capacity : null;
-  const ctx = published === null ? marketContext(market) : null;
+  // status.json's admission block carries dispatchd's codex-local gate
+  // verdicts (local_mid, local_mid_cap, codex_local_healthy) — the same
+  // scalars its per-row market loop applies, so the replay can name
+  // local_unhealthy/local_scope_unavailable instead of guessing.
+  const ctx = published === null
+    ? marketContext(market === undefined ? undefined
+      : { ...market, ...admissionLocalGates(data.admission, data.last_tick) })
+    : null;
   const operatorHolds = ctx === null
     ? new Set((market?.hold ?? '').split(/\s+/u).filter(Boolean)) : null;
   const stop = fleetStopVerdict(data);

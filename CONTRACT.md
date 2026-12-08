@@ -179,7 +179,7 @@ snapshot yields numeric zeroes.
 The optional `market` argument carries the dispatcher's market inputs
 (`slots`, `models`, `budget`, `adaptive`, `hold`, `routerQueue`,
 `batchSessions`, `claudeRecoveries`, `resourceLive`, `promptTexts`,
-`admission`, `retryBlocks`, `nowMs` —
+`admission`, `retryBlocks`, `nowMs`, `localMid`, `localMidCap`, `codexLocalHealthy` —
 the same `UnfedMarketInputs` shape `phm fleet unfed` reads); `nowMs` defaults
 to `now` so adaptive.json freshness is judged against the same instant. The
 three gate inputs replay dispatchd's post-`lane_view` per-destination
@@ -189,6 +189,15 @@ from `claude`/`claude-api`/metered lanes as `claude_recovery_lane_excluded`,
 and `state/resource-live.json` decides whether an API lane's advertised
 `included` cost class survives the promo rewrite to `metered` (which then
 records `metered_api_opt_in_required` for rows without the opt-in). The
+admission-block scalars `localMid`, `localMidCap` and `codexLocalHealthy`
+replay dispatchd's codex-local per-row gates: `local_unhealthy` on a
+proven-false loopback verdict, ahead of `local_scope_unavailable`, which
+the `mid`-tier `localMid >= localMidCap` count joins beside the oversize
+prompt leg. `admissionLocalGates(admission, lastTick)`
+(`src/core/fleet/unfed-market.ts`) extracts them from status.json's
+same-tick admission block — a stale or foreign `ts` and each malformed
+field read null, never a guessed verdict — and every replay consumer
+fills them from the status document it already parsed. The
 derived replay also applies dispatchd's `lane_admission` weekly-quota
 pacing gate (`usage_verdict`): a lane whose budget-overrides
 `weekly_used_pct`/`reset_at` reading paces routine claims behind its reset
@@ -413,6 +422,11 @@ Exports:
   a receipts file that is not the plain object `saveReceipts` writes, or any
   file the shared safe-read refuses, is `{status:'unavailable'}` — never an
   empty debt passed off as fact. Read-only: no locks, no writes.
+- `readSeatRoster(opts?: SeatOptions): Promise<BotSeat[]>` is the raw
+  configured-roster read `sendSeatMessage` resolves both ends against —
+  the same seats.json parse, returning the configured seats rather than
+  the projected seat views `readBotSeats` computes. Read-only: no locks,
+  no writes.
 - `sendSeatMessage({from, to, text, kind?, thread?, refs?, replyTo?}, opts?)`
   delegates configured participants to unified bus DMs under the seat's fleet
   root and clock, or owner notices; `from`/`to` accept a seat id or
@@ -1297,6 +1311,30 @@ degrades independently: `RouterOutcomeRead.empty_tag_state` reports its
 health and `empty_tag_truncated` marks a cut tail; anything but `read`
 leaves every `empty_tag` null — unknown, never a guessed cause, and a
 recorded `unknown` tag stays distinct from missing evidence.
+`dupcheck_action`/`dupcheck_confidence`/`dupcheck_tag` join the same
+bound of `metrics/dupcheck.jsonl` — the `queue.dupcheck-event.v1`
+rows the pre-launch duplicate screen records (src/core/queue/
+dupcheck-gate.ts: `phm queue dupcheck --gate` appends the skip/warn/
+launch decision with its confidence before the dispatcher claims a
+row, and `recordDupcheckOutcomes` appends `action:"outcome"`
+confirmations — `already_done` today — when a warned or launched job
+finishes empty). `foldDupcheckEvents` keeps each job's newest
+recognized decision row (action plus its in-vocabulary confidence,
+joined independently so an unrecognized confidence leaves
+`dupcheck_confidence` null while the action still stands) beside its
+newest recognized outcome tag — the two evidence kinds folding
+independently. Only rows with the exact schema, a bounded job id and
+a recognized action count; decision actions are the gate's closed
+skip/warn/launch vocabulary, outcome tags join as bounded lowercase
+identifiers, and rows stamped after the report's start time are
+excluded while undated rows keep ledger order behind dated evidence.
+A job absent from the fold keeps every `dupcheck_*` field null —
+unknown, never a guessed gate verdict — and the jobs-ledger
+`dupcheck_skip` receipt stays excluded: its paired `skipped_empty`
+row already carries the decline. The read degrades independently:
+`RouterOutcomeRead.dupcheck_state` reports its health and
+`dupcheck_truncated` marks a cut tail; anything but `read` leaves
+every `dupcheck_*` field null.
 `merge_queue` joins the same bound of `metrics/merge-events.jsonl` —
 the fleet merge-latency observation journal the host merge observer and
 `phm fleet merge-retry` append (src/cli/fleet-merge-latency.ts's closed
@@ -2442,7 +2480,22 @@ decision-fidelity coverage counts over its members — `hinted` (standing
 route_decision recorded a `preferred_lane`), `overridden` (recorded an
 `override.reason`) and `diverged` (running lane differs from the decision's
 `chosen_lane`, both recorded) — counts, not rates, honest zero when no member
-carried the evidence. Each cohort also reports `market_view_known` and a
+carried the evidence. Each cohort also reports `market_decisions_known` and a
+`market_decisions` block over the same newest `route_decision` verdict detail
+`router.weight-proposals` tallies per group — any recorded
+`market_lane`/`market_preferred`/`market_override`/`market_reasons`/
+`market_rejected` field marks a decision that named the job: `lane_known`/
+`lane_agree`/`lane_diverge`/`lane_none` split the recorded chosen lane against
+the running lane (`lane_diverge` is the same count `diverged` reports;
+members attributed through the chosen-lane fallback hold `lane_known`
+coverage without an agree/diverge verdict), `lanes` tallies the chosen lanes,
+`preferred_lanes`/`override_reasons` tally the declared hints and override
+codes (`hinted`/`overridden` stay the coverage counts), `reasons_known`/
+`reasons` tally the decision `reason_codes`, and `rejected_known`/
+`rejected_reasons` tally the per-lane rejection codes each member
+contributing once per distinct code — advisory context never folded into
+the weight, the block null when no member recorded a decision. Each cohort
+also reports `market_view_known` and a
 `market_view` block over the market's recorded lane view the outcome fold
 already joined — the newest `route_decision` row's `ranking_inputs` entry for
 the lane that ran (`o.market_view`, the `lane_view()` snapshot `choose()`
@@ -4848,7 +4901,7 @@ absent `limit` returns the whole filtered list exactly as before.
 prints it.
 `listBusWorkStatuses(BusWorkStatusesOptions)` (`root?`, `now?`, `job?`,
 `owner?`, `excludeOwner?`, `status?`, `provider?`, `repo?`, `since?`,
-`before?`, `contains?`, `limit?`) is the read-side companion over the
+`before?`, `contains?`, `claims?`, `limit?`) is the read-side companion over the
 coordination
 `statuses` table — the durable per-job registry every accepted
 `work.status` post writes through `setWorkStatus`, one row per job id
@@ -4875,7 +4928,25 @@ applied. A set `contains` keeps rows whose rendered fields — `jobId`,
 `owner`, `provider`, `repo`, `status` and each `claimKeys` entry — carry
 the needle under the shared `busReadContains`/`busReadContainsMatch` rule,
 so a match is always visible in the row it selects; every field is
-structured, so no free-text detail ever leaves the store. A set `limit`
+structured, so no free-text detail ever leaves the store. A set `claims`
+joins the live coordination holds the same `listCoordination` read already
+carries — the `work feed --claims` join applied to registry rows — reusing
+the shared `busWorkFeedClaimOverlapIndex`/`busWorkFeedHoldIndex`/
+`busWorkFeedJobHold` helpers and the exported `BUS_WORK_HOLDS_MAX` bound the
+feed's hold list caps at: the ok result then carries `claims` as
+`{source, holds, truncated}` (`BusWorkFeedClaims` — every live lease
+blocking a listed row's declared claim keys as `{jobId, claimKey, owner,
+leaseUntil, origin, sourceId}`, tokens never leaving the store, holds
+regrouped under the shown page so a hold never names a row `--limit` hid)
+and open-status rows (`BUS_FEED_OPEN_STATUSES` — `queued`/`rescheduled`)
+carry the same `freeKeys`/`heldKeys`/`claimable` tri-state fields a feed
+job reports on the new `BusWorkStatusRow` row type, while every other
+status keeps only the raw holds since `claimable` has no meaning off the
+open set. Coverage is complete whenever the table reads — `missing` is a
+verified-empty claims table and `unavailable` never reaches an ok result
+because statuses share the store — so the per-key verdicts are never the
+feed's `unknown` state; `truncated` still nulls `freeKeys` and can null
+`claimable`. A set `limit`
 keeps the first rows of the filtered order — a safe integer 1..512, the
 registry's own row bound `COORDINATION_STATUS_MAX_ROWS` so a page can
 cover the whole table — and the result then reports `matched` (the
@@ -4885,14 +4956,15 @@ page), the same honest-truncation pair `claim list --limit` reports;
 `BUS_WORK_STATUSES_LIMIT_MAX` exports that bound.
 `phm agents bus work statuses [--job] [--owner] [--exclude-owner]
 [--status] [--provider] [--repo] [--since] [--before] [--contains]
-[--limit] [--frame
+[--claims] [--limit] [--frame
 <cli>]` prints it — one line per row (`jobId status=… owner=… provider=…
-repo=… updated=<iso> keys=…`) plus the `statuses=… source=… as-of=…`
-summary — exit 0 ok, 2 invalid, 1 unavailable; `--frame` renders the same
+repo=… updated=<iso> keys=… [claimable=yes|no|unknown]`) plus `held …`
+lines for each shown hold and the `statuses=… source=… claims=…
+as-of=…` summary — exit 0 ok, 2 invalid, 1 unavailable; `--frame` renders the same
 lines as one bounded block under BEGIN/END UNTRUSTED AGENT BUS WORK
 STATUSES markers, carried as `framed` beside the JSON result.
 `listBusWorkClaims(BusWorkClaimsListOptions)` (`root?`, `now?`, `state?`,
-`id?`, `owner?`, `excludeOwner?`, `since?`, `before?`, `contains?`,
+`id?`, `owner?`, `excludeOwner?`, `job?`, `since?`, `before?`, `contains?`,
 `limit?`) is the read-side companion over the `bus-work-claims` journal —
 the durable per-envelope table `mutateBusWorkClaim` writes one row per
 claimed bus receipt into (`BusWorkClaimView` `{id, cursor, receivedAt,
@@ -4904,13 +4976,35 @@ the moment release or complete runs, so "did I finish what I claimed"
 answers only here. Each row also reports a computed `state`
 (`BusWorkClaimState`) against the read clock: `live` while its lease
 holds, `completed` once a `completedAt` tombstone settles it whatever the
-lease clock says, `expired` when the lease lapsed unsettled. It returns
+lease clock says, `expired` when the lease lapsed unsettled. Every row
+also carries `message` (`BusWorkClaimMessage`): the live envelope its
+claim leased, resolved over the read's one tolerant bus scan by the
+row's own `(cursor, receivedAt)` receipt pin — the same resolution
+`agents bus show` performs per id — so the list answers what each claim
+covered in the same read. A `resolved` message carries the receipt
+cursor and times, priority, raw `to`/`from` labels (`fromAgent` the
+resolved handle or null), the body's own kind discriminator, the
+scrubbed one-line summary, every job id the body cites under the shared
+`busBodyJobMatch` rule (`jobIds`), and `job` — the live work-feed state
+of the primary citation, reporting the feed's own refusal/unavailable
+state when the projection cannot answer. A row whose pinned generation
+expired or was reclaimed by a newer same-id receipt reports
+`not-found` — the claim does not cover the replacement — and an
+unreadable bus store degrades every annotation to `unavailable` rather
+than failing the journal read; the result's `messageSkipped` then
+reports the damaged-row count a readable scan skipped while resolving
+(absent when the store was unreadable or no rows needed resolution —
+coverage unknown, never a verified zero). It returns
 the rows sorted newest `receivedAt` first — the claimed envelope's
 arrival, id then cursor breaking ties — with `source` of `missing`
 (verified empty), `available` or `unavailable` (claims unknown, not
-absent), plus `asOf`. A malformed `id`, `owner`, `excludeOwner`, `state`,
+absent), plus `asOf`. A malformed `id`, `owner`, `excludeOwner`, `job`,
+`state`,
 `contains`, `since`, `before` or `limit` answers `invalid`; a set `id`
-keeps one exact bus envelope id, `state` one `BUS_WORK_CLAIM_STATES`
+keeps one exact bus envelope id, `job` one printable routing label
+matched against the leased body's job citations — a row whose message
+cannot be resolved names no provable citation and never matches —
+`state` one `BUS_WORK_CLAIM_STATES`
 member, `since`/`before` bound `receivedAt` as the same `[since, before)`
 window every bus read's time filters share. A set `owner`/`excludeOwner`
 resolves through the identity registry under the same label rule
@@ -4919,7 +5013,8 @@ of one identity, an unresolvable ref or unreadable registry falling back
 to the exact owner label — and the result's `owner`/`excludeOwner` fields
 (`ref`, resolved `identity` or null, `registry` state) report which mode
 applied. A set `contains` keeps rows whose rendered fields — `id`,
-`owner` and `state` — carry the needle under the shared
+`owner`, `state` and the resolved message's scrubbed `summary` — carry
+the needle under the shared
 `busReadContains`/`busReadContainsMatch` rule, so a match is always
 visible in the row it selects; the fencing token never leaves the module,
 so every searchable field is structured. A set `limit` keeps the first
@@ -4932,9 +5027,13 @@ pair `claim list --limit` and `work statuses --limit` report;
 `BUS_WORK_CLAIM_STATES` exports the state vocabulary and
 `BUS_WORK_CLAIMS_LIMIT_MAX` that bound.
 `phm agents bus work claims [--state] [--id] [--owner] [--exclude-owner]
-[--since] [--before] [--contains] [--limit] [--frame <cli>]` prints it —
+[--job] [--since] [--before] [--contains] [--limit] [--frame <cli>]`
+prints it —
 one line per row (`id owner=… state=… cursor=… received=<iso>
-leaseUntil=<iso> [completed=<iso>]`) plus the `claims=… source=… as-of=…`
+leaseUntil=<iso> [completed=<iso>]` plus the `msg=<id> <kind> "<summary>"
+from=<f> to=<t> [job-marker]` suffix naming the leased envelope, or
+`msg=<id> not-found|unavailable` on an honest miss) plus the
+`claims=… source=… as-of=…`
 summary — exit 0 ok, 2 invalid, 1 unavailable; `--frame` renders the same
 lines as one bounded block under BEGIN/END UNTRUSTED AGENT BUS WORK
 CLAIMS markers, carried as `framed` beside the JSON result.
@@ -8338,7 +8437,9 @@ models.json, queue/budget-overrides.json, queue/adaptive.json, HOLD,
 queue/router-queue.md, bin/batch-sessions.json, queue/claude-recoveries.json,
 state/resource-live.json, the candidate-gate verdicts `readReadyAdmission`
 probes, the empty-retry blocks `readReadyRetryBlocks` folds from the
-metrics/jobs.jsonl tail) plus the deduped runnable ready rows — whenever
+metrics/jobs.jsonl tail, and the status.json admission block's codex-local
+gate scalars `local_mid`/`local_mid_cap`/`codex_local_healthy`) plus the
+deduped runnable ready rows — whenever
 queue/ready.tsv reads healthy. Each lane row then carries `launchable`: the
 count of its hinted ready rows the shared work market would not reject there
 (`derivedRowCodes` returns only `deferred_after_selection`), or null when the

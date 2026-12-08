@@ -270,6 +270,16 @@ export function readBotSeats(o: SeatOptions = {}) {
 }
 /** The roster `readBotSeats`/`listSeats` return — one entry per configured seat. */
 export type BotSeatsRoster = Awaited<ReturnType<typeof readBotSeats>>;
+/**
+ * The configured seat roster `sendSeatMessage` resolves both ends
+ * against — the same seats.json read, exported so a caller reporting an
+ * 'Unknown seat.' refusal can name which end failed to resolve; it
+ * reads, never writes, and returns the raw configured seats rather than
+ * the projected seat views `readBotSeats` computes.
+ */
+export function readSeatRoster(o: SeatOptions = {}): Promise<BotSeat[]> {
+  return roster(o);
+}
 export async function seatMayClaim(id: string, o: SeatOptions = {}): Promise<boolean> {
   return (await listSeats(o)).seats.find(s => s.id === id)?.acceptsNewWork ?? false;
 }

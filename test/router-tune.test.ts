@@ -333,6 +333,120 @@ describe('tuneRouterWeights', () => {
     expect(byLane['lane-b']).toMatchObject({ attempts: 1, hinted: 0, overridden: 0, diverged: 0 });
   });
 
+  it('tallies the market\'s recorded decision detail per cohort without feeding the weight', async () => {
+    // The outcome fold joins market_lane/market_preferred/market_override/
+    // market_reasons/market_rejected from each job's newest route_decision
+    // row — numeric epoch ts required, the same rows the hinted/
+    // overridden/diverged counts read. The market_decisions block reports
+    // the sibling router.weight-proposals' per-group decision evidence:
+    // the chosen-lane split, preferred/override/reason/rejected tallies.
+    const ts = Math.floor(Date.parse('2026-11-16T00:00:00Z') / 1000);
+    const mkt = (jobId: string, fields: Record<string, unknown>): string =>
+      JSON.stringify({ schema: 'work-market.v1', event: 'route_decision', job: jobId, ts, ...fields });
+    const jobs = [
+      job('j1', 'lane-a', true),
+      job('j2', 'lane-a', true),
+      job('j3', 'lane-a', false),
+      job('j4', 'lane-b', true),
+      job('j5', 'lane-b', true),
+      job('j6', null, true),
+      job('j7', 'lane-d', true),
+    ].join('\n');
+    const market = [
+      // agreed and hinted: chose and preferred lane-a, healthy capacity.
+      mkt('j1', { chosen_lane: 'lane-a', preferred_lane: 'lane-a', reason_codes: ['healthy_capacity'], work_class: 'bulk' }),
+      // hinted and overridden: preferred lane-x, market moved off it for
+      // resource_fit; two lanes rejected for overlapping codes — each
+      // distinct code tallies once for the job.
+      mkt('j2', { chosen_lane: 'lane-a', preferred_lane: 'lane-x',
+        override: { reason: 'resource_fit' },
+        reason_codes: ['preferred_lane_fallback'],
+        rejected_lanes: [
+          { lane: 'lane-x', reason_codes: ['saturated', 'held'] },
+          { lane: 'lane-y', reason_codes: ['saturated'] },
+        ], work_class: 'bulk' }),
+      // diverged: chose lane-b but lane-a ran; lane-a itself was rejected.
+      mkt('j3', { chosen_lane: 'lane-b', reason_codes: ['no_runnable_lane'],
+        rejected_lanes: [{ lane: 'lane-a', reason_codes: ['quota_exhausted', 'saturated'] }], work_class: 'bulk' }),
+      // no lane chosen: preferred lane-b, empty reason list, one rejection.
+      mkt('j4', { chosen_lane: null, preferred_lane: 'lane-b', reason_codes: [],
+        rejected_lanes: [{ lane: 'lane-c', reason_codes: ['cost_class_metered'] }], work_class: 'bulk' }),
+      // j5's decision names only its work_class — no verdict fields, so
+      // it joins the (bulk, lane-b) cohort without decision evidence.
+      // j6's decision chose lane-c but the job recorded no running lane —
+      // fallback attributes it to lane-c with lane_known coverage and
+      // no agree/diverge verdict.
+      mkt('j5', { work_class: 'bulk' }),
+      mkt('j6', { chosen_lane: 'lane-c', work_class: 'bulk' }),
+      // j7 has no decision row — its cohort's block stays null.
+    ].join('\n');
+    const root = runsDir(jobs, market);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 3, hinted: 2, overridden: 1, diverged: 1,
+      market_decisions_known: 3,
+    });
+    expect(byLane['lane-a']!.market_decisions).toEqual({
+      lane_known: 3, lane_agree: 2, lane_diverge: 1, lane_none: 0,
+      lanes: [
+        { lane: 'lane-a', jobs: 2 },
+        { lane: 'lane-b', jobs: 1 },
+      ],
+      preferred_lanes: [
+        { lane: 'lane-a', jobs: 1 },
+        { lane: 'lane-x', jobs: 1 },
+      ],
+      override_reasons: [{ reason: 'resource_fit', jobs: 1 }],
+      reasons_known: 3,
+      reasons: [
+        { reason: 'healthy_capacity', jobs: 1 },
+        { reason: 'no_runnable_lane', jobs: 1 },
+        { reason: 'preferred_lane_fallback', jobs: 1 },
+      ],
+      rejected_known: 2,
+      rejected_reasons: [
+        { reason: 'saturated', jobs: 2 },
+        { reason: 'held', jobs: 1 },
+        { reason: 'quota_exhausted', jobs: 1 },
+      ],
+    });
+    expect(byLane['lane-b']).toMatchObject({
+      attempts: 2, hinted: 1, overridden: 0, diverged: 0,
+      market_decisions_known: 1,
+    });
+    expect(byLane['lane-b']!.market_decisions).toEqual({
+      lane_known: 0, lane_agree: 0, lane_diverge: 0, lane_none: 1,
+      lanes: null,
+      preferred_lanes: [{ lane: 'lane-b', jobs: 1 }],
+      override_reasons: null,
+      reasons_known: 0,
+      reasons: null,
+      rejected_known: 1,
+      rejected_reasons: [{ reason: 'cost_class_metered', jobs: 1 }],
+    });
+    // Fallback-attributed member: the decision's chosen lane became the
+    // cohort key, but no running lane was recorded — lane_known coverage
+    // without an agree/diverge verdict.
+    expect(byLane['lane-c']).toMatchObject({
+      attempts: 1, market_decisions_known: 1,
+    });
+    expect(byLane['lane-c']!.market_decisions).toEqual({
+      lane_known: 1, lane_agree: 0, lane_diverge: 0, lane_none: 0,
+      lanes: [{ lane: 'lane-c', jobs: 1 }],
+      preferred_lanes: null,
+      override_reasons: null,
+      reasons_known: 0,
+      reasons: null,
+      rejected_known: 0,
+      rejected_reasons: null,
+    });
+    // No decision evidence at all: honest zero coverage, null block.
+    expect(byLane['lane-d']).toMatchObject({
+      attempts: 1, market_decisions_known: 0, market_decisions: null,
+    });
+  });
+
   it('tallies the market\'s recorded lane view per cohort without feeding the weight', async () => {
     // The outcome fold joins market_view from each job's newest
     // route_decision row's ranking_inputs entry for the lane that ran —

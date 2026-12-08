@@ -990,6 +990,10 @@ export interface RouterOutcomesReport {
   empty_tag_state: RouterOutcomeRead['empty_tag_state'];
   /** True when the empty-tags tail was cut; joined tags cover only the newest bytes. */
   empty_tag_truncated: boolean;
+  /** Health of the dupcheck.jsonl tail behind dupcheck_* joins. */
+  dupcheck_state: RouterOutcomeRead['dupcheck_state'];
+  /** True when the dupcheck tail was cut; joined evidence covers only the newest bytes. */
+  dupcheck_truncated: boolean;
   /** Health of the merge-events.jsonl tail behind merge_queue joins. */
   merge_events_state: RouterOutcomeRead['merge_events_state'];
   /** True when the merge-events tail was cut; joined evidence covers only the newest bytes. */
@@ -2310,6 +2314,8 @@ export function buildRouterOutcomesReport(read: RouterOutcomeRead, limit: number
     market_truncated: read.market_truncated,
     empty_tag_state: read.empty_tag_state,
     empty_tag_truncated: read.empty_tag_truncated,
+    dupcheck_state: read.dupcheck_state,
+    dupcheck_truncated: read.dupcheck_truncated,
     merge_events_state: read.merge_events_state,
     merge_events_truncated: read.merge_events_truncated,
     red_master_state: read.red_master_state,
@@ -3094,6 +3100,7 @@ function outcomeLine(o: RouterOutcome): string {
     `spawned_recovery=${text(o.spawned_recovery)}`, `spawned_recovery_child=${text(o.spawned_recovery_child)}`,
     `launch_cost_status=${text(o.launch_cost_status)}`, `launch_peak_processes=${text(o.launch_peak_processes)}`,
     `launch_mean_cpu_pct=${text(o.launch_mean_cpu_pct)}`, `launch_peak_cpu_pct=${text(o.launch_peak_cpu_pct)}`,
+    `dupcheck_action=${text(o.dupcheck_action)}`, `dupcheck_confidence=${text(o.dupcheck_confidence)}`, `dupcheck_tag=${text(o.dupcheck_tag)}`,
     `merge_queue=${mergeQueue}`, `cross_review=${crossReview}`, `review_load=${reviewLoad}`,
     `red_master=${redMaster}`,
   ].join(' ');
@@ -3101,12 +3108,13 @@ function outcomeLine(o: RouterOutcome): string {
 
 export function routerOutcomeLines(report: RouterOutcomesReport): string[] {
   return [
-    `router outcomes state=${report.state} eval=${report.eval_state} spend=${report.spend_state} market=${report.market_state} empty_tags=${report.empty_tag_state} merge_events=${report.merge_events_state} red_master=${report.red_master_state} revert_ledger=${report.revert_ledger_state} authority=${report.authority_state} reward=${report.reward_state} launch_cost=${report.launch_cost_state} cross_review=${report.cross_review_state} review_signal=${report.review_signal_state} job_cost=${report.job_cost_state} jobs=${report.total} shown=${report.returned} truncated=${report.truncated} malformed=${report.malformed_rows} unattached=${report.unattached_rows} ambiguous_urls=${report.ambiguous_urls} session_rows=${report.session_rows}`,
+    `router outcomes state=${report.state} eval=${report.eval_state} spend=${report.spend_state} market=${report.market_state} empty_tags=${report.empty_tag_state} dupcheck=${report.dupcheck_state} merge_events=${report.merge_events_state} red_master=${report.red_master_state} revert_ledger=${report.revert_ledger_state} authority=${report.authority_state} reward=${report.reward_state} launch_cost=${report.launch_cost_state} cross_review=${report.cross_review_state} review_signal=${report.review_signal_state} job_cost=${report.job_cost_state} jobs=${report.total} shown=${report.returned} truncated=${report.truncated} malformed=${report.malformed_rows} unattached=${report.unattached_rows} ambiguous_urls=${report.ambiguous_urls} session_rows=${report.session_rows}`,
     `ledger ${report.path}`,
     ...(report.truncated ? ['coverage: retained tail only; older ledger rows were not read'] : []),
     ...(report.spend_truncated ? ['spend coverage: truncated ledger, spend-derived job costs withheld'] : []),
     ...(report.market_truncated ? ['market coverage: retained tail only; work_class joins cover the newest bytes'] : []),
     ...(report.empty_tag_truncated ? ['empty-tag coverage: retained tail only; empty_tag joins cover the newest bytes'] : []),
+    ...(report.dupcheck_truncated ? ['dupcheck coverage: retained tail only; dupcheck_* joins cover the newest bytes'] : []),
     ...(report.merge_events_truncated ? ['merge-event coverage: retained tail only; merge_queue joins cover the newest bytes'] : []),
     ...(report.red_master_truncated ? ['red-master coverage: retained tail only; red_master joins cover the newest bytes'] : []),
     ...(report.authority_state === 'broken'
