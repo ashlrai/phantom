@@ -314,8 +314,9 @@ write the reflection cycle's tuning derivation uses. Hypothesis ids are
 content-stable (`loop-<digest>` over cluster key and patch), so a cadence
 re-deriving the same evidence is refused 'already recorded' rather than
 accumulating daily duplicates; no experiment is started, nothing is
-adopted, and cluster scoring runs without lane health (raw failure
-counts, `laneHealthKnown: false`). It is best-effort, never throws, and
+adopted, and cluster scoring runs without lane health — each engine's
+score weights by its in-window failure share instead of raw counts
+(`laneHealthKnown: false`). It is best-effort, never throws, and
 writes only the harness store when the state actually changed.
 A `judge-lessons` off-tick job on the same `selfImprove` cadence —
 launched only when `foundry.acePlaybook` is on, the flag that gates the

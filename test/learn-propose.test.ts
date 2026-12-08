@@ -570,10 +570,31 @@ describe('learn propose: ledger fold and clustering', () => {
     const jobs = foldOutcomes([LEDGER], NOW.getTime(), 7 * DAY);
     const health = { lanes: [{ lane: 'grok-cli', errorRate: 1 }] } as never;
     const clusters = clusterFailures(jobs, health);
-    expect(clusters[0]).toMatchObject({ key: 'grok-cli/fix/capacity', score: 6 });
-    expect(clusters[1]).toMatchObject({ key: 'claude-cli/work/timeout', failures: 5, score: 5 });
+    // codex failed every recorded job (share 1) so its 4-failure cluster
+    // outscores claude's 5-failure cluster, whose lane the snapshot did
+    // not cover and which falls back to its 5/11 in-window share.
+    expect(clusters[0]).toMatchObject({ key: 'codex/work/empty', score: 8 });
+    expect(clusters[1]).toMatchObject({ key: 'claude-cli/work/timeout', failures: 5, score: 7.272 });
     expect(clusters.find((c) => c.engine === 'grok-cli')).toMatchObject({ failures: 3, laneErrorRate: 1, score: 6 });
-    expect(clusters.find((c) => c.engine === 'claude-cli')?.laneErrorRate).toBeNull();
+    const claude = clusters.find((c) => c.engine === 'claude-cli');
+    expect(claude?.laneErrorRate).toBeNull();
+    expect(claude?.engineFailureShare).toBe(0.4545);
+  });
+
+  it('weights clusters by the engine in-window failure share when no lane health is supplied', () => {
+    const jobs = foldOutcomes([LEDGER], NOW.getTime(), 7 * DAY);
+    const clusters = clusterFailures(jobs, null);
+    // No snapshot: every engine's score uses its own failed share of the
+    // same window — codex 4/4, grok-cli 3/3, devin-cli 3/3, local 2/2 all
+    // at share 1, claude-cli 5/11 ≈ 0.4545.
+    expect(clusters.find((c) => c.key === 'codex/work/empty')).toMatchObject({ failures: 4, laneErrorRate: null, engineFailureShare: 1, score: 8 });
+    expect(clusters.find((c) => c.key === 'claude-cli/work/timeout')).toMatchObject({ failures: 5, laneErrorRate: null, engineFailureShare: 0.4545, score: 7.272 });
+    expect(clusters.find((c) => c.key === 'local/work/format')).toMatchObject({ failures: 2, engineFailureShare: 1, score: 4 });
+    // An engine-null cluster has no share to weight by: raw failures.
+    const withNull = new Map(jobs);
+    withNull.set('RQ-N1', { engine: null, tier: 'work', at: NOW.getTime() - DAY, merged: false, failed: true, theme: 'other' });
+    const unknown = clusterFailures(withNull, null).find((c) => c.engine === null);
+    expect(unknown).toMatchObject({ failures: 1, laneErrorRate: null, engineFailureShare: null, score: 1 });
   });
 });
 

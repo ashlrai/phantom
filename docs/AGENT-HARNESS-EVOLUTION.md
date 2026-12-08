@@ -396,7 +396,11 @@ hypotheses as OPEN through `recordHypotheses`
 cycle's tuning derivation already uses, so dispatch-outcome failure
 clusters reach the hypothesis pool without a human running the CLI. It is
 a dry run only: no experiment is started, nothing is adopted, and cluster
-scoring runs without lane health (raw failure counts). Hypothesis ids are
+scoring runs without lane health — each engine's score then weights by its
+share of failed outcomes inside the same proposal window
+(`engineFailureShare`), real ledger evidence rather than raw counts
+(`laneHealthKnown: false` stays honest: no fleet snapshot was read).
+Hypothesis ids are
 content-stable (`loop-<digest>` over the cluster key and patch), so a
 cadence re-deriving the same evidence is refused 'already recorded'
 instead of accumulating daily duplicates; a hypothesis the Leader or
