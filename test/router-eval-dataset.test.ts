@@ -122,6 +122,45 @@ describe('routerOutcomeToDatasetJob', () => {
     expect(line.outcome).toBe('pending');
   });
 
+  it.each([
+    ['no_diff empty_class', { empty_class: 'no_diff' }],
+    ['already_done empty_tag', { empty_tag: 'already_done' }],
+    ['no_change_needed empty_tag', { empty_tag: 'no_change_needed' }],
+    ['standing noop verdict', { noop: true }],
+  ] as const)('maps an empty finish carrying a recorded no-op verdict (%s) to pending', (_name, over) => {
+    // The same exemptions telemetryFeedOutcome applies on this fold: a
+    // clean-exit no_diff, the fleet's no-work-needed tag triage or the
+    // DONE-NOOP verdict means the empty finish was a healthy no-op —
+    // dispatched work with no failure evidence, never a terminal failed.
+    const line = routerOutcomeToDatasetJob(outcome({ empty: true, wall_s: 10, exit_code: 0, ...over }))!;
+    expect(line.outcome).toBe('pending');
+    expect(line.chosen).toBe('alpha');
+  });
+
+  it.each([
+    ['error empty_class', { empty_class: 'error' }],
+    ['unknown empty_class', { empty_class: 'unknown' }],
+    ['unrecorded empty_class', {}],
+    ['pool_cap empty_tag', { empty_tag: 'pool_cap' }],
+    ['blocked empty_tag', { empty_tag: 'blocked' }],
+    ['unknown empty_tag', { empty_tag: 'unknown' }],
+  ] as const)('keeps an empty finish without a no-op verdict (%s) failed', (_name, over) => {
+    const line = routerOutcomeToDatasetJob(outcome({ empty: true, wall_s: 10, exit_code: 0, ...over }))!;
+    expect(line.outcome).toBe('failed');
+  });
+
+  it('does not let a no_diff label hide contradictory failure evidence', () => {
+    for (const over of [
+      { failure_class: 'launch_timeout' },
+      { exit_code: 1 },
+      { task_outcome: 'failed' },
+      { node_outcome: 'failed' },
+    ] as const) {
+      const line = routerOutcomeToDatasetJob(outcome({ empty: true, empty_class: 'no_diff', wall_s: 10, ...over }))!;
+      expect(line.outcome).toBe('failed');
+    }
+  });
+
   it('treats a launch-only job (model, no finish) as pending', () => {
     const line = routerOutcomeToDatasetJob(outcome({ model: 'm1' }))!;
     expect(line.outcome).toBe('pending');
@@ -389,6 +428,10 @@ describe('end-to-end ledger fold', () => {
       // RQ-EMPTY: clean exit but empty finish — a failed attempt.
       JSON.stringify({ event: 'launch', job: 'RQ-EMPTY', repo: 'site', lane: 'beta', tier: 'fast', model: 'm2', ts: '2026-11-01T00:04:00Z' }),
       JSON.stringify({ event: 'finish', job: 'RQ-EMPTY', lane: 'beta', wall_s: 30, exit_code: 0, empty: true, ts: '2026-11-01T00:04:30Z' }),
+      // RQ-NOOP: empty finish the producer classified no_diff — a healthy
+      // no-op, dispatched work with no failure evidence, never 'failed'.
+      JSON.stringify({ event: 'launch', job: 'RQ-NOOP', repo: 'phantom', lane: 'alpha', tier: 'work', model: 'm1', ts: '2026-11-01T00:04:45Z' }),
+      JSON.stringify({ event: 'finish', job: 'RQ-NOOP', lane: 'alpha', wall_s: 20, exit_code: 0, empty: true, empty_class: 'no_diff', ts: '2026-11-01T00:05:05Z' }),
       // RQ-PENDING: launched and finished clean, no terminal verdict yet.
       JSON.stringify({ event: 'launch', job: 'RQ-PENDING', repo: 'phantom', lane: 'alpha', tier: 'work', model: 'm1', ts: '2026-11-01T00:05:00Z' }),
       JSON.stringify({ event: 'finish', job: 'RQ-PENDING', lane: 'alpha', wall_s: 120, exit_code: 0, empty: false, ts: '2026-11-01T00:07:00Z' }),
@@ -438,6 +481,7 @@ describe('end-to-end ledger fold', () => {
     expect(byId.get('RQ-CLOSED')).toMatchObject({ outcome: 'closed', chosen: 'beta' });
     expect(byId.get('RQ-FAILED')).toMatchObject({ outcome: 'failed', chosen: 'alpha' });
     expect(byId.get('RQ-EMPTY')).toMatchObject({ outcome: 'failed', chosen: 'beta' });
+    expect(byId.get('RQ-NOOP')).toMatchObject({ outcome: 'pending', chosen: 'alpha' });
     expect(byId.get('RQ-PENDING')).toMatchObject({ outcome: 'pending', chosen: 'alpha' });
     expect(byId.get('RQ-HELD')).toMatchObject({ outcome: 'held', chosen: null });
     expect(byId.get('RQ-CLAIMED')).toMatchObject({ outcome: 'pending', chosen: 'alpha' });

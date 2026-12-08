@@ -3792,11 +3792,15 @@ recuts for the job's pull request),
 PR at least once with `unknown_merge_queue_blocked_reasons` tallying
 the recorded blocker codes (each job contributes each reason once,
 most jobs first), and `unknown_merge_queue_check_failures`,
-`unknown_merge_queue_conflicts`, `unknown_merge_queue_retries` and
-`unknown_merge_queue_recuts` count the same cohort's jobs whose PR
-recorded at least one of each — queue-side diagnostic context for
-what the merge queue was doing with the PR while its merge verdict
-stayed unrecorded, never a reduction of the remainder —
+`unknown_merge_queue_required_check_failures`,
+`unknown_merge_queue_checks_passed`, `unknown_merge_queue_conflicts`,
+`unknown_merge_queue_retries` and `unknown_merge_queue_recuts` count
+the same cohort's jobs whose PR recorded at least one of each — the
+required-check-failure and checks-passed tallies split the recorded
+check verdicts into merge-blocking (`required: true`) failures and
+the observer's all-required-green boundary — queue-side diagnostic
+context for what the merge queue was doing with the PR while its
+merge verdict stayed unrecorded, never a reduction of the remainder —
 `unknown_red_masters` counts the unknown-cohort jobs whose standing
 pull request was a recorded red-master culprit (joined as
 `red_master` from `metrics/red-master.jsonl` through the same
@@ -4230,9 +4234,13 @@ carried merge-events observations and `merge_queue_blocked_known`/
 PR at least once by recorded blocker code (`required_checks`,
 `review`, `conflict`, `queue`, `other` — each job contributes each
 reason once, most jobs first), while `merge_queue_check_failures_known`,
-`merge_queue_conflicts_known`, `merge_queue_retries_known` and
-`merge_queue_recuts_known` count the same cohort's outcomes whose PR
-recorded at least one failed check observation, merge conflict,
+`merge_queue_required_check_failures_known`,
+`merge_queue_checks_passed_known`, `merge_queue_conflicts_known`,
+`merge_queue_retries_known` and `merge_queue_recuts_known` count the
+same cohort's outcomes whose PR recorded at least one failed check
+observation (the required-check-failure subset counts only
+merge-blocking `required: true` failures, and checks-passed counts
+the observer's all-required-green boundary verdict), merge conflict,
 merge-retry request or recut request — post-publish queue-side
 friction behind a lane's merge latency. The same evidence
 block also tallies the merge pipeline's recorded red-master
@@ -4279,7 +4287,15 @@ cell). Batch members share one session and end through the member
 group's held-merge rate built partly on batched work reads
 differently than one built on solo dispatches — the batched share
 and session-size dose behind the merge figure, advisory context
-like every other evidence field, never the weight. The same evidence
+like every other evidence field, never the weight. The same
+receipt's source-area label tallies beside it — `areas_known`
+counts the known-cohort outcomes whose standing `batch_claim`
+carried a usable `area` (the batch's `area_of` word: `src/<a>/<b>`,
+`<top>/<a>`, `test/<a>` or `family:<PFX>`, validated through the
+telemetry channel's area-label shape) and `areas` breaks the count
+down by recorded label, most jobs first — the code surface the
+group's batched merges touched, advisory context like every other
+evidence field, never the weight. The same evidence
 block also tallies the market's recorded lane view —
 `market_view_known` counts the known-cohort outcomes whose newest
 `route_decision` recorded a `ranking_inputs` entry for the lane that

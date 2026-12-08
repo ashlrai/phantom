@@ -190,12 +190,19 @@ function fail(json: boolean, command: string, message: string, exit = 2, code: '
  * and the same `unknown` marker every other unmeasured field uses. */
 export function nodeCapacityText(doc: NodeCapacityDoc): string {
   const gib = (n: number | null) => n === null ? 'unknown' : `${(n / 1024 ** 3).toFixed(1)} GiB`;
+  const gibMin = (n: number | null) => n === null ? 'unknown' : `${(n / 1024 ** 3).toFixed(2)} GiB/min`;
   const num = (n: number | null) => n === null ? 'unknown' : n.toFixed(2);
+  // `growing` is the verdict behind every harness's `swap-growth` limiter and
+  // its runnable 0 — the swap line carries it (and the growth rate feeding it)
+  // so a reader does not have to infer the hold from swapouts/min against an
+  // undocumented threshold. yes/no/unknown mirrors the document's
+  // boolean|null, never a guessed false.
+  const growing = doc.swap.growing === true ? 'yes' : doc.swap.growing === false ? 'no' : 'unknown';
   return [
     `node ${doc.node} at ${doc.measured_at} (process source: ${doc.basis.process_source})`,
     `cpu: ${doc.cpu.cores} cores, busy ${doc.cpu.busy_percent ?? 'unknown'}%, load ${num(doc.cpu.load_1m)}, headroom ${num(doc.cpu.headroom_cores)} cores`,
     `memory: free ${doc.mem_free.free_percent ?? 'unknown'}%, pressure level ${doc.mem_free.pressure_level ?? 'unknown'}, headroom ${gib(doc.mem_free.headroom_bytes)}`,
-    `swap: used ${gib(doc.swap.used_bytes)}, swapouts/min ${num(doc.swap.swapouts_per_min)}`,
+    `swap: used ${gib(doc.swap.used_bytes)}, swapouts/min ${num(doc.swap.swapouts_per_min)}, growth ${gibMin(doc.swap.growth_bytes_per_min)}, growing ${growing}`,
     ...Object.entries(doc.agents_runnable_now).map(([harness, n]) => {
       const fp = doc.per_harness_footprint[harness];
       return `  ${harness}: runnable ${n ?? 'unknown'} (${doc.basis.limiting[harness]})${fp ? `, ${fp.sessions} live, ${gib(fp.mem_bytes_max)} per session [${fp.source}]` : ''}`;

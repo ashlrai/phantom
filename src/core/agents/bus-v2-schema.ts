@@ -395,6 +395,62 @@ export function busBodyResultOutcome(body: unknown): string | null {
   return typeof outcome === 'string' && outcome.length > 0 ? outcome : null;
 }
 
+/**
+ * The v2 body kinds that are bus operations rather than mail: `work.post`,
+ * `work.status` and `work.result` mutate the work-feed projection,
+ * `work.claim` and `work.release` execute against the coordination table.
+ * Raw mail-append surfaces — `POST /api/verse/agent-bus`,
+ * `phantom_agent_bus_post`, `comms bus post --file` and `comms bus
+ * post-batch` — refuse them: each has a dedicated guarded verb
+ * (`agents bus work post|status`, `agents bus claim`, the bounded peer
+ * dispatch for `work.result`), and an operation body appended as mail
+ * bypasses every feed and claim check those verbs run — one malformed
+ * retained receipt refuses the whole work-feed projection until its TTL
+ * ends, and the verbs then refuse to post until it clears.
+ */
+export const BUS_OPERATION_BODY_KINDS = [
+  'work.post', 'work.status', 'work.result', 'work.claim', 'work.release',
+] as const;
+export type BusOperationBodyKind = typeof BUS_OPERATION_BODY_KINDS[number];
+
+/**
+ * The operational kind a body carries in its own `kind` field — the same
+ * own-field discriminator `projectBusWorkFeed` and `executeBusClaimBody`
+ * read — or null for mail (`note`, `context`, `wake`, group and notice
+ * kinds) and every other shape. Exact and unvalidated like `busBodyKind`'s
+ * own-field read: an unrecognized or differently-cased value is not an
+ * operation and stays appendable mail, matching the projection which only
+ * ever consumes these five spellings.
+ */
+export function busOperationBodyKind(body: unknown): BusOperationBodyKind | null {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return null;
+  const kind = (body as Record<string, unknown>)['kind'];
+  return typeof kind === 'string' && (BUS_OPERATION_BODY_KINDS as readonly string[]).includes(kind)
+    ? kind as BusOperationBodyKind : null;
+}
+
+/** Where each operational kind is posted instead — a static routing hint, never authority. */
+const BUS_OPERATION_BODY_USE: Record<BusOperationBodyKind, string> = {
+  'work.post': 'agents bus work post',
+  'work.status': 'agents bus work status',
+  'work.result': 'agentnet peers dispatch',
+  'work.claim': 'agents bus claim acquire|renew',
+  'work.release': 'agents bus claim release',
+};
+
+export interface BusOperationBodyRefusal {
+  status: 'refused';
+  /** The operational kind the refused body carried. */
+  kind: BusOperationBodyKind;
+  /** The guarded verb family that posts this kind instead. */
+  use: string;
+}
+
+/** The shared refusal every raw mail-append surface answers for an operation body. */
+export function busOperationBodyRefusal(kind: BusOperationBodyKind): BusOperationBodyRefusal {
+  return { status: 'refused', kind, use: BUS_OPERATION_BODY_USE[kind] };
+}
+
 // ─── Work feed ──────────────────────────────────────────────────────
 
 export const workJobSchema = z.object({

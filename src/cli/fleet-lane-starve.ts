@@ -2,8 +2,11 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { diskGateReading, readRunsDiskGate, type RunsDiskGate } from '../core/fleet/disk-gate.js';
+import { readReadyRetryBlocks } from '../core/fleet/empty-retry.js';
 import { DISPATCHER_MAX_AGE_MS, StaleDispatcherTickError, diskGuardedJobIds, findStarvedLanes, type StarvedLane } from '../core/fleet/lane-starve.js';
+import { readTail } from '../core/metrics/loop-collect.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
+import { readReadyAdmission } from '../core/fleet/ready-admission.js';
 import { queueStatusFailureMessage } from '../core/fleet/queue-status-read.js';
 
 export { DISKGUARD_SUFFIX, FILLER_ID, diskGuardedJobIds, findStarvedLanes, type StarvedLane, type StarvedLanes } from '../core/fleet/lane-starve.js';
@@ -33,6 +36,10 @@ export interface LaneStarveReport {
   filler_hold: boolean;
   /** Lane-open ready rows any lane that accepts open work may take; null when ready.tsv is absent. */
   open_rows: number | null;
+  /** The autopilot-filler half of open_rows; null under the same gate as open_rows. */
+  open_filler: number | null;
+  /** The real-work half of open_rows — lane-open rows that are not filler; null under the same gate as open_rows. */
+  open_real: number | null;
   /** Market-evaluated ready rows carrying the dispatcher's .diskguard mark; null when queue/run cannot be listed. */
   disk_guarded_rows: number | null;
   /** The runs-volume reading behind the marks; null when the caller supplies no reading. */
@@ -41,7 +48,7 @@ export interface LaneStarveReport {
 }
 
 const USAGE = `Usage: ashlr fleet lane-starve [--json]
-List lanes running below their launch target (the configured target tightened by the controller's effective_target shed) with work queued, and split each lane's queue/ready.tsv rows into filler and real. Dispatcher rows count toward the lane the work market's hint resolves to; lane-open rows are shared supply reported once. When the market inputs (queue/slots.json, models.json, queue/budget-overrides.json, queue/adaptive.json, HOLD) are readable, each lane also reports the work-market reason codes its own ready rows are blocked by; blocked and scored stay null when they are not. Each lane also counts its market-evaluated ready rows carrying the dispatcher's .diskguard mark in queue/run/ — jobs its disk reuse-only gate deferred before market selection and has not launched since (the mark clears on launch); diskguarded and disk_guarded_rows stay null when the directory cannot be listed. The report also carries disk_gate, the measured runs-volume reading (free_gb, reuse_only_below_gb, reuse_only) behind the marks — a carried mark is live deferral evidence only while reuse_only holds, so marks on a recovered volume are stale leftovers, not a live block. Says when queue/FILLER_HOLD exists. Read-only.
+List lanes running below their launch target (the configured target tightened by the controller's effective_target shed) with work queued, and split each lane's queue/ready.tsv rows into filler and real. Dispatcher rows count toward the lane the work market's hint resolves to; lane-open rows are shared supply reported once as open_rows, split into open_filler and open_real under the same FILLER_ID rule. When the market inputs (queue/slots.json, models.json, queue/budget-overrides.json, queue/adaptive.json, HOLD) are readable, each lane also reports the work-market reason codes its own ready rows are blocked by; blocked and scored stay null when they are not. Each lane also counts its market-evaluated ready rows carrying the dispatcher's .diskguard mark in queue/run/ — jobs its disk reuse-only gate deferred before market selection and has not launched since (the mark clears on launch); diskguarded and disk_guarded_rows stay null when the directory cannot be listed. The report also carries disk_gate, the measured runs-volume reading (free_gb, reuse_only_below_gb, reuse_only) behind the marks — a carried mark is live deferral evidence only while reuse_only holds, so marks on a recovered volume are stale leftovers, not a live block. Says when queue/FILLER_HOLD exists. Read-only.
 Parked rows are not runnable work and are not counted.
 Lane alerts honor operator HOLD, dispatcher pause and closed fleet admission.
 Reads ~/.ashlr-runs (override with ASHLR_RUNS_DIR). Exit 1 when any lane is starved; missing, unreadable, invalid or stale dispatcher status exits 2.`;
@@ -51,6 +58,9 @@ export interface LaneStarveIo {
   read: (path: string, maxBytes?: number) => Promise<string | null>;
   /** Returns directory entry names, or null when the directory cannot be listed. */
   list?: (dir: string) => Promise<string[] | null>;
+  /** Bounded tail read for the jobs ledger the empty-retry fold consumes;
+   * absent leaves that evidence unmodelled (the gate stays inert). */
+  tail?: (path: string, maxBytes: number) => Promise<{ text: string; truncated: boolean } | null>;
   /** The runs-volume disk-gate reading behind the .diskguard marks; absent leaves disk_gate null. */
   diskGate?: (runsRoot: string) => Promise<RunsDiskGate>;
 }
@@ -59,6 +69,8 @@ const MAX_FILE_BYTES = 8 * 1024 * 1024;
 /** router-queue.md is append-mostly Markdown history; give it a wider bound. */
 const ROUTER_QUEUE_MAX_BYTES = 32 * 1024 * 1024;
 const HOLD_MAX_BYTES = 64 * 1024;
+/** The jobs ledger carries every lifecycle event; the retry-evidence fold reads its tail (as `phm fleet unfed` does). */
+const JOBS_TAIL_BYTES = 32 * 1024 * 1024;
 
 const defaultIo: LaneStarveIo = {
   async read(path, maxBytes = MAX_FILE_BYTES) {
@@ -78,6 +90,7 @@ const defaultIo: LaneStarveIo = {
       return null;
     }
   },
+  tail: (path, maxBytes) => readTail(path, maxBytes),
   diskGate: readRunsDiskGate,
 };
 
@@ -174,17 +187,31 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
   const promptTexts = await readPromptTexts(root, ready, routerQueue, {
     read: path => io.read(path).catch(() => null),
   });
+  // dispatchd's candidate gate rejects rows whose repo clone or prompt file
+  // is missing before the market sees them; without the same verdicts dead
+  // rows would count as lane supply. Undefined off the dispatchd host.
+  const admission = await readReadyAdmission(root, ready, routerQueue);
+  // dispatchd's per-job empty-retry lane blocks — the same jobs-ledger fold
+  // `phm fleet unfed` replays. Undefined off the dispatchd host or without a
+  // tail reader/ledger; those rows then score like an unmodelled gate.
+  const jobsRead = io.tail && ready !== null
+    ? await io.tail(join(root, 'metrics', 'jobs.jsonl'), JOBS_TAIL_BYTES).catch(() => null)
+    : null;
+  const retryBlocks = await readReadyRetryBlocks(root, ready, routerQueue,
+    jobsRead?.text ?? null, { now: Date.now() });
   let report: LaneStarveReport;
   try {
-    const { lanes, openRows, diskGuardedRows } = findStarvedLanes(status, ready, routerQueue, Date.now(), {
+    const { lanes, openRows, openFiller, openReal, diskGuardedRows } = findStarvedLanes(status, ready, routerQueue, Date.now(), {
       slots, models, budget, adaptive, hold: operatorHold,
-      batchSessions, claudeRecoveries, resourceLive, promptTexts,
+      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks,
     }, runEntries === null ? null : diskGuardedJobIds(runEntries));
     report = {
       schema: FLEET_LANE_STARVE_SCHEMA,
       readOnly: true,
       filler_hold: hold !== null,
       open_rows: openRows,
+      open_filler: openFiller,
+      open_real: openReal,
       disk_guarded_rows: diskGuardedRows,
       disk_gate: gate === null ? null : {
         free_gb: gate.freeGb,
@@ -209,7 +236,7 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
     }
     if (report.lanes.length === 0) console.log('No starved lanes.');
     if (report.open_rows !== null && report.open_rows > 0) {
-      console.log(`${report.open_rows} lane-open row(s) can run on any lane.`);
+      console.log(`${report.open_rows} lane-open row(s) can run on any lane (${report.open_filler} filler + ${report.open_real} real).`);
     }
     if (report.disk_guarded_rows !== null && report.disk_guarded_rows > 0) {
       // A carried mark is live deferral evidence only while the runs volume
