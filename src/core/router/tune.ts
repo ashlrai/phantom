@@ -64,7 +64,17 @@ import {
 // `publish_inferred` (reaper-inferred publish verdicts), the
 // `defer_covered`/`noop_covered` non-self cover cites and the
 // `handoff_lanes`/`handoff_targets` tallies completing the advisory's
-// trigger/lane/target triple. A fourth advisory
+// trigger/lane/target triple. A `held_environment` block is the
+// held-side complement for the three provider-environment families
+// non_held tallies — the session-handoff advisory, the confirmed
+// autobackoff provider-wall hold and the slot-throttle pool
+// detection: those joins are attempt evidence a later merge verdict
+// never clears, so a held merge can carry a recorded wall the
+// non_held gate excludes, and the block folds the same per-family
+// gates and label tallies over exactly the merges the cohort's
+// weight rests on — the same per-group figures
+// router.weight-proposals' known cohort reports, partitioned with
+// non_held so no member counts twice. A fourth advisory
 // block, `merge_queue`, tallies the merge-events.jsonl queue evidence the
 // outcome fold already joined — blocked reasons, failed and required-failed check
 // observations, the checks-passed boundary verdict, conflicts, retries and
@@ -727,6 +737,63 @@ export interface RouterTuneCohort {
      */
     noop_reasons: { reason: string; jobs: number }[] | null;
   };
+  /**
+   * The provider-environment evidence families `non_held` tallies —
+   * the session-handoff advisory (`handoff_*`), the confirmed
+   * autobackoff provider-wall hold (`provider_wall_*`) and the
+   * slot-throttle pool detection (`pool_kind`) — recorded on the
+   * cohort's HELD merges (`o.merged === true && o.reverted !==
+   * true`, the complement of the non_held gate). Those three joins
+   * are attempt evidence the outcome fold keeps newest-recognized-
+   * wins: a later merge verdict never clears them, so a held merge
+   * can carry a recorded wall, handoff or throttle detection that
+   * the non_held block structurally cannot see — and the cohort's
+   * merge_rate rests on exactly those held merges. This block is the
+   * held-side complement the sibling router.weight-proposals' known
+   * cohort already reports (`handoff_known`/`provider_wall_known`/
+   * `pool_known` over resolved outcomes): `handoffs_known`,
+   * `provider_walls_known` and `pool_throttles_known` count the held
+   * members carrying each family under the same gates the sibling
+   * and non_held apply — a handoff advisory's recorded trigger, a
+   * hold receipt's bounded pattern id (trigger and lane tally only
+   * inside their recorded values, so an out-of-table pattern still
+   * counts toward `provider_walls_known` with no trigger cell) and
+   * a pool receipt's closed-vocabulary kind — while the tallies keep
+   * the same label detail non_held carries: handoff trigger/lane/
+   * target, wall trigger/pattern/lane and pool kind, largest first.
+   * Every member is counted once per family across the two blocks —
+   * held merges here, everything else in `non_held` — so the pair
+   * partitions the cohort's provider-environment evidence with no
+   * overlap. A cohort whose held-merge rate rests on work that hit
+   * provider walls, session handoffs or throttle detections reads
+   * the recorded mix beside it instead of reporting none. Advisory
+   * only — none of it feeds the weight. The block is null when no
+   * held member recorded any of the three families, never
+   * zero-filled; inside it each family's `*_known` stays an honest
+   * count and each tally null when that family recorded nothing.
+   */
+  held_environment: {
+    /** Held-merge members carrying a session-handoff advisory trigger. */
+    handoffs_known: number;
+    /** Recorded handoff trigger tallies; null when none recorded. */
+    handoff_triggers: { trigger: string; jobs: number }[] | null;
+    /** Recorded handoff lane tallies; null when none recorded. */
+    handoff_lanes: { lane: string; jobs: number }[] | null;
+    /** Recorded handoff target-lane tallies; null when none recorded. */
+    handoff_targets: { target: string; jobs: number }[] | null;
+    /** Held-merge members carrying a confirmed autobackoff provider-wall hold. */
+    provider_walls_known: number;
+    /** Recorded provider-wall trigger tallies; null when none recorded. */
+    provider_wall_triggers: { trigger: string; jobs: number }[] | null;
+    /** Recorded provider-wall pattern tallies; null when none recorded. */
+    provider_wall_patterns: { pattern: string; jobs: number }[] | null;
+    /** Recorded provider-wall held-lane tallies; null when none recorded. */
+    provider_wall_lanes: { lane: string; jobs: number }[] | null;
+    /** Held-merge members carrying a slot-throttle pool detection. */
+    pool_throttles_known: number;
+    /** Recorded pool_kind tallies; null when none recorded. */
+    pool_kinds: { kind: string; jobs: number }[] | null;
+  } | null;
   /**
    * Member outcomes carrying recorded merge-queue evidence — the
    * merge-events.jsonl observations the outcome fold joined as
@@ -1687,6 +1754,16 @@ interface CohortAcc {
   nonHeldSkipReasons: Map<string, number>;
   nonHeldDeferReasons: Map<string, number>;
   nonHeldNoopReasons: Map<string, number>;
+  heldHandoffs: number;
+  heldHandoffTriggers: Map<string, number>;
+  heldHandoffLanes: Map<string, number>;
+  heldHandoffTargets: Map<string, number>;
+  heldProviderWalls: number;
+  heldProviderWallTriggers: Map<string, number>;
+  heldProviderWallPatterns: Map<string, number>;
+  heldProviderWallLanes: Map<string, number>;
+  heldPoolThrottles: number;
+  heldPoolKinds: Map<string, number>;
   mergeQueueKnown: number;
   mergeQueueBlocked: number;
   mergeQueueBlockedReasons: Map<string, number>;
@@ -1827,6 +1904,11 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     nonHeldProviderWallTriggers: new Map(), nonHeldProviderWallPatterns: new Map(),
     nonHeldProviderWallLanes: new Map(), nonHeldPoolKinds: new Map(), nonHeldSkipReasons: new Map(),
     nonHeldDeferReasons: new Map(), nonHeldNoopReasons: new Map(),
+    heldHandoffs: 0, heldHandoffTriggers: new Map(), heldHandoffLanes: new Map(),
+    heldHandoffTargets: new Map(),
+    heldProviderWalls: 0, heldProviderWallTriggers: new Map(), heldProviderWallPatterns: new Map(),
+    heldProviderWallLanes: new Map(),
+    heldPoolThrottles: 0, heldPoolKinds: new Map(),
     mergeQueueKnown: 0, mergeQueueBlocked: 0, mergeQueueBlockedReasons: new Map(),
     mergeQueueCheckFailures: 0, mergeQueueRequiredCheckFailures: 0,
     mergeQueueChecksPassed: 0, mergeQueueConflicts: 0, mergeQueueRetries: 0,
@@ -2087,6 +2169,43 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     if (o.provider_wall_pattern !== null) incrementTally(c.nonHeldProviderWallPatterns, o.provider_wall_pattern);
     if (o.provider_wall_lane !== null) incrementTally(c.nonHeldProviderWallLanes, o.provider_wall_lane);
     if (o.pool_kind !== null) incrementTally(c.nonHeldPoolKinds, o.pool_kind);
+  }
+  // Provider-environment evidence on held merges: the same three
+  // families the non_held block tallies — the session-handoff
+  // advisory, the confirmed autobackoff provider-wall hold and the
+  // slot-throttle pool detection — are attempt evidence the outcome
+  // fold keeps newest-recognized-wins, so a later merge verdict never
+  // clears them and a held merge can carry a recorded wall, handoff
+  // or throttle detection the non_held gate structurally excludes.
+  // This is the held-side complement the sibling
+  // router.weight-proposals' known cohort already reports: each
+  // family keeps the same member gate (a handoff advisory's recorded
+  // trigger, a hold receipt's bounded pattern id — an out-of-table
+  // pattern still counts with no trigger cell — and a pool receipt's
+  // closed-vocabulary kind) and the same label detail, folded here
+  // over the merges the cohort's weight actually rests on so a merge
+  // rate built on provider-walled, handed-off or throttled work
+  // reads the recorded mix beside it. Every member is counted once
+  // per family across the two blocks — held merges here, everything
+  // else in non_held — with no overlap. Advisory only — none of it
+  // feeds the weight.
+  if (o.merged === true && o.reverted !== true) {
+    if (o.handoff_trigger !== null) {
+      c.heldHandoffs++;
+      incrementTally(c.heldHandoffTriggers, o.handoff_trigger);
+    }
+    if (o.handoff_lane !== null) incrementTally(c.heldHandoffLanes, o.handoff_lane);
+    if (o.handoff_target !== null) incrementTally(c.heldHandoffTargets, o.handoff_target);
+    if (o.provider_wall_pattern !== null) {
+      c.heldProviderWalls++;
+      incrementTally(c.heldProviderWallPatterns, o.provider_wall_pattern);
+      if (o.provider_wall_trigger !== null) incrementTally(c.heldProviderWallTriggers, o.provider_wall_trigger);
+    }
+    if (o.provider_wall_lane !== null) incrementTally(c.heldProviderWallLanes, o.provider_wall_lane);
+    if (o.pool_kind !== null) {
+      c.heldPoolThrottles++;
+      incrementTally(c.heldPoolKinds, o.pool_kind);
+    }
   }
   // Merge-queue evidence: the standing PR's recorded merge-events
   // observations, joined by the outcome fold. Each member contributes
@@ -2562,6 +2681,18 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
         skip_reasons: topJobs(c.nonHeldSkipReasons, 'reason'),
         defer_reasons: topJobs(c.nonHeldDeferReasons, 'reason'),
         noop_reasons: topJobs(c.nonHeldNoopReasons, 'reason'),
+      },
+      held_environment: c.heldHandoffs === 0 && c.heldProviderWalls === 0 && c.heldPoolThrottles === 0 ? null : {
+        handoffs_known: c.heldHandoffs,
+        handoff_triggers: topJobs(c.heldHandoffTriggers, 'trigger'),
+        handoff_lanes: topJobs(c.heldHandoffLanes, 'lane'),
+        handoff_targets: topJobs(c.heldHandoffTargets, 'target'),
+        provider_walls_known: c.heldProviderWalls,
+        provider_wall_triggers: topJobs(c.heldProviderWallTriggers, 'trigger'),
+        provider_wall_patterns: topJobs(c.heldProviderWallPatterns, 'pattern'),
+        provider_wall_lanes: topJobs(c.heldProviderWallLanes, 'lane'),
+        pool_throttles_known: c.heldPoolThrottles,
+        pool_kinds: topJobs(c.heldPoolKinds, 'kind'),
       },
       merge_queue_known: c.mergeQueueKnown,
       merge_queue: c.mergeQueueKnown === 0 ? null : {
