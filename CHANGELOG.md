@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 3.30.133 |
-| Latest dated changelog release (2026-12-08) | 3.30.133 |
+| Source package | 3.30.134 |
+| Latest dated changelog release (2026-12-08) | 3.30.134 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -15,26 +15,6 @@ Versions map to milestone series: **2.1.0** = v2.1 "Harden & Prove" (H1–H8),
 hub (M1–M20). Entries below detail each milestone; dates are merge dates into `master`.
 
 ---
-
-## [3.30.134](https://github.com/ashlrai/phantom/compare/v3.30.133...v3.30.134) (2026-12-08)
-
-
-### Features
-
-* **fleet:** recut [#12831](https://github.com/ashlrai/phantom/issues/12831) terminal DONE-NOOP records with 300s close-verdict freshness ([#12839](https://github.com/ashlrai/phantom/issues/12839)) ([78aa720](https://github.com/ashlrai/phantom/commit/78aa72087aee0dba21cdc68eab2696448e9228ed))
-* **fleet:** recut [#12835](https://github.com/ashlrai/phantom/issues/12835) precheck-park replay with DIGEST_* test constants ([#12840](https://github.com/ashlrai/phantom/issues/12840)) ([6017073](https://github.com/ashlrai/phantom/commit/6017073ce92c26668e33083e9c564f2bf8d0ab9a))
-
-
-### Fixes
-
-* **fleet:** preserve UTF-8 BOM in ready-precheck-park prompt reads ([#12842](https://github.com/ashlrai/phantom/issues/12842)) ([14a351d](https://github.com/ashlrai/phantom/commit/14a351dd55e323125ad256d4d2a82e7fb5709b9f))
-* **tune:** enforce shared 8 MiB ceiling on emitted tool drills ([#12838](https://github.com/ashlrai/phantom/issues/12838)) ([9a39f45](https://github.com/ashlrai/phantom/commit/9a39f45e9037e4fae5ee0f3338971770b7c31b48))
-
-
-### Changes
-
-* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796769456-N17:** ([#12841](https://github.com/ashlrai/phantom/issues/12841)) ([a1054f6](https://github.com/ashlrai/phantom/commit/a1054f63679544ba82878558f9562a1ae9dbeb19))
-* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796770550-N17:** ([#12843](https://github.com/ashlrai/phantom/issues/12843)) ([3d14fd5](https://github.com/ashlrai/phantom/commit/3d14fd50bc374adebeb3f591da57ddaa65739df9))
 
 ## [Unreleased]
 
@@ -188,6 +168,26 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [3.30.134] - 2026-12-08
+
+
+### Features
+
+* **fleet:** recut [#12831](https://github.com/ashlrai/phantom/issues/12831) terminal DONE-NOOP records with 300s close-verdict freshness ([#12839](https://github.com/ashlrai/phantom/issues/12839)) ([78aa720](https://github.com/ashlrai/phantom/commit/78aa72087aee0dba21cdc68eab2696448e9228ed))
+* **fleet:** recut [#12835](https://github.com/ashlrai/phantom/issues/12835) precheck-park replay with DIGEST_* test constants ([#12840](https://github.com/ashlrai/phantom/issues/12840)) ([6017073](https://github.com/ashlrai/phantom/commit/6017073ce92c26668e33083e9c564f2bf8d0ab9a))
+
+
+### Fixes
+
+* **fleet:** preserve UTF-8 BOM in ready-precheck-park prompt reads ([#12842](https://github.com/ashlrai/phantom/issues/12842)) ([14a351d](https://github.com/ashlrai/phantom/commit/14a351dd55e323125ad256d4d2a82e7fb5709b9f))
+* **tune:** enforce shared 8 MiB ceiling on emitted tool drills ([#12838](https://github.com/ashlrai/phantom/issues/12838)) ([9a39f45](https://github.com/ashlrai/phantom/commit/9a39f45e9037e4fae5ee0f3338971770b7c31b48))
+
+
+### Changes
+
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796769456-N17:** ([#12841](https://github.com/ashlrai/phantom/issues/12841)) ([a1054f6](https://github.com/ashlrai/phantom/commit/a1054f63679544ba82878558f9562a1ae9dbeb19))
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796770550-N17:** ([#12843](https://github.com/ashlrai/phantom/issues/12843)) ([3d14fd5](https://github.com/ashlrai/phantom/commit/3d14fd50bc374adebeb3f591da57ddaa65739df9))
 
 ## [3.30.133] - 2026-12-08
 
