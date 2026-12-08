@@ -213,8 +213,22 @@ export function planOffload(input: OffloadInputs): { moves: OffloadMove[]; stays
       - placementScore(a.slots, a.row.latency?.medianMs, neutral)
       || b.slots - a.slots || (a.row.name < b.row.name ? -1 : 1))[0];
     if (!open) {
-      stay(laneReady.length === 0 ? `no ready computer has a free ${job.lane} slot; waiting here`
-        : `no ready computer advertises ${packCap}; waiting here`);
+      // Name which of the three "no computer took it" cases this is, so the
+      // operator knows whether to add capacity, wait, or fix an advertisement:
+      // serving computers' slots are spoken for, no ready computer serves the
+      // lane at all (and whether any computer even advertises the cap it
+      // needs — the join --caps fix), or lane-ready computers lack the pack.
+      const serving = pool.filter(c => c.lanes.has(remoteCap));
+      if (serving.length > 0 && laneReady.length === 0) {
+        stay(`computers serving the ${job.lane} lane are full; waiting here`);
+      } else if (serving.length === 0) {
+        const advertised = view.nodes.some(n => !n.isSelf && n.lanes !== UNKNOWN && n.lanes.includes(remoteCap));
+        stay(advertised
+          ? `computers advertising ${remoteCap} exist but none is ready with a free slot; waiting here`
+          : `no other computer advertises ${remoteCap}; join a node with --caps ${remoteCap} or the ${job.lane} lane keeps waiting here`);
+      } else {
+        stay(`no ready computer advertises ${packCap}; waiting here`);
+      }
       continue;
     }
     open.slots -= 1;

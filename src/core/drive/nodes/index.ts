@@ -68,6 +68,15 @@ export interface JobView {
    * as zero. Kept off pull's job payload, which feeds the runner's closed
    * request protocol. */
   enqueuedAt?: number;
+  /** Status views only: this job's route assignment, inlined so a `--json`
+   * consumer reads the routing verdict on the job itself instead of joining
+   * `jobs[]` to `routes[]` by id. `nodeId` names the node the plan assigned —
+   * null when no live node can take it — and `fix` carries the same
+   * unroutable-job fix `routes[]` reports (absent on an assigned route).
+   * Present only for jobs `planRoutes` routed this read: a completed job, an
+   * ownerless legacy job or one outside the caller's scope has no assignment
+   * and the field stays absent rather than claiming "unrouted". */
+  route?: { nodeId: string | null; fix?: string };
 }
 
 /** Withdrawal result text; producerWithdrawn distinguishes it from a node result. */
@@ -520,6 +529,13 @@ export class DriveNodes implements QueueV1 {
         increment(reservedByNode, route.nodeId);
         increment(reservedByHost, hosts.get(route.nodeId) ?? route.nodeId);
       }
+      const scopedRoutes = routes.filter(a => scope.has(a.owner));
+      // Inline each job's route verdict so a --json consumer reads it on the
+      // job itself: routes[] stays the authoritative per-owner list, and this
+      // map only joins it back onto the jobs it already covers — a job with no
+      // assignment (completed, unroutable-this-read or out of scope) keeps the
+      // field absent rather than reading as unrouted.
+      const routeByJob = new Map(scopedRoutes.map(a => [a.jobId, a]));
       return {
         owners: [...scope], asOf: now, hostLatency,
         nodes: scopedRecords
@@ -549,13 +565,20 @@ export class DriveNodes implements QueueV1 {
                 fenced: fencedJobsForNode(state, n, scope) } : {}) };
           })
           .sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1)),
-        jobs: state.jobs.filter(j => j.owner && scope.has(j.owner)).map(j => ({ ...this.jobView(j),
-          // enqueuedAt rides the status view only: pull's job payload feeds the
-          // runner's closed request protocol, which a claimed job has no wait
-          // age for anyway.
-          ...(j.enqueuedAt === undefined ? {} : { enqueuedAt: j.enqueuedAt }),
-          ...(actionableClaim(state, j, now) ? { claimedBy: j.claim!.nodeId } : {}) })),
-        routes: routes.filter(a => scope.has(a.owner)),
+        jobs: state.jobs.filter(j => j.owner && scope.has(j.owner)).map(j => {
+          const route = routeByJob.get(j.id);
+          return { ...this.jobView(j),
+            // enqueuedAt rides the status view only: pull's job payload feeds the
+            // runner's closed request protocol, which a claimed job has no wait
+            // age for anyway.
+            ...(j.enqueuedAt === undefined ? {} : { enqueuedAt: j.enqueuedAt }),
+            ...(actionableClaim(state, j, now) ? { claimedBy: j.claim!.nodeId } : {}),
+            // route rides the status view only for the same reason: it is the
+            // plan's verdict on this job, never part of the pull contract.
+            ...(route === undefined ? {} : { route: { nodeId: route.nodeId,
+              ...(route.fix === undefined ? {} : { fix: route.fix }) } }) };
+        }),
+        routes: scopedRoutes,
       };
     });
   }

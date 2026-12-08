@@ -13,7 +13,8 @@
  * identity-label match and `excludeOwner` sender-exclusion, `contains`
  * row-text search, `origin` class filter, `repo` repo-scope filter,
  * `since`/`before` start-time
- * window, `job` feed-job scope filter and `jobs` feed join the
+ * window, `job` feed-job scope filter, `diverged` feed-divergence filter
+ * and `jobs` feed join the
  * CLI flags apply, with `source` keeping a missing table verified-empty
  * and an unreadable one `unavailable` — never an invented empty list.
  *
@@ -55,7 +56,7 @@ import { parseSince } from '../fleet/agent-messages.js';
 /** The claim store's own owner-label bound — printable ASCII, 1–256 chars. */
 const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
 
-const CLAIMS_KEYS = new Set(['key', 'owner', 'excludeOwner', 'contains', 'origin', 'repo', 'since', 'before', 'job', 'jobs', 'limit']);
+const CLAIMS_KEYS = new Set(['key', 'owner', 'excludeOwner', 'contains', 'origin', 'repo', 'since', 'before', 'job', 'jobs', 'diverged', 'limit']);
 
 /** The feed `--job` grammar `claim list --job` shares: a printable routing label of 1-128 characters. */
 const JOB_LABEL = /^[\x21-\x7e]{1,128}$/;
@@ -81,6 +82,8 @@ export interface AgentBusClaimsArgs {
   job?: string;
   /** Also join each claim with the announced feed jobs its keys block and report the feed read state. */
   jobs?: boolean;
+  /** Keep only live claims that block at least one diverged feed job — the same `busWorkJobDivergedResult` verdict `claim list --diverged` and `work feed --diverged` apply, resolved through the same server-side work-feed read `job` shares; the ok result's `divergedJobs` counts how many feed jobs the verdict flagged. */
+  diverged?: boolean;
   /** Keep only the first `limit` claims of the filtered list in the store's own order; the result then reports `matched` (the filtered total before the slice) and `omitted` (the claims beyond the shown page) — the same page bound `phm agents bus claim list --limit` applies. */
   limit?: number;
 }
@@ -97,8 +100,9 @@ export interface AgentBusClaimsArgs {
  * through `busWorkFeedRepoKey` — `job` the feed `--job` printable-label
  * grammar, `since`/`before` the shared bus time grammar
  * resolved through `parseSince` — `since` inclusive and `before` exclusive
- * on the claim's recorded `started`, one [since, before) window — `jobs` a
- * JSON boolean and `limit` an integer page bound of 1..BUS_CLAIMS_LIST_LIMIT_MAX.
+ * on the claim's recorded `started`, one [since, before) window — `jobs` and
+ * `diverged` JSON booleans and `limit` an integer page bound of
+ * 1..BUS_CLAIMS_LIST_LIMIT_MAX.
  * Unknown keys, wrong types, caller roots and malformed values are all
  * refused before the store is touched.
  */
@@ -161,6 +165,11 @@ export function parseAgentBusClaimsArgs(args: Record<string, unknown>): AgentBus
     if (typeof jobs !== 'boolean') return null;
     parsed.jobs = jobs;
   }
+  const diverged = args.diverged;
+  if (diverged !== undefined) {
+    if (typeof diverged !== 'boolean') return null;
+    parsed.diverged = diverged;
+  }
   const limit = args.limit;
   if (limit !== undefined) {
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > BUS_CLAIMS_LIST_LIMIT_MAX) return null;
@@ -189,7 +198,8 @@ export type AgentBusClaimsResult = AgentBusClaimsMeta & BusClaimsListResult;
  * `ashlr_agent_bus_claims` run, so live-row filtering, owner identity
  * matching, origin classes, the `repo` scope filter, the `started` time
  * window,
- * the `job` feed-job scope filter, the `jobs` feed join and the
+ * the `job` feed-job scope filter, the `diverged` feed-divergence filter,
+ * the `jobs` feed join and the
  * `missing`/`available`/`unavailable` source honesty can never diverge
  * between the surfaces. Non-ok results pass through untouched:
  * `invalid` and `unavailable` keep their own status, `asOf` and `feed`
@@ -214,6 +224,7 @@ export async function readAgentBusClaims(
     ...(args.before === undefined ? {} : { before: args.before }),
     ...(args.job === undefined ? {} : { job: args.job }),
     ...(args.jobs === undefined ? {} : { jobs: args.jobs }),
+    ...(args.diverged === undefined ? {} : { diverged: args.diverged }),
     ...(args.limit === undefined ? {} : { limit: args.limit }),
   });
   return {

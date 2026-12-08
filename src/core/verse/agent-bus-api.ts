@@ -96,6 +96,7 @@ import { answerAsk, listAsks, type AskAnswerResult } from '../fleet/asks.js';
 import { listAskBatch, type AskBatch } from '../fleet/asks-batch.js';
 import { answerApproval, listApprovals, type ApprovalAnswerResult } from '../fleet/approvals.js';
 import { executeBusClaimBody, BUS_CLAIM_HTTP_STATUS, type BusClaimResult } from '../agents/bus-claims.js';
+import { busOperationBodyKind, busOperationBodyRefusal } from '../agents/bus-v2-schema.js';
 import { OPERATOR_SENDER_ID } from '../fleet/channel-envelope.js';
 import { passesMutationGate, readBody, sendJson } from '../web/api.js';
 import type { ApiModule } from './api-modules.js';
@@ -311,6 +312,15 @@ export function createAgentBusApi(deps: AgentBusApiDeps = {}): ApiModule {
         const claim = (deps.claims ?? executeBusClaimBody)(parsed.value.body, parsed.value.id);
         if (claim !== undefined) {
           sendClaimJson(res, BUS_CLAIM_HTTP_STATUS[claim.status], claim);
+          return true;
+        }
+        // The remaining v2 work-operation kinds are not mail either: each has
+        // a dedicated guarded verb, and an operation body appended raw would
+        // bypass every feed and claim check — one malformed retained receipt
+        // refuses the whole work-feed projection until its TTL ends.
+        const operation = busOperationBodyKind(parsed.value.body);
+        if (operation !== null) {
+          sendJson(res, 400, { v: 2, ...busOperationBodyRefusal(operation) });
           return true;
         }
         const result = (deps.append ?? appendBusInbox)(parsed.value);
