@@ -2470,12 +2470,13 @@ fallback only; both ledgers read bounded newest-bytes tails, with
 coverage. The report's `inputs.evidence` block carries the outcome fold's
 own health for every side ledger it joined — eval lane-scores, api-spend,
 work-market (the fold's own join read, distinct from the route_decision
-fallback read `inputs.work_market` reports), empty-tags, merge-events,
-red-master, revert-outcomes, the authority evidence index, reward-signals,
-launch-cost, cross-review, review-signals and job-cost-model — the same
-per-source states `router.weight-proposals`, weight-replay and
-`eval dataset` surface, so a cohort tally reading empty is distinguishable
-from a ledger that was missing, unreadable or cut. Outcomes group into
+fallback read `inputs.work_market` reports), empty-tags, dupcheck,
+merge-events, red-master, revert-outcomes, the authority evidence index,
+reward-signals, launch-cost, cross-review, review-signals and
+job-cost-model — the same per-source states `router.weight-proposals`,
+weight-replay and `eval dataset` surface, so a cohort tally reading empty
+is distinguishable from a ledger that was missing, unreadable or cut.
+Outcomes group into
 `(work_class, lane)` cohorts; a cohort with
 fewer than `minSample` resolved outcomes, or a zero/unmeasurable pool merge
 rate, is refused with a status and `weight: null`, never guessed. Merge
@@ -2564,7 +2565,19 @@ class and retry/give-up action, plus `attempt_known` and
 `attempt_mean` over the recorded cumulative attempt depths — the same
 launch-churn tallies `router.weight-proposals` carries, advisory
 context never folded into the weight, with the block null when no
-member recorded launch-failure evidence. Each cohort also reports the
+member recorded launch-failure evidence. Each cohort also reports
+`dupcheck_known`/`dupcheck` — the pre-launch duplicate screen's
+evidence the outcome fold joined from `metrics/dupcheck.jsonl`'s
+`queue.dupcheck-event.v1` rows: `actions` tallies the standing
+skip/warn/launch decision words (the newest recognized decision
+stands) and `tags` the post-hoc `already_done` outcome confirmations
+(the newest recognized tag stands, folding independently of the
+decision), top-eight label tallies over every member outcome — held
+merges included, since the gate verdict is launch-side evidence about
+the attempt — the same per-group figures `router.weight-proposals`
+carries as `dupcheck_known`/`dupcheck_actions`/`dupcheck_tags`,
+advisory context never folded into the weight, with the block null
+when no member recorded dupcheck evidence. Each cohort also reports the
 recorded host environment the outcome fold already joined — the same
 per-group figures `router.weight-proposals` carries: `launch_probe_known`/
 `launch_probe` tallies the launch-cost.jsonl `fleet.launch-cost.v1`

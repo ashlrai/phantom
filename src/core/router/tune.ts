@@ -71,7 +71,20 @@ import {
 // launch-death reason/class/action labels plus the recorded cumulative
 // attempt depth — the same launch-churn tallies router.weight-proposals
 // carries, so a cohort whose held merges each burned recorded launch
-// failures reads the churn beside its merge rate. Three further advisory
+// failures reads the churn beside its merge rate. Each cohort also
+// tallies the recorded dupcheck-gate evidence the outcome fold already
+// joined — the `queue.dupcheck-event.v1` rows of metrics/dupcheck.jsonl
+// the pre-launch duplicate screen writes before the dispatcher claims
+// a row: `dupcheck_known` counts members carrying a standing decision
+// or outcome tag and `dupcheck.actions`/`dupcheck.tags` tally the
+// recorded skip/warn/launch words and post-hoc already_done
+// confirmations, the same per-group figures router.weight-proposals
+// carries as dupcheck_known/actions/tags, folded here over every
+// member outcome — held merges included, since the gate verdict is
+// launch-side evidence about the attempt. Advisory only — none of it
+// feeds the weight, and inputs.evidence.dupcheck reports the ledger's
+// own health so an empty tally reads as absent coverage, never a
+// recorded zero. Three further advisory
 // blocks carry the recorded host environment the outcome fold already
 // joined — the same per-group figures router.weight-proposals reports:
 // `launch_probe` tallies the launch-cost.jsonl fleet.launch-cost.v1
@@ -550,6 +563,35 @@ export interface RouterTuneCohort {
     attempt_mean: number | null;
   } | null;
   /**
+   * Member outcomes carrying recorded dupcheck-gate evidence — the
+   * `queue.dupcheck-event.v1` rows the outcome fold joined as
+   * `dupcheck_action`/`dupcheck_confidence`/`dupcheck_tag` from
+   * metrics/dupcheck.jsonl: the pre-launch duplicate screen's standing
+   * skip/warn/launch decision (with its recorded confidence) and the
+   * post-hoc `already_done` outcome confirmations. `dupcheck` tallies
+   * the standing decision words and outcome tags over the same
+   * members, largest first — a cohort whose held-merge evidence ran
+   * under warn decisions or whose empties the gate confirmed
+   * already_done reads differently than one the gate passed clean.
+   * The join keeps the newest recognized decision and the newest
+   * recognized tag independently, so a warn decision and an
+   * already_done confirmation stand together on one member. The same
+   * per-group figures router.weight-proposals carries as
+   * `dupcheck_known`/`dupcheck_actions`/`dupcheck_tags`, folded here
+   * per (work_class, lane) cohort over every member outcome — held
+   * merges included, since the gate verdict is launch-side evidence
+   * about the attempt, not the merge's. Advisory only — none of it
+   * feeds the weight. The block is null when no member recorded
+   * dupcheck evidence, never zero-filled.
+   */
+  dupcheck_known: number;
+  dupcheck: {
+    /** Distinct recorded gate-decision tallies; null when none recorded. */
+    actions: { action: string; jobs: number }[] | null;
+    /** Distinct recorded outcome-tag tallies; null when none recorded. */
+    tags: { tag: string; jobs: number }[] | null;
+  } | null;
+  /**
    * Member outcomes carrying the fleet's recorded first-minute launch
    * probe — launch-cost.jsonl's fleet.launch-cost.v1 rows the outcome
    * fold joined as `launch_cost_status`/`launch_peak_processes`/
@@ -789,6 +831,7 @@ export interface RouterTuneReport {
       spend: { state: RouterOutcomeRead['spend_state']; truncated: boolean };
       market: { state: RouterOutcomeRead['market_state']; truncated: boolean };
       empty_tags: { state: RouterOutcomeRead['empty_tag_state']; truncated: boolean };
+      dupcheck: { state: RouterOutcomeRead['dupcheck_state']; truncated: boolean };
       merge_events: { state: RouterOutcomeRead['merge_events_state']; truncated: boolean };
       red_master: { state: RouterOutcomeRead['red_master_state']; truncated: boolean };
       /** revert-outcomes.jsonl health; 'too-large' means the ledger was refused whole. */
@@ -1048,6 +1091,9 @@ interface CohortAcc {
   launchFailActions: Map<string, number>;
   launchFailAttemptKnown: number;
   launchFailAttemptSum: number;
+  dupcheckKnown: number;
+  dupcheckActions: Map<string, number>;
+  dupcheckTags: Map<string, number>;
   launchProbeKnown: number;
   launchProbeMeasured: number;
   launchPeakProcKnown: number;
@@ -1129,6 +1175,7 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     redMasterKnown: 0, redMasterUnresolved: 0, redMasterFixKnown: 0, redMasterFixSum: 0,
     launchFailuresKnown: 0, launchFailReasons: new Map(), launchFailClasses: new Map(),
     launchFailActions: new Map(), launchFailAttemptKnown: 0, launchFailAttemptSum: 0,
+    dupcheckKnown: 0, dupcheckActions: new Map(), dupcheckTags: new Map(),
     launchProbeKnown: 0, launchProbeMeasured: 0,
     launchPeakProcKnown: 0, launchPeakProcSum: 0,
     launchMeanCpuKnown: 0, launchMeanCpuSum: 0,
@@ -1370,6 +1417,23 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     if (o.launch_fail_class !== null) incrementTally(c.launchFailClasses, o.launch_fail_class);
     if (o.launch_fail_action !== null) incrementTally(c.launchFailActions, o.launch_fail_action);
     if (o.launch_fail_attempt !== null) { c.launchFailAttemptKnown++; c.launchFailAttemptSum += o.launch_fail_attempt; }
+  }
+  // Dupcheck-gate evidence: the pre-launch duplicate screen's standing
+  // decision and post-hoc outcome tag the outcome fold joined from
+  // metrics/dupcheck.jsonl — the same per-group figures
+  // router.weight-proposals tallies as dupcheck_known/actions/tags,
+  // folded here per (work_class, lane) cohort over every member
+  // outcome. The gate verdict is launch-side evidence about the
+  // attempt — a warn decision or an already_done confirmation reads
+  // beside held merges and non-held verdicts alike — and each member
+  // contributes once per recorded word under the sibling's gate: a
+  // decision row always carries its action, the tag folds
+  // independently, and dupcheck_confidence stays untallied like the
+  // sibling's. Advisory only — none of it feeds the weight.
+  if (o.dupcheck_action !== null || o.dupcheck_tag !== null) {
+    c.dupcheckKnown++;
+    if (o.dupcheck_action !== null) incrementTally(c.dupcheckActions, o.dupcheck_action);
+    if (o.dupcheck_tag !== null) incrementTally(c.dupcheckTags, o.dupcheck_tag);
   }
   // Host-resource evidence: the same recorded environment figures
   // router.weight-proposals reports per group, folded here per
@@ -1646,6 +1710,11 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
         attempt_known: c.launchFailAttemptKnown,
         attempt_mean: c.launchFailAttemptKnown === 0 ? null : r6(c.launchFailAttemptSum / c.launchFailAttemptKnown),
       },
+      dupcheck_known: c.dupcheckKnown,
+      dupcheck: c.dupcheckKnown === 0 ? null : {
+        actions: topJobs(c.dupcheckActions, 'action'),
+        tags: topJobs(c.dupcheckTags, 'tag'),
+      },
       launch_probe_known: c.launchProbeKnown,
       launch_probe: c.launchProbeKnown === 0 ? null : {
         measured: c.launchProbeMeasured,
@@ -1756,6 +1825,7 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
         spend: { state: outcomeRead.spend_state, truncated: outcomeRead.spend_truncated },
         market: { state: outcomeRead.market_state, truncated: outcomeRead.market_truncated },
         empty_tags: { state: outcomeRead.empty_tag_state, truncated: outcomeRead.empty_tag_truncated },
+        dupcheck: { state: outcomeRead.dupcheck_state, truncated: outcomeRead.dupcheck_truncated },
         merge_events: { state: outcomeRead.merge_events_state, truncated: outcomeRead.merge_events_truncated },
         red_master: { state: outcomeRead.red_master_state, truncated: outcomeRead.red_master_truncated },
         revert_ledger: outcomeRead.revert_ledger_state,
