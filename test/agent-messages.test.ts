@@ -921,6 +921,71 @@ describe('phm messages projection', () => {
     }
   });
 
+  it('filters to the messages whose body declares a claim key overlapping --key', () => {
+    const root = store();
+    // A work.post announces every key it claims; the operation bodies carry
+    // their own claimKey — the same declared-key read every other bus
+    // read's key filter applies.
+    post(root, T0, { id: 'wp1', from: 'agent:planner', to: 'agent:worker-1',
+      body: { kind: 'work.post', jobId: 'RQ-KEY1', title: 'Parser fix', repo: 'ashlrai/phantom',
+        claimKeys: ['repo:ashlrai/phantom', 'path:ashlrai/phantom:src/**', 'queue:peer-work-abc', 'pr:ashlrai/phantom#42'] } });
+    post(root, T0 + 1_000, { id: 'wc1', from: 'agent:worker-1', to: 'agent:planner',
+      body: { kind: 'work.claim', claimKey: 'repo:ashlrai/phantom', token: 'tok-1' } });
+    post(root, T0 + 2_000, { id: 'wr1', from: 'agent:worker-1', to: 'agent:planner',
+      body: { kind: 'work.release', claimKey: 'queue:peer-work-abc', token: 'tok-1', outcome: 'released' } });
+    post(root, T0 + 3_000, { id: 'wres1', from: 'agent:worker-1', to: 'agent:leader',
+      body: { kind: 'work.result', jobId: 'RQ-KEY1', claimKey: 'pr:ashlrai/phantom#42', outcome: 'complete' } });
+    // A repo-scoped query overlaps declared repo: and path: keys in that
+    // repo — never queue:/pr: keys or another repo's claims.
+    expect(read(root, { key: 'repo:ashlrai/phantom' }).messages.map(m => m.id)).toEqual(['wc1', 'wp1']);
+    // Repo names compare case-insensitively, the same verdict claim acquire applies.
+    expect(read(root, { key: 'repo:Ashlrai/Phantom' }).messages.map(m => m.id)).toEqual(['wc1', 'wp1']);
+    // A path query overlaps a declared whole-repo key in that repo (the
+    // repo claim covers every path under it) and a declared path glob
+    // covering the query — the overlap rule is symmetric, so wc1's
+    // repo:ashlrai/phantom claimKey matches too.
+    expect(read(root, { key: 'path:ashlrai/phantom:src/core/**' }).messages.map(m => m.id)).toEqual(['wc1', 'wp1']);
+    expect(read(root, { key: 'path:ashlrai/phantom:docs/**' }).messages.map(m => m.id)).toEqual(['wc1', 'wp1']);
+    // Same-kind keys only otherwise: queue and pr queries never cross.
+    expect(read(root, { key: 'queue:peer-work-abc' }).messages.map(m => m.id)).toEqual(['wr1', 'wp1']);
+    expect(read(root, { key: 'pr:ashlrai/phantom#42' }).messages.map(m => m.id)).toEqual(['wres1', 'wp1']);
+    // Bodies declaring no key — mail kinds and a work.post with an empty or
+    // malformed claimKeys list — never match, and a key-shaped string inside
+    // free text is not a declaration.
+    post(root, T0 + 4_000, { id: 'n1', from: 'agent:planner', to: 'agent:worker-1',
+      body: { kind: 'note', text: 'claim repo:ashlrai/phantom when free' } });
+    post(root, T0 + 5_000, { id: 'wp2', from: 'agent:planner', to: 'agent:worker-2',
+      body: { kind: 'work.post', jobId: 'RQ-KEY2', title: 'Other repo', repo: 'other/repo',
+        claimKeys: ['repo:other/repo', 'not-a-key', 42] } });
+    expect(read(root, { key: 'repo:ashlrai/phantom' }).messages.map(m => m.id)).toEqual(['wc1', 'wp1']);
+    expect(read(root, { key: 'repo:other/repo' }).messages.map(m => m.id)).toEqual(['wp2']);
+    expect(read(root, { key: 'queue:never-claimed' })).toMatchObject({ matched: 0, messages: [] });
+    // --key composes with the other filters; matched counts only the rows
+    // every filter accepts and limit caps the page, not the count. wres1
+    // names job RQ-KEY1 but declares a pr: key, so the repo query drops it;
+    // wc1 resolves the same job through its claimKey's work.post join.
+    expect(read(root, { key: 'repo:ashlrai/phantom', kind: 'handoff' })).toMatchObject({ matched: 0, messages: [] });
+    expect(read(root, { key: 'repo:ashlrai/phantom', job: 'RQ-KEY1' }).messages.map(m => m.id)).toEqual(['wc1', 'wp1']);
+    expect(read(root, { key: 'repo:ashlrai/phantom', job: 'RQ-KEY2' })).toMatchObject({ matched: 0, messages: [] });
+    expect(read(root, { key: 'repo:ashlrai/phantom', limit: 1 }))
+      .toMatchObject({ matched: 2, messages: [{ id: 'wc1' }] });
+  });
+
+  it('parses --key against the v2 claim-key grammar and refuses anything else', () => {
+    expect(parseAgentMessagesQuery({ key: 'repo:ashlrai/phantom' })).toEqual({ ok: true, query: { key: 'repo:ashlrai/phantom' } });
+    expect(parseAgentMessagesQuery({ key: 'path:ashlrai/phantom:src/**', kind: 'reply', limit: '5' }))
+      .toEqual({ ok: true, query: { key: 'path:ashlrai/phantom:src/**', kind: 'reply', limit: 5 } });
+    expect(parseAgentMessagesQuery({ key: 'queue:peer-work-abc' }).ok).toBe(true);
+    expect(parseAgentMessagesQuery({ key: 'pr:ashlrai/phantom#42' }).ok).toBe(true);
+    // A path glob may carry spaces and run past the printable-label bound —
+    // the claim-key grammar, not the label grammar, validates this filter.
+    expect(parseAgentMessagesQuery({ key: 'path:ashlrai/phantom:my dir/**' }).ok).toBe(true);
+    for (const bad of ['', 'repo:', 'repo:not-a-repo', 'path:ashlrai/phantom:/abs', 'path:ashlrai/phantom:../x',
+      'queue:', 'pr:ashlrai/phantom#0', 'has space', 'x'.repeat(300)]) {
+      expect(parseAgentMessagesQuery({ key: bad }).ok).toBe(false);
+    }
+  });
+
   it('serves the same read at GET /api/verse/agent-bus/messages', async () => {
     const calls: unknown[] = [];
     const api = createAgentBusApi({ messages: query => { calls.push(query); return { schema: 'agent-messages.v1', source: 'missing', messages: [], matched: 0, omitted: 0, skipped: 0 }; } });
@@ -931,11 +996,11 @@ describe('phm messages projection', () => {
       const handled = await api(ctx, { url, headers: {} } as never, res, url.split('?')[0]!, 'GET');
       return { handled, status: status || (res as { statusCode: number }).statusCode, body };
     };
-    const ok = await send('/api/verse/agent-bus/messages?since=1704067200000&before=1704153600000&agent=claude&kind=ask&priority=P0&job=RQ-JOB1&thread=t-1&channel=eng&topic=general&contains=parser%20fix&from=atlas&excludeFrom=grok&inReplyTo=m-1&id=m-2&bodyKind=work.post&result=failed&limit=5');
+    const ok = await send('/api/verse/agent-bus/messages?since=1704067200000&before=1704153600000&agent=claude&kind=ask&priority=P0&job=RQ-JOB1&thread=t-1&channel=eng&topic=general&contains=parser%20fix&from=atlas&excludeFrom=grok&inReplyTo=m-1&id=m-2&bodyKind=work.post&result=failed&key=repo%3Aashlrai%2Fphantom&limit=5');
     expect(ok.handled).toBe(true);
     expect(ok.status).toBe(200);
     expect(JSON.parse(ok.body)).toMatchObject({ schema: 'agent-messages.v1' });
-    expect(calls).toEqual([{ kind: 'ask', priority: 'P0', job: 'RQ-JOB1', thread: 't-1', channel: 'eng', topic: 'general', contains: 'parser fix', since: 1704067200000, before: 1704153600000, agent: 'claude', limit: 5, from: 'atlas', excludeFrom: 'grok', inReplyTo: 'm-1', id: 'm-2', bodyKind: 'work.post', result: 'failed' }]);
+    expect(calls).toEqual([{ kind: 'ask', priority: 'P0', job: 'RQ-JOB1', thread: 't-1', channel: 'eng', topic: 'general', contains: 'parser fix', since: 1704067200000, before: 1704153600000, agent: 'claude', limit: 5, from: 'atlas', excludeFrom: 'grok', inReplyTo: 'm-1', id: 'm-2', bodyKind: 'work.post', result: 'failed', key: 'repo:ashlrai/phantom' }]);
     expect((await send('/api/verse/agent-bus/messages?limit=0')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?topic=has%20space')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?kind=chatter')).status).toBe(400);
@@ -951,6 +1016,8 @@ describe('phm messages projection', () => {
     expect((await send('/api/verse/agent-bus/messages?id=has%20space')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?bodyKind=has%20space')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?result=released')).status).toBe(400);
+    expect((await send('/api/verse/agent-bus/messages?key=not-a-key')).status).toBe(400);
+    expect((await send('/api/verse/agent-bus/messages?key=repo%3Aa%2Fb&key=repo%3Ac%2Fd')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?id=a&id=b')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?from=a&from=b')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?excludeFrom=a&excludeFrom=b')).status).toBe(400);

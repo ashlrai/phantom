@@ -2,7 +2,7 @@
 import type { BusCliAdapter } from '../core/agents/bus-cli-adapters.js';
 import type { BusInboxOptions } from '../core/fleet/bus-inbox.js';
 
-export const AGENTS_MESSAGES_USAGE = `Usage: phm agents messages [--since 1h] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--limit N] [--frame <cli>] [--json]
+export const AGENTS_MESSAGES_USAGE = `Usage: phm agents messages [--since 1h] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--limit N] [--frame <cli>] [--json]
 
 Recent agent-to-agent messages from the agent bus (default: the last hour,
 newest 50): time, from, to, kind, a summary of at most 160 characters and the
@@ -19,7 +19,10 @@ only envelopes citing that id and --id keeps only the envelope whose own
 wire id equals it; --body-kind keeps only bodies carrying that exact kind
 discriminator; --result keeps only work.result receipts whose own outcome
 strictly equals reserved, admitted, complete or failed — the same outcome
-vocabulary the work feed's --result filter validates — with the same
+vocabulary the work feed's --result filter validates — and --key keeps only
+the messages whose body declares a claim key overlapping that v2 claim key,
+the same busBodyClaimKeyMatch/claimKeysOverlap verdict every other bus
+read's key filter applies — with the same
 matching rules and identity
 resolution \`phm messages --help\` describes. --before keeps only messages
 received strictly before its cutoff, so --since and --before read one closed
@@ -40,7 +43,7 @@ export async function runAgentsMessagesCli(args: string[], out: (text: string) =
   let json = false, frame: string | undefined;
   const values: { since?: string; before?: string; limit?: string; agent?: string; with?: string; kind?: string;
     priority?: string; job?: string; thread?: string; channel?: string; topic?: string; contains?: string; from?: string;
-    excludeFrom?: string; to?: string; inReplyTo?: string; id?: string; bodyKind?: string; result?: string } = {};
+    excludeFrom?: string; to?: string; inReplyTo?: string; id?: string; bodyKind?: string; result?: string; key?: string } = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!, value = args[i + 1];
     if (arg === '--json' && !json) { json = true; continue; }
@@ -50,7 +53,7 @@ export async function runAgentsMessagesCli(args: string[], out: (text: string) =
       : arg === '--job' ? 'job' : arg === '--thread' ? 'thread' : arg === '--channel' ? 'channel' : arg === '--topic' ? 'topic'
       : arg === '--contains' ? 'contains' : arg === '--from' ? 'from' : arg === '--exclude-from' ? 'excludeFrom'
       : arg === '--to' ? 'to' : arg === '--in-reply-to' ? 'inReplyTo' : arg === '--id' ? 'id' : arg === '--body-kind' ? 'bodyKind'
-      : arg === '--result' ? 'result'
+      : arg === '--result' ? 'result' : arg === '--key' ? 'key'
       : arg === '--limit' ? 'limit' : null;
     if (!key || values[key] !== undefined || value === undefined || value.startsWith('--')) { err(AGENTS_MESSAGES_USAGE); return 2; }
     values[key] = value; i++;

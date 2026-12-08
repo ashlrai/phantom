@@ -2,7 +2,7 @@ import type { MapFilter } from '../core/fleet/map-filter.js';
 
 /** `phm map [--json]`: the whole fleet as one graph. Thin: core/fleet/live-map.ts builds it. `phm map edges`: core/fleet/map-edges.ts. */
 export const MAP_USAGE = `Usage: phm map [--json] [--lane <lane>] [--repo <repo>] [--state <running|waiting|done|failed|unknown>]
-       phm map edges [--json] [--since <10m|2h|1d|ISO> | --minutes <n>] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--frame <cli>]
+       phm map edges [--json] [--since <10m|2h|1d|ISO> | --minutes <n>] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--frame <cli>]
        phm map replay [--json] [--since <6h|90m|1d|ISO>] [--step <5m|1h>]
 
 The whole fleet on one map: the leader, each lane, its running jobs, every
@@ -35,7 +35,10 @@ carrying that text; --from/--exclude-from keep or drop one sender's mail;
 inReplyTo field; --id keeps only the envelope whose own wire id equals it;
 --body-kind keeps only bodies carrying that exact kind discriminator;
 --result keeps only work.result receipts whose own outcome strictly equals
-reserved, admitted, complete or failed — with the same matching rules and
+reserved, admitted, complete or failed — and --key keeps only the messages
+whose body declares a claim key overlapping that v2 claim key, the same
+busBodyClaimKeyMatch/claimKeysOverlap verdict every other bus read's key
+filter applies — with the same matching rules and
 identity resolution \`phm messages --help\` describes, so the lines answer
 the same filtered question every other bus read does.
 --frame <cli> prints the same read as one bounded block marked untrusted
@@ -59,7 +62,7 @@ const MAP_EDGE_FILTER_FLAGS: Record<string, string> = {
   '--agent': 'agent', '--with': 'with', '--kind': 'kind', '--priority': 'priority',
   '--job': 'job', '--thread': 'thread', '--channel': 'channel', '--topic': 'topic', '--contains': 'contains',
   '--from': 'from', '--exclude-from': 'excludeFrom', '--to': 'to',
-  '--in-reply-to': 'inReplyTo', '--id': 'id', '--body-kind': 'bodyKind', '--result': 'result',
+  '--in-reply-to': 'inReplyTo', '--id': 'id', '--body-kind': 'bodyKind', '--result': 'result', '--key': 'key',
 };
 
 async function cmdMapEdges(args: string[]): Promise<number> {

@@ -74,15 +74,31 @@ describe('fleet_agent_messages argument parsing', () => {
       kind: 'ASK', priority: 'P0', job: 'RQ-9', thread: 't-1',
       channel: 'fleet-ops', topic: 'deploys', contains: '  Parser   Fix ',
       from: 'agent:sender', excludeFrom: 'agent:bot', inReplyTo: 'm-1', id: 'm-2',
-      bodyKind: 'work.post', to: 'agent:recipient', result: 'failed', limit: 25,
+      bodyKind: 'work.post', to: 'agent:recipient', result: 'failed',
+      key: 'repo:ashlrai/phantom', limit: 25,
     });
     expect(parsed).toEqual({
       since: 1800000000000, before: 1800086400000, agent: 'agent:planner', with: 'agent:worker',
       kind: 'ask', priority: 'P0', job: 'RQ-9', thread: 't-1',
       channel: 'fleet-ops', topic: 'deploys', contains: 'parser fix',
       from: 'agent:sender', excludeFrom: 'agent:bot', inReplyTo: 'm-1', id: 'm-2',
-      bodyKind: 'work.post', to: 'agent:recipient', result: 'failed', limit: 25,
+      bodyKind: 'work.post', to: 'agent:recipient', result: 'failed',
+      key: 'repo:ashlrai/phantom', limit: 25,
     });
+  });
+
+  it('accepts the v2 claim-key grammar for key — wider than the label bound', () => {
+    expect(parseFleetAgentMessagesArgs({ key: 'repo:ashlrai/phantom' }))
+      .toMatchObject({ key: 'repo:ashlrai/phantom' });
+    expect(parseFleetAgentMessagesArgs({ key: 'path:ashlrai/phantom:my dir/**' }))
+      .toMatchObject({ key: 'path:ashlrai/phantom:my dir/**' });
+    expect(parseFleetAgentMessagesArgs({ key: 'queue:peer-work-abc' }))
+      .toMatchObject({ key: 'queue:peer-work-abc' });
+    expect(parseFleetAgentMessagesArgs({ key: 'pr:ashlrai/phantom#42' }))
+      .toMatchObject({ key: 'pr:ashlrai/phantom#42' });
+    for (const bad of ['not-a-key', 'repo:', 'path:ashlrai/phantom:/abs', 'queue:', '', 5, null]) {
+      expect(parseFleetAgentMessagesArgs({ key: bad })).toBeNull();
+    }
   });
 
   it('accepts every classified kind case-insensitively like the CLI flag', () => {
@@ -133,6 +149,7 @@ describe('fleet_agent_messages argument parsing', () => {
       { id: 'has space' }, { id: '' }, { id: 5 }, { id: 'x'.repeat(129) },
       { bodyKind: 'has space' }, { bodyKind: '' }, { bodyKind: 5 }, { bodyKind: null }, { bodyKind: 'x'.repeat(129) },
       { result: 'released' }, { result: 'completed' }, { result: 'Failed' }, { result: '' }, { result: 5 }, { result: null },
+      { key: 'not-a-key' }, { key: 'repo:' }, { key: 'has space' }, { key: '' }, { key: 5 }, { key: null },
       { channel: 'Not A Channel' }, { channel: '-lead' }, { channel: 'x'.repeat(33) }, { channel: 5 },
       { topic: 'Not A Topic' }, { topic: '-lead' }, { topic: 'x'.repeat(33) }, { topic: 'a:b' }, { topic: 5 }, { topic: null },
       { kind: 'gossip' }, { kind: 'ASKS' }, { kind: 5 }, { kind: null },
@@ -227,6 +244,8 @@ describe('fleet_agent_messages MCP tool', () => {
       .toMatchObject({ type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$' });
     expect(tool?.inputSchema.properties?.['result'])
       .toMatchObject({ type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] });
+    expect(tool?.inputSchema.properties?.['key'])
+      .toMatchObject({ type: 'string' });
     expect(tool?.inputSchema.properties?.['limit'])
       .toMatchObject({ type: 'integer', minimum: 1, maximum: 1024, default: 50 });
   });
@@ -238,6 +257,7 @@ describe('fleet_agent_messages MCP tool', () => {
     [{ excludeFrom: 'has space' }], [{ inReplyTo: 'has space' }], [{ inReplyTo: 5 }],
     [{ id: 'has space' }], [{ bodyKind: 'has space' }], [{ bodyKind: 5 }], [{ to: 'has space' }], [{ to: 5 }],
     [{ result: 'released' }], [{ result: 'Failed' }], [{ result: 5 }],
+    [{ key: 'not-a-key' }], [{ key: 'repo:' }], [{ key: 'has space' }], [{ key: 5 }],
     [{ channel: 'Not A Channel' }], [{ channel: 5 }],
     [{ topic: 'Not A Topic' }], [{ topic: 'a:b' }], [{ topic: 5 }],
     [{ kind: 'gossip' }], [{ kind: 'ASKS' }], [{ kind: 5 }],
@@ -269,14 +289,14 @@ describe('fleet_agent_messages MCP tool', () => {
       kind: 'ASK', priority: 'P2', job: 'RQ-9', thread: 't-1',
       channel: 'fleet-ops', topic: 'deploys', contains: 'Parser Fix', from: 'agent:sender',
       excludeFrom: 'agent:bot', inReplyTo: 'm-9', id: 'm-2', bodyKind: 'work.post', to: 'agent:recipient',
-      result: 'failed', limit: 10,
+      result: 'failed', key: 'repo:ashlrai/phantom', limit: 10,
     });
     expect(agentMessages).toHaveBeenCalledWith(expect.objectContaining({
       agent: 'planner', with: 'agent:worker', since: 1800000000000, before: 1800086400000,
       kind: 'ask', priority: 'P2', job: 'RQ-9', thread: 't-1',
       channel: 'fleet-ops', topic: 'deploys', contains: 'parser fix', from: 'agent:sender',
       excludeFrom: 'agent:bot', inReplyTo: 'm-9', id: 'm-2', bodyKind: 'work.post', to: 'agent:recipient',
-      result: 'failed', limit: 10,
+      result: 'failed', key: 'repo:ashlrai/phantom', limit: 10,
     }));
     expect(parsed).toEqual(payload);
   });

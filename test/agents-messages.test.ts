@@ -169,6 +169,30 @@ describe('phm agents messages', () => {
     expect(read(root, { result: 'failed' }).matched).toBe(1);
   });
 
+  it('the --key filter keeps only bodies declaring a claim key overlapping it', () => {
+    const root = store([
+      [T0, 'leader', 'claude', { kind: 'work.post', jobId: 'RQ-KEY1', title: 'Parser fix',
+        claimKeys: ['repo:ashlrai/phantom', 'queue:peer-work-abc'] }],
+      [T0 + 1_000, 'claude', 'leader', { kind: 'work.claim', claimKey: 'repo:ashlrai/phantom', token: 'tok-1' }],
+      [T0 + 2_000, 'codex', 'leader', { kind: 'work.release', claimKey: 'queue:peer-work-abc', token: 'tok-2', outcome: 'released' }],
+      // A key-shaped string in free text is not a declaration.
+      [T0 + 3_000, 'leader', 'claude', { text: 'claim repo:ashlrai/phantom when free' }],
+    ]);
+    const rows = (input: AgentsMessagesFlags) => read(root, input).messages!.map(m => `${m.from}->${m.to}`);
+    // repo: overlaps the post's repo: claimKeys entry and the claim's own
+    // claimKey; queue: overlaps the post's queue: entry and the release's.
+    expect(rows({ key: 'repo:ashlrai/phantom' })).toEqual(['lane:claude->leader', 'leader->lane:claude']);
+    expect(rows({ key: 'queue:peer-work-abc' })).toEqual(['lane:codex->leader', 'leader->lane:claude']);
+    // A path query overlaps a declared whole-repo key in that repo.
+    expect(read(root, { key: 'path:ashlrai/phantom:src/**' }).matched).toBe(2);
+    expect(read(root, { key: 'repo:other/x' })).toMatchObject({ matched: 0, messages: [] });
+    expect(read(root, { key: 'pr:ashlrai/phantom#7' })).toMatchObject({ matched: 0, messages: [] });
+    // --key composes with the other filters on the same matched set.
+    expect(rows({ key: 'repo:ashlrai/phantom', from: 'claude' })).toEqual(['lane:claude->leader']);
+    expect(readAgentsMessages({ key: 'not-a-key' }, { root, now: () => NOW }))
+      .toEqual({ ok: false, error: '--key takes a v2 claim key (repo:, path:, queue: or pr:).' });
+  });
+
   it('aggregates edge weights per node pair over the whole window, keeping the last 5 summaries', () => {
     const many: Said[] = Array.from({ length: 7 }, (_, i): Said => [T0 + i * 1_000, 'claude', 'RQ-ONE', { text: `step ${i}` }]);
     // Two labels the map does not draw pool under one unknown line.
@@ -264,7 +288,11 @@ describe('phm agents messages', () => {
     expect(byBodyKind).toMatchObject({ handled: true, status: 200, body: { matched: 0 } });
     const byResult = await call(`${AGENT_MESSAGES_PATH}?result=failed`);
     expect(byResult).toMatchObject({ handled: true, status: 200, body: { matched: 0 } });
+    const byKey = await call(`${AGENT_MESSAGES_PATH}?key=repo%3Aashlrai%2Fphantom`);
+    expect(byKey).toMatchObject({ handled: true, status: 200, body: { matched: 0 } });
     expect((await call(`${AGENT_MESSAGES_PATH}?bogus=1`)).status).toBe(400);
+    expect((await call(`${AGENT_MESSAGES_PATH}?key=not-a-key`)).status).toBe(400);
+    expect((await call(`${AGENT_MESSAGES_PATH}?key=repo%3Aa%2Fb&key=repo%3Ac%2Fd`)).status).toBe(400);
     expect((await call(`${AGENT_MESSAGES_PATH}?id=has%20space`)).status).toBe(400);
     expect((await call(`${AGENT_MESSAGES_PATH}?to=has%20space`)).status).toBe(400);
     expect((await call(`${AGENT_MESSAGES_PATH}?bodyKind=has%20space`)).status).toBe(400);

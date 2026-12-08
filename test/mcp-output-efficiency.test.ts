@@ -322,8 +322,8 @@ describe('native MCP tool inventory', () => {
     expect(agentBusClaimsBytes).toBeLessThanOrEqual(7785);
     const agentBusWorkClaims = addedTools.find(tool => tool.name === 'ashlr_agent_bus_work_claims')!;
     const agentBusWorkClaimsBytes = Buffer.byteLength(JSON.stringify(agentBusWorkClaims)) + 1;
-    // ashlr_agent_bus_work_claims measured 4,988 bytes with its comma; no headroom.
-    expect(agentBusWorkClaimsBytes).toBeLessThanOrEqual(4231);
+    // ashlr_agent_bus_work_claims measured 6,523 bytes with its comma; no headroom.
+    expect(agentBusWorkClaimsBytes).toBeLessThanOrEqual(6523);
     const agentBusWorkStatuses = addedTools.find(tool => tool.name === 'ashlr_agent_bus_work_statuses')!;
     const agentBusWorkStatusesBytes = Buffer.byteLength(JSON.stringify(agentBusWorkStatuses)) + 1;
     // ashlr_agent_bus_work_statuses measured 7,283 bytes with its comma after
@@ -383,8 +383,8 @@ describe('native MCP tool inventory', () => {
     expect(agentBusStreamBytes).toBeLessThanOrEqual(9275);
     const agentBusPage = addedTools.find(tool => tool.name === 'ashlr_agent_bus_page')!;
     const agentBusPageBytes = Buffer.byteLength(JSON.stringify(agentBusPage)) + 1;
-    // ashlr_agent_bus_page measured 8,347 bytes with its comma; no headroom.
-    expect(agentBusPageBytes).toBeLessThanOrEqual(8347);
+    // ashlr_agent_bus_page measured 8,967 bytes with its comma; no headroom.
+    expect(agentBusPageBytes).toBeLessThanOrEqual(8967);
     const agentBusShow = addedTools.find(tool => tool.name === 'ashlr_agent_bus_show')!;
     const agentBusShowBytes = Buffer.byteLength(JSON.stringify(agentBusShow)) + 1;
     // ashlr_agent_bus_show measured 2,106 bytes with its comma; no headroom.
@@ -395,8 +395,8 @@ describe('native MCP tool inventory', () => {
     expect(agentBusWakesBytes).toBeLessThanOrEqual(9699);
     const agentBusGroup = addedTools.find(tool => tool.name === 'ashlr_agent_bus_group')!;
     const agentBusGroupBytes = Buffer.byteLength(JSON.stringify(agentBusGroup)) + 1;
-    // ashlr_agent_bus_group measured 7,509 bytes with its comma; no headroom.
-    expect(agentBusGroupBytes).toBeLessThanOrEqual(7509);
+    // ashlr_agent_bus_group measured 8,108 bytes with its comma; no headroom.
+    expect(agentBusGroupBytes).toBeLessThanOrEqual(8108);
     const agentBusPresence = addedTools.find(tool => tool.name === 'ashlr_agent_bus_presence')!;
     const agentBusPresenceBytes = Buffer.byteLength(JSON.stringify(agentBusPresence)) + 1;
     // ashlr_agent_bus_presence measured 3,787 bytes with its comma; no headroom.
@@ -411,8 +411,8 @@ describe('native MCP tool inventory', () => {
     expect(agentBusConversationsBytes).toBeLessThanOrEqual(10569);
     const agentBusMessages = addedTools.find(tool => tool.name === 'ashlr_agent_bus_messages')!;
     const agentBusMessagesBytes = Buffer.byteLength(JSON.stringify(agentBusMessages)) + 1;
-    // ashlr_agent_bus_messages measured 9,359 bytes with its comma; no headroom.
-    expect(agentBusMessagesBytes).toBeLessThanOrEqual(9359);
+    // ashlr_agent_bus_messages measured 10,250 bytes with its comma; no headroom.
+    expect(agentBusMessagesBytes).toBeLessThanOrEqual(10250);
     const agentBusBoard = addedTools.find(tool => tool.name === 'ashlr_agent_bus_board')!;
     const agentBusBoardBytes = Buffer.byteLength(JSON.stringify(agentBusBoard)) + 1;
     // ashlr_agent_bus_board measured 6,028 bytes with its comma; no headroom.
