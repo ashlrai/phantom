@@ -89,7 +89,9 @@ export function emitTuningProposals(suggestions: TuningProposal[]): Proposal[];
 `deriveTuning` reads the report (e.g. high `localShare` + zero cloud escalations
 -> "raise local-first threshold"; a category succeeding first-try -> "lower
 retry cap on phase X"; a recurring failure cluster -> "add a playbook for
-failure Y"). `emitTuningProposals` is the ONLY outward sink: each suggestion ->
+failure Y"; a goal category under half success -> "add a playbook for
+chronically-failing category X"). `emitTuningProposals` is the ONLY outward
+sink: each suggestion ->
 `createProposal({ repo: null, origin: 'manual', kind: 'note', title, summary })`
 (status `pending`). `kind: 'note'` is a no-op record — applying it mutates
 NOTHING. There is NO path here that writes `CONFIG_PATH` / `saveConfig()` /

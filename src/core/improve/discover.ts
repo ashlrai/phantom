@@ -3599,10 +3599,12 @@
  *     health whose only reader was the writer's own
  *     previous-snapshot diff (reflectionReportBacklogItems below).
  *     deriveTuning converts single-report heuristics into harness
- *     hypotheses but sees one snapshot at a time and has no
- *     heuristic for a chronically-failing goal category or a fleet
- *     stuck low with a flat delta, so cross-snapshot recurrence,
- *     pipeline health and chronic failure states never became work;
+ *     hypotheses — a chronically-failing goal category now earns a
+ *     generic re-check prompt hypothesis — but sees one snapshot at a
+ *     time, so it cannot weigh cross-snapshot recurrence, a fleet
+ *     stuck low with a flat delta, pipeline health, or a losing
+ *     category whose per-snapshot hypothesis already ran without
+ *     effect; those states never became work;
  *     cells fold only from fresh in-window snapshots grouped by
  *     window label, a failure mode or struggling category needs
  *     REFLECTION_MIN_REPORTS snapshots across REFLECTION_MIN_DAYS
@@ -9610,7 +9612,8 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // clustered failure modes and deltas whose only reader was the
   // writer's own previous-snapshot diff, and whose deriveTuning
   // heuristics see one snapshot at a time with no coverage for
-  // chronic failure states (reflectionReportBacklogItems below).
+  // cross-snapshot chronic failure states (reflectionReportBacklogItems
+  // below).
   // Machinery-state items emit only while the flag is on; cell items
   // fold from fresh in-window snapshots grouped by window label at
   // the recurrence bars; items emit only for the fleet's own

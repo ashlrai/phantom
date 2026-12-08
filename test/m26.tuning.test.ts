@@ -201,6 +201,37 @@ describe('deriveTuning', () => {
     expect(hit?.rationale).toContain('fleet average');
   });
 
+  it('suggests a playbook for a chronically-failing goal category', () => {
+    const r = baseReport({
+      goalCategories: [
+        { category: 'bugfix', swarms: 4, avgCostUsd: 0.01, avgTokens: 900, successRate: 0.25 },
+      ],
+    });
+    const hit = deriveTuning(r).find((t) => t.key === 'playbook.category.bugfix');
+    expect(hit).toBeDefined();
+    expect(hit?.area).toBe('playbook');
+    expect(hit?.rationale).toContain('bugfix');
+    expect(hit?.rationale).toContain('under half');
+  });
+
+  it('does NOT flag a category sitting exactly at the half-success floor', () => {
+    const r = baseReport({
+      goalCategories: [
+        { category: 'refactor', swarms: 4, avgCostUsd: 0.01, avgTokens: 900, successRate: 0.5 },
+      ],
+    });
+    expect(deriveTuning(r).find((t) => t.key === 'playbook.category.refactor')).toBeUndefined();
+  });
+
+  it('does NOT flag a failing category below the min swarm sample', () => {
+    const r = baseReport({
+      goalCategories: [
+        { category: 'bugfix', swarms: 2, avgCostUsd: 0.01, avgTokens: 900, successRate: 0 },
+      ],
+    });
+    expect(deriveTuning(r).find((t) => t.key === 'playbook.category.bugfix')).toBeUndefined();
+  });
+
   it('flags an effectiveness regression vs the prior snapshot', () => {
     const r = baseReport({
       swarmsAnalyzed: 6,
