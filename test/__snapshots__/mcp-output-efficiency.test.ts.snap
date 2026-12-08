@@ -4374,6 +4374,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "string",
         },
+        "diverged": {
+          "description": "<description>",
+          "type": "boolean",
+        },
         "excludeAnnouncer": {
           "description": "<description>",
           "type": "string",
