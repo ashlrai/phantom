@@ -43,7 +43,10 @@ import {
 // reverted or still unresolved — the same failure/productivity/launch-
 // decision/provider-wall evidence router.weight-proposals' unknown cohort
 // carries, so a weight proposal's merge-rate evidence shows what the rest
-// of the cohort's work actually recorded. The launch-decision verdicts
+// of the cohort's work actually recorded — including the fleet's recorded
+// post-hoc empty-job tags (`empty_tags`, the job.empty-tag.v1 triage the
+// sibling tallies as unknown_empty_tags) beside the finish row's own
+// empty_class. The launch-decision verdicts
 // (skipped/deferred/noop) carry their recorded reason tallies beside the
 // counts — the standing decline's skip_reason (or `code:<skip_code>` for a
 // gate-code-only decline, 'unlabeled' when the verdict row recorded no
@@ -281,7 +284,15 @@ export interface RouterTuneCohort {
    * honest zeros when the fold ran and no member carried the verdict.
    * Each tally is the recorded label's job count, largest first, capped
    * at eight entries; a label vocabulary no member recorded reports
-   * null, never an empty guess. The launch-decision verdicts carry
+   * null, never an empty guess. `empty_tags` tallies the fleet's
+   * recorded post-hoc empty-job triage — the `job.empty-tag.v1` rows
+   * `phm jobs empty --record` and the daemon's empty-tag-sync append to
+   * metrics/empty-tags.jsonl — so an empty finish reads with its
+   * recorded cause (work already on master, quota exhausted, blocked on
+   * a missing tool, genuinely no change needed, or the fleet's own
+   * unknown) beside the finish row's `empty_class` classification, the
+   * same `unknown_empty_tags` tally router.weight-proposals carries.
+   * The launch-decision verdicts carry
    * their recorded reasons beside the counts — `skip_reasons`,
    * `defer_reasons` and `noop_reasons` tally the standing decline's
    * `skip_reason` (or `code:<skip_code>` for a gate-code-only decline),
@@ -311,6 +322,15 @@ export interface RouterTuneCohort {
     failure_classes: { failure_class: string; jobs: number }[] | null;
     /** Recorded empty_class tallies; null when none recorded. */
     empty_classes: { empty_class: string; jobs: number }[] | null;
+    /**
+     * Recorded empty-tag tallies — the fleet's post-hoc `job.empty-tag.v1`
+     * triage of each member's empty finish (metrics/empty-tags.jsonl, the
+     * closed already_done/pool_cap/blocked/no_change_needed/unknown
+     * vocabulary), so an empty finish reads with its recorded cause
+     * instead of only the finish row's bare empty flag. Null when no
+     * member recorded a tag.
+     */
+    empty_tags: { tag: string; jobs: number }[] | null;
     /** Recorded batch-member task_outcome tallies; null when none recorded. */
     task_outcomes: { task_outcome: string; jobs: number }[] | null;
     /** Recorded publish-station publish_class tallies; null when none recorded. */
@@ -835,6 +855,7 @@ interface CohortAcc {
   nonHeldProviderWalls: number;
   nonHeldFailureClasses: Map<string, number>;
   nonHeldEmptyClasses: Map<string, number>;
+  nonHeldEmptyTags: Map<string, number>;
   nonHeldTaskOutcomes: Map<string, number>;
   nonHeldPublishClasses: Map<string, number>;
   nonHeldHandoffTriggers: Map<string, number>;
@@ -922,7 +943,7 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     nonHeld: 0, nonHeldEmpty: 0, nonHeldNonzeroExit: 0,
     nonHeldSkipped: 0, nonHeldDeferred: 0, nonHeldNoop: 0, nonHeldProviderWalls: 0,
     nonHeldFailureClasses: new Map(), nonHeldEmptyClasses: new Map(),
-    nonHeldTaskOutcomes: new Map(), nonHeldPublishClasses: new Map(),
+    nonHeldEmptyTags: new Map(), nonHeldTaskOutcomes: new Map(), nonHeldPublishClasses: new Map(),
     nonHeldHandoffTriggers: new Map(), nonHeldProviderWallTriggers: new Map(),
     nonHeldPoolKinds: new Map(), nonHeldSkipReasons: new Map(),
     nonHeldDeferReasons: new Map(), nonHeldNoopReasons: new Map(),
@@ -1027,7 +1048,8 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
   // merge — closed, reverted or still unresolved — tallies the recorded
   // verdicts the outcome fold already joined, the same advisory context
   // router.weight-proposals' unknown cohort carries. The finish verdicts
-  // (empty diff, nonzero exit, failure/empty classes), the batch member's
+  // (empty diff, nonzero exit, failure/empty classes) plus the fleet's
+  // recorded post-hoc empty-tag triage, the batch member's
   // task_outcome word and the publish-station class say what the work
   // recorded; the launch-decision verdicts (skipped/deferred/noop) say the
   // fleet chose not to run or hold it — and each carries its recorded
@@ -1062,6 +1084,15 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     if (o.provider_wall_pattern !== null) c.nonHeldProviderWalls++;
     if (o.failure_class !== null) incrementTally(c.nonHeldFailureClasses, o.failure_class);
     if (o.empty_class !== null) incrementTally(c.nonHeldEmptyClasses, o.empty_class);
+    // The fleet's recorded post-hoc empty-job triage — the same
+    // job.empty-tag.v1 vocabulary router.weight-proposals' unknown cohort
+    // tallies as unknown_empty_tags. The tag joins by job id from
+    // metrics/empty-tags.jsonl, so it stands beside the finish row's own
+    // empty_class classification: an empty finish reads with its recorded
+    // cause (already_done, pool_cap, blocked, no_change_needed or the
+    // fleet's own unknown) instead of only the bare empty flag. Each
+    // member contributes once per recorded tag, largest first.
+    if (o.empty_tag !== null) incrementTally(c.nonHeldEmptyTags, o.empty_tag);
     if (o.task_outcome !== null) incrementTally(c.nonHeldTaskOutcomes, o.task_outcome);
     if (o.publish_class !== null) incrementTally(c.nonHeldPublishClasses, o.publish_class);
     if (o.handoff_trigger !== null) incrementTally(c.nonHeldHandoffTriggers, o.handoff_trigger);
@@ -1325,6 +1356,7 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
         provider_walls: c.nonHeldProviderWalls,
         failure_classes: topJobs(c.nonHeldFailureClasses, 'failure_class'),
         empty_classes: topJobs(c.nonHeldEmptyClasses, 'empty_class'),
+        empty_tags: topJobs(c.nonHeldEmptyTags, 'tag'),
         task_outcomes: topJobs(c.nonHeldTaskOutcomes, 'task_outcome'),
         publish_classes: topJobs(c.nonHeldPublishClasses, 'publish_class'),
         handoff_triggers: topJobs(c.nonHeldHandoffTriggers, 'trigger'),
