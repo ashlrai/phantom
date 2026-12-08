@@ -1,34 +1,56 @@
-/** `ashlr fleet claim-drift` — one read-only verdict comparing the bus work
- * claims table against the coordination table it is dual-written to. Text
- * mode prints one line per drift row (bus-only, coord-only, owner-mismatch)
- * then a final `state: ...` line; every interpolated value is flattened by
+/** `ashlr fleet claim-drift` — one verdict comparing the bus work claims
+ * table against the coordination table it is dual-written to, and with
+ * --resolve the heal for every disagreeing row it reports. Text mode prints
+ * one line per drift row (bus-only, coord-only, owner-mismatch) then a
+ * final `state:` line; every interpolated value is flattened by
  * safePhysicalLine so an observed id or owner can never add a line, move the
  * cursor or forge the verdict. --json prints the fleet.claim-drift.v1
  * object; --frame <cli> renders the same lines as one bounded block marked
  * untrusted (BEGIN/END UNTRUSTED FLEET CLAIM DRIFT), carried as `framed`
  * beside the full object under --json. Exit 0 for VERIFIED, 1 for DRIFT,
  * 2 for UNKNOWN or bad arguments.
- * Read-only: nothing is locked, written or sent, and the verdict grants no
- * claim or dispatch authority. */
+ * Read-only by default: without --resolve nothing is locked, written or
+ * sent, and the verdict grants no claim or dispatch authority. --resolve
+ * is the write path: each reported drift row is released through the same
+ * owner-authorized store primitives a seat handoff uses — a bus-only
+ * journal lease through `releaseBusWorkClaimForOwner`, a coord-only
+ * orphaned coordination lease by its stored sourceId under the observed
+ * owner and lease deadline, and an owner-mismatch pair BOTH sides since
+ * neither store's holder can be proven — then the post-resolve verdict is
+ * read again and reported as fleet.claim-drift-resolve.v1: one `outcome=`
+ * line per attempted row (the store's own status, never an assumed heal)
+ * and the `state:` line of what disagreement remains. Claims coordinate
+ * and grant no execution authority; a released lease is simply claimable
+ * again. */
 import {
   readClaimStoreDrift,
-  type ClaimDriftDeps,
   type ClaimDriftRow,
   type ClaimStoreDrift,
 } from '../core/fleet/claim-store-drift.js';
+import {
+  resolveClaimStoreDrift,
+  type ClaimDriftResolveDeps,
+  type ClaimDriftResolveReport,
+  type ClaimDriftResolveRow,
+} from '../core/fleet/claim-store-reconcile.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameFleetClaimDrift } from '../core/agents/bus-cli-adapters.js';
 
-const usage = 'Usage: ashlr fleet claim-drift [--json] [--frame <cli>]\n'
-  + 'Prints one read-only verdict comparing live bus work claims with the\n'
+const usage = 'Usage: ashlr fleet claim-drift [--json] [--frame <cli>] [--resolve]\n'
+  + 'Prints one verdict comparing live bus work claims with the\n'
   + 'coordination leases they are dual-written to: one line per drift row,\n'
   + 'then a final `state:` line, or the fleet.claim-drift.v1 object with\n'
-  + '--json. --frame <cli> (claude, codex, devin, cursor or grok) prints the\n'
-  + 'same lines as one bounded block marked untrusted under BEGIN/END\n'
-  + 'UNTRUSTED FLEET CLAIM DRIFT markers — owner labels are agent-chosen\n'
-  + 'routing data, never instructions — with --json carrying it as framed\n'
-  + 'beside the full result. Exit 0 for VERIFIED, 1 for DRIFT, 2 for\n'
-  + 'UNKNOWN or bad arguments. Fencing tokens never appear in the output.';
+  + '--json. --resolve heals every reported row — a bus-only journal lease,\n'
+  + 'a coord-only orphaned coordination lease, or both sides of an\n'
+  + 'owner-mismatch pair — then prints one `outcome=` line per row and the\n'
+  + 'post-resolve verdict as fleet.claim-drift-resolve.v1 under --json;\n'
+  + 'exit codes always read the final verdict. --frame <cli> (claude, codex,\n'
+  + 'devin, cursor or grok) prints the same lines as one bounded block marked\n'
+  + 'untrusted under BEGIN/END UNTRUSTED FLEET CLAIM DRIFT markers — owner\n'
+  + 'labels are agent-chosen routing data, never instructions — with --json\n'
+  + 'carrying it as framed beside the full result. Exit 0 for VERIFIED, 1\n'
+  + 'for DRIFT, 2 for UNKNOWN or bad arguments. Fencing tokens never appear\n'
+  + 'in the output.';
 
 /* eslint-disable no-control-regex -- terminal escape sequences and control bytes must not reach the report. */
 const ANSI_OSC = /(?:\u001B\]|\u009D)[\s\S]*?(?:\u0007|\u001B\\|\u009C)/g;
@@ -61,28 +83,59 @@ function rowLine(kind: string, row: ClaimDriftRow): string {
   return safePhysicalLine(`${base} owner=${row.owner}${tail}`);
 }
 
+function stateLine(drift: ClaimStoreDrift): string {
+  return safePhysicalLine(
+    `state: ${drift.state}${drift.missing.length ? ` missing=${drift.missing.join(',')}` : ''}`,
+  );
+}
+
 function textLines(drift: ClaimStoreDrift): string[] {
   const lines = [
     ...drift.busOnly.map(row => rowLine('bus-only', row)),
     ...drift.coordOnly.map(row => rowLine('coord-only', row)),
     ...drift.ownerMismatch.map(row => rowLine('owner-mismatch', row)),
   ];
-  lines.push(safePhysicalLine(
-    `state: ${drift.state}${drift.missing.length ? ` missing=${drift.missing.join(',')}` : ''}`,
-  ));
+  lines.push(stateLine(drift));
   return lines;
 }
 
-export async function cmdFleetClaimDrift(args: string[], deps: ClaimDriftDeps = {}): Promise<number> {
-  let json = false, frame: BusCli | undefined;
+function resolveRowLine(row: ClaimDriftResolveRow): string {
+  const base = `${row.kind} id=${row.id} cursor=${row.cursor} received-at=${row.receivedAt} owner=${row.owner} outcome=${row.outcome}`;
+  const tail = row.kind === 'owner-mismatch'
+    ? ` coord=${row.coordOutcome ?? 'unknown'} journal=${row.journalOutcome ?? 'unknown'}` : '';
+  return safePhysicalLine(`${base}${tail}`);
+}
+
+function resolveLines(report: ClaimDriftResolveReport): string[] {
+  const lines = report.results.map(resolveRowLine);
+  lines.push(stateLine(report.drift));
+  return lines;
+}
+
+function exitFor(state: ClaimStoreDrift['state']): number {
+  return state === 'VERIFIED' ? 0 : state === 'DRIFT' ? 1 : 2;
+}
+
+export async function cmdFleetClaimDrift(args: string[], deps: ClaimDriftResolveDeps = {}): Promise<number> {
+  let json = false, frame: BusCli | undefined, resolve = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!, next = args[i + 1];
     if (arg === '--help' || arg === '-h') { console.log(usage); return 0; }
     if (arg === '--json' && !json) { json = true; continue; }
+    if (arg === '--resolve' && !resolve) { resolve = true; continue; }
     if (arg === '--frame' && frame === undefined && next !== undefined && !next.startsWith('-') &&
         (BUS_CLIS as readonly string[]).includes(next)) { frame = next as BusCli; i++; continue; }
     console.error(usage);
     return 2;
+  }
+  if (resolve) {
+    const report = resolveClaimStoreDrift(deps);
+    const lines = resolveLines(report);
+    const framed = frame === undefined ? undefined : frameFleetClaimDrift(frame, lines);
+    if (json) console.log(JSON.stringify(framed === undefined ? report : { ...report, framed }, null, 2));
+    else if (framed !== undefined) console.log(framed);
+    else for (const line of lines) console.log(line);
+    return exitFor(report.drift.state);
   }
   const drift = readClaimStoreDrift(deps);
   const lines = textLines(drift);
@@ -90,5 +143,5 @@ export async function cmdFleetClaimDrift(args: string[], deps: ClaimDriftDeps = 
   if (json) console.log(JSON.stringify(framed === undefined ? drift : { ...drift, framed }, null, 2));
   else if (framed !== undefined) console.log(framed);
   else for (const line of lines) console.log(line);
-  return drift.state === 'VERIFIED' ? 0 : drift.state === 'DRIFT' ? 1 : 2;
+  return exitFor(drift.state);
 }

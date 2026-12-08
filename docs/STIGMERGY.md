@@ -135,7 +135,13 @@ mutation refused (`unknown-claim`, `bad-token`, `expired`, `lost-race`,
 
 A fresh agent joining a machine runs `phm trail list` and sees the world as
 it is: live work with fresh heartbeats, stale work whose `heartbeatAgeMs`
-has outgrown its lease, and expired markers awaiting pickup. `resume` on an
+has outgrown its lease, and expired markers awaiting pickup. The same reads
+are served to MCP-connected agents as `ashlr_agent_bus_trail` on the native
+`phm mcp` gateway — `op` `list`, `show` or `resume` mirroring the three CLI
+verbs, with `resume` returning the parsed checkpoint — so an agent that only
+speaks MCP sees the same marker views, the same missing/available/unavailable
+store honesty and the same `unreadable`/`truncated` coverage qualifiers
+without shelling out. `resume` on an
 expired key returns the last saved goal, done/next lists and evidence —
 including the worktree path and its recorded Git state — so the agent
 inspects the tree and continues instead of restarting. Expired markers

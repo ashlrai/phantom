@@ -48,7 +48,7 @@ describe('readNodesView', () => {
       schema: 'phantom.nodes-view.v1', schemaVersion: 1, asOf: '2026-11-17T12:00:00.000Z', self: 'node-a', registry: 'none',
       nodes: [{
         name: 'node-a', isSelf: true, reachable: true, lastSeen: '2026-11-17T12:00:00.000Z', phantom: 'not-running',
-        heartbeatAgeSeconds: 'unknown', freeMemoryBytes: 12 * GIB, freeMemoryPercent: 38, diskFreeBytes: 'unknown', load: 2, cpuHeadroomPercent: 75, lanes: 'unknown', auth: 'unknown', jobsRunning: 'unknown', openJobs: 'unknown', freeSlots: 'unknown',
+        heartbeatAgeSeconds: 'unknown', freeMemoryBytes: 12 * GIB, freeMemoryPercent: 38, diskFreeBytes: 'unknown', load: 2, cpuHeadroomPercent: 75, lanes: 'unknown', auth: 'unknown', jobsRunning: 'unknown', openJobs: 'unknown', fencedJobs: 'unknown', freeSlots: 'unknown',
         stateCode: 'not-running', state: 'reachable but Phantom not running: run `phm node join --owner <scope> --watch` here',
         joined: true, joinCommand: null,
       }],
@@ -195,6 +195,88 @@ describe('readNodesView', () => {
     )));
     expect(view.nodes.find(row => row.isSelf)).toMatchObject({ openJobs: 1 });
     expect(view.nodes.find(row => row.name === 'studio-mac')).toMatchObject({ openJobs: 'unknown' });
+  });
+
+  it('reports the fenced complement of open work per machine, with fence kinds and needed caps', () => {
+    // fencedJobs is openJobs' complement at machine level: a routable job in
+    // a live record's owner scope that EVERY covering live session has at
+    // least one cap, auth or decline fence on — the reason "open 0" can read
+    // a fenced queue rather than an empty one. The breakdown names each
+    // job's best-positioned covering session and capsNeeded unions the caps
+    // a --caps rejoin could advertise, version-report caps excluded.
+    const view = readNodesView(deps(tailnet([peer('node-b', true)]), registry(
+      [
+        node('node-a', { owners: ['acme'], caps: ['claude'], auth: 'missing' }),
+        node('node-b', { owners: ['acme'], caps: ['claude', 'gh'], auth: 'ok' }),
+      ],
+      [
+        { id: 'open-1', state: 'pending', owner: 'acme', requires: ['claude'] },
+        { id: 'fenced-both', state: 'pending', owner: 'acme', requires: ['gemini'] },
+        { id: 'fenced-gh', state: 'pending', owner: 'acme', requires: ['gh'] },
+        { id: 'versioned', state: 'pending', owner: 'acme', requires: ['phm-9.9.9'] },
+        { id: 'other-scope', state: 'pending', owner: 'globex', requires: ['gemini'] },
+      ],
+    )));
+    // node-a's only session lacks gemini, gh and the phm-9.9.9 build cap, and
+    // its gh auth is missing: all three fence it — caps:gemini, caps:gh+auth
+    // and caps:phm-9.9.9 (a version cap a rejoin cannot advertise, so it
+    // never joins capsNeeded). open-1 is its only open work; other-scope is
+    // outside its owners.
+    expect(view.nodes.find(row => row.name === 'node-a')).toMatchObject({
+      openJobs: 1,
+      fencedJobs: { jobs: 3, caps: 3, auth: 1, declined: 0, capsNeeded: ['gemini', 'gh'] },
+    });
+    // node-b advertises gh with auth ok, so fenced-gh is open to it; only
+    // fenced-both and versioned fence it — caps:gemini and caps:phm-9.9.9.
+    expect(view.nodes.find(row => row.name === 'node-b')).toMatchObject({
+      openJobs: 2,
+      fencedJobs: { jobs: 2, caps: 2, auth: 0, declined: 0, capsNeeded: ['gemini'] },
+    });
+  });
+
+  it('breaks a multi-session fenced job down by the covering session closest to taking it', () => {
+    // Two live sessions on one computer cover the same scope. A job fenced
+    // for both counts once, under the session with fewest blockers — the
+    // machine's best shot — so capsNeeded names a rejoin that could really
+    // take it, never a union across sessions whose fences cannot combine
+    // into one claim.
+    const view = readNodesView(deps(tailnet([]), registry(
+      [
+        node('node-a', { owners: ['acme'], caps: ['claude'], auth: 'missing', session: 1 }),
+        node('node-a', { session: 2, owners: ['acme'], caps: ['claude', 'gh'], auth: 'ok' }),
+      ],
+      [
+        // Session 1 fences caps+auth (2 blockers); session 2 fences caps only
+        // (1) — the row reports session 2's fence even though session 1 sorts
+        // first, and capsNeeded names only gemini: session 2 already has gh.
+        { id: 'best-session', state: 'pending', owner: 'acme', requires: ['gh', 'gemini'] },
+        // Declined by both live sessions: fenced with no cap or auth fence.
+        { id: 'declined-both', state: 'pending', owner: 'acme', requires: ['claude'], declined: [1, 2] },
+        // Open to session 2 (gh cap, auth ok): never fenced for the machine.
+        { id: 'open-one', state: 'pending', owner: 'acme', requires: ['gh'] },
+      ],
+    )));
+    expect(view.nodes.find(row => row.name === 'node-a')).toMatchObject({
+      openJobs: 1,
+      fencedJobs: { jobs: 2, caps: 1, auth: 0, declined: 1, capsNeeded: ['gemini'] },
+    });
+  });
+
+  it('fencedJobs stays unknown under the same coverage rule as openJobs', () => {
+    // The standalone store is single-host: the peer machine's fenced work is
+    // unknown exactly where its open work is — never a claimed zero.
+    const local = (nodes: NodeRecord[], jobs: NodesState['jobs']): NodesRegistry => ({ source: 'local', selfNode: null, pool: null, state: {
+      version: 'drive.nodes.v1', sequence: 3, observedAt: NOW - 1_000, nodes, leader: null, jobs } });
+    const view = readNodesView(deps(tailnet([peer('studio-mac', true)]), local(
+      [node('laptop', { owners: ['acme'], caps: ['claude'] })],
+      [
+        { id: 'job-1', state: 'pending', owner: 'acme', requires: ['claude'] },
+        { id: 'job-2', state: 'pending', owner: 'acme', requires: ['gemini'] },
+      ],
+    )));
+    expect(view.nodes.find(row => row.isSelf)).toMatchObject({
+      openJobs: 1, fencedJobs: { jobs: 1, caps: 1, auth: 0, declined: 0, capsNeeded: ['gemini'] } });
+    expect(view.nodes.find(row => row.name === 'studio-mac')).toMatchObject({ openJobs: 'unknown', fencedJobs: 'unknown' });
   });
 
   it('pool workers sharing one measured host count its free slots once, not per session', () => {
@@ -631,7 +713,7 @@ describe('phm nodes', () => {
     const view = JSON.parse(first.out);
     expect(Object.keys(view)).toEqual(['schema', 'schemaVersion', 'asOf', 'self', 'registry', 'nodes', 'reasons']);
     expect(Object.keys(view.nodes[0])).toEqual(['name', 'isSelf', 'reachable', 'lastSeen', 'heartbeatAgeSeconds', 'phantom', 'freeMemoryBytes', 'freeMemoryPercent',
-      'diskFreeBytes', 'load', 'cpuHeadroomPercent', 'lanes', 'auth', 'jobsRunning', 'openJobs', 'freeSlots', 'stateCode', 'state', 'joined', 'joinCommand']);
+      'diskFreeBytes', 'load', 'cpuHeadroomPercent', 'lanes', 'auth', 'jobsRunning', 'openJobs', 'fencedJobs', 'freeSlots', 'stateCode', 'state', 'joined', 'joinCommand']);
   });
 
   it('--can-take lists only computers ready for that lane', async () => {
@@ -728,6 +810,53 @@ describe('phm nodes', () => {
     const body = JSON.parse(out) as { nodes: Record<string, unknown>[] };
     expect(body.nodes[0]).not.toHaveProperty('unverifiedCaps');
     expect(out).not.toContain('unverified caps');
+  });
+
+  it('tags this computer\'s advertised local-model caps when the oMLX endpoint refuses — never a peer\'s', async () => {
+    // Caps are join-time state and `omlx serve` can stop long after the
+    // join: without the re-check a node claiming omlx compute nothing can
+    // serve reads ready on the fleet overview forever — the same
+    // dishonest-capacity verdict `phm node status`/`list` and contributor
+    // status name. The endpoint is loopback on THIS machine: node-b
+    // advertises the same caps but its server answers on node-b, which no
+    // read here can reach — its own status/doctor owns that evidence — so
+    // its row stays untagged and the probe runs once for self only.
+    const refusedFetch = vi.fn(async () => {
+      throw Object.assign(new TypeError('fetch failed'),
+        { cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8000'), { code: 'ECONNREFUSED' }) });
+    });
+    const d: NodesCliDeps = { ...deps(tailnet([peer('node-b', true)]), registry([
+      node('node-a', { caps: ['omlx', 'build'] }),
+      node('node-b', { caps: ['omlx'] }),
+    ])), omlxEndpoint: { fetch: refusedFetch as unknown as typeof fetch } };
+    const { out } = await run([], d);
+    const [self, peerRow] = out.split('\n');
+    expect(self).toContain('lanes build,omlx | omlx endpoint down');
+    expect(peerRow).toContain('lanes omlx');
+    expect(peerRow).not.toContain('omlx endpoint down');
+    expect(refusedFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps --json the pure projection with no probe paid, and an answering or unjudgeable endpoint adds no tag', async () => {
+    const refusedFetch = vi.fn(async () => {
+      throw Object.assign(new TypeError('fetch failed'),
+        { cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8000'), { code: 'ECONNREFUSED' }) });
+    });
+    const d: NodesCliDeps = { ...deps(tailnet([]), registry([node('node-a', { caps: ['omlx'] })])),
+      omlxEndpoint: { fetch: refusedFetch as unknown as typeof fetch } };
+    const { out } = await run(['--json'], d);
+    expect(out).not.toContain('omlx endpoint down');
+    expect(refusedFetch).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+    // 'up' serves and 'unknown' is a check that could not complete — neither
+    // is a proven dead lane, so the tag stays off for both.
+    const upFetch = vi.fn(async () => new Response(JSON.stringify({ data: [{ id: 'm' }] }), { status: 200 }));
+    const up = await run([], { ...d, omlxEndpoint: { fetch: upFetch as unknown as typeof fetch } });
+    expect(up.out).not.toContain('omlx endpoint down');
+    vi.restoreAllMocks();
+    const unknownFetch = vi.fn(async () => new Response('nope', { status: 503 }));
+    const unknown = await run([], { ...d, omlxEndpoint: { fetch: unknownFetch as unknown as typeof fetch } });
+    expect(unknown.out).not.toContain('omlx endpoint down');
   });
 
   it('annotates a drifted build on the row and carries phmVersion/drift into --json', async () => {

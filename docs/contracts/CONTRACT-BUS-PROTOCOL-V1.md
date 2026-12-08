@@ -215,6 +215,26 @@ must keep writing during a pause, and the read verbs (`read`, `watch`,
 never gated. A refused write reports the gate's fixed reason — never a
 path, file contents or secret.
 
+## Work-operation bodies
+
+`post --file` and `post-batch` append mail only. A body whose own `kind`
+field is a v2 work operation — `work.post`, `work.status`, `work.result`,
+`work.claim` or `work.release` — is not mail: each kind has a guarded verb
+that runs the feed and claim checks an appended operation body would
+bypass (`phm agents bus work post|status`, `phm agents bus claim`, the
+bounded peer dispatch for `work.result`), and one malformed retained
+receipt refuses the whole work-feed projection until its TTL ends.
+`post --file` answers `{status:'refused', kind, use}` and exits 1;
+`post-batch` fails the row `invalid` during whole-batch validation, so no
+prefix of the batch lands either. The discriminator is the body's own
+top-level `kind` field — exact and case-sensitive, the same read the feed
+projection applies — so `note`, `context`, `wake` and opaque bodies still
+append, as does a `work.*` spelling nested below the top level. The same
+rule holds on the bus HTTP post, where `work.claim`/`work.release` still
+route to the claim executor first, and on `phantom_agent_bus_post`.
+`appendBusInbox` itself stays unguarded: internal producers keep writing
+system bookkeeping through it.
+
 ## Exit codes
 
 `next` exits 0 for `acquired` or `empty`, 2 for `invalid`, and 1 for any other

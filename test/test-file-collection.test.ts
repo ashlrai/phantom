@@ -26,7 +26,7 @@ const SRC_ROOT = join(ROOT, 'src') + sep;
 const WALK_DIRS = ['test', 'src', 'benchmarks', 'scripts', 'tests'];
 const SKIP_DIRS = new Set(['node_modules', 'dist', '__snapshots__']);
 const TESTISH = /\.(test|spec)\./;
-const RUNNABLE = /\.(test|spec)\.[cm]?[jt]sx?$/;
+const RUNNABLE = /\.(test|spec)\.(?:[cm]?[jt]sx?|py)$/;
 const OPT_IN_PREFIXES = ['test/contracts/'];
 const WEB_TEST = /^src\/web-ui\/.*\.test\.[jt]sx?$/;
 const BENCH_TEST = 'benchmarks/resource-engineering-responsiveness.test.ts';
@@ -64,7 +64,7 @@ const vitestEntry = (c: Candidate): boolean =>
 // collected suite through a repo-relative '....test.[cm]?js' literal.
 // Only backend test files are scanned: wrappers and spawn sites live there.
 const IMPORT_RE = /import\s+(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]/g;
-const SPAWN_RE = /['"]((?:test|src|benchmarks|scripts|tests)\/[^'"]+\.test\.[cm]?js)['"]/g;
+const SPAWN_RE = /['"]((?:test|src|benchmarks|scripts|tests)\/[^'"]+\.test\.(?:[cm]?js|py))['"]/g;
 const wrapped = new Set<string>();
 const spawned = new Set<string>();
 for (const entry of candidates.filter((c) => c.rel.startsWith('test/') && c.base.endsWith('.test.ts'))) {

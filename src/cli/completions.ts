@@ -158,7 +158,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
   notify: ['test', 'session', 'route', 'rules'],
   telemetry: ['status', 'test', 'routing', 'merge-throughput'],
   node: ['bootstrap', 'join', 'beat', 'enqueue', 'plan', 'pull', 'renew', 'complete', 'release', 'withdraw', 'result', 'bridge', 'list', 'status', 'leave', 'pool', 'watch', 'worker', 'run-once', 'rpc', 'lanes', 'capacity', 'route', 'measure', 'task-digest', 'self-update', 'light', 'replica', '--leader', 'contributor'],
-  pool: ['runway', 'admission', 'why', 'help', '--json', '--help'],
+  pool: ['runway', 'admission', 'gate', 'why', 'help', '--json', '--runs-dir', '--help'],
   worktrees: ['report', 'prune', '--json', '--reap', '--dry-run', '--apply', '--plan', '--status', '--stale-hours', '--dir', '--help'],
   route: ['explain', 'seats', 'decide', 'failover', 'fit', 'shadow', '--json', '--input', '--root', '--failed-lane', '--failure', '--attempted', '--record', '--worktree', '--help'],
   sandbox: ['list', 'diff', 'cleanup', 'gc'],
@@ -183,7 +183,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
     // passes test/cli-help-no-side-effects; a registry verb whose --help still
     // misbehaves stays out until it is fixed.
     'activity', 'admission', 'api-pools', 'apps-follow', 'apps-recovery-state', 'apps-status', 'apps-watch', 'asks',
-    'bin-diff', 'board', 'brains', 'bridge-check', 'brief-send', 'bus-claim', 'bus-hops', 'caps-route', 'channel-health', 'ci-nightly', 'ci-plan',
+    'bin-diff', 'board', 'brains', 'bridge-check', 'brief-send', 'bus-claim', 'bus-hops', 'bus-reply', 'bus-reply-stdin', 'caps-route', 'channel-health', 'ci-nightly', 'ci-plan',
     'claim-bind', 'claim-drift', 'claim-notices', 'config', 'conflict-risk', 'context-drain', 'coordination',
     'cos', 'cos-decline', 'cos-loop', 'cos-reconcile', 'cos-work', 'dead-heads', 'dep-gate', 'dirty-landed', 'disk',
     'disk-forecast', 'disk-sweep', 'done-evaluate', 'done-plan', 'dot-handoff', 'drift', 'edges',
