@@ -314,7 +314,13 @@ the new node — the same read `pull` makes, so the number is what successive
 pulls hand out — and text mode prints the count with the `phm node pull`
 command that takes the next one. Jobs in an owner the node did not join, or
 whose required caps it does not advertise, never count; an empty scope
-leaves the field absent. Run the whole loop here — enqueue, plan, pull:
+leaves the field absent. The complement rides the same reply as `fenced` —
+the scoped jobs this advertisement cannot take, in the `{ jobs, caps, auth,
+declined, capsNeeded }` shape an empty `pull` reports — so a join into a
+scope already holding work the caps do not cover names the fence kinds and
+the caps a `--caps` re-join could advertise, with the leave-then-rejoin
+command that adds them, instead of reading like an empty queue. Run the
+whole loop here — enqueue, plan, pull:
 
 ```sh
 phm node enqueue --job hello-1 --owner acme --json

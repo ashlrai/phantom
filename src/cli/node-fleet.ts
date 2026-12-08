@@ -595,6 +595,42 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       lines.push(`${routedJobs} ${routedJobs === 1 ? 'job routes' : 'jobs route'} to this node — pull the next one:`);
       lines.push(`  phm node pull --node ${String(out['nodeId'])} --session ${String(out['session'])}`);
     }
+    // routedJobs counts only what routes here, so a join into a scope already
+    // holding routable work the new caps cannot take reads exactly like an
+    // empty queue. `fenced` is the complement an empty pull, a beat and
+    // status already report — the scoped jobs this advertisement cannot take,
+    // broken down by fence kind — so the first command a node runs says work
+    // is waiting on a lane it lacks, not that the queue is empty. The caps a
+    // --caps re-join could advertise get the same leave-then-rejoin command
+    // capSpellSuggestions prints: caps are join-time state, so adding them
+    // takes leave + join with the unioned set. Absent while zero, matching
+    // pull/beat; --json carries the same object.
+    const fenced = out['fenced'] as { jobs?: unknown; caps?: unknown; auth?: unknown; declined?: unknown; capsNeeded?: unknown } | undefined;
+    const fJobs = typeof fenced?.jobs === 'number' ? fenced.jobs : 0;
+    if (fJobs > 0) {
+      const fCaps = typeof fenced?.caps === 'number' ? fenced.caps : 0;
+      const fAuth = typeof fenced?.auth === 'number' ? fenced.auth : 0;
+      const fDeclined = typeof fenced?.declined === 'number' ? fenced.declined : 0;
+      const fNeeded = Array.isArray(fenced?.capsNeeded) ? fenced.capsNeeded.filter((c): c is string => typeof c === 'string') : [];
+      const kinds = [
+        fCaps > 0 ? `${fCaps} need${fCaps === 1 ? 's' : ''} caps this node does not advertise${fNeeded.length ? ` (${fNeeded.join(', ')})` : ''}` : null,
+        fAuth > 0 ? `${fAuth} need${fAuth === 1 ? 's' : ''} gh auth this node has not proven ok` : null,
+        fDeclined > 0 ? `${fDeclined} ${fDeclined === 1 ? 'was' : 'were'} declined by this session` : null,
+      ].filter((c): c is string => c !== null);
+      lines.push(`${fJobs} scoped job${fJobs === 1 ? '' : 's'} cannot run here${kinds.length ? ` — ${kinds.join('; ')}` : ''}.`);
+      if (fNeeded.length > 0) {
+        const all = [...new Set([...caps, ...fNeeded])].sort();
+        // The re-join keeps this join's whole profile — owners, the unioned
+        // caps and the --slots bound — the same merge dropped.restore and the
+        // capsHint re-join apply, so it can never silently drop a bound the
+        // node already served.
+        const joinSlots = out['slots'] as number | undefined;
+        lines.push('To advertise them too, leave and re-join:',
+          `  phm node leave --node ${String(out['nodeId'])} --session ${String(out['session'])}`,
+          `  ${joinHintCommand(String(out['nodeId']), { owners, caps: all,
+            ...(joinSlots === undefined ? {} : { slots: joinSlots }) }, { watch: true })}`);
+      }
+    }
     // The local-lanes.json diagnostic has three shapes: 'invalid' (the node
     // joined without its lane caps — name the broken file), 'advertised' (the
     // plan merged omlx caps — name the model and slots behind them, then what
