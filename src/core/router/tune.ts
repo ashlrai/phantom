@@ -47,7 +47,12 @@ import {
 // router.weight-proposals, weight-replay and eval-dataset reports surface —
 // so a cohort tally that reads empty can be told apart from a ledger that
 // was missing, unreadable or cut: unknown coverage stays visible, never
-// implied by a zero count.
+// implied by a zero count. Each cohort also tallies the recorded
+// launch_failed receipts the outcome fold joined — the classified
+// launch-death reason/class/action labels plus the recorded cumulative
+// attempt depth — the same launch-churn tallies router.weight-proposals
+// carries, so a cohort whose held merges each burned recorded launch
+// failures reads the churn beside its merge rate.
 
 export const ROUTER_TUNE_REPORT_SCHEMA = 'router.tune.report.v1';
 export const ROUTER_WEIGHTS_SCHEMA = 'router.weights.v1';
@@ -235,6 +240,40 @@ export interface RouterTuneCohort {
     /** Mean recorded detection→fix minutes over resolved incidents; null when none resolved. */
     minutes_to_fix_mean: number | null;
   } | null;
+  /**
+   * Member outcomes carrying the fleet's recorded classified launch-death
+   * receipt — dispatchd's `launch_failed` rows the outcome fold joined as
+   * `launch_fail_reason`/`launch_fail_class`/`launch_fail_action`/
+   * `launch_fail_attempt`. The fold keeps the newest recognized row and a
+   * later successful launch does not supersede it, so a resolved member
+   * still carries the recorded death of an earlier attempt — launch churn
+   * the cohort's held-merge tally otherwise hides: a cohort whose merges
+   * each burned recorded launch failures reads differently than one built
+   * on first-try launches. The block is the same advisory context
+   * router.weight-proposals carries: `reasons`/`classes`/`actions` tally
+   * the recorded reason, retryability class and retry/give_up action over
+   * the same members, largest first — class and action join only inside
+   * their closed vocabularies, so a receipt missing either contributes
+   * its reason alone — and `attempt_known`/`attempt_mean` keep the
+   * receipt's recorded cumulative failure count under the job+prompt key
+   * as coverage and mean, the retry-depth figure (null when no receipt
+   * recorded one, never a zeroed depth). Advisory only — none of it
+   * feeds the weight. The block is null when no member recorded
+   * launch-failure evidence, never zero-filled.
+   */
+  launch_failures_known: number;
+  launch_failures: {
+    /** Distinct recorded launch_failed reason tallies; null when none recorded. */
+    reasons: { reason: string; jobs: number }[] | null;
+    /** Distinct recorded launch_failed class tallies; null when none recorded. */
+    classes: { class: string; jobs: number }[] | null;
+    /** Distinct recorded launch_failed action tallies; null when none recorded. */
+    actions: { action: string; jobs: number }[] | null;
+    /** Member outcomes whose receipt recorded a cumulative attempt count. */
+    attempt_known: number;
+    /** Mean recorded cumulative attempt count; null when none recorded. */
+    attempt_mean: number | null;
+  } | null;
   weight: number | null;
   status: RouterTuneStatus;
 }
@@ -420,6 +459,12 @@ interface CohortAcc {
   redMasterUnresolved: number;
   redMasterFixKnown: number;
   redMasterFixSum: number;
+  launchFailuresKnown: number;
+  launchFailReasons: Map<string, number>;
+  launchFailClasses: Map<string, number>;
+  launchFailActions: Map<string, number>;
+  launchFailAttemptKnown: number;
+  launchFailAttemptSum: number;
 }
 
 const cohortKey = (workClass: string | null, lane: string): string =>
@@ -448,6 +493,8 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     mergeQueueChecksPassed: 0, mergeQueueConflicts: 0, mergeQueueRetries: 0,
     mergeQueueRecuts: 0,
     redMasterKnown: 0, redMasterUnresolved: 0, redMasterFixKnown: 0, redMasterFixSum: 0,
+    launchFailuresKnown: 0, launchFailReasons: new Map(), launchFailClasses: new Map(),
+    launchFailActions: new Map(), launchFailAttemptKnown: 0, launchFailAttemptSum: 0,
   };
   c.attempts++;
   // Decision-fidelity coverage counts ride the same member set: the
@@ -566,6 +613,23 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     c.redMasterKnown++;
     if (o.red_master.minutes_to_fix === null) c.redMasterUnresolved++;
     else { c.redMasterFixKnown++; c.redMasterFixSum += o.red_master.minutes_to_fix; }
+  }
+  // Launch-failure evidence: the fleet's recorded classified launch-death
+  // receipt — dispatchd's launch_failed rows joined by the outcome fold.
+  // The newest recognized row stands and a later successful launch does
+  // not supersede it, so a resolved member still carries the recorded
+  // death of an earlier attempt — launch churn the cohort's held-merge
+  // tally otherwise hides. Each member contributes once per recorded
+  // word; class, action and attempt join only inside their closed
+  // vocabularies, matching the sibling tallies
+  // router.weight-proposals applies. Advisory only — none of it feeds
+  // the weight.
+  if (o.launch_fail_reason !== null) {
+    c.launchFailuresKnown++;
+    incrementTally(c.launchFailReasons, o.launch_fail_reason);
+    if (o.launch_fail_class !== null) incrementTally(c.launchFailClasses, o.launch_fail_class);
+    if (o.launch_fail_action !== null) incrementTally(c.launchFailActions, o.launch_fail_action);
+    if (o.launch_fail_attempt !== null) { c.launchFailAttemptKnown++; c.launchFailAttemptSum += o.launch_fail_attempt; }
   }
   acc.set(key, c);
 }
@@ -717,6 +781,14 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
       red_master: c.redMasterKnown === 0 ? null : {
         unresolved: c.redMasterUnresolved,
         minutes_to_fix_mean: c.redMasterFixKnown === 0 ? null : r6(c.redMasterFixSum / c.redMasterFixKnown),
+      },
+      launch_failures_known: c.launchFailuresKnown,
+      launch_failures: c.launchFailuresKnown === 0 ? null : {
+        reasons: topJobs(c.launchFailReasons, 'reason'),
+        classes: topJobs(c.launchFailClasses, 'class'),
+        actions: topJobs(c.launchFailActions, 'action'),
+        attempt_known: c.launchFailAttemptKnown,
+        attempt_mean: c.launchFailAttemptKnown === 0 ? null : r6(c.launchFailAttemptSum / c.launchFailAttemptKnown),
       },
       weight,
       status,

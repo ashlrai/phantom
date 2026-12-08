@@ -2443,7 +2443,16 @@ and `minutes_to_fix_mean` the mean recorded detection→fix span over the
 resolved incidents, null when none resolved — the same post-merge
 breakage tallies `router.weight-proposals` carries, advisory context
 never folded into the weight, with the block null when no member
-recorded red-master evidence. Proposed
+recorded red-master evidence. Each cohort also reports
+`launch_failures_known`/`launch_failures` — the classified
+launch_failed receipt the outcome fold joined for each member's newest
+recognized attempt: `reasons`, `classes` and `actions` top-eight label
+tallies over the recorded launch-death reason, retryable/permanent
+class and retry/give-up action, plus `attempt_known` and
+`attempt_mean` over the recorded cumulative attempt depths — the same
+launch-churn tallies `router.weight-proposals` carries, advisory
+context never folded into the weight, with the block null when no
+member recorded launch-failure evidence. Proposed
 weights are the cohort
 merge rate over the work-class pool merge rate clamped
 to `1 ± maxShift` (defaults 5 and 0.1). `apply` appends deduplicated

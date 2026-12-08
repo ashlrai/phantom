@@ -586,6 +586,85 @@ describe('tuneRouterWeights', () => {
     expect(report.cohorts.every((c) => c.weight === 1 && c.status === 'proposed')).toBe(true);
   });
 
+  it('tallies joined launch-failure receipts per cohort without feeding the weight', async () => {
+    // The outcome fold joins launch_fail_* from each job's newest recognized
+    // launch_failed receipt — dispatchd's classified launch-death rows. A
+    // later successful launch does not supersede the receipt, so resolved
+    // members still carry the recorded churn of an earlier attempt.
+    // lane-a's five members all recorded receipts except j4; lane-b's j6
+    // merged after a give_up and j7 gave up with no later verdict; lane-c's
+    // jobs never recorded one.
+    const jobs = [
+      // j1: retryable timeout, retried under backoff, then merged.
+      '{"job":"j1","event":"launch_failed","lane":"lane-a","reason":"launch_timeout","class":"retryable","action":"retry","attempt":1,"ts":"2026-11-01T00:00:00Z"}',
+      '{"job":"j1","lane":"lane-a","phase":"MERGED","ts":"2026-11-01T02:00:00Z","mergedAt":"2026-11-01T03:00:00Z"}',
+      // j2: permanent provider death, give_up, yet a merge verdict still landed.
+      '{"job":"j2","event":"launch_failed","lane":"lane-a","reason":"provider_unavailable","class":"permanent","action":"give_up","attempt":3,"ts":"2026-11-01T00:10:00Z"}',
+      '{"job":"j2","lane":"lane-a","phase":"MERGED","ts":"2026-11-01T02:10:00Z","mergedAt":"2026-11-01T03:10:00Z"}',
+      // j3: retryable resource exhaustion, retried, closed unmerged.
+      '{"job":"j3","event":"launch_failed","lane":"lane-a","reason":"resource_exhausted","class":"retryable","action":"retry","attempt":2,"ts":"2026-11-01T00:20:00Z"}',
+      '{"job":"j3","lane":"lane-a","phase":"CLOSED","ts":"2026-11-01T04:00:00Z"}',
+      // j4: merged clean — no launch_failed receipt.
+      '{"job":"j4","lane":"lane-a","phase":"MERGED","ts":"2026-11-01T02:30:00Z","mergedAt":"2026-11-01T03:30:00Z"}',
+      // j5: a receipt missing class/action/attempt — the reason alone tallies.
+      '{"job":"j5","event":"launch_failed","lane":"lane-a","reason":"authentication","ts":"2026-11-01T00:40:00Z"}',
+      '{"job":"j5","lane":"lane-a","phase":"MERGED","ts":"2026-11-01T02:40:00Z","mergedAt":"2026-11-01T03:40:00Z"}',
+      // lane-b: j6 gave up then merged anyway; j7 gave up with no later verdict — pending.
+      '{"job":"j6","event":"launch_failed","lane":"lane-b","reason":"local_backend_unavailable","class":"permanent","action":"give_up","attempt":2,"ts":"2026-11-01T00:50:00Z"}',
+      '{"job":"j6","lane":"lane-b","phase":"MERGED","ts":"2026-11-01T02:50:00Z","mergedAt":"2026-11-01T03:50:00Z"}',
+      '{"job":"j7","event":"launch_failed","lane":"lane-b","reason":"launch_script_error","class":"permanent","action":"give_up","attempt":4,"ts":"2026-11-01T01:00:00Z"}',
+      // lane-c: clean merges, no launch evidence at all.
+      job('c1', 'lane-c', true), job('c2', 'lane-c', true),
+    ].join('\n');
+    const root = runsDir(jobs);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 5, resolved: 5, merged: 4,
+      launch_failures_known: 4,
+      launch_failures: {
+        // Count ties order on the label.
+        reasons: [
+          { reason: 'authentication', jobs: 1 },
+          { reason: 'launch_timeout', jobs: 1 },
+          { reason: 'provider_unavailable', jobs: 1 },
+          { reason: 'resource_exhausted', jobs: 1 },
+        ],
+        classes: [
+          { class: 'retryable', jobs: 2 },
+          { class: 'permanent', jobs: 1 },
+        ],
+        actions: [
+          { action: 'retry', jobs: 2 },
+          { action: 'give_up', jobs: 1 },
+        ],
+        // j5's receipt recorded no attempt: coverage 3, mean (1+3+2)/3.
+        attempt_known: 3,
+        attempt_mean: 2,
+      },
+    });
+    expect(byLane['lane-b']).toMatchObject({
+      attempts: 2, resolved: 1, merged: 1, pending: 1,
+      launch_failures_known: 2,
+      launch_failures: {
+        reasons: [
+          { reason: 'launch_script_error', jobs: 1 },
+          { reason: 'local_backend_unavailable', jobs: 1 },
+        ],
+        classes: [{ class: 'permanent', jobs: 2 }],
+        actions: [{ action: 'give_up', jobs: 2 }],
+        attempt_known: 2,
+        attempt_mean: 3,
+      },
+    });
+    // No launch_failed receipt: honest zero-known, null block.
+    expect(byLane['lane-c']).toMatchObject({ launch_failures_known: 0, launch_failures: null });
+    // Advisory only: lane-a's weight still rests on held-merge rate alone —
+    // 4/5 held vs pool 7/8 -> (4/5)/(7/8) = 32/35.
+    expect(byLane['lane-a']!.weight).toBeCloseTo(32 / 35, 5);
+    expect(byLane['lane-a']!.status).toBe('proposed');
+  });
+
   it('reports an all-zero non_held block with null tallies when every outcome held', async () => {
     const root = runsDir(cohortJobs('a', 'lane-a', 6, 6).join('\n'));
     const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW });
