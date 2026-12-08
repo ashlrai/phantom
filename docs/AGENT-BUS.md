@@ -2767,7 +2767,35 @@ fleet server — so a native-MCP agent reads the same pending board, applies
 the same filters and sees the same honest `source`/`peers`/`claims`/
 `matched`/`truncated` counts without reaching for the isolated fleet server
 or shelling out to `phm`; it likewise accepts no caller root or path and
-never acknowledges a delivery or claims a task.
+never acknowledges a delivery or claims a task. The board's scoped reads
+have their own pair — `fleet_bus_board_read` on the isolated fleet server
+and `ashlr_agent_bus_board_read` on the native gateway — running the one
+shared adapter in `src/core/agents/bus-board-read-mcp.ts` (the
+`src/mcp/fleet-bus-board-read.ts` shim re-exports it for the fleet
+surface), which dispatches the same `BusBoard` methods the `phm bus`
+verbs call: `op` is required and selects `pending` (the single-peer
+`board pending` digest), `threads` (`thread list`), `thread`,
+`thread-pending`, `thread-hops` and `thread-receipts` (the four thread
+reads, `thread` naming the thread id) or `tasks` (`task list`), with
+`peer` the board label every op runs as — default the configured
+`fleet.sharedQueue.machineId` or hostname, the same default `phm bus`
+applies. Every filter validates before any store read under the same
+per-command sets the CLI enforces — a flag valid nowhere on the op is
+refused, never dropped — and maps onto the same fields: `since`/`before`
+the `[since, before)` window only where a recorded timestamp exists,
+`contains` the normalized needle on every op but receipts,
+`from`/`excludeFrom` exact stored peer labels on the thread delivery
+reads and registry-resolved agent refs on `pending`, `id` the exact
+retained-envelope match (`deliveryId` on receipts), `job` the
+fleet-item citation on `pending`/`threads`/`tasks` and `limit` (1–1000)
+the honest `matched`/`omitted` page pair on the six row-list ops. The
+result reports `status` ok with the op's rows verbatim under `result`
+plus the resolved `peer`, missing verified-empty, unavailable — an
+unreadable board, malformed config, relative path override or disabled
+event bus, never an invented empty list — or refused with one of the
+board's fixed safe denial messages; like the digest it only reads —
+never posts, acknowledges, claims or releases — accepts no caller root,
+path or cwd, and grants no authority.
 `addressed` marks jobs that are pending work for the agent under the same
 rule the feed `--to` filter applies — any label of its identity or a
 `group:<channel>:<topic>` address of a registry channel it belongs to, minus
