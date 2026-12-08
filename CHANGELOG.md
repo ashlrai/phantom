@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 3.30.118 |
-| Latest dated changelog release (2026-12-08) | 3.30.118 |
+| Source package | 3.30.119 |
+| Latest dated changelog release (2026-12-08) | 3.30.119 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -15,14 +15,6 @@ Versions map to milestone series: **2.1.0** = v2.1 "Harden & Prove" (H1–H8),
 hub (M1–M20). Entries below detail each milestone; dates are merge dates into `master`.
 
 ---
-
-## [3.30.119](https://github.com/ashlrai/phantom/compare/v3.30.118...v3.30.119) (2026-12-08)
-
-
-### Changes
-
-* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796692150-N17:** ([#12675](https://github.com/ashlrai/phantom/issues/12675)) ([88d82f9](https://github.com/ashlrai/phantom/commit/88d82f943b0c38b9c65b5e61e5a4a935dea1faef))
-* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796692446-N17:** ([#12676](https://github.com/ashlrai/phantom/issues/12676)) ([fabbe96](https://github.com/ashlrai/phantom/commit/fabbe960fd7aad11b4f8ed0e7e60aac68f4e60eb))
 
 ## [Unreleased]
 
@@ -176,6 +168,14 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [3.30.119] - 2026-12-08
+
+
+### Changes
+
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796692150-N17:** ([#12675](https://github.com/ashlrai/phantom/issues/12675)) ([88d82f9](https://github.com/ashlrai/phantom/commit/88d82f943b0c38b9c65b5e61e5a4a935dea1faef))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796692446-N17:** ([#12676](https://github.com/ashlrai/phantom/issues/12676)) ([fabbe96](https://github.com/ashlrai/phantom/commit/fabbe960fd7aad11b4f8ed0e7e60aac68f4e60eb))
 
 ## [3.30.118] - 2026-12-08
 
