@@ -58,7 +58,7 @@ const PY_STRIP = new RegExp(`^${PY_WS}+|${PY_WS}+$`, 'g');
  * Returns dispatchd's first two match groups ([kind, pr]) — the sha7 leg is
  * part of the match but never enters the request identity.
  */
-function repairTargetIdent(job: string, repo: string): [string, string] | null {
+export function repairTargetIdent(job: string, repo: string): [string, string] | null {
   if (!/^[a-z0-9][a-z0-9-]*$/.test(repo)) return null;
   const base = job.endsWith('-CR1') ? job.slice(0, -'-CR1'.length) : job;
   const match = new RegExp(

@@ -133,7 +133,7 @@ market's hint resolves to — requirements `preferred_lane`, else the lane
 column — while an explicit `null` or empty lane cell is lane-open shared
 supply reported once as `openRows`, and a row the market would reject is
 dead work, never counted; rows in other ready.tsv dialects keep the
-tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?, admission?, retryBlocks?, emptySkips?, deadJobs?, worktrees?, activeAttempts?, duplicateRequests?, repoPauses?, recoveryWaits?)`
+tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?, admission?, retryBlocks?, emptySkips?, deadJobs?, worktrees?, activeAttempts?, duplicateRequests?, repoPauses?, recoveryWaits?, terminalNoops?)`
 (`src/core/fleet/unfed-market.ts`) is the shared per-line verdict behind
 `parseReadyMarketRows`: `null` when the line is not a dispatcher market row,
 `'invalid'` when the market would reject it, else the resolved row whose
@@ -228,6 +228,20 @@ view instead of `deferred_after_selection`, after the
 before it and before the `active_attempt` verdict it precedes, beside
 any genuine market rejections, so a waiting recovery child never counts
 as feedable or launchable; absent keeps the gate unmodelled.
+`terminalNoops` optionally carries dispatchd's DONE-NOOP candidate
+verdicts (`readReadyTerminalNoops`, a job id -> reason code map) onto
+each row's `terminalCode` field — `already_merged` for a ready row whose
+job already has a merged_jobs receipt, or `target_pr_merged` /
+`target_pr_closed` / `source_prs_terminal` when `terminal_target` proves
+every explicit target or LAND source PR reached a terminal state in the
+fresh `admission_history` pr_states fold — null both when the caller
+supplied no evidence and when the job is not terminal; a live verdict
+makes `derivedRowCodes` emit the recorded reason on every lane view
+instead of `deferred_after_selection`, before even the `repo_paused`
+verdict since dispatchd removes DONE-NOOP rows from the candidate set
+before the market ranks them, ahead of the repo-priority pause in its
+claim loop, so already-landed work never counts as feedable or
+launchable; absent keeps the gate unmodelled.
 `readReadyAdmission(root, ready, routerQueue?, options?)`
 (`src/core/fleet/ready-admission.ts`) computes those verdicts from the live
 filesystem and returns `undefined` off the dispatchd host (no
@@ -319,6 +333,27 @@ undone children exist but none of the three legs is observable on the
 host; an absent or malformed recoveries file yields no children and an
 empty set, matching dispatchd's `{}` read. Its `io.isDirectory` /
 `io.readText` seams and `home` option keep the read hermetic.
+`readReadyTerminalNoops(ready, routerQueue, jobsText, nowMs, options?)`
+(`src/core/fleet/ready-terminal.ts`) computes those DONE-NOOP verdicts
+the way dispatchd's candidate pass does — `merged_jobs` over the same
+jobs-ledger tail folds each `outcome`/`MERGED` receipt into repo-scoped
+(`repo.removeprefix("ashlrai/")`) and fleet-wide (repo-less) job sets,
+while `admission_history`'s pr_states fold keeps each outcome row's PR
+URL -> MERGED/CLOSED/OPEN state under a timezone-aware, non-future
+timestamp with MERGED sticky and CLOSED/OPEN decaying to `unknown` after
+300 s — then `terminal_target` (a byte-exact port of
+`launch_precheck.terminal_target`, `is_land_job`, `land_sources` and
+`repair_target`) reads each surviving row's own prompt cell for the
+explicit `pr=` envelope targets, the `RQ-DRAIN-<repo>-<pr>-<sha7>` id leg
+and LAND source sets. Every valid market row is evaluated in ready
+order — dispatchd's `for f in cand` has no `seen` dedup, so a job id
+retires when ANY of its rows is terminal and the last terminal row's
+reason wins — and only rows that survive the already-merged leg pay a
+prompt read, matching `rd()`'s fail-open `''` on an unreadable cell; a
+prompt-derived verdict simply stays unmodelled for that row. It returns
+`undefined` without ready text or a jobs ledger to fold and an empty map
+when nothing is terminal; its `io.readPrompt` seam keeps the read
+hermetic.
 `findStarvedLanes` returns
 `{ lanes, openRows, openFiller, openReal }`, and its lanes plus the
 `fleet.lane-starve.v1` CLI report expose `ready`, `filler`, and `real` as
@@ -330,7 +365,7 @@ The optional `market` argument carries the dispatcher's market inputs
 (`slots`, `models`, `budget`, `adaptive`, `hold`, `routerQueue`,
 `batchSessions`, `claudeRecoveries`, `resourceLive`, `promptTexts`,
 `admission`, `retryBlocks`, `emptySkips`, `deadJobs`, `worktrees`,
-`activeAttempts`, `duplicateRequests`, `repoPauses`, `recoveryWaits`, `nowMs`, `localMid`, `localMidCap`, `codexLocalHealthy` —
+`activeAttempts`, `duplicateRequests`, `repoPauses`, `recoveryWaits`, `terminalNoops`, `nowMs`, `localMid`, `localMidCap`, `codexLocalHealthy` —
 the same `UnfedMarketInputs` shape `phm fleet unfed` reads); `nowMs` defaults
 to `now` so adaptive.json freshness is judged against the same instant. The
 three gate inputs replay dispatchd's post-`lane_view` per-destination

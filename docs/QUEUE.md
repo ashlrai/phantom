@@ -936,6 +936,35 @@ over-bound or shapeless snapshot stays unmodelled rather than
 guessed. `phm fleet lane-starve`, `phm fleet launchable`, `phm fleet
 autopilot` and `phm fleet unfed` feed the same evidence into their
 market replays.
+The derived view also replays dispatchd's DONE-NOOP candidate gate —
+the check the launch fill applies to every surviving candidate before
+the market ranks them, ahead of the repo-priority pause and every later
+per-row gate. A ready row is retired when its work already landed: the
+jobs-ledger `merged_jobs` fold keeps each `outcome`/`MERGED` receipt as
+a `(repo.removeprefix("ashlrai/"), job)` pair plus a fleet-wide set for
+repo-less receipts, and the row's raw repo cell plus job id matching
+either leg records `already_merged`; otherwise `terminal_target` reads
+the row's own prompt cell for the explicit `pr=` envelope targets, the
+`RQ-DRAIN-<repo>-<pr>-<sha7>` id leg and the refix `repair_target` id,
+and retires the row as `target_pr_merged` or `target_pr_closed` when
+their fresh `admission_history` pr_states fold proves the single named
+target PR terminal — or as `source_prs_terminal` for a LAND job whose
+every `land_sources` PR is MERGED or CLOSED. The pr_states fold keeps
+only timezone-aware, non-future outcome rows, lets MERGED stay sticky
+while CLOSED/OPEN decay to `unknown` after 300 seconds, and the
+already-merged leg needs no prompt read at all — only surviving rows
+pay one `rd()`-semantics cell read, so an unreadable prompt simply
+leaves that row's prompt-derived verdict unmodelled. dispatchd's
+`for f in cand` evaluates every valid row with no `seen` dedup, so a
+job id retires when ANY of its rows is terminal and the last terminal
+row's reason wins; the replay evaluates in the same ready order and
+records the reason instead of `deferred_after_selection` on every lane
+view, beside any genuine market rejections, so already-landed work
+never counts as feedable or launchable. The fold reads the same
+bounded jobs-ledger tail the sibling gates consume, so it stays
+unmodelled without ready text or a readable ledger.
+`phm fleet lane-starve`, `phm fleet launchable`, `phm fleet autopilot`
+and `phm fleet unfed` feed the same evidence into their market replays.
 Ready rows are validated exactly like the dispatcher's
 `work_market.requirements`: a malformed job id, tier or requirements spec —
 including a spec-less row whose `queue/router-queue.md` `(attrs)` envelope
