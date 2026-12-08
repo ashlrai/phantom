@@ -1,6 +1,7 @@
 import { appendFile, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import { MEMORY_GUARD } from '../resources/lane-autopilot.js';
 import {
   incrementTally,
   rankTallyEntries,
@@ -52,7 +53,19 @@ import {
 // launch-death reason/class/action labels plus the recorded cumulative
 // attempt depth — the same launch-churn tallies router.weight-proposals
 // carries, so a cohort whose held merges each burned recorded launch
-// failures reads the churn beside its merge rate.
+// failures reads the churn beside its merge rate. Three further advisory
+// blocks carry the recorded host environment the outcome fold already
+// joined — the same per-group figures router.weight-proposals reports:
+// `launch_probe` tallies the launch-cost.jsonl fleet.launch-cost.v1
+// first-minute process/CPU probe (the `measured` full-window subset plus
+// per-figure coverage and means), `launch_vitals` the dispatchd launch
+// receipts' host mem_free_pct/swap_gb readings at dispatch time and
+// `pool_vitals` the slot-throttle detector's host readings at detection
+// time — each vitals block keeping per-signal coverage, means and a
+// `pressured` count under the fleet's own MEMORY_GUARD severe legs, so a
+// cohort whose merge evidence was produced under recorded host pressure
+// reads differently than one built on headroom. All advisory — none of it
+// feeds the weight.
 
 export const ROUTER_TUNE_REPORT_SCHEMA = 'router.tune.report.v1';
 export const ROUTER_WEIGHTS_SCHEMA = 'router.weights.v1';
@@ -76,6 +89,33 @@ export type RouterTuneStatus =
   | 'proposed'
   | 'insufficient-evidence'
   | 'zero-pool-merge-rate';
+
+/**
+ * The recorded host resource readings one evidence family contributes —
+ * dispatchd's launch receipts (`launch_vitals`, jobs.jsonl `launch`
+ * rows' mem_free_pct/swap_gb) or the slot-throttle detector's pool
+ * receipts (`pool_vitals`, jobs.jsonl `pool` rows' mem_free_pct/swap_gb).
+ * Coverage and means stay per-signal: a receipt that recorded only one
+ * reading, or a null/malformed value, drops that signal without
+ * touching the other. `pressured` counts member outcomes whose recorded
+ * vitals crossed a MEMORY_GUARD severe leg — free percentage under
+ * `lowFreePct` or swap over `swapBackstopGb`, the same lines the
+ * launch-pressure backlog's pressured cohort and router.weight-proposals
+ * apply — once per member however many legs breach. Advisory context
+ * like every sibling block, never the weight.
+ */
+export interface RouterTuneHostVitals {
+  /** Member outcomes whose standing receipt recorded a usable mem_free_pct. */
+  mem_free_known: number;
+  /** Mean recorded mem_free_pct over mem_free_known; null when mem_free_known is 0. */
+  mem_free_pct_mean: number | null;
+  /** Member outcomes whose standing receipt recorded a swap_gb figure. */
+  swap_known: number;
+  /** Mean recorded swap_gb over swap_known; null when swap_known is 0. */
+  swap_gb_mean: number | null;
+  /** Member outcomes whose recorded vitals crossed a MEMORY_GUARD severe leg. */
+  pressured: number;
+}
 
 export interface RouterTuneCohort {
   work_class: string | null;
@@ -274,6 +314,62 @@ export interface RouterTuneCohort {
     /** Mean recorded cumulative attempt count; null when none recorded. */
     attempt_mean: number | null;
   } | null;
+  /**
+   * Member outcomes carrying the fleet's recorded first-minute launch
+   * probe — launch-cost.jsonl's fleet.launch-cost.v1 rows the outcome
+   * fold joined as `launch_cost_status`/`launch_peak_processes`/
+   * `launch_mean_cpu_pct`/`launch_peak_cpu_pct`: the per-attempt
+   * process/CPU measurement the contrib/mac/launch_cost.py producer
+   * appends, the only per-attempt resource-cost evidence subscription
+   * lanes record. `launch_probe` is null when no member recorded a
+   * probe verdict. Advisory only — none of it feeds the weight.
+   */
+  launch_probe_known: number;
+  launch_probe: {
+    /** Member outcomes whose joined probe row recorded a 'measured' full-window status. */
+    measured: number;
+    /** Member outcomes whose probe recorded a peak process count. */
+    peak_processes_known: number;
+    /** Mean recorded peak process count; null when none recorded. */
+    peak_processes_mean: number | null;
+    /** Member outcomes whose probe recorded a mean CPU figure. */
+    mean_cpu_pct_known: number;
+    /** Mean recorded mean-CPU percent of one core; null when none recorded. */
+    mean_cpu_pct_mean: number | null;
+    /** Member outcomes whose probe recorded a peak CPU figure. */
+    peak_cpu_pct_known: number;
+    /** Mean recorded peak CPU percent of one core; null when none recorded. */
+    peak_cpu_pct_mean: number | null;
+  } | null;
+  /**
+   * Member outcomes whose standing dispatch claim recorded host resource
+   * readings — dispatchd's `launch` receipts joined as
+   * `launch_mem_free_pct`/`launch_swap_gb`: the fleet's own memory_pressure
+   * free percentage and vm.swapusage figure stamped on the tick that
+   * dispatched the job, the dispatch-time environment behind the cohort's
+   * merge evidence. The newest launch row stands and a later unmeasured
+   * launch clears an earlier posture, so the block describes the last
+   * recorded dispatch, never an average over attempts. Lanes whose work
+   * runs off this machine and batch members (whose wrapper owns the
+   * launch row) keep both null — coverage, never a guessed posture. The
+   * block is null when no member recorded launch vitals, never
+   * zero-filled. Advisory only — never the weight.
+   */
+  launch_vitals_known: number;
+  launch_vitals: RouterTuneHostVitals | null;
+  /**
+   * Member outcomes whose standing slot-throttle receipt recorded host
+   * resource readings — dispatchd's `pool` rows joined as
+   * `pool_mem_free_pct`/`pool_swap_gb`: the scanning tick's host reading
+   * at provider-limit detection time, detection-time environment beside
+   * the pool kind. Like the launch vitals the readings join only inside
+   * the producer's bounded shapes and a receipt that recorded no vitals
+   * contributes kind evidence but no coverage here. The block is null
+   * when no member recorded pool vitals, never zero-filled. Advisory
+   * only — never the weight.
+   */
+  pool_vitals_known: number;
+  pool_vitals: RouterTuneHostVitals | null;
   weight: number | null;
   status: RouterTuneStatus;
 }
@@ -465,6 +561,26 @@ interface CohortAcc {
   launchFailActions: Map<string, number>;
   launchFailAttemptKnown: number;
   launchFailAttemptSum: number;
+  launchProbeKnown: number;
+  launchProbeMeasured: number;
+  launchPeakProcKnown: number;
+  launchPeakProcSum: number;
+  launchMeanCpuKnown: number;
+  launchMeanCpuSum: number;
+  launchPeakCpuKnown: number;
+  launchPeakCpuSum: number;
+  launchVitalsKnown: number;
+  launchMemFreeKnown: number;
+  launchMemFreeSum: number;
+  launchSwapKnown: number;
+  launchSwapSum: number;
+  launchPressured: number;
+  poolVitalsKnown: number;
+  poolMemFreeKnown: number;
+  poolMemFreeSum: number;
+  poolSwapKnown: number;
+  poolSwapSum: number;
+  poolPressured: number;
 }
 
 const cohortKey = (workClass: string | null, lane: string): string =>
@@ -495,6 +611,14 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     redMasterKnown: 0, redMasterUnresolved: 0, redMasterFixKnown: 0, redMasterFixSum: 0,
     launchFailuresKnown: 0, launchFailReasons: new Map(), launchFailClasses: new Map(),
     launchFailActions: new Map(), launchFailAttemptKnown: 0, launchFailAttemptSum: 0,
+    launchProbeKnown: 0, launchProbeMeasured: 0,
+    launchPeakProcKnown: 0, launchPeakProcSum: 0,
+    launchMeanCpuKnown: 0, launchMeanCpuSum: 0,
+    launchPeakCpuKnown: 0, launchPeakCpuSum: 0,
+    launchVitalsKnown: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0,
+    launchSwapKnown: 0, launchSwapSum: 0, launchPressured: 0,
+    poolVitalsKnown: 0, poolMemFreeKnown: 0, poolMemFreeSum: 0,
+    poolSwapKnown: 0, poolSwapSum: 0, poolPressured: 0,
   };
   c.attempts++;
   // Decision-fidelity coverage counts ride the same member set: the
@@ -631,6 +755,36 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     if (o.launch_fail_action !== null) incrementTally(c.launchFailActions, o.launch_fail_action);
     if (o.launch_fail_attempt !== null) { c.launchFailAttemptKnown++; c.launchFailAttemptSum += o.launch_fail_attempt; }
   }
+  // Host-resource evidence: the same recorded environment figures
+  // router.weight-proposals reports per group, folded here per
+  // (work_class, lane) cohort. `launch_probe` tallies the fleet's
+  // first-minute launch-cost probe the outcome fold joined — gated on
+  // the standing probe verdict like the sibling fold, with each figure
+  // keeping its own coverage inside. `launch_vitals` and `pool_vitals`
+  // keep the dispatch receipts' and slot-throttle detector's host
+  // mem_free_pct/swap_gb readings as per-signal coverage and means;
+  // each `pressured` count applies the fleet's own MEMORY_GUARD severe
+  // legs — free below lowFreePct or swap over swapBackstopGb, the same
+  // lines the launch-pressure backlog's pressured cohort uses — once
+  // per member however many legs breach. Advisory context like every
+  // sibling block — none of it feeds the weight.
+  if (o.launch_cost_status !== null) {
+    c.launchProbeKnown++;
+    if (o.launch_cost_status === 'measured') c.launchProbeMeasured++;
+    if (o.launch_peak_processes !== null) { c.launchPeakProcKnown++; c.launchPeakProcSum += o.launch_peak_processes; }
+    if (o.launch_mean_cpu_pct !== null) { c.launchMeanCpuKnown++; c.launchMeanCpuSum += o.launch_mean_cpu_pct; }
+    if (o.launch_peak_cpu_pct !== null) { c.launchPeakCpuKnown++; c.launchPeakCpuSum += o.launch_peak_cpu_pct; }
+  }
+  if (o.launch_mem_free_pct !== null || o.launch_swap_gb !== null) c.launchVitalsKnown++;
+  if (o.launch_mem_free_pct !== null) { c.launchMemFreeKnown++; c.launchMemFreeSum += o.launch_mem_free_pct; }
+  if (o.launch_swap_gb !== null) { c.launchSwapKnown++; c.launchSwapSum += o.launch_swap_gb; }
+  if ((o.launch_mem_free_pct !== null && o.launch_mem_free_pct < MEMORY_GUARD.lowFreePct)
+      || (o.launch_swap_gb !== null && o.launch_swap_gb > MEMORY_GUARD.swapBackstopGb)) c.launchPressured++;
+  if (o.pool_mem_free_pct !== null || o.pool_swap_gb !== null) c.poolVitalsKnown++;
+  if (o.pool_mem_free_pct !== null) { c.poolMemFreeKnown++; c.poolMemFreeSum += o.pool_mem_free_pct; }
+  if (o.pool_swap_gb !== null) { c.poolSwapKnown++; c.poolSwapSum += o.pool_swap_gb; }
+  if ((o.pool_mem_free_pct !== null && o.pool_mem_free_pct < MEMORY_GUARD.lowFreePct)
+      || (o.pool_swap_gb !== null && o.pool_swap_gb > MEMORY_GUARD.swapBackstopGb)) c.poolPressured++;
   acc.set(key, c);
 }
 
@@ -789,6 +943,32 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
         actions: topJobs(c.launchFailActions, 'action'),
         attempt_known: c.launchFailAttemptKnown,
         attempt_mean: c.launchFailAttemptKnown === 0 ? null : r6(c.launchFailAttemptSum / c.launchFailAttemptKnown),
+      },
+      launch_probe_known: c.launchProbeKnown,
+      launch_probe: c.launchProbeKnown === 0 ? null : {
+        measured: c.launchProbeMeasured,
+        peak_processes_known: c.launchPeakProcKnown,
+        peak_processes_mean: c.launchPeakProcKnown === 0 ? null : r6(c.launchPeakProcSum / c.launchPeakProcKnown),
+        mean_cpu_pct_known: c.launchMeanCpuKnown,
+        mean_cpu_pct_mean: c.launchMeanCpuKnown === 0 ? null : r6(c.launchMeanCpuSum / c.launchMeanCpuKnown),
+        peak_cpu_pct_known: c.launchPeakCpuKnown,
+        peak_cpu_pct_mean: c.launchPeakCpuKnown === 0 ? null : r6(c.launchPeakCpuSum / c.launchPeakCpuKnown),
+      },
+      launch_vitals_known: c.launchVitalsKnown,
+      launch_vitals: c.launchVitalsKnown === 0 ? null : {
+        mem_free_known: c.launchMemFreeKnown,
+        mem_free_pct_mean: c.launchMemFreeKnown === 0 ? null : r6(c.launchMemFreeSum / c.launchMemFreeKnown),
+        swap_known: c.launchSwapKnown,
+        swap_gb_mean: c.launchSwapKnown === 0 ? null : r6(c.launchSwapSum / c.launchSwapKnown),
+        pressured: c.launchPressured,
+      },
+      pool_vitals_known: c.poolVitalsKnown,
+      pool_vitals: c.poolVitalsKnown === 0 ? null : {
+        mem_free_known: c.poolMemFreeKnown,
+        mem_free_pct_mean: c.poolMemFreeKnown === 0 ? null : r6(c.poolMemFreeSum / c.poolMemFreeKnown),
+        swap_known: c.poolSwapKnown,
+        swap_gb_mean: c.poolSwapKnown === 0 ? null : r6(c.poolSwapSum / c.poolSwapKnown),
+        pressured: c.poolPressured,
       },
       weight,
       status,

@@ -665,6 +665,107 @@ describe('tuneRouterWeights', () => {
     expect(byLane['lane-a']!.status).toBe('proposed');
   });
 
+  it('tallies joined launch-probe and host-vitals evidence per cohort without feeding the weight', async () => {
+    // The outcome fold joins three recorded host-environment families the
+    // sibling router.weight-proposals report carries per group: the
+    // launch-cost.jsonl fleet.launch-cost.v1 first-minute probe
+    // (launch_cost_status plus its figure triple), dispatchd's `launch`
+    // receipts' mem_free_pct/swap_gb (the newest launch stands; a later
+    // unmeasured launch clears earlier figures) and the slot-throttle
+    // detector's `pool` receipts' host readings at detection time (the
+    // newest recognized pool row stands). Each vitals block keeps
+    // per-signal coverage and means plus a `pressured` count under the
+    // fleet's MEMORY_GUARD severe legs — free under 25 or swap over 48.
+    const launchCost = (launchId: string, status: 'measured' | 'partial' | 'unknown', lane: string, extra: Record<string, unknown> = {}): string =>
+      JSON.stringify({
+        schema: 'fleet.launch-cost.v1', lane, launchId, startedAt: '2026-11-01T00:00:00Z',
+        windowSeconds: 60, sampledSeconds: status === 'measured' ? 60 : 30, samples: status === 'measured' ? 60 : 6,
+        peakProcesses: status === 'unknown' ? null : 4,
+        meanCpuPercentOneCore: status === 'unknown' ? null : 12.5,
+        peakCpuPercentOneCore: status === 'unknown' ? null : 40,
+        status, ...extra,
+      });
+    const launch = (jobId: string, extra: Record<string, unknown> = {}): string =>
+      JSON.stringify({ job: jobId, lane: 'lane-a', event: 'launch', ...extra });
+    const pool = (jobId: string, kind: string, extra: Record<string, unknown> = {}): string =>
+      JSON.stringify({ job: jobId, lane: 'lane-a', event: 'pool', kind, ...extra });
+    const jobs = [
+      job('p1', 'lane-a', true), job('p2', 'lane-a', true), job('p3', 'lane-a', true),
+      job('p4', 'lane-a', true), job('p5', 'lane-a', true),
+      // lane-b: two clean merges; q1 carries a probe row naming lane-a —
+      // the join's lane gate keeps it out of lane-b's cohort.
+      job('q1', 'lane-b', true), job('q2', 'lane-b', true),
+      // lane-a launch receipts: two headroom pairs, one severe pair
+      // (free 20 < 25 and swap 60 > 48), one free-only reading, and p5's
+      // swap-only severe figure cleared by a later unmeasured launch.
+      launch('p1', { mem_free_pct: 50, swap_gb: 2 }),
+      launch('p2', { mem_free_pct: 55, swap_gb: 3 }),
+      launch('p3', { mem_free_pct: 20, swap_gb: 60 }),
+      launch('p4', { mem_free_pct: 80 }),
+      launch('p5', { swap_gb: 49 }),
+      launch('p5'),
+      // lane-a pool receipts: two headroom pairs, one severe pair, one
+      // kind-only receipt whose vitals join null, one free-only severe.
+      pool('p1', 'rate_limit', { mem_free_pct: 40, swap_gb: 2 }),
+      pool('p2', 'credits_exhausted', { mem_free_pct: 45, swap_gb: 4 }),
+      pool('p3', 'usage_limit', { mem_free_pct: 12, swap_gb: 60 }),
+      pool('p4', 'rate_limit', { mem_free_pct: null, swap_gb: null }),
+      pool('p5', 'model_capacity', { mem_free_pct: 20, swap_gb: null }),
+    ].join('\n');
+    const root = mkdtempSync(join(tmpdir(), 'router-tune-'));
+    roots.push(root);
+    mkdirSync(join(root, 'metrics'), { recursive: true });
+    writeFileSync(join(root, 'metrics', 'jobs.jsonl'), jobs);
+    writeFileSync(join(root, 'metrics', 'launch-cost.jsonl'), [
+      // The producer keys measured/partial rows <job>-<12hex claim hash>;
+      // unknown probes key the bare job id and record no figures.
+      launchCost('p1-aaaabbbbcccc', 'measured', 'lane-a', { peakProcesses: 4, meanCpuPercentOneCore: 12.5, peakCpuPercentOneCore: 40 }),
+      launchCost('p2-aaaabbbbcccd', 'measured', 'lane-a', { peakProcesses: 6, meanCpuPercentOneCore: 20, peakCpuPercentOneCore: 50 }),
+      launchCost('p3-aaaabbbbccce', 'partial', 'lane-a', { peakProcesses: 8, meanCpuPercentOneCore: 30, peakCpuPercentOneCore: 60 }),
+      launchCost('p4', 'unknown', 'lane-a'),
+      // A probe row for a job the window never folded joins nothing.
+      launchCost('ghost-aaaabbbbcccf', 'measured', 'lane-a'),
+      // q1's probe row names lane-a while the job ran on lane-b — the
+      // join's lane gate refuses it.
+      launchCost('q1-0123456789ab', 'measured', 'lane-a'),
+    ].join('\n'));
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 5, resolved: 5, merged: 5,
+      launch_probe_known: 4,
+      launch_probe: {
+        measured: 2,
+        // The unknown probe contributes its status, never a figure.
+        peak_processes_known: 3, peak_processes_mean: 6,      // (4 + 6 + 8) / 3
+        mean_cpu_pct_known: 3, mean_cpu_pct_mean: 20.833333,  // (12.5 + 20 + 30) / 3
+        peak_cpu_pct_known: 3, peak_cpu_pct_mean: 50,         // (40 + 50 + 60) / 3
+      },
+      // p5's cleared pair drops out of every launch-vitals cell.
+      launch_vitals_known: 4,
+      launch_vitals: {
+        mem_free_known: 4, mem_free_pct_mean: 51.25,          // (50 + 55 + 20 + 80) / 4
+        swap_known: 3, swap_gb_mean: 21.666667,               // (2 + 3 + 60) / 3
+        pressured: 1,                                         // p3 crossed both legs once
+      },
+      // p4's kind-only receipt tallies pool_kind evidence but no vitals.
+      pool_vitals_known: 4,
+      pool_vitals: {
+        mem_free_known: 4, mem_free_pct_mean: 29.25,          // (40 + 45 + 12 + 20) / 4
+        swap_known: 3, swap_gb_mean: 22,                      // (2 + 4 + 60) / 3
+        pressured: 2,                                         // p3 both legs + p5 free-only
+      },
+    });
+    // No recorded vitals and a lane-gated probe: honest zero-known, null blocks.
+    expect(byLane['lane-b']).toMatchObject({
+      launch_probe_known: 0, launch_probe: null,
+      launch_vitals_known: 0, launch_vitals: null,
+      pool_vitals_known: 0, pool_vitals: null,
+    });
+    // Advisory only: every member held, so each weight stays the pool rate.
+    expect(report.cohorts.every((c) => c.weight === 1 && c.status === 'proposed')).toBe(true);
+  });
+
   it('reports an all-zero non_held block with null tallies when every outcome held', async () => {
     const root = runsDir(cohortJobs('a', 'lane-a', 6, 6).join('\n'));
     const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW });
