@@ -678,6 +678,45 @@ describe('work-feed view filters', () => {
     expect(view.status === 'ok' && view.claims?.holds.map(hold => hold.jobId)).toEqual(['two']);
   });
 
+  it('keeps jobs whose announced claimKeys overlap the --key claim key', () => {
+    const jobs = [
+      viewJob({ id: 'repo-job', claimKeys: ['repo:ashlrai/phantom'] }),
+      viewJob({ id: 'path-job', claimKeys: ['path:ashlrai/phantom:src/**'] }),
+      viewJob({ id: 'queue-job', claimKeys: ['queue:job-9'] }),
+      viewJob({ id: 'pr-job', claimKeys: ['pr:ashlrai/phantom#42'] }),
+      viewJob({ id: 'other-repo', claimKeys: ['repo:ashlrai/other', 'path:ashlrai/other:src/**'] }),
+      viewJob({ id: 'keyless', claimKeys: [] }),
+    ];
+    const result = okResult(jobs);
+    // A repo: query matches repo: and path: declarations in that repo only.
+    expect(ids(projectBusWorkFeedView(result, { claimKey: 'repo:ashlrai/phantom' }))).toEqual(['repo-job', 'path-job']);
+    // Repo names compare case-insensitively — parseClaimKey lowercases them.
+    expect(ids(projectBusWorkFeedView(result, { claimKey: 'repo:AshlrAI/Phantom' }))).toEqual(['repo-job', 'path-job']);
+    // A path: query matches overlapping path globs in that repo plus the
+    // covering whole-repo repo: claim — a disjoint glob drops the path job
+    // but the repo claim still covers it.
+    expect(ids(projectBusWorkFeedView(result, { claimKey: 'path:ashlrai/phantom:src/core/**' }))).toEqual(['repo-job', 'path-job']);
+    expect(ids(projectBusWorkFeedView(result, { claimKey: 'path:ashlrai/phantom:docs/**' }))).toEqual(['repo-job']);
+    // queue:/pr: queries match same-kind keys only — other kinds never cross.
+    expect(ids(projectBusWorkFeedView(result, { claimKey: 'queue:job-9' }))).toEqual(['queue-job']);
+    expect(ids(projectBusWorkFeedView(result, { claimKey: 'pr:ashlrai/phantom#42' }))).toEqual(['pr-job']);
+    // A well-formed key nothing overlaps is an honest empty match, and a
+    // job declaring no keys never matches — never a widened one.
+    expect(ids(projectBusWorkFeedView(result, { claimKey: 'repo:ghost/repo' }))).toEqual([]);
+    expect(ids(projectBusWorkFeedView(result, { claimKey: 'queue:job-1' }))).toEqual([]);
+    expect(ids(projectBusWorkFeedView(result, { claimKey: 'path:ashlrai/other:src/**' }))).toEqual(['other-repo']);
+    // The filter composes with the others and holds still regroup under shown jobs.
+    const claims: BusWorkFeedClaims = { source: 'available', truncated: false, holds: [
+      { jobId: 'repo-job', claimKey: 'repo:ashlrai/phantom', owner: 'holder', leaseUntil: 200,
+        origin: 'resource', sourceId: 'work:x' },
+      { jobId: 'queue-job', claimKey: 'queue:job-9', owner: 'holder', leaseUntil: 200,
+        origin: 'resource', sourceId: 'work:y' },
+    ] };
+    const view = projectBusWorkFeedView(okResult(jobs, claims), { claimKey: 'repo:ashlrai/phantom', status: 'queued' });
+    expect(ids(view)).toEqual(['repo-job', 'path-job']);
+    expect(view.status === 'ok' && view.claims?.holds.map(hold => hold.jobId)).toEqual(['repo-job']);
+  });
+
   it('matches --to under the pending-work addressed rule: identity labels plus member channels', () => {
     const root = mkdtempSync(join(tmpdir(), 'bus-feed-to-'));
     try {

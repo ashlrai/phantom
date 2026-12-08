@@ -17,7 +17,7 @@ import {
   BUS_WORK_FEED_CONTAINS_MAX, BUS_WORK_FEED_LIMIT_MAX, type BusWorkFeedViewFilters,
 } from './bus-work-feed-read.js';
 import {
-  PROVIDERS, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS,
+  PROVIDERS, parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS,
   type WorkDispatch, type WorkJob, type WorkResultOutcome,
 } from './bus-v2-schema.js';
 
@@ -49,6 +49,8 @@ export interface BusWorkFeedQueryInput {
   diverged?: string;
   /** Retained envelope wire id to keep; matches the job's postId/statusId/result citations. */
   id?: string;
+  /** V2 claim key to keep jobs whose declared claimKeys overlap under `claimKeysOverlap` — the same verdict `claim list --key`, `work statuses --key` and claim acquire apply. */
+  key?: string;
   open?: string;
   claimable?: string;
   /** Newest-first page bound applied after the filters; absent means the whole filtered view. */
@@ -96,7 +98,11 @@ const invalid = (error: string): BusWorkFeedQuery => ({ ok: false, error });
  * mine` digest's job sections apply — `with` keeps only the two-way
  * exchange the `to` agent and one peer name, either direction on the
  * announcement's `to`/`owner` labels and requiring `to` like every bus
- * `--with` read — and `limit` is the
+ * `--with` read — `key` keeps only jobs declaring a claim key overlapping
+ * that v2 claim key under the same `claimKeysOverlap` verdict `claim list
+ * --key`, `work statuses --key` and claim acquire apply, validated by the
+ * `parseClaimKey` grammar (wider than the printable-label bound — a
+ * `path:` glob may carry spaces) — and `limit` is the
  * page bound `sliceBusWorkFeedView` applies after the filters — an integer
  * in 1..BUS_WORK_FEED_LIMIT_MAX, absent meaning the whole filtered view.
  */
@@ -135,6 +141,18 @@ export function parseBusWorkFeedQuery(
     // surface enforces before any store read.
     if (input.to === undefined) return invalid('with takes a printable routing label and requires to.');
     filters.withMatch = busWorkFeedExchangeMatcher(input.to, input.with, { root: options.root });
+  }
+  if (input.key !== undefined) {
+    // The same claim-key grammar `claim list --key`, `work statuses --key`,
+    // `work claim-next --key` and claim acquire validate — wider than the
+    // printable-label bound above, since a `path:` glob may run to 256
+    // chars and carry spaces, so the value parses through parseClaimKey
+    // itself and a malformed key is a usage error, never a silently
+    // widened match.
+    if (parseClaimKey(input.key) === undefined) {
+      return invalid('key takes a v2 claim key (repo:, path:, queue: or pr:).');
+    }
+    filters.claimKey = input.key;
   }
   if (input.repo !== undefined) {
     const repo = busWorkFeedRepoKey(input.repo);

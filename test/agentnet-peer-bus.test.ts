@@ -116,6 +116,15 @@ describe('team peer mesh', () => {
       // complete report postdates its post with no status move; the other
       // jobs carry no result and never match.
       [{ diverged: true }, ['RQ-FEED-A']],
+      // claimKey keeps jobs whose announced claimKeys overlap the query
+      // under claimKeysOverlap — repo: matches repo:/path: declarations in
+      // that repo, path: also matches the covering repo: claim, and other
+      // kinds never cross.
+      [{ claimKey: 'repo:fake/repo' }, ['RQ-FEED-C', 'RQ-FEED-A']],
+      [{ claimKey: 'repo:other/repo' }, ['RQ-FEED-B']],
+      [{ claimKey: 'path:fake/repo:src/**' }, ['RQ-FEED-C', 'RQ-FEED-A']],
+      [{ claimKey: 'queue:RQ-FEED-A' }, []],
+      [{ claimKey: 'repo:ghost/repo' }, []],
     ] as const) {
       expect(ids(feed({ claims: false, filters }))).toEqual(expected);
     }
@@ -156,6 +165,12 @@ describe('team peer mesh', () => {
     expect(await cmdAgentnet(['peers', 'work-feed', '--exclude-owner', 'agent0', '--json'], options(), session())).toBe(0);
     expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ status: 'ok', jobs: [] });
     expect(await cmdAgentnet(['peers', 'work-feed', '--exclude-owner', 'bad owner', '--json'], options(), session())).toBe(2);
+    // --key maps to the same claimKey query key the other feed surfaces take.
+    expect(await cmdAgentnet(['peers', 'work-feed', '--key', 'repo:fake/repo', '--json'], options(), session())).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string).jobs.map((job: { id: string }) => job.id))
+      .toEqual(['RQ-FEED-C', 'RQ-FEED-A']);
+    expect(await cmdAgentnet(['peers', 'work-feed', '--key', 'bogus', '--json'], options(), session())).toBe(2);
+    expect(await cmdAgentnet(['peers', 'mesh', '--key', 'repo:fake/repo', '--json'], options(), session())).toBe(2);
     expect(await cmdAgentnet(['peers', 'work-feed', '--status', 'bogus', '--json'], options(), session())).toBe(2);
     expect(await cmdAgentnet(['peers', 'work-feed', '--from', 'agent0', '--json'], options(), session())).toBe(2);
     expect(await cmdAgentnet(['peers', 'work-feed', '--peer-kind', 'task', '--json'], options(), session())).toBe(2);

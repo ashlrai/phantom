@@ -88,6 +88,7 @@ describe('ashlr_agent_bus_work_feed registration', () => {
         priority: { enum: ['P0', 'P1', 'P2', 'P3'] },
         tier: { enum: expect.arrayContaining(['fast', 'frontier']) },
         result: { enum: ['reserved', 'admitted', 'complete', 'failed'] },
+        key: { type: 'string' },
       },
     });
     // Unlike ashlr_agent_bus_work, no argument is required — an unfiltered
@@ -115,6 +116,7 @@ describe('ashlr_agent_bus_work_feed argument gates', () => {
       { to: 'has space' }, { owner: 5 }, { excludeOwner: 'has space' },
       { since: 'not-a-time' }, { before: 'not-a-time' }, { contains: '' }, { contains: '   ' },
       { channel: 'Bad Name' }, { topic: 'Has Space' }, { id: 'has space' },
+      { key: 'bogus' }, { key: 'has space' }, { key: 'repo:no-slash' }, { key: 5 }, { key: null },
       { with: 'has space' }, { with: 5 },
       // `with` is the pairwise exchange peer — it requires `to`.
       { with: 'agent:planner' }, { to: 'leaders', with: 'has space' },
@@ -184,6 +186,32 @@ describe('ashlr_agent_bus_work_feed read', () => {
 
     const byRepo = payload(await callNativeTool(NAME, { repo: 'AshlrAI/Phantom' }));
     expect(byRepo['matched']).toBe(2);
+  });
+
+  it('narrows through the claim-key overlap filter like every other bus read', async () => {
+    postJob('RQ-repo', { claimKeys: ['repo:ashlrai/phantom'] });
+    postJob('RQ-path', { claimKeys: ['path:ashlrai/phantom:src/**'] });
+    postJob('RQ-queue', { claimKeys: ['queue:RQ-queue'] });
+    postJob('RQ-other', { claimKeys: ['repo:ashlrai/other'] });
+
+    // A repo: query matches repo: and path: declarations in that repo only.
+    const byRepo = payload(await callNativeTool(NAME, { key: 'repo:ashlrai/phantom' }));
+    expect(byRepo['matched']).toBe(2);
+    expect((byRepo['jobs'] as { id: string }[]).map(job => job.id).sort()).toEqual(['RQ-path', 'RQ-repo']);
+    // A path: query matches overlapping path globs plus the covering repo: claim.
+    const byPath = payload(await callNativeTool(NAME, { key: 'path:ashlrai/phantom:src/core/**' }));
+    expect(byPath['matched']).toBe(2);
+    // queue:/pr: queries match same-kind keys only — other kinds never cross.
+    const byQueue = payload(await callNativeTool(NAME, { key: 'queue:RQ-queue' }));
+    expect(byQueue['matched']).toBe(1);
+    expect((byQueue['jobs'] as { id: string }[])[0]!.id).toBe('RQ-queue');
+    // A well-formed key nothing overlaps is an honest empty match.
+    const none = payload(await callNativeTool(NAME, { key: 'repo:ghost/repo' }));
+    expect(none['matched']).toBe(0);
+    expect(none['jobs']).toEqual([]);
+    // The filter composes with the others like every feed dimension.
+    const both = payload(await callNativeTool(NAME, { key: 'repo:ashlrai/phantom', status: 'done' }));
+    expect(both['matched']).toBe(0);
   });
 
   it('narrows through the announcement priority band like every other bus read', async () => {

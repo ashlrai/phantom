@@ -108,6 +108,12 @@ describe('fleet_work_feed argument parsing', () => {
     expect(parseFleetWorkFeedArgs({ topic: 'deploy' })?.filters).toMatchObject({ topic: 'deploy' });
     expect(parseFleetWorkFeedArgs({ result: 'complete' })?.filters).toMatchObject({ result: 'complete' });
     expect(parseFleetWorkFeedArgs({ id: 'm-9' })?.filters).toMatchObject({ id: 'm-9' });
+    // key validates through the shared parseClaimKey grammar into claimKey —
+    // wider than the printable-label bound, since a path: glob may carry spaces.
+    expect(parseFleetWorkFeedArgs({ key: 'repo:ashlrai/phantom' })?.filters).toMatchObject({ claimKey: 'repo:ashlrai/phantom' });
+    expect(parseFleetWorkFeedArgs({ key: 'path:ashlrai/phantom:src/**' })?.filters).toMatchObject({ claimKey: 'path:ashlrai/phantom:src/**' });
+    expect(parseFleetWorkFeedArgs({ key: 'queue:job-9' })?.filters).toMatchObject({ claimKey: 'queue:job-9' });
+    expect(parseFleetWorkFeedArgs({ key: 'pr:ashlrai/phantom#42' })?.filters).toMatchObject({ claimKey: 'pr:ashlrai/phantom#42' });
   });
 
   it('rejects unknown keys, caller roots and malformed values before any read', () => {
@@ -124,6 +130,9 @@ describe('fleet_work_feed argument parsing', () => {
       { topic: 'Has Space' }, { topic: '' }, { topic: 5 }, { topic: 'x'.repeat(33) }, { topic: 'UPPER' },
       { result: 'bogus' }, { result: 'COMPLETE' }, { result: '' }, { result: 5 }, { result: null },
       { id: 'has space' }, { id: '' }, { id: 5 }, { id: null },
+      { key: 'bogus' }, { key: 'has space' }, { key: 'repo:no-slash' }, { key: 'repo:' },
+      { key: 'path:ashlrai/phantom:/abs' }, { key: 'path:ashlrai/phantom:a/../b' },
+      { key: 'queue:' }, { key: 'pr:ashlrai/phantom#0' }, { key: 5 }, { key: null },
       { status: null }, { job: null },
     ]) expect(parseFleetWorkFeedArgs(bad)).toBeNull();
   });
@@ -223,6 +232,7 @@ describe('fleet_work_feed MCP tool', () => {
       .toMatchObject({ type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$' });
     expect(tool?.inputSchema.properties?.['id'])
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
+    expect(tool?.inputSchema.properties?.['key']).toMatchObject({ type: 'string' });
   });
 
   it.each([
