@@ -39,6 +39,7 @@ export async function readResourceQueue(runsDir: string, now: number, status: un
   const healthy = (row: { state: string; text: string }) => row.state === 'healthy' ? row.text : null;
   const ctx = marketContext({
     slots: slots.text, models: models.text, budget: budget.text, adaptive: adaptive.text, hold: hold.text, nowMs: now,
+    routerQueue: router.text,
     batchSessions: healthy(batchSessions), claudeRecoveries: healthy(claudeRecoveries), resourceLive: healthy(resourceLive),
     ...admissionLocalGates(snapshot.admission, snapshot.last_tick),
   });

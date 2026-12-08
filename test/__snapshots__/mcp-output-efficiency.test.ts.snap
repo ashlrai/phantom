@@ -465,6 +465,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_comms_slack_trace",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_comms_claim_notices",
       "safety": "read",
     },
@@ -619,6 +623,14 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
     {
       "name": "ashlr_agent_bus_board",
       "safety": "read",
+    },
+    {
+      "name": "ashlr_agent_bus_board_read",
+      "safety": "read",
+    },
+    {
+      "name": "ashlr_agent_bus_board_write",
+      "safety": "append",
     },
     {
       "name": "ashlr_agent_bus_identity",
@@ -3754,6 +3766,34 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
   {
     "inputSchema": {
       "additionalProperties": false,
+      "properties": {
+        "channelId": {
+          "description": "<description>",
+          "pattern": "^[CDG][A-Z0-9]{2,32}$",
+          "type": "string",
+        },
+        "messageTs": {
+          "description": "<description>",
+          "pattern": "^\\d{1,20}\\.\\d{1,10}$",
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "pattern": "^\\d{1,20}\\.\\d{1,10}$",
+          "type": "string",
+        },
+        "workState": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+      },
+      "type": "object",
+    },
+    "name": "ashlr_comms_slack_trace",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
       "properties": {},
       "type": "object",
     },
@@ -4334,6 +4374,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "string",
         },
+        "diverged": {
+          "description": "<description>",
+          "type": "boolean",
+        },
         "excludeAnnouncer": {
           "description": "<description>",
           "type": "string",
@@ -4625,6 +4669,22 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "owner": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,256}$",
+          "type": "string",
+        },
+        "provider": {
+          "description": "<description>",
+          "enum": [
+            "grokbot",
+            "openai-dot",
+            "codex-cmp",
+            "codex-personal",
+            "devin",
+            "cursor-cloud",
+            "claude",
+            "glm",
+            "stacksync",
+            "local",
+          ],
           "type": "string",
         },
         "repo": {
@@ -6606,6 +6666,146 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_board",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string",
+        },
+        "excludeFrom": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "type": "string",
+        },
+        "from": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "job": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "limit": {
+          "description": "<description>",
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "op": {
+          "description": "<description>",
+          "enum": [
+            "pending",
+            "threads",
+            "thread",
+            "thread-pending",
+            "thread-hops",
+            "thread-receipts",
+            "tasks",
+          ],
+          "type": "string",
+        },
+        "peer": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "type": "string",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "type": "string",
+        },
+      },
+      "required": [
+        "op",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_board_read",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "deliveryId": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "type": "string",
+        },
+        "itemId": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "type": "string",
+        },
+        "op": {
+          "description": "<description>",
+          "enum": [
+            "thread-create",
+            "thread-join",
+            "thread-post",
+            "thread-ack",
+            "task-create",
+            "task-claim",
+            "task-handoff",
+            "task-renew",
+            "task-release",
+          ],
+          "type": "string",
+        },
+        "peer": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "type": "string",
+        },
+        "recipient": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "type": "string",
+        },
+        "task": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "type": "string",
+        },
+        "title": {
+          "description": "<description>",
+          "type": "string",
+        },
+      },
+      "required": [
+        "op",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_board_write",
   },
   {
     "inputSchema": {

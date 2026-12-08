@@ -186,8 +186,10 @@ export function findStarvedLanes(
       throw new StaleDispatcherTickError();
     }
   }
-  const ctx = marketContext(market === undefined ? undefined
-    : { ...market, nowMs: market.nowMs ?? now, ...admissionLocalGates(data.admission, data.last_tick) });
+  const ctx = marketContext(market === undefined ? undefined : {
+    ...market, nowMs: market.nowMs ?? now, routerQueue: routerQueue ?? market.routerQueue,
+    ...admissionLocalGates(data.admission, data.last_tick),
+  });
   const split = new Map<string, { filler: number; real: number }>();
   const marketRows = new Map<string, ReadyMarketRow[]>();
   const diskCounts = new Map<string, number>();
@@ -227,7 +229,7 @@ export function findStarvedLanes(
     // verdict first and fall back to the tolerant lane-column read only when
     // the line is not a dispatcher row at all.
     if (first !== '' && !KNOWN_STATUSES.has(status)) {
-      const marketRow = readyMarketLine(line, routerQueue, market?.promptTexts, market?.admission);
+      const marketRow = readyMarketLine(line, routerQueue, market?.promptTexts, market?.admission, market?.retryBlocks);
       if (marketRow === 'invalid') continue;
       if (marketRow !== null) {
         attribute(marketRow.id, marketRow.hint, marketRow);

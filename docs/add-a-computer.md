@@ -122,7 +122,18 @@ the plain caps list there too. `phm nodes` applies the same
 check to this computer's row (`unverified caps <cap>`), including under
 `--can-take`; a peer's caps are checked on that computer by `phm nodes doctor`,
 never against this machine's filesystem. `phm node status` and
-`phm node list` also tag a node whose caps carry only the `phm-<version>`
+`phm node list` also re-run the
+loopback oMLX endpoint probe whenever a live node advertises a local-model
+cap — caps are join-time state and `omlx serve` can stop (or never have
+started) long after the join, so a node whose plan still matches can still
+claim compute nothing can serve — and tag the node's line
+`local lanes cannot serve …` naming the refused caps and the `omlx serve`
+fix when the probe proves nothing is listening; `up`, `unknown` and an
+unrun probe attach nothing, an expired node is skipped (its rejoin
+refreshes caps anyway), and `phm nodes` carries the same verdict as an
+`omlx endpoint down` tag on this computer's row only — a peer's endpoint
+is loopback on that machine, which `phm nodes doctor` owns. The same two
+verbs also tag a node whose caps carry only the `phm-<version>`
 build stamp — or none — with `no work lanes: only jobs with no --requires
 route here`: the stamp is a real requirement a job can name, but it is not a
 lane, so a bare join on a machine with no provider sign-in reads as serving
@@ -232,7 +243,8 @@ are overrides for pinning a specific sample (`--capacity "$(phm node measure)"`
 prints the same measurement the beat already runs). When the measured hold is
 one the sample cannot express, the beat advertises `--slots 0` itself — the same
 zero bound the worker sends — so the node holds admission rather than reading
-unbounded. Memory headroom is measured on macOS, Linux and Windows (one inbox
+unbounded. If you explicitly report a held beat without a valid capacity sample,
+omit `--capacity` and pass `--slots 0`. Memory headroom is measured on macOS, Linux and Windows (one inbox
 PowerShell CIM snapshot per read); on a platform with no reader the sample
 reports `memory-unmeasured`, so the router keeps work away from that node until
 one exists. The manual `--capacity "$(phm node measure)"` paste stays safe on a
@@ -249,6 +261,12 @@ a community node is not told to install lanes it never claimed, an installed
 CLI with no Phantom sign-in check (a community harness, `devin`, `gemini`)
 reads ready on its advertised cap with the unverified sign-in kept as a
 caveat, and `caveat:` lines name ready or signed-out lanes left unadvertised.
+On this computer the probe also re-checks the loopback oMLX endpoint whenever
+the row advertises a local-model cap: install and sign-in can both pass while
+`omlx serve` is stopped, so a proven-down read (`down` — nothing listening)
+is a fix line naming `omlx serve`, while `up`, `unknown` and an unrun probe
+mark nothing; a peer's endpoint is loopback on that machine and is never
+probed from here.
 On this computer the probe also lists any community agent CLI it finds
 installed even when the node never advertised the cap — real capacity a
 re-join naming it in `--caps` could claim; once joined it prints as a
@@ -529,7 +547,12 @@ confirmed different build), `unverifiedCaps` (advertised caps with no
 agent binary at an allowlisted install path), `signedOutLanes`
 (provider lanes whose provider CLI now reads `signed-out`),
 `localLaneState` (`differs`/`stale` when the advertised local-model caps
-no longer match the current lane plan) and `recovery` (the command that
+no longer match the current lane plan), `localLaneEndpoint` (`down` when
+the loopback oMLX probe proves nothing is listening while a session-live
+node still advertises local-model caps — the plan can stay current and a
+transient hold correctly keeps the caps, so this liveness leg is the one
+`localLaneState` cannot see; `up`, `unknown` and an unprobed read attach
+nothing) and `recovery` (the command that
 restores routing — the profile-restoring rejoin for an expired session,
 `beat --watch` for a stale heartbeat — absent on a routing-live node)),
 `installedClis`, `localLanes`/`localLaneInit` (the

@@ -383,6 +383,120 @@ describe('derived per-job market gates', () => {
     });
     expect(hinted(stale, midRow)['deferred_after_selection']).toBe(1);
   });
+
+  const specRow = (job: string, lane: string) => [job, 'phantom', lane, 'work', `/q/prompts/${job}.md`,
+    JSON.stringify({ preferred_lane: lane })].join('\t');
+  const pacingBudget = (lane: string, used: number, resetAt?: number) =>
+    JSON.stringify({ [lane]: { weekly_used_pct: used, ...(resetAt === undefined ? {} : { reset_at: resetAt }) } });
+
+  it('replays dispatchd weekly-quota pacing: routine rows defer ahead of the reset window', () => {
+    const lanes = { claude: { running: 0, target: 2, held: false }, 'codex-personal': { running: 0, target: 2, held: false } };
+    // Half the weekly window remains: elapsed 0.5 paces routine work to 60%.
+    const budget = pacingBudget('claude', 70, NOW / 1000 + 3.5 * 86400);
+    const report = currentUnfed(statusWith(lanes), specRow('RQ-A', 'claude') + '\n', {
+      slots: '{}', budget, nowMs: NOW,
+    });
+    const claude = report.resources.find(r => r.lane === 'claude')!;
+    expect(claude.hintedBlocked?.['quota_pacing']).toBe(1);
+    expect(claude.hintedBlocked?.['deferred_after_selection']).toBeUndefined();
+    // The unpaced lane still passes the same row through to deferred_after_selection.
+    const personal = report.resources.find(r => r.lane === 'codex-personal')!;
+    expect(personal.blocked['deferred_after_selection']).toBe(1);
+    expect(personal.blocked['quota_pacing']).toBeUndefined();
+  });
+
+  it('paces routine work against elapsed+10% and admits inside the window', () => {
+    const lanes = { claude: { running: 0, target: 2, held: false }, 'codex-personal': { running: 0, target: 2, held: false } };
+    // Six days remain: elapsed ~0.143 paces routine work to ~24.3%.
+    const reset = NOW / 1000 + 6 * 86400;
+    const report = currentUnfed(statusWith(lanes),
+      specRow('RQ-A', 'claude') + '\n' + specRow('RQ-B', 'codex-personal') + '\n', {
+        slots: '{}',
+        budget: JSON.stringify({
+          claude: { weekly_used_pct: 20, reset_at: reset },
+          'codex-personal': { weekly_used_pct: 30, reset_at: reset },
+        }),
+        nowMs: NOW,
+      });
+    expect(report.resources.find(r => r.lane === 'claude')!.hintedBlocked?.['deferred_after_selection']).toBe(1);
+    expect(report.resources.find(r => r.lane === 'claude')!.hintedBlocked?.['quota_pacing']).toBeUndefined();
+    expect(report.resources.find(r => r.lane === 'codex-personal')!.hintedBlocked?.['quota_pacing']).toBe(1);
+  });
+
+  it('spends the 95% critical reserve only for P0/critical READY lines', () => {
+    const lanes = { claude: { running: 0, target: 3, held: false } };
+    const budget = pacingBudget('claude', 70, NOW / 1000 + 3.5 * 86400);
+    const routerQueue = '- READY RQ-A (P0): urgent fix\n- READY RQ-B (P1): routine work\n';
+    const report = currentUnfed(statusWith(lanes),
+      specRow('RQ-A', 'claude') + '\n' + specRow('RQ-B', 'claude') + '\n' + specRow('RQ-C', 'claude') + '\n', {
+        slots: '{}', budget, routerQueue, nowMs: NOW,
+      });
+    const claude = report.resources.find(r => r.lane === 'claude')!;
+    // RQ-A's P0 envelope marks it urgent: 70% is inside the 95% reserve.
+    // RQ-B paces routine; RQ-C has no READY line at all and paces routine.
+    expect(claude.hintedBlocked?.['deferred_after_selection']).toBe(1);
+    expect(claude.hintedBlocked?.['quota_pacing']).toBe(2);
+  });
+
+  it('defers even urgent work past the 95% critical reserve', () => {
+    const lanes = { claude: { running: 0, target: 2, held: false } };
+    const budget = pacingBudget('claude', 96, NOW / 1000 + 3.5 * 86400);
+    const routerQueue = '- READY RQ-A (critical): urgent fix\n';
+    const report = currentUnfed(statusWith(lanes), specRow('RQ-A', 'claude') + '\n', {
+      slots: '{}', budget, routerQueue, nowMs: NOW,
+    });
+    const claude = report.resources.find(r => r.lane === 'claude')!;
+    expect(claude.hintedBlocked?.['quota_pacing']).toBe(1);
+    expect(claude.hintedBlocked?.['deferred_after_selection']).toBeUndefined();
+  });
+
+  it('falls back to the 60% routine ceiling when the reset is missing or unusable', () => {
+    const lanes = { claude: { running: 0, target: 2, held: false }, 'codex-personal': { running: 0, target: 2, held: false } };
+    const cases = [
+      pacingBudget('claude', 70),                                  // no reset_at at all
+      pacingBudget('claude', 70, NOW / 1000 - 3600),               // reset already past
+      pacingBudget('claude', 70, NOW / 1000 + 8 * 86400),          // reset beyond the 7d window
+      JSON.stringify({ claude: { weekly_used_pct: 70, reset_at: 'soon' } }), // unparseable reset
+    ];
+    for (const budget of cases) {
+      const report = currentUnfed(statusWith(lanes), specRow('RQ-A', 'claude') + '\n', {
+        slots: '{}', budget, nowMs: NOW,
+      });
+      const claude = report.resources.find(r => r.lane === 'claude')!;
+      expect(claude.hintedBlocked?.['quota_pacing']).toBe(1);
+      expect(claude.hintedBlocked?.['deferred_after_selection']).toBeUndefined();
+    }
+    // codex-personal's 55% reading admits under the same fallback on its own lane.
+    const personal = currentUnfed(statusWith(lanes), specRow('RQ-A', 'codex-personal') + '\n', {
+      slots: '{}', budget: pacingBudget('codex-personal', 55), nowMs: NOW,
+    }).resources.find(r => r.lane === 'codex-personal')!;
+    expect(personal.hintedBlocked?.['deferred_after_selection']).toBe(1);
+  });
+
+  it('never blocks on unknown usage readings, and out-of-domain use still exhausts quota at choose', () => {
+    const lanes = { claude: { running: 0, target: 2, held: false } };
+    for (const budget of [
+      '{}',                                                        // no lane row at all
+      JSON.stringify({ claude: {} }),                              // missing weekly_used_pct
+      JSON.stringify({ claude: { weekly_used_pct: '70' } }),       // non-numeric
+      JSON.stringify({ claude: { weekly_used_pct: true } }),       // boolean is not a reading
+    ]) {
+      const report = currentUnfed(statusWith(lanes), specRow('RQ-A', 'claude') + '\n', {
+        slots: '{}', budget, nowMs: NOW,
+      });
+      const claude = report.resources.find(r => r.lane === 'claude')!;
+      expect(claude.hintedBlocked?.['deferred_after_selection']).toBe(1);
+      expect(claude.hintedBlocked?.['quota_pacing']).toBeUndefined();
+    }
+    // 101% is outside usage_verdict's 0-100 domain — pacing admits — but the
+    // remaining-quota projection still reads 0, so the market's own
+    // quota_exhausted rejection fires before the pacing gate, like dispatchd.
+    const over = currentUnfed(statusWith(lanes), specRow('RQ-A', 'claude') + '\n', {
+      slots: '{}', budget: JSON.stringify({ claude: { weekly_used_pct: 101 } }), nowMs: NOW,
+    }).resources.find(r => r.lane === 'claude')!;
+    expect(over.hintedBlocked?.['quota_exhausted']).toBe(1);
+    expect(over.hintedBlocked?.['quota_pacing']).toBeUndefined();
+  });
 });
 
 describe('currentUnfed', () => {

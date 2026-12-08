@@ -1,6 +1,14 @@
 import { appendFile, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import { MEMORY_GUARD } from '../resources/lane-autopilot.js';
+import type {
+  CommunityAreaTally,
+  CommunitySeatOutcome,
+  CommunitySeatsCoverage,
+  CommunitySeatsState,
+  OutsidePrCommunitySeatsRead,
+} from './community-seats.js';
 import {
   incrementTally,
   rankTallyEntries,
@@ -35,9 +43,20 @@ import {
 // reverted or still unresolved — the same failure/productivity/launch-
 // decision/provider-wall evidence router.weight-proposals' unknown cohort
 // carries, so a weight proposal's merge-rate evidence shows what the rest
-// of the cohort's work actually recorded. A fourth advisory block,
-// `merge_queue`, tallies the merge-events.jsonl queue evidence the outcome
-// fold already joined — blocked reasons, failed and required-failed check
+// of the cohort's work actually recorded — including the fleet's recorded
+// post-hoc empty-job tags (`empty_tags`, the job.empty-tag.v1 triage the
+// sibling tallies as unknown_empty_tags) beside the finish row's own
+// empty_class. The launch-decision verdicts
+// (skipped/deferred/noop) carry their recorded reason tallies beside the
+// counts — the standing decline's skip_reason (or `code:<skip_code>` for a
+// gate-code-only decline, 'unlabeled' when the verdict row recorded no
+// bounded reason), the keep-queued defer_reason and the terminal no-op
+// noop_reason — the same keys the sibling's unknown_skip_reasons,
+// unknown_defer_reasons and unknown_noop_reasons tallies apply, so a
+// cohort whose non-held work was declined already-merged reads
+// differently than one declined task_empty_repeat_24h. A fourth advisory
+// block, `merge_queue`, tallies the merge-events.jsonl queue evidence the
+// outcome fold already joined — blocked reasons, failed and required-failed check
 // observations, the checks-passed boundary verdict, conflicts, retries and
 // recuts — the same post-publish friction tallies router.weight-proposals
 // carries, so a cohort's held-merge rate resting on queue-blocked or
@@ -52,7 +71,52 @@ import {
 // launch-death reason/class/action labels plus the recorded cumulative
 // attempt depth — the same launch-churn tallies router.weight-proposals
 // carries, so a cohort whose held merges each burned recorded launch
-// failures reads the churn beside its merge rate.
+// failures reads the churn beside its merge rate. Three further advisory
+// blocks carry the recorded host environment the outcome fold already
+// joined — the same per-group figures router.weight-proposals reports:
+// `launch_probe` tallies the launch-cost.jsonl fleet.launch-cost.v1
+// first-minute process/CPU probe (the `measured` full-window subset plus
+// per-figure coverage and means), `launch_vitals` the dispatchd launch
+// receipts' host mem_free_pct/swap_gb readings at dispatch time and
+// `pool_vitals` the slot-throttle detector's host readings at detection
+// time — each vitals block keeping per-signal coverage, means and a
+// `pressured` count under the fleet's own MEMORY_GUARD severe legs, so a
+// cohort whose merge evidence was produced under recorded host pressure
+// reads differently than one built on headroom. All advisory — none of it
+// feeds the weight. The report also carries the outside-PR community-seat
+// tallies the caller supplies through `communitySeats` — the same
+// metrics/outside-pr-outcomes.jsonl fold router.weight-proposals reports:
+// per-attributed-agent merge/closure verdicts plus the journaled
+// latency, review, CI, diff-size and per-area evidence for non-fleet PRs.
+// That journal is independent of the jobs ledger — the seats report
+// whenever a read was supplied, even when the outcome fold found no
+// usable jobs ledger — and outside PRs carry no lane or work_class, so
+// the tallies are advisory context beside the proposals, never folded
+// into a cohort or its weight. Each cohort also tallies the recorded
+// composition evidence the outcome fold already joined — the same
+// per-group figures router.weight-proposals reports, folded here over
+// every member outcome (resolved or not, the cohort's attempts):
+// `repos`/`models`/`tiers`/`sublanes` tally the bounded repo label,
+// executor model, queue tier and broker-share sublane words;
+// `batch_members_known`/`batch_size_*`/`areas` carry the batch-session
+// receipts and the claim's recorded source-area labels; and
+// `experiment_arms` tallies the recorded (ab, arm) experiment cells —
+// so a cohort's merge rate pooling one executor, one repo, batched
+// work or an experiment's mixed arms reads the recorded mix beside
+// it. Advisory context only — none of it feeds the weight. Each
+// cohort also carries `market_view_known` and a `market_view` block
+// over the market's recorded lane view the outcome fold already
+// joined — the newest route_decision row's `ranking_inputs` entry for
+// the lane that ran (the lane_view() snapshot choose() sorted the
+// eligible lanes on at decision time): per-signal coverage and means
+// for the derived `utilization` ratio, `empty_rate`, `yield_rate` and
+// `latency_s`, plus top-eight `postures`/`cost_classes` label tallies.
+// The join requires the outcome's standing lane, so every view in a
+// cohort describes that cohort's own lane — a merge rate built on
+// lanes the market read as saturated, slow or costly reads
+// differently than one built on lanes it read as free. The same
+// per-group figures router.weight-proposals carries, advisory only —
+// none of it feeds the weight.
 
 export const ROUTER_TUNE_REPORT_SCHEMA = 'router.tune.report.v1';
 export const ROUTER_WEIGHTS_SCHEMA = 'router.weights.v1';
@@ -76,6 +140,33 @@ export type RouterTuneStatus =
   | 'proposed'
   | 'insufficient-evidence'
   | 'zero-pool-merge-rate';
+
+/**
+ * The recorded host resource readings one evidence family contributes —
+ * dispatchd's launch receipts (`launch_vitals`, jobs.jsonl `launch`
+ * rows' mem_free_pct/swap_gb) or the slot-throttle detector's pool
+ * receipts (`pool_vitals`, jobs.jsonl `pool` rows' mem_free_pct/swap_gb).
+ * Coverage and means stay per-signal: a receipt that recorded only one
+ * reading, or a null/malformed value, drops that signal without
+ * touching the other. `pressured` counts member outcomes whose recorded
+ * vitals crossed a MEMORY_GUARD severe leg — free percentage under
+ * `lowFreePct` or swap over `swapBackstopGb`, the same lines the
+ * launch-pressure backlog's pressured cohort and router.weight-proposals
+ * apply — once per member however many legs breach. Advisory context
+ * like every sibling block, never the weight.
+ */
+export interface RouterTuneHostVitals {
+  /** Member outcomes whose standing receipt recorded a usable mem_free_pct. */
+  mem_free_known: number;
+  /** Mean recorded mem_free_pct over mem_free_known; null when mem_free_known is 0. */
+  mem_free_pct_mean: number | null;
+  /** Member outcomes whose standing receipt recorded a swap_gb figure. */
+  swap_known: number;
+  /** Mean recorded swap_gb over swap_known; null when swap_known is 0. */
+  swap_gb_mean: number | null;
+  /** Member outcomes whose recorded vitals crossed a MEMORY_GUARD severe leg. */
+  pressured: number;
+}
 
 export interface RouterTuneCohort {
   work_class: string | null;
@@ -109,6 +200,50 @@ export interface RouterTuneCohort {
    * diverge, so this counts decision-vs-launch fidelity, never a defect.
    */
   diverged: number;
+  /**
+   * Member outcomes carrying the market's recorded lane view — the
+   * newest route_decision row's `ranking_inputs` entry for the lane
+   * that ran, joined by the outcome fold as `o.market_view`: the
+   * lane_view() snapshot choose() sorted the eligible lanes on at
+   * decision time (utilization, empty_rate, yield_rate, latency_s,
+   * cost_class and posture). Because the join requires the outcome's
+   * standing lane, every view in a cohort describes that cohort's own
+   * lane — the block reads what the market itself saw of the executor
+   * behind the cohort's merge evidence: a rate built on lanes the
+   * market read as saturated, slow or costly reads differently than
+   * one built on lanes it read as free. `market_view` keeps each
+   * signal's own coverage and mean — `utilization` is the market's own
+   * derived running/max(1, target) ratio — and tallies the recorded
+   * `posture`/`cost_class` labels, largest first; a view whose entry
+   * parsed without a figure counts toward `market_view_known` but no
+   * signal cell. The same per-group figures router.weight-proposals
+   * carries, folded here per (work_class, lane) cohort. Advisory only
+   * — none of it feeds the weight. The block is null when no member
+   * recorded a view, never zero-filled.
+   */
+  market_view_known: number;
+  market_view: {
+    /** Member outcomes whose view recorded a utilization figure. */
+    utilization_known: number;
+    /** Mean recorded utilization; null when none recorded. */
+    utilization_mean: number | null;
+    /** Member outcomes whose view recorded an empty_rate figure. */
+    empty_rate_known: number;
+    /** Mean recorded empty_rate; null when none recorded. */
+    empty_rate_mean: number | null;
+    /** Member outcomes whose view recorded a yield_rate figure. */
+    yield_rate_known: number;
+    /** Mean recorded yield_rate; null when none recorded. */
+    yield_rate_mean: number | null;
+    /** Member outcomes whose view recorded a latency_s figure. */
+    latency_known: number;
+    /** Mean recorded latency seconds; null when none recorded. */
+    latency_s_mean: number | null;
+    /** Recorded posture label tallies; null when none recorded. */
+    postures: { posture: string; jobs: number }[] | null;
+    /** Recorded cost_class label tallies; null when none recorded. */
+    cost_classes: { cost_class: string; jobs: number }[] | null;
+  } | null;
   merge_rate: number | null;
   pool_resolved: number;
   pool_merge_rate: number | null;
@@ -149,8 +284,24 @@ export interface RouterTuneCohort {
    * honest zeros when the fold ran and no member carried the verdict.
    * Each tally is the recorded label's job count, largest first, capped
    * at eight entries; a label vocabulary no member recorded reports
-   * null, never an empty guess. Advisory only — none of it feeds the
-   * weight.
+   * null, never an empty guess. `empty_tags` tallies the fleet's
+   * recorded post-hoc empty-job triage — the `job.empty-tag.v1` rows
+   * `phm jobs empty --record` and the daemon's empty-tag-sync append to
+   * metrics/empty-tags.jsonl — so an empty finish reads with its
+   * recorded cause (work already on master, quota exhausted, blocked on
+   * a missing tool, genuinely no change needed, or the fleet's own
+   * unknown) beside the finish row's `empty_class` classification, the
+   * same `unknown_empty_tags` tally router.weight-proposals carries.
+   * The launch-decision verdicts carry
+   * their recorded reasons beside the counts — `skip_reasons`,
+   * `defer_reasons` and `noop_reasons` tally the standing decline's
+   * `skip_reason` (or `code:<skip_code>` for a gate-code-only decline),
+   * the keep-queued `defer_reason` and the terminal no-op `noop_reason`
+   * under the same keys the sibling's unknown_skip_reasons,
+   * unknown_defer_reasons and unknown_noop_reasons tallies apply, with
+   * 'unlabeled' marking a verdict row that recorded no bounded reason
+   * so the tallies still reconcile with the verdict counts. Advisory
+   * only — none of it feeds the weight.
    */
   non_held: {
     /** Member outcomes with no held merge. */
@@ -171,6 +322,15 @@ export interface RouterTuneCohort {
     failure_classes: { failure_class: string; jobs: number }[] | null;
     /** Recorded empty_class tallies; null when none recorded. */
     empty_classes: { empty_class: string; jobs: number }[] | null;
+    /**
+     * Recorded empty-tag tallies — the fleet's post-hoc `job.empty-tag.v1`
+     * triage of each member's empty finish (metrics/empty-tags.jsonl, the
+     * closed already_done/pool_cap/blocked/no_change_needed/unknown
+     * vocabulary), so an empty finish reads with its recorded cause
+     * instead of only the finish row's bare empty flag. Null when no
+     * member recorded a tag.
+     */
+    empty_tags: { tag: string; jobs: number }[] | null;
     /** Recorded batch-member task_outcome tallies; null when none recorded. */
     task_outcomes: { task_outcome: string; jobs: number }[] | null;
     /** Recorded publish-station publish_class tallies; null when none recorded. */
@@ -181,6 +341,26 @@ export interface RouterTuneCohort {
     provider_wall_triggers: { trigger: string; jobs: number }[] | null;
     /** Recorded slot-throttle pool_kind tallies; null when none recorded. */
     pool_kinds: { kind: string; jobs: number }[] | null;
+    /**
+     * Recorded skip-gate decline reasons behind `skipped` — the standing
+     * decline's `skip_reason`, or `code:<skip_code>` when the verdict row
+     * recorded only an integer gate code, or 'unlabeled' when it carried
+     * no bounded reason. Null when no member recorded a decline.
+     */
+    skip_reasons: { reason: string; jobs: number }[] | null;
+    /**
+     * Recorded keep-queued deferral reasons behind `deferred` — the
+     * standing defer row's `defer_reason`, or 'unlabeled' when it
+     * carried no bounded reason. Null when no member recorded a
+     * deferral.
+     */
+    defer_reasons: { reason: string; jobs: number }[] | null;
+    /**
+     * Recorded terminal no-op reasons behind `noop` — the standing
+     * empty-family row's `noop_reason`, or 'unlabeled' when it carried
+     * no bounded reason. Null when no member recorded a no-op verdict.
+     */
+    noop_reasons: { reason: string; jobs: number }[] | null;
   };
   /**
    * Member outcomes carrying recorded merge-queue evidence — the
@@ -274,6 +454,152 @@ export interface RouterTuneCohort {
     /** Mean recorded cumulative attempt count; null when none recorded. */
     attempt_mean: number | null;
   } | null;
+  /**
+   * Member outcomes carrying the fleet's recorded first-minute launch
+   * probe — launch-cost.jsonl's fleet.launch-cost.v1 rows the outcome
+   * fold joined as `launch_cost_status`/`launch_peak_processes`/
+   * `launch_mean_cpu_pct`/`launch_peak_cpu_pct`: the per-attempt
+   * process/CPU measurement the contrib/mac/launch_cost.py producer
+   * appends, the only per-attempt resource-cost evidence subscription
+   * lanes record. `launch_probe` is null when no member recorded a
+   * probe verdict. Advisory only — none of it feeds the weight.
+   */
+  launch_probe_known: number;
+  launch_probe: {
+    /** Member outcomes whose joined probe row recorded a 'measured' full-window status. */
+    measured: number;
+    /** Member outcomes whose probe recorded a peak process count. */
+    peak_processes_known: number;
+    /** Mean recorded peak process count; null when none recorded. */
+    peak_processes_mean: number | null;
+    /** Member outcomes whose probe recorded a mean CPU figure. */
+    mean_cpu_pct_known: number;
+    /** Mean recorded mean-CPU percent of one core; null when none recorded. */
+    mean_cpu_pct_mean: number | null;
+    /** Member outcomes whose probe recorded a peak CPU figure. */
+    peak_cpu_pct_known: number;
+    /** Mean recorded peak CPU percent of one core; null when none recorded. */
+    peak_cpu_pct_mean: number | null;
+  } | null;
+  /**
+   * Member outcomes whose standing dispatch claim recorded host resource
+   * readings — dispatchd's `launch` receipts joined as
+   * `launch_mem_free_pct`/`launch_swap_gb`: the fleet's own memory_pressure
+   * free percentage and vm.swapusage figure stamped on the tick that
+   * dispatched the job, the dispatch-time environment behind the cohort's
+   * merge evidence. The newest launch row stands and a later unmeasured
+   * launch clears an earlier posture, so the block describes the last
+   * recorded dispatch, never an average over attempts. Lanes whose work
+   * runs off this machine and batch members (whose wrapper owns the
+   * launch row) keep both null — coverage, never a guessed posture. The
+   * block is null when no member recorded launch vitals, never
+   * zero-filled. Advisory only — never the weight.
+   */
+  launch_vitals_known: number;
+  launch_vitals: RouterTuneHostVitals | null;
+  /**
+   * Member outcomes whose standing slot-throttle receipt recorded host
+   * resource readings — dispatchd's `pool` rows joined as
+   * `pool_mem_free_pct`/`pool_swap_gb`: the scanning tick's host reading
+   * at provider-limit detection time, detection-time environment beside
+   * the pool kind. Like the launch vitals the readings join only inside
+   * the producer's bounded shapes and a receipt that recorded no vitals
+   * contributes kind evidence but no coverage here. The block is null
+   * when no member recorded pool vitals, never zero-filled. Advisory
+   * only — never the weight.
+   */
+  pool_vitals_known: number;
+  pool_vitals: RouterTuneHostVitals | null;
+  /**
+   * Member outcomes carrying a recorded `repo` — the bounded repo
+   * label the outcome fold joined (a bare fleet name or `owner/repo`
+   * pair, newest recognized value wins). `repos` tallies the recorded
+   * labels over the same members, largest first, capped at eight —
+   * the repo mix behind the cohort's merge figure shows here as
+   * advisory context, the same per-group tally router.weight-proposals
+   * carries. Null when no member recorded a repo — never zero-filled.
+   * Advisory only — never the weight.
+   */
+  repos_known: number;
+  repos: { repo: string; jobs: number }[] | null;
+  /**
+   * Member outcomes carrying a recorded executor `model` — the launch
+   * label the job's rows stamped, joined newest-explicit-wins like
+   * lane. Values over 128 chars are skipped, never truncated into a
+   * misleading cell — the same bound router.weight-proposals applies,
+   * since the fold joins model/tier as free trimmed strings. `models`
+   * tallies the recorded labels, largest first: the cohort's merge
+   * rate pools every model the lane ran, so a rate carried by one
+   * executor reads differently than one spread across the roster.
+   * Null when no member recorded a model — never zero-filled.
+   * Advisory only — never the weight.
+   */
+  models_known: number;
+  models: { model: string; jobs: number }[] | null;
+  /**
+   * Member outcomes carrying a recorded queue `tier` — the scope
+   * budget the job launched under, joined newest-explicit-wins like
+   * model under the same 128-char bound. `tiers` tallies the recorded
+   * labels, largest first: a cohort mixing frontier-scope runs with
+   * fast-tier work reads differently than a single-tier one. Null
+   * when no member recorded a tier — never zero-filled. Advisory
+   * only — never the weight.
+   */
+  tiers_known: number;
+  tiers: { tier: string; jobs: number }[] | null;
+  /**
+   * Member outcomes carrying a recorded `sublane` — dispatchd's
+   * broker-share marker (the SUBLANE claude:fable word stamped on
+   * claude-lane jobs). `sublanes` tallies the recorded labels,
+   * largest first: a fable row's `model` field carries the lane's
+   * configured launch label rather than the model that ran, so the
+   * sublane word is the only recorded marker of which pool share
+   * produced the merge. Null when no member recorded a sublane —
+   * never zero-filled. Advisory only — never the weight.
+   */
+  sublanes_known: number;
+  sublanes: { sublane: string; jobs: number }[] | null;
+  /**
+   * Member outcomes carrying a recorded batch-session receipt —
+   * `batch` is the shared RQ-BATCH-* session id the member's
+   * batch_claim/task_outcome rows or finish bundle link recorded (a
+   * later solo claim or unbundled finish clears it). Batch members
+   * share one session and end through the task_outcome word rather
+   * than a per-member finish row, so a cohort's merge rate built
+   * partly on batched work reads differently than one built on solo
+   * dispatches. `batch_members_known` counts members with a standing
+   * batch receipt; `batch_size_known`/`batch_size_mean` keep the
+   * session's recorded member count as coverage and mean over the
+   * subset whose session rows survived the retained tail — null mean
+   * when none recorded, never a guessed size. `areas_known`/`areas`
+   * tally the batch claim's recorded source-area labels — the code
+   * surface the cohort's batched merges touched — over the same
+   * members, largest first; solo claims record no area, so the count
+   * never exceeds the batched share. All stay zero/null when no
+   * member recorded batch evidence — never zero-filled. Advisory
+   * only — never the weight.
+   */
+  batch_members_known: number;
+  batch_size_known: number;
+  batch_size_mean: number | null;
+  areas_known: number;
+  areas: { area: string; jobs: number }[] | null;
+  /**
+   * Member outcomes carrying a recorded experiment label — `ab`/`arm`,
+   * the router-queue line's A/B experiment tag and arm name
+   * dispatchd's metric() stamps on every jobs.jsonl row, joined
+   * newest-recognized-wins in the bounded job-tag shape. An
+   * experiment's arms are the comparison the fleet actually runs, so
+   * a cohort pooling control and treatment reads differently than a
+   * single-arm one: `experiment_arms` tallies the recorded (ab, arm)
+   * cells, jobs descending then ab/arm ascending, capped at eight —
+   * the same honest key foldExperimentArms and
+   * router.weight-proposals use, a missing half staying null. Null
+   * when no member recorded a label — never zero-filled. Advisory
+   * only — never the weight.
+   */
+  experiment_arms_known: number;
+  experiment_arms: { ab: string | null; arm: string | null; jobs: number }[] | null;
   weight: number | null;
   status: RouterTuneStatus;
 }
@@ -347,6 +673,46 @@ export interface RouterTuneReport {
   cohorts: RouterTuneCohort[];
   weights: RouterWeightProposal[];
   applied: RouterTuneApplied | null;
+  /**
+   * Health of the outside-PR outcome journal tail behind the community-
+   * seat tallies — non-fleet PR outcomes per attributed agent
+   * (community-seats.ts). 'unreported' means the caller supplied no read —
+   * distinct from 'missing' (no journal yet) and the degraded states.
+   * Outside PRs carry no lane or work_class, so the tallies are advisory
+   * context that never enters a cohort or its weight — the same section
+   * router.weight-proposals reports beside its own proposals.
+   */
+  community_seats_state: CommunitySeatsState | 'unreported';
+  /** True when the journal tail was cut; seat counts cover the newest bytes only. */
+  community_seats_truncated: boolean;
+  /** Journal lines rejected by the parser; null unless state==='read'. */
+  community_seats_ignored: number | null;
+  /** Evidence window the seat tallies were folded under, in days; null unless state==='read'. */
+  community_seats_window_days: number | null;
+  /**
+   * Per attributed-agent outside-PR tallies — merge verdicts, closure
+   * counts and the journaled latency/review/CI/diff evidence
+   * community-seats.ts folds (community_seats_coverage carries the newest
+   * scan receipt's source/revert-ledger state). Null unless
+   * community_seats_state==='read'; an empty array then means no outside
+   * merges or closures were journaled inside the window, a real
+   * measurement.
+   */
+  community_seats: CommunitySeatOutcome[] | null;
+  /**
+   * Per-area community outcome tallies over the same in-window
+   * submission cohort — the journaled `areas` labels folded by
+   * `foldCommunityAreas`. Null unless community_seats_state==='read';
+   * advisory context only — outside PRs carry no lane or work_class, so
+   * area cells never enter a cohort or its weight.
+   */
+  community_seats_areas: CommunityAreaTally | null;
+  /**
+   * Newest scan receipt's coverage fields — gh source state, revert-ledger
+   * state and degraded/partial repo reads. Null when no scan row parsed or
+   * the journal was not read; the tallies then carry no coverage context.
+   */
+  community_seats_coverage: CommunitySeatsCoverage | null;
 }
 
 export interface RouterTuneOptions {
@@ -356,6 +722,17 @@ export interface RouterTuneOptions {
   /** Append deduplicated router.weights.v1 rows to metrics/router-weights.jsonl. */
   apply?: boolean;
   now?: Date;
+  /**
+   * Outside-PR community-seat read (`metrics/outside-pr-outcomes.jsonl`,
+   * see community-seats.ts). Absent or null leaves community_seats_state
+   * 'unreported' — distinct from 'missing' (no journal yet) — and the
+   * seat tallies null. Advisory context only: outside PRs carry no lane
+   * or work_class, so the tallies never enter a (work_class, lane)
+   * cohort or its weight. The journal is independent of the jobs ledger:
+   * the seats report whenever a read was supplied, even when the outcome
+   * fold found no usable jobs ledger.
+   */
+  communitySeats?: OutsidePrCommunitySeatsRead | null;
 }
 
 const r6 = (v: number): number => Math.round(v * 1e6) / 1e6;
@@ -364,6 +741,32 @@ const str = (v: unknown): string | null =>
 
 /** Top recorded label entries kept per non_held tally — the same bound router.weight-proposals applies. */
 const NON_HELD_TALLY_LIMIT = 8;
+
+/**
+ * Longest recorded executor label (model/tier) kept per cohort — the
+ * same 128-char bound router.weight-proposals applies. The outcome
+ * fold joins model/tier as free trimmed strings, so a longer recorded
+ * value is skipped here, never truncated into a misleading cell.
+ */
+const MAX_EXECUTOR_LABEL_CHARS = 128;
+
+/** One recorded experiment-label cell: the (ab, arm) pair with its job count; a missing half stays null. */
+interface ExperimentArmCell { ab: string | null; arm: string | null; jobs: number }
+
+/**
+ * Deterministic (ab, arm) cell order — jobs descending, then ab, then
+ * arm, the same ordering foldExperimentArms and router.weight-proposals
+ * apply (a missing half sorts as the empty string). The result is
+ * capped at NON_HELD_TALLY_LIMIT with the largest cells kept; null
+ * when no member recorded an experiment label.
+ */
+const rankArmCells = (cells: ReadonlyMap<string, ExperimentArmCell>): ExperimentArmCell[] | null =>
+  cells.size === 0
+    ? null
+    : [...cells.values()]
+        .sort((a, b) => b.jobs - a.jobs || (a.ab ?? '').localeCompare(b.ab ?? '') || (a.arm ?? '').localeCompare(b.arm ?? ''))
+        .slice(0, NON_HELD_TALLY_LIMIT)
+        .map(({ ab, arm, jobs }) => ({ ab, arm, jobs }));
 
 /**
  * Rank a recorded-label tally into `{<field>: label, jobs}` entries,
@@ -416,6 +819,17 @@ interface CohortAcc {
   hinted: number;
   overridden: number;
   diverged: number;
+  marketViewKnown: number;
+  marketViewUtilKnown: number;
+  marketViewUtilSum: number;
+  marketViewEmptyKnown: number;
+  marketViewEmptySum: number;
+  marketViewYieldKnown: number;
+  marketViewYieldSum: number;
+  marketViewLatencyKnown: number;
+  marketViewLatencySum: number;
+  marketViewPostures: Map<string, number>;
+  marketViewCostClasses: Map<string, number>;
   ciKnown: number;
   ciTrue: number;
   mergedCostSum: number;
@@ -441,11 +855,15 @@ interface CohortAcc {
   nonHeldProviderWalls: number;
   nonHeldFailureClasses: Map<string, number>;
   nonHeldEmptyClasses: Map<string, number>;
+  nonHeldEmptyTags: Map<string, number>;
   nonHeldTaskOutcomes: Map<string, number>;
   nonHeldPublishClasses: Map<string, number>;
   nonHeldHandoffTriggers: Map<string, number>;
   nonHeldProviderWallTriggers: Map<string, number>;
   nonHeldPoolKinds: Map<string, number>;
+  nonHeldSkipReasons: Map<string, number>;
+  nonHeldDeferReasons: Map<string, number>;
+  nonHeldNoopReasons: Map<string, number>;
   mergeQueueKnown: number;
   mergeQueueBlocked: number;
   mergeQueueBlockedReasons: Map<string, number>;
@@ -465,6 +883,41 @@ interface CohortAcc {
   launchFailActions: Map<string, number>;
   launchFailAttemptKnown: number;
   launchFailAttemptSum: number;
+  launchProbeKnown: number;
+  launchProbeMeasured: number;
+  launchPeakProcKnown: number;
+  launchPeakProcSum: number;
+  launchMeanCpuKnown: number;
+  launchMeanCpuSum: number;
+  launchPeakCpuKnown: number;
+  launchPeakCpuSum: number;
+  launchVitalsKnown: number;
+  launchMemFreeKnown: number;
+  launchMemFreeSum: number;
+  launchSwapKnown: number;
+  launchSwapSum: number;
+  launchPressured: number;
+  poolVitalsKnown: number;
+  poolMemFreeKnown: number;
+  poolMemFreeSum: number;
+  poolSwapKnown: number;
+  poolSwapSum: number;
+  poolPressured: number;
+  reposKnown: number;
+  repoLabels: Map<string, number>;
+  modelsKnown: number;
+  modelLabels: Map<string, number>;
+  tiersKnown: number;
+  tierLabels: Map<string, number>;
+  sublanesKnown: number;
+  sublaneLabels: Map<string, number>;
+  batchMembers: number;
+  batchSizeKnown: number;
+  batchSizeSum: number;
+  areasKnown: number;
+  areaLabels: Map<string, number>;
+  experimentArmsKnown: number;
+  experimentArmCells: Map<string, ExperimentArmCell>;
 }
 
 const cohortKey = (workClass: string | null, lane: string): string =>
@@ -478,6 +931,11 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
   const c = acc.get(key) ?? {
     work_class: workClass, lane, attempts: 0, resolved: 0, merged: 0, reverted: 0,
     hinted: 0, overridden: 0, diverged: 0,
+    marketViewKnown: 0, marketViewUtilKnown: 0, marketViewUtilSum: 0,
+    marketViewEmptyKnown: 0, marketViewEmptySum: 0,
+    marketViewYieldKnown: 0, marketViewYieldSum: 0,
+    marketViewLatencyKnown: 0, marketViewLatencySum: 0,
+    marketViewPostures: new Map(), marketViewCostClasses: new Map(),
     ciKnown: 0, ciTrue: 0, mergedCostSum: 0, mergedCostN: 0, wallSum: 0, wallN: 0,
     crossReviewKnown: 0, crossApprove: 0, crossReject: 0, crossFailed: 0, crossSkipped: 0,
     reviewLoadKnown: 0, reviewLoadTriggered: 0, reviewLoadRefused: 0,
@@ -485,9 +943,10 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     nonHeld: 0, nonHeldEmpty: 0, nonHeldNonzeroExit: 0,
     nonHeldSkipped: 0, nonHeldDeferred: 0, nonHeldNoop: 0, nonHeldProviderWalls: 0,
     nonHeldFailureClasses: new Map(), nonHeldEmptyClasses: new Map(),
-    nonHeldTaskOutcomes: new Map(), nonHeldPublishClasses: new Map(),
+    nonHeldEmptyTags: new Map(), nonHeldTaskOutcomes: new Map(), nonHeldPublishClasses: new Map(),
     nonHeldHandoffTriggers: new Map(), nonHeldProviderWallTriggers: new Map(),
-    nonHeldPoolKinds: new Map(),
+    nonHeldPoolKinds: new Map(), nonHeldSkipReasons: new Map(),
+    nonHeldDeferReasons: new Map(), nonHeldNoopReasons: new Map(),
     mergeQueueKnown: 0, mergeQueueBlocked: 0, mergeQueueBlockedReasons: new Map(),
     mergeQueueCheckFailures: 0, mergeQueueRequiredCheckFailures: 0,
     mergeQueueChecksPassed: 0, mergeQueueConflicts: 0, mergeQueueRetries: 0,
@@ -495,6 +954,21 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     redMasterKnown: 0, redMasterUnresolved: 0, redMasterFixKnown: 0, redMasterFixSum: 0,
     launchFailuresKnown: 0, launchFailReasons: new Map(), launchFailClasses: new Map(),
     launchFailActions: new Map(), launchFailAttemptKnown: 0, launchFailAttemptSum: 0,
+    launchProbeKnown: 0, launchProbeMeasured: 0,
+    launchPeakProcKnown: 0, launchPeakProcSum: 0,
+    launchMeanCpuKnown: 0, launchMeanCpuSum: 0,
+    launchPeakCpuKnown: 0, launchPeakCpuSum: 0,
+    launchVitalsKnown: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0,
+    launchSwapKnown: 0, launchSwapSum: 0, launchPressured: 0,
+    poolVitalsKnown: 0, poolMemFreeKnown: 0, poolMemFreeSum: 0,
+    poolSwapKnown: 0, poolSwapSum: 0, poolPressured: 0,
+    reposKnown: 0, repoLabels: new Map(),
+    modelsKnown: 0, modelLabels: new Map(),
+    tiersKnown: 0, tierLabels: new Map(),
+    sublanesKnown: 0, sublaneLabels: new Map(),
+    batchMembers: 0, batchSizeKnown: 0, batchSizeSum: 0,
+    areasKnown: 0, areaLabels: new Map(),
+    experimentArmsKnown: 0, experimentArmCells: new Map(),
   };
   c.attempts++;
   // Decision-fidelity coverage counts ride the same member set: the
@@ -505,6 +979,27 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
   if (o.market_preferred !== null) c.hinted++;
   if (o.market_override !== null) c.overridden++;
   if (o.lane !== null && o.market_lane !== null && o.lane !== o.market_lane) c.diverged++;
+  // The market's recorded lane view is decision-time market evidence
+  // about the executor behind each outcome's merge verdict — the same
+  // newest route_decision's ranking_inputs entry for the lane that ran,
+  // the lane_view() snapshot choose() sorted on. Each signal keeps its
+  // own coverage like every sibling mean: a view whose entry parsed
+  // without a figure counts toward marketViewKnown but no signal cell,
+  // and the posture/cost_class labels tally only when recorded. The
+  // join requires the outcome's standing lane, so every view here
+  // describes the cohort's own lane. Advisory only — none of it feeds
+  // the weight; the same per-group fold router.weight-proposals
+  // applies.
+  if (o.market_view !== null) {
+    c.marketViewKnown++;
+    const view = o.market_view;
+    if (view.utilization !== null) { c.marketViewUtilKnown++; c.marketViewUtilSum += view.utilization; }
+    if (view.empty_rate !== null) { c.marketViewEmptyKnown++; c.marketViewEmptySum += view.empty_rate; }
+    if (view.yield_rate !== null) { c.marketViewYieldKnown++; c.marketViewYieldSum += view.yield_rate; }
+    if (view.latency_s !== null) { c.marketViewLatencyKnown++; c.marketViewLatencySum += view.latency_s; }
+    if (view.posture !== null) incrementTally(c.marketViewPostures, view.posture);
+    if (view.cost_class !== null) incrementTally(c.marketViewCostClasses, view.cost_class);
+  }
   if (o.merged !== null) {
     c.resolved++;
     if (o.merged) {
@@ -553,24 +1048,51 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
   // merge — closed, reverted or still unresolved — tallies the recorded
   // verdicts the outcome fold already joined, the same advisory context
   // router.weight-proposals' unknown cohort carries. The finish verdicts
-  // (empty diff, nonzero exit, failure/empty classes), the batch member's
+  // (empty diff, nonzero exit, failure/empty classes) plus the fleet's
+  // recorded post-hoc empty-tag triage, the batch member's
   // task_outcome word and the publish-station class say what the work
   // recorded; the launch-decision verdicts (skipped/deferred/noop) say the
-  // fleet chose not to run or hold it; the handoff advisory, confirmed
-  // autobackoff hold and slot-throttle receipt say the provider environment
-  // intervened. A reverted merge reaches publish but never holds, so it
+  // fleet chose not to run or hold it — and each carries its recorded
+  // reason beside the count: the standing decline's skip_reason (or
+  // `code:<skip_code>` for a gate-code-only decline, 'unlabeled' when the
+  // verdict row recorded no bounded reason), the keep-queued defer_reason
+  // and the terminal no-op noop_reason, the same keys the sibling's
+  // unknown_skip_reasons/unknown_defer_reasons/unknown_noop_reasons
+  // tallies apply so the tallies reconcile with the verdict counts; the
+  // handoff advisory, confirmed autobackoff hold and slot-throttle
+  // receipt say the provider environment intervened. A reverted merge
+  // reaches publish but never holds, so it
   // lands here with whatever stage verdicts its run recorded. Advisory
   // only — none of it feeds the weight.
   if (!(o.merged === true && o.reverted !== true)) {
     c.nonHeld++;
     if (o.empty === true) c.nonHeldEmpty++;
     if (o.exit_code !== null && o.exit_code !== 0) c.nonHeldNonzeroExit++;
-    if (o.skipped === true) c.nonHeldSkipped++;
-    if (o.deferred === true) c.nonHeldDeferred++;
-    if (o.noop === true) c.nonHeldNoop++;
+    if (o.skipped === true) {
+      c.nonHeldSkipped++;
+      incrementTally(c.nonHeldSkipReasons,
+        o.skip_reason ?? (o.skip_code !== null ? `code:${o.skip_code}` : 'unlabeled'));
+    }
+    if (o.deferred === true) {
+      c.nonHeldDeferred++;
+      incrementTally(c.nonHeldDeferReasons, o.defer_reason ?? 'unlabeled');
+    }
+    if (o.noop === true) {
+      c.nonHeldNoop++;
+      incrementTally(c.nonHeldNoopReasons, o.noop_reason ?? 'unlabeled');
+    }
     if (o.provider_wall_pattern !== null) c.nonHeldProviderWalls++;
     if (o.failure_class !== null) incrementTally(c.nonHeldFailureClasses, o.failure_class);
     if (o.empty_class !== null) incrementTally(c.nonHeldEmptyClasses, o.empty_class);
+    // The fleet's recorded post-hoc empty-job triage — the same
+    // job.empty-tag.v1 vocabulary router.weight-proposals' unknown cohort
+    // tallies as unknown_empty_tags. The tag joins by job id from
+    // metrics/empty-tags.jsonl, so it stands beside the finish row's own
+    // empty_class classification: an empty finish reads with its recorded
+    // cause (already_done, pool_cap, blocked, no_change_needed or the
+    // fleet's own unknown) instead of only the bare empty flag. Each
+    // member contributes once per recorded tag, largest first.
+    if (o.empty_tag !== null) incrementTally(c.nonHeldEmptyTags, o.empty_tag);
     if (o.task_outcome !== null) incrementTally(c.nonHeldTaskOutcomes, o.task_outcome);
     if (o.publish_class !== null) incrementTally(c.nonHeldPublishClasses, o.publish_class);
     if (o.handoff_trigger !== null) incrementTally(c.nonHeldHandoffTriggers, o.handoff_trigger);
@@ -631,6 +1153,66 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     if (o.launch_fail_action !== null) incrementTally(c.launchFailActions, o.launch_fail_action);
     if (o.launch_fail_attempt !== null) { c.launchFailAttemptKnown++; c.launchFailAttemptSum += o.launch_fail_attempt; }
   }
+  // Host-resource evidence: the same recorded environment figures
+  // router.weight-proposals reports per group, folded here per
+  // (work_class, lane) cohort. `launch_probe` tallies the fleet's
+  // first-minute launch-cost probe the outcome fold joined — gated on
+  // the standing probe verdict like the sibling fold, with each figure
+  // keeping its own coverage inside. `launch_vitals` and `pool_vitals`
+  // keep the dispatch receipts' and slot-throttle detector's host
+  // mem_free_pct/swap_gb readings as per-signal coverage and means;
+  // each `pressured` count applies the fleet's own MEMORY_GUARD severe
+  // legs — free below lowFreePct or swap over swapBackstopGb, the same
+  // lines the launch-pressure backlog's pressured cohort uses — once
+  // per member however many legs breach. Advisory context like every
+  // sibling block — none of it feeds the weight.
+  if (o.launch_cost_status !== null) {
+    c.launchProbeKnown++;
+    if (o.launch_cost_status === 'measured') c.launchProbeMeasured++;
+    if (o.launch_peak_processes !== null) { c.launchPeakProcKnown++; c.launchPeakProcSum += o.launch_peak_processes; }
+    if (o.launch_mean_cpu_pct !== null) { c.launchMeanCpuKnown++; c.launchMeanCpuSum += o.launch_mean_cpu_pct; }
+    if (o.launch_peak_cpu_pct !== null) { c.launchPeakCpuKnown++; c.launchPeakCpuSum += o.launch_peak_cpu_pct; }
+  }
+  if (o.launch_mem_free_pct !== null || o.launch_swap_gb !== null) c.launchVitalsKnown++;
+  if (o.launch_mem_free_pct !== null) { c.launchMemFreeKnown++; c.launchMemFreeSum += o.launch_mem_free_pct; }
+  if (o.launch_swap_gb !== null) { c.launchSwapKnown++; c.launchSwapSum += o.launch_swap_gb; }
+  if ((o.launch_mem_free_pct !== null && o.launch_mem_free_pct < MEMORY_GUARD.lowFreePct)
+      || (o.launch_swap_gb !== null && o.launch_swap_gb > MEMORY_GUARD.swapBackstopGb)) c.launchPressured++;
+  if (o.pool_mem_free_pct !== null || o.pool_swap_gb !== null) c.poolVitalsKnown++;
+  if (o.pool_mem_free_pct !== null) { c.poolMemFreeKnown++; c.poolMemFreeSum += o.pool_mem_free_pct; }
+  if (o.pool_swap_gb !== null) { c.poolSwapKnown++; c.poolSwapSum += o.pool_swap_gb; }
+  if ((o.pool_mem_free_pct !== null && o.pool_mem_free_pct < MEMORY_GUARD.lowFreePct)
+      || (o.pool_swap_gb !== null && o.pool_swap_gb > MEMORY_GUARD.swapBackstopGb)) c.poolPressured++;
+  // Composition evidence: the recorded identity and executor mix behind
+  // the cohort's outcomes — the same per-group tallies
+  // router.weight-proposals carries, folded here over every member
+  // outcome (resolved or not, the cohort's attempts). `repo`, `model`,
+  // `tier`, `sublane`, `ab`/`arm`, `batch`, `batch_size` and `area` are
+  // launch, claim and session receipts the outcome fold already joined
+  // in bounded shapes; model/tier alone arrive as free strings, so
+  // overlong recorded values are skipped here under the sibling's
+  // 128-char bound, never truncated into a misleading cell. The
+  // (ab, arm) pair keys its cell with the missing half null — the
+  // same honest key foldExperimentArms uses. Advisory only — none of
+  // it feeds the weight.
+  if (o.repo !== null) { c.reposKnown++; incrementTally(c.repoLabels, o.repo); }
+  if (o.model !== null && o.model.length <= MAX_EXECUTOR_LABEL_CHARS) {
+    c.modelsKnown++; incrementTally(c.modelLabels, o.model);
+  }
+  if (o.tier !== null && o.tier.length <= MAX_EXECUTOR_LABEL_CHARS) {
+    c.tiersKnown++; incrementTally(c.tierLabels, o.tier);
+  }
+  if (o.sublane !== null) { c.sublanesKnown++; incrementTally(c.sublaneLabels, o.sublane); }
+  if (o.batch !== null) c.batchMembers++;
+  if (o.batch_size !== null) { c.batchSizeKnown++; c.batchSizeSum += o.batch_size; }
+  if (o.area !== null) { c.areasKnown++; incrementTally(c.areaLabels, o.area); }
+  if (o.ab !== null || o.arm !== null) {
+    c.experimentArmsKnown++;
+    const cellKey = JSON.stringify([o.ab, o.arm]);
+    const cell = c.experimentArmCells.get(cellKey) ?? { ab: o.ab, arm: o.arm, jobs: 0 };
+    cell.jobs++;
+    c.experimentArmCells.set(cellKey, cell);
+  }
   acc.set(key, c);
 }
 
@@ -686,6 +1268,7 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
   if (!Number.isFinite(maxShift) || maxShift <= 0 || maxShift > 1) throw new RangeError('maxShift must be in (0, 1]');
   const now = opts.now ?? new Date();
   const generatedAt = now.toISOString();
+  const seats = opts.communitySeats ?? null;
 
   const [outcomeRead, market] = await Promise.all([
     readRouterOutcomes({ runsDir }),
@@ -737,6 +1320,19 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
       hinted: c.hinted,
       overridden: c.overridden,
       diverged: c.diverged,
+      market_view_known: c.marketViewKnown,
+      market_view: c.marketViewKnown === 0 ? null : {
+        utilization_known: c.marketViewUtilKnown,
+        utilization_mean: c.marketViewUtilKnown === 0 ? null : r6(c.marketViewUtilSum / c.marketViewUtilKnown),
+        empty_rate_known: c.marketViewEmptyKnown,
+        empty_rate_mean: c.marketViewEmptyKnown === 0 ? null : r6(c.marketViewEmptySum / c.marketViewEmptyKnown),
+        yield_rate_known: c.marketViewYieldKnown,
+        yield_rate_mean: c.marketViewYieldKnown === 0 ? null : r6(c.marketViewYieldSum / c.marketViewYieldKnown),
+        latency_known: c.marketViewLatencyKnown,
+        latency_s_mean: c.marketViewLatencyKnown === 0 ? null : r6(c.marketViewLatencySum / c.marketViewLatencyKnown),
+        postures: topJobs(c.marketViewPostures, 'posture'),
+        cost_classes: topJobs(c.marketViewCostClasses, 'cost_class'),
+      },
       merge_rate: mergeRate,
       pool_resolved: pool.resolved,
       pool_merge_rate: poolRate,
@@ -760,11 +1356,15 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
         provider_walls: c.nonHeldProviderWalls,
         failure_classes: topJobs(c.nonHeldFailureClasses, 'failure_class'),
         empty_classes: topJobs(c.nonHeldEmptyClasses, 'empty_class'),
+        empty_tags: topJobs(c.nonHeldEmptyTags, 'tag'),
         task_outcomes: topJobs(c.nonHeldTaskOutcomes, 'task_outcome'),
         publish_classes: topJobs(c.nonHeldPublishClasses, 'publish_class'),
         handoff_triggers: topJobs(c.nonHeldHandoffTriggers, 'trigger'),
         provider_wall_triggers: topJobs(c.nonHeldProviderWallTriggers, 'trigger'),
         pool_kinds: topJobs(c.nonHeldPoolKinds, 'kind'),
+        skip_reasons: topJobs(c.nonHeldSkipReasons, 'reason'),
+        defer_reasons: topJobs(c.nonHeldDeferReasons, 'reason'),
+        noop_reasons: topJobs(c.nonHeldNoopReasons, 'reason'),
       },
       merge_queue_known: c.mergeQueueKnown,
       merge_queue: c.mergeQueueKnown === 0 ? null : {
@@ -790,6 +1390,47 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
         attempt_known: c.launchFailAttemptKnown,
         attempt_mean: c.launchFailAttemptKnown === 0 ? null : r6(c.launchFailAttemptSum / c.launchFailAttemptKnown),
       },
+      launch_probe_known: c.launchProbeKnown,
+      launch_probe: c.launchProbeKnown === 0 ? null : {
+        measured: c.launchProbeMeasured,
+        peak_processes_known: c.launchPeakProcKnown,
+        peak_processes_mean: c.launchPeakProcKnown === 0 ? null : r6(c.launchPeakProcSum / c.launchPeakProcKnown),
+        mean_cpu_pct_known: c.launchMeanCpuKnown,
+        mean_cpu_pct_mean: c.launchMeanCpuKnown === 0 ? null : r6(c.launchMeanCpuSum / c.launchMeanCpuKnown),
+        peak_cpu_pct_known: c.launchPeakCpuKnown,
+        peak_cpu_pct_mean: c.launchPeakCpuKnown === 0 ? null : r6(c.launchPeakCpuSum / c.launchPeakCpuKnown),
+      },
+      launch_vitals_known: c.launchVitalsKnown,
+      launch_vitals: c.launchVitalsKnown === 0 ? null : {
+        mem_free_known: c.launchMemFreeKnown,
+        mem_free_pct_mean: c.launchMemFreeKnown === 0 ? null : r6(c.launchMemFreeSum / c.launchMemFreeKnown),
+        swap_known: c.launchSwapKnown,
+        swap_gb_mean: c.launchSwapKnown === 0 ? null : r6(c.launchSwapSum / c.launchSwapKnown),
+        pressured: c.launchPressured,
+      },
+      pool_vitals_known: c.poolVitalsKnown,
+      pool_vitals: c.poolVitalsKnown === 0 ? null : {
+        mem_free_known: c.poolMemFreeKnown,
+        mem_free_pct_mean: c.poolMemFreeKnown === 0 ? null : r6(c.poolMemFreeSum / c.poolMemFreeKnown),
+        swap_known: c.poolSwapKnown,
+        swap_gb_mean: c.poolSwapKnown === 0 ? null : r6(c.poolSwapSum / c.poolSwapKnown),
+        pressured: c.poolPressured,
+      },
+      repos_known: c.reposKnown,
+      repos: c.reposKnown === 0 ? null : topJobs(c.repoLabels, 'repo'),
+      models_known: c.modelsKnown,
+      models: c.modelsKnown === 0 ? null : topJobs(c.modelLabels, 'model'),
+      tiers_known: c.tiersKnown,
+      tiers: c.tiersKnown === 0 ? null : topJobs(c.tierLabels, 'tier'),
+      sublanes_known: c.sublanesKnown,
+      sublanes: c.sublanesKnown === 0 ? null : topJobs(c.sublaneLabels, 'sublane'),
+      batch_members_known: c.batchMembers,
+      batch_size_known: c.batchSizeKnown,
+      batch_size_mean: c.batchSizeKnown === 0 ? null : r6(c.batchSizeSum / c.batchSizeKnown),
+      areas_known: c.areasKnown,
+      areas: c.areasKnown === 0 ? null : topJobs(c.areaLabels, 'area'),
+      experiment_arms_known: c.experimentArmsKnown,
+      experiment_arms: rankArmCells(c.experimentArmCells),
       weight,
       status,
     };
@@ -867,5 +1508,16 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
     cohorts: rows,
     weights,
     applied,
+    // Community seats are an independent journal, not a jobs-ledger join:
+    // they report whenever the caller supplied a read, even when the jobs
+    // ledger itself was unavailable — the same rule
+    // router.weight-proposals applies.
+    community_seats_state: (seats?.state ?? 'unreported') as RouterTuneReport['community_seats_state'],
+    community_seats_truncated: seats?.state === 'read' ? seats.truncated : false,
+    community_seats_ignored: seats?.state === 'read' ? seats.ignored_rows : null,
+    community_seats_window_days: seats?.state === 'read' ? seats.window_days : null,
+    community_seats: seats?.state === 'read' ? seats.seats : null,
+    community_seats_areas: seats?.state === 'read' ? seats.areas : null,
+    community_seats_coverage: seats?.state === 'read' ? seats.coverage : null,
   };
 }

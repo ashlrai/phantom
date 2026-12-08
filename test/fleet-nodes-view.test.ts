@@ -812,6 +812,53 @@ describe('phm nodes', () => {
     expect(out).not.toContain('unverified caps');
   });
 
+  it('tags this computer\'s advertised local-model caps when the oMLX endpoint refuses — never a peer\'s', async () => {
+    // Caps are join-time state and `omlx serve` can stop long after the
+    // join: without the re-check a node claiming omlx compute nothing can
+    // serve reads ready on the fleet overview forever — the same
+    // dishonest-capacity verdict `phm node status`/`list` and contributor
+    // status name. The endpoint is loopback on THIS machine: node-b
+    // advertises the same caps but its server answers on node-b, which no
+    // read here can reach — its own status/doctor owns that evidence — so
+    // its row stays untagged and the probe runs once for self only.
+    const refusedFetch = vi.fn(async () => {
+      throw Object.assign(new TypeError('fetch failed'),
+        { cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8000'), { code: 'ECONNREFUSED' }) });
+    });
+    const d: NodesCliDeps = { ...deps(tailnet([peer('node-b', true)]), registry([
+      node('node-a', { caps: ['omlx', 'build'] }),
+      node('node-b', { caps: ['omlx'] }),
+    ])), omlxEndpoint: { fetch: refusedFetch as unknown as typeof fetch } };
+    const { out } = await run([], d);
+    const [self, peerRow] = out.split('\n');
+    expect(self).toContain('lanes build,omlx | omlx endpoint down');
+    expect(peerRow).toContain('lanes omlx');
+    expect(peerRow).not.toContain('omlx endpoint down');
+    expect(refusedFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps --json the pure projection with no probe paid, and an answering or unjudgeable endpoint adds no tag', async () => {
+    const refusedFetch = vi.fn(async () => {
+      throw Object.assign(new TypeError('fetch failed'),
+        { cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8000'), { code: 'ECONNREFUSED' }) });
+    });
+    const d: NodesCliDeps = { ...deps(tailnet([]), registry([node('node-a', { caps: ['omlx'] })])),
+      omlxEndpoint: { fetch: refusedFetch as unknown as typeof fetch } };
+    const { out } = await run(['--json'], d);
+    expect(out).not.toContain('omlx endpoint down');
+    expect(refusedFetch).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+    // 'up' serves and 'unknown' is a check that could not complete — neither
+    // is a proven dead lane, so the tag stays off for both.
+    const upFetch = vi.fn(async () => new Response(JSON.stringify({ data: [{ id: 'm' }] }), { status: 200 }));
+    const up = await run([], { ...d, omlxEndpoint: { fetch: upFetch as unknown as typeof fetch } });
+    expect(up.out).not.toContain('omlx endpoint down');
+    vi.restoreAllMocks();
+    const unknownFetch = vi.fn(async () => new Response('nope', { status: 503 }));
+    const unknown = await run([], { ...d, omlxEndpoint: { fetch: unknownFetch as unknown as typeof fetch } });
+    expect(unknown.out).not.toContain('omlx endpoint down');
+  });
+
   it('annotates a drifted build on the row and carries phmVersion/drift into --json', async () => {
     // A node that joined under an older build keeps advertising it — beats
     // never re-stamp caps — so the fleet row names the build and its drift

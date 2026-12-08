@@ -32,6 +32,8 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { explainFleetAdmission, type FleetAdmissionReport } from '../../cli/fleet-admission.js';
+import { readTail } from '../metrics/loop-collect.js';
+import { readReadyRetryBlocks } from './empty-retry.js';
 import { readPromptTexts } from './prompt-texts.js';
 import { readReadyAdmission } from './ready-admission.js';
 import { readyHints } from './unfed-capacity.js';
@@ -53,6 +55,8 @@ const MARKET_READY_MAX_BYTES = 2 * 1024 * 1024;
 const MARKET_ROUTER_QUEUE_MAX_BYTES = 32 * 1024 * 1024;
 /** slots/models/budget/adaptive are small dispatcher projections. */
 const MARKET_FILE_MAX_BYTES = 8 * 1024 * 1024;
+/** The jobs ledger carries every lifecycle event; the retry-evidence fold reads its tail (as `phm fleet unfed` does). */
+const MARKET_JOBS_TAIL_BYTES = 32 * 1024 * 1024;
 
 export const FLEET_AUTOPILOT_SCHEMA = 'fleet.autopilot.v1';
 /** A lane is over-deep (holdable at the cap) when its READY depth exceeds target × this factor. */
@@ -220,10 +224,16 @@ export async function readFleetAutopilotState(
       readSource(join(runsDir, 'bin', 'batch-sessions.json'), MARKET_FILE_MAX_BYTES, false),
       readSource(join(runsDir, 'queue', 'claude-recoveries.json'), MARKET_FILE_MAX_BYTES, false),
       readSource(join(runsDir, 'state', 'resource-live.json'), MARKET_FILE_MAX_BYTES, false),
+      // dispatchd's empty_retry_blocks reads the same ledger for its
+      // per-job lane blocks; a tail read like `phm fleet unfed`'s claims fold.
+      readTail(join(runsDir, 'metrics', 'jobs.jsonl'), MARKET_JOBS_TAIL_BYTES)
+        .then((read): { state: Source; text: string } => ({
+          state: read === null ? 'missing' : 'healthy', text: read?.text ?? '',
+        })),
     ]),
   ]);
   const generatedAt = now();
-  const [readyMarket, routerQueueMd, slotsMarket, modelsMarket, budgetMarket, adaptiveMarket, batchSessions, claudeRecoveries, resourceLive] = marketFiles;
+  const [readyMarket, routerQueueMd, slotsMarket, modelsMarket, budgetMarket, adaptiveMarket, batchSessions, claudeRecoveries, resourceLive, jobsMarket] = marketFiles;
   const age = generatedAt.getTime() - (status.tick ?? NaN);
   const fresh = age >= 0 && age <= DISPATCHER_MAX_AGE_MS;
   // dispatchd's _size_hint prompt-file leg, the same read `phm fleet unfed`
@@ -244,6 +254,14 @@ export async function readFleetAutopilotState(
   const admission = readyMarket.state === 'healthy'
     ? await readReadyAdmission(runsDir, readyMarket.text, routerQueueMd.text || null)
     : null;
+  // dispatchd's per-job empty-retry lane blocks — the same jobs-ledger fold
+  // `phm fleet unfed` replays. Undefined off the dispatchd host or without
+  // a verifiably readable ledger/ready pair; those rows then score exactly
+  // like an unmodelled gate.
+  const retryBlocks = readyMarket.state === 'healthy'
+    ? await readReadyRetryBlocks(runsDir, readyMarket.text, routerQueueMd.text || null,
+        jobsMarket.state === 'healthy' ? jobsMarket.text : null, { now: generatedAt.getTime() })
+    : null;
   // The replay runs only on a verified-complete ready.tsv read: a degraded or
   // missing read would parse as zero supply and could silence real starvation.
   const market: FleetAutopilotMarket | null = readyMarket.state === 'healthy'
@@ -259,10 +277,11 @@ export async function readFleetAutopilotState(
           claudeRecoveries: claudeRecoveries.text || null,
           resourceLive: resourceLive.text || null,
           admission,
+          retryBlocks,
           nowMs: generatedAt.getTime(),
           ...(status.localGates ?? {}),
         },
-        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission).rows,
+        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks).rows,
         ...(status.healthy !== undefined && status.healthy.size > 0 ? { healthy: status.healthy } : {}),
       }
     : null;

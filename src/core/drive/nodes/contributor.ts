@@ -3,7 +3,7 @@ import { assessHostHeadroom, type HostHeadroom } from '../../run/host-headroom.j
 import type { OmlxLanePlan } from '../../local-runtime/omlx/models.js';
 import { compareReleaseVersions, isVersionCap, versionFromCaps, type DriftStatus } from './phm-version.js';
 import { joinHintCommand } from './commands.js';
-import { localLaneCaps, localLaneNodeState } from './local-model-caps.js';
+import { localLaneCaps, localLaneNodeState, type OmlxEndpointState } from './local-model-caps.js';
 import { NODE_PROVIDERS, signedOutProviderCaps, type NodeProvider } from './provider-binary.js';
 import { actionableClaim, fencedJobsForNode, nodeCanAcceptWork, openJobsForNode } from './router.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
@@ -356,6 +356,24 @@ export interface ContributorLocalNode {
    *  caps is the designed behavior — attach nothing, never a guessed stale
    *  lane. */
   localLaneState?: 'differs' | 'stale';
+  /** This node's advertised local-model caps against the machine's oMLX
+   *  endpoint — the loopback liveness half of the honesty check
+   *  `localLaneState` runs for plan drift. Caps are join-time state and the
+   *  endpoint is machine state: a node that advertises omlx lanes keeps
+   *  them after `omlx serve` stops (or was never started), so the record
+   *  still claims compute nothing can serve and jobs requiring those caps
+   *  route to it and fail — the same dishonest-capacity class
+   *  `unverifiedCaps`/`signedOutLanes`/`localLaneState` name for a missing
+   *  binary, a dead sign-in and a drifted plan. Set by the caller's
+   *  endpoint cross-check (contributorLocalLaneEndpoint), never by the
+   *  pure projection: present only for the proven-bad verdict — 'down'
+   *  (ECONNREFUSED, nothing listening) attaches; 'up' serves, 'unknown' is
+   *  a check that could not complete and an unprobed read marks nothing,
+   *  so an absent field reads "no proven-down endpoint" — never a guessed
+   *  verdict either way. Independent of localLaneState: a node can read
+   *  'current' against the plan and still advertise caps a stopped server
+   *  cannot serve. */
+  localLaneEndpoint?: 'down';
 }
 
 /** Project a node-store snapshot to the contributor status rows: every record
@@ -514,6 +532,36 @@ export function contributorLocalLaneStaleness(
     if (!n.sessionLive) return n;
     const state = localLaneNodeState(localLaneCaps(n.lanes), plan);
     return state === 'differs' || state === 'stale' ? { ...n, localLaneState: state } : n;
+  });
+}
+
+/** status's per-node oMLX endpoint cross-check: `localLaneState` compares a
+ *  node's advertised local caps against the lane plan, but the plan staying
+ *  current says nothing about whether the server those caps claim is still
+ *  listening — caps are join-time state and `omlx serve` can stop (or never
+ *  have started) long after the join, leaving jobs that require the caps
+ *  routed to a node that cannot run them: the same dishonest-capacity class
+ *  the other per-node marks name. `endpoint` is the machine's loopback
+ *  probe verdict — the same `probeOmlxEndpoint` read `phm node lanes`, the
+ *  join reply and the localLanes clause pay — and only 'down' (the
+ *  connection refused, nothing listening) attaches `localLaneEndpoint` to
+ *  each session-live node advertising a local-model cap (`localLaneCaps`
+ *  over `lanes`). 'up' serves, 'unknown' is a check that could not
+ *  complete and undefined means the probe never ran, so none of them mark
+ *  — unknown stays unknown, never a guessed dead lane. Expired sessions
+ *  are skipped for the same reason contributorLocalLaneStaleness skips
+ *  them: the recovery re-join re-advertises caps regardless. Pure: rows
+ *  in, rows out — the CLI supplies the already-projected rows and the
+ *  endpoint verdict, so an injected localNodes seam gets the same
+ *  enrichment the real read does. */
+export function contributorLocalLaneEndpoint(
+  nodes: readonly ContributorLocalNode[],
+  endpoint: OmlxEndpointState | undefined,
+): ContributorLocalNode[] {
+  if (endpoint !== 'down') return [...nodes];
+  return nodes.map(n => {
+    if (!n.sessionLive || localLaneCaps(n.lanes).length === 0) return n;
+    return { ...n, localLaneEndpoint: 'down' };
   });
 }
 

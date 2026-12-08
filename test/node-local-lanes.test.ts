@@ -282,6 +282,25 @@ describe('standalone join advertises the planned local lane caps', () => {
     } finally { vi.restoreAllMocks(); }
   });
 
+  it.each([
+    { held: false, summary: 'Local model lanes advertised: omlx, omlx-work — qwen2.5-coder-7b-instruct-4bit, 2 slots.' },
+    { held: true, summary: 'Local model lanes are enabled but not advertised: Host memory pressure critical (level 4)' },
+  ])('shows the standalone local-lane text summary (held: $held)', async ({ held, summary }) => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const store = new MemoryStore();
+      const code = await cmdNodeFleet('join',
+        ['--node', 'n-local-lane-text', '--owner', 'mason', '--caps', 'build'],
+        { store, phmVersion: () => null, localLanes: deps({ headroom: held ? headroom(60, 0, 4) : headroom() }),
+          providerLanes: () => [] });
+      expect(code).toBe(0);
+      const text = log.mock.calls.flat().join('\n');
+      expect(text).toContain(summary);
+      expect(text).toContain(held ? 'phm node lanes' : 'No oMLX server answered');
+    } finally { log.mockRestore(); }
+  });
+
   it('adds no localLanes field when the config is absent, disabled or the probe fails', async () => {
     let r = await joinOnce('n-clean-absent', deps({ headroom: headroom() }), 'build');
     expect(r.out['localLanes']).toBeUndefined();

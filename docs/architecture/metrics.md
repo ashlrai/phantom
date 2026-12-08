@@ -422,18 +422,10 @@ proposals withhold agent identities and measurements from public PR text.
   and outside-agent merges via `outside-pr-telemetry-sync`,
   per-tool call verdicts via `tool-telemetry-sync`, and PR opens via the
   two lifecycle syncs' publish-receipt and `createdAt` folds;
-  `pr.rated`, CI first-pass detail and `gh` coverage
-  remain),
-  outside-agent merges via `outside-pr-telemetry-sync`, and PR opens via
-  `pr-opened-telemetry-sync`; `tool.called`, CI first-pass detail and
-  `gh` coverage remain),
-  LLM-judge rubric job, DuckDB projection, Verse dashboard, team sharing.
-  lifecycle plus the honest token split via `session-telemetry-sync`,
-  and outside-agent merges via `outside-pr-telemetry-sync`;
-  `pr.opened`, `tool.called`, CI first-pass detail and `gh` coverage
-  remain), the caller-driven `phm metrics rate` grading surface for
-  `pr.rated` (automatic scheduling of it is still open),
-  DuckDB projection, Verse dashboard, team sharing.
+  CI first-pass detail and `gh` coverage remain), the caller-driven
+  `phm metrics rate` grading surface for `pr.rated` (automatic
+  scheduling of it is still open), LLM-judge rubric job, DuckDB
+  projection, Verse dashboard, team sharing.
   The fleet half landed first: the daemon's `telemetry-sync` off-tick job
   (`src/core/metrics/telemetry-feed.ts`) folds the jobs-ledger tail into
   `session.*`/`usage`/`pr.*` events — merge, close, revert, empty-finish and
