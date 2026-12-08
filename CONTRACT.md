@@ -1285,7 +1285,11 @@ outcomes closure may import directly; outcomes.ts re-exports it),
 `foldMergeEventsCiFirstPass(text, {truncated?, throughMs?})`, `foldRewardSignals(text)`,
 `foldLaunchCosts(text)`,
 `readLedgerFile(path, limit?)`,
-`readLedgerTail(path, maxBytes?)` and
+`readLedgerTail(path, maxBytes?)`,
+`readTerminationOutcomeRows(runsDir, jobsText, nowMs)` — the synthesized
+`job_terminated` rows the runs directory's termination journals carry
+(runs-root dispatch-events.log REAP kills plus the queue reaper audit
+ledgers), for callers to prepend ahead of the jobs-ledger tail — and
 `readRouterOutcomes({runsDir?, lane?, ashlarDir?, authorityEvidence?})`,
 producing `router.outcome.v1` records folded from `metrics/jobs.jsonl`.
 `foldSpendCosts` defaults to an open time bound. A supplied epoch-millisecond

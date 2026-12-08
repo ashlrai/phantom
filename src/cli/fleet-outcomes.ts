@@ -17,7 +17,7 @@ import {
 import { ashlrHome } from '../core/cloud/store.js';
 import { readStandingRevertKeys } from '../core/improve/revert-ledger.js';
 import { MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from '../core/improve/merge-bisect-backlog.js';
-import { foldCrossReviewRejects, foldEmptyTags, foldMergeEvents, readLedgerTail, ROUTER_CROSS_REVIEW_LEDGER_RELATIVE, ROUTER_EMPTY_TAGS_LEDGER_RELATIVE, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../core/router/outcomes.js';
+import { foldCrossReviewRejects, foldEmptyTags, foldMergeEvents, readLedgerTail, readTerminationOutcomeRows, ROUTER_CROSS_REVIEW_LEDGER_RELATIVE, ROUTER_EMPTY_TAGS_LEDGER_RELATIVE, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../core/router/outcomes.js';
 
 const usage = `Usage: phm fleet outcomes --lane <lane|all> [--hours 24] [--json]
        phm fleet outcomes [--events <file>] [--ledger <file>] [--merge-events <file>] [--red-master <file>] [--cross-review <file>] [--json]
@@ -276,8 +276,15 @@ export async function cmdFleetOutcomes(args: string[]): Promise<number> {
     else process.stderr.write('error: event log unavailable\n');
     return 1;
   }
+  // The termination journals' synthesized kill rows join the same fold
+  // learn/propose and the learned-skills consumers already read — a job
+  // killed outside the dispatch pipeline still counts as a finished
+  // attempt instead of waiting out the censor horizon.
+  const runsDir = process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const terminationRows = await readTerminationOutcomeRows(runsDir, ledger, Date.now());
+  const jobsText = terminationRows === null ? ledger : ledger === null ? terminationRows : `${terminationRows}\n${ledger}`;
   const { loadConfigReadOnly } = await import('../core/config.js');
-  const learning = learnFleetOutcomes(text, ledger, censorFromConfig(loadConfigReadOnly().router, Date.now()), readStandingRevertKeys(), mergeQueue, breakagePrKeys, emptyTags, reviewRejects);
+  const learning = learnFleetOutcomes(text, jobsText, censorFromConfig(loadConfigReadOnly().router, Date.now()), readStandingRevertKeys(), mergeQueue, breakagePrKeys, emptyTags, reviewRejects);
   const view = outcomeLearningView(learning);
   let route: LearnedRoute | null = null;
   if (parsed.mode === 'route') {

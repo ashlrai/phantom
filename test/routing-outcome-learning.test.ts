@@ -278,6 +278,51 @@ describe('outcome learning', () => {
       expect(cell?.emptyFailureRate).toBe(0);
     });
 
+    it('closes an attempt a termination journal killed, honoring launch eras and real verdicts', () => {
+      const ledger = [
+        // Synthesized rows precede the tail exactly like every sibling
+        // consumer places them; the fold reads them as evidence.
+        JSON.stringify({ ts: '2026-11-01T00:30:00+00:00', job: 'J-K1', event: 'job_terminated', state: 'TIMEOUT', reason: 'reap_timeout', lane: 'devin', tier: 'work' }),
+        JSON.stringify({ ts: '2026-11-01T01:30:00+00:00', job: 'J-K2', event: 'job_terminated', state: 'FAILED', reason: 'ghost-closed' }),
+        JSON.stringify({ ts: '2026-11-01T02:30:00+00:00', job: 'J-K3', event: 'job_terminated', state: 'TIMEOUT', reason: 'stuck-kill' }),
+        JSON.stringify({ ts: '2026-11-01T03:30:00+00:00', job: 'J-ORPHAN', event: 'job_terminated', state: 'TIMEOUT', reason: 'reap_timeout' }),
+        JSON.stringify({ event: 'launch', job: 'J-K1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-K1', lane: 'devin', tokens_total: 500, wall_s: 1800, exit_code: 124 }),
+        // J-K2's kill predates its only launch: an earlier era's death
+        // proves nothing about this attempt, which stays open unresolved.
+        JSON.stringify({ event: 'launch', job: 'J-K2', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T02:00:00+00:00' }),
+        // J-K3 was killed, relaunched, and its relaunch merged: the stale
+        // kill cannot close the attempt that shipped.
+        JSON.stringify({ event: 'launch', job: 'J-K3', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T01:00:00+00:00' }),
+        JSON.stringify({ event: 'launch', job: 'J-K3', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T03:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-K3', lane: 'devin', tokens_total: 900, wall_s: 400 }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-K3', prUrl: 'https://github.com/ashlrai/phantom/pull/30', outcome: 'MERGED', mergedAt: '2026-11-01T04:00:00+00:00', ts: '2026-11-01T04:01:00+00:00' }),
+      ].join('\n');
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      expect(view.finished).toBe(3);
+      expect(view.malformed).toBe(0);
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      // J-K1's watchdog kill closes its open attempt as an unexplained
+      // non-merge carrying the finish row's recorded spend; J-K3 counts
+      // both eras — the killed first attempt and the merged relaunch.
+      // J-K2's pre-launch kill and the orphan row resolve nothing.
+      expect(cell).toMatchObject({ attempts: 3, merges: 1, goodMerges: 1, censored: 0 });
+      expect(cell?.meanUsage).toBeCloseTo(700);
+    });
+
+    it('leaves a recorded verdict authoritative over a termination kill', () => {
+      const ledger = [
+        JSON.stringify({ ts: '2026-11-01T00:30:00+00:00', job: 'J-V1', event: 'job_terminated', state: 'TIMEOUT', reason: 'reap_timeout' }),
+        JSON.stringify({ event: 'launch', job: 'J-V1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-V1', lane: 'devin', tokens_total: 600, wall_s: 900 }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-V1', prUrl: 'https://github.com/ashlrai/phantom/pull/31', outcome: 'MERGED', mergedAt: '2026-11-01T01:00:00+00:00', ts: '2026-11-01T01:01:00+00:00' }),
+      ].join('\n');
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      expect(view.finished).toBe(1);
+      const cell = view.cells.find((c) => c.resource === 'devin');
+      expect(cell).toMatchObject({ attempts: 1, merges: 1, goodMerges: 1 });
+    });
+
     it('closes an attempt whose finish recorded an empty diff, carrying its spend', () => {
       const ledger = [
         // J-E1 finished with nothing publishable: the row is the attempt's own

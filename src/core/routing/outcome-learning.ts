@@ -14,7 +14,7 @@
  */
 import { betaSample, createSeededRng, gammaSample, type BanditRng } from './bandit.js';
 import { ledgerAtMs, ledgerEventName, ledgerJobId, ledgerLane, ledgerPhase } from '../fleet/empty-cause.js';
-import { isNodePoolLedgerRow, ledgerEventTs, ledgerLifecycleEvent, ledgerOutcomeState } from '../fleet/jobs-ledger-dialect.js';
+import { isNodePoolLedgerRow, ledgerEventTs, ledgerLifecycleEvent, ledgerOutcomeState, TERMINATION_ROW_EVENT } from '../fleet/jobs-ledger-dialect.js';
 import { hasRevertEvidence } from '../fleet/slot-yield.js';
 import type { MergeQueueEvidence } from '../router/outcomes.js';
 
@@ -924,6 +924,18 @@ function prUrlClaims(lines: readonly string[]): Map<string, string> {
  * decisions, claims that never launched) are not outcome evidence and are
  * skipped without counting as malformed.
  *
+ * `job_terminated` rows are the synthesized termination evidence
+ * fleet/jobs-ledger-dialect.ts emits for kills jobs.jsonl never gets a
+ * terminal row for — the watchdog's REAP verdict, the stray-stop reaper's
+ * stuck-bar SIGKILL and its ghost closes. They are evidence, not lifecycle:
+ * a kill stamped between a job's previous launch and its relaunch closes
+ * the superseded attempt as it is replaced, and a post-pass closes a
+ * still-open attempt when a kill stamp lands after that attempt's own
+ * launch — a kill from an earlier era proves nothing about the relaunch
+ * that replaced it. The close is the plain `closed` non-merge every other
+ * recorded death resolves to; the row itself never resolves a verdict, so
+ * a recorded jobs.jsonl outcome for the same job stays authoritative.
+ *
  * Node-pool producer rows (`fleet.session-pool.v1`,
  * `phm-node-runner.v1` — jobs-ledger-dialect.isNodePoolLedgerRow) are a
  * different dialect entirely: `job` is the per-attempt id and `jobId` the
@@ -1185,6 +1197,13 @@ function parseJobsLedgerEvents(
   // Closed outcome emissions awaiting wall attribution: the event, its
   // job, and the launch line that was current when it resolved.
   const wallCandidates: { event: OutcomeEvent; job: string; launchLine: number | null }[] = [];
+  // Termination-journal kill stamps per job (epoch ms), collected from the
+  // synthesized `job_terminated` rows callers may prepend
+  // (fleet/jobs-ledger-dialect.ts terminationOutcomeLedgerRows): the
+  // watchdog reap kills and stray-stop reaper audit rows jobs.jsonl never
+  // gets a terminal row for. Kept as a list so a kill stamped inside an
+  // earlier launch era never closes the attempt that replaced it.
+  const terminationKills = new Map<string, number[]>();
   const noteLaunch = (job: string, lineNo: number): void => {
     const list = launchLinesByJob.get(job) ?? [];
     list.push(lineNo);
@@ -1193,6 +1212,20 @@ function parseJobsLedgerEvents(
   const trackWallCandidate = (event: OutcomeEvent): void => {
     if (event.state !== 'closed') return;
     wallCandidates.push({ event, job: event.job, launchLine: launchLinesByJob.get(event.job)?.at(-1) ?? null });
+  };
+  // A termination kill stamped between a job's previous launch and the
+  // relaunch now arriving belongs to the attempt being superseded:
+  // synthesized rows precede the tail, so the kill stamp is already
+  // recorded — close the dead era before its assign is overwritten or
+  // the killed attempt never counts. A resolved prior verdict stays
+  // authoritative (the job is no longer open), and a kill stamped after
+  // this launch belongs to the new era — the post-pass closes it.
+  const closeSupersededEra = (job: string, newLaunchAt: number): void => {
+    const prevLaunchAt = launchAtByJob.get(job);
+    if (prevLaunchAt === undefined || !openJobs.has(job)) return;
+    const kills = terminationKills.get(job);
+    if (kills === undefined) return;
+    if (kills.some((atMs) => atMs > prevLaunchAt && atMs <= newLaunchAt)) closeAttempt(job);
   };
   const lines = text.split(/\r?\n/);
   // PR URL → job claims for the standing-revert and merge-queue joins,
@@ -1288,6 +1321,7 @@ function parseJobsLedgerEvents(
             const claim = batchClaims.get(member);
             if (claim === undefined || claim.bid !== jobId) continue;
             batchClaims.delete(member);
+            closeSupersededEra(member, atMs);
             events.push({ ...claim.assign, atMs });
             launchAtByJob.set(member, atMs);
             launchLineByJob.set(member, lineNo);
@@ -1300,6 +1334,7 @@ function parseJobsLedgerEvents(
       }
       const assign = ledgerAssign(row);
       if (assign === null) { malformed += 1; continue; }
+      closeSupersededEra(assign.job, assign.atMs);
       events.push(assign);
       launchAtByJob.set(assign.job, assign.atMs);
       launchLineByJob.set(assign.job, lineNo);
@@ -1368,6 +1403,21 @@ function parseJobsLedgerEvents(
       const job = ledgerJobId(row);
       if (typeof outcome === 'string' && BATCH_RETRY_OUTCOMES.has(outcome)
         && job !== null && ident(job) && openJobs.has(job)) closeAttempt(job);
+      continue;
+    }
+    if (eventName === TERMINATION_ROW_EVENT) {
+      // A synthesized termination row is evidence, not a lifecycle event:
+      // record the kill's stamp for the post-pass era check and let the
+      // row itself resolve nothing here — a recorded jobs.jsonl verdict
+      // for the same job stays authoritative exactly like every other
+      // synthesized-evidence consumer orders it.
+      const job = ledgerJobId(row);
+      const atMs = ledgerAtMs(row);
+      if (job !== null && ident(job) && atMs !== null && Number.isFinite(atMs)) {
+        const kills = terminationKills.get(job) ?? [];
+        kills.push(atMs);
+        terminationKills.set(job, kills);
+      }
       continue;
     }
     if (eventName === 'launch_failed' || eventName === 'launch_terminal') {
@@ -1504,6 +1554,25 @@ function parseJobsLedgerEvents(
     const pubClass = publishClassByJob.get(job);
     if (pubClass === undefined || !ledgerPublishDeathClass(pubClass)) continue;
     closeAttempt(job, 'closed', false, true);
+  }
+  // A job the fleet's termination journals recorded killed — the
+  // watchdog's REAP verdict, a stray-stop reaper SIGKILL past the stuck
+  // bar, or a ghost close for a process that died before writing finish
+  // evidence — never reaches a terminal jobs.jsonl row, so without the
+  // synthesized `job_terminated` rows callers may prepend its attempt
+  // would wait out the censor horizon or stay pending forever. A kill
+  // stamped after the attempt's own launch closes it as an unexplained
+  // non-merge — the same `closed` state every other recorded death
+  // resolves to; a kill stamped at or before the launch belongs to an
+  // earlier era and proves nothing about this attempt, so the job stays
+  // open for its real verdict or the censor. Running before the wall
+  // post-pass lets a recorded provider-wall receipt still name the cause.
+  for (const job of openJobs) {
+    const launchAt = launchAtByJob.get(job);
+    const kills = terminationKills.get(job);
+    if (launchAt === undefined || kills === undefined) continue;
+    if (!kills.some((atMs) => atMs > launchAt)) continue;
+    closeAttempt(job);
   }
   // Provider-wall receipts are per-job post-hoc evidence: the
   // session-handoff advisory and the autobackoff scanners write them

@@ -4263,6 +4263,7 @@ import {
   foldEmptyTags,
   foldMergeEvents,
   readLedgerTail,
+  readTerminationOutcomeRows,
   ROUTER_CROSS_REVIEW_LEDGER_RELATIVE,
   ROUTER_EMPTY_TAGS_LEDGER_RELATIVE,
   ROUTER_MERGE_EVENTS_LEDGER_RELATIVE,
@@ -10369,7 +10370,14 @@ export async function fleetLearningBacklogItems(opts: FleetLearningItemsOptions)
     if (eventsText === null && ledgerText === null) return [];
     const now = opts.now ?? new Date();
     const censor = censorFromConfig(loadConfigReadOnly().router, now.getTime());
-    const learning = learnFleetOutcomes(eventsText, ledgerText, censor, readStandingRevertKeys(), mergeQueue, breakagePrKeys, emptyTags, reviewRejects);
+    // The termination journals' synthesized kill rows join the same fold
+    // learn/propose and the learned-skills consumers read — a job killed
+    // outside the dispatch pipeline still counts as a finished attempt in
+    // the improvement patterns this backlog surfaces.
+    const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(home, '.ashlr-runs');
+    const terminationRows = await readTerminationOutcomeRows(runsDir, ledgerText, now.getTime());
+    const jobsText = terminationRows === null ? ledgerText : ledgerText === null ? terminationRows : `${terminationRows}\n${ledgerText}`;
+    const learning = learnFleetOutcomes(eventsText, jobsText, censor, readStandingRevertKeys(), mergeQueue, breakagePrKeys, emptyTags, reviewRejects);
     const limit = Math.max(1, Math.min(opts.limit ?? FLEET_LEARNING_MAX_ITEMS, FLEET_LEARNING_ITEM_HARD_MAX));
     const items: CloudBacklogItem[] = [];
     for (const job of outcomeLearningView(learning).improvementJobs) {

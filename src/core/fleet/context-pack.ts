@@ -8,7 +8,7 @@ import { dispatchEventsCandidates } from './dispatch-events-path.js';
 import { sanitizePublicJson } from '../util/public-json.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { learnFleetOutcomes, outcomeLearningView } from '../routing/outcome-learning.js';
-import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
+import { readLedgerTail, readTerminationOutcomeRows, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
 import { ledgerPhase, ledgerPrUrl, ledgerLane } from './empty-cause.js';
 import { isNodePoolLedgerRow, ledgerEventTs, ledgerJobId, ledgerLifecycleEvent, ledgerOutcomeState } from './jobs-ledger-dialect.js';
 import { readStandingRevertKeys } from '../improve/revert-ledger.js';
@@ -250,7 +250,12 @@ export async function buildContextPack(options: ContextPackOptions): Promise<str
     ...events.text.split(/\r?\n/).filter(line => /\b(?:MERGED|MERGE)\b|\bOUTCOME \S+ merged\b|\bstate=merged\b|"state"\s*:\s*"merged"/.test(line)).reverse().slice(0, count)
       .map(text => ({ source: events.path, text })),
   ].slice(0, count);
-  const learning = outcomeLearningView(learnFleetOutcomes(events.text, ledger));
+  // The termination journals' synthesized kill rows join the same fold the
+  // sibling outcome consumers read, so a job killed outside the dispatch
+  // pipeline still counts as a finished attempt here.
+  const terminationRows = await readTerminationOutcomeRows(runsDir, ledger, Date.now());
+  const jobsText = terminationRows === null ? ledger : ledger === null ? terminationRows : `${terminationRows}\n${ledger}`;
+  const learning = outcomeLearningView(learnFleetOutcomes(events.text, jobsText));
   const pins = pinnedContextRows(10, { home: options.home });
   const json = compactContext(job, lane, [
     { name: 'fleet', rows: [{ lastTick: state.lastTick, sources: state.sources, paused: state.paused, lanes: state.lanes.sort((a, b) => a.lane.localeCompare(b.lane)).map(({ lane, running, target, queued, held }) => ({ lane, running, target, queued, held })), finished: learning.finished }] },

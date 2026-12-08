@@ -64,6 +64,24 @@ per-member `finish` row so their usage is charged like any unread outcome. A
 `launch_failed`/`launch_terminal` row naming the session id closes every
 member attempt it opened.
 
+Termination-journal kills join as synthesized `job_terminated` rows.
+`fleet/jobs-ledger-dialect.ts` emits them for deaths jobs.jsonl never
+gets a terminal row for — the watchdog's `REAP TIMEOUT` verdict on the
+runs-root dispatch-events.log, the stray-stop reaper's `by:'stuck-jobs'`
+kills in `queue/job-stops.jsonl`, and its `ghost-closed` audit rows in
+`queue/stuck-jobs.jsonl`. Every `learnFleetOutcomes` caller prepends
+them ahead of the jobs tail through `readTerminationOutcomeRows` (or the
+same dialect helper synchronously, on the learned-seat path), so
+recorded jobs.jsonl verdicts stay authoritative. The fold treats them as
+evidence, not lifecycle: a kill stamped between a job's previous launch
+and its relaunch closes the superseded attempt as it is replaced, and a
+kill stamped after a still-open attempt's own launch closes that attempt
+in the post-pass — both as a plain `closed` non-merge, the same state
+every other recorded death resolves to. A kill stamped at or before the
+launch belongs to an earlier era and leaves the attempt open for its
+real verdict or the censor. A `job_terminated` row never resolves a
+verdict on its own and never counts malformed.
+
 Node-pool producer rows are a different jobs-ledger dialect and never
 count here: `fleet.session-pool.v1` and `phm-node-runner.v1` rows carry
 the per-attempt id in `job` and the logical `ready:*` queue id in
