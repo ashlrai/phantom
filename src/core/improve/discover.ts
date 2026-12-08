@@ -13,7 +13,7 @@
  *     retention, team feedback), in their public form;
  *   - the fleet's own outcome learning: recurring breakage, revert, dirty,
  *     fixup, empty-failure, launch-death, publish-death, pool-cap,
- *     provider-wall, review-reject and
+ *     provider-wall, empty-cause, review-reject and
  *     low-merge patterns the jobs ledger and dispatch log already prove
  *     (fleetLearningBacklogItems below), so the fleet's self-diagnosed
  *     improvement work reaches the backlog that does it;
@@ -10154,7 +10154,7 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
 // already computes the self-improvement work those statistics justify:
 // `improvementJobs` — recurring breakage, revert, dirty, fixup,
 // empty-failure, launch-death, publish-death, pool-cap, provider-wall,
-// review-reject and low-merge
+// empty-cause, review-reject and low-merge
 // patterns, each
 // with a concrete task ("add a regression check that fails before merge").
 // Until now those jobs only surfaced in `phm fleet outcomes`, a report
