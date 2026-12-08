@@ -187,7 +187,17 @@ async function gatherSupplyCandidates(deps: SupplyWorkDeps): Promise<{ sources: 
 }
 
 export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = {}): Promise<number> {
-  if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
+  // --help/-h print usage and exit 0 wherever they appear — the same help
+  // contract every other verb keeps (`phm node contributor status --help`,
+  // `phm org show --help`, ...). Only the sole-argument form was honored
+  // here, so `phm fleet supply --contributor --help` — the work-discovery
+  // command the contributor plan and report footer point an outside
+  // contributor's agent at — read as a usage error instead of help. The
+  // flag can never be a legitimate value: lane ids and --n spellings both
+  // reject it, so an exact-token match wins in any position, before or
+  // after the mode flags. A valued spelling (--help=x) stays an argument
+  // error in the loop below.
+  if (args.includes('--help') || args.includes('-h')) { console.log(usage); return 0; }
   let lane = '', n = 0, json = false, contributor = false, laneSeen = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
