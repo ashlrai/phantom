@@ -1560,19 +1560,20 @@
  *     exposure ended), pre-live 'contained' safety exits and 'failed'
  *     terminal rows, plus stalled non-terminal experiments quiet past
  *     a week, live exposure (canary/expanded candidatePermille, with
- *     or without a verified active-policy pointer) that no dispatch,
- *     daemon, routing or fleet path allocates, a journal
+ *     or without a verified active-policy pointer) checked against the
+ *     jobs ledger's stamped ab= labels — starving, flowing-into-no-
+ *     application-consumer or unverifiable — a journal
  *     readExperimentJournal cannot verify, and an active-policy
  *     pointer readActivePolicy cannot prove. Until now
  *     the journal's only readers were its own writers and tests — the
  *     harness-* feeds cover the older learn/harness-* track whose
  *     rows reach the authority ledger, while this journal never does,
- *     so the runtime-policy track's verdicts, stalls, unallocated
- *     exposure and store health
+ *     so the runtime-policy track's verdicts, stalls, live-exposure
+ *     and store health
  *     were write-only evidence that never became work
  *     (experimentBacklogItems below). Event cells emit only at three
  *     adverse rows across two distinct UTC days inside the 7-day
- *     window, stalled, unallocated-exposure and health cells are
+ *     window, stalled, live-exposure and health cells are
  *     current-state evidence
  *     like the harness-queue feed's, a missing journal is the honest
  *     empty source, and items emit only for the fleet's own repository

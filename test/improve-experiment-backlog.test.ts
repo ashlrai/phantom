@@ -16,6 +16,7 @@ import {
   classifyExperimentTransition,
   experimentBacklogItems,
   foldExperimentRows,
+  foldExperimentStampLabels,
   foldLiveExposureExperiments,
   foldStalledExperiments,
 } from '../src/core/improve/experiment-backlog.js';
@@ -235,6 +236,44 @@ describe('foldExperimentRows / foldStalledExperiments', () => {
   });
 });
 
+describe('foldExperimentStampLabels', () => {
+  it('counts distinct job ids per live experiment and ignores everything else', () => {
+    const liveIds = new Set(['exp-a', 'exp-b']);
+    const text = [
+      JSON.stringify({ job: 'job-1', event: 'claim', ab: 'exp-a', arm: 'candidate' }),
+      JSON.stringify({ job: 'job-1', event: 'finish', ab: 'exp-a', arm: 'candidate' }),
+      JSON.stringify({ job_id: 'job-2', event: 'claim', ab: 'exp-b', arm: 'control' }),
+      JSON.stringify({ job: 'job-3', event: 'claim', ab: 'exp-a' }),
+      // Not a live experiment — ignored even though it is tag-shaped.
+      JSON.stringify({ job: 'job-4', event: 'claim', ab: 'exp-other', arm: 'candidate' }),
+      // Fails the outcome fold's JOB_TAG bound — invisible to experiment-arms too.
+      JSON.stringify({ job: 'job-5', event: 'claim', ab: `exp-${'x'.repeat(80)}`, arm: 'candidate' }),
+      // Live label but no resolvable job id.
+      JSON.stringify({ event: 'claim', ab: 'exp-a', arm: 'candidate' }),
+      JSON.stringify({ job: 'job-6', event: 'claim' }),
+      '{"job":"job-7","ab":"exp-b","arm":"candidate"',
+      'not json',
+      '',
+    ].join('\n');
+    const fold = foldExperimentStampLabels(text, liveIds);
+    expect(fold.labeledRows).toBe(5);
+    expect(fold.rowsWithoutJobId).toBe(1);
+    expect(fold.jobsByExperiment.get('exp-a')?.size).toBe(2);
+    expect(fold.jobsByExperiment.get('exp-a')?.has('job-1')).toBe(true);
+    expect(fold.jobsByExperiment.get('exp-a')?.has('job-3')).toBe(true);
+    expect(fold.jobsByExperiment.get('exp-b')?.size).toBe(1);
+    expect(fold.jobsByExperiment.get('exp-b')?.has('job-2')).toBe(true);
+    expect(fold.jobsByExperiment.has('exp-other')).toBe(false);
+  });
+
+  it('returns an empty fold for empty or unlabeled text', () => {
+    const fold = foldExperimentStampLabels('', new Set(['exp-a']));
+    expect(fold.labeledRows).toBe(0);
+    expect(fold.rowsWithoutJobId).toBe(0);
+    expect(fold.jobsByExperiment.size).toBe(0);
+  });
+});
+
 describe('experimentBacklogItems', () => {
   it('emits recurring pre-live failures per kind at the bar', async () => {
     const j = journal();
@@ -355,7 +394,7 @@ describe('experimentBacklogItems', () => {
     expect(policy[0]!.prompt).toContain('the journal is absent');
   });
 
-  it('emits only the unallocated-exposure item for a healthy verified pointer', async () => {
+  it('emits the flowing live-exposure item when every live experiment shows stamped jobs', async () => {
     const j = journal();
     // Walk one experiment to expanded, then activate it as a different actor.
     drive(j, 'exp-good', 'routing', daysAgo(3), [
@@ -363,37 +402,82 @@ describe('experimentBacklogItems', () => {
     ]);
     const w = writeActivePolicy(j.pointerPath, j.journalPath, 'exp-good', 'activation-writer', { now: () => daysAgo(1) });
     expect(w.ok).toBe(true);
-    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, now: NOW });
+    // The jobs ledger carries stamped work for the live experiment.
+    const jobsPath = join(j.dir, 'jobs.jsonl');
+    writeFileSync(jobsPath, [
+      JSON.stringify({ job: 'job-a1', event: 'claim', ab: 'exp-good', arm: 'candidate' }),
+      JSON.stringify({ job: 'job-a1', event: 'finish', ab: 'exp-good', arm: 'candidate' }),
+      JSON.stringify({ job: 'job-b2', event: 'claim', ab: 'exp-good', arm: 'control' }),
+      JSON.stringify({ job: 'job-c3', event: 'claim', ab: 'other-experiment', arm: 'candidate' }),
+      JSON.stringify({ job: 'job-d4', event: 'claim' }),
+      'not json at all',
+      '',
+    ].join('\n'));
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
     // The pointer verifies, so no pointer-health item; expanded is the
-    // deployed goal state, so no stall item either — but the granted
-    // live exposure has no consumer, which is exactly the new cell.
+    // deployed goal state, so no stall item either — the live-exposure
+    // cell reports flowing measurement into the missing application
+    // consumer at priority 3.
     expect(items.filter((i) => i.id.startsWith('improve-exp-policy-'))).toHaveLength(0);
     expect(items.filter((i) => i.id.startsWith('improve-exp-stalled-'))).toHaveLength(0);
-    const unallocated = items.filter((i) => i.id.startsWith('improve-exp-unallocated-'));
-    expect(unallocated).toHaveLength(1);
-    expect(unallocated[0]!.priority).toBe(2);
-    expect(unallocated[0]!.prompt).toContain('exp-good');
-    expect(unallocated[0]!.prompt).toContain('900‰');
-    expect(unallocated[0]!.prompt).toContain('active-policy pointer names exp-good');
-    expect(unallocated[0]!.prompt).toContain('no allocation path consumes');
+    const live = items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'));
+    expect(live).toHaveLength(1);
+    expect(live[0]!.priority).toBe(3);
+    expect(live[0]!.prompt).toContain('exp-good');
+    expect(live[0]!.prompt).toContain('900‰');
+    expect(live[0]!.prompt).toContain('active-policy pointer names exp-good');
+    expect(live[0]!.prompt).toContain('2 stamped job(s)');
+    expect(live[0]!.prompt).toContain('no consumer applies the candidate policy');
+    expect(live[0]!.prompt).toContain('measurement are flowing');
   });
 
-  it('emits the unallocated-exposure item for a canary with no pointer', async () => {
+  it('emits the starving live-exposure item when the ledger reads but shows no stamped jobs', async () => {
     const j = journal();
     drive(j, 'exp-canary-live', 'prompt', daysAgo(2), [
       bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
     ]);
     // A pre-live experiment grants nothing and stays quiet.
     drive(j, 'exp-shadow', 'skill', daysAgo(1), [bindEval(daysAgo(1)), recordEval(daysAgo(1, 1))]);
-    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, now: NOW });
-    const unallocated = items.filter((i) => i.id.startsWith('improve-exp-unallocated-'));
-    expect(unallocated).toHaveLength(1);
-    expect(unallocated[0]!.prompt).toContain('exp-canary-live');
-    expect(unallocated[0]!.prompt).toContain('prompt policy');
-    expect(unallocated[0]!.prompt).toContain('50‰');
-    expect(unallocated[0]!.prompt).toContain('canary');
-    expect(unallocated[0]!.prompt).not.toContain('exp-shadow');
-    expect(unallocated[0]!.prompt).not.toContain('active-policy pointer names');
+    // The ledger exists and reads, but no row carries the live id's label.
+    const jobsPath = join(j.dir, 'jobs.jsonl');
+    writeFileSync(jobsPath, [
+      JSON.stringify({ job: 'job-a1', event: 'claim', ab: 'exp-shadow', arm: 'candidate' }),
+      JSON.stringify({ job: 'job-b2', event: 'claim' }),
+      '',
+    ].join('\n'));
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
+    const live = items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'));
+    expect(live).toHaveLength(1);
+    expect(live[0]!.priority).toBe(2);
+    expect(live[0]!.title).toContain('no stamped jobs');
+    expect(live[0]!.prompt).toContain('exp-canary-live');
+    expect(live[0]!.prompt).toContain('prompt policy');
+    expect(live[0]!.prompt).toContain('50‰');
+    expect(live[0]!.prompt).toContain('canary');
+    expect(live[0]!.prompt).toContain('0 stamped job(s)');
+    expect(live[0]!.prompt).toContain('starving channel');
+    expect(live[0]!.prompt).not.toContain('exp-shadow');
+    expect(live[0]!.prompt).not.toContain('active-policy pointer names');
+  });
+
+  it('emits the unverifiable live-exposure item when the jobs ledger cannot be read', async () => {
+    const j = journal();
+    drive(j, 'exp-canary-live', 'routing', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ]);
+    // jobsPath points at a file that does not exist — 'missing'.
+    const items = await experimentBacklogItems({
+      repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath,
+      jobsPath: join(j.dir, 'no-such-jobs.jsonl'), now: NOW,
+    });
+    const live = items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'));
+    expect(live).toHaveLength(1);
+    expect(live[0]!.priority).toBe(2);
+    expect(live[0]!.title).toContain('cannot be verified');
+    expect(live[0]!.prompt).toContain('exp-canary-live');
+    expect(live[0]!.prompt).toContain('could not be read');
+    expect(live[0]!.prompt).toContain('is absent');
+    expect(live[0]!.prompt).not.toContain('stamped job(s)');
   });
 
   it('folds live exposure from latest records only — withdrawn or closed experiments drop out', async () => {
@@ -417,12 +501,15 @@ describe('experimentBacklogItems', () => {
     expect(live.map((e) => e.id)).toEqual(['exp-canary-in']);
     expect(live[0]!.state).toBe('canary');
     expect(live[0]!.permille).toBe(50);
-    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, now: NOW });
-    const unallocated = items.filter((i) => i.id.startsWith('improve-exp-unallocated-'));
-    expect(unallocated).toHaveLength(1);
-    expect(unallocated[0]!.prompt).toContain('exp-canary-in');
-    expect(unallocated[0]!.prompt).not.toContain('exp-canary-out');
-    expect(unallocated[0]!.prompt).not.toContain('exp-expanded-out');
+    const jobsPath = join(j.dir, 'jobs.jsonl');
+    writeFileSync(jobsPath, JSON.stringify({ job: 'job-z9', event: 'claim', ab: 'exp-canary-in', arm: 'candidate' }) + '\n');
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
+    const liveItems = items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'));
+    expect(liveItems).toHaveLength(1);
+    expect(liveItems[0]!.prompt).toContain('exp-canary-in');
+    expect(liveItems[0]!.prompt).not.toContain('exp-canary-out');
+    expect(liveItems[0]!.prompt).not.toContain('exp-expanded-out');
+    expect(liveItems[0]!.prompt).not.toContain('exp-canary-out');
   });
 
   it('emits nothing for a missing journal and only for the fleet repository', async () => {
