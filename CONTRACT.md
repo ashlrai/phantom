@@ -2426,9 +2426,15 @@ held merge (closed, reverted or still unresolved): verdict counts for empty
 diffs, nonzero exits, launch-decision declines (`skipped`/`deferred`/`noop`)
 and confirmed provider-wall holds, plus top-eight label tallies for the
 recorded `failure_class`, `empty_class`, `task_outcome`, `publish_class`,
-`handoff_trigger`, `provider_wall_trigger` and `pool_kind` evidence — the
-same advisory verdict surface `router.weight-proposals` carries for its
-unknown cohort, never folded into the weight. Each cohort also reports
+`handoff_trigger`, `provider_wall_trigger` and `pool_kind` evidence and the
+launch-decision reasons behind the decline counts — `skip_reasons` (the
+standing `skip_reason`, or `code:<skip_code>` for a gate-code-only decline),
+`defer_reasons` and `noop_reasons`, with `unlabeled` marking a verdict row
+that recorded no bounded reason — the same keys the sibling's
+`unknown_skip_reasons`/`unknown_defer_reasons`/`unknown_noop_reasons`
+tallies apply — the same advisory verdict surface
+`router.weight-proposals` carries for its unknown cohort, never folded
+into the weight. Each cohort also reports
 `merge_queue_known`/`merge_queue` — the merge-events.jsonl queue evidence
 the outcome fold joined for each member's standing PR: `blocked` and the
 distinct `blocked_reasons` tally, `check_failures`,

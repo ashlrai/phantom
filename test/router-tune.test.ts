@@ -479,9 +479,64 @@ describe('tuneRouterWeights', () => {
     expect(nh.handoff_triggers).toEqual([{ trigger: 'rate-limit', jobs: 1 }]);
     expect(nh.provider_wall_triggers).toEqual([{ trigger: 'usage-limit', jobs: 1 }]);
     expect(nh.pool_kinds).toEqual([{ kind: 'rate_limit', jobs: 1 }]);
+    // The launch-decision declines carry their recorded reasons beside
+    // the counts — the same keys the sibling unknown_*_reasons tallies.
+    expect(nh.skip_reasons).toEqual([{ reason: 'task_empty_repeat_24h', jobs: 1 }]);
+    expect(nh.defer_reasons).toEqual([{ reason: 'duplicate-request', jobs: 1 }]);
+    expect(nh.noop_reasons).toEqual([{ reason: 'already-merged', jobs: 1 }]);
     // Advisory only: the weight still rests on held-merge rate alone.
     expect(c.weight).toBe(1);
     expect(c.status).toBe('proposed');
+  });
+
+  it('tallies launch-decision reason fallbacks and keeps absent verdicts null', async () => {
+    // The reason tallies reconcile with the verdict counts: a recorded
+    // reason tallies under its label, a gate-code-only decline tallies
+    // `code:<n>`, and a verdict row with no bounded reason tallies
+    // 'unlabeled' — the same keys the sibling unknown_*_reasons tallies.
+    const jobs = [
+      // One held merge — the control member excluded from non_held.
+      job('h1', 'lane-a', true),
+      // Skips: labeled reason, integer gate code only, no recorded reason.
+      '{"job":"s1","event":"skipped_empty","lane":"lane-a","reason":"task_empty_repeat_24h","ts":"2026-11-01T00:00:00Z"}',
+      '{"job":"s2","event":"precheck_skip","lane":"lane-a","code":14,"ts":"2026-11-01T00:01:00Z"}',
+      '{"job":"s3","event":"skipped_empty","lane":"lane-a","ts":"2026-11-01T00:02:00Z"}',
+      // Defers: labeled reason and none recorded.
+      '{"job":"d1","event":"dispatch_deferred","lane":"lane-a","reason":"duplicate-request","repeatOf":"h1","ts":"2026-11-01T00:03:00Z"}',
+      '{"job":"d2","event":"dispatch_deferred","lane":"lane-a","ts":"2026-11-01T00:04:00Z"}',
+      // No-ops: labeled reason and none recorded.
+      '{"job":"n1","event":"outcome","state":"DONE-NOOP","launched":false,"reason":"already-merged","lane":"lane-a","ts":"2026-11-01T00:05:00Z"}',
+      '{"job":"n2","event":"outcome","state":"DONE-NOOP","launched":false,"lane":"lane-a","ts":"2026-11-01T00:06:00Z"}',
+      // lane-b closed unmerged with no launch-decision verdicts at all.
+      job('c1', 'lane-b', false),
+    ].join('\n');
+    const root = runsDir(jobs);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    const nh = byLane['lane-a']!.non_held;
+    // 8 attempts: 1 held merge, 7 non-held members — every one a pending
+    // launch-decision decline (3 skips + 2 defers + 2 no-ops).
+    expect(nh).toMatchObject({ outcomes: 7, skipped: 3, deferred: 2, noop: 2 });
+    // Count ties order on the label: 'code:14' < 'task_empty_repeat_24h' < 'unlabeled'.
+    expect(nh.skip_reasons).toEqual([
+      { reason: 'code:14', jobs: 1 },
+      { reason: 'task_empty_repeat_24h', jobs: 1 },
+      { reason: 'unlabeled', jobs: 1 },
+    ]);
+    expect(nh.defer_reasons).toEqual([
+      { reason: 'duplicate-request', jobs: 1 },
+      { reason: 'unlabeled', jobs: 1 },
+    ]);
+    expect(nh.noop_reasons).toEqual([
+      { reason: 'already-merged', jobs: 1 },
+      { reason: 'unlabeled', jobs: 1 },
+    ]);
+    // No recorded launch-decision verdict: honest null tallies, and the
+    // closed member still counts in the block's outcomes.
+    expect(byLane['lane-b']!.non_held).toMatchObject({
+      outcomes: 1, skipped: 0, deferred: 0, noop: 0,
+      skip_reasons: null, defer_reasons: null, noop_reasons: null,
+    });
   });
 
   it('tallies joined merge-queue evidence per cohort without feeding the weight', async () => {
@@ -895,6 +950,7 @@ describe('tuneRouterWeights', () => {
       outcomes: 0, empty: 0, nonzero_exit: 0, skipped: 0, deferred: 0, noop: 0, provider_walls: 0,
       failure_classes: null, empty_classes: null, task_outcomes: null, publish_classes: null,
       handoff_triggers: null, provider_wall_triggers: null, pool_kinds: null,
+      skip_reasons: null, defer_reasons: null, noop_reasons: null,
     });
   });
 
