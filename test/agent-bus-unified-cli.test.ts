@@ -1068,6 +1068,40 @@ describe('phm agents bus (unified)', () => {
     expect(await run(['work', 'feed', '--result', 'bogus'])).toMatchObject({ code: 2, json: { error: 'invalid-argument' } });
   });
 
+  it('filters inbox by --key claim-key overlap', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
+    const post = (id: string, to: string, body: unknown) =>
+      expect(appendBusInbox({ id, from: 'atlas', to, priority: 'P3', ttl: 60_000, body }, { root }).status).toBe('posted');
+    post('k-post', 'agent:nova', { kind: 'work.post', jobId: 'RQ-K-1', title: 't', repo: 'o/n',
+      claimKeys: ['repo:o/n', 'path:o/n:src/**'] });
+    post('k-res', 'agent:nova', { kind: 'work.result', jobId: 'RQ-K-1', claimKey: 'repo:o/n',
+      queueId: 'q', receiptId: 'r', outcome: 'complete' });
+    post('k-queue', 'agent:nova', { kind: 'work.post', jobId: 'RQ-K-2', title: 't', repo: 'o/n',
+      claimKeys: ['queue:RQ-K-2'] });
+    post('k-note', 'agent:nova', { kind: 'note', text: 'plain', claimKey: 'repo:o/n' });
+
+    const ids = (json: { messages: { envelope: { id: string } }[] }) =>
+      json.messages.map(m => m.envelope.id).sort();
+    // A repo query overlaps declared repo and path keys; the note body's
+    // stray claimKey field is never trusted — only the kind-scoped read.
+    expect(ids((await run(['inbox', 'nova', '--key', 'repo:o/n'])).json)).toEqual(['k-post', 'k-res']);
+    expect(ids((await run(['inbox', 'nova', '--key', 'path:o/n:src/a.ts'])).json)).toEqual(['k-post', 'k-res']);
+    expect(ids((await run(['inbox', 'nova', '--key', 'queue:RQ-K-2'])).json)).toEqual(['k-queue']);
+    expect(ids((await run(['inbox', 'nova', '--key', 'repo:other/repo'])).json)).toEqual([]);
+    // The filter composes with the other inbox flags.
+    expect(ids((await run(['inbox', 'nova', '--key', 'repo:o/n', '--kind', 'dm'])).json)).toEqual(['k-post', 'k-res']);
+    expect(ids((await run(['inbox', 'nova', '--key', 'repo:o/n', '--body-kind', 'work.result'])).json)).toEqual(['k-res']);
+    // The key grammar is the v2 claim-key grammar — wider than a printable
+    // label (a path glob may carry spaces) — and anything parseClaimKey
+    // rejects is a usage error, never a widened match.
+    expect((await run(['inbox', 'nova', '--key', 'path:o/n:src/my dir/**'])).code).toBe(0);
+    for (const bad of ['bogus', 'repo:', 'has space', 'path:o/n:../up']) {
+      expect(await run(['inbox', 'nova', '--key', bad])).toMatchObject({ code: 2, json: { error: 'invalid-argument' } });
+    }
+    expect(await run(['inbox', 'nova', '--key='])).toMatchObject({ code: 2, json: { error: 'invalid-argument' } });
+  });
+
   it('filters wakes by --body-kind', async () => {
     expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
     expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });

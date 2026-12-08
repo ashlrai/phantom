@@ -7005,7 +7005,7 @@ presence TTL to `group:<channel>:<topic>` (default `general`) under the
 same registered-sender and channel-membership gate `postChannelMessage`
 applies — the member named is always the sender's own `agent:<handle>`
 label, `state` is `online`|`offline`, and priority/ttl/wake inputs do not
-apply), `readAgentInbox(ref, {after, limit, thread?, from?, excludeFrom?, with?, priority?, kind?, job?, matched?, since?, before?, channel?, topic?, contains?, inReplyTo?, id?, bodyKind?, result?}, options?)`
+apply), `readAgentInbox(ref, {after, limit, thread?, from?, excludeFrom?, with?, priority?, kind?, job?, matched?, since?, before?, channel?, topic?, contains?, inReplyTo?, id?, bodyKind?, result?, key?}, options?)`
 (`thread` keeps only `note`/`context` bodies carrying that v2 thread label,
 `from` filters by sender through identity-label matching, an unresolvable ref
 keeping exact-label matching, `excludeFrom` drops mail sent under every
@@ -7066,7 +7066,17 @@ notice keys on — matched exactly and case-sensitively like every other
 own-field filter, an unrecognized but printable value an honest empty
 match and a body with no discriminator never matching, so "only the
 `work.post` announcements" or "only `worker-handoff` assignments" is one
-filtered read; `matched: true` scans the whole retained store
+filtered read; `key` keeps only mail whose body declares a claim key
+overlapping the query — the same `busBodyClaimKeyMatch`/`claimKeysOverlap`
+verdict `comms bus read|watch --key`, `fleet job --bus --key`,
+`fleet_bus_inbox`'s `key` and `claim list --key` apply, read verbatim
+through `busBodyClaimKeys` (a `work.post` body's `claimKeys` list, a
+`work.result`/`work.claim`/`work.release` body's own `claimKey`; every
+other body kind declares none and never matches) — the value taking the
+v2 claim-key grammar `parseClaimKey` owns (wider than the
+printable-label bound: a `path:` glob may run to 256 chars and carry
+spaces), a malformed key answering `invalid`, never an error or a
+silently widened match; `matched: true` scans the whole retained store
 and returns `matched`, the count of every filter-matched row, while
 `messages` still caps at `limit` and `omitted` reports the matched rows
 beyond the shown page — 0 when every match is shown; `group.presence`
