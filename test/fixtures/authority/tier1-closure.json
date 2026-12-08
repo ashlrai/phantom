@@ -644,6 +644,7 @@
     "src/core/agents/bus-status-mcp.ts",
     "src/core/agents/bus-status.ts",
     "src/core/agents/bus-statuses.ts",
+    "src/core/agents/bus-stream-mcp.ts",
     "src/core/agents/bus-thread-mcp.ts",
     "src/core/agents/bus-trail-mcp.ts",
     "src/core/agents/bus-unified.ts",
