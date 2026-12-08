@@ -36,6 +36,7 @@ import {
 import {
   postChannelHeartbeat, postChannelMessage,
 } from '../src/core/agents/bus-unified.js';
+import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
 
 const NAME = 'ashlr_agent_bus_channel';
 
@@ -138,6 +139,8 @@ describe('ashlr_agent_bus_channel argument gates', () => {
       { bodyKind: 'has space' }, { bodyKind: 5 },
       { since: 'not-a-time' }, { since: 5 }, { before: 'not-a-time' }, { before: 5 },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 42 },
+      { key: 'not a claim key' }, { key: '' }, { key: 'repo:' }, { key: 'path:acme/widgets:../escape' },
+      { key: 5 }, { key: null }, { key: true },
     ]) {
       const result = await callNativeTool(NAME, { channel: 'ops', ...args });
       expect(result.isError, JSON.stringify(args)).toBe(true);
@@ -251,6 +254,40 @@ describe('ashlr_agent_bus_channel read', () => {
       channel: 'ops', after: counted['nextCursor'] as number, limit: 50,
     }));
     expect(ids(rest)).toEqual(['ch-3']);
+  });
+
+  it('keeps only posts whose declared claim keys overlap key', async () => {
+    seedRegistry();
+    await post({ from: 'atlas', channel: 'ops', text: 'plain note', id: 'key-note' });
+    const rows: Array<[string, unknown]> = [
+      ['key-post', { kind: 'work.post', jobId: 'RQ-A', title: 't', repo: 'acme/widgets',
+        claimKeys: ['repo:acme/widgets', 'path:acme/other:src/**'] }],
+      ['key-result', { kind: 'work.result', jobId: 'RQ-A', claimKey: 'repo:acme/widgets',
+        queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', receiptId: 'r', outcome: 'failed' }],
+      ['key-claim', { kind: 'work.claim', op: 'acquire', claimKey: 'queue:deploy', owner: 'alice', leaseMs: 60_000 }],
+      // The same claim key on another channel's address never enters this transcript.
+      ['key-elsewhere', { kind: 'work.post', jobId: 'RQ-A', title: 't', repo: 'acme/widgets',
+        claimKeys: ['repo:acme/widgets'] }],
+    ];
+    for (const [id, body] of rows) {
+      const to = id === 'key-elsewhere' ? 'group:alerts:general' : 'group:ops:general';
+      expect(appendBusInbox({ id, from: 'agent:atlas', to, priority: 'P2', ttl: 60_000, body }, { root: fleetRoot }).status)
+        .toBe('posted');
+    }
+
+    // Overlap, not equality — the same verdict every other bus read's key
+    // filter applies; bodies declaring no key never match.
+    expect(ids(payload(await callNativeTool(NAME, { channel: 'ops', key: 'repo:acme/widgets' }))))
+      .toEqual(['key-post', 'key-result']);
+    expect(ids(payload(await callNativeTool(NAME, { channel: 'ops', key: 'path:acme/widgets:src/**' }))))
+      .toEqual(['key-post', 'key-result']);
+    expect(ids(payload(await callNativeTool(NAME, { channel: 'ops', key: 'queue:deploy' }))))
+      .toEqual(['key-claim']);
+    expect(ids(payload(await callNativeTool(NAME, { channel: 'ops', key: 'queue:missing' })))).toEqual([]);
+    // The filter composes with matched: the whole-store count honors it too.
+    const counted = payload(await callNativeTool(NAME, { channel: 'ops', key: 'repo:acme/widgets', matched: true }));
+    expect(counted['matched']).toBe(2);
+    expect(counted['omitted']).toBe(0);
   });
 
   it('reports the store\'s own non-ok status — never an invented empty transcript', async () => {

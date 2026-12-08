@@ -392,6 +392,47 @@ describe('channel reads', () => {
     expect(resumed.omitted).toBe(0);
     expect(resumed.messages).toEqual([]);
   });
+
+  it('keeps only posts whose declared claim keys overlap the key filter', async () => {
+    const options = setup();
+    register(options, 'atlas', 'nova');
+    createAgentChannel({ name: 'release', createdBy: 'atlas', members: ['nova'] }, options);
+    createAgentChannel({ name: 'other', createdBy: 'atlas' }, options);
+    const rows: Array<[string, unknown, string?]> = [
+      ['key-post', { kind: 'work.post', jobId: 'RQ-A', title: 't', repo: 'acme/widgets',
+        claimKeys: ['repo:acme/widgets', 'path:acme/other:src/**'] }],
+      ['key-claim', { kind: 'work.claim', op: 'acquire', claimKey: 'queue:deploy', owner: 'alice', leaseMs: 60_000 }],
+      ['key-result', { kind: 'work.result', jobId: 'RQ-A', claimKey: 'repo:acme/widgets',
+        queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', receiptId: 'r', outcome: 'failed' }],
+      // Every other body kind declares no claim key and never matches.
+      ['key-note', { kind: 'note', thread: 't-1', text: 'no keys' }],
+      ['key-status', { kind: 'work.status', jobId: 'RQ-A', status: 'open' }],
+      // The same claim key addressed to another room never enters this transcript.
+      ['key-elsewhere', { kind: 'work.post', jobId: 'RQ-A', title: 't', repo: 'acme/widgets',
+        claimKeys: ['repo:acme/widgets'] }, 'group:other:general'],
+    ];
+    for (const [id, body, to] of rows) {
+      expect(appendBusInbox({ id, from: 'agent:atlas', to: to ?? 'group:release:general',
+        priority: 'P2', ttl: 60_000, body }, options).status).toBe('posted');
+    }
+
+    const ids = (page: ReturnType<typeof readAgentChannel>) =>
+      page.status === 'ok' ? page.messages.map(m => m.envelope.id) : page.status;
+    // Overlap, not equality: a repo: query matches declared repo:/path: keys
+    // in that repo and a path: query the covering repo: claim.
+    expect(ids(readAgentChannel('release', { key: 'repo:acme/widgets' }, options))).toEqual(['key-post', 'key-result']);
+    expect(ids(readAgentChannel('release', { key: 'path:acme/widgets:src/**' }, options))).toEqual(['key-post', 'key-result']);
+    expect(ids(readAgentChannel('release', { key: 'queue:deploy' }, options))).toEqual(['key-claim']);
+    expect(ids(readAgentChannel('release', { key: 'queue:missing' }, options))).toEqual([]);
+    // A malformed key is an invalid page, never a silent empty transcript.
+    expect(readAgentChannel('release', { key: 'not a claim key' }, options)).toMatchObject({ status: 'invalid' });
+    expect(readAgentChannel('release', { key: '' }, options)).toMatchObject({ status: 'invalid' });
+    // The filter composes with matched: the whole-store count honors it too.
+    const counted = readAgentChannel('release', { key: 'repo:acme/widgets', matched: true }, options);
+    if (counted.status !== 'ok') throw new Error(`unexpected ${counted.status}`);
+    expect(counted.matched).toBe(2);
+    expect(counted.messages.map(m => m.envelope.id)).toEqual(['key-post', 'key-result']);
+  });
 });
 
 describe('channel presence', () => {

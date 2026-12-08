@@ -35,8 +35,8 @@ import { scrubSecrets } from '../util/scrub.js';
 import { localWriteGate } from './send-gate.js';
 import { coordinationRowBlocks, listCoordination } from './claim-store.js';
 import { claimHolderWakeId, recordWorkStatusCoordination, signalWorkClaimHolders, WORK_TERMINAL_STATUSES } from './bus-work-status-effects.js';
-import { BUS_V2_TEXT_MAX, WORK_RESULT_OUTCOMES, busBodyKind, busBodyResultOutcome, busBodyThread, contextBodySchema,
-  noteBodySchema, wakeBodySchema, workPostBodySchema, workStatusBodySchema,
+import { BUS_V2_TEXT_MAX, WORK_RESULT_OUTCOMES, busBodyClaimKeyMatch, busBodyKind, busBodyResultOutcome, busBodyThread, contextBodySchema,
+  noteBodySchema, parseClaimKey, wakeBodySchema, workPostBodySchema, workStatusBodySchema,
   type Participant, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
 import { readBusWorkFeed, runtimeProvider, type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { busDeadLetterBodySummary } from './bus-dead-letter.js';
@@ -2501,6 +2501,23 @@ export interface ChannelReadOptions {
    * a result carrying no outcome never matches.
    */
   result?: WorkResultOutcome;
+  /**
+   * Claim-key filter: only posts whose body declares a claim key overlapping
+   * this v2 claim key — the same `busBodyClaimKeyMatch`/`claimKeysOverlap`
+   * verdict `comms bus group read --key`, `comms bus read|watch --key`,
+   * `work statuses --key`, `work claim-next --key`, `claim list --key`,
+   * `phm comms inbox --key` and `fleet_bus_inbox`/`fleet_bus_group`'s `key`
+   * apply, read verbatim through `busBodyClaimKeys` (a `work.post`
+   * body's `claimKeys` list, a `work.result`/`work.claim`/`work.release`
+   * body's own `claimKey`; every other body kind declares none and never
+   * matches) — so "which room posts declare claim scope colliding with
+   * mine" is one filtered transcript read. The value takes the v2
+   * claim-key grammar `parseClaimKey` owns — wider than the printable
+   * label bound (path globs carry `*`/`?`/spaces the label rule refuses)
+   * — and a malformed key is an `invalid` result, never a silent empty
+   * page.
+   */
+  key?: string;
   after?: number;
   limit?: number;
 }
@@ -2622,6 +2639,9 @@ export function readAgentChannel(name: string, page: ChannelReadOptions = {}, op
   if (resultOutcome !== undefined && !(WORK_RESULT_OUTCOMES as readonly string[]).includes(resultOutcome)) {
     return { status: 'invalid', reason: 'Invalid result outcome.' };
   }
+  if (page.key !== undefined && (typeof page.key !== 'string' || parseClaimKey(page.key) === undefined)) {
+    return { status: 'invalid', reason: 'Invalid claim key.' };
+  }
   if (since !== undefined && (!Number.isSafeInteger(since) || since < 0)) {
     return { status: 'invalid', reason: 'Invalid since.' };
   }
@@ -2723,6 +2743,7 @@ export function readAgentChannel(name: string, page: ChannelReadOptions = {}, op
       (before === undefined || row.receivedAt < before) &&
       (bodyKindFilter === undefined || busBodyKind(body) === bodyKindFilter) &&
       (resultOutcome === undefined || busBodyResultOutcome(body) === resultOutcome) &&
+      (page.key === undefined || busBodyClaimKeyMatch(body, page.key)) &&
       (containsNeedle === undefined || busReadContainsMatch(body, containsNeedle));
     if (accepted) {
       matched += 1;

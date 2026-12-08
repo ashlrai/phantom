@@ -711,7 +711,8 @@ never posts, joins, leaves or renames a channel.
 [--job <id>]
 [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>]
 [--in-reply-to <id>] [--id <id>] [--body-kind <kind>]
-[--result <reserved|admitted|complete|failed>] [--matched]
+[--result <reserved|admitted|complete|failed>] [--key <claimKey>]
+[--matched]
 [--after <cursor>] [--limit <n>] [--frame <cli>]` pages the room's posts
 oldest-first — every live envelope addressed to `group:<name>:*` (or one
 `--topic`), minus `group.presence` heartbeats, which are observations with
@@ -785,7 +786,19 @@ body kind (a `work.release` body's own `released`/`completed` outcome
 included) and a `work.result` carrying no outcome never matches: "which
 room posts are failed result receipts" is one filtered read of the
 transcript, the envelope-level audit trail the feed's per-job
-newest-result `--result` cannot show. `--matched` reports `matched`, the
+newest-result `--result` cannot show. `--key` keeps only posts whose
+body declares a claim key overlapping that validated v2 claim key — a
+`work.post` body's `claimKeys` entry or a
+`work.claim`/`work.release`/`work.result` body's own `claimKey`, read
+verbatim through `busBodyClaimKeys` under the same
+`busBodyClaimKeyMatch`/`claimKeysOverlap` verdict `comms bus group
+read --key`, `comms bus read|watch --key`, `work statuses --key`,
+`work claim-next --key`, `claim list --key`, `phm comms inbox --key`
+and every other bus read's `key` filter apply — a body declaring no key never
+matching, and a value `parseClaimKey` rejects a usage error on the CLI
+and an `invalid` page through the core and MCP reads, never a silent
+empty transcript — so "which room posts declare claim scope colliding
+with mine" is one filtered read. `--matched` reports `matched`, the
 true pending total — every post the same filters accept across the whole
 retained store — while `messages` still caps at `--limit`; because that
 read scans to the store's end, `nextCursor` then resumes at the newest
@@ -808,7 +821,7 @@ never passes as complete. `fleet_bus_channel` (the isolated fleet MCP tool) serv
 same read with the same dimensions as arguments — `channel` required,
 every channel-read filter as its MCP counterpart (`topic`, `from`,
 `excludeFrom`, `thread`, `priority`, `job`, `since`, `before`, `contains`,
-`inReplyTo`, `id`, `bodyKind`, `result`) and
+`inReplyTo`, `id`, `bodyKind`, `result`, `key`) and
 `matched` as a JSON boolean — under the identical `readAgentChannel`
 validation, so an MCP-connected agent reads a room's transcript, its
 presence-free posts, sender handles and live hold/job annotations without

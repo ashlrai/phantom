@@ -7357,7 +7357,7 @@ handles in join order — all of them, or only those one resolved identity
 belongs to; `source` is `missing` for a verified-empty registry or
 `available`, `agent` the resolved handle or null, and an unknown ref or
 unreadable registry answers `unknown-agent`/`unavailable`, never an empty
-list), `readAgentChannel(name, {topic, from, excludeFrom, with, thread, priority, job, matched, since, before, contains, inReplyTo, id, bodyKind, after, limit}, options?)`
+list), `readAgentChannel(name, {topic, from, excludeFrom, with, thread, priority, job, matched, since, before, contains, inReplyTo, id, bodyKind, result, key, after, limit}, options?)`
 (one oldest-first page of a registry channel's live posts addressed to
 `group:<name>:*` — or one topic — with `group.presence` heartbeats
 excluded; `from` filters by sender through identity-label matching,
@@ -7403,7 +7403,20 @@ only posts whose body carries that discriminator — the same
 else a bus-transport v1 `protocol.kind`, else the `type`/`schema` a
 kindless notice keys on, matched exactly and case-sensitively, a body
 with no discriminator never matching — so "only the room's `work.result`
-posts" is one filtered read;
+posts" is one filtered read; `result` keeps only posts whose body is a
+`work.result` receipt reporting that one `WORK_RESULT_OUTCOMES` outcome —
+the kind-scoped `busBodyResultOutcome` own-field match, every other body
+kind and an outcome-less result never matching; `key` keeps only posts
+whose body declares a claim key overlapping that validated v2 claim key —
+a `work.post` body's `claimKeys` entry or a
+`work.claim`/`work.release`/`work.result` body's own `claimKey`, read
+verbatim through `busBodyClaimKeys` under the same
+`busBodyClaimKeyMatch`/`claimKeysOverlap` verdict `comms bus group read
+--key`, `comms bus read|watch --key`, `work statuses --key`,
+`work claim-next --key`, `claim list --key`, `phm comms inbox --key` and
+`fleet_bus_inbox`/`fleet_bus_group`'s `key` apply — a body declaring no
+key never matching and a malformed value an `invalid` page, never a
+silent empty transcript;
 `matched: true` scans the whole retained store and returns `matched`, the
 count of every filter-matched post, while `messages` still caps at
 `limit` and `omitted` reports the matched posts beyond the shown page —
