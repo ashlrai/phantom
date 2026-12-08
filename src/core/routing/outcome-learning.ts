@@ -23,7 +23,7 @@ export const OUTCOME_LEARNING_SCHEMA = 'routing.outcome-learning.v1' as const;
 /** Three failures is the smallest run that is more than a pair of coincidences. */
 const RECURRING_FAILURES = 3;
 
-export type ImprovementPattern = 'breakage' | 'revert' | 'dirty' | 'fixup' | 'empty-failure' | 'launch-death' | 'publish-death' | 'low-merge';
+export type ImprovementPattern = 'breakage' | 'revert' | 'dirty' | 'fixup' | 'empty-failure' | 'launch-death' | 'publish-death' | 'pool-cap' | 'low-merge';
 export type LearnedPriority = 'critical' | 'normal';
 export type LearnedAction = 'dispatch' | 'wait' | 'nowhere';
 
@@ -93,6 +93,28 @@ export interface OutcomeCellView {
    * disposition and leave the attempt open. Jobs-ledger only.
    */
   publishDeaths: number;
+  /**
+   * Attempts whose recorded empty-tag WHY was `pool_cap` — the fleet's
+   * post-hoc triage (`job.empty-tag.v1` rows in
+   * metrics/empty-tags.jsonl, folded by the caller through
+   * learnFleetOutcomes's optional seventh argument) named the model
+   * limit or quota as the cause of the job's empty finish. The tag is
+   * per job, so the first recorded empty close consumes it — a
+   * relaunch's repeated empties never double-count one tag. Absent,
+   * empty or unmatched tag evidence changes nothing: the count stays
+   * zero, unknown rather than a guessed cause. Jobs-ledger only.
+   */
+  poolCaps: number;
+  /**
+   * Attempts whose recorded empty-tag WHY was a healthy no-op —
+   * `already_done` or `no_change_needed`. Evidence beside the failure
+   * counts: it names the empty finishes the fleet recorded as work that
+   * was never needed, so a low merge rate reads differently when the
+   * cell's empties were mostly recorded no-ops. No improvement pattern
+   * reads it — a recorded no-op is not a defect to fix. Jobs-ledger
+   * only, same join and consume-once rule as `poolCaps`.
+   */
+  emptyNoops: number;
   usage: number;
   /**
    * Sum of the measured usage readings in the dispatch log's allowance unit
@@ -115,6 +137,8 @@ export interface OutcomeCellView {
   launchDeathRate: number;
   /** publishDeaths over attempts; 0 when no attempt recorded one. */
   publishDeathRate: number;
+  /** poolCaps over attempts; 0 when no attempt recorded one. */
+  poolCapRate: number;
   meanUsage: number;
   meanMinutesToMerge: number | null;
 }
@@ -267,6 +291,23 @@ interface OutcomeEvent {
    * cell's `publishDeaths`.
    */
   publishDeath?: boolean;
+  /**
+   * The attempt's empty finish carried the fleet's recorded `pool_cap`
+   * WHY tag — the post-hoc triage (job.empty-tag.v1 rows) named the model
+   * limit or quota, so the empty diff is a quota death rather than an
+   * unexplained close. Jobs-ledger only, joined through the
+   * caller-supplied empty-tag map; the tag is consumed by the job's first
+   * recorded empty close so one tag never counts twice across a relaunch's
+   * repeated empties. Counted in the cell's `poolCaps`.
+   */
+  poolCap?: boolean;
+  /**
+   * The attempt's empty finish carried a recorded healthy no-op WHY tag —
+   * `already_done` or `no_change_needed`. Counted in the cell's
+   * `emptyNoops` evidence beside the failure counts; never a pattern,
+   * same join and consume-once rule as `poolCap`.
+   */
+  emptyNoop?: boolean;
 }
 
 type ParsedEvent = AssignEvent | OutcomeEvent;
@@ -309,7 +350,8 @@ const PATTERN_ORDER: Readonly<Record<ImprovementPattern, number>> = {
   'empty-failure': 4,
   'launch-death': 5,
   'publish-death': 6,
-  'low-merge': 7,
+  'pool-cap': 7,
+  'low-merge': 8,
 };
 
 function ident(value: unknown): value is string {
@@ -476,10 +518,10 @@ function blankCell(resource: string, model: string, jobType: string, repo: strin
   return {
     resource, model, jobType, repo,
     attempts: 0, censored: 0, reverted: 0, merges: 0, goodMerges: 0, breakages: 0, dirty: 0, fixups: 0,
-    emptyFailures: 0, launchDeaths: 0, publishDeaths: 0,
+    emptyFailures: 0, launchDeaths: 0, publishDeaths: 0, poolCaps: 0, emptyNoops: 0,
     usage: 0, usageAllowance: 0, usageAllowanceKnown: 0, mergeMinutes: 0, timedMerges: 0, usageAttempts: 0,
     mergeRate: 0, goodMergeRate: 0, breakageRate: 0, dirtyRate: 0, fixupRate: 0,
-    emptyFailureRate: 0, launchDeathRate: 0, publishDeathRate: 0,
+    emptyFailureRate: 0, launchDeathRate: 0, publishDeathRate: 0, poolCapRate: 0,
     meanUsage: 0, meanMinutesToMerge: null,
   };
 }
@@ -501,6 +543,7 @@ function publish(cell: Cell): OutcomeCellView {
     emptyFailureRate: attempts > 0 ? cell.emptyFailures / attempts : 0,
     launchDeathRate: attempts > 0 ? cell.launchDeaths / attempts : 0,
     publishDeathRate: attempts > 0 ? cell.publishDeaths / attempts : 0,
+    poolCapRate: attempts > 0 ? cell.poolCaps / attempts : 0,
     meanUsage: attempts > 0 ? cell.usage / attempts : 0,
     meanMinutesToMerge: timedMerges > 0 ? mergeMinutes / timedMerges : null,
   };
@@ -598,6 +641,8 @@ function fold(events: readonly ParsedEvent[], malformed: number, censor?: Censor
     if (event.emptyFailure === true) cell.emptyFailures += 1;
     if (event.launchDeath === true) cell.launchDeaths += 1;
     if (event.publishDeath === true) cell.publishDeaths += 1;
+    if (event.poolCap === true) cell.poolCaps += 1;
+    if (event.emptyNoop === true) cell.emptyNoops += 1;
     if (!Number.isSafeInteger(cell.attempts) || !Number.isFinite(cell.usage)) {
       malformed += 1;
       continue;
@@ -865,6 +910,19 @@ function prUrlClaims(lines: readonly string[]): Map<string, string> {
  * posterior finally see fix-forward breakage instead of reading it as a
  * clean ship. Only MERGED verdicts can carry it — a CLOSED row never
  * counts a breakage — and absent, empty or unmatched keys change nothing.
+ *
+ * A fifth evidence source joins the same way when the caller supplies the
+ * per-job WHY tags folded from `metrics/empty-tags.jsonl` (`emptyTags`,
+ * the `foldEmptyTags` map `job.empty-tag.v1` receipts produce): an
+ * `empty: true` finish close whose job carries a recorded tag resolves
+ * with `poolCap` when the tag is `pool_cap` — the fleet's recorded "model
+ * limit or quota" cause, counted in the cell's `poolCaps` and read by the
+ * `pool-cap` improvement pattern — or `emptyNoop` when the tag is
+ * `already_done`/`no_change_needed`, counted in the cell's `emptyNoops`
+ * evidence. The tag ledger keeps one verdict per job, so the first
+ * recorded empty close consumes it and a relaunch's repeated empties
+ * never double-count; `blocked`, `unknown` and foreign tags set neither
+ * flag, and absent, empty or unmatched evidence changes nothing.
  */
 function ledgerAssign(row: Record<string, unknown>): AssignEvent | null {
   const job = ledgerJobId(row);
@@ -921,6 +979,7 @@ function parseJobsLedgerEvents(
   revertedPrKeys?: ReadonlySet<string> | null,
   mergeQueue?: ReadonlyMap<string, MergeQueueEvidence> | null,
   breakagePrKeys?: ReadonlySet<string> | null,
+  emptyTags?: ReadonlyMap<string, string> | null,
 ): { events: ParsedEvent[]; malformed: number } {
   const events: ParsedEvent[] = [];
   let malformed = 0;
@@ -940,6 +999,11 @@ function parseJobsLedgerEvents(
   // the attempt, whatever a later republish row says.
   const publishClassByJob = new Map<string, string>();
   const publishPrJobs = new Set<string>();
+  // Jobs whose recorded empty-tag WHY already landed on an empty close —
+  // the tag ledger keeps one verdict per job, so the first recorded empty
+  // finish consumes it and a relaunch's repeated empties never
+  // double-count the same tag.
+  const consumedEmptyTags = new Set<string>();
   const lines = text.split(/\r?\n/);
   // PR URL → job claims for the standing-revert and merge-queue joins,
   // built only when the caller supplied either evidence source; null keeps
@@ -1056,10 +1120,30 @@ function parseJobsLedgerEvents(
           // neither earns the emptyFailures count (classify_empty's own
           // lane-penalty rule).
           const emptyFailure = ledgerEmptyFailureKind(row) === 'error';
+          // The fleet's post-hoc WHY tag (job.empty-tag.v1 rows the caller
+          // folded from metrics/empty-tags.jsonl) names what the empty
+          // finish hit: `pool_cap` is a recorded quota death counted beside
+          // the class-derived failures, while `already_done` and
+          // `no_change_needed` record a healthy no-op — evidence, never a
+          // pattern. `blocked` and `unknown` name causes this fold does not
+          // pattern on, and a missing or foreign tag leaves both flags
+          // unset — unknown stays unknown.
+          let poolCap = false;
+          let emptyNoop = false;
+          if (emptyTags !== undefined && emptyTags !== null && !consumedEmptyTags.has(job)) {
+            const tag = emptyTags.get(job);
+            if (tag !== undefined) {
+              consumedEmptyTags.add(job);
+              poolCap = tag === 'pool_cap';
+              emptyNoop = tag === 'already_done' || tag === 'no_change_needed';
+            }
+          }
           events.push({
             kind: 'outcome', job, state: 'closed',
             usage, usageUnit: 'tokens', minutes: null, breakage: 0,
             ...(emptyFailure ? { emptyFailure: true } : {}),
+            ...(poolCap ? { poolCap: true } : {}),
+            ...(emptyNoop ? { emptyNoop: true } : {}),
           });
         }
       }
@@ -1226,6 +1310,19 @@ function parseJobsLedgerEvents(
  * attempt keeps its state and merge count while the cell's `breakages`
  * total and the held-merge `goodMerges` exclusion finally see it. Absent,
  * empty or unmatched keys change nothing.
+ *
+ * `emptyTags` is the optional per-job WHY-tag map (`jobId` → tag word)
+ * `foldEmptyTags` produces from `metrics/empty-tags.jsonl` — the fleet's
+ * post-hoc triage of jobs that ended empty. When supplied, an `empty:
+ * true` finish close whose job carries a recorded `pool_cap` tag resolves
+ * with `poolCap`, counted in the cell's `poolCaps` and read by the
+ * `pool-cap` improvement pattern — a quota death the class-derived
+ * `emptyFailures` count cannot name — while `already_done`/
+ * `no_change_needed` tags resolve with `emptyNoop`, counted in the
+ * cell's `emptyNoops` evidence. The tag is consumed by the job's first
+ * recorded empty close; `blocked`, `unknown` and foreign tags set
+ * neither flag. Absent, empty or unmatched tags change nothing, so
+ * callers that never read the tags ledger fold exactly as before.
  */
 export function learnFleetOutcomes(
   dispatchLog: string | null,
@@ -1234,13 +1331,14 @@ export function learnFleetOutcomes(
   revertedPrKeys?: ReadonlySet<string> | null,
   mergeQueue?: ReadonlyMap<string, MergeQueueEvidence> | null,
   breakagePrKeys?: ReadonlySet<string> | null,
+  emptyTags?: ReadonlyMap<string, string> | null,
 ): OutcomeLearning {
   const dispatch = dispatchLog === null
     ? { events: [] as ParsedEvent[], malformed: 0 }
     : parseEvents(dispatchLog);
   const ledger = jobsLedger === null
     ? { events: [] as ParsedEvent[], malformed: 0 }
-    : parseJobsLedgerEvents(jobsLedger, revertedPrKeys, mergeQueue, breakagePrKeys);
+    : parseJobsLedgerEvents(jobsLedger, revertedPrKeys, mergeQueue, breakagePrKeys, emptyTags);
   return fold([...dispatch.events, ...ledger.events], dispatch.malformed + ledger.malformed, censor);
 }
 
@@ -1263,6 +1361,7 @@ function patternRate(cell: OutcomeCellView, pattern: ImprovementPattern): number
     case 'empty-failure': return cell.emptyFailureRate;
     case 'launch-death': return cell.launchDeathRate;
     case 'publish-death': return cell.publishDeathRate;
+    case 'pool-cap': return cell.poolCapRate;
     case 'low-merge': return 1 - cell.goodMergeRate;
     default: {
       const neverPattern: never = pattern;
@@ -1310,6 +1409,11 @@ function patternCopy(cell: OutcomeCellView, pattern: ImprovementPattern): { titl
         title: `Stop the publish-station deaths from ${who} on ${where}`,
         task: `${who} lost ${cell.publishDeaths} of ${cell.attempts} ${where} attempts at the publish station — the station recorded a non-PR verdict (empty, archived, denied or a gate abort) so no pull request ever opened. Find what those jobs hit at publish and fix the gate or the work that keeps dying there.`,
       };
+    case 'pool-cap':
+      return {
+        title: `Stop the pool-cap empty finishes from ${who} on ${where}`,
+        task: `${who} finished ${cell.poolCaps} of ${cell.attempts} ${where} empty with the fleet's recorded cause "model limit or quota" — each run spent its allowance and produced nothing publishable. Check the seat's quota posture and reset timing before assigning this cell more work, and find what keeps pushing it past the cap.`,
+      };
     case 'low-merge':
       return {
         title: `Raise the merge rate of ${who} on ${where}`,
@@ -1332,6 +1436,7 @@ function recurringPatterns(cell: OutcomeCellView): ImprovementPattern[] {
   if (cell.emptyFailures >= RECURRING_FAILURES) patterns.push('empty-failure');
   if (cell.launchDeaths >= RECURRING_FAILURES) patterns.push('launch-death');
   if (cell.publishDeaths >= RECURRING_FAILURES) patterns.push('publish-death');
+  if (cell.poolCaps >= RECURRING_FAILURES) patterns.push('pool-cap');
   if (failures >= RECURRING_FAILURES && cell.goodMerges * 2 < cell.attempts) patterns.push('low-merge');
   return patterns;
 }
@@ -1388,6 +1493,8 @@ function evidenceFor(learning: OutcomeLearning, resource: string, model: string,
     sum.emptyFailures += cell.emptyFailures;
     sum.launchDeaths += cell.launchDeaths;
     sum.publishDeaths += cell.publishDeaths;
+    sum.poolCaps += cell.poolCaps;
+    sum.emptyNoops += cell.emptyNoops;
     sum.usage += cell.usage;
     sum.usageAllowance += cell.usageAllowance;
     sum.usageAllowanceKnown += cell.usageAllowanceKnown;
@@ -1756,6 +1863,8 @@ function cellSentence(cell: OutcomeCellView): string {
   const tail = [
     ...(cell.reverted > 0 ? [`${cell.reverted} reverted`] : []),
     ...(cell.censored > 0 ? [`${cell.censored} unmerged past the horizon`] : []),
+    ...(cell.poolCaps > 0 ? [`${cell.poolCaps} pool-cap empty`] : []),
+    ...(cell.emptyNoops > 0 ? [`${cell.emptyNoops} recorded no-op`] : []),
   ];
   return `${resourceWords(cell.resource)} (${modelWords(cell.model)}) on ${cell.repo} ${cell.jobType} jobs: `
     + `${Math.round(cell.mergeRate * 100)}% merge, ${time}, usage ${formatUsage(cell.meanUsage)}, `

@@ -16,7 +16,7 @@ import {
 } from '../core/routing/outcome-learning.js';
 import { readStandingRevertKeys } from '../core/improve/revert-ledger.js';
 import { MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from '../core/improve/merge-bisect-backlog.js';
-import { foldMergeEvents, readLedgerTail, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../core/router/outcomes.js';
+import { foldEmptyTags, foldMergeEvents, readLedgerTail, ROUTER_EMPTY_TAGS_LEDGER_RELATIVE, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../core/router/outcomes.js';
 
 const usage = `Usage: phm fleet outcomes --lane <lane|all> [--hours 24] [--json]
        phm fleet outcomes [--events <file>] [--ledger <file>] [--merge-events <file>] [--red-master <file>] [--json]
@@ -82,6 +82,11 @@ function defaultRedMaster(): string {
   return join(runsDir, RED_MASTER_JOURNAL_RELATIVE);
 }
 
+function defaultEmptyTags(): string {
+  const runsDir = process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  return join(runsDir, ROUTER_EMPTY_TAGS_LEDGER_RELATIVE);
+}
+
 /** Bounded tail of the jobs ledger; null when the file is missing or unreadable. */
 async function readJobsLedger(path: string | undefined): Promise<string | null> {
   const tail = await readLedgerTail(path ?? defaultJobsLedger());
@@ -98,6 +103,12 @@ async function readMergeQueue(path: string | undefined): Promise<ReturnType<type
 async function readBreakageKeys(path: string | undefined): Promise<ReadonlySet<string>> {
   const tail = await readLedgerTail(path ?? defaultRedMaster(), MERGE_BISECT_TAIL_BYTES);
   return tail.state === 'read' ? redMasterBreakageKeys(tail.text) : new Set<string>();
+}
+
+/** Per-job WHY tags from the empty-tags ledger's bounded tail; null when unreadable. */
+async function readEmptyTags(): Promise<ReadonlyMap<string, string> | null> {
+  const tail = await readLedgerTail(defaultEmptyTags());
+  return tail.state === 'read' ? foldEmptyTags(tail.text) : null;
 }
 
 function isOffer(value: unknown): value is ResourceOffer {
@@ -238,8 +249,8 @@ export async function cmdFleetOutcomes(args: string[]): Promise<number> {
     process.stderr.write(`${usage}\n`);
     return 2;
   }
-  const [text, ledger, mergeQueue, breakagePrKeys] = await Promise.all([
-    readEvents(parsed.events), readJobsLedger(parsed.ledger), readMergeQueue(parsed.mergeEvents), readBreakageKeys(parsed.redMaster),
+  const [text, ledger, mergeQueue, breakagePrKeys, emptyTags] = await Promise.all([
+    readEvents(parsed.events), readJobsLedger(parsed.ledger), readMergeQueue(parsed.mergeEvents), readBreakageKeys(parsed.redMaster), readEmptyTags(),
   ]);
   if (text === null && ledger === null) {
     const empty = payload({ schema: 'routing.outcome-learning.v1', finished: 0, malformed: 0, cells: [], improvementJobs: [] }, null);
@@ -248,7 +259,7 @@ export async function cmdFleetOutcomes(args: string[]): Promise<number> {
     return 1;
   }
   const { loadConfigReadOnly } = await import('../core/config.js');
-  const learning = learnFleetOutcomes(text, ledger, censorFromConfig(loadConfigReadOnly().router, Date.now()), readStandingRevertKeys(), mergeQueue, breakagePrKeys);
+  const learning = learnFleetOutcomes(text, ledger, censorFromConfig(loadConfigReadOnly().router, Date.now()), readStandingRevertKeys(), mergeQueue, breakagePrKeys, emptyTags);
   const view = outcomeLearningView(learning);
   let route: LearnedRoute | null = null;
   if (parsed.mode === 'route') {
