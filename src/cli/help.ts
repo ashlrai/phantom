@@ -1385,7 +1385,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
   { cmd: 'app restart --json', desc: 'Report a held restart while the native UI owns live runtime state; does not quit or update the app.', topic: 'core' },
   { cmd: 'caps list|validate|generate [--registry <path>] [--out <dir>] [--pin-stage] [--check] [--json]', desc: 'Capability registry: surfaces, models, hosting edges, account references and capabilities; validate it and generate pinned per-agent adapters to staging (never into live agent config dirs). See docs/CAPABILITY-REGISTRY.md.', topic: 'core' },
   { cmd: 'constitution check [--root <repo>] [--json] [paths...]', desc: 'Check constitution rule definitions and references in prompts and templates (read-only).', topic: 'core' },
-  { cmd: 'tune <prepare|evaluate>', desc: 'Prepare scrub-gated local model datasets or evaluate paired evidence.', topic: 'core' },
+  { cmd: 'tune <prepare|evaluate|drills|grade>', desc: 'Prepare scrub-gated local model datasets, evaluate paired evidence, expand fixture-supplied tool drills or grade recorded drill answers.', topic: 'core' },
   { cmd: 'mobile check [--json]', desc: 'Check every desktop view at 390 px: content wider than the screen, tap targets under 44 px, text under 12 px.', topic: 'observability' },
   { cmd: 'shipped [--since 7d] [--repo <name>] [--from <file>] [--json|--md|--site]', desc: 'What shipped, in plain words: one top line, then merged changes by product area. --md writes docs/SHIPPED.md; --site writes the website page.', topic: 'observability' },
   { cmd: 'empties [--since 24h] [--text]', desc: 'Why jobs finished with no change: reasons, share of finishes, tokens and one next step each. JSON by default.', topic: 'observability' },
