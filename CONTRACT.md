@@ -1297,6 +1297,30 @@ degrades independently: `RouterOutcomeRead.empty_tag_state` reports its
 health and `empty_tag_truncated` marks a cut tail; anything but `read`
 leaves every `empty_tag` null — unknown, never a guessed cause, and a
 recorded `unknown` tag stays distinct from missing evidence.
+`dupcheck_action`/`dupcheck_confidence`/`dupcheck_tag` join the same
+bound of `metrics/dupcheck.jsonl` — the `queue.dupcheck-event.v1`
+rows the pre-launch duplicate screen records (src/core/queue/
+dupcheck-gate.ts: `phm queue dupcheck --gate` appends the skip/warn/
+launch decision with its confidence before the dispatcher claims a
+row, and `recordDupcheckOutcomes` appends `action:"outcome"`
+confirmations — `already_done` today — when a warned or launched job
+finishes empty). `foldDupcheckEvents` keeps each job's newest
+recognized decision row (action plus its in-vocabulary confidence,
+joined independently so an unrecognized confidence leaves
+`dupcheck_confidence` null while the action still stands) beside its
+newest recognized outcome tag — the two evidence kinds folding
+independently. Only rows with the exact schema, a bounded job id and
+a recognized action count; decision actions are the gate's closed
+skip/warn/launch vocabulary, outcome tags join as bounded lowercase
+identifiers, and rows stamped after the report's start time are
+excluded while undated rows keep ledger order behind dated evidence.
+A job absent from the fold keeps every `dupcheck_*` field null —
+unknown, never a guessed gate verdict — and the jobs-ledger
+`dupcheck_skip` receipt stays excluded: its paired `skipped_empty`
+row already carries the decline. The read degrades independently:
+`RouterOutcomeRead.dupcheck_state` reports its health and
+`dupcheck_truncated` marks a cut tail; anything but `read` leaves
+every `dupcheck_*` field null.
 `merge_queue` joins the same bound of `metrics/merge-events.jsonl` —
 the fleet merge-latency observation journal the host merge observer and
 `phm fleet merge-retry` append (src/cli/fleet-merge-latency.ts's closed

@@ -448,6 +448,22 @@ export interface RouterWeightEvidence {
   pool_swap_gb_mean: number | null;
   pool_pressured: number;
   /**
+   * Group outcomes (the known cohort) carrying recorded dupcheck-gate
+   * evidence — the `queue.dupcheck-event.v1` rows joined as
+   * `dupcheck_*`: the pre-launch duplicate check's standing decision
+   * (skip/warn/launch plus its confidence) and post-hoc outcome tag
+   * (already_done today). `dupcheck_actions` tallies the standing
+   * decision words over the same cohort, most jobs first, and
+   * `dupcheck_tags` the recorded outcome tags — a group's held-merge
+   * rate built partly on warned launches or already-done-confirmed
+   * empties reads differently than one the gate passed clean, so the
+   * gate's recorded mix shows here as advisory context. Null when no
+   * outcome recorded gate evidence — never zero-filled.
+   */
+  dupcheck_known: number;
+  dupcheck_actions: { action: string; jobs: number }[] | null;
+  dupcheck_tags: { tag: string; jobs: number }[] | null;
+  /**
    * Group outcomes (the known cohort) whose standing pull request was
    * a recorded red-master culprit — the merge pipeline's
    * red-default-branch incident journal joined as `red_master`: proof
@@ -854,6 +870,23 @@ export interface RouterWeightProposalSet {
   unknown_skipped: number;
   unknown_skip_reasons: { reason: string; jobs: number }[];
   unknown_empty_tags: { tag: string; jobs: number }[];
+  /**
+   * Top recorded dupcheck-gate decisions inside the unknown cohort, by
+   * jobs — the standing skip/warn/launch words the pre-launch
+   * duplicate screen recorded for each unresolved job. A skip here is
+   * the gate's own decline explanation beside the jobs-ledger
+   * skipped_empty receipt; warn marks launched-despite-warning
+   * attempts. Diagnostic context only — never reduces
+   * unknown_unresolved.
+   */
+  unknown_dupcheck_actions: { action: string; jobs: number }[];
+  /**
+   * Top recorded dupcheck outcome tags inside the unknown cohort, by
+   * jobs — the gate's post-hoc confirmations (`already_done` today):
+   * warned launches that finished empty exactly as the screen
+   * suspected. Diagnostic context only.
+   */
+  unknown_dupcheck_tags: { tag: string; jobs: number }[];
   unknown_deferred: number;
   unknown_defer_reasons: { reason: string; jobs: number }[];
   /**
@@ -1404,6 +1437,9 @@ interface WeightEvidenceTally {
   poolMemFreeSum: number; poolMemFreeKnown: number;
   poolSwapSum: number; poolSwapKnown: number;
   poolPressured: number;
+  dupcheck: number;
+  dupcheckActions: Map<string, number>;
+  dupcheckTags: Map<string, number>;
   redMaster: number;
   redMasterUnresolved: number;
   redMasterFixSum: number; redMasterFixKnown: number;
@@ -1481,6 +1517,7 @@ const freshTally = (): WeightEvidenceTally => ({
   pool: 0, poolKinds: new Map(),
   poolMemFreeSum: 0, poolMemFreeKnown: 0,
   poolSwapSum: 0, poolSwapKnown: 0, poolPressured: 0,
+  dupcheck: 0, dupcheckActions: new Map(), dupcheckTags: new Map(),
   redMaster: 0, redMasterUnresolved: 0, redMasterFixSum: 0, redMasterFixKnown: 0,
   mergeQueue: 0, mergeQueueBlocked: 0, mergeQueueBlockedReasons: new Map(),
   mergeQueueCheckFailures: 0, mergeQueueRequiredCheckFailures: 0, mergeQueueChecksPassed: 0,
@@ -1552,6 +1589,8 @@ const MAX_PROVIDER_WALL_LANES = 8;
 const MAX_PROVIDER_WALL_PATTERNS = 8;
 /** Top recorded pool throttle classes kept per group and in the unknown cohort, most jobs first. */
 const MAX_POOL_KINDS = 8;
+/** Top dupcheck decision/tag labels kept per evidence group. */
+const MAX_DUPCHECK_LABELS = 8;
 /** Top recorded repo labels kept per group and at set level, most jobs first. */
 const MAX_REPOS = 8;
 /** Top recorded node-runner verdict words kept per group and in the unknown cohort, most jobs first. */
@@ -1696,6 +1735,9 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   pool_swap_known: t.poolSwapKnown,
   pool_swap_gb_mean: t.poolSwapKnown === 0 ? null : round6(t.poolSwapSum / t.poolSwapKnown),
   pool_pressured: t.poolPressured,
+  dupcheck_known: t.dupcheck,
+  dupcheck_actions: t.dupcheck === 0 ? null : topJobs(t.dupcheckActions, 'action', MAX_DUPCHECK_LABELS),
+  dupcheck_tags: t.dupcheck === 0 ? null : topJobs(t.dupcheckTags, 'tag', MAX_DUPCHECK_LABELS),
   red_master_known: t.redMaster,
   red_master_unresolved: t.redMasterUnresolved,
   red_master_minutes_to_fix_mean: t.redMasterFixKnown === 0 ? null : round6(t.redMasterFixSum / t.redMasterFixKnown),
@@ -1796,6 +1838,8 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   const taskOutcomes = new Map<string, number>();
   const skipReasons = new Map<string, number>();
   const emptyTags = new Map<string, number>();
+  const dupcheckActionsUnknown = new Map<string, number>();
+  const dupcheckTagsUnknown = new Map<string, number>();
   const deferReasons = new Map<string, number>();
   const noopReasons = new Map<string, number>();
   const marketReasons = new Map<string, number>();
@@ -1913,6 +1957,21 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
       if (o.empty_class !== null) emptyClasses.set(o.empty_class, (emptyClasses.get(o.empty_class) ?? 0) + 1);
       if (o.task_outcome !== null) taskOutcomes.set(o.task_outcome, (taskOutcomes.get(o.task_outcome) ?? 0) + 1);
       if (o.empty_tag !== null) emptyTags.set(o.empty_tag, (emptyTags.get(o.empty_tag) ?? 0) + 1);
+      // The dupcheck gate's recorded verdicts explain unresolved jobs
+      // the same way the empty tag does: a skip decision is the gate's
+      // own decline (paired with the jobs-ledger skipped_empty
+      // receipt), a warn decision marks a launched-despite-warning
+      // attempt whose merge verdict never landed, and an outcome tag
+      // is the gate's post-hoc confirmation the work was already done.
+      // Diagnostic context only — none of these reduce
+      // unknown_unresolved, the same rule every side-ledger tally
+      // follows.
+      if (o.dupcheck_action != null) {
+        dupcheckActionsUnknown.set(o.dupcheck_action, (dupcheckActionsUnknown.get(o.dupcheck_action) ?? 0) + 1);
+      }
+      if (o.dupcheck_tag != null) {
+        dupcheckTagsUnknown.set(o.dupcheck_tag, (dupcheckTagsUnknown.get(o.dupcheck_tag) ?? 0) + 1);
+      }
       if (declined) {
         unknownSkipped++;
         const key = o.skip_reason ?? (o.skip_code !== null ? `code:${o.skip_code}` : 'unlabeled');
@@ -2421,6 +2480,20 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     if (o.pool_swap_gb !== null) { t.poolSwapKnown++; t.poolSwapSum += o.pool_swap_gb; }
     if ((o.pool_mem_free_pct !== null && o.pool_mem_free_pct < MEMORY_GUARD.lowFreePct)
         || (o.pool_swap_gb !== null && o.pool_swap_gb > MEMORY_GUARD.swapBackstopGb)) t.poolPressured++;
+    // The dupcheck gate's standing decision and outcome tag are the
+    // pre-launch duplicate screen's recorded verdicts — advisory
+    // context like every other evidence field: a group's merges that
+    // ran under a warn decision or its empties the gate confirmed
+    // already_done read here, never the weight.
+    if (o.dupcheck_action != null || o.dupcheck_tag != null) {
+      t.dupcheck++;
+      if (o.dupcheck_action != null) {
+        t.dupcheckActions.set(o.dupcheck_action, (t.dupcheckActions.get(o.dupcheck_action) ?? 0) + 1);
+      }
+      if (o.dupcheck_tag != null) {
+        t.dupcheckTags.set(o.dupcheck_tag, (t.dupcheckTags.get(o.dupcheck_tag) ?? 0) + 1);
+      }
+    }
     if (o.node_outcome !== null) {
       t.nodeOutcomes++;
       t.nodeVerdicts.set(o.node_outcome, (t.nodeVerdicts.get(o.node_outcome) ?? 0) + 1);
@@ -2571,6 +2644,8 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   const topTaskOutcomes = topJobs(taskOutcomes, 'task_outcome');
   const topSkipReasons = topJobs(skipReasons, 'reason');
   const topEmptyTags = topJobs(emptyTags, 'tag');
+  const topDupcheckActions = topJobs(dupcheckActionsUnknown, 'action', MAX_DUPCHECK_LABELS);
+  const topDupcheckTags = topJobs(dupcheckTagsUnknown, 'tag', MAX_DUPCHECK_LABELS);
   const topDeferReasons = topJobs(deferReasons, 'reason');
   const topNoopReasons = topJobs(noopReasons, 'reason');
   const topMarketReasons = topJobs(marketReasons, 'reason');
@@ -2605,6 +2680,7 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     unknown_failure_classes: topFailureClasses, unknown_empty_classes: topEmptyClasses,
     unknown_task_outcomes: topTaskOutcomes, unknown_skipped: unknownSkipped,
     unknown_skip_reasons: topSkipReasons, unknown_empty_tags: topEmptyTags,
+    unknown_dupcheck_actions: topDupcheckActions, unknown_dupcheck_tags: topDupcheckTags,
     unknown_deferred: unknownDeferred, unknown_defer_reasons: topDeferReasons,
     unknown_noop: unknownNoop, unknown_noop_reasons: topNoopReasons,
     unknown_market_reasons: topMarketReasons,
@@ -2709,6 +2785,16 @@ export interface RouterWeightProposalReport {
   empty_tag_state: RouterOutcomeRead['empty_tag_state'];
   /** True when the empty-tags tail was cut; joined tags cover only the newest bytes. */
   empty_tag_truncated: boolean;
+  /**
+   * Health of the dupcheck.jsonl tail behind the dupcheck_* outcome
+   * joins and the unknown_dupcheck_* tallies. Anything but 'read'
+   * means no gate evidence joined — the tallies are then null
+   * (coverage unknown), never an empty list claiming no dupcheck
+   * verdicts were recorded.
+   */
+  dupcheck_state: RouterOutcomeRead['dupcheck_state'];
+  /** True when the dupcheck tail was cut; joined evidence covers only the newest bytes. */
+  dupcheck_truncated: boolean;
   /**
    * Health of the merge-events.jsonl tail behind merge_queue joins and
    * the unknown_merge_queue_* tallies. Anything but 'read' means no
@@ -2851,6 +2937,20 @@ export interface RouterWeightProposalReport {
    * a tag.
    */
   unknown_empty_tags: { tag: string; jobs: number }[] | null;
+  /**
+   * Top recorded dupcheck-gate decisions inside the unknown cohort, by
+   * jobs — see RouterWeightProposalSet. Null when the ledger was not
+   * read or the dupcheck ledger was not read (gate coverage unknown);
+   * empty when it was read and no unknown-cohort outcome carried a
+   * decision.
+   */
+  unknown_dupcheck_actions: { action: string; jobs: number }[] | null;
+  /**
+   * Top recorded dupcheck outcome tags inside the unknown cohort, by
+   * jobs — the gate's post-hoc confirmations. Null under the same
+   * coverage rule as unknown_dupcheck_actions.
+   */
+  unknown_dupcheck_tags: { tag: string; jobs: number }[] | null;
   /**
    * Jobs inside the unknown cohort whose standing launch decision is a
    * recorded keep-queued verdict — see RouterWeightProposalSet.
@@ -3329,6 +3429,7 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
     eval_state: read.eval_state, spend_state: read.spend_state, spend_truncated: read.spend_truncated,
     market_state: read.market_state, market_truncated: read.market_truncated,
     empty_tag_state: read.empty_tag_state, empty_tag_truncated: read.empty_tag_truncated,
+    dupcheck_state: read.dupcheck_state, dupcheck_truncated: read.dupcheck_truncated,
     merge_events_state: read.merge_events_state, merge_events_truncated: read.merge_events_truncated,
     red_master_state: read.red_master_state, red_master_truncated: read.red_master_truncated,
     revert_ledger_state: read.revert_ledger_state,
@@ -3357,6 +3458,7 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
       unknown_empty: null, unknown_nonzero_exit: null, unknown_diff: null,
       unknown_failure_classes: null, unknown_empty_classes: null,
       unknown_task_outcomes: null, unknown_skipped: null, unknown_skip_reasons: null, unknown_empty_tags: null,
+      unknown_dupcheck_actions: null, unknown_dupcheck_tags: null,
       unknown_deferred: null, unknown_defer_reasons: null, unknown_noop: null,
       unknown_noop_reasons: null, unknown_market_reasons: null,
       unknown_market_rejected: null, unknown_market_rejected_reasons: null,
@@ -3401,6 +3503,12 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
     // 'read' leaves every empty_tag null, so the tally would claim "no
     // empty jobs tagged" when it only knows "tags unread" — report null.
     unknown_empty_tags: read.empty_tag_state === 'read' ? set.unknown_empty_tags : null,
+    // The dupcheck tallies join through metrics/dupcheck.jsonl: anything
+    // but 'read' means no gate evidence joined, so the tallies would
+    // claim "no dupcheck verdicts recorded" when they only know "gate
+    // ledger unread" — report null, the same rule empty_tags uses.
+    unknown_dupcheck_actions: read.dupcheck_state === 'read' ? set.unknown_dupcheck_actions : null,
+    unknown_dupcheck_tags: read.dupcheck_state === 'read' ? set.unknown_dupcheck_tags : null,
     unknown_deferred: set.unknown_deferred, unknown_defer_reasons: set.unknown_defer_reasons,
     // No-op verdicts are jobs-ledger rows like the skip and keep-queued
     // verdicts — no side-ledger join — so the tallies are real whenever

@@ -393,6 +393,9 @@ describe('router outcome ledger (612S preservation)', () => {
       spawned_recovery: null, spawned_recovery_child: null,
       merge_queue: null, cross_review: null, review_load: null, red_master: null,
       launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
+        dupcheck_action: null,
+        dupcheck_confidence: null,
+        dupcheck_tag: null,
       modeled_cost_usd: null,
       task_hash: null, prompt_hash: null, base_sha: null, rebase_hash: null,
       publish_class: null, publish_inferred: null,
@@ -3790,6 +3793,9 @@ describe('router outcome launch-cost join', () => {
     expect(byId.get('J3')).toMatchObject({
       launch_cost_status: 'unknown', launch_peak_processes: null,
       launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
+        dupcheck_action: null,
+        dupcheck_confidence: null,
+        dupcheck_tag: null,
     });
     expect(byId.has('JX')).toBe(false);
     expect(result.outcomes.map(o => o.job_id)).toEqual(['J1', 'J2', 'J3']);
@@ -3807,6 +3813,9 @@ describe('router outcome launch-cost join', () => {
     expect(result.outcomes[0]).toMatchObject({
       lane: 'beta', launch_cost_status: null, launch_peak_processes: null,
       launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
+        dupcheck_action: null,
+        dupcheck_confidence: null,
+        dupcheck_tag: null,
     });
   });
 
@@ -3954,6 +3963,9 @@ describe('router outcome launch-cost join', () => {
     expect(missing.outcomes[0]).toMatchObject({
       launch_cost_status: null, launch_peak_processes: null,
       launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
+        dupcheck_action: null,
+        dupcheck_confidence: null,
+        dupcheck_tag: null,
     });
 
     const root = runsDir('{"job":"J1","phase":"MERGED","ts":"2026-11-01T00:00:00Z"}\n');

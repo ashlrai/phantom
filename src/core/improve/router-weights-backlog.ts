@@ -268,6 +268,13 @@ function evidenceText(e: RouterWeightEvidence): string {
     host.push(`pressured:${e.pool_pressured}`);
     parts.push(`pool_host=${host.join(',')}`);
   }
+  if (e.dupcheck_known > 0) {
+    parts.push(`dupcheck=${e.dupcheck_known}` +
+      (e.dupcheck_actions !== null && e.dupcheck_actions.length > 0
+        ? `(${e.dupcheck_actions.map((r) => `${r.action}:${r.jobs}`).join(',')})` : '') +
+      (e.dupcheck_tags !== null && e.dupcheck_tags.length > 0
+        ? `[${e.dupcheck_tags.map((r) => `${r.tag}:${r.jobs}`).join(',')}]` : ''));
+  }
   if (e.node_outcomes_known > 0) {
     parts.push(`node=${e.node_outcomes_known}` +
       (e.node_verdicts !== null && e.node_verdicts.length > 0
@@ -370,6 +377,10 @@ function resolutionText(set: RouterWeightProposalSet, read: RouterOutcomeRead): 
   // recorded" when the fold only knows "unread" — gate the same way.
   if (read.empty_tag_state === 'read') {
     add('empty_tags', tallyText(set.unknown_empty_tags, (r) => r.tag));
+  }
+  if (read.dupcheck_state === 'read') {
+    add('dupcheck', tallyText(set.unknown_dupcheck_actions, (r) => r.action));
+    add('dupcheck_tags', tallyText(set.unknown_dupcheck_tags, (r) => r.tag));
   }
   if (read.market_state === 'read') {
     add('market_reasons', tallyText(set.unknown_market_reasons, (r) => r.reason));
@@ -531,6 +542,11 @@ function coverageText(read: RouterOutcomeRead): string {
     parts.push(`the empty-tags ledger is ${read.empty_tag_state}, so empty-tag tallies are unrecorded`);
   } else if (read.empty_tag_truncated) {
     parts.push('the empty-tags read is a bounded newest-bytes tail, so empty-tag joins cover only the newest bytes');
+  }
+  if (read.dupcheck_state !== 'read') {
+    parts.push(`the dupcheck ledger is ${read.dupcheck_state}, so dupcheck-gate tallies are unrecorded`);
+  } else if (read.dupcheck_truncated) {
+    parts.push('the dupcheck read is a bounded newest-bytes tail, so dupcheck joins cover only the newest bytes');
   }
   if (read.merge_events_state !== 'read') {
     parts.push(`the merge-events ledger is ${read.merge_events_state}, so merge-queue tallies are unrecorded`);
