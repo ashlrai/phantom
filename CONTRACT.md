@@ -559,6 +559,12 @@ Exports:
   registry keeps exact-label matching. `claimsOwner` reports `{ref, identity,
   registry}`: the participant label, stable identity id (null when unresolved),
   and registry source (`missing`, `available` or `unavailable`).
+- `filterBotSeatsRoster(view: BotSeatsRoster, seat: string): BotSeatsRoster`
+  is the `phm bots seats --seat` read filter: keeps only rows whose seat id or
+  bus participant label exactly equals the ref — the same exact-match rule
+  `readSeatHandoffsPlan`'s `seat` filter applies. It narrows, never fabricates:
+  a ref matching nothing returns the view with an empty `seats` list and the
+  same `handoffsSkipped` the unfiltered read reports.
 - `seatMayClaim(id: string, opts?): Promise<boolean>` accepts only active seats
   with measured quota. The module acquires no claims.
 - `seatParticipants(opts?): Promise<Participant[]>` projects poll participants;

@@ -315,6 +315,22 @@ it('CLI emits empty roster and dry-run/apply JSON; refuses active or unknown sea
   await rm(join(o.root, 'seats.json'));
   expect(await listSeats(o)).toEqual({ schema: 'phantom-bot-seats.v1', seats: [], handoffsSkipped: 0 });
 });
+it('CLI seats --seat narrows the roster by seat id or participant label, never fabricating rows', async () => {
+  const o = await fixture([seat(), { ...seat(), id: 'reviewer', participantId: 'devin-review', displayName: 'Reviewer' }]);
+  const out: string[] = [], emit = (text: string) => out.push(text);
+  expect(await runBotsCli(['seats', '--json'], emit, o.home)).toBe(0);
+  expect(JSON.parse(out.pop()!).seats.map((s: { id: string }) => s.id)).toEqual(['helper', 'reviewer']);
+  // The config seat id and the bus participant label both name the row —
+  // the same exact-match rule `handoffs --seat` applies.
+  expect(await runBotsCli(['seats', '--seat', 'reviewer', '--json'], emit, o.home)).toBe(0);
+  expect(JSON.parse(out.pop()!).seats.map((s: { id: string }) => s.id)).toEqual(['reviewer']);
+  expect(await runBotsCli(['seats', '--seat', 'devin-review', '--json'], emit, o.home)).toBe(0);
+  expect(JSON.parse(out.pop()!).seats.map((s: { id: string }) => s.id)).toEqual(['reviewer']);
+  // A ref matching nothing returns an empty seats list, not an error and
+  // not the whole roster — the filter narrows, it never fabricates.
+  expect(await runBotsCli(['seats', '--seat', 'missing', '--json'], emit, o.home)).toBe(0);
+  expect(JSON.parse(out.pop()!)).toMatchObject({ schema: 'phantom-bot-seats.v1', seats: [], handoffsSkipped: 0 });
+});
 it('recovers a crash after the durable journal append without duplicate release or notices', async () => {
   const o = await fixture({ ...seat(), nodeId: 'helper-node' });
   const state = emptyState();
