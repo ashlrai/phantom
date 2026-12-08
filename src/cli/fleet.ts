@@ -855,6 +855,22 @@ export function formatFleetStatus(s: FleetStatus): string {
         `evidence ${formatCoverageMetric(trajectoryLearning.coverage.evidence)}, ` +
         `decision ${formatCoverageMetric(trajectoryLearning.coverage.decision)}`,
     );
+    const eligibilityCensus = s.trajectoryEligibility;
+    if (eligibilityCensus) {
+      if (eligibilityCensus.unavailableReason) {
+        lines.push(`  eligibility census: unavailable (${eligibilityCensus.unavailableReason})`);
+      } else {
+        const refusals = Object.entries(eligibilityCensus.refusalCounts)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 3)
+          .map(([code, count]) => `${code} ${count}`)
+          .join(', ');
+        lines.push(
+          `  eligibility census: ${eligibilityCensus.evaluated ?? 'unknown'} evaluated` +
+            `${refusals === '' ? '; no refusals' : `; refusals ${refusals}`}`,
+        );
+      }
+    }
     const skillObservation = trajectoryLearning.skillObservation;
     if (skillObservation) {
       if (skillObservation.sampleState === 'observed') {

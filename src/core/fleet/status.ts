@@ -74,9 +74,16 @@ import {
   MIN_SKILL_OBSERVED_TRAJECTORIES,
   suppressDegradedSkillObservation,
   summarizeTrajectoryLearning,
+  type TrajectoryRecord,
   type TrajectoryRecordCoverage,
   type TrajectoryLearningStatus,
 } from '../autonomy/trajectory-records.js';
+import {
+  buildLearningEligibilityProjectionV1,
+  type LearningEligibilityProjectionResult,
+  type LearningEligibilityRefusalCode,
+} from '../learning/learning-eligibility.js';
+import { learningEpochFromTimestamp } from '../learning/causal.js';
 import {
   inspectVerifiedSkillCorpus,
   SKILL_RETRIEVAL_POLICY_VERSION,
@@ -1514,6 +1521,32 @@ export interface FleetLearningMetricAvailability {
   withheldMetrics: string[];
 }
 
+/**
+ * Aggregate of one learning-eligibility projection (learning-eligibility-v1).
+ * The per-member digests stay inside the projection; the status surface carries
+ * only the census an operator can act on. `unavailableReason` names why no
+ * projection was produced; the measured fields are then null, never zeroed.
+ */
+export interface FleetTrajectoryEligibility {
+  authority: 'observation-only';
+  policyEligible: false;
+  recursiveLearningEligible: false;
+  unavailableReason?:
+    | 'identity-key-unavailable'
+    | 'invalid-input'
+    | 'source-limit'
+    | 'duplicate-subject'
+    | 'error';
+  /** Dispatch-rooted members evaluated; null when no projection was produced. */
+  evaluated: number | null;
+  learningEpoch: string;
+  /** True only when every trajectory join source was healthy and complete. */
+  sourceComplete: boolean | null;
+  selectionPropensityAvailable: boolean | null;
+  refusalCounts: Partial<Record<LearningEligibilityRefusalCode, number>>;
+  candidateSetDigest: string | null;
+}
+
 /** One whole-fleet read-only snapshot. */
 export interface FleetStatus {
   /** Read-only guardian evidence; absent in legacy snapshots. */
@@ -1716,6 +1749,16 @@ export interface FleetStatus {
   attemptCoverage?: AttemptCoverageStatus;
   /** Read-only route-to-outcome trajectory reconstruction summary; metadata only. */
   trajectoryLearning?: TrajectoryLearningStatus;
+  /**
+   * Read-only learning-eligibility census over the same trajectory cohort
+   * (learning/learning-eligibility.ts). Observation-only by contract: it
+   * records why each dispatch-rooted attempt is or is not learning-ready and
+   * never grants policy or recursive-learning authority. Subject and proposal
+   * identities stay host-keyed digests inside the projection and are not
+   * surfaced here; only the aggregate refusal tally is. Fields that could not
+   * be computed stay null (unknown), never a fabricated 0/false.
+   */
+  trajectoryEligibility?: FleetTrajectoryEligibility;
   /** Read-only signed skill-corpus health and privacy-gated observation state. */
   skillCorpusReadiness?: FleetSkillCorpusReadiness;
   /** Read-only context discipline signal for long-running multi-agent work. */
@@ -2269,6 +2312,64 @@ function withholdAttemptJoinMetrics(
       for (const key of unavailable) delete recordCoverage[key];
       return { ...record, coverage: recordCoverage };
     }),
+  };
+}
+
+/**
+ * Fold one trajectory cohort into the observation-only learning-eligibility
+ * census surfaced on FleetStatus.trajectoryEligibility. The projection needs a
+ * host provenance key for its digests; when none exists (or the cohort fails a
+ * bound) the result names the reason and leaves every measured field null —
+ * the census reports "could not evaluate", never a fabricated tally.
+ *
+ * `trajectorySourceComplete` is the caller's read of the trajectory join
+ * sources (the same spine summarizeTrajectoryLearning's 'complete' coverage
+ * requires): false marks every member trajectory-source-incomplete, which is
+ * the honest answer when the ledger tail the records were rebuilt from was
+ * itself degraded. Post-merge population and selection-propensity evidence
+ * have no production assembly yet, so those inputs stay absent and their
+ * refusal codes report exactly that absence.
+ */
+export function projectFleetTrajectoryEligibility(
+  records: readonly TrajectoryRecord[],
+  opts: {
+    trajectorySourceComplete: boolean;
+    learningEpoch: string;
+    maxMembers?: number;
+  },
+  deps?: Parameters<typeof buildLearningEligibilityProjectionV1>[1],
+): FleetTrajectoryEligibility {
+  const result: LearningEligibilityProjectionResult = buildLearningEligibilityProjectionV1({
+    records,
+    trajectorySourceComplete: opts.trajectorySourceComplete,
+    learningEpoch: opts.learningEpoch,
+    ...(opts.maxMembers !== undefined ? { maxMembers: opts.maxMembers } : {}),
+  }, deps);
+  if (!result.ok) {
+    return {
+      authority: 'observation-only',
+      policyEligible: false,
+      recursiveLearningEligible: false,
+      unavailableReason: result.reason,
+      evaluated: null,
+      learningEpoch: opts.learningEpoch,
+      sourceComplete: null,
+      selectionPropensityAvailable: null,
+      refusalCounts: {},
+      candidateSetDigest: null,
+    };
+  }
+  const projection = result.projection;
+  return {
+    authority: 'observation-only',
+    policyEligible: false,
+    recursiveLearningEligible: false,
+    evaluated: projection.evaluated,
+    learningEpoch: projection.learningEpoch,
+    sourceComplete: projection.sourceComplete,
+    selectionPropensityAvailable: projection.selectionPropensityAvailable,
+    refusalCounts: projection.refusalCounts,
+    candidateSetDigest: projection.candidateSetDigest,
   };
 }
 
@@ -4177,6 +4278,35 @@ export async function buildFleetStatus(
         unavailable,
         { terminal: terminalAvailable, realized: realizedAvailable, traces: tracesAvailable },
       );
+      // Same cohort, observation-only eligibility census: the trajectory join
+      // spine (dispatch, proposal/outcome, evidence, decision, agent-action)
+      // is the source-complete bar the projection's trajectory-source refusal
+      // mirrors; skill-use stays out because it is an auxiliary join, not the
+      // record spine. A projection fault must not withhold the trajectory
+      // learning summary computed above, so it is isolated here.
+      try {
+        status.trajectoryEligibility = projectFleetTrajectoryEligibility(
+          trajectoryRecords,
+          {
+            trajectorySourceComplete: [dispatchSource, outcomeSource, evidenceSource, decisionSource, actionSource]
+              .every(learningSourceAvailable),
+            learningEpoch: learningEpochFromTimestamp(generatedAt),
+          },
+        );
+      } catch {
+        status.trajectoryEligibility = {
+          authority: 'observation-only',
+          policyEligible: false,
+          recursiveLearningEligible: false,
+          unavailableReason: 'error',
+          evaluated: null,
+          learningEpoch: learningEpochFromTimestamp(generatedAt),
+          sourceComplete: null,
+          selectionPropensityAvailable: null,
+          refusalCounts: {},
+          candidateSetDigest: null,
+        };
+      }
       const withheldMetrics = [
         ...[...unavailable].map((metric) => `coverage.${metric}`),
         ...(!terminalAvailable ? ['terminalOutcomes', 'producerOutcomes', 'promptArmOutcomes', 'routeSpine.dispatchToMerge'] : []),
