@@ -273,6 +273,58 @@ describe('learn propose: ledger fold and clustering', () => {
     expect(stale.size).toBe(0);
   });
 
+  it('joins kill-verdict tier and unknown lanes from the jobs ledger evidence', () => {
+    // The verdict names the lane that timed out but never a tier, and a
+    // lane=? verdict names no lane — the kill's finish row can age out of
+    // the retained tail while its launch rows stay inside the window. The
+    // job's newest stamped jobs.jsonl row supplies both, the same join the
+    // reaper journals make; a verdict lane always wins over the ledger's.
+    const jobsLedger = [
+      JSON.stringify({ event: 'launch', job: 'RQ-T1', lane: 'codex', tier: 'work', ts: at(5) }),
+      JSON.stringify({ event: 'launch', job: 'RQ-T2', lane: 'claude', tier: 'fix', ts: at(5) }),
+      JSON.stringify({ event: 'launch', job: 'RQ-T3', lane: 'grok', tier: 'small', ts: at(5) }),
+      JSON.stringify({ event: 'launch', job: 'RQ-T4', lane: 'devin', tier: 'work', ts: at(5) }),
+      // Excluded row kinds never attribute: a declined launch and
+      // task_outcome bookkeeping.
+      JSON.stringify({ event: 'launch', job: 'RQ-T5', lane: 'claude', tier: 'work', launched: false, ts: at(1) }),
+      JSON.stringify({ event: 'task_outcome', job: 'RQ-T6', lane: 'claude', outcome: 'failed', ts: at(1) }),
+    ].join('\n');
+    const kills = [
+      '[2026-11-25T09:00:00Z] REAP TIMEOUT RQ-T1 lane=codex age=1s limit=1s',
+      '[2026-11-25T09:00:00Z] REAP TIMEOUT RQ-T2 lane=claude age=1s limit=1s',
+      '[2026-11-25T09:00:00Z] REAP TIMEOUT RQ-T3 lane=? age=1s limit=1s',
+      '[2026-11-25T09:00:00Z] REAP TIMEOUT RQ-T4 lane=grok age=1s limit=1s',
+      '[2026-11-25T09:00:00Z] REAP TIMEOUT RQ-T5 lane=claude age=1s limit=1s',
+      '[2026-11-25T09:00:00Z] REAP TIMEOUT RQ-T6 lane=claude age=1s limit=1s',
+    ].join('\n');
+    const rows = (dispatchEventOutcomeRows(kills, jobsLedger, NOW.getTime()) ?? '')
+      .split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
+    const byJob = new Map(rows.map((r) => [r['job'], r]));
+    expect(byJob.get('RQ-T1')).toMatchObject({ lane: 'codex', tier: 'work' });
+    expect(byJob.get('RQ-T2')).toMatchObject({ lane: 'claude', tier: 'fix' });
+    // A '?' verdict lane fills from the ledger; a named verdict lane wins.
+    expect(byJob.get('RQ-T3')).toMatchObject({ lane: 'grok', tier: 'small' });
+    expect(byJob.get('RQ-T4')).toMatchObject({ lane: 'grok', tier: 'work' });
+    // Declined launches and task_outcome rows never attribute tier.
+    expect(byJob.get('RQ-T5')).toMatchObject({ lane: 'claude' });
+    expect(byJob.get('RQ-T5')).not.toHaveProperty('tier');
+    expect(byJob.get('RQ-T6')).not.toHaveProperty('tier');
+    // Without jobsText the rows are the verdict-only fold, tier absent.
+    const bare = (dispatchEventOutcomeRows(kills) ?? '').split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(bare.find((r) => r['job'] === 'RQ-T1')).not.toHaveProperty('tier');
+
+    const jobs = foldOutcomes(
+      [jobsLedger, dispatchEventOutcomeRows(kills, jobsLedger, NOW.getTime())],
+      NOW.getTime(), 7 * DAY,
+    );
+    expect(jobs.get('RQ-T1')).toMatchObject({ failed: true, theme: 'timeout', engine: 'codex', tier: 'work' });
+    expect(jobs.get('RQ-T2')).toMatchObject({ failed: true, theme: 'timeout', engine: 'claude-cli', tier: 'fix' });
+    expect(jobs.get('RQ-T3')).toMatchObject({ failed: true, theme: 'timeout', engine: 'grok-cli', tier: 'small' });
+    expect(jobs.get('RQ-T4')).toMatchObject({ failed: true, theme: 'timeout', engine: 'grok-cli', tier: 'work' });
+    expect(jobs.get('RQ-T5')).toMatchObject({ failed: true, engine: 'claude-cli', tier: 'unknown' });
+    expect(jobs.get('RQ-T6')).toMatchObject({ failed: true, engine: 'claude-cli', tier: 'unknown' });
+  });
+
   it('folds dispatchd finish receipts as failures on their recorded evidence', () => {
     const finish = (job: string, fields: Record<string, unknown>) =>
       JSON.stringify({ event: 'finish', job, lane: 'codex', ts: at(1), ...fields });

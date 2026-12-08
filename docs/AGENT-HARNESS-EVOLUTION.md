@@ -344,7 +344,10 @@ authority surface (`src/core/learn/propose.ts`).
    (`LAUNCH_GAVE_UP`, `LAUNCH_DEFERRED`, `LAUNCH_SKIPPED`,
    `LAUNCH_INTERRUPTED`, `LAUNCH_FAILED`, `FORK_FAILED`) stay out — a
    terminal launch death's counted form is the jobs.jsonl `launch_failed`
-   `give_up` receipt described above.
+   `give_up` receipt described above. The verdict names the lane that timed
+   out but never a tier, and a `lane=?` verdict names no lane, so tier —
+   and a missing lane — join from the job's newest stamped jobs.jsonl row,
+   the same attribution join the reaper journals below make.
    The stray-stop reaper's own audit ledgers contribute the terminations
    jobs.jsonl never records: `queue/job-stops.jsonl` rows the reaper
    itself wrote (`by:'stuck-jobs'`, `outcome:'stopped'` — jobs hung past
