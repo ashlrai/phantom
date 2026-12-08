@@ -2414,7 +2414,17 @@ decision-fidelity coverage counts over its members — `hinted` (standing
 route_decision recorded a `preferred_lane`), `overridden` (recorded an
 `override.reason`) and `diverged` (running lane differs from the decision's
 `chosen_lane`, both recorded) — counts, not rates, honest zero when no member
-carried the evidence. Each cohort also tallies the review evidence the
+carried the evidence. Each cohort also reports `market_view_known` and a
+`market_view` block over the market's recorded lane view the outcome fold
+already joined — the newest `route_decision` row's `ranking_inputs` entry for
+the lane that ran (`o.market_view`, the `lane_view()` snapshot `choose()`
+sorted the eligible lanes on at decision time): per-signal coverage and means
+for the derived `utilization` ratio, `empty_rate`, `yield_rate` and
+`latency_s`, plus top-eight `postures`/`cost_classes` label tallies. The join
+requires the outcome's standing lane, so every view in a cohort describes
+that cohort's own lane — advisory context never folded into the weight, the
+block null when no member recorded a view. Each cohort also tallies the
+review evidence the
 outcome fold already joined — `cross_review_known`/`cross_review`
 (approve/reject/failed/skipped counts of the standing PR's newest recorded
 cross-model verdict) and `review_load_known`/`review_load`
