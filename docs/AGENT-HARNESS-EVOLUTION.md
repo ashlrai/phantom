@@ -387,6 +387,20 @@ authority surface (`src/core/learn/propose.ts`).
    undated verdict orders nothing and never joins, a reject recorded
    after the close cannot have caused it, merged jobs are untouched, and
    a contested or foreign claim never resolves.
+   The merge queue's sampled check ledger (`metrics/merge-events.jsonl`,
+   the same `foldMergeEvents` collapse the outcome fold's `merge_queue`
+   join reads) contributes the red rollups a bare CLOSED row cannot
+   name: a failed job whose standing terminal verdict was an unmerged
+   close/reject, whose theme is still `other` — a recorded cause always
+   wins, and a review reject already claimed `review` — whose verdict
+   row names exactly one `owner/repo#n` pull URL claimed by that job
+   alone, and whose claimed PR recorded at least one `check_observed`
+   failure conclusion reads theme `checks`. Pending and success
+   observations, `blocked` reasons that fire on an in-flight wait,
+   conflicts, retries and recuts are not check failures and never join;
+   the fold keeps no per-failure timestamp, so the job's own stamp
+   stays, merged jobs are untouched, and a contested or foreign claim
+   never resolves.
 2. **Cluster.** Failed jobs group by engine, tier and reason theme (`timeout`,
    `empty`, `capacity`, `checks`, `format`, `review`, `other`). A cluster needs at least
    3 failures; its score is failures weighted by the lane's error rate (an
