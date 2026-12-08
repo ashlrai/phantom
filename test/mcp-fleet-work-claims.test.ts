@@ -20,6 +20,7 @@ const connections: Client[] = [];
 const row = {
   id: 'bus-msg-1', cursor: 0, receivedAt: 1_800_000_000_000, owner: 'agent:worker',
   leaseUntil: 1_800_000_060_000, completedAt: null, state: 'live' as const,
+  message: { status: 'not-found' as const, id: 'bus-msg-1' },
 };
 
 const okList = (over: Partial<Extract<BusWorkClaimsListResult, { status: 'ok' }>> = {}): BusWorkClaimsListResult => ({
@@ -58,10 +59,14 @@ describe('fleet_work_claims argument parsing', () => {
   it('maps every shared journal filter onto the list options', () => {
     expect(parseFleetWorkClaimsArgs({
       state: 'expired', owner: 'agent:worker', excludeOwner: 'agent:other', id: 'bus-msg-9',
+      job: 'job-7', from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
+      channel: 'releases', topic: 'deploys',
       since: '1800000000000', before: '2026-01-02T00:00:00.000Z',
       contains: 'worker', limit: 25,
     })).toEqual({
       state: 'expired', owner: 'agent:worker', excludeOwner: 'agent:other', id: 'bus-msg-9',
+      job: 'job-7', from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
+      channel: 'releases', topic: 'deploys',
       since: 1_800_000_000_000, before: Date.parse('2026-01-02T00:00:00.000Z'),
       contains: 'worker', limit: 25,
     });
@@ -81,6 +86,16 @@ describe('fleet_work_claims argument parsing', () => {
       { before: 5 }, { before: 'bogus' }, { before: null }, { before: '' },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 5 }, { contains: null },
       { limit: 0 }, { limit: -1 }, { limit: 1.5 }, { limit: '5' }, { limit: null }, { limit: 1025 },
+      { job: 'has space' }, { job: '' }, { job: 'x'.repeat(129) }, { job: 5 }, { job: null },
+      { from: 'has space' }, { from: '' }, { from: 'x'.repeat(129) }, { from: 5 }, { from: null },
+      { excludeFrom: 'has space' }, { excludeFrom: '' }, { excludeFrom: 5 }, { excludeFrom: null },
+      { to: 'has space' }, { to: '' }, { to: 'x'.repeat(129) }, { to: 5 }, { to: null },
+      { with: 'has space' }, { with: '' }, { with: 5 }, { with: null },
+      // `with` binds the `to` ref into the pairwise exchange — with no
+      // addressed agent there is no exchange for the peer to pair with.
+      { with: 'peer' }, { with: 'peer', to: 'has space' },
+      { channel: 'Bad Channel' }, { channel: 'has space' }, { channel: '' }, { channel: 5 }, { channel: null },
+      { topic: 'has space' }, { topic: 'Bad Topic' }, { topic: '' }, { topic: 5 }, { topic: null },
     ]) expect(parseFleetWorkClaimsArgs(bad)).toBeNull();
   });
 
@@ -107,12 +122,16 @@ describe('fleet_work_claims reader', () => {
     };
     const result = await readFleetWorkClaims(
       { state: 'live', owner: 'agent:worker', excludeOwner: 'agent:other', id: 'bus-msg-1',
+        job: 'job-7', from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
+        channel: 'releases', topic: 'deploys',
         since: 1_700_000_000_000, before: 1_900_000_000_000,
         contains: 'worker', limit: 10 },
       { list },
     );
     expect(seen).toEqual([{
       state: 'live', owner: 'agent:worker', excludeOwner: 'agent:other', id: 'bus-msg-1',
+      job: 'job-7', from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
+      channel: 'releases', topic: 'deploys',
       since: 1_700_000_000_000, before: 1_900_000_000_000,
       contains: 'worker', limit: 10,
     }]);
@@ -162,6 +181,13 @@ describe('fleet_work_claims MCP tool', () => {
         before: { type: 'string' },
         contains: { type: 'string' },
         limit: { type: 'integer', minimum: 1, maximum: 1024 },
+        job: { type: 'string' },
+        from: { type: 'string' },
+        excludeFrom: { type: 'string' },
+        to: { type: 'string' },
+        with: { type: 'string' },
+        channel: { type: 'string' },
+        topic: { type: 'string' },
       },
       additionalProperties: false,
     });
@@ -171,6 +197,13 @@ describe('fleet_work_claims MCP tool', () => {
     [{ root: '/tmp/fake-root' }], [{ path: '/tmp/x' }], [{ cwd: '/tmp' }], [{ now: 5 }],
     [{ state: 'bogus' }], [{ state: 'LIVE' }], [{ owner: 'has space' }], [{ owner: 5 }],
     [{ excludeOwner: 'has space' }], [{ id: 'has space' }], [{ id: 'x'.repeat(129) }],
+    [{ job: 'has space' }], [{ job: '' }], [{ job: 'x'.repeat(129) }],
+    [{ from: 'has space' }], [{ from: '' }], [{ from: 'x'.repeat(129) }], [{ from: 5 }],
+    [{ excludeFrom: 'has space' }], [{ excludeFrom: '' }], [{ excludeFrom: 5 }],
+    [{ to: 'has space' }], [{ to: '' }], [{ to: 'x'.repeat(129) }], [{ to: 5 }],
+    [{ with: 'has space' }], [{ with: '' }], [{ with: 5 }], [{ with: 'peer' }],
+    [{ channel: 'Bad Channel' }], [{ channel: 'has space' }], [{ channel: '' }], [{ channel: 5 }],
+    [{ topic: 'has space' }], [{ topic: 'Bad Topic' }], [{ topic: '' }], [{ topic: 5 }],
     [{ since: 'bogus' }], [{ before: 5 }], [{ contains: '' }], [{ contains: 'x'.repeat(513) }],
     [{ limit: 0 }], [{ limit: 1.5 }], [{ limit: '5' }], [{ limit: 1025 }],
     [{ extra: 1 }],
@@ -192,11 +225,15 @@ describe('fleet_work_claims MCP tool', () => {
     const client = await connect({ status: async () => ({}), loop: async () => ({}), workClaims });
     const { parsed } = await callWorkClaims(client, {
       state: 'completed', owner: 'agent:worker', excludeOwner: 'agent:other', id: 'bus-msg-1',
+      job: 'job-7', from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
+      channel: 'releases', topic: 'deploys',
       since: '1800000000000', before: '2026-06-01T00:00:00.000Z',
       contains: 'worker', limit: 7,
     });
     expect(workClaims).toHaveBeenCalledWith({
       state: 'completed', owner: 'agent:worker', excludeOwner: 'agent:other', id: 'bus-msg-1',
+      job: 'job-7', from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
+      channel: 'releases', topic: 'deploys',
       since: 1_800_000_000_000,
       before: Date.parse('2026-06-01T00:00:00.000Z'), contains: 'worker', limit: 7,
     });

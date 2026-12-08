@@ -16,8 +16,10 @@
  * leases under the exact `<id>:<cursor>:<receivedAt>` receipt coordinates
  * until the receipt TTL sweeps them, narrowed by the same `state`
  * lifecycle filter, `owner`/`excludeOwner` identity-label match, `id`
- * exact-envelope match, `job` leased-body citation match,
- * `since`/`before` receivedAt window, `contains` row-text search and
+ * exact-envelope match, `job` leased-body citation match, the leased
+ * envelope's own `from`/`excludeFrom`/`to`/`with`/`channel`/`topic`
+ * routing dims every sibling bus read applies, `since`/`before`
+ * receivedAt window, `contains` row-text search and
  * `limit` honest page the CLI flags apply, with `source` keeping a
  * missing table verified-empty and an unreadable one `unavailable` —
  * never an invented empty list. Every row also carries `message`: the
@@ -43,9 +45,13 @@
  * `state` is the closed live|completed|expired lifecycle enum computed
  * against the read clock, `owner`/`excludeOwner` take the claim store's
  * own printable-label bound resolved through the server-side identity
- * registry with exact-label fallback, `id` the printable routing-label
- * bound bus envelope ids share, `job` the same printable bound matched
- * against the leased body's job citations, `since`/`before` the shared
+ * registry with exact-label fallback, `id`/`job` and the leased-envelope
+ * `from`/`excludeFrom`/`to`/`with` refs the printable routing-label
+ * bound bus envelope ids share — the routing refs resolving through the
+ * same registry under the identity-label rule every bus `--from`/`--to`
+ * read applies, `with` additionally requiring `to` for the pairwise
+ * exchange — `channel`/`topic` the channel-name grammar matching the
+ * leased recipient's `group:<room>:<topic>` address, `since`/`before` the shared
  * bus time grammar (15m, 2h, 1d, epoch ms or ISO) resolved to the
  * epoch-ms `receivedAt` window the CLI applies — `since` inclusive,
  * `before` exclusive — `contains` the shared `BUS_READ_CONTAINS_MAX`
@@ -65,16 +71,20 @@ import {
   BUS_WORK_CLAIM_STATES, BUS_WORK_CLAIMS_LIMIT_MAX, listBusWorkClaims,
   type BusWorkClaimsListOptions, type BusWorkClaimsListResult,
 } from './bus-work-claims-list.js';
+import { agentChannelNameSchema } from './bus-identity.js';
 import { BUS_READ_CONTAINS_MAX } from './bus-unified.js';
 import { parseSince } from '../fleet/agent-messages.js';
 
 /** The claim store's own owner-label bound — printable ASCII, 1–256 chars. */
 const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
 
-/** The printable routing-label bound bus envelope ids share — 1–128 chars. */
+/** The printable routing-label bound bus envelope ids share — 1–128 chars;
+ * `id`, `job` and the leased-envelope `from`/`excludeFrom`/`to`/`with`
+ * refs all validate under it. */
 const ENVELOPE_ID = /^[\x21-\x7e]{1,128}$/;
 
-const WORK_CLAIMS_KEYS = new Set(['state', 'owner', 'excludeOwner', 'id', 'job', 'since', 'before', 'contains', 'limit']);
+const WORK_CLAIMS_KEYS = new Set(['state', 'owner', 'excludeOwner', 'id', 'job', 'from', 'excludeFrom', 'to', 'with',
+  'channel', 'topic', 'since', 'before', 'contains', 'limit']);
 
 export interface AgentBusWorkClaimsArgs {
   /** Keep only journal rows in this lifecycle state — live (lease still held), completed (settled with completedAt) or expired (lease lapsed unsettled); absent lists every retained row. */
@@ -87,6 +97,18 @@ export interface AgentBusWorkClaimsArgs {
   id?: string;
   /** Keep only rows whose leased envelope cites this job under the shared busBodyJobMatch citation rule — the feed jobId/taskId citation or the job:<id> thread bucket; a row whose message cannot be resolved names no provable citation and never matches. */
   job?: string;
+  /** Keep only rows whose leased envelope's `from` routing label matches this ref — a handle, agent:<handle>, stable id or alias resolved through the server-side registry into every label of that identity, exact-label fallback when unresolvable; a row whose message cannot be resolved names no provable sender and never matches. */
+  from?: string;
+  /** Drop rows whose leased envelope's `from` routing label matches this ref — the same identity-label resolution `from` applies, inverted; composes with `from`. */
+  excludeFrom?: string;
+  /** Keep only rows whose leased envelope's `to` routing label matches this ref — the same identity-label rule `from` applies on the recipient side; a group:<room>:<topic> address resolves to no identity so room-addressed mail never matches — `channel`/`topic` are its filters. */
+  to?: string;
+  /** Keep only the two-way exchange the `to` ref and this peer name — one endpoint a label of the `to` identity, the other a label of the peer, in either direction; requires `to` and replaces the `to` recipient predicate so both legs of the exchange list. */
+  with?: string;
+  /** Keep only rows whose leased envelope's `to` label carries `group:<name>:` — the same raw room prefix every bus read's channel filter matches. */
+  channel?: string;
+  /** Keep only rows whose leased envelope's `to` label is a well-formed `group:<room>:<topic>` address carrying this exact topic — the same groupAddressTopicOf match every bus read's topic filter applies, composing with `channel` into one room AND one topic. */
+  topic?: string;
   /** Keep only rows whose `receivedAt` — the claimed envelope's arrival stamp — is at or after this cutoff: 15m, 2h, 1d, epoch ms or an ISO time, the same grammar `work claims --since` takes. */
   since?: number;
   /** Keep only rows whose `receivedAt` is strictly before this cutoff on the same grammar — the exclusive upper bound composing with `since` into one [since, before) window, the same rule `work claims --before` applies. */
@@ -137,6 +159,26 @@ export function parseAgentBusWorkClaimsArgs(args: Record<string, unknown>): Agen
   if (job !== undefined) {
     if (typeof job !== 'string' || !ENVELOPE_ID.test(job)) return null;
     parsed.job = job;
+  }
+  // The leased-envelope routing refs share the printable routing-label
+  // bound `id`/`job` validate under; `channel`/`topic` take the
+  // channel-name grammar every bus read's room filters share.
+  for (const key of ['from', 'excludeFrom', 'to', 'with'] as const) {
+    const value = args[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || !ENVELOPE_ID.test(value)) return null;
+    parsed[key] = value;
+  }
+  // `with` binds the `to` ref into the pairwise exchange — with no
+  // addressed agent there is no exchange for the peer to pair with, the
+  // same refusal `listBusWorkClaims` returns `invalid` for on the CLI
+  // path and every sibling `--with` read applies.
+  if (parsed.with !== undefined && parsed.to === undefined) return null;
+  for (const key of ['channel', 'topic'] as const) {
+    const value = args[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || !agentChannelNameSchema.safeParse(value).success) return null;
+    parsed[key] = value;
   }
   const since = args.since;
   if (since !== undefined) {
@@ -203,6 +245,12 @@ export async function readAgentBusWorkClaims(
     ...(args.excludeOwner === undefined ? {} : { excludeOwner: args.excludeOwner }),
     ...(args.id === undefined ? {} : { id: args.id }),
     ...(args.job === undefined ? {} : { job: args.job }),
+    ...(args.from === undefined ? {} : { from: args.from }),
+    ...(args.excludeFrom === undefined ? {} : { excludeFrom: args.excludeFrom }),
+    ...(args.to === undefined ? {} : { to: args.to }),
+    ...(args.with === undefined ? {} : { with: args.with }),
+    ...(args.channel === undefined ? {} : { channel: args.channel }),
+    ...(args.topic === undefined ? {} : { topic: args.topic }),
     ...(args.since === undefined ? {} : { since: args.since }),
     ...(args.before === undefined ? {} : { before: args.before }),
     ...(args.contains === undefined ? {} : { contains: args.contains }),

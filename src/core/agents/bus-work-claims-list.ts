@@ -26,7 +26,15 @@
  * keeps only rows whose leased body cites that job under the shared
  * `busBodyJobMatch` citation rule — a row whose message cannot be read
  * names no provable citation and never matches, the same "unknown stays
- * out" rule every bus read's job filter applies.
+ * out" rule every bus read's job filter applies. The leased envelope's own
+ * routing labels feed the same sender, recipient, channel/topic and
+ * exchange dims every sibling bus read applies — `--from`,
+ * `--exclude-from`, `--to`, `--with`, `--channel` and `--topic` decide on
+ * the resolved message's `from`/`to` exactly like `agents bus
+ * dead-letters` decides on a report's ORIGINAL labels, so "which of my
+ * claims cover mail from this agent, to this agent, or in this room" is
+ * one filtered journal read; a row whose message cannot be resolved names
+ * no provable endpoint and never satisfies a routing filter either.
  *
  * Rows sort newest `receivedAt` first (the claimed envelope's arrival, id
  * then cursor breaking ties), the recency order a claim-journal read
@@ -36,8 +44,9 @@
  */
 import { CLAIM_MAX_ROWS, inspectBusWorkClaims, type BusWorkClaimView } from '../fleet/bus-work-claims.js';
 import { scanBusInbox, type BusInboxReceipt } from '../fleet/bus-inbox.js';
+import { groupAddressTopicOf } from '../fleet/bus-group.js';
 import type { BusPriority } from '../fleet/bus-envelope.js';
-import { readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
+import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
 import { busBodyFallbackSummary, busBodyJobId, busBodyJobIds, busBodySummary, busReadContains,
   busReadContainsMatch, jobAnnotationFromFeed, type BusEnvelopeLookupJob } from './bus-unified.js';
 import { busBodyKind } from './bus-v2-schema.js';
@@ -136,6 +145,63 @@ export interface BusWorkClaimsListOptions {
    * widens the filter.
    */
   job?: string;
+  /**
+   * When set, keep only rows whose leased envelope's `from` routing label
+   * matches this ref — a handle, `agent:<handle>`, stable id or alias
+   * resolved through the identity registry into every label of that
+   * identity, exact-label matching kept when the ref resolves to nothing
+   * or the registry is unreadable: the same `agentRefAddressMatcher` rule
+   * every bus `--from` read applies. A row whose message cannot be
+   * resolved names no provable sender and never matches.
+   */
+  from?: string;
+  /**
+   * When set, drop rows whose leased envelope's `from` routing label
+   * matches this ref — the same identity-label resolution `from` applies,
+   * inverted. Composes with `from`: an envelope both included and
+   * excluded lists nothing, and a row whose message cannot be resolved
+   * cannot prove it is NOT from the excluded ref, so it drops out too —
+   * unknown stays out of every routing verdict.
+   */
+  excludeFrom?: string;
+  /**
+   * When set, keep only rows whose leased envelope's `to` routing label
+   * matches this ref — the same `agentRefAddressMatcher` rule `from`
+   * applies on the recipient side. A `group:<room>:<topic>` address
+   * resolves to no identity label, so room-addressed mail never matches —
+   * `--channel`/`--topic` are its filters. A row whose message cannot be
+   * resolved names no provable recipient and never matches.
+   */
+  to?: string;
+  /**
+   * When set, keep only the two-way exchange the `to` ref and this peer
+   * name — the same pairwise rule `agents bus dead-letters --with` and
+   * `work mine --with` apply, decided on the leased envelope's own
+   * `to`/`from`: one endpoint a label of the `to` identity, the other a
+   * label of the peer, in either direction. It requires `to` and replaces
+   * the `to` recipient predicate rather than narrowing it, so both legs
+   * of the exchange list; a row naming no provable endpoint pair never
+   * matches — unknown stays out, never a widened match.
+   */
+  with?: string;
+  /**
+   * When set, keep only rows whose leased envelope's `to` label carries
+   * `group:<name>:` — the same raw room prefix every bus read's
+   * `--channel` matches. A row whose message cannot be resolved, or whose
+   * recipient names no group address, never matches.
+   */
+  channel?: string;
+  /**
+   * When set, keep only rows whose leased envelope's `to` label is a
+   * well-formed `group:<room>:<topic>` address carrying this exact topic
+   * component — the same `groupAddressTopicOf` match every bus read's
+   * `--topic` applies, composing with `channel` into one room AND one
+   * topic while an agent address, a bare label or a `group:<room>`
+   * without a topic never matches. The value takes the strict
+   * channel-name grammar; a row proving no group-address recipient never
+   * matches either.
+   */
+  topic?: string;
   /**
    * When set, only rows whose `receivedAt` — the claimed envelope's arrival
    * stamp — lands at or after this epoch-ms cutoff: the inclusive lower
@@ -302,6 +368,47 @@ function busWorkClaimRowJob(row: BusWorkClaimRow, job: string): boolean {
   return row.message.status === 'resolved' && row.message.jobIds?.includes(job) === true;
 }
 
+/** The matchers the leased-envelope routing filters share, built once per read. */
+interface BusWorkClaimRouteMatch {
+  from?: (value: string) => boolean;
+  excludeFrom?: (value: string) => boolean;
+  to?: (value: string) => boolean;
+  /** The `to`↔peer pairwise exchange — replaces the `to` predicate when set, the same rule dead-letters applies. */
+  exchange?: (to: string, from: string) => boolean;
+  /** `group:<channel>:` prefix the recipient `to` must carry. */
+  channelPrefix?: string;
+  /** Exact `groupAddressTopicOf` topic the recipient `to` must carry. */
+  topic?: string;
+}
+
+/**
+ * The `--from`/`--exclude-from`/`--to`/`--with`/`--channel`/`--topic`
+ * verdict, decided on the resolved message's own `from`/`to` routing
+ * labels — the same evidence `agents bus dead-letters` reads off a
+ * report's ORIGINAL endpoints. Only a `resolved` message can prove an
+ * endpoint: a `not-found` or `unavailable` annotation names no provable
+ * sender or recipient, so it satisfies no routing filter — including
+ * `excludeFrom`, which cannot prove the unknown sender is NOT the
+ * excluded ref — the same "unknown stays out" rule `--job`'s citation
+ * match keeps. `exchange` replaces the `to` predicate the way the
+ * dead-letter read swaps its recipient rule: both legs of the
+ * agent↔peer exchange list under one verdict.
+ */
+function busWorkClaimRowRoute(row: BusWorkClaimRow, route: BusWorkClaimRouteMatch): boolean {
+  const message = row.message;
+  if (message.status !== 'resolved') {
+    return route.from === undefined && route.excludeFrom === undefined && route.to === undefined &&
+      route.exchange === undefined && route.channelPrefix === undefined && route.topic === undefined;
+  }
+  if (route.channelPrefix !== undefined && !message.to.startsWith(route.channelPrefix)) return false;
+  if (route.topic !== undefined && groupAddressTopicOf(message.to) !== route.topic) return false;
+  if (route.from !== undefined && !route.from(message.from)) return false;
+  if (route.excludeFrom !== undefined && route.excludeFrom(message.from)) return false;
+  if (route.exchange !== undefined) return route.exchange(message.to, message.from);
+  if (route.to !== undefined && !route.to(message.to)) return false;
+  return true;
+}
+
 export function listBusWorkClaims(options: BusWorkClaimsListOptions = {}): BusWorkClaimsListResult {
   const now = options.now ?? Date.now();
   const asOf = new Date(now).toISOString();
@@ -313,6 +420,20 @@ export function listBusWorkClaims(options: BusWorkClaimsListOptions = {}): BusWo
   if (excludeOwner !== undefined && !OWNER_LABEL.test(excludeOwner)) return { status: 'invalid', asOf };
   const job = options.job;
   if (job !== undefined && !ID_LABEL.test(job)) return { status: 'invalid', asOf };
+  // The leased-envelope routing refs take the same printable routing-label
+  // bound `id`/`job` validate under; `channel`/`topic` the strict
+  // channel-name grammar every bus read's room filters share, and `with`
+  // binds the `to` ref into the pairwise exchange — with no addressed
+  // agent there is no exchange for the peer to pair with, the same
+  // refusal every sibling `--with` surface applies.
+  for (const ref of [options.from, options.excludeFrom, options.to, options.with]) {
+    if (ref !== undefined && !ID_LABEL.test(ref)) return { status: 'invalid', asOf };
+  }
+  if ((options.channel !== undefined && !agentChannelNameSchema.safeParse(options.channel).success) ||
+      (options.topic !== undefined && !agentChannelNameSchema.safeParse(options.topic).success) ||
+      (options.with !== undefined && options.to === undefined)) {
+    return { status: 'invalid', asOf };
+  }
   const state = options.state;
   if (state !== undefined && !(BUS_WORK_CLAIM_STATES as readonly string[]).includes(state)) {
     return { status: 'invalid', asOf };
@@ -354,6 +475,31 @@ export function listBusWorkClaims(options: BusWorkClaimsListOptions = {}): BusWo
   // matching, so unknown identity state never widens or narrows a filter.
   const identityOf = (ref: string): string | undefined =>
     registry === undefined ? undefined : resolveAgent(registry, ref)?.id;
+  // The leased envelope's routing labels feed the same sender, recipient,
+  // channel/topic and exchange dims every sibling bus read applies — each
+  // ref resolves through the one registry read above under
+  // `agentRefAddressMatcher`'s identity-label rule, an unreadable registry
+  // keeping exact-label matching, and a `group:` room address resolves to
+  // no identity so room-addressed mail never satisfies `--to`/`--with` —
+  // `--channel`/`--topic` are its filters, the same split the
+  // dead-letter read keeps.
+  const route: BusWorkClaimRouteMatch = {
+    ...(options.from === undefined ? {} : { from: agentRefAddressMatcher(options.from, registry) }),
+    ...(options.excludeFrom === undefined ? {} : { excludeFrom: agentRefAddressMatcher(options.excludeFrom, registry) }),
+    ...(options.to === undefined ? {} : { to: agentRefAddressMatcher(options.to, registry) }),
+    ...(options.channel === undefined ? {} : { channelPrefix: `group:${options.channel}:` }),
+    ...(options.topic === undefined ? {} : { topic: options.topic }),
+  };
+  const withPeer = options.with === undefined ? undefined : agentRefAddressMatcher(options.with, registry);
+  const toMatch = route.to;
+  if (withPeer !== undefined && toMatch !== undefined) {
+    const agentAddress: (value: string) => boolean = toMatch;
+    const peerMatch: (value: string) => boolean = withPeer;
+    route.exchange = (to, from) =>
+      (agentAddress(to) && peerMatch(from)) || (peerMatch(to) && agentAddress(from));
+  }
+  const routeFiltered = route.from !== undefined || route.excludeFrom !== undefined || route.to !== undefined ||
+    route.exchange !== undefined || route.channelPrefix !== undefined || route.topic !== undefined;
   if (owner !== undefined) {
     const identity = identityOf(owner);
     ownerMatch = { ref: owner, identity: identity ?? null, registry: registryState };
@@ -367,6 +513,7 @@ export function listBusWorkClaims(options: BusWorkClaimsListOptions = {}): BusWo
   if (id !== undefined) rows = rows.filter(row => row.id === id);
   if (state !== undefined) rows = rows.filter(row => row.state === state);
   if (job !== undefined) rows = rows.filter(row => busWorkClaimRowJob(row, job));
+  if (routeFiltered) rows = rows.filter(row => busWorkClaimRowRoute(row, route));
   if (containsNeedle !== undefined) rows = rows.filter(row => busWorkClaimRowContains(row, containsNeedle));
   if (since !== undefined || before !== undefined) {
     rows = rows.filter(row =>

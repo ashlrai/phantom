@@ -1922,7 +1922,9 @@ passes a degraded source through untouched.
 
 `phm agents bus work claims [--state <live|completed|expired>]
 [--id <envelope-id>] [--owner <agent>] [--exclude-owner <agent>]
-[--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
+[--job <id>] [--from <agent>] [--exclude-from <agent>] [--to <agent>]
+[--with <agent>] [--channel <name>] [--topic <topic>]
+[--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
 [--contains <text>] [--limit <1-1024>] [--frame <cli>]` reads the durable
 per-envelope
 work-claim journal back — the `bus-work-claims` table `mutateBusWorkClaim`
@@ -1956,7 +1958,22 @@ cursor breaking ties. `--id` keeps one exact bus envelope id, `--state`
 one lifecycle state, `--job` keeps only rows whose leased body cites that
 job under the same citation rule every bus read's `--job` applies (a row
 whose message cannot be resolved names no provable citation and never
-matches), `--since`/`--before` bound `receivedAt` as the same
+matches), `--from`/`--exclude-from`/`--to` match the leased envelope's own
+routing labels through the identity registry under the same
+`agentRefAddressMatcher` rule every bus `--from`/`--to` read applies — a
+ref naming every label of one identity, an unresolvable ref or unreadable
+registry keeping exact-label matching — `--with` keeps the two-way
+exchange the `--to` agent and one peer name (it requires `--to` and
+replaces the `--to` recipient predicate so both legs list, decided on the
+leased envelope's own `to`/`from` exactly like `agents bus dead-letters`
+decides on a report's ORIGINAL endpoints), and `--channel`/`--topic`
+match the leased recipient's `group:<room>:<topic>` address under the
+same room-prefix and `groupAddressTopicOf` verdicts every bus read's room
+filters apply — a `group:` address resolving to no identity, so
+room-addressed mail answers `--channel`/`--topic`, never `--to`/`--with`.
+A row whose message cannot be resolved names no provable endpoint and
+never satisfies a routing filter — unknown stays out of every verdict,
+`excludeFrom` included. `--since`/`--before` bound `receivedAt` as the same
 `[since, before)` window every bus read applies, and
 `--owner`/`--exclude-owner` resolve through the identity registry under
 the same label rule `claim list` and `work statuses` apply — a ref
@@ -1976,7 +1993,8 @@ bound every other bus `--frame` read applies. `source` stays honest —
 unknown, never an invented empty journal. `fleet_work_claims` (the
 isolated fleet MCP tool) and `ashlr_agent_bus_work_claims` (the native
 `phm mcp` gateway, read) serve the same `listBusWorkClaims` projection
-off one shared parser — `state`/`owner`/`excludeOwner`/`id`/`job`/`since`/
+off one shared parser — `state`/`owner`/`excludeOwner`/`id`/`job`/`from`/
+`excludeFrom`/`to`/`with`/`channel`/`topic`/`since`/
 `before`/`contains`/`limit` the same filters under the same validation —
 so an MCP-connected agent audits its own claim history on either surface
 without shelling out to `phm`; it accepts no caller root or path and
