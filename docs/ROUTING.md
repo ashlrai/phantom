@@ -3877,7 +3877,32 @@ each job contributing each distinct code once however its list
 overlaps — claim-time routing diagnostics like `unknown_market_reasons`:
 they name how the unexplained jobs were dispatched and what the
 market recorded against the refused lane, never whether a merge
-verdict exists, so they never reduce the remainder — and
+verdict exists, so they never reduce the remainder —
+`unknown_claimed` counts the unknown-cohort jobs whose retained
+window still carries the dispatch claim receipt (`claimed` — the
+claim/batch_claim row the lane-override pair cannot express, since
+an on-hint claim leaves that pair null yet still claims the job),
+splitting the remainder into provably-dispatched work whose terminal
+outcome stayed unrecorded versus jobs no claim row survived for — a
+coverage-floor distinction, never a reduction of the remainder —
+`unknown_defer_covered` counts the subset of `unknown_deferred`
+whose standing keep-queued verdict cited a covering attempt
+(`defer_repeat_of` non-null and naming a job other than the
+outcome's own — an `active-attempt` self-cover is the job's own
+in-flight attempt, excluded the same way the cover fold's
+`self_links` rule keeps it out of cover verdicts) and
+`unknown_noop_covered` counts the same non-self cover cite on the
+`unknown_noop` terminal-verdict side (`noop_repeat_of` — the prior
+attempt the recut/admission machinery resolved against), so the
+explained share resting on recorded covers reads differently than
+verdicts citing nothing — and `unknown_publish_inferred` counts the
+unknown-cohort jobs whose standing publish verdict was a
+reaper-inferred empty (`publish_inferred` — the `inferred: true`
+tag reap-one.sh puts on RESULT EMPTY lines it inferred through the
+12.1 heuristic rather than measuring), splitting the cohort's
+recorded publish verdicts into inferred and measured evidence — all
+jobs-ledger rows like the lane-override tallies, diagnostic context
+that never reduces the remainder — and
 `unknown_unresolved` is
 the remainder with no
 recorded failure signal, no requeue word, no standing skip
@@ -3902,7 +3927,8 @@ ledger itself was not read, `unknown_cross_reviews`/`unknown_cross_review_verdic
 are `null` whenever the review-signal ledger itself was not read
 (`unknown_noop`/`unknown_noop_reasons` and the handoff,
 provider-wall, pool-throttle, node-runner, publish-verdict,
-launch-failure and lane-override tallies read jobs-ledger rows
+launch-failure, lane-override, claim-coverage, cover-cite and
+publish-inferred tallies read jobs-ledger rows
 only, so they are real
 whenever the jobs read succeeded). When the ledger exceeds the retained tail the
 report carries `truncated: true` and every count covers the newest bytes
@@ -4340,7 +4366,42 @@ as coverage and mean — the retry-depth figure (null when no receipt
 recorded one, never a zeroed depth) — so a group's merges that each
 burned recorded launch deaths read differently than ones built on
 first-try launches, advisory context like every other evidence
-field, never the weight. The weight
+field, never the weight. The same evidence block also tallies the
+recorded attempt coverage — `claimed_known` counts the
+known-cohort outcomes whose retained window still carries the
+dispatch claim receipt (`claimed` — every `claim`/`batch_claim`
+row claims the job, on-hint claims included, the receipt the
+`lane_override` pair cannot express since those join only when the
+launch left its hinted lane; `claimed === false` reads as no claim
+row surviving the retained tail, a coverage floor never counted) —
+and the attempt-identity digests the outcome fold already joined:
+`task_hash_known`/`prompt_hash_known`/`rebase_hash_known`/
+`base_sha_known` count the known-cohort outcomes carrying each
+recorded digest (the claim_identity spread — `task_hash` the
+normalized task text's sha256, stable across recuts, lanes and
+retry bases and the empty gate's `task_empty_repeat_24h` key,
+`prompt_hash` the whole prompt file's, `base_sha` the upstream
+base object id, `rebase_hash` the rebase-request digest recorded
+only on `RQ-DRAIN-PHX-REB-*` jobs; batch members' rows carry no
+identity spread so a batch-claimed job reads null — a recorded
+floor, never a guessed identity), while `task_hash_repeat_jobs`/
+`prompt_hash_repeat_jobs`/`rebase_hash_repeat_jobs` count the
+members whose digest at least one other group member also
+recorded — the same recorded identity carried by two outcomes is
+the fleet's dedupe machinery failing to keep one task to one
+attempt, so a group's merge rate computed over repeat members
+double-counts the same work, the same repeat signal
+`foldAttemptIdentityOutcomes` tallies fleet-wide scoped to the
+group (`base_sha` is a qualifier of the identity, not an identity
+of its own, so it tallies coverage only and never repeats) — and
+`publish_inferred` counts the known-cohort outcomes whose standing
+publish verdict was a reaper-inferred empty (`publish_inferred ===
+true` — the `inferred: true` tag reap-one.sh puts on RESULT EMPTY
+lines it inferred through the 12.1 heuristic rather than
+measuring), the weaker evidence class split from measured verdicts
+— all advisory context like every other evidence field, never the
+weight, every count a real measurement over the retained window.
+The weight
 math
 still moves on
 held-merge rate alone; the evidence is context for whoever applies a

@@ -698,6 +698,66 @@ export interface RouterWeightEvidence {
    */
   experiment_arms_known: number;
   experiment_arms: { ab: string | null; arm: string | null; jobs: number }[] | null;
+  /**
+   * Group outcomes (the known cohort) whose retained window still
+   * carries the dispatch claim receipt — `claimed === true` on the
+   * outcome fold's claim/batch_claim join. The flag is the claim
+   * evidence `lane_hint`/`lane_override` cannot express: those join
+   * only when the launch left its hinted lane, while an on-hint claim
+   * leaves the pair null yet still claims the job. `claimed === false`
+   * reads as no claim row surviving the retained tail — a coverage
+   * floor, never counted — so the count measures how much of the
+   * group's merge evidence provably came through a recorded dispatch
+   * claim rather than market attribution alone. Advisory context,
+   * never the weight; 0 is a real measurement over the retained
+   * window.
+   */
+  claimed_known: number;
+  /**
+   * Group outcomes (the known cohort) carrying each recorded attempt
+   * identity digest — `task_hash`/`prompt_hash`/`rebase_hash`/
+   * `base_sha`, the claim_identity spread dispatchd stamps on claim
+   * and empty-gate `skipped_empty` rows, joined newest-recognized-wins
+   * in the bounded hex shapes (exactly 64 hex chars for the sha256
+   * digests, 40-64 for the base object id). Batch members'
+   * `batch_claim`/`task_outcome` rows carry no identity spread, so a
+   * job claimed only through its batch session reads null — a
+   * recorded floor, never a guessed identity. Each `*_known` counts
+   * members carrying that digest; each `*_repeat_jobs` counts members
+   * whose digest at least one other group member also recorded — the
+   * same recorded identity carried by two outcomes is the fleet's
+   * dedupe machinery (the empty gate's `task_empty_repeat_24h` count,
+   * the prompt and rebase-request caps) failing to keep one task to
+   * one attempt, so a group's merge rate computed over repeat members
+   * double-counts the same work — the same repeat signal
+   * foldAttemptIdentityOutcomes tallies fleet-wide, scoped to the
+   * group. `base_sha` is a qualifier of the identity, not an identity
+   * of its own, so it tallies coverage only and never repeats.
+   * Advisory context, never the weight; every count is a real
+   * measurement over the retained window — 0 means no member
+   * recorded that digest, not missing evidence (the ledger read
+   * already succeeded for the group to exist).
+   */
+  task_hash_known: number;
+  task_hash_repeat_jobs: number;
+  prompt_hash_known: number;
+  prompt_hash_repeat_jobs: number;
+  rebase_hash_known: number;
+  rebase_hash_repeat_jobs: number;
+  base_sha_known: number;
+  /**
+   * Group outcomes (the known cohort) whose standing publish verdict
+   * was a reaper-inferred empty — `publish_inferred === true`, the
+   * `inferred: true` tag reap-one.sh puts on the RESULT EMPTY lines
+   * it inferred through the 12.1 heuristic rather than measuring.
+   * The inferred verdict is the weaker evidence class reports split
+   * from measured empties, so a group's merge evidence resting on
+   * inferred publish verdicts reads differently than one built on
+   * measured ones. Advisory context, never the weight; 0 is a real
+   * measurement — `publish_inferred` is null only when
+   * `publish_class` is, and the count tallies `=== true` alone.
+   */
+  publish_inferred: number;
 }
 
 export interface RouterWeightProposalOptions {
@@ -1311,6 +1371,58 @@ export interface RouterWeightProposalSet {
    * `unknown_unresolved`.
    */
   unknown_lane_blocked_reasons: { reason: string; jobs: number }[];
+  /**
+   * Jobs inside the unknown cohort whose retained window still
+   * carries the dispatch claim receipt — `claimed === true` on the
+   * outcome fold's claim/batch_claim join (see the per-group
+   * `claimed_known` evidence). It splits the unexplained remainder
+   * into work the fleet provably dispatched whose terminal outcome
+   * stayed unrecorded versus jobs no claim row survived for — a
+   * coverage-floor distinction, never a reduction of
+   * `unknown_unresolved`. Reads jobs-ledger rows only, so the tally
+   * is real whenever the jobs read succeeded; 0 is a real
+   * measurement.
+   */
+  unknown_claimed: number;
+  /**
+   * Of `unknown_deferred`, jobs whose standing keep-queued verdict
+   * cited a covering attempt — `defer_repeat_of` non-null and naming
+   * a job other than the outcome's own (`active-attempt` self-defers
+   * are the job's own in-flight attempt, excluded the same way
+   * foldCoverOutcomes' `self_links` rule excludes them from cover
+   * verdicts). The cite is the dedupe machinery's recorded answer to
+   * "why was this job kept queued" — another attempt already covers
+   * the work — so the unexplained share resting on real covers reads
+   * differently than defers citing nothing. Diagnostic context only;
+   * never a reduction of `unknown_unresolved`. Reads jobs-ledger
+   * rows only; 0 is a real measurement.
+   */
+  unknown_defer_covered: number;
+  /**
+   * Of `unknown_noop`, jobs whose standing terminal no-op verdict
+   * cited a covering attempt — `noop_repeat_of` non-null and naming
+   * a job other than the outcome's own, the same non-self rule
+   * `unknown_defer_covered` keeps. The cite is the recut/admission
+   * machinery's recorded cover — the prior attempt the no-op
+   * resolved against — so the explained share resting on recorded
+   * covers reads differently than verdicts citing nothing.
+   * Diagnostic context only; never a reduction of
+   * `unknown_unresolved`. Reads jobs-ledger rows only; 0 is a real
+   * measurement.
+   */
+  unknown_noop_covered: number;
+  /**
+   * Jobs inside the unknown cohort whose standing publish verdict
+   * was a reaper-inferred empty — `publish_inferred === true`, the
+   * `inferred: true` tag reap-one.sh puts on RESULT EMPTY lines it
+   * inferred through the 12.1 heuristic rather than measuring (see
+   * the per-group `publish_inferred` evidence). It splits the
+   * unknown cohort's recorded publish verdicts into inferred —
+   * weaker — and measured evidence. Diagnostic context only; never
+   * a reduction of `unknown_unresolved`. Reads jobs-ledger rows
+   * only; 0 is a real measurement.
+   */
+  unknown_publish_inferred: number;
   unknown_unresolved: number;
   /**
    * Top recorded `usage_missing` labels across every folded outcome —
@@ -1445,6 +1557,12 @@ interface WeightEvidenceTally {
   marketViewCostClasses: Map<string, number>;
   experimentArmsKnown: number;
   experimentArmCells: Map<string, ExperimentArmCell>;
+  claimed: number;
+  taskHashes: Map<string, number>;
+  promptHashes: Map<string, number>;
+  rebaseHashes: Map<string, number>;
+  baseShaKnown: number;
+  publishInferred: number;
 }
 
 const freshTally = (): WeightEvidenceTally => ({
@@ -1500,6 +1618,9 @@ const freshTally = (): WeightEvidenceTally => ({
   marketViewLatencyKnown: 0, marketViewLatencySum: 0,
   marketViewPostures: new Map(), marketViewCostClasses: new Map(),
   experimentArmsKnown: 0, experimentArmCells: new Map(),
+  claimed: 0,
+  taskHashes: new Map(), promptHashes: new Map(), rebaseHashes: new Map(),
+  baseShaKnown: 0, publishInferred: 0,
 });
 
 /** Top recorded lane-hint blocking codes kept per group, most jobs first. */
@@ -1609,7 +1730,29 @@ const rankExperimentArmCells = (cells: ReadonlyMap<string, ExperimentArmCell>): 
  */
 const MAX_EXECUTOR_LABEL_CHARS = 128;
 
-const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
+/**
+ * Coverage and repeat figures over one recorded-identity digest map —
+ * `known` is every member carrying the digest (the map's total), and
+ * `repeatJobs` the members whose digest at least one other member
+ * also recorded, the same "identity carried by more than one outcome"
+ * repeat foldAttemptIdentityOutcomes tallies fleet-wide, scoped to
+ * the group.
+ */
+const identityCoverage = (counts: ReadonlyMap<string, number>): { known: number; repeatJobs: number } => {
+  let known = 0;
+  let repeatJobs = 0;
+  for (const c of counts.values()) {
+    known += c;
+    if (c >= 2) repeatJobs += c;
+  }
+  return { known, repeatJobs };
+};
+
+const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => {
+  const taskIdentity = identityCoverage(t.taskHashes);
+  const promptIdentity = identityCoverage(t.promptHashes);
+  const rebaseIdentity = identityCoverage(t.rebaseHashes);
+  return {
   ci_first_pass_known: t.ciKnown,
   ci_first_pass_rate: t.ciKnown === 0 ? null : round6(t.ciPass / t.ciKnown),
   cross_review_known: t.crossReviewKnown,
@@ -1743,7 +1886,17 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   },
   experiment_arms_known: t.experimentArmsKnown,
   experiment_arms: t.experimentArmsKnown === 0 ? null : rankExperimentArmCells(t.experimentArmCells),
-});
+  claimed_known: t.claimed,
+  task_hash_known: taskIdentity.known,
+  task_hash_repeat_jobs: taskIdentity.repeatJobs,
+  prompt_hash_known: promptIdentity.known,
+  prompt_hash_repeat_jobs: promptIdentity.repeatJobs,
+  rebase_hash_known: rebaseIdentity.known,
+  rebase_hash_repeat_jobs: rebaseIdentity.repeatJobs,
+  base_sha_known: t.baseShaKnown,
+  publish_inferred: t.publishInferred,
+  };
+};
 
 /**
  * Groups by (work_class, lane). Missing, invalid or placeholder IDs are unclassified; merged:null is unknown and
@@ -1759,7 +1912,10 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
  * and session-pool execution verdicts, claude-recovery spawn links,
  * merge-queue friction, the recorded repo mix, the recorded executor
  * model/tier/sublane composition, the recorded batch-session
- * membership and size and the market's recorded lane view)
+ * membership and size, the market's recorded lane view, the recorded
+ * dispatch-claim coverage and attempt-identity digests — including
+ * the per-group repeat share of identities more than one member
+ * carries — and the standing publish verdict's inferred flag)
  * as advisory evidence over
  * the same known cohort. Recorded lane-hint blocking codes
  * (`lane_hint_blocked_by`) tally per group as
@@ -1854,6 +2010,10 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
   let unknownLaunchFailures = 0;
   let unknownLaneOverrides = 0;
   let unknownLaneBlocked = 0;
+  let unknownClaimed = 0;
+  let unknownDeferCovered = 0;
+  let unknownNoopCovered = 0;
+  let unknownPublishInferred = 0;
   for (const o of outcomes) {
     // Usage provenance is capture evidence, not merge evidence: every folded
     // outcome tallies its recorded labels — classified or not.
@@ -1909,6 +2069,14 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
       if (empty) unknownEmpty++;
       if (nonzeroExit) unknownNonzeroExit++;
       if (diff) unknownDiff++;
+      // The claim receipt is attempt provenance like the other
+      // unexplained-cohort tallies: `claimed` marks the job's retained
+      // window still carrying its dispatch claim row, splitting the
+      // remainder into provably-dispatched work whose terminal outcome
+      // stayed unrecorded versus jobs no claim row survived for — a
+      // coverage-floor distinction that never feeds the unresolved
+      // remainder.
+      if (o.claimed) unknownClaimed++;
       if (o.failure_class !== null) failureClasses.set(o.failure_class, (failureClasses.get(o.failure_class) ?? 0) + 1);
       if (o.empty_class !== null) emptyClasses.set(o.empty_class, (emptyClasses.get(o.empty_class) ?? 0) + 1);
       if (o.task_outcome !== null) taskOutcomes.set(o.task_outcome, (taskOutcomes.get(o.task_outcome) ?? 0) + 1);
@@ -1922,11 +2090,23 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
         unknownDeferred++;
         const key = o.defer_reason ?? 'unlabeled';
         deferReasons.set(key, (deferReasons.get(key) ?? 0) + 1);
+        // The verdict's recorded cover cite is the dedupe machinery's
+        // own answer to why the job stayed queued — another attempt
+        // already covers the work. A link naming the job's own id is
+        // the `active-attempt` self-cover (the job's own in-flight
+        // attempt), excluded the same way foldCoverOutcomes' self_links
+        // rule keeps it out of cover verdicts.
+        if (o.defer_repeat_of !== null && o.defer_repeat_of !== o.job_id) unknownDeferCovered++;
       }
       if (noop) {
         unknownNoop++;
         const key = o.noop_reason ?? 'unlabeled';
         noopReasons.set(key, (noopReasons.get(key) ?? 0) + 1);
+        // The no-op verdict's cover cite is the same recorded cover
+        // link on the terminal-verdict side — the prior attempt the
+        // recut/admission machinery resolved against — under the same
+        // non-self rule.
+        if (o.noop_repeat_of !== null && o.noop_repeat_of !== o.job_id) unknownNoopCovered++;
       }
       // The market's newest route_decision verdict is queue-side
       // diagnostic: each recorded reason code tallies once per job —
@@ -2137,6 +2317,11 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
       if (o.publish_class !== null) {
         publishClassesUnknown.set(o.publish_class, (publishClassesUnknown.get(o.publish_class) ?? 0) + 1);
         if (publishExplains) unknownPublishVerdicts++;
+        // The standing verdict's inferred flag splits the cohort's
+        // publish evidence into the reaper's heuristic guess and
+        // measured verdicts — diagnostic context like the class
+        // tally, never a reduction of the remainder.
+        if (o.publish_inferred === true) unknownPublishInferred++;
       }
       // The launch_failed receipt is attempt evidence like the pool and
       // provider-wall joins, not a standing verdict: the fold keeps the
@@ -2552,6 +2737,34 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
       cell.jobs++;
       t.experimentArmCells.set(cellKey, cell);
     }
+    // The claim receipt and attempt-identity digests are attempt
+    // provenance like the executor composition: `claimed` marks the
+    // job's retained window still carrying its dispatch claim row —
+    // claim/batch_claim on-hint claims count too, the receipt the
+    // lane_override pair cannot express. The four identity fields are
+    // the claim_identity digests dispatchd stamps on claim and
+    // empty-gate skipped_empty rows — task_hash the normalized task
+    // text's sha256 (stable across recuts, lanes and retry bases, the
+    // empty gate's task_empty_repeat_24h key), prompt_hash the whole
+    // prompt file's, base_sha the upstream base object id and
+    // rebase_hash the rebase-request digest (RQ-DRAIN-PHX-REB-* only).
+    // The digests tally per digest so a group's merge rate computed
+    // over the same recorded identity twice — a re-cut or retried task
+    // the dedupe machinery failed to keep to one attempt — reads as
+    // the repeat share it is, the same repeat signal
+    // foldAttemptIdentityOutcomes tallies fleet-wide scoped to the
+    // group; base_sha is a qualifier of the identity, never an
+    // identity of its own, so it tallies coverage only. The standing
+    // publish verdict's inferred flag marks the reaper's heuristic
+    // empty guess beside measured verdicts — the weaker evidence
+    // class. Advisory context like every other evidence field, never
+    // the weight.
+    if (o.claimed) t.claimed++;
+    if (o.task_hash !== null) t.taskHashes.set(o.task_hash, (t.taskHashes.get(o.task_hash) ?? 0) + 1);
+    if (o.prompt_hash !== null) t.promptHashes.set(o.prompt_hash, (t.promptHashes.get(o.prompt_hash) ?? 0) + 1);
+    if (o.rebase_hash !== null) t.rebaseHashes.set(o.rebase_hash, (t.rebaseHashes.get(o.rebase_hash) ?? 0) + 1);
+    if (o.base_sha !== null) t.baseShaKnown++;
+    if (o.publish_inferred === true) t.publishInferred++;
     groups.set(key, g);
     known++;
   }
@@ -2657,6 +2870,10 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     unknown_lane_override_reasons: topLaneOverrideReasons,
     unknown_lane_blocked: unknownLaneBlocked,
     unknown_lane_blocked_reasons: topLaneBlockedReasons,
+    unknown_claimed: unknownClaimed,
+    unknown_defer_covered: unknownDeferCovered,
+    unknown_noop_covered: unknownNoopCovered,
+    unknown_publish_inferred: unknownPublishInferred,
     unknown_unresolved: unknownUnresolved,
     usage_missing: topUsageMissing, usage_sources: topUsageSources,
     repos: topRepos };
@@ -3226,6 +3443,39 @@ export interface RouterWeightProposalReport {
    * read; empty when none recorded.
    */
   unknown_lane_blocked_reasons: { reason: string; jobs: number }[] | null;
+  /**
+   * Unknown-cohort jobs whose retained window still carries the
+   * dispatch claim receipt — see RouterWeightProposalSet. Reads
+   * jobs-ledger rows only, so the tally is real whenever the jobs
+   * read succeeded. Null when the ledger was not read; 0 is a real
+   * measurement.
+   */
+  unknown_claimed: number | null;
+  /**
+   * Of unknown_deferred, jobs whose standing keep-queued verdict
+   * cited a non-self covering attempt — see RouterWeightProposalSet.
+   * Diagnostic context only; never a reduction of
+   * unknown_unresolved. Null when the ledger was not read; 0 is a
+   * real measurement.
+   */
+  unknown_defer_covered: number | null;
+  /**
+   * Of unknown_noop, jobs whose standing terminal no-op verdict
+   * cited a non-self covering attempt — see RouterWeightProposalSet.
+   * Diagnostic context only; never a reduction of
+   * unknown_unresolved. Null when the ledger was not read; 0 is a
+   * real measurement.
+   */
+  unknown_noop_covered: number | null;
+  /**
+   * Unknown-cohort jobs whose standing publish verdict was a
+   * reaper-inferred empty — see RouterWeightProposalSet. Reads
+   * jobs-ledger rows only, so the tally is real whenever the jobs
+   * read succeeded. Diagnostic context only; never a reduction of
+   * unknown_unresolved. Null when the ledger was not read; 0 is a
+   * real measurement.
+   */
+  unknown_publish_inferred: number | null;
   unknown_unresolved: number | null;
   /**
    * Top recorded `usage_missing` labels across every folded outcome —
@@ -3385,6 +3635,8 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
       unknown_launch_fail_classes: null, unknown_launch_fail_actions: null,
       unknown_lane_overrides: null, unknown_lane_override_reasons: null,
       unknown_lane_blocked: null, unknown_lane_blocked_reasons: null,
+      unknown_claimed: null, unknown_defer_covered: null,
+      unknown_noop_covered: null, unknown_publish_inferred: null,
       unknown_unresolved: null,
       usage_missing: null, usage_sources: null, repos: null, proposals: [] };
   }
@@ -3508,6 +3760,14 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
     unknown_lane_override_reasons: set.unknown_lane_override_reasons,
     unknown_lane_blocked: set.unknown_lane_blocked,
     unknown_lane_blocked_reasons: set.unknown_lane_blocked_reasons,
+    // Claim receipts, cover cites and publish-verdict inferred flags
+    // are jobs-ledger rows like the lane-override receipts — no
+    // side-ledger join — so the tallies are real whenever the jobs
+    // read succeeded.
+    unknown_claimed: set.unknown_claimed,
+    unknown_defer_covered: set.unknown_defer_covered,
+    unknown_noop_covered: set.unknown_noop_covered,
+    unknown_publish_inferred: set.unknown_publish_inferred,
     unknown_unresolved: set.unknown_unresolved,
     usage_missing: set.usage_missing, usage_sources: set.usage_sources,
     repos: set.repos,
