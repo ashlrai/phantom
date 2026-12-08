@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,7 +15,10 @@ const savedDiskEnv = {
 };
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'fleet-unfed-'));
+  // Canonical root: on macOS tmpdir() sits under /var -> /private/var, and
+  // dispatchd's prompts-prefix check compares the RESOLVED prompt path to
+  // the LITERAL runs-root prefix — a symlinked root is its own test below.
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'fleet-unfed-')));
   mkdirSync(join(dir, 'queue'));
   mkdirSync(join(dir, 'metrics'));
   process.env.ASHLR_RUNS_DIR = dir;
@@ -1884,6 +1887,41 @@ describe('phm fleet unfed', () => {
     const last = localOf((await run(['--json'])).lines[0]!);
     expect(last.hintedBlocked?.['local_scope_unavailable']).toBeUndefined();
     expect(last.hintedBlocked?.['deferred_after_selection']).toBe(1);
+  });
+
+  it('ignores a custom prompt cell when a symlinked runs root breaks dispatchd\'s literal prompts-prefix check', async () => {
+    // dispatchd's gate is realpath(prompt).startswith(Q + "/prompts/") — the
+    // resolved prompt must still carry the LITERAL prompts prefix. When the
+    // runs root crosses a symlink (a linked ~/.ashlr-runs, a symlinked
+    // ASHLR_RUNS_DIR), every custom cell fails that check and the dispatcher
+    // reads queue/prompts/<job>.md instead; the replay must agree.
+    const realRoot = join(dir, 'real-root');
+    mkdirSync(join(realRoot, 'queue', 'prompts'), { recursive: true });
+    const linkRoot = join(dir, 'link-root');
+    symlinkSync(realRoot, linkRoot, 'dir');
+    process.env.ASHLR_RUNS_DIR = linkRoot;
+    writeFileSync(join(realRoot, 'queue', 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(),
+      lanes: {
+        'codex-local': { running: 0, target: 2, held: false },
+        claude: { running: 0, target: 2, held: false },
+      },
+    }));
+    writeFileSync(join(realRoot, 'queue', 'slots.json'), '{}');
+    // The cell names the oversize custom prompt through the symlinked root;
+    // dispatchd resolves it outside the literal prefix and serves RQ-A.md.
+    writeFileSync(join(realRoot, 'queue', 'prompts', 'custom.md'),
+      'RQ-A (P1, pool=codex-local, size<=100): too big for local\n');
+    writeFileSync(join(realRoot, 'queue', 'prompts', 'RQ-A.md'),
+      'RQ-A (P1, pool=codex-local, size<=40): scoped local work\n');
+    writeFileSync(join(realRoot, 'queue', 'ready.tsv'),
+      ['RQ-A', 'phantom', 'codex-local', 'mid', join(linkRoot, 'queue', 'prompts', 'custom.md')].join('\t') + '\n');
+    interface Resource { lane: string; hintedBlocked?: Record<string, number> | null }
+    const localOf = (json: string) =>
+      (JSON.parse(json) as { resources: Resource[] }).resources.find(r => r.lane === 'codex-local')!;
+    const local = localOf((await run(['--json'])).lines[0]!);
+    expect(local.hintedBlocked?.['local_scope_unavailable']).toBeUndefined();
+    expect(local.hintedBlocked?.['deferred_after_selection']).toBe(1);
   });
 });
 
