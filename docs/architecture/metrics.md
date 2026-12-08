@@ -257,30 +257,9 @@ model (`agent: 'unknown'` when the record cannot be read). Calls without a
 paired result in the scanned window have unknown `ok` and emit nothing,
 and tool arguments and outputs never leave the log — only the name,
 verdict and duration are recorded. First-write-wins dedup on the emitted
-content keeps the fold idempotent. `pr.rated` remains
-manual or producer-less until its own ingest lands.
-unreadable-journal rule apply. `pr.opened` remains unemitted (the jobs
-ledger records no honest opened timestamp) and the `tool.called` kind
-awaits its own ingest; `pr.rated` rows come from the caller-driven
-`phm metrics rate` verb described below.
-the journal's record time; 'no' and 'unknown' emit none, and
-closed-without-merge rows produce no merge row. First-write-wins
-dedup on `(kind, sessionId, repo#number)` and the same fail-closed
-unreadable-journal rule apply. A fourth off-tick job,
-`pr-opened-telemetry-sync` (`src/core/metrics/pr-opened.ts`), fills the
-last producer-less PR kind from both recorded open-evidence channels:
-the jobs ledger's publish/open receipts — the same `openedAt` evidence
-`jobTimelines` derives for the loop-stage gaps, where a pull-URL row
-whose phase is not a resolution and whose event is `publish` or whose
-phase reads OPEN supplies the stamp, earliest per job — and the
-outside-PR journal's gh `createdAt` on merged and closed rows alike.
-Fleet candidates keep the unambiguous single-job claim rule and carry
-only repo/number (diff, CI and deployment evidence is merge-frozen or
-later); outside candidates use the `outside-pr:<repo>#<n>` pseudo-session
-with the journal's recorded agent or 'unknown' and never a model. The
-same first-write-wins dedup and fail-closed rule apply across both
-channels in one pass. `pr.rated` and `tool.called` remain manual or
-producer-less until their own ingest lands.
+content keeps the fold idempotent. `pr.rated` rows come from the
+caller-driven `phm metrics rate` verb described below — every other
+designed kind now has a wired producer.
 
 Consumers fold the same journal into work: `tool.called` rows feed the
 `toolCalledBacklogItems` improvement-backlog fold
