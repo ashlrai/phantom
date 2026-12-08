@@ -7,7 +7,9 @@ import { consumePeerWork } from '../src/core/agentnet/work-dispatch.js';
 import { sendPeerMessage, readPeerInbox, type PeerBusOptions } from '../src/core/agentnet/peer-bus.js';
 import { workResultBodySchema } from '../src/core/agents/bus-v2-schema.js';
 import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
+import { acquireCoordination, listCoordination } from '../src/core/agents/claim-store.js';
 import { readBusWorkFeed } from '../src/core/agents/bus-work-feed-read.js';
+import { readBusWakes } from '../src/core/fleet/bus-wake-queue.js';
 import { appendBusInbox, listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
 import { QueueStore } from '../src/core/queue/store.js';
 import { cmdAgentnet } from '../src/cli/agentnet.js';
@@ -140,6 +142,50 @@ describe('bounded peer work feed dispatch', () => {
     const inbox = readPeerInbox(session(1), 0, options());
     if (inbox.status !== 'ok') throw new Error('fixture inbox unavailable');
     expect(inbox.messages.map(m => (m.envelope.body as { kind?: string }).kind)).toContain('work.status');
+  });
+  it('runs the shared work.status post-accept effects on the peer path', async () => {
+    const opts = { ...options(), ...peerSlack() };
+    const announce = await sendPeerMessage({ toAgent: 'agent1', kind: 'task', text: 'Proposed work', work: work() }, session(), opts);
+    expect(announce).toMatchObject({ status: 'drafted' });
+    // A work.post carries no status effects.
+    expect('statusRecorded' in announce).toBe(false);
+    // A non-terminal status records the durable registry row but never fans out.
+    const running = await sendPeerMessage({ toAgent: 'agent1', kind: 'task', text: 'Status',
+      work: { kind: 'work.status', jobId: 'RQ-DOCS', status: 'running' } }, session(), opts);
+    expect(running).toMatchObject({ status: 'drafted', statusRecorded: true });
+    expect('claimHoldersWoken' in running).toBe(false);
+    expect(listCoordination(root, now).statuses).toMatchObject([
+      { jobId: 'RQ-DOCS', owner: 'agent0', provider: 'devin', repo: 'ashlrai/phantom', status: 'running' }]);
+    // The poster's callsign is a registered identity here, so its own claims —
+    // under any of its labels — never wake; unrelated keys never count.
+    expect(registerAgentIdentity({ handle: 'agent0', aliases: ['boss-lane'] }, { root, now: () => now }).status).toBe('created');
+    const hold = (key: string, owner: string) => {
+      const result = acquireCoordination({ root, origin: 'resource', key, owner,
+        leaseMs: 600_000, leaseUntil: now + 600_000, sourceId: `test:${key}`, now });
+      expect(result.status).toBe('acquired');
+    };
+    hold('queue:RQ-DOCS', 'agent1');
+    hold('path:ashlrai/phantom:docs/AGENT-BUS.md', 'boss-lane');
+    hold('queue:RQ-OTHER', 'agent2');
+    const done = await sendPeerMessage({ toAgent: 'agent1', kind: 'task', text: 'Status',
+      work: { kind: 'work.status', jobId: 'RQ-DOCS', status: 'done' } }, session(), opts);
+    expect(done).toMatchObject({ status: 'drafted', statusRecorded: true, claimHoldersWoken: 1, claimHolders: 1 });
+    expect(listCoordination(root, now).statuses).toMatchObject([{ jobId: 'RQ-DOCS', status: 'done' }]);
+    const wakes = readBusWakes({ root });
+    expect(wakes.state).toBe('ok');
+    expect(wakes.wakes).toEqual([expect.objectContaining({ kind: 'bus.send', from: 'agent0', to: 'agent1' })]);
+  });
+  it('reports peer work.status effects unknown when the coordination table is unreadable', async () => {
+    const opts = { ...options(), ...peerSlack() };
+    expect(await sendPeerMessage({ toAgent: 'agent1', kind: 'task', text: 'Proposed work', work: work() }, session(), opts))
+      .toMatchObject({ status: 'drafted' });
+    mkdirSync(join(root, 'coordination'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(root, 'coordination', 'claims.json'), '{broken', { mode: 0o600 });
+    const done = await sendPeerMessage({ toAgent: 'agent1', kind: 'task', text: 'Status',
+      work: { kind: 'work.status', jobId: 'RQ-DOCS', status: 'done' } }, session(), opts);
+    // The accepted post still lands; both effects report unknown, never a guessed count.
+    expect(done).toMatchObject({ status: 'drafted', statusRecorded: null, claimHoldersWoken: null, claimHolders: null });
+    expect(readBusWakes({ root }).wakes).toHaveLength(0);
   });
   it('refuses peer work.status while the shared feed projection is refused', async () => {
     // A raw foreign status already poisons the projection; peer sends must not add to it.

@@ -2970,6 +2970,13 @@ runtime and its job id must be unannounced; a status must name a job the feed
 shows and only the job owner — by label or shared registered identity, the
 projection's own rule — may move it. An unreadable feed refuses — so a peer
 body cannot post the receipt that would poison the projection for every reader.
+An accepted `work.status` then runs the same post-accept effects every local
+`work.status` send runs — the coordination `statuses` record
+(`PeerResult.statusRecorded`) and, on a terminal status, the claim-holder wake
+fan-out (`PeerResult.claimHoldersWoken`/`claimHolders`) — through the shared
+`src/core/agents/bus-work-status-effects.ts` helpers, with the callsign
+resolving through the identity registry for the poster's own-claim skip and
+an unresolvable callsign degrading to exact owner-label matching.
 The CLI adds `phm agentnet peers post <to> <work-json>` and
 `phm agentnet peers dispatch [--after <cursor>] [--apply] [--json]`.
 Dispatch is a read-only preview unless apply is exactly true. Results use only

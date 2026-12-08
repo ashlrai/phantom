@@ -5453,6 +5453,18 @@ The announcing peer reports feed progress the same way once the job exists:
 {"kind":"work.status","jobId":"RQ-DOCS","status":"done","detail":"Optional bounded note."}
 ```
 
+An accepted peer `work.status` runs the same post-accept effects the local
+send verb runs: the job's newest status is recorded in the coordination
+`statuses` registry — reported as `statusRecorded` — and a terminal status
+(`done`/`failed`/`terminated`) fans out the claim-holder wake hints —
+reported as `claimHoldersWoken`/`claimHolders` — so a peer-announced job's
+lifecycle stays answerable after its feed receipts expire and its claim
+holders learn it ended. The sender callsign resolves through the identity
+registry for the poster's own-claim skip; an unresolvable callsign or an
+unreadable registry degrades to exact owner-label matching, and both
+effects are best-effort — a store fault reports unknown and never fails
+the accepted post.
+
 Dispatch requires one `queue:<jobId>` key and at least one exact file key in the
 same repository. Globs, repository-wide claims, traversal, protected/Tier-1 paths,
 excess files and tiers above the host ceiling are refused. Scope and acceptance
@@ -5551,6 +5563,7 @@ Outside implementers (Dot included) call only the HTTP contract above.
 | Schemas, claim key parsing, overlap rules | `src/core/agents/bus-v2-schema.ts` |
 | Coordination claim and status table | `src/core/agents/claim-store.ts` |
 | v2 claim/release body executor | `src/core/agents/bus-claims.ts` |
+| `work.status` post-accept effects (statuses record, claim-holder wakes) | `src/core/agents/bus-work-status-effects.ts` |
 | Bus store, caps, cursor reads, HTTP endpoints | the v1 store behind `/api/verse/agent-bus` |
 | Message-id claims | `src/core/fleet/bus-work-claims.ts` (writes through the coordination table) |
 | Team leases and board task claims | `src/core/teams/state.ts`, `src/core/fleet/bus-board.ts` (write through the same table) |

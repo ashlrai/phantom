@@ -16,7 +16,7 @@ import { readOwnerChatReceipts, ownerChatRoot, ownerChatReceiptState, type Owner
  *   handoff  to `agent:<handle>`                channel `handoff`, body `worker-handoff`
  *   wake     to `agent:<handle>`                channel `bus`,   body `wake`
  */
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { appendBusInbox, scanBusInbox, BUS_INBOX_MAX_READ,
   type BusInboxOptions, type BusInboxPost, type BusInboxReceipt, type BusInboxScan } from '../fleet/bus-inbox.js';
@@ -28,12 +28,13 @@ import { summarizeBusHops, type BusHopSummary } from '../fleet/bus-hop-summary.j
 import { isWorkerHandoffBody } from '../fleet/handoff-body.js';
 import { inspectBusWorkClaims } from '../fleet/bus-work-claims.js';
 import { createBusWakeHook, type BusWakeResult } from '../fleet/bus-wake.js';
-import { busWakeQueueEnqueue, enqueueBusWake, readBusWakes, type BusWakeRow } from '../fleet/bus-wake-queue.js';
+import { busWakeQueueEnqueue, readBusWakes, type BusWakeRow } from '../fleet/bus-wake-queue.js';
 import { isFleetJobId } from '../fleet/runs-job-detail.js';
 import { LEADERS_ADDRESS } from '../fleet/bus-leader-inbox.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { localWriteGate } from './send-gate.js';
-import { coordinationRowBlocks, listCoordination, setWorkStatus } from './claim-store.js';
+import { coordinationRowBlocks, listCoordination } from './claim-store.js';
+import { claimHolderWakeId, recordWorkStatusCoordination, signalWorkClaimHolders, WORK_TERMINAL_STATUSES } from './bus-work-status-effects.js';
 import { BUS_V2_TEXT_MAX, WORK_RESULT_OUTCOMES, busBodyKind, busBodyResultOutcome, busBodyThread, contextBodySchema,
   noteBodySchema, wakeBodySchema, workPostBodySchema, workStatusBodySchema,
   type Participant, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
@@ -529,86 +530,6 @@ export async function announceWork(input: WorkAnnouncementInput, options: Unifie
   }, shouldWake(base.priority, input.wake), options);
 }
 
-/** Feed statuses that end a job's claimable life; claim holders are told it ended, not just that it moved. */
-const WORK_TERMINAL_STATUSES: ReadonlySet<WorkJob['status']> = new Set(['done', 'failed', 'terminated']);
-
-/** Bound one status's holder fan-out; the wake queue is a hint buffer, not a broadcast channel. */
-const CLAIM_HOLDER_WAKE_MAX = 32;
-
-/** Deterministic per (status envelope, holder) so a reposted status dedupes instead of re-waking.
- * 32 hex chars stay under the wake id's secret-scrub thresholds (a longer digest reads as key material). */
-function claimHolderWakeId(envelopeId: string, owner: string): string {
-  return `wh-${createHash('sha256').update(`${envelopeId}\n${owner}`).digest('hex').slice(0, 32)}`;
-}
-
-/**
- * Post-accept fan-out for a terminal `work.status`: one routing-only wake hint
- * per distinct live claim owner whose keys overlap the job's declared claim
- * keys, so a worker holding `queue:`/`path:`/`repo:` scope learns the job ended
- * instead of waiting out its lease. Owners resolving to the status poster's own
- * identity are skipped — it posted the status itself — and labels of one
- * identity collapse to a single hint. `holders` is the full distinct-holder
- * count the job's keys overlap, uncapped, so the result can tell a bounded
- * fan-out from a complete one; `woken` is hints present after the call
- * (queued or already recorded), never more than CLAIM_HOLDER_WAKE_MAX. An
- * enqueue that fails is best-effort and never fails the posted status. Null
- * means the live claim set could not be read: unknown holders are never
- * reported as none.
- */
-function signalWorkClaimHolders(job: WorkJob, sender: AgentIdentity, registry: AgentRegistry,
-  envelopeId: string, options: UnifiedBusOptions): { woken: number; holders: number } | null {
-  if (job.claimKeys.length === 0) return { woken: 0, holders: 0 };
-  const listed = listCoordination(options.root, (options.now ?? Date.now)());
-  // 'missing' is a verified-empty claim table: zero holders, not unknown.
-  if (listed.source === 'unavailable') return null;
-  const holders = new Set<string>();
-  const byHolder = new Map<string, string>();
-  for (const row of listed.claims) {
-    if (!row.live || !job.claimKeys.some(key => coordinationRowBlocks(row, key))) continue;
-    const identity = resolveAgent(registry, row.owner);
-    if (identity?.id === sender.id) continue;
-    const holder = identity?.id ?? `label:${row.owner}`;
-    if (holders.has(holder)) continue;
-    holders.add(holder);
-    if (byHolder.size < CLAIM_HOLDER_WAKE_MAX) byHolder.set(holder, row.owner);
-  }
-  const from = `${AGENT_ADDRESS_PREFIX}${sender.handle}`;
-  let recorded = 0;
-  for (const owner of byHolder.values()) {
-    try {
-      // 'queued' and 'duplicate' both leave the hint present; only a throw means absent.
-      enqueueBusWake({ kind: 'bus.send', id: claimHolderWakeId(envelopeId, owner), from, to: owner },
-        { root: options.runsRoot, now: options.now });
-      recorded += 1;
-    } catch { /* A hint that cannot be written never fails the posted status. */ }
-  }
-  return { woken: recorded, holders: holders.size };
-}
-
-/**
- * Record one job's latest status in the shared coordination `statuses`
- * table — the durable per-job status rows `claimBoard` returns and
- * `agents bus status` counts beside live claims, the registry that survives
- * feed retention. Best-effort like the claim-holder fan-out: a store fault
- * reports null (unknown) and never fails the posted message. Call only for
- * a newly-posted envelope — a duplicate adds no cursor, so the feed's
- * newest status may already differ and must not be overwritten with a stale
- * value. Returns true when the row was written, false on a definitive
- * refusal (the store is full), null when the outcome is unknown.
- */
-function recordCoordinationWorkStatus(input: {
-  jobId: string; owner: string; provider: string; repo: string;
-  claimKeys: readonly string[]; status: string;
-}, options: UnifiedBusOptions): boolean | null {
-  try {
-    const result = setWorkStatus({ root: options.root, jobId: input.jobId, owner: input.owner,
-      provider: input.provider, repo: input.repo, claimKeys: [...input.claimKeys], status: input.status,
-      updatedAt: (options.now ?? Date.now)() });
-    if (result.status === 'acquired') return true;
-    return result.status === 'unavailable' ? null : false;
-  } catch { return null; }
-}
-
 /**
  * Post a v2 `work.status` for a job the feed shows. Only the identity that
  * announced the job may move it — the same owner rule the projection enforces —
@@ -647,7 +568,7 @@ export async function updateWorkStatus(input: WorkStatusInput, options: UnifiedB
   // feed status with a stale one. Best-effort: a store fault reports null and
   // never fails the posted send.
   const statusRecorded = sent.status === 'posted'
-    ? recordCoordinationWorkStatus({ jobId: job.id, owner: job.owner, provider: job.provider,
+    ? recordWorkStatusCoordination({ jobId: job.id, owner: job.owner, provider: job.provider,
         repo: job.repo, claimKeys: job.claimKeys, status: body.data.status }, options)
     : undefined;
   const recorded = statusRecorded === undefined ? {} : { statusRecorded };
@@ -660,7 +581,9 @@ export async function updateWorkStatus(input: WorkStatusInput, options: UnifiedB
   let claimHoldersWoken: number | null;
   let claimHolders: number | null;
   try {
-    const fanout = signalWorkClaimHolders(job, sender, reg, sent.id, options);
+    const fanout = signalWorkClaimHolders(job,
+      { identityId: sender.id, label: sender.handle, from: `${AGENT_ADDRESS_PREFIX}${sender.handle}` },
+      reg, sent.id, options);
     claimHoldersWoken = fanout === null ? null : fanout.woken;
     claimHolders = fanout === null ? null : fanout.holders;
   } catch {
