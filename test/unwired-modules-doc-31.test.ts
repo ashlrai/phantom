@@ -11,70 +11,26 @@
  * "Non-test importer" is any code file outside test/ whose relative import
  * specifier (import/export-from, side-effect or dynamic import) resolves to
  * the module. Test files are test/**, *.test.* / *.spec.* and tests/ dirs.
- * The walk reads the working tree (tracked or not) and prunes dependency and
- * build output directories, so it stays in the fast unit lane: no network,
- * no subprocesses.
+ * The graph builder lives in test/helpers/module-import-graph.ts and is shared
+ * with test/unwired-modules-self-improvement.test.ts, the same guard for the
+ * self-improvement core. The walk reads the working tree (tracked or not) and
+ * prunes dependency and build output directories, so it stays in the fast
+ * unit lane: no network, no subprocesses.
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, posix, relative, sep } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { describe, expect, it } from 'vitest';
+
+import {
+  buildImportGraph,
+  nonTestImporters as graphNonTestImporters,
+  TEST_RE,
+  type ImportGraph,
+} from './helpers/module-import-graph.js';
 
 const root = join(__dirname, '..');
 const FLEET_PREFIX = 'src/core/fleet/';
 const DOC = 'docs/fleet/unwired-modules.md';
-
-const CODE_RE = /\.(?:[cm]?[jt]sx?)$/;
-const TEST_RE = /(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
-/** Any quoted relative specifier: import/export-from, side-effect and dynamic imports all use one. */
-const SPEC_RE = /['"`](\.{1,2}\/[^'"`]*)['"`]/g;
-const EXT_RE = /\.(?:[cm]?[jt]sx?)$/;
-/** Directories that cannot hold first-party importers of src/core/fleet. */
-const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'out', 'coverage', '.next', 'build', 'target', '.turbo', '.cache', 'vendor']);
-
-const norm = (p: string): string => posix.normalize(p).replace(EXT_RE, '');
-const isTest = (file: string): boolean => TEST_RE.test(file);
-
-interface Graph { files: string[]; importers: Map<string, Set<string>> }
-
-function trackedCodeFiles(): string[] {
-  const files: string[] = [];
-  const walk = (absDir: string): void => {
-    for (const entry of readdirSync(absDir, { withFileTypes: true })) {
-      const abs = join(absDir, entry.name);
-      if (entry.isDirectory()) {
-        if (!SKIP_DIRS.has(entry.name)) walk(abs);
-      } else if (entry.isFile() && CODE_RE.test(entry.name)) {
-        files.push(relative(root, abs).split(sep).join('/'));
-      }
-    }
-  };
-  walk(root);
-  return files;
-}
-
-/** Module path (extension stripped) -> files whose relative specifiers resolve to it. */
-function buildImportGraph(): Graph {
-  const files = trackedCodeFiles();
-  const importers = new Map<string, Set<string>>();
-  const add = (target: string, file: string): void => {
-    let set = importers.get(target);
-    if (!set) importers.set(target, (set = new Set()));
-    set.add(file);
-  };
-  for (const file of files) {
-    let text: string;
-    try { text = readFileSync(join(root, file), 'utf8'); } catch { continue; }
-    const dir = file.split('/').slice(0, -1).join('/');
-    for (const m of text.matchAll(SPEC_RE)) {
-      const spec = m[1]!;
-      if (spec.includes('${')) continue; // interpolated specifier: not statically resolvable
-      const base = norm(posix.join(dir, spec));
-      add(base, file);
-      add(`${base}/index`, file); // `./dir.js` may resolve to `dir/index.ts`
-    }
-  }
-  return { files, importers };
-}
 
 function fleetModules(files: string[]): string[] {
   return files
@@ -92,13 +48,12 @@ function docModules(): string[] {
   return modules;
 }
 
-function nonTestImporters(graph: Graph, module: string): string[] {
-  const target = norm(posix.join(FLEET_PREFIX.slice(0, -1), module));
-  return [...(graph.importers.get(target) ?? [])].filter((f) => !isTest(f)).sort();
+function nonTestImporters(graph: ImportGraph, module: string): string[] {
+  return graphNonTestImporters(graph, posix.join(FLEET_PREFIX.slice(0, -1), module));
 }
 
 describe('unwired-modules-doc-31: the doc lists exactly the fleet modules nothing imports', () => {
-  const graph = buildImportGraph();
+  const graph = buildImportGraph(root);
   const modules = fleetModules(graph.files);
   const documented = docModules();
   const unwired = new Set(
