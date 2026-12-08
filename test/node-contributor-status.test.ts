@@ -1833,6 +1833,13 @@ describe('phm node contributor status reads the local registry', () => {
     const missing = await run('missing');
     expect(missing).toContain('`origin` remote does not fetch the canonical ashlrai/phantom repository');
     expect(missing).toContain('git remote rename origin fork && git remote add origin https://github.com/ashlrai/phantom.git');
+    // The fix must cover every 'missing' layout, not just a fork `origin` —
+    // `git remote rename origin fork` errors when no `origin` exists, so the
+    // clause names `git remote -v` first and maps each layout to its command.
+    expect(missing).toContain('git remote -v');
+    expect(missing).toContain('git remote rename <that-remote> origin');
+    expect(missing).toContain('git remote set-url origin https://github.com/ashlrai/phantom.git');
+    expect(missing).toContain('git remote add origin https://github.com/ashlrai/phantom.git');
     const unknown = await run('unknown');
     expect(unknown).toContain('git remotes could not be fully read');
     expect(unknown).toContain('git remote -v');
@@ -4800,6 +4807,14 @@ describe('phm node contributor status nextStep', () => {
     expect(fix).toContain('`origin` remote at upstream');
     expect(fix).toContain('git remote rename origin fork && git remote add origin https://github.com/ashlrai/phantom.git');
     expect(fix).toContain('origin/master');
+    // 'missing' covers more than a fork `origin`: a canonical remote under
+    // another name, an unrelated `origin` and a remote-less checkout all read
+    // the same verdict, so the fix leads with `git remote -v` and names the
+    // per-layout command rather than a rename that errors with no `origin`.
+    expect(fix).toContain('git remote -v');
+    expect(fix).toContain('git remote rename <that-remote> origin');
+    expect(fix).toContain('git remote set-url origin https://github.com/ashlrai/phantom.git');
+    expect(fix).toContain('git remote add origin https://github.com/ashlrai/phantom.git');
     // It leads the push-side remote fixes: with BOTH remote halves
     // missing, the fetch half names first — the clone's layout precedes
     // `git remote add fork` in the documented flow.
