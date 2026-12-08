@@ -207,6 +207,27 @@ export interface RouterTuneCohort {
     /** Member outcomes whose PR recorded at least one recut request. */
     recuts: number;
   } | null;
+  /**
+   * Member outcomes carrying joined red-master incident evidence — the
+   * merge pipeline's recorded post-merge breakage for each member's
+   * standing PR, joined by the outcome fold from
+   * metrics/red-master.jsonl. `red_master.unresolved` counts members
+   * whose recorded incident still had no fix at report time and
+   * `minutes_to_fix_mean` the mean recorded detection→fix span over the
+   * resolved incidents — null when none resolved, never a zeroed
+   * figure. The same advisory context router.weight-proposals carries:
+   * a cohort's held-merge rate resting on PRs that observably broke the
+   * default branch shows the recorded breakage mix — never the weight.
+   * The block is null when no member recorded red-master evidence,
+   * never zero-filled.
+   */
+  red_master_known: number;
+  red_master: {
+    /** Member outcomes whose recorded incident still had no fix at report time. */
+    unresolved: number;
+    /** Mean recorded detection→fix minutes over resolved incidents; null when none resolved. */
+    minutes_to_fix_mean: number | null;
+  } | null;
   weight: number | null;
   status: RouterTuneStatus;
 }
@@ -357,6 +378,10 @@ interface CohortAcc {
   mergeQueueConflicts: number;
   mergeQueueRetries: number;
   mergeQueueRecuts: number;
+  redMasterKnown: number;
+  redMasterUnresolved: number;
+  redMasterFixKnown: number;
+  redMasterFixSum: number;
 }
 
 const cohortKey = (workClass: string | null, lane: string): string =>
@@ -384,6 +409,7 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     mergeQueueCheckFailures: 0, mergeQueueRequiredCheckFailures: 0,
     mergeQueueChecksPassed: 0, mergeQueueConflicts: 0, mergeQueueRetries: 0,
     mergeQueueRecuts: 0,
+    redMasterKnown: 0, redMasterUnresolved: 0, redMasterFixKnown: 0, redMasterFixSum: 0,
   };
   c.attempts++;
   // Decision-fidelity coverage counts ride the same member set: the
@@ -489,6 +515,19 @@ function accumulate(acc: Map<string, CohortAcc>, workClass: string | null, lane:
     if (o.merge_queue.conflicts > 0) c.mergeQueueConflicts++;
     if (o.merge_queue.retries > 0) c.mergeQueueRetries++;
     if (o.merge_queue.recuts > 0) c.mergeQueueRecuts++;
+  }
+  // Red-master evidence: the standing PR's recorded merge-pipeline
+  // breakage, joined by the outcome fold. A recorded culprit is proof
+  // the merge landed and observably broke the default branch, so the
+  // tally covers every member carrying it — held merges included, the
+  // same fold router.weight-proposals applies. `minutes_to_fix` null
+  // marks the incident still unfixed at report time; the resolved
+  // subset's recorded spans average into minutes_to_fix_mean. Advisory
+  // only — none of it feeds the weight.
+  if (o.red_master !== null) {
+    c.redMasterKnown++;
+    if (o.red_master.minutes_to_fix === null) c.redMasterUnresolved++;
+    else { c.redMasterFixKnown++; c.redMasterFixSum += o.red_master.minutes_to_fix; }
   }
   acc.set(key, c);
 }
@@ -635,6 +674,11 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
         conflicts: c.mergeQueueConflicts,
         retries: c.mergeQueueRetries,
         recuts: c.mergeQueueRecuts,
+      },
+      red_master_known: c.redMasterKnown,
+      red_master: c.redMasterKnown === 0 ? null : {
+        unresolved: c.redMasterUnresolved,
+        minutes_to_fix_mean: c.redMasterFixKnown === 0 ? null : r6(c.redMasterFixSum / c.redMasterFixKnown),
       },
       weight,
       status,
