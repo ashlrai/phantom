@@ -99,6 +99,7 @@ describe('phm node measure', () => {
     const out = lastJson(lines);
     expect(out.error).toMatchObject({ code: 'held', message: expect.stringContaining('host-slots-exhausted') });
     expect(out.error.fix).toContain('Omit --capacity');
+    expect(out.error.fix).toContain('--slots 0');
   });
 
   it('is reachable through the node dispatcher and listed in its help', async () => {
