@@ -2452,7 +2452,24 @@ class and retry/give-up action, plus `attempt_known` and
 `attempt_mean` over the recorded cumulative attempt depths — the same
 launch-churn tallies `router.weight-proposals` carries, advisory
 context never folded into the weight, with the block null when no
-member recorded launch-failure evidence. Proposed
+member recorded launch-failure evidence. Each cohort also reports the
+recorded host environment the outcome fold already joined — the same
+per-group figures `router.weight-proposals` carries: `launch_probe_known`/
+`launch_probe` tallies the launch-cost.jsonl `fleet.launch-cost.v1`
+first-minute probe behind each member's standing `launch_cost_status`
+(`measured` count plus per-figure coverage and means for peak processes
+and mean/peak CPU percent of one core), and `launch_vitals_known`/
+`launch_vitals` plus `pool_vitals_known`/`pool_vitals` carry the dispatch
+`launch` receipts' and slot-throttle `pool` receipts' host
+`mem_free_pct`/`swap_gb` readings as per-signal coverage and means plus a
+`pressured` count of members whose recorded vitals crossed a
+`MEMORY_GUARD` severe leg (free under `lowFreePct` or swap over
+`swapBackstopGb`), once per member however many legs breach — the newest
+receipt stands and a later unmeasured launch clears an earlier posture,
+so each block describes the last recorded dispatch or detection
+environment, never an average over attempts. Advisory context never
+folded into the weight, each block null when no member recorded that
+family's evidence. Proposed
 weights are the cohort
 merge rate over the work-class pool merge rate clamped
 to `1 ± maxShift` (defaults 5 and 0.1). `apply` appends deduplicated
